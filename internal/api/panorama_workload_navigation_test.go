@@ -1,0 +1,129 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+type panoramaWorkloadNavigationHTTPStore struct {
+	testStore
+	actor       store.Principal
+	spaceID     string
+	viewID      string
+	navigation  store.PanoramaWorkloadNavigation
+	detail      store.PanoramaView
+	input       *store.PanoramaWorkloadNavigationPublication
+	publication store.PanoramaWorkloadNavigationPublication
+	err         error
+}
+
+func (s *panoramaWorkloadNavigationHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
+}
+
+func (s *panoramaWorkloadNavigationHTTPStore) PanoramaWorkloadNavigation(_ context.Context, actor store.Principal, spaceID string) (store.PanoramaWorkloadNavigation, error) {
+	s.actor, s.spaceID = actor, spaceID
+	return s.navigation, s.err
+}
+
+func (s *panoramaWorkloadNavigationHTTPStore) PanoramaView(_ context.Context, _ store.Principal, _ string) (store.PanoramaView, error) {
+	return s.detail, s.err
+}
+
+func (s *panoramaWorkloadNavigationHTTPStore) SetPanoramaWorkloadNavigation(_ context.Context, actor store.Principal, viewID string,
+	input store.PanoramaWorkloadNavigationPublication,
+) (store.PanoramaWorkloadNavigationPublication, error) {
+	s.actor, s.viewID, s.input = actor, viewID, &input
+	return s.publication, s.err
+}
+
+func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
+	const navigationPath = "/open/v1/spaces/production/workload-navigation"
+	const publicationPath = testPanoramaMetricView + "/workload-navigation"
+	const publish = `{"revision":7,"published":true}`
+	const withdraw = `{"revision":8,"published":false}`
+
+	data := &panoramaWorkloadNavigationHTTPStore{}
+	server := testServer(t, data, false)
+	sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", "", http.StatusUnauthorized)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, "", http.StatusUnauthorized)
+	sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", oauthTestAccessToken, http.StatusForbidden)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, oauthTestAccessToken, http.StatusForbidden)
+	if data.input != nil || data.spaceID != "" {
+		t.Fatal("unauthorized requests reached navigation storage")
+	}
+
+	response := sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", testToken, http.StatusOK)
+	if !strings.Contains(response.Body.String(), `"system":[]`) || !strings.Contains(response.Body.String(), `"personal":[]`) ||
+		data.actor.MemberID != "member" || data.spaceID != "production" {
+		t.Fatalf("navigation lost empty arrays or caller scope: %s", response.Body)
+	}
+	system := store.PanoramaWorkloadNavigationView{ViewID: "portfolio", SpaceID: "production", Name: "Shared workload", Revision: 8}
+	personal := store.PanoramaWorkloadViewPin{ViewID: "mine", SpaceID: "production", Name: "My workload",
+		PinnedAt: time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)}
+	data.navigation = store.PanoramaWorkloadNavigation{
+		System: []store.PanoramaWorkloadNavigationView{system}, Personal: []store.PanoramaWorkloadViewPin{personal},
+	}
+	response = sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", testToken, http.StatusOK)
+	var navigation store.PanoramaWorkloadNavigation
+	if err := json.Unmarshal(response.Body.Bytes(), &navigation); err != nil || len(navigation.System) != 1 || navigation.System[0] != system ||
+		len(navigation.Personal) != 1 || navigation.Personal[0] != personal {
+		t.Fatalf("navigation lost separate system and personal entries: %v %s", err, response.Body)
+	}
+
+	for _, body := range []string{
+		`{}`, `{"revision":7}`, `{"published":true}`, `{"revision":null,"published":false}`, `{"revision":7,"published":null}`,
+		`{"revision":7,"published":"false"}`, `{"revision":"7","published":false}`, `{"revision":7.1,"published":false}`,
+		`{"revision":7,"published":true,"published":false}`, `{"revision":7,"published":true,"name":"unexpected"}`,
+	} {
+		response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, body, testToken, http.StatusBadRequest)
+		if !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+			t.Fatalf("invalid publication shape returned the wrong error: %s", response.Body)
+		}
+	}
+	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, `{"revision":0,"published":false}`, testToken, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), `"code":"invalid_revision"`) || data.input != nil {
+		t.Fatalf("nonpositive revision was accepted: %s", response.Body)
+	}
+
+	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: 8, Published: true}
+	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, testToken, http.StatusOK)
+	if !strings.Contains(response.Body.String(), `"published":true`) || !strings.Contains(response.Body.String(), `"revision":8`) ||
+		data.input == nil || !data.input.Published || data.input.Revision != 7 || data.viewID != "portfolio" {
+		t.Fatalf("publication lost desired state or revision: %s", response.Body)
+	}
+	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: 9, Published: false}
+	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, withdraw, testToken, http.StatusOK)
+	if !strings.Contains(response.Body.String(), `"published":false`) || data.input == nil || data.input.Published || data.input.Revision != 8 {
+		t.Fatalf("explicit false was dropped: %s", response.Body)
+	}
+	for _, issue := range []store.Error{
+		{Status: http.StatusForbidden, Code: "space_admin_required"},
+		{Status: http.StatusNotFound, Code: "panorama_view_not_found"},
+		{Status: http.StatusConflict, Code: "stale_panorama_view_revision"},
+		{Status: http.StatusConflict, Code: "panorama_workload_navigation_ineligible"},
+	} {
+		data.err = &issue
+		response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, testToken, issue.Status)
+		if !strings.Contains(response.Body.String(), `"code":"`+issue.Code+`"`) {
+			t.Fatalf("publication hid a store error: %s", response.Body)
+		}
+	}
+	data.err = nil
+	data.detail = store.PanoramaView{ID: "portfolio", WorkloadNavigationPublished: true}
+	response = sendPanoramaMetricRequest(t, server, http.MethodGet, testPanoramaMetricView, "", testToken, http.StatusOK)
+	if !strings.Contains(response.Body.String(), `"workloadNavigationPublished":true`) {
+		t.Fatalf("view detail lost its publication marker: %s", response.Body)
+	}
+	response = sendPanoramaMetricRequest(t, server, http.MethodPut, testPanoramaMetricView,
+		`{"revision":8,"workloadNavigationPublished":true}`, testToken, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+		t.Fatalf("ordinary view update accepted a read-only publication marker: %s", response.Body)
+	}
+}

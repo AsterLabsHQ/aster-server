@@ -1,0 +1,146 @@
+package store_test
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openProjectModelTestDBWithTracer(t, ctx, tenantOnboardingPIDTracer{})
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "space-visibility"}
+	active, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Space scope project", TemplateID: "software"})
+	must(t, err)
+	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Individually recycled project", SpaceID: active.SpaceID})
+	must(t, err)
+	deleted, err := repo.DeleteProject(ctx, owner, parked.ID, parked.LifecycleRevision)
+	must(t, err)
+	work, err := repo.CreateRecord(ctx, owner, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Original work"}, "")
+	must(t, err)
+	settings, err := repo.SpaceSettings(ctx, owner, active.SpaceID)
+	must(t, err)
+	credential := installLinkTestApplication(t, repo, owner, active, "Space scope application", "editor", []string{
+		store.ApplicationScopeProjectsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
+	})
+	app := issueEventTestPrincipal(t, repo, credential, nil)
+	assertProject := func(actor store.Principal, id string, wantRevision int64) {
+		t.Helper()
+		projects, err := repo.Projects(ctx, actor)
+		must(t, err)
+		index := slices.IndexFunc(projects, func(project store.Project) bool { return project.ID == id })
+		if (index >= 0) != (wantRevision > 0) || index >= 0 && projects[index].LifecycleRevision != wantRevision {
+			t.Fatalf("unexpected project visibility or lifecycle revision (id=%s app=%t expected revision=%d): %+v", id, actor.IsApplication(), wantRevision, projects)
+		}
+	}
+	for _, actor := range []store.Principal{owner, app} {
+		assertProject(actor, active.ID, active.LifecycleRevision)
+	}
+
+	// Hold the project row while changing its parent space, with no update to the child row itself.
+	transition, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer transition.Rollback()
+	var lockedID string
+	must(t, transition.QueryRowContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE`,
+		owner.TenantID, active.ID).Scan(&lockedID))
+	_, err = transition.ExecContext(ctx, `UPDATE spaces SET deleted_at=statement_timestamp(), deleted_by_member_id=$3, lifecycle_revision=2
+		WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, active.SpaceID, owner.MemberID)
+	must(t, err)
+	writerCtx, cancelWriter := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelWriter()
+	pids := make(chan int32, 1)
+	writeResult := make(chan error, 1)
+	go func() {
+		_, err := repo.CreateRecord(context.WithValue(writerCtx, tenantOnboardingPIDKey{}, pids), owner, active.ID,
+			store.CreateRecordInput{TypeID: "requirement", Title: "Writer waiting on the child lock"}, "")
+		writeResult <- err
+	}()
+	var pid int32
+	select {
+	case pid = <-pids:
+	case err := <-writeResult:
+		t.Fatalf("record creation returned before reaching PostgreSQL: %v", err)
+	case <-writerCtx.Done():
+		t.Fatal("record creation never reached PostgreSQL")
+	}
+	for {
+		var blocked bool
+		must(t, db.QueryRowContext(writerCtx, `SELECT cardinality(pg_blocking_pids($1))>0`, pid).Scan(&blocked))
+		if blocked {
+			break
+		}
+		select {
+		case err := <-writeResult:
+			t.Fatalf("record creation bypassed the held project lock: %v", err)
+		case <-writerCtx.Done():
+			t.Fatal("record creation did not wait on the project lock")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	must(t, transition.Commit())
+	select {
+	case err := <-writeResult:
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	case <-writerCtx.Done():
+		t.Fatal("record creation did not recheck scope after the project lock")
+	}
+	spaces, err := repo.Spaces(ctx, owner)
+	must(t, err)
+	if slices.ContainsFunc(spaces, func(space store.Space) bool { return space.ID == active.SpaceID }) {
+		t.Fatalf("ordinary directory exposed a recycled space: %+v", spaces)
+	}
+	_, err = repo.SpaceSettings(ctx, owner, active.SpaceID)
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+	_, err = repo.SpaceAccessRequests(ctx, owner, active.SpaceID, store.SpaceAccessRequestQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "space_access_request_unavailable")
+	_, err = repo.SubmitSpaceAccessRequest(ctx, owner, active.SpaceID, "parked-space-request", store.SubmitSpaceAccessRequestInput{Reason: "Blocked applicant"})
+	requireDomainError(t, err, http.StatusNotFound, "space_access_request_unavailable")
+	_, err = repo.UpdateSpaceSettings(ctx, owner, active.SpaceID, store.UpdateSpaceSettingsInput{
+		ExpectedRevision: settings.Revision, Name: "Blocked rename", BaseTimeZone: "UTC",
+	})
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Blocked child", SpaceID: active.SpaceID})
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+	for _, actor := range []store.Principal{owner, app} {
+		assertProject(actor, active.ID, 0)
+		_, err = repo.QueryRecords(ctx, actor, active.ID, store.RecordQueryInput{})
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+		_, err = repo.CreateRecord(ctx, actor, active.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	}
+	assertProject(owner, store.DemoProjectID, 1)
+	_, err = repo.ProjectLifecycle(ctx, owner, active.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	bin, err := repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{})
+	must(t, err)
+	if len(bin.Items) != 0 {
+		t.Fatalf("project recycle bin exposed a child of a recycled space: %+v", bin)
+	}
+	_, err = repo.RestoreProjectFromRecycleBin(ctx, owner, parked.ID, deleted.Revision)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET deleted_at=NULL, deleted_by_member_id=NULL, lifecycle_revision=3
+		WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, active.SpaceID)
+	must(t, err)
+	for _, actor := range []store.Principal{owner, app} {
+		assertProject(actor, active.ID, active.LifecycleRevision)
+	}
+	assertProject(owner, parked.ID, 0)
+	bin, err = repo.ProjectRecycleBin(ctx, owner, store.RecordPageQuery{})
+	must(t, err)
+	if len(bin.Items) != 1 || bin.Items[0].ID != parked.ID || bin.Items[0].Revision != deleted.Revision {
+		t.Fatalf("space restoration changed the independent project lifecycle: %+v", bin)
+	}
+	records, err := repo.QueryRecords(ctx, app, active.ID, store.RecordQueryInput{})
+	must(t, err)
+	if len(records.Items) != 1 || records.Items[0].ID != work.ID || records.Items[0].Revision != work.Revision {
+		t.Fatalf("restored space lost the original work item or revision: %+v", records.Items)
+	}
+}

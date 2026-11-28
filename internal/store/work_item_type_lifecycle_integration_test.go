@@ -1,0 +1,173 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "配置类型生命周期")
+	must(t, err)
+	initialDraft := sampleSpaceConfiguration()
+	initialDraft.Revision = 1
+	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, initialDraft)
+	createProject := func(name string) store.Project {
+		t.Helper()
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID, SpaceReleaseRevision: initial.Revision,
+		})
+		must(t, err)
+		return project
+	}
+	project, sibling := createProject("控制采用范围"), createProject("固定旧版本")
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	install := installLinkTestApplication(t, repo, admin, project, "生命周期联动", "editor", scopes)
+	app := issueEventTestPrincipal(t, repo, install, nil)
+	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
+		InstallationID: install.Installation.ID, ProjectID: project.ID,
+		EventTypes: []string{"project.config_published", "project.space_release_adopted"},
+	})
+	must(t, err)
+
+	bugInput := store.CreateRecordInput{TypeID: "bug", Title: "停用前创建的缺陷"}
+	bug, err := repo.CreateRecord(ctx, admin, project.ID, bugInput, "historical-bug")
+	must(t, err)
+	createRequirement := func(title string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: "requirement", Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
+		}, "")
+		must(t, err)
+		return record
+	}
+	anchor := createRequirement("用于保留历史关联的需求")
+	link, err := repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{
+		RelationID: "issue_requirement", SourceID: bug.ID, TargetID: anchor.ID,
+	})
+	must(t, err)
+	const ruleID = "lifecycle-create"
+	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+		Name: "按需求生成缺陷", InstallationID: install.Installation.ID, Enabled: true,
+		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "requirement"},
+		Action:  store.AutomationAction{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"},
+	})
+	must(t, err)
+
+	publish := func(disabled bool) store.SpaceRelease {
+		t.Helper()
+		draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+		must(t, err)
+		for i := range draft.Types {
+			if draft.Types[i].ID == "bug" {
+				draft.Types[i].Disabled = disabled
+			}
+		}
+		return publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	}
+	checkSchema := func(disabled bool, revision int64) {
+		t.Helper()
+		schema, err := repo.ProjectRecordSchema(ctx, app, project.ID)
+		must(t, err)
+		kind := schemaTestType(t, schema, "bug")
+		if schema.ConfigRevision != revision || kind.Disabled != disabled || len(kind.Workflows) != 2 || len(schema.Relations) != 1 {
+			t.Fatalf("unexpected app schema and revision: %+v", schema)
+		}
+	}
+	adopt := func(release store.SpaceRelease, revision int64) store.ProjectConfig {
+		t.Helper()
+		preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, release.Revision)
+		must(t, err)
+		if preview.ProjectRevision != revision || len(preview.Issues) != 0 || len(preview.RemovedTypeIDs) != 0 ||
+			!slices.Equal(preview.UpdatedTypeIDs, []string{"bug"}) {
+			t.Fatalf("availability should appear as an update: %+v", preview)
+		}
+		if release.Configuration.Types[0].Disabled && !slices.Equal(preview.DisabledTypeIDs, []string{"bug"}) ||
+			!release.Configuration.Types[0].Disabled && !slices.Equal(preview.ReenabledTypeIDs, []string{"bug"}) {
+			t.Fatalf("adoption did not explain the direction of the change: %+v", preview)
+		}
+		config, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, revision, release.Revision)
+		must(t, err)
+		return config
+	}
+
+	disabled := publish(true)
+	checkSchema(false, 1)
+	before, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
+	must(t, err)
+	if len(before.Items) != 0 {
+		t.Fatalf("publishing a space draft changed a current project: %+v", before)
+	}
+	config := adopt(disabled, 1)
+	checkSchema(true, config.Revision)
+	after, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: before.NextCursor})
+	must(t, err)
+	if !slices.ContainsFunc(after.Items, func(event store.SubscriptionEvent) bool {
+		return event.Type == "project.space_release_adopted" && event.Resource.Revision == config.Revision
+	}) {
+		t.Fatalf("application subscription did not receive the configuration revision: %+v", after)
+	}
+	for _, actor := range []store.Principal{admin, app} {
+		_, err := repo.CreateRecordForm(ctx, actor, project.ID, "bug")
+		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
+		_, err = repo.CreateRecord(ctx, actor, project.ID, bugInput, "")
+		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
+	}
+	_, err = repo.CreateRecord(ctx, admin, sibling.ID, bugInput, "")
+	must(t, err)
+	replayed, err := repo.CreateRecord(ctx, admin, project.ID, bugInput, "historical-bug")
+	must(t, err)
+	if replayed.ID != bug.ID {
+		t.Fatalf("creation replay lost the original record: %+v", replayed)
+	}
+	closed := "closed"
+	updated, err := repo.UpdateRecord(ctx, admin, project.ID, bug.ID, store.UpdateRecordInput{Revision: bug.Revision, Status: &closed})
+	must(t, err)
+	if updated.Status != closed || updated.SpaceReleaseRevision != initial.Revision {
+		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
+	}
+	workspace, err := repo.Workspace(ctx, admin, project.ID)
+	must(t, err)
+	if !slices.Contains(workspace.Links, link) {
+		t.Fatalf("existing relationship disappeared: %+v", workspace.Links)
+	}
+
+	source := createRequirement("停用后触发自动化")
+	history, err := repo.RecordHistory(ctx, admin, project.ID, source.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
+		t.Fatalf("missing automation source event: %+v", history)
+	}
+	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: history.Items[0].ID})
+	must(t, err)
+	if preview.Status != "failed" || preview.ReasonCode != "work_item_type_disabled" {
+		t.Fatalf("automation preview ignored disabled type: %+v", preview)
+	}
+	drainAutomation(t, ctx, repo)
+	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	must(t, err)
+	if len(runs.Items) != 1 || runs.Items[0].Status != "failed" || runs.Items[0].ReasonCode != "work_item_type_disabled" ||
+		runs.Items[0].SourceRecordID != source.ID || runs.Items[0].ResultRecordID != "" {
+		t.Fatalf("automation created a disabled type or lost a terminal receipt: %+v", runs)
+	}
+
+	enabled := publish(false)
+	next := adopt(enabled, config.Revision)
+	checkSchema(false, next.Revision)
+	_, err = repo.CreateRecord(ctx, app, project.ID, bugInput, "")
+	must(t, err)
+	resumed := createRequirement("重新启用后触发自动化")
+	drainAutomation(t, ctx, repo)
+	runs, err = repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	must(t, err)
+	if len(runs.Items) != 2 || runs.Items[0].Status != "succeeded" || runs.Items[0].SourceRecordID != resumed.ID || runs.Items[0].ResultRecordID == "" {
+		t.Fatalf("existing automation did not recover on re-enable: %+v", runs)
+	}
+}

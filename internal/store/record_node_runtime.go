@@ -1,0 +1,737 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+const (
+	recordNodeOverrideAction            = "override_confirm"
+	recordNodeConfirmationOverrideEvent = "work_item.node_confirmation_overridden"
+	nodeConfirmationOverrideReasonField = "node_confirmation_override_reason"
+)
+
+func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	defer tx.Rollback()
+	if _, _, err := projectAccess(ctx, tx, actor, projectID, false); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	record, err := findRecordIncludingArchived(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	result, err := projectNodeFlowForAccess(ctx, access, record, flow, state)
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	return result, tx.Commit()
+}
+
+func projectNodeFlowForAccess(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot, state recordNodeState) (RecordNodeFlow, error) {
+	result := projectRecordNodeFlow(record, flow, state)
+	result.NodeFlow = *withoutNodeDeliverableGeneration(&result.NodeFlow)
+	for id, form := range result.Forms {
+		projected, err := access.projectFieldForm(ctx, record, form)
+		if err != nil {
+			return RecordNodeFlow{}, err
+		}
+		if projected == nil {
+			delete(result.Forms, id)
+		} else {
+			result.Forms[id] = projected
+		}
+	}
+	if err := projectRecordNodeAssignees(ctx, access, record, flow, &result); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	if err := projectRecordNodeCapabilities(ctx, access, record, flow, state, &result); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	if err := projectRecordNodeLateMarkers(ctx, access, record.ID, state, result.Nodes); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	return result, nil
+}
+
+func loadRequiredRecordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (recordFlowSnapshot, recordNodeState, error) {
+	flow, err := recordNodeFlow(ctx, tx, tenantID, projectID, recordID)
+	if err != nil {
+		return recordFlowSnapshot{}, recordNodeState{}, err
+	}
+	if flow == nil || flow.NodeFlow == nil {
+		return recordFlowSnapshot{}, recordNodeState{}, missing("record_node_flow_not_found", "当前工作项未使用节点流程")
+	}
+	state, err := loadRecordNodeState(ctx, tx, tenantID, projectID, recordID, flow.NodeFlow.Nodes)
+	if err != nil {
+		return recordFlowSnapshot{}, recordNodeState{}, err
+	}
+	// A preset from a task template can hold the first node before it has any history.
+	if len(state.Attempts) != 0 && !slices.ContainsFunc(state.Attempts, func(attempt RecordNodeAttempt) bool { return attempt.NodeID == flow.NodeFlow.StartNodeID }) {
+		return recordFlowSnapshot{}, recordNodeState{}, fmt.Errorf("node workflow for work item %q has no start attempt history", recordID)
+	}
+	return *flow, state, nil
+}
+
+func (s *Store) ActOnRecordNode(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input RecordNodeActionInput) (RecordNodeFlow, error) {
+	input.Reason = strings.TrimSpace(input.Reason)
+	if err := validateRecordNodeAction(input); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	var result RecordNodeFlow
+	err := s.write(ctx, actor, projectID, func(tx *sql.Tx, configRevision int64) error {
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, false)
+		if err != nil {
+			return err
+		}
+		changed, err := prepared.apply(ctx, access)
+		if err != nil {
+			return err
+		}
+		record, flow, state := prepared.mutation.record, prepared.flow, prepared.state
+		if changed {
+			record, err = findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+			if err != nil {
+				return err
+			}
+			flow, state, err = loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
+			if err != nil {
+				return err
+			}
+		}
+		result, err = projectNodeFlowForAccess(ctx, access, record, flow, state)
+		return err
+	})
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	return result, nil
+}
+
+type preparedRecordNodeAction struct {
+	before     Record
+	flow       recordFlowSnapshot
+	state      recordNodeState
+	current    map[string]int
+	mutation   recordNodeMutation
+	confirming bool
+}
+
+func (access recordAccess) prepareRecordNodeAction(ctx context.Context, configRevision int64, recordID, nodeID string,
+	input RecordNodeActionInput, batch bool) (*preparedRecordNodeAction, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return nil, err
+	}
+	before, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return nil, err
+	}
+	if before.Revision != input.Revision {
+		return nil, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	action, err := access.loadRecordActionAccess(ctx, before.ID)
+	if err != nil {
+		return nil, err
+	}
+	if batch {
+		if err := action.require(ctx, access, before, action.policy.BatchUpdate, access.writing); err != nil {
+			return nil, err
+		}
+	}
+	if err := action.require(ctx, access, before, action.policy.Transition, access.writing); err != nil {
+		return nil, err
+	}
+	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return nil, err
+	}
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == nodeID })
+	if nodeIndex < 0 {
+		return nil, missing("node_not_found", "节点不存在")
+	}
+	node := flow.NodeFlow.Nodes[nodeIndex]
+	if node.Completion == automaticNodeCompletion {
+		if node.AutoCompleteOnDeliverables {
+			return nil, &Error{Code: "node_automatic_completion_required", Message: "系统会在所需交付物和前置条件全部满足后完成节点", Status: 403}
+		}
+		return nil, &Error{Code: "node_automatic_completion_required", Message: "自动节点由已授权的联动任务完成", Status: 403}
+	}
+	current := state.currentAttempts()
+	index, exists := current[nodeID]
+	if exists && state.Attempts[index].Attempt != input.Attempt {
+		return nil, conflict("node_attempt_conflict", "节点已进入别的处理轮次，请刷新后重试")
+	}
+	if !exists || state.Attempts[index].State != nodeActive {
+		return nil, conflict("node_not_active", "只有进行中的节点可执行此操作")
+	}
+	overriding := input.Action == recordNodeOverrideAction
+	var eligible map[string]bool
+	var allRolesAssigned bool
+	if !overriding {
+		var explicit []string
+		if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+			sets, err := loadRecordNodeAssigneeSets(ctx, tx, actor.TenantID, projectID, recordID)
+			if err != nil {
+				return nil, err
+			}
+			explicit = sets[nodeID]
+		}
+		eligible, allRolesAssigned, err = resolveRecordNodeAssignees(ctx, tx, actor.TenantID, projectID, recordID, before.RoleAssignments, node, explicit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var delegationRole string
+	if overriding || (input.Action == "return" && !eligible[actor.MemberID]) {
+		delegationRole, err = resolveBusinessLineNodeGrant(ctx, access, before)
+		if err != nil {
+			return nil, err
+		}
+		if !canBusinessLineDelegateNodeAction(delegationRole, node) {
+			if overriding {
+				return nil, &Error{Code: "business_line_node_override_forbidden", Message: "当前成员没有此节点的业务线代办权限", Status: 403}
+			}
+			return nil, recordNodeOwnerRequired(node)
+		}
+	} else if !eligible[actor.MemberID] {
+		return nil, recordNodeOwnerRequired(node)
+	}
+	graph := compileRecordNodeGraph(*flow.NodeFlow)
+	mutation := recordNodeMutation{
+		record: before, openedFrom: len(state.Attempts),
+		data: map[string]any{"nodeId": nodeID, "attempt": input.Attempt, "workflowId": before.WorkflowID},
+	}
+	addRecordDefinitionEventSource(mutation.data, before)
+	if delegationRole != "" {
+		mutation.data["businessLineId"] = before.BusinessLineID
+		mutation.data["delegationRole"] = delegationRole
+	}
+	confirming := input.Action != "return"
+	if confirming {
+		form := flow.Forms[node.FormID]
+		if err := access.checkPinnedFieldWrites(ctx, before, form, input.Values); err != nil {
+			return nil, err
+		}
+		if !overriding && node.Completion == "all" && !allRolesAssigned {
+			return nil, recordNodeOwnerUnassigned(node)
+		}
+		if err := validateRecordNodeCompletionStart(ctx, access, before); err != nil {
+			return nil, err
+		}
+		if err := mutation.confirm(ctx, access, configRevision, input, form, node,
+			eligible, graph, &state, current, index); err != nil {
+			return nil, err
+		}
+	} else {
+		if delegationRole != "" {
+			mutation.data["delegated"] = true
+		}
+		if err := mutation.returnTo(ctx, tx, actor, projectID, input, node, graph, delegationRole, &state, current, index); err != nil {
+			return nil, err
+		}
+	}
+	return &preparedRecordNodeAction{
+		before: before, flow: flow, state: state, current: current, mutation: mutation, confirming: confirming,
+	}, nil
+}
+
+func (prepared *preparedRecordNodeAction) apply(ctx context.Context, access recordAccess) (bool, error) {
+	if err := commitRecordNodeMutation(ctx, access, prepared.before, prepared.flow, prepared.state, prepared.current, &prepared.mutation, prepared.confirming); err != nil {
+		return false, err
+	}
+	changed, err := reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, prepared.before.ID)
+	return len(changed) > 0, err
+}
+
+func (access recordAccess) previewRecordNodeBatchAction(ctx context.Context, configRevision int64, recordID, nodeID string,
+	input RecordNodeActionInput, attachmentClaims map[string]string) error {
+	prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, true)
+	if err != nil {
+		return err
+	}
+	before, mutation := prepared.before, &prepared.mutation
+	mutation.record.Status = prepared.state.status(prepared.flow, prepared.current)
+	if _, err := checkRecordNodeMutationFinish(ctx, access, before, *mutation, prepared.confirming); err != nil {
+		return err
+	}
+	if recordNodeMutationFinishesActivity(before, *mutation) {
+		if err := access.checkRecordNodeActivityFinishCandidate(ctx, before.ID, prepared.state, prepared.current); err != nil {
+			return err
+		}
+	}
+	if err := access.checkBatchRecordCandidate(ctx, mutation.record); err != nil {
+		return err
+	}
+	fieldIDs := changedRecordFields(before.Values, mutation.record.Values)
+	if len(fieldIDs) > 0 {
+		if _, err := planRecordNodeAssigneeRefillsWithState(ctx, access, before, mutation.record, "", "", &prepared.state); err != nil {
+			return err
+		}
+	}
+	return updateRecordAttachmentClaims(ctx, access.tx, access.actor, access.projectID, mutation.record, fieldIDs, true, attachmentClaims)
+}
+
+func (access recordAccess) applyRecordNodeBatchAction(ctx context.Context, configRevision int64, recordID, nodeID string,
+	input RecordNodeActionInput) error {
+	prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, true)
+	if err != nil {
+		return err
+	}
+	_, err = prepared.apply(ctx, access)
+	return err
+}
+
+func (access recordAccess) checkRecordNodeActivityFinishCandidate(ctx context.Context, recordID string, state recordNodeState, current map[string]int) error {
+	completed := make([]string, 0, len(current))
+	for nodeID, index := range current {
+		if state.Attempts[index].State == nodeCompleted {
+			completed = append(completed, nodeID)
+		}
+	}
+	// The just-completed node may itself satisfy this work item's finish gate.
+	// Other work items' prerequisites still use the transaction snapshot.
+	_, err := checkPlanActivityPredecessorsWithLocalNodes(ctx, access.tx, access.actor.TenantID, access.projectID,
+		recordID, "", false, true, false, completed)
+	return err
+}
+
+func validateRecordNodeCompletionStart(ctx context.Context, access recordAccess, before Record) error {
+	_, err := checkRecordNodeCompletionStart(ctx, access, before, false)
+	return err
+}
+
+func checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, before Record, collectCause bool) (automationCause, error) {
+	taskCause, err := checkTaskPredecessors(ctx, access.tx, access.actor.TenantID, access.projectID, before, true, false, collectCause)
+	if err != nil {
+		return automationCause{}, err
+	}
+	activityCause, err := checkPlanActivityPredecessors(ctx, access.tx, access.actor.TenantID, access.projectID, before.ID, "",
+		statusCategory(before.Workflow, before.Status) == "todo", false, collectCause)
+	if err != nil {
+		return automationCause{}, err
+	}
+	return mergeAutomationCause(taskCause, activityCause), nil
+}
+
+// The worker already holds the project lock and has revalidated the bilateral rule.
+// The exact automatic attempt still passes the normal record and dependency gates.
+func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, recordID string) (bool, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	identity := actor.crossSpaceSync
+	if !identity.matchesWrite(access, recordID) || identity.nodeID == "" || identity.nodeAttempt < 1 || identity.nodeWorkflowID == "" ||
+		len(identity.fieldIDs) != 0 || identity.transitionFrom != "" || identity.transitionTo != "" {
+		return false, &Error{Code: "cross_space_sync_update_forbidden", Message: "跨空间联动操作超出本次任务授权范围", Status: 403}
+	}
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return false, err
+	}
+	before, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return false, err
+	}
+	if before.WorkflowID != identity.nodeWorkflowID {
+		return false, conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
+	}
+	action, err := access.loadRecordActionAccess(ctx, before.ID)
+	if err != nil {
+		return false, err
+	}
+	if err := action.require(ctx, access, before, action.policy.Transition, true); err != nil {
+		return false, err
+	}
+	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return false, err
+	}
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == identity.nodeID })
+	if nodeIndex < 0 || flow.NodeFlow.Nodes[nodeIndex].AutoCompleteOnDeliverables || !crossSpaceFlowAutomaticNode(flow.NodeFlow.Nodes[nodeIndex]) {
+		return false, conflict("node_attempt_conflict", "此节点未配置为可联动的自动节点")
+	}
+	current := state.currentAttempts()
+	index, exists := current[identity.nodeID]
+	if !exists || state.Attempts[index].Attempt != identity.nodeAttempt || state.Attempts[index].ArchivedByWorkflowMigration {
+		return false, conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
+	}
+	attempt := &state.Attempts[index]
+	if attempt.State == nodeCompleted {
+		return false, nil
+	}
+	if attempt.State != nodeActive || len(attempt.Votes) != 0 {
+		return false, conflict("node_not_active", "只有进行中的自动节点可由联动完成")
+	}
+	startCause, err := checkRecordNodeCompletionStart(ctx, access, before, true)
+	if err != nil {
+		return false, err
+	}
+	finishCause, err := checkPlanActivityPredecessors(ctx, tx, actor.TenantID, projectID, before.ID, identity.nodeID, false, true, true)
+	if err != nil {
+		return false, err
+	}
+	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, CrossSpaceFlowTarget{NodeID: identity.nodeID}, true)
+	if err != nil {
+		return false, err
+	}
+	proofCause, err := checkPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before,
+		identity.nodeID, flow.NodeFlow.Nodes[nodeIndex].PlanDeliverables, nil, true)
+	if err != nil {
+		return false, err
+	}
+	activationCause, err := recordNodeActivationAutomationCause(ctx, tx, actor.TenantID, projectID, before, *attempt)
+	if err != nil {
+		return false, err
+	}
+	for _, cause := range []automationCause{startCause, finishCause, spaceCause, proofCause, activationCause} {
+		actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
+	}
+	access.actor = actor
+	graph := compileRecordNodeGraph(*flow.NodeFlow)
+	mutation := recordNodeMutation{record: before, openedFrom: len(state.Attempts), collectAutomationCause: true}
+	now := nodeActionTime()
+	attempt.finish(graph.outgoing[identity.nodeID], before.Values, now)
+	mutation.captureCompletion(attempt, false)
+	if err := advanceRecordNodeStartsWithCauses(ctx, tx, actor.TenantID, projectID, before.ID, graph, &state, current, now, true); err != nil {
+		return false, err
+	}
+	if err := commitRecordNodeMutation(ctx, access, before, flow, state, current, &mutation, true); err != nil {
+		return false, err
+	}
+	actor.automationCause = mutation.automationCause
+	_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+	return err == nil, err
+}
+
+func commitRecordNodeMutation(ctx context.Context, access recordAccess, before Record, flow recordFlowSnapshot,
+	state recordNodeState, current map[string]int, mutation *recordNodeMutation, confirming bool) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	mutation.record.Status = state.status(flow, current)
+	cause, err := checkRecordNodeMutationFinish(ctx, access, before, *mutation, confirming)
+	if err != nil {
+		return err
+	}
+	actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
+	access.actor = actor
+	wakeActor := actor
+	if identity := actor.crossSpaceSync; identity != nil {
+		identity.nodeStatusFrom, identity.nodeStatusTo = before.Status, mutation.record.Status
+		identity.nodeActivations = make(map[string]int)
+		for _, attempt := range state.Attempts[mutation.openedFrom:] {
+			if attempt.State == nodeActive {
+				identity.nodeActivations[attempt.NodeID] = attempt.Attempt
+			}
+		}
+		wakeActor = Principal{TenantID: actor.TenantID, RequestID: crossProjectNodeStartActorID, crossProjectNodeStart: true}
+	}
+	if err := persistRecordNodeMutation(ctx, access, before, state, mutation); err != nil {
+		return err
+	}
+	if err := access.requireRecordAudienceAfterWrite(ctx, before.ID); err != nil {
+		return err
+	}
+	if wakeActor.canInheritAutomationCause() {
+		wakeActor.automationCause = mutation.automationCause
+	}
+	return wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, mutation.record, mutation.collectAutomationCause)
+}
+
+func checkRecordNodeMutationFinish(ctx context.Context, access recordAccess, before Record, mutation recordNodeMutation,
+	confirming bool) (automationCause, error) {
+	if !enteredRecordDone(before, mutation.record) {
+		return automationCause{}, nil
+	}
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	var predecessorCause automationCause
+	if confirming {
+		var err error
+		predecessorCause, err = checkTaskPredecessors(ctx, tx, actor.TenantID, projectID, before, false, true, mutation.collectAutomationCause)
+		if err != nil {
+			return automationCause{}, err
+		}
+	}
+	deliverableCause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before, nil, mutation.collectAutomationCause)
+	return mergeAutomationCause(predecessorCause, deliverableCause), err
+}
+
+func recordNodeMutationFinishesActivity(before Record, mutation recordNodeMutation) bool {
+	return mutation.completionData != nil && enteredRecordDone(before, mutation.record)
+}
+
+func validateRecordNodeAction(input RecordNodeActionInput) error {
+	if input.Revision < 1 || input.Attempt < 1 {
+		return invalid("invalid_node_action", "提交有效的工作项修订号和节点处理轮次")
+	}
+	switch input.Action {
+	case "confirm":
+		if input.TargetNodeID != "" || input.Reason != "" {
+			return invalid("invalid_node_action", "确认节点时无需填写退回目标或原因")
+		}
+	case "return":
+		if !configIdentifier.MatchString(input.TargetNodeID) || !configText(input.Reason, 1000) || input.Values != nil {
+			return invalid("invalid_node_return", "退回时须选择上游节点、填写最多 1000 字的原因，并省略节点表单")
+		}
+	case recordNodeOverrideAction:
+		if input.TargetNodeID != "" || !configText(input.Reason, 1000) {
+			return invalid("invalid_node_confirmation_override", "代为完成节点时须填写 1 至 1000 字的原因，并省略退回目标")
+		}
+	default:
+		return invalid("invalid_node_action", "请选择确认、退回或代为完成操作")
+	}
+	return nil
+}
+
+func canBusinessLineDelegateNodeAction(role string, node SpaceWorkflowNode) bool {
+	return role == businessLineNodeSuperAdmin || (role == businessLineNodeAdmin && !node.Restricted)
+}
+
+type recordNodeMutation struct {
+	record                 Record
+	event                  string
+	data                   map[string]any
+	completionData         map[string]any
+	openedFrom             int
+	privateChanges         []RecordHistoryChange
+	overrideReason         string
+	collectAutomationCause bool
+	automationCause        automationCause
+}
+
+func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt, overriding bool) {
+	mutation.completionData = map[string]any{
+		"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": mutation.record.WorkflowID,
+		"selectedSuccessorIds": attempt.SelectedSuccessorIDs,
+	}
+	if overriding {
+		mutation.completionData["confirmationOverridden"] = true
+	}
+	addRecordDefinitionEventSource(mutation.completionData, mutation.record)
+}
+
+func recordNodeConfirmation(attempt RecordNodeAttempt, memberID, completion string, eligible map[string]bool) (alreadyConfirmed, complete bool) {
+	confirmed := attempt.confirmedMembers()
+	alreadyConfirmed = slices.Contains(confirmed, memberID)
+	confirmedCount := 0
+	for _, id := range confirmed {
+		if eligible[id] {
+			confirmedCount++
+		}
+	}
+	if !alreadyConfirmed {
+		confirmedCount++
+	}
+	return alreadyConfirmed, completion == "any" || confirmedCount == len(eligible)
+}
+
+func recordNodeRoleRequired() error {
+	return &Error{Code: "node_role_required", Message: "当前成员须分配到此节点的负责人角色", Status: 403}
+}
+
+func recordNodeRoleUnassigned() error {
+	return conflict("node_role_unassigned", "会签节点的每个负责人角色须至少分配一名具有项目写权限的成员")
+}
+
+func recordNodeAssigneeRequired() error {
+	return &Error{Code: "node_assignee_required", Message: "当前成员须分配为此节点的负责人", Status: 403}
+}
+
+func recordNodeOwnerRequired(node SpaceWorkflowNode) error {
+	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+		return recordNodeRoleRequired()
+	}
+	return recordNodeAssigneeRequired()
+}
+
+func recordNodeOwnerUnassigned(node SpaceWorkflowNode) error {
+	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+		return recordNodeRoleUnassigned()
+	}
+	return conflict("node_assignee_unassigned", "请先为会签节点分配至少一名有效负责人")
+}
+
+func checkRecordNodeConfirmation(attempt RecordNodeAttempt, memberID, completion string, eligible map[string]bool, hasValues bool) (alreadyConfirmed, complete bool, err error) {
+	alreadyConfirmed, complete = recordNodeConfirmation(attempt, memberID, completion, eligible)
+	if alreadyConfirmed && !complete {
+		return false, false, conflict("node_already_confirmed", "当前成员已确认本轮节点")
+	}
+	if !complete && hasValues {
+		return false, false, invalid("node_values_requires_completion", "只可在完成节点的最后一次确认中提交表单")
+	}
+	return alreadyConfirmed, complete, nil
+}
+
+func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAccess, configRevision int64,
+	input RecordNodeActionInput, form *RecordTransitionForm, node SpaceWorkflowNode, eligible map[string]bool,
+	graph recordNodeGraph, state *recordNodeState, current map[string]int, index int) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	attempt := &state.Attempts[index]
+	overriding := input.Action == recordNodeOverrideAction
+	alreadyConfirmed, complete := false, true
+	if !overriding {
+		var err error
+		alreadyConfirmed, complete, err = checkRecordNodeConfirmation(*attempt, actor.MemberID, node.Completion, eligible, len(input.Values) > 0)
+		if err != nil {
+			return err
+		}
+	}
+	branchValues := mutation.record.Values
+	if complete {
+		if err := validatePlanActivityPredecessors(ctx, tx, actor.TenantID, projectID, mutation.record.ID, node.ID, false, true); err != nil {
+			return err
+		}
+		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID, projectID, configRevision,
+			actor.MemberID, mutation.record, UpdateRecordInput{TransitionValues: input.Values}, form, nil)
+		if err != nil {
+			return err
+		}
+		if err := requireCrossSpaceFlowPrerequisites(ctx, access, mutation.record.ID, CrossSpaceFlowTarget{NodeID: node.ID}); err != nil {
+			return err
+		}
+		if err := requirePlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, mutation.record, node.ID, node.PlanDeliverables); err != nil {
+			return err
+		}
+		if err := access.requireRecordNodeWorkTime(ctx, mutation.record.ID, node, attempt.Attempt); err != nil {
+			return err
+		}
+		mutation.record.Values = values
+		mutation.privateChanges = historical
+		// The pinned branch can read a historical submission that the current field no longer accepts.
+		branchValues = recordTransitionBranchValues(values, historical)
+	}
+	now := nodeActionTime()
+	if overriding {
+		attempt.finish(graph.outgoing[node.ID], branchValues, now)
+		mutation.event = recordNodeConfirmationOverrideEvent
+		mutation.overrideReason = input.Reason
+	} else {
+		attempt.confirm(actor.MemberID, alreadyConfirmed, complete, graph.outgoing[node.ID], branchValues, now)
+		if !alreadyConfirmed {
+			mutation.event = "work_item.node_confirmed"
+			mutation.data["completed"] = complete
+		}
+	}
+	if complete {
+		mutation.captureCompletion(attempt, overriding)
+		return advanceRecordNodeStarts(ctx, tx, actor.TenantID, projectID, mutation.record.ID, graph, state, current, now)
+	}
+	return nil
+}
+
+func (mutation *recordNodeMutation) returnTo(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, input RecordNodeActionInput, node SpaceWorkflowNode,
+	graph recordNodeGraph, delegationRole string, state *recordNodeState, current map[string]int, index int) error {
+	if err := graph.markReturn(state, current, index, node, actor.MemberID, input); err != nil {
+		return err
+	}
+	if !graph.delegatedReturnAllowed(*state, current, input.TargetNodeID, delegationRole) {
+		return &Error{Code: "business_line_node_return_forbidden", Message: "此退回影响限制节点，须具有业务线超级管理员权限", Status: 403}
+	}
+	now := nodeActionTime()
+	graph.invalidateReturnPath(state, current, input.TargetNodeID, now)
+	mutation.event = "work_item.node_returned"
+	mutation.data["targetNodeId"] = input.TargetNodeID
+	mutation.data["targetAttempt"] = state.nextAttempt(input.TargetNodeID)
+	reason, _ := json.Marshal(input.Reason)
+	mutation.privateChanges = []RecordHistoryChange{{Field: "node_return_reason", After: reason}}
+	return advanceRecordNodeStarts(ctx, tx, actor.TenantID, projectID, mutation.record.ID, graph, state, current, now)
+}
+
+func persistRecordNodeMutation(ctx context.Context, access recordAccess, before Record,
+	state recordNodeState, mutation *recordNodeMutation) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	record := &mutation.record
+	attributes, err := json.Marshal(record.Values)
+	if err != nil {
+		return err
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE records SET status = $4, attributes = $5, revision = revision + 1
+		WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND revision = $6 AND archived_at IS NULL RETURNING revision`,
+		actor.TenantID, projectID, record.ID, record.Status, string(attributes), before.Revision).Scan(&record.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	if err != nil {
+		return err
+	}
+	fieldIDs := changedRecordFields(before.Values, record.Values)
+	if err := claimRecordAttachments(ctx, tx, actor, projectID, *record, fieldIDs); err != nil {
+		return err
+	}
+	if err := saveRecordNodeState(ctx, tx, actor.TenantID, projectID, record.ID, state); err != nil {
+		return err
+	}
+	// The final node can itself be the task's prerequisite. Check against the
+	// candidate ledger inside the same transaction, before emitting events.
+	if recordNodeMutationFinishesActivity(before, *mutation) {
+		cause, err := checkPlanActivityPredecessors(ctx, tx, actor.TenantID, projectID, record.ID, "", false, true, mutation.collectAutomationCause)
+		if err != nil {
+			return err
+		}
+		actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
+	}
+	mutation.automationCause = actor.automationCause
+	resource := recordResource(*record)
+	if mutation.event != "" {
+		var changes []RecordHistoryChange
+		if mutation.completionData == nil {
+			changes = mutation.privateChanges
+		}
+		if mutation.overrideReason != "" {
+			reason, _ := json.Marshal(mutation.overrideReason)
+			changes = []RecordHistoryChange{{Field: nodeConfirmationOverrideReasonField, After: reason}}
+		}
+		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, changes); err != nil {
+			return err
+		}
+	}
+	if mutation.completionData != nil {
+		if err := appendEventWithChanges(ctx, tx, actor, projectID, "work_item.node_completed", resource,
+			mutation.completionData, mutation.privateChanges); err != nil {
+			return err
+		}
+	}
+	if err := appendRecordNodeStarts(ctx, tx, actor, projectID, *record, state.Attempts[mutation.openedFrom:]); err != nil {
+		return err
+	}
+	if len(fieldIDs) > 0 {
+		if err := appendEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", resource,
+			map[string]any{"titleChanged": false, "fieldIds": fieldIDs}, recordContentChanges(before, *record, fieldIDs)); err != nil {
+			return err
+		}
+	}
+	if before.Status != record.Status {
+		if err := appendEvent(ctx, tx, actor, projectID, "work_item.status_changed", resource,
+			map[string]any{"previousStatus": before.Status, "status": record.Status}); err != nil {
+			return err
+		}
+	}
+	if len(fieldIDs) == 0 {
+		return nil
+	}
+	// Use persisted fields and the new attempt states, including any just completed or skipped.
+	refills, err := refillRecordNodeAssigneeDefaults(ctx, access, before, *record, "", "")
+	if err != nil {
+		return err
+	}
+	return appendRecordNodeAssigneeRefillEvents(ctx, tx, actor, projectID, *record, refills)
+}

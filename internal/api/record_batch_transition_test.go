@@ -1,0 +1,150 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+const (
+	batchTransitionPreviewPath = "/open/v1/projects/project/records/batch-transition:preview"
+	batchTransitionApplyPath   = "/open/v1/projects/project/records/batch-transition:apply"
+	batchTransitionHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":3,"status":"ready","transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":7,"status":"done","transitionValues":{"files":["upload-id"]}}]`
+)
+
+type batchTransitionHTTPTestStore struct {
+	applicationHTTPTestStore
+	actor   store.Principal
+	project string
+	input   store.RecordBatchTransitionInput
+	preview int
+	apply   int
+}
+
+func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error) {
+	s.actor, s.project, s.input = actor, projectID, input
+	s.preview++
+	return store.RecordBatchUpdatePreview{
+		ConfigRevision: 2, CanApply: true, PreviewHash: batchTransitionHash,
+		Items: []store.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "work", Allowed: true, WillArchive: true}},
+	}, nil
+}
+
+func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdateResult, error) {
+	s.actor, s.project, s.input = actor, projectID, input
+	s.apply++
+	return store.RecordBatchUpdateResult{ConfigRevision: 2, Items: []store.RecordBatchUpdateItem{{ID: "issue", Revision: 4}, {ID: "work", Revision: 8}}}, nil
+}
+
+func serveBatchTransitionRequest(server http.Handler, path, token, body string, keys ...string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	for _, key := range keys {
+		request.Header.Add("Idempotency-Key", key)
+	}
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	return response
+}
+
+func TestBatchTransitionMemberRoutes(t *testing.T) {
+	data := &batchTransitionHTTPTestStore{}
+	server := testServer(t, data, false)
+	preview := batchTransitionBody + `}`
+	apply := batchTransitionBody + `,"previewHash":"` + batchTransitionHash + `"}`
+	for path, body := range map[string]string{batchTransitionPreviewPath: preview, batchTransitionApplyPath: apply} {
+		for _, denied := range []struct {
+			token  string
+			status int
+			code   string
+		}{{"", http.StatusUnauthorized, "unauthenticated"}, {oauthTestAccessToken, http.StatusForbidden, "application_operation_forbidden"}} {
+			response := serveBatchTransitionRequest(server, path, denied.token, body)
+			if response.Code != denied.status || !strings.Contains(response.Body.String(), denied.code) {
+				t.Fatalf("%s: HTTP %d %s, want %d %s", path, response.Code, response.Body, denied.status, denied.code)
+			}
+		}
+	}
+	if data.preview != 0 || data.apply != 0 {
+		t.Fatal("unauthorized requests reached storage")
+	}
+	response := serveBatchTransitionRequest(server, batchTransitionPreviewPath, testToken, preview)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(response.Body.String(), `"willArchive":true`) || !strings.Contains(response.Body.String(), batchTransitionHash) {
+		t.Fatalf("preview returned HTTP %d %s, headers %v", response.Code, response.Body, response.Header())
+	}
+	if data.preview != 1 || data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.actor.RequestID == "" ||
+		data.project != "project" || data.input.ExpectedConfigRevision != 2 || data.input.PreviewHash != "" || data.input.IdempotencyKey != "" {
+		t.Fatalf("preview lost principal or input: %+v %s %+v", data.actor, data.project, data.input)
+	}
+	items := data.input.Items
+	if len(items) != 2 || items[0].ID != "issue" || items[0].Revision != 3 || items[0].Status != "ready" ||
+		string(items[0].TransitionValues["amount"]) != "9007199254740993" || string(items[0].TransitionValues["optional"]) != "null" ||
+		items[1].ID != "work" || items[1].Revision != 7 || items[1].Status != "done" || string(items[1].TransitionValues["files"]) != `["upload-id"]` ||
+		strings.Contains(response.Body.String(), "private answer") || strings.Contains(response.Body.String(), "upload-id") {
+		t.Fatalf("incorrect item inputs or preview projection: %+v, %s", items, response.Body)
+	}
+	response = serveBatchTransitionRequest(server, batchTransitionApplyPath, testToken, apply, "confirm.once")
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(response.Body.String(), `"revision":8`) || strings.Contains(response.Body.String(), "private answer") ||
+		data.apply != 1 || data.input.PreviewHash != batchTransitionHash || data.input.IdempotencyKey != "confirm.once" {
+		t.Fatalf("apply returned HTTP %d %s with input %+v", response.Code, response.Body, data.input)
+	}
+}
+
+func TestBatchTransitionRejectsInvalidRequests(t *testing.T) {
+	data := &batchTransitionHTTPTestStore{}
+	server := testServer(t, data, false)
+	fields := make(map[string]bool, 81)
+	for index := range 81 {
+		fields[fmt.Sprintf("field-%d", index)] = true
+	}
+	tooManyFields, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyForItem := func(item string) string { return `{"expectedConfigRevision":2,"items":[` + item + `]}` }
+	apply := batchTransitionBody + `,"previewHash":"` + batchTransitionHash + `"}`
+	for _, trial := range []struct {
+		name, path, body, code string
+		status                 int
+		keys                   []string
+	}{
+		{"hash on preview", batchTransitionPreviewPath, apply, "invalid_json", 400, nil},
+		{"unknown item property", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","values":{}}`), "invalid_json", 400, nil},
+		{"duplicate status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"open","status":"done"}`), "invalid_json", 400, nil},
+		{"null field map", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":null}`), "invalid_json", 400, nil},
+		{"duplicate field key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"note":null,"note":"different"}}`), "invalid_json", 400, nil},
+		{"ambiguous nested key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"group":[{"choice":"a","Choice":"b"}]}}`), "invalid_json", 400, nil},
+		{"missing status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1}`), "invalid_record_batch_transition", 400, nil},
+		{"invalid status identifier", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"ready now"}`), "invalid_record_batch_transition", 400, nil},
+		{"invalid item revision", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":0,"status":"done"}`), "invalid_record_batch_transition", 400, nil},
+		{"missing configuration revision", batchTransitionPreviewPath, `{"items":[{"id":"a","revision":1,"status":"done"}]}`, "invalid_record_batch_transition", 400, nil},
+		{"duplicate item", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done"},{"id":"a","revision":2,"status":"ready"}`), "invalid_record_batch_transition", 400, nil},
+		{"too many items", batchTransitionPreviewPath, bodyForItem(strings.Repeat(`{"id":"a","revision":1,"status":"done"},`, 50) + `{"id":"b","revision":1,"status":"done"}`), "invalid_record_batch_transition", 400, nil},
+		{"too many form fields", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":` + string(tooManyFields) + `}`), "invalid_fields", 400, nil},
+		{"oversized body", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"note":"` + strings.Repeat("x", maxRecordValueJSONBody) + `"}}`), "body_too_large", 413, nil},
+		{"missing confirmation", batchTransitionApplyPath, batchTransitionBody + `}`, "invalid_record_batch_preview", 409, nil},
+		{"invalid confirmation", batchTransitionApplyPath, strings.Replace(apply, batchTransitionHash, strings.ToUpper(batchTransitionHash), 1), "invalid_record_batch_preview", 409, nil},
+		{"duplicate idempotency header", batchTransitionApplyPath, apply, "invalid_idempotency_key", 400, []string{"one", "two"}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			response := serveBatchTransitionRequest(server, trial.path, testToken, trial.body, trial.keys...)
+			if response.Code != trial.status || !strings.Contains(response.Body.String(), `"code":"`+trial.code+`"`) {
+				t.Fatalf("HTTP %d %s, want %d %s", response.Code, response.Body, trial.status, trial.code)
+			}
+		})
+	}
+	if data.preview != 0 || data.apply != 0 {
+		t.Fatal("invalid requests reached storage")
+	}
+}

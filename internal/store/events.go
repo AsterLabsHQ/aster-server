@@ -1,0 +1,325 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type eventResource struct {
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Revision int64  `json:"revision,omitempty"`
+}
+
+type eventActor struct {
+	Kind                    string `json:"kind"`
+	MemberID                string `json:"memberId,omitempty"`
+	AppID                   string `json:"applicationId,omitempty"`
+	InstallationID          string `json:"installationId,omitempty"`
+	AutomationRunID         string `json:"automationRunId,omitempty"`
+	CrossSpaceSyncJobID     string `json:"crossSpaceSyncJobId,omitempty"`
+	SpaceTemplateSyncLinkID string `json:"spaceTemplateSyncLinkId,omitempty"`
+}
+
+func principalEventActor(principal Principal) eventActor {
+	if principal.crossSpaceSync != nil {
+		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
+	}
+	if principal.crossProjectNodeStart || principal.deliverableAutomaticNode {
+		return eventActor{Kind: "system"}
+	}
+	if principal.spaceTemplateSyncLinkID != "" {
+		return eventActor{Kind: "system", SpaceTemplateSyncLinkID: principal.spaceTemplateSyncLinkID}
+	}
+	if principal.IsApplication() {
+		actor := eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}
+		if principal.automation != nil {
+			actor.AutomationRunID = principal.automation.runID
+		}
+		return actor
+	}
+	return eventActor{Kind: "member", MemberID: principal.MemberID}
+}
+
+type eventEnvelope struct {
+	EventID       string        `json:"event_id"`
+	Type          string        `json:"type"`
+	SchemaVersion int           `json:"schema_version"`
+	OccurredAt    time.Time     `json:"occurred_at"`
+	TenantID      string        `json:"tenant_id"`
+	ProjectID     string        `json:"project_id"`
+	Actor         eventActor    `json:"actor"`
+	Resource      eventResource `json:"resource"`
+	Data          any           `json:"data"`
+}
+
+func recordResource(record Record) eventResource {
+	return eventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
+}
+
+func appendEvent(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string, resource eventResource, data any) error {
+	return appendEventWithChanges(ctx, tx, principal, projectID, eventType, resource, data, nil)
+}
+
+func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string, resource eventResource, data any, changes []RecordHistoryChange) error {
+	requestID := principal.RequestID
+	if identity := principal.crossSpaceSync; identity != nil {
+		if identity.tx != tx || identity.projectID != projectID || identity.recordID != resource.ID ||
+			identity.jobID == "" || (resource.Type != "work_item" && (identity.assignment == nil || resource.Type != "work_item_plan")) {
+			return errors.New("cross-space sync audit outside job scope")
+		}
+		switch {
+		case identity.assignment != nil:
+			if !validCrossSpaceNodeSyncAudit(identity, eventType, resource, data, changes) {
+				return errors.New("cross-space sync audit contains an event outside node assignment job scope")
+			}
+		case eventType == recordNodeAssigneesChangedEvent:
+			if !identity.permitsAssigneeRefill(resource, data, changes) {
+				return errors.New("cross-space sync audit contains an assignee refill outside job scope")
+			}
+		case identity.nodeID != "":
+			if !validCrossSpaceNodeAudit(identity, eventType, data, changes) {
+				return errors.New("cross-space sync audit contains an event outside node job scope")
+			}
+		case identity.transitionTo != "":
+			if eventType == "work_item.archived" && identity.permitsTransitionArchive(resource, data, changes) {
+				break
+			}
+			transition, ok := data.(map[string]any)
+			if !ok || eventType != "work_item.status_changed" || len(changes) != 0 ||
+				transition["previousStatus"] != identity.transitionFrom || transition["status"] != identity.transitionTo {
+				return errors.New("cross-space sync audit contains a transition outside job scope")
+			}
+		default:
+			if eventType != "work_item.updated" || len(changes) == 0 {
+				return errors.New("cross-space sync audit outside field job scope")
+			}
+			for _, change := range changes {
+				if change.Field != "value" || !identity.fieldIDs[change.FieldID] {
+					return errors.New("cross-space sync audit contains a field outside job scope")
+				}
+			}
+		}
+		requestID = identity.jobID
+	}
+	if identity := principal.automation; identity != nil {
+		if identity.tx != tx || identity.projectID != projectID || identity.runID == "" {
+			return automationAuthorityUnavailable()
+		}
+		if requestID == "" {
+			requestID = identity.runID
+		}
+	}
+	event := eventEnvelope{
+		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
+		TenantID: principal.TenantID, ProjectID: projectID, Actor: principalEventActor(principal), Resource: resource, Data: data,
+	}
+	details, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	publicPayload, err := snapshotCustomerEvent(ctx, tx, event, payload)
+	if err != nil {
+		return err
+	}
+	client := entInTransaction(tx)
+	audit := client.AuditEvent.Create().
+		SetID(event.EventID).
+		SetTenantID(principal.TenantID).
+		SetProjectID(projectID).
+		SetNillableActorMemberID(eventActorID(event.Actor.MemberID)).
+		SetNillableActorApplicationID(eventActorID(event.Actor.AppID)).
+		SetNillableActorInstallationID(eventActorID(event.Actor.InstallationID)).
+		SetNillableActorAutomationRunID(eventActorID(event.Actor.AutomationRunID)).
+		SetNillableActorCrossSpaceSyncJobID(eventActorID(event.Actor.CrossSpaceSyncJobID)).
+		SetNillableCausedByAutomationProjectID(eventActorID(principal.automationCause.ProjectID)).
+		SetNillableCausedByAutomationRunID(eventActorID(principal.automationCause.RunID)).
+		SetRequestID(requestID).
+		SetEventType(eventType).
+		SetResourceType(resource.Type).
+		SetResourceID(resource.ID).
+		SetDetails(details).
+		SetOccurredAt(event.OccurredAt)
+	if resource.Revision != 0 {
+		audit.SetResourceRevision(resource.Revision)
+	}
+	if len(changes) > 0 {
+		encoded, err := json.Marshal(changes)
+		if err != nil {
+			return err
+		}
+		audit.SetPrivateChanges(encoded)
+	}
+	if err := audit.Exec(ctx); err != nil {
+		return err
+	}
+	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.
+	outbox := client.OutboxEvent.Create().
+		SetEventID(event.EventID).
+		SetTenantID(event.TenantID).
+		SetProjectID(event.ProjectID).
+		SetEventType(event.Type).
+		SetSchemaVersion(event.SchemaVersion).
+		SetPayload(payload).
+		SetOccurredAt(event.OccurredAt).
+		SetCustomerVisible(publicPayload != nil)
+	if publicPayload != nil {
+		outbox.SetCustomerPayload(publicPayload)
+	}
+	if err := outbox.Exec(ctx); err != nil {
+		return err
+	}
+	switch eventType {
+	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
+		if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {
+			return err
+		}
+	}
+	if publicPayload != nil && isCrossSpaceLinkEvent(eventType) {
+		// The link command holds both project locks through outbox and grant snapshot insertion.
+		_, err = tx.ExecContext(ctx, `SELECT capture_cross_space_event_authorizations($1, $2,
+			$3::jsonb #>> '{data,sourceProjectId}', $3::jsonb #>> '{data,targetProjectId}')`,
+			event.TenantID, event.EventID, string(publicPayload))
+		if err != nil {
+			return err
+		}
+	}
+	if isCrossSpaceLinkEvent(eventType) {
+		return enqueueCrossSpaceFlowOnLinkChange(ctx, tx, principal.TenantID, projectID, event.EventID, data)
+	}
+	if eventType == "work_item.node_activated" {
+		if err := enqueueCrossSpaceFlowOnArrival(ctx, tx, principal.TenantID, projectID, event.EventID, resource, data); err != nil {
+			return err
+		}
+	}
+	if eventType == "work_item.workflow_migrated" {
+		return enqueueCrossSpaceFlowTargetWake(ctx, tx, principal.TenantID, projectID, resource.ID, event.EventID, "", crossSpaceFlowEvent{})
+	}
+	if publicPayload != nil && eventType == "work_item.updated" && principal.crossSpaceSync == nil && principal.automation == nil {
+		var audience struct {
+			Data struct {
+				FieldIDs []string `json:"fieldIds"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(publicPayload, &audience); err != nil {
+			return err
+		}
+		fieldIDs := make([]string, 0, len(changes))
+		for _, change := range changes {
+			if change.Field == "value" && slices.Contains(audience.Data.FieldIDs, change.FieldID) {
+				fieldIDs = append(fieldIDs, change.FieldID)
+			}
+		}
+		if len(fieldIDs) != 0 {
+			return enqueueCrossSpaceSync(ctx, tx, principal, projectID, resource.ID, event.EventID, resource.Revision, fieldIDs)
+		}
+	}
+	if publicPayload != nil {
+		switch eventType {
+		case "work_item.status_changed", "work_item.node_activated", "work_item.node_completed":
+			return enqueueCrossSpaceFlow(ctx, tx, principal, projectID, eventType, resource, event.EventID, data)
+		}
+	}
+	return nil
+}
+
+func validCrossSpaceNodeAudit(identity *crossSpaceSyncAuthority, eventType string, data any, changes []RecordHistoryChange) bool {
+	event, ok := data.(map[string]any)
+	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 || identity.transitionTo != "" || len(identity.fieldIDs) != 0 {
+		return false
+	}
+	switch eventType {
+	case "work_item.node_completed":
+		return event["nodeId"] == identity.nodeID && event["attempt"] == identity.nodeAttempt && event["workflowId"] == identity.nodeWorkflowID
+	case "work_item.node_activated":
+		nodeID, _ := event["nodeId"].(string)
+		attempt, _ := event["attempt"].(int)
+		return attempt > 0 && identity.nodeActivations[nodeID] == attempt && event["workflowId"] == identity.nodeWorkflowID
+	case "work_item.status_changed":
+		from, _ := event["previousStatus"].(string)
+		to, _ := event["status"].(string)
+		return from != to && from == identity.nodeStatusFrom && to == identity.nodeStatusTo
+	default:
+		return false
+	}
+}
+
+func eventActorID(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
+}
+
+func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventEnvelope, payload []byte) (json.RawMessage, error) {
+	if _, supported := subscriptionEventTypes[event.Type]; !supported {
+		return nil, nil
+	}
+	projected, err := projectSubscriptionEvent(payload)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(projected)
+	if err != nil {
+		return nil, err
+	}
+	var snapshot []byte
+	projector := `SELECT project_customer_event($1, $2, $3, $4::jsonb)`
+	if isRecordRecycleEvent(event.Type) {
+		projector = `SELECT project_customer_record_recycle_event($1, $2, $3, $4::jsonb, true)`
+	}
+	err = tx.QueryRowContext(ctx, projector,
+		event.TenantID, event.ProjectID, event.Type, string(encoded)).Scan(&snapshot)
+	if err != nil || snapshot == nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+func (s *Store) write(ctx context.Context, principal Principal, projectID string, fn func(*sql.Tx, int64) error) error {
+	return s.writeProject(ctx, principal, projectID, "", fn)
+}
+
+func (s *Store) writeProject(ctx context.Context, principal Principal, projectID, applicationScope string, fn func(*sql.Tx, int64) error) error {
+	return s.writeProjectWithTenantGuard(ctx, principal, projectID, applicationScope, false, fn)
+}
+
+func (s *Store) writeProjectWithTenantGuard(ctx context.Context, principal Principal, projectID, applicationScope string, guardTenant bool, fn func(*sql.Tx, int64) error) error {
+	return s.writeProjectWithTenantGuardOptions(ctx, principal, projectID, applicationScope, guardTenant, nil, fn)
+}
+
+func (s *Store) writeProjectWithTenantGuardOptions(ctx context.Context, principal Principal, projectID, applicationScope string,
+	guardTenant bool, options *sql.TxOptions, fn func(*sql.Tx, int64) error,
+) error {
+	tx, err := s.db.BeginTx(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if guardTenant {
+		if err := lockTenantDirectory(ctx, tx, principal.TenantID, false); err != nil {
+			return err
+		}
+	}
+	revision, err := projectRevisionForScope(ctx, tx, principal, projectID, applicationScope, true)
+	if err != nil {
+		return err
+	}
+	if revision == 0 {
+		return conflict("project_unpublished", "项目配置尚未发布")
+	}
+	if err := fn(tx, revision); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

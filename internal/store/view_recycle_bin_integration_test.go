@@ -1,0 +1,147 @@
+package store_test
+
+import (
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestViewRecycleBinsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	other := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.CreateSpace(ctx, admin, "视图回收空间")
+	must(t, err)
+	separate, err := repo.CreateSpace(ctx, admin, "其他视图空间")
+	must(t, err)
+	for _, member := range []store.Principal{reader, other} {
+		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
+		must(t, err)
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "视图回收项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	for _, member := range []store.Principal{reader, other} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		must(t, err)
+	}
+	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定清单条目"}, "")
+	must(t, err)
+	assertEntry := func(entry store.ViewRecycleBinEntry, id, name, visibility, by string, revision int64) {
+		t.Helper()
+		if entry.ID != id || entry.Name != name || entry.Visibility != visibility || entry.DeletedAt.IsZero() ||
+			entry.DeletedByMemberID != by || entry.Revision != revision {
+			t.Fatalf("wrong recycle entry: %+v", entry)
+		}
+	}
+	assertEmpty := func(page store.ViewRecycleBinPage) {
+		t.Helper()
+		if len(page.Items) != 0 || page.NextCursor != "" {
+			t.Fatalf("unexpected recycled views: %+v", page)
+		}
+	}
+	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "共享的固定清单", Mode: "list", TypeID: "delivery",
+		Visibility: "shared", Scope: "fixed", RecordIDs: &[]string{record.ID},
+		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}},
+	})
+	must(t, err)
+	personal, err := repo.CreateView(ctx, reader, project.ID, store.ViewInput{Name: "个人清单", Mode: "list", TypeID: "delivery", Visibility: "private"})
+	must(t, err)
+	second, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "另一个共享清单", Mode: "list", TypeID: "delivery", Visibility: "shared"})
+	must(t, err)
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, second.ID, second.Revision))
+	must(t, repo.DeleteView(ctx, reader, project.ID, personal.ID, personal.Revision))
+	_, err = repo.View(ctx, reader, project.ID, shared.ID)
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	active, err := repo.Views(ctx, admin, project.ID)
+	must(t, err)
+	if len(active) != 0 {
+		t.Fatalf("deleted views still appear in active list: %+v", active)
+	}
+	page, err := repo.ViewRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1})
+	must(t, err)
+	if len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatalf("project recycle bin did not page: %+v", page)
+	}
+	assertEntry(page.Items[0], second.ID, second.Name, "shared", admin.MemberID, second.Revision+1)
+	_, err = repo.ViewRecycleBin(ctx, other, project.ID, store.RecordPageQuery{Cursor: page.NextCursor})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	next, err := repo.ViewRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
+	must(t, err)
+	if len(next.Items) != 1 || next.NextCursor != "" {
+		t.Fatalf("unstable recycle pagination: %+v", next)
+	}
+	assertEntry(next.Items[0], shared.ID, shared.Name, "shared", admin.MemberID, shared.Revision+1)
+	mine, err := repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(mine.Items) != 1 {
+		t.Fatalf("project recycle bin leaked another owner's entry: %+v", mine)
+	}
+	assertEntry(mine.Items[0], personal.ID, personal.Name, "private", reader.MemberID, personal.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, shared.ID, shared.Revision+1)
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision)
+	requireDomainError(t, err, http.StatusConflict, "stale_view_revision")
+	restored, err := repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision+1)
+	must(t, err)
+	assertEntry(restored, shared.ID, shared.Name, "shared", admin.MemberID, shared.Revision+2)
+	fixed, err := repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
+	must(t, err)
+	if len(fixed.Items) != 1 || fixed.Items[0].ID != record.ID {
+		t.Fatalf("restoring project view lost grants or fixed membership: %+v", fixed)
+	}
+	_, err = repo.View(ctx, other, project.ID, shared.ID)
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, personal.ID, personal.Revision+1)
+	must(t, err)
+	mine, err = repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
+	must(t, err)
+	assertEmpty(mine)
+	var audited int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,resource_id)=($1,$2,$3)
+		AND event_type='project.view_restored' AND project_configuration_audit_allows(event_type,resource_type)`, admin.TenantID, project.ID, shared.ID).Scan(&audited))
+	if audited != 1 {
+		t.Fatalf("project view restoration did not enter configuration audit: %d", audited)
+	}
+
+	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "空间固定清单", Visibility: "shared", SpaceID: space.ID,
+		Scope: "fixed", Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "delivery"}},
+		Records: &[]store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: record.ID}},
+	})
+	must(t, err)
+	must(t, repo.DeletePanoramaView(ctx, admin, panorama.ID, panorama.Revision))
+	_, err = repo.PanoramaView(ctx, reader, panorama.ID)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.QueryPanoramaView(ctx, admin, panorama.ID, store.PanoramaViewQueryInput{})
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	spacePage, err := repo.PanoramaViewRecycleBin(ctx, admin, space.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(spacePage.Items) != 1 {
+		t.Fatalf("missing recycled panorama view: %+v", spacePage)
+	}
+	assertEntry(spacePage.Items[0], panorama.ID, panorama.Name, "shared", admin.MemberID, panorama.Revision+1)
+	spacePage, err = repo.PanoramaViewRecycleBin(ctx, reader, space.ID, store.RecordPageQuery{})
+	must(t, err)
+	assertEmpty(spacePage)
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, separate.ID, panorama.ID, panorama.Revision+1)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, panorama.Revision)
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
+	back, err := repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, panorama.Revision+1)
+	must(t, err)
+	assertEntry(back, panorama.ID, panorama.Name, "shared", admin.MemberID, panorama.Revision+2)
+	panoramic, err := repo.QueryPanoramaView(ctx, reader, panorama.ID, store.PanoramaViewQueryInput{})
+	must(t, err)
+	if len(panoramic.Items) != 1 || panoramic.Items[0].Record.ID != record.ID {
+		t.Fatalf("restoring panorama view lost its fixed membership: %+v", panoramic)
+	}
+}

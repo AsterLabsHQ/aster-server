@@ -1,0 +1,214 @@
+package store_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	const issuer, subject = "https://identity.example.test/users", "profile-lifecycle"
+	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
+	must(t, err)
+	var userID string
+	must(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, member.ID).Scan(&userID))
+
+	readTimestamps := func() (time.Time, time.Time, sql.NullTime) {
+		t.Helper()
+		var createdAt, updatedAt time.Time
+		var lastLogin sql.NullTime
+		must(t, db.QueryRowContext(ctx, `SELECT created_at,updated_at,last_login_at FROM users WHERE id=$1`, userID).
+			Scan(&createdAt, &updatedAt, &lastLogin))
+		return createdAt, updatedAt, lastLogin
+	}
+	createdAt, initialUpdate, lastLogin := readTimestamps()
+	if createdAt.IsZero() || !createdAt.Equal(initialUpdate) || lastLogin.Valid {
+		t.Fatalf("new account times did not match their database defaults: %v %v %+v", createdAt, initialUpdate, lastLogin)
+	}
+	var hasInitialProfile bool
+	must(t, db.QueryRowContext(ctx, `SELECT avatar_url IS NOT NULL OR locale IS NOT NULL OR time_zone IS NOT NULL FROM users WHERE id=$1`, userID).
+		Scan(&hasInitialProfile))
+	if hasInitialProfile {
+		t.Fatal("new account contained profile values that were not provided")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE users SET display_name=display_name WHERE id=$1`, userID)
+	must(t, err)
+	_, noOpUpdate, _ := readTimestamps()
+	if !noOpUpdate.Equal(initialUpdate) {
+		t.Fatal("a no-op profile write changed updated_at")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE users SET locale='zh-SG',time_zone='Asia/Singapore' WHERE id=$1`, userID)
+	must(t, err)
+	_, profileUpdate, _ := readTimestamps()
+	if !profileUpdate.After(initialUpdate) {
+		t.Fatal("a real profile write did not advance updated_at")
+	}
+
+	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, "wrong-subject", store.MemberSessionProvider{})
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = db.ExecContext(ctx, `CREATE FUNCTION fail_account_login_update() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test login persistence failure'; END;
+		$$;
+		CREATE TRIGGER reject_account_login_update BEFORE UPDATE OF last_login_at ON users FOR EACH ROW
+		EXECUTE FUNCTION fail_account_login_update()`)
+	must(t, err)
+	if _, err := repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{}); err == nil {
+		t.Fatal("session establishment succeeded with a rejected account update")
+	}
+	var count int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_sessions WHERE (tenant_id,member_id)=($1,$2)`, admin.TenantID, member.ID).
+		Scan(&count))
+	_, afterFailure, lastLogin := readTimestamps()
+	if count != 0 || lastLogin.Valid || !afterFailure.Equal(profileUpdate) {
+		t.Fatalf("failed login changed session or account state: sessions=%d lastLogin=%+v updatedAt=%v", count, lastLogin, afterFailure)
+	}
+	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_account_login_update ON users`)
+	must(t, err)
+
+	credential, err := repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{})
+	must(t, err)
+	_, err = repo.ResolveMemberSession(ctx, credential.Token)
+	must(t, err)
+	digest := sha256.Sum256([]byte(credential.Token))
+	var loginTime time.Time
+	must(t, db.QueryRowContext(ctx, `SELECT created_at FROM member_sessions WHERE digest=$1`, digest[:]).Scan(&loginTime))
+	actualCreated, actualUpdated, lastLogin := readTimestamps()
+	if !lastLogin.Valid || !lastLogin.Time.Equal(loginTime) || !actualUpdated.Equal(profileUpdate) || !actualCreated.Equal(createdAt) {
+		t.Fatalf("successful login did not preserve the exact lifecycle timings: %v %v %+v", actualCreated, actualUpdated, lastLogin)
+	}
+	var bindingCreatedAt, bindingUpdatedAt, bindingLastUsedAt, memberLastLogin time.Time
+	var revision int64
+	must(t, db.QueryRowContext(ctx, `SELECT i.created_at, i.updated_at, i.last_used_at, m.last_login_at, u.revision
+		FROM member_oidc_identities i JOIN users u ON u.id = i.user_id
+		JOIN tenant_members m ON m.user_id = u.id
+		WHERE (i.issuer, i.subject, m.tenant_id, m.id) = ($1, $2, $3, $4)`, issuer, subject, admin.TenantID, member.ID).
+		Scan(&bindingCreatedAt, &bindingUpdatedAt, &bindingLastUsedAt, &memberLastLogin, &revision))
+	if !bindingCreatedAt.Equal(bindingUpdatedAt) || !bindingLastUsedAt.Equal(loginTime) || !memberLastLogin.Equal(loginTime) || revision != 2 {
+		t.Fatalf("successful login did not atomically update last use without a profile revision: %v %v %v %v %d",
+			bindingCreatedAt, bindingUpdatedAt, bindingLastUsedAt, memberLastLogin, revision)
+	}
+	_, err = repo.SetTenantMemberActive(ctx, admin, member.ID, false)
+	must(t, err)
+	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, subject, store.MemberSessionProvider{})
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, disabledUpdate, lastLogin := readTimestamps()
+	if !lastLogin.Valid || !lastLogin.Time.Equal(loginTime) || !disabledUpdate.Equal(profileUpdate) {
+		t.Fatal("disabling a tenant membership changed global account lifecycle timings")
+	}
+}
+
+func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	other := bootstrapLocalTestPrincipal(t, db)
+	const issuer, primary, extra = "https://identity.example.test/account-lifecycle", "primary-subject", "extra-subject"
+	input := store.CreateTenantMemberInput{Name: "Account lifecycle", Issuer: issuer, Subject: primary}
+	member, err := repo.CreateTenantMember(ctx, admin, input)
+	must(t, err)
+	_, err = repo.CreateTenantMember(ctx, other, input)
+	must(t, err)
+	must(t, repo.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, extra))
+
+	login := func(tenant, subject string) store.MemberSessionCredential {
+		t.Helper()
+		credential, err := repo.CreateMemberSession(ctx, tenant, issuer, subject, store.MemberSessionProvider{})
+		must(t, err)
+		return credential
+	}
+	assertRejected := func(credential store.MemberSessionCredential) {
+		t.Helper()
+		_, err := repo.ResolveMemberSession(ctx, credential.Token)
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	}
+	first, second, unrelated := login(admin.TenantID, primary), login(other.TenantID, primary), login(admin.TenantID, extra)
+	_, err = db.ExecContext(ctx, `UPDATE member_oidc_identities SET revoked_at = clock_timestamp()
+		WHERE (issuer, subject) = ($1, $2)`, issuer, primary)
+	must(t, err)
+	assertRejected(first)
+	assertRejected(second)
+	_, err = repo.ResolveMemberSession(ctx, unrelated.Token)
+	must(t, err)
+	_, err = repo.CreateMemberSession(ctx, admin.TenantID, issuer, primary, store.MemberSessionProvider{})
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	err = repo.BindMemberOIDC(ctx, admin.TenantID, member.ID, issuer, primary)
+	requireDomainError(t, err, http.StatusConflict, "member_identity_revoked")
+	_, err = db.ExecContext(ctx, `UPDATE member_oidc_identities SET revoked_at = NULL WHERE (issuer, subject) = ($1, $2)`, issuer, primary)
+	must(t, err)
+	assertRejected(first)
+	assertRejected(second)
+	first, second = login(admin.TenantID, primary), login(other.TenantID, primary)
+
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'suspended', suspended_at = clock_timestamp()
+		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
+	must(t, err)
+	assertRejected(first)
+	assertRejected(second)
+	assertRejected(unrelated)
+	_, err = repo.CreateMemberSession(ctx, other.TenantID, issuer, primary, store.MemberSessionProvider{})
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', suspended_at = NULL
+		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
+	must(t, err)
+	assertRejected(first)
+	assertRejected(second)
+	assertRejected(unrelated)
+	login(other.TenantID, primary)
+}
+
+func TestUserContactConstraintsOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	var userID, otherID uuid.UUID
+	must(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
+		store.DemoTenantID, store.DemoMemberID).Scan(&userID))
+	must(t, db.QueryRowContext(ctx, `SELECT id FROM users WHERE id <> $1 ORDER BY id LIMIT 1`, userID).Scan(&otherID))
+	insert := func(id, owner uuid.UUID, kind, value string, primary bool) error {
+		_, err := db.ExecContext(ctx, `INSERT INTO user_contacts (id, user_id, kind, value, normalized_value, is_primary, verified_at)
+			VALUES ($1, $2, $3, $4, $4, $5, statement_timestamp())`, id, owner, kind, value, primary)
+		return err
+	}
+	nextID := func() uuid.UUID {
+		t.Helper()
+		id, err := uuid.NewV7()
+		must(t, err)
+		return id
+	}
+	assertSQLState := func(err error, state string) {
+		t.Helper()
+		var pgError *pgconn.PgError
+		if !errors.As(err, &pgError) || pgError.Code != state {
+			t.Fatalf("want SQLSTATE %s, got %v", state, err)
+		}
+	}
+	first := nextID()
+	must(t, insert(first, userID, "email", "hello@example.test", true))
+	assertSQLState(insert(nextID(), userID, "email", "another@example.test", true), "23505")
+	assertSQLState(insert(nextID(), userID, "email", "hello@example.test", false), "23505")
+	assertSQLState(insert(uuid.New(), userID, "email", "legacy@example.test", false), "23514")
+	must(t, insert(nextID(), otherID, "email", "hello@example.test", true))
+	must(t, insert(nextID(), userID, "phone", "+6591234567", true))
+	var invalidated bool
+	must(t, db.QueryRowContext(ctx, `UPDATE user_contacts SET value = 'changed@example.test', normalized_value = 'changed@example.test'
+		WHERE id = $1 RETURNING verified_at IS NULL`, first).Scan(&invalidated))
+	if !invalidated {
+		t.Fatal("editing a verified address did not clear verification")
+	}
+}

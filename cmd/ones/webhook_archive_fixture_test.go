@@ -1,0 +1,435 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"reflect"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/webhook"
+)
+
+const archiveWebhookEndpoint = "https://recovery.example.test/ones"
+
+type archiveWebhookMessage struct {
+	ID         string `json:"id"`
+	EventID    string `json:"eventId"`
+	RecordID   string `json:"recordId"`
+	BodyDigest string `json:"bodySha256"`
+}
+
+type archiveWebhookQueueRow struct {
+	ID, EventID, Status, LeaseToken, PayloadDigest string
+	Attempts, LastStatus                           int
+	Position                                       int64
+	NextAttempt, LeaseExpires, Deadline, Finished  *time.Time
+}
+
+type webhookArchiveFixture struct {
+	Suffix           string `json:"suffix"`
+	TenantID         string `json:"tenantId"`
+	ProjectID        string `json:"projectId"`
+	SubscriptionID   string `json:"subscriptionId"`
+	SecretDigest     string `json:"secretSha256"`
+	DispatchPosition int64  `json:"dispatchPosition"`
+	StartPosition    int64  `json:"startPosition"`
+	UnqueuedPosition int64  `json:"unqueuedPosition"`
+	UnqueuedEventID  string `json:"unqueuedEventId"`
+	UnqueuedRecordID string `json:"unqueuedRecordId"`
+	Messages         [3]archiveWebhookMessage
+	Queue            []archiveWebhookQueueRow
+}
+
+type webhookArchiveWitness struct {
+	Message      archiveWebhookMessage `json:"message"`
+	SecretDigest string                `json:"secretSha256"`
+}
+
+func TestWebhookArchiveRecoveryFixture(t *testing.T) {
+	mode, path := os.Getenv("ONES_WEBHOOK_RECOVERY_MODE"), os.Getenv("ONES_WEBHOOK_RECOVERY_FIXTURE")
+	if mode == "" && path == "" {
+		t.Skip("requires the isolated Webhook archive recovery drill")
+	}
+	if (mode != "seed" && mode != "source" && mode != "restore") || path == "" {
+		t.Fatal("set a valid Webhook recovery phase and fixture path")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	db, suffix := openWebhookArchiveDatabase(t, ctx, mode)
+	archiveMust(t, store.CheckRuntimeSchema(ctx, db))
+	owner, err := store.LocalBootstrapPrincipal(ctx, db)
+	archiveMust(t, err)
+	repo := store.New(db)
+	key, err := readWebhookSigningKey()
+	if err != nil || len(key) != 32 {
+		t.Fatal("the archive fixture requires its dedicated signing key")
+	}
+	if mode == "seed" {
+		fixture := seedWebhookArchive(t, ctx, db, repo, owner, suffix, key)
+		writeWebhookArchiveJSON(t, path, fixture)
+		fmt.Println("WEBHOOK_RECOVERY_SEED_OK")
+		return
+	}
+	var fixture webhookArchiveFixture
+	readWebhookArchiveJSON(t, path, &fixture)
+	if fixture.Suffix != suffix || fixture.TenantID != owner.TenantID || len(fixture.Queue) != 3 {
+		t.Fatal("Webhook recovery fixture does not belong to this scratch database pair")
+	}
+	assertWebhookArchiveSeedState(t, ctx, db, fixture)
+	if mode == "source" {
+		job := leaseWebhookArchiveJob(t, ctx, repo, fixture, fixture.UnqueuedRecordID, 1)
+		if job.Event.ID != fixture.UnqueuedEventID {
+			t.Fatal("source leased a different event after the archive snapshot")
+		}
+		witness := webhookArchiveWitness{Message: webhookArchiveMessageFor(t, job), SecretDigest: fixture.SecretDigest}
+		sendWebhookArchiveJob(t, ctx, repo, key, job, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
+		assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
+		writeWebhookArchiveJSON(t, path+".source", witness)
+		fmt.Println("WEBHOOK_RECOVERY_SOURCE_OK")
+		return
+	}
+	var witness webhookArchiveWitness
+	readWebhookArchiveJSON(t, path+".source", &witness)
+	if witness.Message.EventID != fixture.UnqueuedEventID || witness.Message.RecordID != fixture.UnqueuedRecordID ||
+		witness.SecretDigest != fixture.SecretDigest {
+		t.Fatal("post-backup source witness does not match the committed source event")
+	}
+	restoreWebhookArchive(t, ctx, db, repo, fixture, witness, key)
+	fmt.Println("WEBHOOK_RECOVERY_RESTORE_OK")
+}
+
+func openWebhookArchiveDatabase(t *testing.T, ctx context.Context, mode string) (*sql.DB, string) {
+	t.Helper()
+	config, err := pgx.ParseConfig(os.Getenv("ONES_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("invalid PostgreSQL recovery connection configuration")
+	}
+	match := regexp.MustCompile(`^ones_recovery_(src|dst)_([0-9a-f]{12})$`).FindStringSubmatch(config.Database)
+	if len(match) != 3 || (mode == "restore") != (match[1] == "dst") {
+		t.Fatal("Webhook recovery requires the uniquely named source or target scratch database for this phase")
+	}
+	role := "ones_recovery_role_" + match[2]
+	if config.User != role {
+		t.Fatal("Webhook recovery requires the scratch runtime login")
+	}
+	if ip := net.ParseIP(config.Host); ip == nil || !ip.IsLoopback() {
+		t.Fatal("Webhook recovery requires a loopback PostgreSQL address")
+	}
+	for _, fallback := range config.Fallbacks {
+		if ip := net.ParseIP(fallback.Host); ip == nil || !ip.IsLoopback() {
+			t.Fatal("Webhook recovery disallows non-loopback PostgreSQL fallbacks")
+		}
+	}
+	db := stdlib.OpenDB(*config)
+	t.Cleanup(func() { archiveMust(t, db.Close()) })
+	var matched bool
+	err = db.QueryRowContext(ctx, `SELECT current_database()=$1 AND session_user=$2 AND current_user=$2
+		AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+		FROM pg_roles WHERE rolname=current_user`, config.Database, role).Scan(&matched)
+	if err != nil || !matched {
+		t.Fatal("could not confirm a scratch PostgreSQL session under the ordinary runtime login")
+	}
+	return db, match[2]
+}
+
+func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, owner store.Principal, suffix string, key []byte) webhookArchiveFixture {
+	t.Helper()
+	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Webhook archive recovery", TemplateID: "software"})
+	archiveMust(t, err)
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+	app, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "Webhook recovery archive", Visibility: "private", Scopes: scopes})
+	archiveMust(t, err)
+	installation, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	archiveMust(t, err)
+	_, err = repo.SetApplicationProjectGrant(ctx, owner, installation.Installation.ID, project.ID, "viewer")
+	archiveMust(t, err)
+	seed := make([]byte, 32)
+	_, err = rand.Read(seed)
+	archiveMust(t, err)
+	sub, err := repo.CreateEventSubscription(ctx, owner, store.CreateEventSubscriptionInput{
+		InstallationID: installation.Installation.ID, ProjectID: project.ID,
+		EndpointURL: archiveWebhookEndpoint, SigningSeed: seed, EventTypes: []string{"work_item.created"},
+	})
+	archiveMust(t, err)
+	// Exercise enrollment transitions without sending a verification request.
+	prepared, err := repo.PrepareWebhookVerification(ctx, owner, sub.ID)
+	archiveMust(t, err)
+	_, err = repo.ActivateVerifiedWebhook(ctx, owner, prepared)
+	archiveMust(t, err)
+	fixture := webhookArchiveFixture{Suffix: suffix, TenantID: owner.TenantID, ProjectID: project.ID, SubscriptionID: sub.ID,
+		SecretDigest: webhookArchiveDigest(webhook.DeriveSecret(key, sub.ID, seed))}
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT start_position FROM event_subscriptions WHERE (tenant_id,id)=($1,$2)`,
+		fixture.TenantID, fixture.SubscriptionID).Scan(&fixture.StartPosition))
+	for index, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
+		record := createWebhookArchiveRecord(t, ctx, repo, owner, project.ID, fmt.Sprintf("Webhook archive sample %d", index+1))
+		job := leaseWebhookArchiveJob(t, ctx, repo, fixture, record.ID, 1)
+		fixture.Messages[index] = webhookArchiveMessageFor(t, job)
+		if status != 0 {
+			sendWebhookArchiveJob(t, ctx, repo, key, job, fixture.Messages[index], fixture.SecretDigest, status, 30*time.Minute)
+		} else {
+			archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET lease_expires_at=statement_timestamp()+interval '30 minutes'
+				WHERE (tenant_id,subscription_id,id,status,lease_token)=($1,$2,$3,'leased',$4)`,
+				fixture.TenantID, fixture.SubscriptionID, job.ID, job.LeaseToken)
+		}
+	}
+	fixture.Queue = readWebhookArchiveQueue(t, ctx, db, fixture)
+	assertWebhookArchiveQueuedStates(t, fixture.Queue, []string{"delivered", "retrying", "leased"}, []int{1, 1, 1})
+	if fixture.Queue[0].LastStatus != http.StatusNoContent || fixture.Queue[1].LastStatus != http.StatusServiceUnavailable ||
+		fixture.Queue[1].NextAttempt == nil || fixture.Queue[2].LeaseExpires == nil || fixture.Queue[2].LeaseToken == "" {
+		t.Fatal("source did not persist the expected delivered, retrying and leased states")
+	}
+	fixture.DispatchPosition = webhookArchiveProgress(t, ctx, db, fixture)
+	if fixture.DispatchPosition != fixture.Queue[2].Position || fixture.StartPosition >= fixture.DispatchPosition {
+		t.Fatal("source dispatch progress did not end at the third event")
+	}
+	unqueued := createWebhookArchiveRecord(t, ctx, repo, owner, project.ID, "Webhook archive committed but unqueued")
+	fixture.UnqueuedRecordID = unqueued.ID
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT position,event_id FROM event_outbox
+		WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.created') AND payload #>> '{resource,id}'=$3`,
+		fixture.TenantID, fixture.ProjectID, unqueued.ID).Scan(&fixture.UnqueuedPosition, &fixture.UnqueuedEventID))
+	if fixture.UnqueuedPosition <= fixture.DispatchPosition {
+		t.Fatal("the fourth event must be beyond the durable dispatch watermark")
+	}
+	assertWebhookArchiveSeedState(t, ctx, db, fixture)
+	return fixture
+}
+
+func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store,
+	fixture webhookArchiveFixture, witness webhookArchiveWitness, key []byte,
+) {
+	t.Helper()
+	unqueued := leaseWebhookArchiveJob(t, ctx, repo, fixture, fixture.UnqueuedRecordID, 1)
+	sendWebhookArchiveJob(t, ctx, repo, key, unqueued, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
+	assertWebhookArchiveIdle(t, ctx, repo)
+
+	retry, leased := fixture.Messages[1], fixture.Messages[2]
+	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET next_attempt_at=statement_timestamp()-interval '1 second'
+		WHERE (tenant_id,subscription_id,id,status)=($1,$2,$3,'retrying') AND deadline_at > statement_timestamp()`,
+		fixture.TenantID, fixture.SubscriptionID, retry.ID)
+	retryJob := leaseWebhookArchiveJob(t, ctx, repo, fixture, retry.RecordID, 2)
+	sendWebhookArchiveJob(t, ctx, repo, key, retryJob, retry, fixture.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveIdle(t, ctx, repo)
+
+	oldLeaseToken := fixture.Queue[2].LeaseToken
+	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET lease_expires_at=statement_timestamp()-interval '1 second'
+		WHERE (tenant_id,subscription_id,id,status,lease_token)=($1,$2,$3,'leased',$4) AND deadline_at > statement_timestamp()`,
+		fixture.TenantID, fixture.SubscriptionID, leased.ID, oldLeaseToken)
+	leaseJob := leaseWebhookArchiveJob(t, ctx, repo, fixture, leased.RecordID, 2)
+	if leaseJob.LeaseToken == oldLeaseToken {
+		t.Fatal("restored lease retained its expired token")
+	}
+	stale := leaseJob
+	stale.LeaseToken = oldLeaseToken
+	archiveMust(t, repo.FinishWebhookDelivery(ctx, stale, store.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
+	stillLeased, err := repo.CheckWebhookDelivery(ctx, leaseJob)
+	archiveMust(t, err)
+	if !stillLeased {
+		t.Fatal("a stale pre-backup acknowledgment settled the new lease")
+	}
+	sendWebhookArchiveJob(t, ctx, repo, key, leaseJob, leased, fixture.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveIdle(t, ctx, repo)
+	restored := readWebhookArchiveQueue(t, ctx, db, fixture)
+	assertWebhookArchiveQueuedStates(t, restored, []string{"delivered", "delivered", "delivered", "delivered"}, []int{1, 2, 2, 1})
+	if !reflect.DeepEqual(restored[0], fixture.Queue[0]) {
+		t.Fatal("restored worker changed the pre-backup successful delivery")
+	}
+	for _, receipt := range restored {
+		if receipt.LastStatus != http.StatusNoContent || receipt.Finished == nil || receipt.NextAttempt != nil || receipt.LeaseExpires != nil || receipt.LeaseToken != "" {
+			t.Fatal("restored queue still has unfinished deliveries")
+		}
+	}
+
+	// Re-scan retained outbox history while keeping the already acknowledged deliveries.
+	archiveExecOne(t, ctx, db, `UPDATE event_webhook_dispatch_progress SET position=$3
+		WHERE (tenant_id,subscription_id,position)=($1,$2,$4)`,
+		fixture.TenantID, fixture.SubscriptionID, fixture.StartPosition, fixture.UnqueuedPosition)
+	assertWebhookArchiveIdle(t, ctx, repo)
+	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), restored) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedPosition {
+		t.Fatal("re-enqueue did not preserve exact delivered identities and advance the dispatch watermark")
+	}
+}
+
+func createWebhookArchiveRecord(t *testing.T, ctx context.Context, repo *store.Store, owner store.Principal, id, title string) store.Record {
+	t.Helper()
+	record, err := repo.CreateRecord(ctx, owner, id, store.CreateRecordInput{TypeID: "bug", Title: title}, "")
+	archiveMust(t, err)
+	return record
+}
+
+func leaseWebhookArchiveJob(t *testing.T, ctx context.Context, repo *store.Store, fixture webhookArchiveFixture, recordID string, attempt int) store.WebhookJob {
+	t.Helper()
+	job, err := repo.LeaseWebhookDelivery(ctx)
+	archiveMust(t, err)
+	if job == nil || job.TenantID != fixture.TenantID || job.SubscriptionID != fixture.SubscriptionID ||
+		job.Event.ProjectID != fixture.ProjectID || job.Event.Resource.ID != recordID || job.Event.Type != "work_item.created" ||
+		job.Attempt != attempt || job.EndpointURL != archiveWebhookEndpoint || job.ID == "" || job.Event.ID == "" || job.LeaseToken == "" {
+		t.Fatalf("worker did not return the expected scoped delivery on attempt %d", attempt)
+	}
+	return *job
+}
+
+type archiveWebhookSender func(context.Context, string, string, []byte, []byte) (int, time.Duration, error)
+
+func (send archiveWebhookSender) Send(ctx context.Context, endpoint, id string, secret, payload []byte) (int, time.Duration, error) {
+	return send(ctx, endpoint, id, secret, payload)
+}
+
+func sendWebhookArchiveJob(t *testing.T, ctx context.Context, repo *store.Store, key []byte, job store.WebhookJob,
+	message archiveWebhookMessage, secretDigest string, status int, retryAfter time.Duration,
+) {
+	t.Helper()
+	calls := 0
+	if webhookArchiveMessageFor(t, job) != message {
+		t.Fatal("leased delivery or payload identity differs from the source")
+	}
+	sender := archiveWebhookSender(func(_ context.Context, endpoint, id string, secret, payload []byte) (int, time.Duration, error) {
+		calls++
+		if endpoint != archiveWebhookEndpoint || id != message.ID || webhookArchiveDigest(secret) != secretDigest ||
+			webhookArchiveDigest(payload) != message.BodyDigest {
+			t.Fatal("production send path supplied different delivery, payload or signing inputs")
+		}
+		return status, retryAfter, nil
+	})
+	archiveMust(t, sendWebhookDelivery(ctx, repo, sender, key, job))
+	if calls != 1 {
+		t.Fatal("production send path did not pass preflight and invoke the socketless sender exactly once")
+	}
+}
+
+func webhookArchiveMessageFor(t *testing.T, job store.WebhookJob) archiveWebhookMessage {
+	t.Helper()
+	payload, err := json.Marshal(job.Event)
+	archiveMust(t, err)
+	return archiveWebhookMessage{ID: job.ID, EventID: job.Event.ID, RecordID: job.Event.Resource.ID, BodyDigest: webhookArchiveDigest(payload)}
+}
+
+func webhookArchiveDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func assertWebhookArchiveIdle(t *testing.T, ctx context.Context, repo *store.Store) {
+	t.Helper()
+	job, err := repo.LeaseWebhookDelivery(ctx)
+	archiveMust(t, err)
+	if job != nil {
+		t.Fatal("worker re-leased a completed or not-yet-due delivery")
+	}
+}
+
+func assertWebhookArchiveSeedState(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture) {
+	t.Helper()
+	if !reflect.DeepEqual(readWebhookArchiveQueue(t, ctx, db, fixture), fixture.Queue) || webhookArchiveProgress(t, ctx, db, fixture) != fixture.DispatchPosition {
+		t.Fatal("archive snapshot changed the first three deliveries or already enqueued the fourth event")
+	}
+}
+
+func assertWebhookArchiveExtraDelivery(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture, latest archiveWebhookMessage) {
+	t.Helper()
+	rows := readWebhookArchiveQueue(t, ctx, db, fixture)
+	assertWebhookArchiveQueuedStates(t, rows, []string{"delivered", "retrying", "leased", "delivered"}, []int{1, 1, 1, 1})
+	if !reflect.DeepEqual(rows[:3], fixture.Queue) || rows[3].ID != latest.ID || rows[3].EventID != latest.EventID ||
+		rows[3].LastStatus != http.StatusNoContent || rows[3].Position != fixture.UnqueuedPosition ||
+		webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedPosition {
+		t.Fatal("processing the fourth event changed existing deliveries or failed to persist its receipt")
+	}
+}
+
+func assertWebhookArchiveQueuedStates(t *testing.T, rows []archiveWebhookQueueRow, states []string, attempts []int) {
+	t.Helper()
+	if len(rows) != len(states) {
+		t.Fatalf("queue contains %d deliveries, want %d", len(rows), len(states))
+	}
+	for i, row := range rows {
+		if row.Status != states[i] || row.Attempts != attempts[i] {
+			t.Fatalf("delivery %d status/attempts = %s/%d, want %s/%d", i, row.Status, row.Attempts, states[i], attempts[i])
+		}
+	}
+}
+
+func readWebhookArchiveQueue(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture) []archiveWebhookQueueRow {
+	t.Helper()
+	rows, err := db.QueryContext(ctx, `SELECT id,event_id,status,COALESCE(lease_token,''),encode(sha256(convert_to(payload::text,'UTF8')),'hex'),
+		attempt_count,COALESCE(last_status_code,0),outbox_position,next_attempt_at,lease_expires_at,deadline_at,finished_at
+		FROM event_webhook_deliveries WHERE (tenant_id,subscription_id)=($1,$2) ORDER BY outbox_position`, fixture.TenantID, fixture.SubscriptionID)
+	archiveMust(t, err)
+	defer rows.Close()
+	var result []archiveWebhookQueueRow
+	for rows.Next() {
+		var item archiveWebhookQueueRow
+		archiveMust(t, rows.Scan(&item.ID, &item.EventID, &item.Status, &item.LeaseToken, &item.PayloadDigest,
+			&item.Attempts, &item.LastStatus, &item.Position, &item.NextAttempt, &item.LeaseExpires, &item.Deadline, &item.Finished))
+		for _, date := range []*time.Time{item.NextAttempt, item.LeaseExpires, item.Deadline, item.Finished} {
+			if date != nil {
+				*date = date.UTC()
+			}
+		}
+		result = append(result, item)
+	}
+	archiveMust(t, rows.Err())
+	return result
+}
+
+func webhookArchiveProgress(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture) int64 {
+	t.Helper()
+	var position int64
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT position FROM event_webhook_dispatch_progress WHERE (tenant_id,subscription_id)=($1,$2)`,
+		fixture.TenantID, fixture.SubscriptionID).Scan(&position))
+	return position
+}
+
+func archiveExecOne(t *testing.T, ctx context.Context, db *sql.DB, statement string, args ...any) {
+	t.Helper()
+	result, err := db.ExecContext(ctx, statement, args...)
+	archiveMust(t, err)
+	count, err := result.RowsAffected()
+	archiveMust(t, err)
+	if count != 1 {
+		t.Fatalf("expected one scoped fixture update, got %d", count)
+	}
+}
+
+func writeWebhookArchiveJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	archiveMust(t, err)
+	defer file.Close()
+	archiveMust(t, json.NewEncoder(file).Encode(value))
+	archiveMust(t, file.Close())
+}
+
+func readWebhookArchiveJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	file, err := os.Open(path)
+	archiveMust(t, err)
+	defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, 16<<10))
+	decoder.DisallowUnknownFields()
+	archiveMust(t, decoder.Decode(value))
+	if decoder.Decode(new(any)) != io.EOF {
+		t.Fatal("fixture file contains trailing data")
+	}
+}
+
+func archiveMust(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

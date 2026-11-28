@@ -1,0 +1,970 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	contract "ones.local/backend/api"
+	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/webhook"
+)
+
+type Store interface {
+	Ping(context.Context) error
+	Me(context.Context, store.Principal) (store.Member, error)
+	Applications(context.Context, store.Principal) ([]store.Application, error)
+	CreateApplication(context.Context, store.Principal, store.CreateApplicationInput) (store.Application, error)
+	ApplicationInstallations(context.Context, store.Principal) ([]store.ApplicationInstallation, error)
+	InstallApplication(context.Context, store.Principal, store.InstallApplicationInput) (store.ApplicationInstallationCredential, error)
+	RotateApplicationSecret(context.Context, store.Principal, string) (store.ApplicationInstallationCredential, error)
+	UninstallApplication(context.Context, store.Principal, string) error
+	ApplicationProjectGrants(context.Context, store.Principal, string) ([]store.ApplicationProjectGrant, error)
+	SetApplicationProjectGrant(context.Context, store.Principal, string, string, string) (store.ApplicationProjectGrant, error)
+	RemoveApplicationProjectGrant(context.Context, store.Principal, string, string) error
+	ApplicationIdentity(context.Context, store.Principal) (store.ApplicationIdentity, error)
+	IssueApplicationToken(context.Context, string, string, []string) (store.ApplicationAccessToken, error)
+	ResolveApplicationToken(context.Context, string) (store.Principal, error)
+	StartMemberLogin(context.Context, string, string) (store.MemberLoginAttempt, error)
+	ConsumeMemberLogin(context.Context, string, string) (store.MemberLoginChallenge, error)
+	CreateMemberSession(context.Context, string, string, string, store.MemberSessionProvider) (store.MemberSessionCredential, error)
+	ResolveMemberSession(context.Context, string) (store.MemberSession, error)
+	RevokeMemberSession(context.Context, string) error
+	RevokeMemberProviderSession(context.Context, string, store.MemberSessionProvider, string) error
+	TenantProfile(context.Context, store.Principal) (store.TenantProfile, error)
+	TenantMembers(context.Context, store.Principal) ([]store.TenantMember, error)
+	TenantMember(context.Context, store.Principal, string) (store.TenantMember, error)
+	CreateTenantMember(context.Context, store.Principal, store.CreateTenantMemberInput) (store.TenantMember, error)
+	UpdateTenantMemberProfile(context.Context, store.Principal, string, store.UpdateTenantMemberProfileInput) (store.TenantMember, error)
+	SetTenantMemberActive(context.Context, store.Principal, string, bool) (store.TenantMember, error)
+	OrganizationDirectory(context.Context, store.Principal) (store.OrganizationDirectory, error)
+	ReplaceOrganizationDirectory(context.Context, store.Principal, store.OrganizationDirectoryInput) (store.OrganizationDirectory, error)
+	TenantPermissionGroups(context.Context, store.Principal) ([]store.TenantPermissionGroupSummary, error)
+	TenantPermissionGroup(context.Context, store.Principal, string) (store.TenantPermissionGroup, error)
+	CreateTenantPermissionGroup(context.Context, store.Principal, store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
+	UpdateTenantPermissionGroup(context.Context, store.Principal, string, store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
+	TenantWorkCalendar(context.Context, store.Principal) (store.TenantWorkCalendar, error)
+	UpdateTenantWorkCalendar(context.Context, store.Principal, store.TenantWorkCalendar) (store.TenantWorkCalendar, error)
+	PreviewTenantWorkCalendar(context.Context, store.Principal, store.WorkCalendarPreviewInput) (store.WorkCalendarPreview, error)
+	PlanningTeams(context.Context, store.Principal, string) ([]store.PlanningTeamSummary, error)
+	PlanningTeam(context.Context, store.Principal, string) (store.PlanningTeam, error)
+	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
+	UpdatePlanningTeam(context.Context, store.Principal, string, store.UpdatePlanningTeamInput) (store.PlanningTeam, error)
+	ActiveTenantMember(context.Context, store.Principal) (bool, error)
+	MemberNotifications(context.Context, store.Principal, store.MemberNotificationQuery) (store.MemberNotificationPage, error)
+	MarkMemberNotificationRead(context.Context, store.Principal, string) (store.MemberNotification, error)
+	MarkAllMemberNotificationsRead(context.Context, store.Principal) (int64, error)
+	EventSubscriptions(context.Context, store.Principal, string) ([]store.EventSubscription, error)
+	CreateEventSubscription(context.Context, store.Principal, store.CreateEventSubscriptionInput) (store.EventSubscription, error)
+	DeleteEventSubscription(context.Context, store.Principal, string) error
+	EventSubscriptionEvents(context.Context, store.Principal, string, store.EventFeedQuery) (store.EventFeedPage, error)
+	EventSubscriptionCheckpoint(context.Context, store.Principal, string) (store.EventCheckpoint, error)
+	PrepareWebhookVerification(context.Context, store.Principal, string) (store.WebhookVerification, error)
+	ActivateVerifiedWebhook(context.Context, store.Principal, store.WebhookVerification) (store.EventSubscription, error)
+	WebhookDeliveries(context.Context, store.Principal, string, store.WebhookDeliveryQuery) (store.WebhookDeliveryPage, error)
+	ReplayWebhookDelivery(context.Context, store.Principal, string, string) (store.WebhookDelivery, error)
+	MyWork(context.Context, store.Principal, store.MyWorkQuery) (store.MyWorkPage, error)
+	MyWorkTime(context.Context, store.Principal, store.WorkTimeEntryListInput) (store.MyWorkTimeOverview, error)
+	PanoramaViews(context.Context, store.Principal) ([]store.PanoramaView, error)
+	PanoramaView(context.Context, store.Principal, string) (store.PanoramaView, error)
+	PanoramaViewAccess(context.Context, store.Principal, string) (store.ViewAccessInput, error)
+	UpdatePanoramaViewAccess(context.Context, store.Principal, string, store.ViewAccessInput) (store.ViewAccessInput, error)
+	CreatePanoramaView(context.Context, store.Principal, store.PanoramaViewInput) (store.PanoramaView, error)
+	UpdatePanoramaView(context.Context, store.Principal, string, store.PanoramaViewInput) (store.PanoramaView, error)
+	DeletePanoramaView(context.Context, store.Principal, string, int64) error
+	PanoramaViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.ViewRecycleBinPage, error)
+	RestorePanoramaViewFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.ViewRecycleBinEntry, error)
+	UpdatePanoramaViewMembership(context.Context, store.Principal, string, store.PanoramaViewMembershipInput) (store.PanoramaView, error)
+	QueryPanoramaView(context.Context, store.Principal, string, store.PanoramaViewQueryInput) (store.PanoramaViewPage, error)
+	QueryPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricQueryInput) (store.PanoramaMetricResult, error)
+	QueryPanoramaWorkloadTimeline(context.Context, store.Principal, string, store.PanoramaWorkloadTimelineInput) (store.PanoramaWorkloadTimelinePage, error)
+	QuerySpaceWorkloadTimeline(context.Context, store.Principal, string, store.PanoramaWorkloadTimelineInput) (store.PanoramaWorkloadTimelinePage, error)
+	PanoramaWorkloadViewPins(context.Context, store.Principal, string) ([]store.PanoramaWorkloadViewPin, error)
+	PinPanoramaWorkloadView(context.Context, store.Principal, string) (store.PanoramaWorkloadViewPin, error)
+	UnpinPanoramaWorkloadView(context.Context, store.Principal, string) error
+	PanoramaWorkloadNavigation(context.Context, store.Principal, string) (store.PanoramaWorkloadNavigation, error)
+	SetPanoramaWorkloadNavigation(context.Context, store.Principal, string, store.PanoramaWorkloadNavigationPublication) (store.PanoramaWorkloadNavigationPublication, error)
+	DrilldownPanoramaMetrics(context.Context, store.Principal, string, store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error)
+	PanoramaMetricCharts(context.Context, store.Principal, string) ([]store.PanoramaMetricChart, error)
+	PanoramaMetricChart(context.Context, store.Principal, string, string) (store.PanoramaMetricChart, error)
+	CreatePanoramaMetricChart(context.Context, store.Principal, string, store.PanoramaMetricChartInput) (store.PanoramaMetricChart, error)
+	UpdatePanoramaMetricChart(context.Context, store.Principal, string, string, store.PanoramaMetricChartInput) (store.PanoramaMetricChart, error)
+	DeletePanoramaMetricChart(context.Context, store.Principal, string, string, int64) error
+	PanoramaMetricChartRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.PanoramaMetricChartRecycleBinPage, error)
+	RestorePanoramaMetricChartFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.PanoramaMetricChartRecycleBinEntry, error)
+	QueryPanoramaMetricChart(context.Context, store.Principal, string, string) (store.PanoramaMetricResult, error)
+	DrilldownPanoramaMetricChart(context.Context, store.Principal, string, string, store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error)
+	Spaces(context.Context, store.Principal) ([]store.Space, error)
+	SpaceLifecycle(context.Context, store.Principal, string) (store.SpaceRecycleBinEntry, error)
+	SpaceRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.SpaceRecycleBinPage, error)
+	DeleteSpace(context.Context, store.Principal, string, store.DeleteSpaceInput) (store.SpaceRecycleBinEntry, error)
+	RestoreSpaceFromRecycleBin(context.Context, store.Principal, string, int64) (store.SpaceRecycleBinEntry, error)
+	CreateSpace(context.Context, store.Principal, string) (store.Space, error)
+	CopySpaceFromRelease(context.Context, store.Principal, store.CopySpaceFromReleaseInput, string) (store.Space, error)
+	SpaceSettings(context.Context, store.Principal, string) (store.SpaceSettings, error)
+	UpdateSpaceSettings(context.Context, store.Principal, string, store.UpdateSpaceSettingsInput) (store.SpaceSettings, error)
+	SpaceMembers(context.Context, store.Principal, string) ([]store.SpaceMember, error)
+	SpaceMemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
+	SpacePermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
+	SpacePermissionGroupUsage(context.Context, store.Principal, string, string, store.PermissionGroupUsageQuery) (store.PermissionGroupUsagePage, error)
+	SpacePermissionGroupHistoricalUsage(context.Context, store.Principal, string, string, store.PermissionGroupHistoricalUsageQuery) (store.PermissionGroupHistoricalUsagePage, error)
+	SearchSpacePermissionGroupDepartments(context.Context, store.Principal, string, string) ([]store.OrganizationDepartmentOption, error)
+	SpaceUserGroups(context.Context, store.Principal, string) (store.SpaceUserGroupDirectory, error)
+	SpaceAccessPolicy(context.Context, store.Principal, string) (store.SpaceAccessPolicy, error)
+	ReplaceSpaceAccessPolicy(context.Context, store.Principal, string, store.ReplaceSpaceAccessPolicyInput) (store.SpaceAccessPolicy, error)
+	SpaceAccessRequests(context.Context, store.Principal, string, store.SpaceAccessRequestQuery) (store.SpaceAccessRequestPage, error)
+	SpaceAccessRequestDetail(context.Context, store.Principal, string, string) (store.SpaceAccessRequest, error)
+	SubmitSpaceAccessRequest(context.Context, store.Principal, string, string, store.SubmitSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
+	DecideSpaceAccessRequest(context.Context, store.Principal, string, string, store.DecideSpaceAccessRequestInput) (store.SpaceAccessRequest, error)
+	SpaceDepartmentGrants(context.Context, store.Principal, string) (store.SpaceDepartmentGrants, error)
+	ReplaceSpaceDepartmentGrants(context.Context, store.Principal, string, store.SpaceDepartmentGrantsInput) (store.SpaceDepartmentGrants, error)
+	SpaceUserGroup(context.Context, store.Principal, string, string) (store.TenantPermissionGroup, error)
+	CreateSpaceUserGroup(context.Context, store.Principal, string, store.CreateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
+	UpdateSpaceUserGroup(context.Context, store.Principal, string, string, store.UpdateTenantPermissionGroupInput) (store.TenantPermissionGroup, error)
+	SpaceBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
+	ReplaceSpaceBusinessLines(context.Context, store.Principal, string, store.ReplaceBusinessLineDirectoryInput) (store.BusinessLineDirectory, error)
+	SpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string) (store.BusinessLineNodeGrants, error)
+	ReplaceSpaceBusinessLineNodeGrants(context.Context, store.Principal, string, string, store.ReplaceBusinessLineNodeGrantsInput) (store.BusinessLineNodeGrants, error)
+	SetSpaceMember(context.Context, store.Principal, string, string, string) (store.SpaceMember, error)
+	RemoveSpaceMember(context.Context, store.Principal, string, string) error
+	SpaceDraft(context.Context, store.Principal, string) (store.SpaceConfiguration, error)
+	SaveSpaceDraft(context.Context, store.Principal, string, store.SpaceConfiguration) (store.SpaceConfiguration, error)
+	ImportProjectSpaceDraft(context.Context, store.Principal, string, string, int64) (store.SpaceConfiguration, error)
+	PreviewSpaceTemplateImport(context.Context, store.Principal, string, store.SpaceTemplateImportInput) (store.SpaceTemplateImportPreview, error)
+	ImportSpaceTemplate(context.Context, store.Principal, string, store.SpaceTemplateImportInput, string) (store.SpaceConfiguration, error)
+	SpaceTemplateSyncLinks(context.Context, store.Principal, string) ([]store.SpaceTemplateSyncLink, error)
+	DetachSpaceTemplateSyncLink(context.Context, store.Principal, string, string) (store.SpaceTemplateSyncLink, error)
+	PublishSpaceDraft(context.Context, store.Principal, string, int64) (store.SpaceRelease, error)
+	SpaceReleases(context.Context, store.Principal, string) ([]store.SpaceReleaseSummary, error)
+	SpaceRelease(context.Context, store.Principal, string, int64) (store.SpaceRelease, error)
+	SpaceConfigurationAudit(context.Context, store.Principal, string, store.SpaceConfigurationAuditQuery) (store.SpaceConfigurationAuditPage, error)
+	SpaceConfigurationAuditEvent(context.Context, store.Principal, string, string) (store.SpaceConfigurationAuditDetail, error)
+	CrossSpaceRelations(context.Context, store.Principal, string) ([]store.CrossSpaceRelation, error)
+	CreateCrossSpaceRelation(context.Context, store.Principal, string, store.CreateCrossSpaceRelationInput) (store.CrossSpaceRelation, error)
+	AcceptCrossSpaceRelation(context.Context, store.Principal, string, string, int64) (store.CrossSpaceRelation, error)
+	RevokeCrossSpaceRelation(context.Context, store.Principal, string, string, int64) (store.CrossSpaceRelation, error)
+	ListCrossSpaceSync(context.Context, store.Principal, string, string) ([]store.CrossSpaceSyncDirection, error)
+	ListCrossSpaceSyncRuns(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.CrossSpaceSyncRunPage, error)
+	ListCrossSpaceFlows(context.Context, store.Principal, string, string) ([]store.CrossSpaceFlowDirection, error)
+	SetCrossSpaceFlowGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceFlowGrantInput) (store.CrossSpaceFlowDirection, error)
+	SetCrossSpaceFlowRules(context.Context, store.Principal, string, string, string, store.CrossSpaceFlowRulesInput) (store.CrossSpaceFlowDirection, error)
+	ListCrossSpaceNodeSync(context.Context, store.Principal, string, string) ([]store.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceNodeSyncGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceNodeSyncGrantInput) (store.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceNodeSyncRules(context.Context, store.Principal, string, string, string, store.CrossSpaceNodeSyncRulesInput) (store.CrossSpaceNodeSyncDirection, error)
+	SetCrossSpaceSyncGrant(context.Context, store.Principal, string, string, string, store.CrossSpaceSyncGrantInput) (store.CrossSpaceSyncDirection, error)
+	SetCrossSpaceSyncRule(context.Context, store.Principal, string, string, string, store.CrossSpaceSyncRuleInput) (store.CrossSpaceSyncDirection, error)
+	Projects(context.Context, store.Principal) ([]store.Project, error)
+	CreateProject(context.Context, store.Principal, store.CreateProjectInput) (store.Project, error)
+	ProjectLifecycle(context.Context, store.Principal, string) (store.ProjectRecycleBinEntry, error)
+	ProjectRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.ProjectRecycleBinPage, error)
+	DeleteProject(context.Context, store.Principal, string, int64) (store.ProjectRecycleBinEntry, error)
+	RestoreProjectFromRecycleBin(context.Context, store.Principal, string, int64) (store.ProjectRecycleBinEntry, error)
+	PreviewProjectCreation(context.Context, store.Principal, store.CreateProjectInput) (store.ProjectCreationPreview, error)
+	Config(context.Context, store.Principal, string) (store.ProjectConfig, error)
+	PublishConfig(context.Context, store.Principal, string, store.ProjectConfig) (store.ProjectConfig, error)
+	ProjectConfigurationAudit(context.Context, store.Principal, string, store.ProjectConfigurationAuditQuery) (store.ProjectConfigurationAuditPage, error)
+	ProjectConfigurationAuditEvent(context.Context, store.Principal, string, string) (store.ProjectConfigurationAuditDetail, error)
+	ProjectDefinitionDraft(context.Context, store.Principal, string) (store.ProjectDefinitionDraft, error)
+	SaveProjectDefinitionDraft(context.Context, store.Principal, string, store.SaveProjectDefinitionDraftInput) (store.ProjectDefinitionDraft, error)
+	PreviewProjectDefinitionDraft(context.Context, store.Principal, string, store.PreviewProjectDefinitionDraftInput) (store.ProjectDefinitionPublishPreview, error)
+	SimulateProjectDefinitionDraft(context.Context, store.Principal, string, store.ProjectDefinitionSimulationInput) (store.ProjectDefinitionSimulationResult, error)
+	PublishProjectDefinitionDraft(context.Context, store.Principal, string, store.PublishProjectDefinitionDraftInput) (store.ProjectConfig, error)
+	ProjectDefinitionReleases(context.Context, store.Principal, string, int64, int) (store.ProjectDefinitionReleasePage, error)
+	ProjectDefinitionRelease(context.Context, store.Principal, string, int64) (store.ProjectDefinitionRelease, error)
+	CompareProjectDefinitionReleases(context.Context, store.Principal, string, int64, int64) (store.ProjectDefinitionReleaseComparison, error)
+	RestoreProjectDefinitionDraft(context.Context, store.Principal, string, int64, store.RestoreProjectDefinitionDraftInput) (store.ProjectDefinitionDraft, error)
+	ProjectBusinessLines(context.Context, store.Principal, string) (store.BusinessLineDirectory, error)
+	ProjectRoleDefaultBindings(context.Context, store.Principal, string) (store.ProjectRoleDefaultBindings, error)
+	ReplaceProjectRoleDefaultBindings(context.Context, store.Principal, string, store.ReplaceProjectRoleDefaultBindingsInput) (store.ProjectRoleDefaultBindings, error)
+	ProjectCrossSpaceFieldBindings(context.Context, store.Principal, string) (store.ProjectCrossSpaceFieldBindings, error)
+	ReplaceProjectCrossSpaceFieldBindings(context.Context, store.Principal, string, store.ReplaceProjectCrossSpaceFieldBindingsInput) (store.ProjectCrossSpaceFieldBindings, error)
+	ProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string) (store.ProjectCrossProjectDateRuleBindings, error)
+	ReplaceProjectCrossProjectDateRuleBindings(context.Context, store.Principal, string, store.ReplaceProjectCrossProjectDateRuleBindingsInput) (store.ProjectCrossProjectDateRuleBindings, error)
+	PreviewProjectSpaceRelease(context.Context, store.Principal, string, int64) (store.ProjectSpaceReleasePreview, error)
+	PreviewProjectTemplateUpgrade(context.Context, store.Principal, string, store.ProjectTemplateUpgradeInput) (store.ProjectTemplateUpgradePreview, error)
+	ApplyProjectTemplateUpgrade(context.Context, store.Principal, string, store.ProjectTemplateUpgradeInput, string) (store.ProjectConfig, error)
+	AdoptProjectSpaceRelease(context.Context, store.Principal, string, int64, int64) (store.ProjectConfig, error)
+	Templates(context.Context, store.Principal) ([]store.Template, error)
+	PreviewProjectTemplateCapture(context.Context, store.Principal, string, bool) (store.ProjectTemplateCapturePreview, error)
+	CreateTemplate(context.Context, store.Principal, store.CreateTemplateInput) (store.Template, error)
+	TemplateRecycleBin(context.Context, store.Principal, store.RecordPageQuery) (store.TemplateRecycleBinPage, error)
+	DeleteTemplate(context.Context, store.Principal, string, int64) (store.TemplateRecycleBinEntry, error)
+	RestoreTemplateFromRecycleBin(context.Context, store.Principal, string, int64) (store.TemplateRecycleBinEntry, error)
+	TemplateDrafts(context.Context, store.Principal) ([]store.ProjectTemplateDraftSummary, error)
+	TemplateDraft(context.Context, store.Principal, string) (store.ProjectTemplateDraft, error)
+	SaveTemplateDraft(context.Context, store.Principal, string, store.SaveProjectTemplateDraftInput) (store.ProjectTemplateDraft, error)
+	PreviewProjectTemplateImport(context.Context, store.Principal, string, store.ProjectTemplateImportInput) (store.ProjectTemplateImportPreview, error)
+	ImportProjectTemplate(context.Context, store.Principal, string, store.ProjectTemplateImportInput, string) (store.ProjectTemplateDraft, error)
+	ValidateTemplateDraftPublication(context.Context, store.Principal, string, int64) (store.ProjectTemplatePublicationPreview, error)
+	SimulateTemplateDraft(context.Context, store.Principal, string, store.TemplateSimulationInput) (store.TemplateSimulationResult, error)
+	PublishTemplateDraft(context.Context, store.Principal, string, int64) (store.ProjectTemplateRelease, error)
+	TemplateReleases(context.Context, store.Principal, string) ([]store.Template, error)
+	TemplateRelease(context.Context, store.Principal, string, int64) (store.ProjectTemplateRelease, error)
+	PreviewTemplateSpaceCopy(context.Context, store.Principal, string, int64, store.TemplateSpaceCopyInput) (store.TemplateSpaceCopyPreview, error)
+	CopyTemplateToSpace(context.Context, store.Principal, string, int64, store.TemplateSpaceCopyInput, string) (store.TemplateSpaceCopyResult, error)
+	Workspace(context.Context, store.Principal, string) (store.Workspace, error)
+	ProjectMembers(context.Context, store.Principal, string) ([]store.ProjectMember, error)
+	PreviewProjectPermissions(context.Context, store.Principal, string, store.ProjectPermissionPreviewInput) (store.ProjectPermissionPreview, error)
+	ProjectPermissionGroups(context.Context, store.Principal, string) ([]store.TenantPermissionGroupSummary, error)
+	MemberCandidates(context.Context, store.Principal, string) ([]store.Member, error)
+	SetProjectMember(context.Context, store.Principal, string, string, string) (store.ProjectMember, error)
+	RemoveProjectMember(context.Context, store.Principal, string, string) error
+	Views(context.Context, store.Principal, string) ([]store.SavedView, error)
+	View(context.Context, store.Principal, string, string) (store.SavedView, error)
+	ProjectViewAccess(context.Context, store.Principal, string, string) (store.ViewAccessInput, error)
+	UpdateProjectViewAccess(context.Context, store.Principal, string, string, store.ViewAccessInput) (store.ViewAccessInput, error)
+	CreateView(context.Context, store.Principal, string, store.ViewInput) (store.SavedView, error)
+	UpdateView(context.Context, store.Principal, string, string, store.ViewInput) (store.SavedView, error)
+	UpdateFixedViewMembership(context.Context, store.Principal, string, string, store.FixedViewMembershipInput) (store.SavedView, error)
+	DeleteView(context.Context, store.Principal, string, string, int64) error
+	ViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.ViewRecycleBinPage, error)
+	RestoreViewFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.ViewRecycleBinEntry, error)
+	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
+	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
+	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
+	CreateRecord(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
+	ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error)
+	PanoramaWorkloadSourceOptions(context.Context, store.Principal, string) (store.PanoramaWorkloadSourceOptions, error)
+	CreateRecordForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
+	Record(context.Context, store.Principal, string, string) (store.Record, error)
+	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
+	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
+	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
+	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
+	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdateResult, error)
+	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
+	ApplyRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdateResult, error)
+	PreviewRecordBatchNodeAction(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordBatchUpdatePreview, error)
+	ApplyRecordBatchNodeAction(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordBatchUpdateResult, error)
+	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
+	ApplyRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecycleResult, error)
+	ExportRecords(context.Context, store.Principal, string, store.RecordExportInput) (store.RecordExportResult, error)
+	RecordDetailForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
+	RecordRollups(context.Context, store.Principal, string, string) (store.RecordRollups, error)
+	UpdateRecord(context.Context, store.Principal, string, string, store.UpdateRecordInput) (store.Record, error)
+	RecordNodeFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
+	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
+	UpdateRecordPlan(context.Context, store.Principal, string, string, store.UpdateRecordPlanInput) (store.RecordPlanSettings, error)
+	RecordPlanDraft(context.Context, store.Principal, string, string) (store.RecordPlanDraft, error)
+	SaveRecordPlanDraft(context.Context, store.Principal, string, string, store.SaveRecordPlanDraftInput) (store.RecordPlanDraft, error)
+	ResetRecordPlanDraft(context.Context, store.Principal, string, string, store.ResetRecordPlanDraftInput) (store.RecordPlanDraft, error)
+	PreviewRecordPlanDraft(context.Context, store.Principal, string, string, store.PreviewRecordPlanDraftInput) (store.RecordPlanDraftPreview, error)
+	PublishRecordPlanDraft(context.Context, store.Principal, string, string, store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error)
+	GetRecordNodePersonalPlan(context.Context, store.Principal, string, string, string) (store.RecordNodePersonalPlan, error)
+	UpdateRecordNodePersonalPlan(context.Context, store.Principal, string, string, string, store.UpdateRecordNodePersonalPlanInput) (store.RecordNodePersonalPlan, error)
+	ListRecordNodeTasks(context.Context, store.Principal, string, string, string) (store.RecordNodeTasks, error)
+	SetRecordTaskNode(context.Context, store.Principal, string, string, string, store.SetRecordTaskNodeInput) (store.RecordTaskNodeBinding, error)
+	UpdateRecordPlanDateRules(context.Context, store.Principal, string, string, store.UpdateRecordPlanDateRulesInput) (store.UpdateRecordPlanDateRulesResult, error)
+	UpdateRecordPlanTaskDependencies(context.Context, store.Principal, string, string, string, store.UpdateRecordPlanTaskDependenciesInput) (store.RecordPlanTaskDependencyResult, error)
+	UpdateRecordPlanActivityDependencies(context.Context, store.Principal, string, string, store.UpdateRecordPlanActivityDependenciesInput) (store.RecordPlanActivityDependencyResult, error)
+	ListCrossProjectPlanDependencies(context.Context, store.Principal, string, string, store.CrossProjectPlanDependencyQuery) (store.CrossProjectPlanDependencyPage, error)
+	UpdateCrossProjectPlanDependency(context.Context, store.Principal, string, string, store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error)
+	ListCrossProjectPlanDateRules(context.Context, store.Principal, string, string, store.CrossProjectPlanDateRuleQuery) (store.CrossProjectPlanDateRulePage, error)
+	UpdateCrossProjectPlanDateRule(context.Context, store.Principal, string, string, store.UpdateCrossProjectPlanDateRuleInput) (store.RecordPlanActivityDependencyResult, error)
+	ApplyRecordPlanCrossProjectDateRulePresets(context.Context, store.Principal, string, string, store.ApplyRecordPlanCrossProjectDateRulePresetsInput) (store.RecordPlanCrossProjectDateRulePresetsResult, error)
+	DiscoverRecordPlanScheduleScope(context.Context, store.Principal, string, string) (store.RecordPlanScheduleScope, error)
+	PreviewRecordPlanSchedule(context.Context, store.Principal, string, string, store.RecordPlanScheduleInput) (store.RecordPlanSchedulePreview, error)
+	ApplyRecordPlanSchedule(context.Context, store.Principal, string, string, store.ApplyRecordPlanScheduleInput) (store.RecordPlanScheduleApplyResult, error)
+	PreviewCrossProjectPlanSchedule(context.Context, store.Principal, store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error)
+	ApplyCrossProjectPlanSchedule(context.Context, store.Principal, store.ApplyCrossProjectPlanScheduleInput) (store.CrossProjectPlanScheduleApplyResult, error)
+	UndoCrossProjectPlanSchedule(context.Context, store.Principal, string) (store.CrossProjectPlanScheduleApplyResult, error)
+	UndoRecordPlanSchedule(context.Context, store.Principal, string, string, string) (store.RecordPlanScheduleApplyResult, error)
+	ActOnRecordNode(context.Context, store.Principal, string, string, string, store.RecordNodeActionInput) (store.RecordNodeFlow, error)
+	SetRecordNodeAssignees(context.Context, store.Principal, string, string, string, store.SetRecordNodeAssigneesInput) (store.RecordNodeFlow, error)
+	PreviewRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error)
+	ApplyRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput, string) (store.RecordWorkflowMigrationResult, error)
+	ArchivedRecords(context.Context, store.Principal, string, store.RecordPageQuery) (store.ArchivedRecordPage, error)
+	DeleteRecord(context.Context, store.Principal, string, string, int64) error
+	RecordRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.RecordRecycleBinPage, error)
+	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.RecordRecycleBinEntry, error)
+	SetRecordArchived(context.Context, store.Principal, string, string, int64, bool) (store.Record, error)
+	RecordHistory(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordHistoryPage, error)
+	RecordComments(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordCommentPage, error)
+	RecordComment(context.Context, store.Principal, string, string, string) (store.RecordComment, error)
+	CreateRecordComment(context.Context, store.Principal, string, string, store.CreateRecordCommentInput, string) (store.RecordComment, error)
+	UpdateRecordComment(context.Context, store.Principal, string, string, string, store.UpdateRecordCommentInput) (store.RecordComment, error)
+	DeleteRecordComment(context.Context, store.Principal, string, string, string, int64) error
+	ListWorkTimeEntries(context.Context, store.Principal, string, string, store.WorkTimeEntryListInput) (store.WorkTimeEntryPage, error)
+	WorkTimeSummary(context.Context, store.Principal, string, string, store.WorkTimeSummaryInput) (store.WorkTimeSummary, error)
+	CreateWorkTimeEntry(context.Context, store.Principal, string, string, store.CreateWorkTimeEntryInput, string) (store.WorkTimeEntry, error)
+	UpdateWorkTimeEntry(context.Context, store.Principal, string, string, string, store.UpdateWorkTimeEntryInput) (store.WorkTimeEntry, error)
+	VoidWorkTimeEntry(context.Context, store.Principal, string, string, string, int64) (store.WorkTimeEntry, error)
+	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
+	ListCrossSpaceRecordLinks(context.Context, store.Principal, string, string, store.CrossSpaceLinkQueryInput) (store.CrossSpaceLinkPage, error)
+	ListCrossSpaceLinkCandidates(context.Context, store.Principal, string, string, store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
+	CrossSpaceFieldCandidates(context.Context, store.Principal, string, string, string, store.CrossSpaceFieldCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
+	CreateCrossSpaceRecordLink(context.Context, store.Principal, string, string, store.CreateCrossSpaceRecordLinkInput) (store.CrossSpaceRecordLink, error)
+	DeleteCrossSpaceRecordLink(context.Context, store.Principal, string, string, string) error
+	DeleteCrossSpaceFieldRecordLink(context.Context, store.Principal, string, string, string, store.CrossSpaceFieldLinkGuard) error
+	CreateLink(context.Context, store.Principal, string, store.CreateLinkInput) (store.Link, error)
+	DeleteLink(context.Context, store.Principal, string, store.Link) error
+	ReplaceLink(context.Context, store.Principal, string, string, store.ReplaceLinkInput, string) (store.Link, error)
+	ListProjectAutomationTemplates(context.Context, store.Principal, string) (store.ProjectAutomationTemplateCatalog, error)
+	ListProjectAutomationExecutors(context.Context, store.Principal, string) ([]store.ProjectAutomationExecutor, error)
+	ActivateProjectAutomationTemplate(context.Context, store.Principal, string, string, store.ActivateProjectAutomationTemplateInput) (store.AutomationRule, error)
+	ListAutomationRules(context.Context, store.Principal, string) ([]store.AutomationRule, error)
+	GetAutomationRule(context.Context, store.Principal, string, string) (store.AutomationRule, error)
+	GetAutomationRuleRevision(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
+	PutAutomationRule(context.Context, store.Principal, string, string, store.AutomationRuleInput) (store.AutomationRule, error)
+	PauseAutomationRule(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
+	PreviewAutomationRule(context.Context, store.Principal, string, string, store.AutomationPreviewInput) (store.AutomationPreview, error)
+	ListAutomationRuns(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationRunPage, error)
+	PreviewAutomationCollection(context.Context, store.Principal, string, string, *int64) (store.AutomationCollectionPreview, error)
+	ListAutomationCollectionBatches(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationCollectionBatchPage, error)
+}
+
+// Config binds the bootstrap credential to one member. Application credentials
+// are resolved from storage. Demo listeners must use loopback.
+type Config struct {
+	TenantID          string
+	MemberID          string
+	BearerToken       string
+	Demo              bool
+	WebhookSigningKey []byte
+	MemberOIDC        MemberOIDC
+}
+
+type service struct {
+	storage       Store
+	tenantID      string
+	memberID      string
+	tokenDigest   [sha256.Size]byte
+	requiresToken bool
+	demoAnonymous bool
+	secureCookies bool
+	memberOIDC    MemberOIDC
+	webhookKey    []byte
+	webhookClient *webhook.Client
+}
+
+// Register attaches the HTTP contract to a Kratos server.
+func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
+	bootstrap := cfg.Demo || cfg.TenantID != "" || cfg.MemberID != "" || cfg.BearerToken != ""
+	if bootstrap {
+		if !validIdentifier(cfg.TenantID) || !validIdentifier(cfg.MemberID) {
+			return errors.New("bootstrap authentication requires a valid tenant and member identity")
+		}
+		if !cfg.Demo && cfg.BearerToken == "" {
+			return errors.New("bootstrap authentication requires a bearer token outside demo mode")
+		}
+	} else if cfg.MemberOIDC == nil {
+		return errors.New("api requires member OIDC configuration or bootstrap authentication")
+	}
+	if cfg.BearerToken != "" && (len(cfg.BearerToken) < 24 || strings.ContainsAny(cfg.BearerToken, " \t\r\n")) {
+		return errors.New("api bearer token must contain at least 24 characters and no whitespace")
+	}
+	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
+		return errors.New("api webhook signing key must contain 32 bytes")
+	}
+	svc := service{
+		storage:       storage,
+		tenantID:      cfg.TenantID,
+		memberID:      cfg.MemberID,
+		requiresToken: cfg.BearerToken != "",
+		demoAnonymous: cfg.Demo && cfg.BearerToken == "",
+		secureCookies: !cfg.Demo,
+		memberOIDC:    cfg.MemberOIDC,
+		webhookKey:    slices.Clone(cfg.WebhookSigningKey),
+		webhookClient: webhook.NewClient(),
+		tokenDigest:   sha256.Sum256([]byte(cfg.BearerToken)),
+	}
+
+	root := server.Route("/", captureAccessLogRoute)
+	root.GET("/healthz", svc.health)
+	root.GET("/open/v1/openapi.yaml", serveOpenAPI)
+	root.POST("/oauth/token", svc.applicationToken)
+	root.GET("/open/v1/auth/oidc/start", svc.startMemberLogin)
+	root.GET("/open/v1/auth/oidc/callback", svc.completeMemberLogin)
+	root.POST("/open/v1/auth/oidc/backchannel-logout", svc.logoutMemberProviderSession)
+	root.GET("/open/v1/auth/session", svc.memberSession)
+	root.DELETE("/open/v1/auth/session", svc.logoutMemberSession)
+	root.GET("/open/v1/tenant", svc.authorized(svc.tenantProfile))
+	root.GET("/open/v1/tenant/members", svc.authorized(svc.tenantMembers))
+	root.POST("/open/v1/tenant/members", svc.authorized(svc.createTenantMember))
+	root.GET("/open/v1/tenant/members/{memberId}", svc.authorized(svc.tenantMember))
+	root.PUT("/open/v1/tenant/members/{memberId}/profile", svc.authorized(svc.updateTenantMemberProfile))
+	root.PUT("/open/v1/tenant/members/{memberId}/active", svc.authorized(svc.setTenantMemberActive))
+	root.GET("/open/v1/tenant/organization-directory", svc.authorized(svc.organizationDirectory))
+	root.PUT("/open/v1/tenant/organization-directory", svc.authorized(svc.replaceOrganizationDirectory))
+	root.GET("/open/v1/tenant/permission-groups", svc.authorized(svc.tenantPermissionGroups))
+	root.POST("/open/v1/tenant/permission-groups", svc.authorized(svc.createTenantPermissionGroup))
+	root.GET("/open/v1/tenant/permission-groups/{groupId}", svc.authorized(svc.tenantPermissionGroup))
+	root.PUT("/open/v1/tenant/permission-groups/{groupId}", svc.authorized(svc.updateTenantPermissionGroup))
+	root.GET("/open/v1/tenant/work-calendar", svc.authorized(svc.tenantWorkCalendar))
+	root.PUT("/open/v1/tenant/work-calendar", svc.authorized(svc.updateTenantWorkCalendar))
+	root.POST("/open/v1/tenant/work-calendar:preview", svc.authorized(svc.previewTenantWorkCalendar))
+	root.GET("/open/v1/planning-teams", svc.authorized(svc.planningTeams))
+	root.POST("/open/v1/planning-teams", svc.authorized(svc.createPlanningTeam))
+	root.GET("/open/v1/planning-teams/{teamId}", svc.authorized(svc.planningTeam))
+	root.PUT("/open/v1/planning-teams/{teamId}", svc.authorized(svc.updatePlanningTeam))
+	root.GET("/open/v1/me", svc.authorizedForMemberOrApplication(svc.me))
+	root.GET("/open/v1/me/notifications", svc.authorized(svc.memberNotifications))
+	root.POST("/open/v1/me/notifications/{notificationId}:read", svc.authorized(svc.markMemberNotificationRead))
+	root.POST("/open/v1/me/notifications:mark-all-read", svc.authorized(svc.markAllMemberNotificationsRead))
+	root.GET("/open/v1/applications", svc.authorized(svc.applications))
+	root.POST("/open/v1/applications", svc.authorized(svc.createApplication))
+	root.GET("/open/v1/application-installations", svc.authorized(svc.applicationInstallations))
+	root.POST("/open/v1/application-installations", svc.authorized(svc.installApplication))
+	root.POST("/open/v1/application-installations/{installationId}:rotate-secret", svc.authorized(svc.rotateApplicationSecret))
+	root.DELETE("/open/v1/application-installations/{installationId}", svc.authorized(svc.uninstallApplication))
+	root.GET("/open/v1/application-installations/{installationId}/projects", svc.authorized(svc.applicationProjectGrants))
+	root.PUT("/open/v1/application-installations/{installationId}/projects/{projectId}", svc.authorized(svc.setApplicationProjectGrant))
+	root.DELETE("/open/v1/application-installations/{installationId}/projects/{projectId}", svc.authorized(svc.removeApplicationProjectGrant))
+	root.GET("/open/v1/event-types", svc.authorizedForMemberOrApplication(svc.eventCatalog))
+	root.GET("/open/v1/subscriptions", svc.authorizedForMemberOrApplication(svc.eventSubscriptions))
+	root.POST("/open/v1/subscriptions", svc.authorizedForMemberOrApplication(svc.createEventSubscription))
+	root.DELETE("/open/v1/subscriptions/{subscriptionId}", svc.authorizedForMemberOrApplication(svc.deleteEventSubscription))
+	root.GET("/open/v1/subscriptions/{subscriptionId}/events", svc.authorizedForMemberOrApplication(svc.subscriptionEvents))
+	root.GET("/open/v1/subscriptions/{subscriptionId}/checkpoint", svc.authorizedForMemberOrApplication(svc.subscriptionCheckpoint))
+	root.POST("/open/v1/subscriptions/{subscriptionId}:verify", svc.authorizedForMemberOrApplication(svc.verifySubscription))
+	root.GET("/open/v1/subscriptions/{subscriptionId}/deliveries", svc.authorizedForMemberOrApplication(svc.subscriptionDeliveries))
+	root.POST("/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver", svc.authorizedForMemberOrApplication(svc.replaySubscriptionDelivery))
+	root.GET("/open/v1/my-work", svc.authorized(svc.myWork))
+	root.GET("/open/v1/my-work/time-entries", svc.authorized(svc.myWorkTime))
+	root.GET("/open/v1/panorama-views", svc.authorized(svc.panoramaViews))
+	root.POST("/open/v1/panorama-views", svc.authorized(svc.createPanoramaView))
+	root.GET("/open/v1/panorama-views/{viewId}", svc.authorized(svc.panoramaView))
+	root.PUT("/open/v1/panorama-views/{viewId}", svc.authorized(svc.updatePanoramaView))
+	root.GET("/open/v1/panorama-views/{viewId}/access", svc.authorized(svc.panoramaViewAccess))
+	root.PUT("/open/v1/panorama-views/{viewId}/access", svc.authorized(svc.updatePanoramaViewAccess))
+	root.DELETE("/open/v1/panorama-views/{viewId}", svc.authorized(svc.deletePanoramaView))
+	root.PATCH("/open/v1/panorama-views/{viewId}/records", svc.authorized(svc.updatePanoramaViewMembership))
+	root.POST("/open/v1/panorama-views/{viewId}/records:query", svc.authorized(svc.queryPanoramaView))
+	root.POST("/open/v1/panorama-views/{viewId}/metrics:query", svc.authorized(svc.queryPanoramaMetrics))
+	root.POST("/open/v1/panorama-views/{viewId}/workload-timeline:query", svc.authorized(svc.queryPanoramaWorkloadTimeline))
+	root.PUT("/open/v1/panorama-views/{viewId}/workload-pin", svc.authorized(svc.pinPanoramaWorkloadView))
+	root.DELETE("/open/v1/panorama-views/{viewId}/workload-pin", svc.authorized(svc.unpinPanoramaWorkloadView))
+	root.PUT("/open/v1/panorama-views/{viewId}/workload-navigation", svc.authorized(svc.setPanoramaWorkloadNavigation))
+	root.POST("/open/v1/panorama-views/{viewId}/metrics:drilldown", svc.authorized(svc.drilldownPanoramaMetrics))
+	root.GET("/open/v1/panorama-views/{viewId}/metric-charts", svc.authorized(svc.panoramaMetricCharts))
+	root.POST("/open/v1/panorama-views/{viewId}/metric-charts", svc.authorized(svc.createPanoramaMetricChart))
+	root.GET("/open/v1/panorama-views/{viewId}/metric-charts/recycle-bin", svc.authorized(svc.panoramaMetricChartRecycleBin))
+	root.GET("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}", svc.authorized(svc.panoramaMetricChart))
+	root.PUT("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}", svc.authorized(svc.updatePanoramaMetricChart))
+	root.DELETE("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}", svc.authorized(svc.deletePanoramaMetricChart))
+	root.POST("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}:restore", svc.authorized(svc.restorePanoramaMetricChartFromRecycleBin))
+	root.POST("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}:query", svc.authorized(svc.queryPanoramaMetricChart))
+	root.POST("/open/v1/panorama-views/{viewId}/metric-charts/{chartId}:drilldown", svc.authorized(svc.drilldownPanoramaMetricChart))
+	root.GET("/open/v1/spaces", svc.authorized(svc.spaces))
+	root.POST("/open/v1/spaces", svc.authorized(svc.createSpace))
+	root.GET("/open/v1/spaces/recycle-bin", svc.authorized(svc.spaceRecycleBin))
+	root.GET("/open/v1/spaces/{spaceId}/lifecycle", svc.authorized(svc.spaceLifecycle))
+	root.POST("/open/v1/spaces/{spaceId}:recycle", svc.authorized(svc.recycleSpace))
+	root.POST("/open/v1/spaces/recycle-bin/{spaceId}:restore", svc.authorized(svc.restoreSpaceFromRecycleBin))
+	root.GET("/open/v1/spaces/{spaceId}/settings", svc.authorized(svc.spaceSettings))
+	root.GET("/open/v1/spaces/{spaceId}/workload-view-pins", svc.authorized(svc.panoramaWorkloadViewPins))
+	root.GET("/open/v1/spaces/{spaceId}/workload-navigation", svc.authorized(svc.panoramaWorkloadNavigation))
+	root.GET("/open/v1/spaces/{spaceId}/panorama-view-recycle-bin", svc.authorized(svc.panoramaViewRecycleBin))
+	root.POST("/open/v1/spaces/{spaceId}/panorama-view-recycle-bin/{viewId}:restore", svc.authorized(svc.restorePanoramaViewFromRecycleBin))
+	root.POST("/open/v1/spaces/{spaceId}/workload-timeline:query", svc.authorized(svc.querySpaceWorkloadTimeline))
+	root.PUT("/open/v1/spaces/{spaceId}/settings", svc.authorized(svc.updateSpaceSettings))
+	root.GET("/open/v1/spaces/{spaceId}/access-policy", svc.authorized(svc.spaceAccessPolicy))
+	root.PUT("/open/v1/spaces/{spaceId}/access-policy", svc.authorized(svc.replaceSpaceAccessPolicy))
+	root.GET("/open/v1/spaces/{spaceId}/access-requests", svc.authorized(svc.spaceAccessRequests))
+	root.POST("/open/v1/spaces/{spaceId}/access-requests", svc.authorized(svc.submitSpaceAccessRequest))
+	root.GET("/open/v1/spaces/{spaceId}/access-requests/{requestId}", svc.authorized(svc.spaceAccessRequestDetail))
+	root.POST("/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide", svc.authorized(svc.decideSpaceAccessRequest))
+	root.GET("/open/v1/spaces/{spaceId}/members", svc.authorized(svc.spaceMembers))
+	root.GET("/open/v1/spaces/{spaceId}/member-candidates", svc.authorized(svc.spaceMemberCandidates))
+	root.GET("/open/v1/spaces/{spaceId}/permission-groups", svc.authorized(svc.spacePermissionGroups))
+	root.GET("/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage", svc.authorized(svc.spacePermissionGroupUsage))
+	root.GET("/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage", svc.authorized(svc.spacePermissionGroupHistoricalUsage))
+	root.GET("/open/v1/spaces/{spaceId}/user-group-departments", svc.authorized(svc.searchSpacePermissionGroupDepartments))
+	root.GET("/open/v1/spaces/{spaceId}/system-user-group-departments", svc.authorized(svc.spaceDepartmentGrants))
+	root.PUT("/open/v1/spaces/{spaceId}/system-user-group-departments", svc.authorized(svc.replaceSpaceDepartmentGrants))
+	root.GET("/open/v1/spaces/{spaceId}/user-groups", svc.authorized(svc.spaceUserGroups))
+	root.POST("/open/v1/spaces/{spaceId}/user-groups", svc.authorized(svc.createSpaceUserGroup))
+	root.GET("/open/v1/spaces/{spaceId}/user-groups/{groupId}", svc.authorized(svc.spaceUserGroup))
+	root.PUT("/open/v1/spaces/{spaceId}/user-groups/{groupId}", svc.authorized(svc.updateSpaceUserGroup))
+	root.GET("/open/v1/spaces/{spaceId}/business-lines", svc.authorized(svc.spaceBusinessLines))
+	root.PUT("/open/v1/spaces/{spaceId}/business-lines", svc.authorized(svc.replaceSpaceBusinessLines))
+	root.GET("/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", svc.authorized(svc.spaceBusinessLineNodeGrants))
+	root.PUT("/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants", svc.authorized(svc.replaceSpaceBusinessLineNodeGrants))
+	root.PUT("/open/v1/spaces/{spaceId}/members/{memberId}", svc.authorized(svc.setSpaceMember))
+	root.DELETE("/open/v1/spaces/{spaceId}/members/{memberId}", svc.authorized(svc.removeSpaceMember))
+	root.GET("/open/v1/spaces/{spaceId}/configuration/draft", svc.authorized(svc.spaceDraft))
+	root.PUT("/open/v1/spaces/{spaceId}/configuration/draft", svc.authorized(svc.saveSpaceDraft))
+	root.POST("/open/v1/spaces/{spaceId}/configuration/draft:import-project", svc.authorized(svc.importProjectSpaceDraft))
+	root.POST("/open/v1/spaces/{spaceId}/configuration/draft:preview-template-import", svc.authorized(svc.previewSpaceTemplateImport))
+	root.POST("/open/v1/spaces/{spaceId}/configuration/draft:import-template", svc.authorized(svc.importSpaceTemplate))
+	root.GET("/open/v1/spaces/{spaceId}/template-sync-links", svc.authorized(svc.spaceTemplateSyncLinks))
+	root.POST("/open/v1/spaces/{spaceId}/template-sync-links/{linkId}:detach", svc.authorized(svc.detachSpaceTemplateSyncLink))
+	root.POST("/open/v1/spaces/{spaceId}/configuration:publish", svc.authorized(svc.publishSpaceDraft))
+	root.GET("/open/v1/spaces/{spaceId}/configuration/releases", svc.authorized(svc.spaceReleases))
+	root.GET("/open/v1/spaces/{spaceId}/configuration/releases/{revision}", svc.authorized(svc.spaceRelease))
+	root.GET("/open/v1/spaces/{spaceId}/configuration-audit", svc.authorized(svc.spaceConfigurationAudit))
+	root.GET("/open/v1/spaces/{spaceId}/configuration-audit/{eventId}", svc.authorized(svc.spaceConfigurationAuditEvent))
+	root.GET("/open/v1/spaces/{spaceId}/cross-space-relations", svc.authorized(svc.crossSpaceRelations))
+	root.POST("/open/v1/spaces/{spaceId}/cross-space-relations", svc.authorized(svc.createCrossSpaceRelation))
+	root.POST("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept", svc.authorized(svc.acceptCrossSpaceRelation))
+	root.POST("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke", svc.authorized(svc.revokeCrossSpaceRelation))
+	root.GET("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync", svc.authorized(svc.listCrossSpaceSync))
+	root.GET("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs", svc.authorized(svc.listCrossSpaceSyncRuns))
+	root.GET("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/flows", svc.authorized(svc.listCrossSpaceFlows))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-grant", svc.authorized(svc.setCrossSpaceFlowGrant))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-rules", svc.authorized(svc.setCrossSpaceFlowRules))
+	root.GET("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/nodes", svc.authorized(svc.listCrossSpaceNodeSync))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-grant", svc.authorized(svc.setCrossSpaceNodeSyncGrant))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-rules", svc.authorized(svc.setCrossSpaceNodeSyncRules))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/grant", svc.authorized(svc.setCrossSpaceSyncGrant))
+	root.PUT("/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/rule", svc.authorized(svc.setCrossSpaceSyncRule))
+	root.GET("/open/v1/projects", svc.authorizedForMemberOrApplication(svc.projects))
+	root.POST("/open/v1/projects", svc.authorized(svc.createProject))
+	root.GET("/open/v1/projects/recycle-bin", svc.authorized(svc.projectRecycleBin))
+	root.GET("/open/v1/projects/{projectId}/lifecycle", svc.authorized(svc.projectLifecycle))
+	root.DELETE("/open/v1/projects/{projectId}", svc.authorized(svc.deleteProject))
+	root.POST("/open/v1/projects/recycle-bin/{projectId}:restore", svc.authorized(svc.restoreProjectFromRecycleBin))
+	root.POST("/open/v1/projects:preview", svc.authorized(svc.previewProjectCreation))
+	root.GET("/open/v1/projects/{projectId}/configuration", svc.authorized(svc.projectConfig))
+	root.GET("/open/v1/projects/{projectId}/business-lines", svc.authorizedForMemberOrApplication(svc.projectBusinessLines))
+	root.PUT("/open/v1/projects/{projectId}/configuration", svc.authorized(svc.publishConfig))
+	root.GET("/open/v1/projects/{projectId}/configuration-audit", svc.authorized(svc.projectConfigurationAudit))
+	root.GET("/open/v1/projects/{projectId}/configuration-audit/{eventId}", svc.authorized(svc.projectConfigurationAuditEvent))
+	root.GET("/open/v1/projects/{projectId}/definition-draft", svc.authorized(svc.projectDefinitionDraft))
+	root.PUT("/open/v1/projects/{projectId}/definition-draft", svc.authorized(svc.saveProjectDefinitionDraft))
+	root.POST("/open/v1/projects/{projectId}/definition-draft:preview", svc.authorized(svc.previewProjectDefinitionDraft))
+	root.POST("/open/v1/projects/{projectId}/definition-draft:simulate", svc.authorized(svc.simulateProjectDefinitionDraft))
+	root.POST("/open/v1/projects/{projectId}/definition-draft:publish", svc.authorized(svc.publishProjectDefinitionDraft))
+	root.GET("/open/v1/projects/{projectId}/definition-releases", svc.authorized(svc.projectDefinitionReleases))
+	root.GET("/open/v1/projects/{projectId}/definition-releases/{definitionRevision}", svc.authorized(svc.projectDefinitionRelease))
+	root.POST("/open/v1/projects/{projectId}/definition-releases:compare", svc.authorized(svc.compareProjectDefinitionReleases))
+	root.POST("/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft", svc.authorized(svc.restoreProjectDefinitionDraft))
+	root.GET("/open/v1/projects/{projectId}/role-default-bindings", svc.authorized(svc.projectRoleDefaultBindings))
+	root.PUT("/open/v1/projects/{projectId}/role-default-bindings", svc.authorized(svc.replaceProjectRoleDefaultBindings))
+	root.GET("/open/v1/projects/{projectId}/cross-space-field-bindings", svc.authorized(svc.projectCrossSpaceFieldBindings))
+	root.PUT("/open/v1/projects/{projectId}/cross-space-field-bindings", svc.authorized(svc.replaceProjectCrossSpaceFieldBindings))
+	root.GET("/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.authorized(svc.projectCrossProjectDateRuleBindings))
+	root.PUT("/open/v1/projects/{projectId}/cross-project-date-rule-bindings", svc.authorized(svc.replaceProjectCrossProjectDateRuleBindings))
+	root.GET("/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates", svc.authorizedForMemberOrApplication(svc.crossSpaceFieldCandidates))
+	root.POST("/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates", svc.authorizedForMemberOrApplication(svc.previewCrossSpaceFieldCandidates))
+	root.GET("/open/v1/projects/{projectId}/configuration/space-releases/{releaseRevision}/preview", svc.authorized(svc.previewProjectSpaceRelease))
+	root.POST("/open/v1/projects/{projectId}/configuration:adopt-space-release", svc.authorized(svc.adoptProjectSpaceRelease))
+	root.POST("/open/v1/projects/{projectId}/configuration/template-upgrades:preview", svc.authorized(svc.previewProjectTemplateUpgrade))
+	root.POST("/open/v1/projects/{projectId}/configuration/template-upgrades:apply", svc.authorized(svc.applyProjectTemplateUpgrade))
+	root.GET("/open/v1/projects/{projectId}/template-capture-preview", svc.authorized(svc.previewProjectTemplateCapture))
+	root.GET("/open/v1/templates", svc.authorized(svc.templates))
+	root.POST("/open/v1/templates", svc.authorized(svc.createTemplate))
+	root.GET("/open/v1/templates/recycle-bin", svc.authorized(svc.templateRecycleBin))
+	root.DELETE("/open/v1/templates/{templateId}", svc.authorized(svc.deleteTemplate))
+	root.POST("/open/v1/templates/recycle-bin/{templateId}:restore", svc.authorized(svc.restoreTemplateFromRecycleBin))
+	root.GET("/open/v1/templates/drafts", svc.authorized(svc.templateDrafts))
+	root.GET("/open/v1/templates/{templateId}/draft", svc.authorized(svc.templateDraft))
+	root.PUT("/open/v1/templates/{templateId}/draft", svc.authorized(svc.saveTemplateDraft))
+	root.POST("/open/v1/templates/{templateId}/draft:preview-template-import", svc.authorized(svc.previewProjectTemplateImport))
+	root.POST("/open/v1/templates/{templateId}/draft:import-template", svc.authorized(svc.importProjectTemplate))
+	root.POST("/open/v1/templates/{templateId}/draft:validate", svc.authorized(svc.validateTemplateDraftPublication))
+	root.POST("/open/v1/templates/{templateId}/draft:simulate", svc.authorized(svc.simulateTemplateDraft))
+	root.POST("/open/v1/templates/{templateId}/draft:publish", svc.authorized(svc.publishTemplateDraft))
+	root.GET("/open/v1/templates/{templateId}/releases", svc.authorized(svc.templateReleases))
+	root.GET("/open/v1/templates/{templateId}/releases/{revision}", svc.authorized(svc.templateRelease))
+	root.POST("/open/v1/templates/{templateId}/releases/{revision}/copy-space:preview", svc.authorized(svc.previewTemplateSpaceCopy))
+	root.POST("/open/v1/templates/{templateId}/releases/{revision}/copy-space", svc.authorized(svc.copyTemplateToSpace))
+	root.GET("/open/v1/projects/{projectId}/workspace", svc.authorized(svc.workspace))
+	root.GET("/open/v1/projects/{projectId}/members", svc.authorized(svc.projectMembers))
+	root.POST("/open/v1/projects/{projectId}/permissions:preview", svc.authorized(svc.previewProjectPermissions))
+	root.GET("/open/v1/projects/{projectId}/permission-groups", svc.authorized(svc.projectPermissionGroups))
+	root.GET("/open/v1/projects/{projectId}/member-candidates", svc.authorized(svc.memberCandidates))
+	root.PUT("/open/v1/projects/{projectId}/members/{memberId}", svc.authorized(svc.setProjectMember))
+	root.DELETE("/open/v1/projects/{projectId}/members/{memberId}", svc.authorized(svc.removeProjectMember))
+	root.GET("/open/v1/projects/{projectId}/views", svc.authorized(svc.views))
+	root.GET("/open/v1/projects/{projectId}/view-recycle-bin", svc.authorized(svc.viewRecycleBin))
+	root.POST("/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore", svc.authorized(svc.restoreViewFromRecycleBin))
+	root.POST("/open/v1/projects/{projectId}/views", svc.authorized(svc.createView))
+	root.GET("/open/v1/projects/{projectId}/views/{viewId}", svc.authorized(svc.view))
+	root.PUT("/open/v1/projects/{projectId}/views/{viewId}", svc.authorized(svc.updateView))
+	root.GET("/open/v1/projects/{projectId}/views/{viewId}/access", svc.authorized(svc.projectViewAccess))
+	root.PUT("/open/v1/projects/{projectId}/views/{viewId}/access", svc.authorized(svc.updateProjectViewAccess))
+	root.PATCH("/open/v1/projects/{projectId}/views/{viewId}/fixed-membership", svc.authorized(svc.updateFixedViewMembership))
+	root.DELETE("/open/v1/projects/{projectId}/views/{viewId}", svc.authorized(svc.deleteView))
+	root.GET("/open/v1/projects/{projectId}/task-templates", svc.authorizedForMemberOrApplication(svc.taskTemplates))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply", svc.authorizedForMemberOrApplication(svc.applyTaskTemplate))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule", svc.authorizedForMemberOrApplication(svc.previewTaskTemplateSchedule))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan", svc.authorizedForMemberOrApplication(svc.recordPlan))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/plan", svc.authorizedForMemberOrApplication(svc.updateRecordPlan))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan", svc.authorizedForMemberOrApplication(svc.getRecordNodePersonalPlan))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan", svc.authorized(svc.updateRecordNodePersonalPlan))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks", svc.authorizedForMemberOrApplication(svc.listRecordNodeTasks))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node", svc.authorizedForMemberOrApplication(svc.setRecordTaskNode))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules", svc.authorizedForMemberOrApplication(svc.updateRecordPlanDateRules))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}", svc.authorizedForMemberOrApplication(svc.updateRecordPlanTaskDependencies))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies", svc.authorizedForMemberOrApplication(svc.updateRecordPlanActivityDependencies))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.authorizedForMemberOrApplication(svc.listCrossProjectPlanDependencies))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies", svc.authorizedForMemberOrApplication(svc.updateCrossProjectPlanDependency))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules", svc.authorizedForMemberOrApplication(svc.listCrossProjectPlanDateRules))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules", svc.authorizedForMemberOrApplication(svc.updateCrossProjectPlanDateRule))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets", svc.authorizedForMemberOrApplication(svc.applyRecordPlanCrossProjectDateRulePresets))
+	root.POST("/open/v1/cross-project-plan-schedules:preview", svc.authorizedForMemberOrApplication(svc.previewCrossProjectPlanSchedule))
+	root.POST("/open/v1/cross-project-plan-schedules:apply", svc.authorizedForMemberOrApplication(svc.applyCrossProjectPlanSchedule))
+	root.POST("/open/v1/cross-project-plan-schedules:undo", svc.authorizedForMemberOrApplication(svc.undoCrossProjectPlanSchedule))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope", svc.authorizedForMemberOrApplication(svc.discoverRecordPlanScheduleScope))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview", svc.authorizedForMemberOrApplication(svc.previewRecordPlanSchedule))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply", svc.authorizedForMemberOrApplication(svc.applyRecordPlanSchedule))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo", svc.authorizedForMemberOrApplication(svc.undoRecordPlanSchedule))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan/draft", svc.authorizedForMemberOrApplication(svc.recordPlanDraft))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/draft", svc.authorizedForMemberOrApplication(svc.saveRecordPlanDraft))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset", svc.authorizedForMemberOrApplication(svc.resetRecordPlanDraft))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview", svc.authorizedForMemberOrApplication(svc.previewRecordPlanDraft))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish", svc.authorizedForMemberOrApplication(svc.publishRecordPlanDraft))
+	root.POST("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.createRecord))
+	root.GET("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.listRecords))
+	root.POST("/open/v1/projects/{projectId}/records:query", svc.authorizedForMemberOrApplication(svc.queryRecords))
+	root.POST("/open/v1/projects/{projectId}/records/batch-update:preview", svc.authorizedForMemberOrApplication(svc.previewRecordBatchUpdate))
+	root.POST("/open/v1/projects/{projectId}/records/batch-update:apply", svc.authorizedForMemberOrApplication(svc.applyRecordBatchUpdate))
+	root.POST("/open/v1/projects/{projectId}/records/batch-transition:preview", svc.authorized(svc.previewRecordBatchTransition))
+	root.POST("/open/v1/projects/{projectId}/records/batch-transition:apply", svc.authorized(svc.applyRecordBatchTransition))
+	root.POST("/open/v1/projects/{projectId}/records/batch-node-action:preview", svc.authorized(svc.previewRecordBatchNodeAction))
+	root.POST("/open/v1/projects/{projectId}/records/batch-node-action:apply", svc.authorized(svc.applyRecordBatchNodeAction))
+	root.POST("/open/v1/projects/{projectId}/records/batch-lifecycle:preview", svc.authorized(svc.previewRecordBatchLifecycle))
+	root.POST("/open/v1/projects/{projectId}/records/batch-lifecycle:apply", svc.authorized(svc.applyRecordBatchLifecycle))
+	root.POST("/open/v1/projects/{projectId}/records:export", svc.authorizedForMemberOrApplication(svc.exportRecords))
+	root.POST("/open/v1/projects/{projectId}/records/workflow-migrations:preview", svc.authorized(svc.previewRecordWorkflowMigration))
+	root.POST("/open/v1/projects/{projectId}/records/workflow-migrations:apply", svc.authorized(svc.applyRecordWorkflowMigration))
+	root.GET("/open/v1/projects/{projectId}/record-schema", svc.authorizedForMemberOrApplication(svc.projectRecordSchema))
+	root.GET("/open/v1/projects/{projectId}/workload-source-options", svc.authorized(svc.panoramaWorkloadSourceOptions))
+	root.GET("/open/v1/projects/{projectId}/record-types/{typeId}/create-form", svc.authorizedForMemberOrApplication(svc.createRecordForm))
+	root.GET("/open/v1/projects/{projectId}/records/archived", svc.authorized(svc.archivedRecords))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}", svc.authorizedForMemberOrApplication(svc.record))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.authorizedForMemberOrApplication(svc.listCrossSpaceRecordLinks))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.authorizedForMemberOrApplication(svc.createCrossSpaceRecordLink))
+	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}", svc.authorizedForMemberOrApplication(svc.deleteCrossSpaceRecordLink))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates", svc.authorizedForMemberOrApplication(svc.listCrossSpaceLinkCandidates))
+	root.POST("/open/v1/projects/{projectId}/attachments", svc.authorizedForMemberOrApplication(svc.uploadWorkItemAttachment))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}", svc.authorizedForMemberOrApplication(svc.downloadWorkItemAttachment))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}", svc.authorizedForMemberOrApplication(svc.updateRecord))
+	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}", svc.authorized(svc.deleteRecord))
+	root.GET("/open/v1/projects/{projectId}/record-recycle-bin", svc.authorized(svc.recordRecycleBin))
+	root.POST("/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore", svc.authorized(svc.restoreRecordFromRecycleBin))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/detail-form", svc.authorizedForMemberOrApplication(svc.recordDetailForm))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/rollups", svc.authorizedForMemberOrApplication(svc.recordRollups))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/node-flow", svc.authorized(svc.recordNodeFlow))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act", svc.authorized(svc.actOnRecordNode))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees", svc.authorized(svc.setRecordNodeAssignees))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}:archive", svc.authorized(svc.setRecordArchived(true)))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}:restore", svc.authorized(svc.setRecordArchived(false)))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/history", svc.authorized(svc.recordHistory))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/comments", svc.authorized(svc.recordComments))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/comments", svc.authorized(svc.createRecordComment))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.authorized(svc.recordComment))
+	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.authorized(svc.updateRecordComment))
+	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", svc.authorized(svc.deleteRecordComment))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/time-entries", svc.authorized(svc.listWorkTimeEntries))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary", svc.authorized(svc.workTimeSummary))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/time-entries", svc.authorized(svc.createWorkTimeEntry))
+	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.authorized(svc.updateWorkTimeEntry))
+	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.authorized(svc.voidWorkTimeEntry))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/links", svc.authorizedForMemberOrApplication(svc.listRecordLinks))
+	root.POST("/open/v1/projects/{projectId}/links", svc.authorizedForMemberOrApplication(svc.createLink))
+	root.DELETE("/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", svc.authorizedForMemberOrApplication(svc.deleteLink))
+	root.POST("/open/v1/projects/{projectId}/links/{relationId}:replace", svc.authorizedForMemberOrApplication(svc.replaceLink))
+	root.GET("/open/v1/projects/{projectId}/automation-templates", svc.authorized(svc.listProjectAutomationTemplates))
+	root.GET("/open/v1/projects/{projectId}/automation-executors", svc.authorized(svc.listProjectAutomationExecutors))
+	root.POST("/open/v1/projects/{projectId}/automation-templates/{presetId}:activate", svc.authorized(svc.activateProjectAutomationTemplate))
+	root.GET("/open/v1/projects/{projectId}/automation-rules", svc.authorized(svc.listAutomationRules))
+	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.authorized(svc.getAutomationRule))
+	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}", svc.authorized(svc.getAutomationRuleRevision))
+	root.PUT("/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.authorized(svc.putAutomationRule))
+	root.POST("/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause", svc.authorized(svc.pauseAutomationRule))
+	root.POST("/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview", svc.authorized(svc.previewAutomationRule))
+	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs", svc.authorized(svc.listAutomationRuns))
+	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview", svc.authorized(svc.previewAutomationCollection))
+	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches", svc.authorized(svc.listAutomationCollectionBatches))
+	return nil
+}
+
+func (s service) authorized(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
+	return s.authorize(handle, false)
+}
+
+func (s service) authorizedForMemberOrApplication(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
+	return s.authorize(handle, true)
+}
+
+func (s service) authorize(handle func(kratoshttp.Context, store.Principal) error, allowApplication bool) kratoshttp.HandlerFunc {
+	return func(ctx kratoshttp.Context) error {
+		requestID, err := ensureRequestID(ctx)
+		if err != nil {
+			return s.storeError(ctx, "", err)
+		}
+		ctx.Response().Header().Set("Cache-Control", "no-store")
+		actor, sessionToken, err := s.authenticate(ctx, ctx.Request())
+		if errors.Is(err, errUnauthenticated) {
+			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
+			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")
+		}
+		if err != nil {
+			return s.storeError(ctx, requestID, err)
+		}
+		captureAccessLogActor(ctx, actor)
+		if actor.IsApplication() && !allowApplication {
+			return writeError(ctx, http.StatusForbidden, "application_operation_forbidden", "this operation requires a member identity")
+		}
+		if !isReadMethod(ctx.Request().Method) && sessionToken != "" && !validSessionCSRF(ctx.Request(), sessionToken) {
+			return writeError(ctx, http.StatusForbidden, "csrf_token_required", "supply the current session CSRF token")
+		}
+		if !isReadMethod(ctx.Request().Method) && sessionToken == "" && len(ctx.Header().Values("X-CSRF-Token")) != 0 &&
+			len(ctx.Header().Values("Authorization")) == 0 {
+			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
+			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "the member session is no longer active")
+		}
+		if s.demoAnonymous && sessionToken == "" && len(ctx.Header().Values("Authorization")) == 0 &&
+			!isReadMethod(ctx.Request().Method) && !anonymousDemoMutationAllowed(ctx.Request()) {
+			return writeError(ctx, http.StatusForbidden, "demo_origin_forbidden", "demo writes require a loopback browser origin")
+		}
+		for name, values := range ctx.Vars() {
+			if len(values) != 1 || !validPathIdentifier(name, values[0]) {
+				return writeError(ctx, http.StatusBadRequest, "invalid_path", "invalid resource identifier")
+			}
+		}
+		captureAccessLogResources(ctx)
+		actor.RequestID = requestID
+		return handle(ctx, actor)
+	}
+}
+
+var errUnauthenticated = errors.New("invalid or missing authentication credential")
+
+func (s service) authenticate(ctx context.Context, request *http.Request) (store.Principal, string, error) {
+	values := request.Header.Values("Authorization")
+	member := store.Principal{TenantID: s.tenantID, MemberID: s.memberID}
+	if len(values) == 0 {
+		cookies := request.CookiesNamed(s.sessionCookieName())
+		switch {
+		case len(cookies) == 1:
+			session, err := s.readMemberSession(ctx, cookies[0].Value)
+			if err != nil {
+				return store.Principal{}, "", err
+			}
+			return store.Principal{TenantID: session.TenantID, MemberID: session.MemberID}, cookies[0].Value, nil
+		case len(cookies) == 0 && s.demoAnonymous:
+			return s.authenticateBootstrapMember(ctx, member)
+		default:
+			return store.Principal{}, "", errUnauthenticated
+		}
+	}
+	if len(values) != 1 {
+		return store.Principal{}, "", errUnauthenticated
+	}
+	scheme, token, ok := strings.Cut(values[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return store.Principal{}, "", errUnauthenticated
+	}
+	if s.requiresToken {
+		digest := sha256.Sum256([]byte(token))
+		if subtle.ConstantTimeCompare(digest[:], s.tokenDigest[:]) == 1 {
+			return s.authenticateBootstrapMember(ctx, member)
+		}
+	}
+	if strings.HasPrefix(token, store.ApplicationTokenPrefix) {
+		actor, err := s.storage.ResolveApplicationToken(ctx, token)
+		var domain *store.Error
+		if errors.As(err, &domain) && domain.Status == http.StatusUnauthorized {
+			return store.Principal{}, "", errUnauthenticated
+		}
+		return actor, "", err
+	}
+	return store.Principal{}, "", errUnauthenticated
+}
+
+func (s service) authenticateBootstrapMember(ctx context.Context, actor store.Principal) (store.Principal, string, error) {
+	active, err := s.storage.ActiveTenantMember(ctx, actor)
+	if err != nil {
+		return store.Principal{}, "", err
+	}
+	if !active {
+		return store.Principal{}, "", errUnauthenticated
+	}
+	return actor, "", nil
+}
+
+func (s service) health(ctx kratoshttp.Context) error {
+	ctx.Response().Header().Set("Cache-Control", "no-store")
+	if err := s.storage.Ping(ctx); err != nil {
+		return ctx.JSON(http.StatusServiceUnavailable, healthResult{Status: "unavailable"})
+	}
+	return ctx.JSON(http.StatusOK, healthResult{Status: "ok"})
+}
+
+func serveOpenAPI(ctx kratoshttp.Context) error {
+	return ctx.Blob(http.StatusOK, "application/yaml; charset=utf-8", contract.OpenAPI())
+}
+
+func (s service) projects(ctx kratoshttp.Context, actor store.Principal) error {
+	items, err := s.storage.Projects(ctx, actor)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	if items == nil {
+		items = []store.Project{}
+	}
+	return ctx.JSON(http.StatusOK, projectList{Items: items})
+}
+
+func (s service) workspace(ctx kratoshttp.Context, actor store.Principal) error {
+	result, err := s.storage.Workspace(ctx, actor, ctx.Vars().Get("projectId"))
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func (s service) createRecord(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readJSONWithValidator[store.CreateRecordInput](ctx, maxRecordValueJSONBody, validateCreateRecordJSON)
+	if !ok {
+		return nil
+	}
+	if !validIdentifier(input.TypeID) ||
+		(input.OwnerID != "" && !store.ValidWorkItemID(input.OwnerID)) ||
+		(input.WorkflowID != "" && !validIdentifier(input.WorkflowID)) ||
+		!validIdentifiers(input.AssigneeIDs) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid record type, workflow, owner or member identifier")
+	}
+	if input.OwnerNodeID != "" && input.OwnerID == "" {
+		return writeError(ctx, http.StatusBadRequest, "invalid_task_owner_node", "an owner work item is required for a task's node")
+	}
+	if !validRoleAssignments(input.RoleAssignments) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
+	}
+	if input.ExpectedRoleDefaultsRevision != nil && *input.ExpectedRoleDefaultsRevision < 0 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative role defaults revision")
+	}
+	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a nonnegative cross-space field bindings revision")
+	}
+	key, ok := readIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	result, err := s.storage.CreateRecord(ctx, actor, ctx.Vars().Get("projectId"), input, key)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, result)
+}
+
+func (s service) updateRecord(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readJSONWithValidator[store.UpdateRecordInput](ctx, maxRecordValueJSONBody, validateUpdateRecordJSON)
+	if !ok {
+		return nil
+	}
+	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
+	}
+	if !validIdentifiers(input.AssigneeIDs) || (input.Status != nil && !validIdentifier(*input.Status)) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid status or member identifier")
+	}
+	if input.BusinessLineID != nil && *input.BusinessLineID != "" && !validIdentifier(*input.BusinessLineID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid business line identifier")
+	}
+	if !validRoleAssignments(input.RoleAssignments) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_role_assignments", "use role identifiers and arrays of member identifiers")
+	}
+	for fieldID := range input.TransitionValues {
+		if !validIdentifier(fieldID) {
+			return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid transition field identifier")
+		}
+	}
+	vars := ctx.Vars()
+	result, err := s.storage.UpdateRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func (s service) record(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	result, err := s.storage.Record(ctx, actor, vars.Get("projectId"), vars.Get("recordId"))
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validRoleAssignments(assignments map[string][]string) bool {
+	for roleID, members := range assignments {
+		if !validIdentifier(roleID) || members == nil || !validIdentifiers(members) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s service) createLink(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readJSON[store.CreateLinkInput](ctx)
+	if !ok {
+		return nil
+	}
+	if !validIdentifier(input.RelationID) || !store.ValidWorkItemID(input.SourceID) || !store.ValidWorkItemID(input.TargetID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid relation or record identifier")
+	}
+	result, err := s.storage.CreateLink(ctx, actor, ctx.Vars().Get("projectId"), input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, result)
+}
+
+func (s service) deleteLink(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	input := store.Link{
+		RelationID: vars.Get("relationId"),
+		SourceID:   vars.Get("sourceId"),
+		TargetID:   vars.Get("targetId"),
+	}
+	if err := s.storage.DeleteLink(ctx, actor, vars.Get("projectId"), input); err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s service) storeError(ctx kratoshttp.Context, requestID string, err error) error {
+	var public *store.Error
+	if errors.As(err, &public) && public.Status >= 400 && public.Status < 500 {
+		switch {
+		case public.Status == http.StatusUnauthorized:
+			ctx.Response().Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		case public.Code == "insufficient_scope":
+			ctx.Response().Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		}
+		return writeError(ctx, public.Status, public.Code, public.Message)
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return writeError(ctx, http.StatusGatewayTimeout, "timeout", "the request timed out")
+	case errors.Is(err, context.Canceled):
+		return writeError(ctx, http.StatusServiceUnavailable, "cancelled", "the request was cancelled")
+	default:
+		logRequestFailure(ctx, "API request failed", requestID, err)
+		return writeError(ctx, http.StatusInternalServerError, "internal", "an internal error occurred")
+	}
+}
+
+type projectList struct {
+	Items []store.Project `json:"items"`
+}
+
+type healthResult struct {
+	Status string `json:"status"`
+}
+
+type errorResponse struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"requestId,omitempty"`
+}
+
+func writeError(ctx kratoshttp.Context, status int, code, message string) error {
+	captureAccessLogErrorCode(ctx, code)
+	return ctx.JSON(status, errorResponse{
+		Code: code, Message: message, RequestID: ctx.Response().Header().Get("X-Request-ID"),
+	})
+}

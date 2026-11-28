@@ -1,0 +1,224 @@
+package store_test
+
+import (
+	"database/sql"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "已存视图验证", TemplateID: "software"})
+	must(t, err)
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "views-viewer"}
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+
+	columns := []string{"__status", "requirement_priority", "__assignees"}
+	input := store.ViewInput{
+		Name: "评审看板", Visibility: "shared", Mode: "board", TypeID: "requirement",
+		Search: "交付", StatusID: "review", Descending: true, Columns: &columns, GroupFieldID: "requirement_priority",
+	}
+	_, err = repo.CreateView(ctx, viewer, project.ID, input)
+	requireStatus(t, err, http.StatusForbidden)
+	shared, err := repo.CreateView(ctx, admin, project.ID, input)
+	must(t, err)
+	if shared.Revision != 1 || !shared.CanEdit || shared.Stale || shared.Columns == nil || !slices.Equal(*shared.Columns, columns) {
+		t.Fatalf("unexpected newly created view: %+v", shared)
+	}
+	titleOnly := []string{}
+	personal, err := repo.CreateView(ctx, viewer, project.ID, store.ViewInput{
+		Name: "只看我自己", Visibility: "private", Mode: "list", Columns: &titleOnly, AssigneeID: viewer.MemberID,
+	})
+	must(t, err)
+	viewerViews, err := repo.Views(ctx, viewer, project.ID)
+	must(t, err)
+	if len(viewerViews) != 2 || viewerViews[0].ID != personal.ID || !viewerViews[0].CanEdit ||
+		viewerViews[0].Columns == nil || len(*viewerViews[0].Columns) != 0 ||
+		viewerViews[1].ID != shared.ID || viewerViews[1].CanEdit {
+		t.Fatalf("unexpected viewer projection: %+v", viewerViews)
+	}
+	adminViews, err := repo.Views(ctx, admin, project.ID)
+	must(t, err)
+	if len(adminViews) != 1 || adminViews[0].ID != shared.ID {
+		t.Fatalf("private view leaked to project admin: %+v", adminViews)
+	}
+	_, err = repo.Views(ctx, store.Principal{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
+	requireStatus(t, err, http.StatusNotFound)
+	_, err = repo.UpdateView(ctx, admin, project.ID, personal.ID, personal.ViewInput)
+	requireStatus(t, err, http.StatusNotFound)
+	must(t, repo.DeleteView(ctx, admin, project.ID, personal.ID, personal.Revision))
+	_, err = repo.UpdateView(ctx, viewer, project.ID, shared.ID, shared.ViewInput)
+	requireStatus(t, err, http.StatusForbidden)
+	requireStatus(t, repo.DeleteView(ctx, viewer, project.ID, shared.ID, shared.Revision), http.StatusForbidden)
+
+	invalid := input
+	invalid.GroupFieldID = "requirement_acceptance"
+	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+	invalid = input
+	invalid.TypeID, invalid.GroupFieldID, invalid.Columns = "", "", nil
+	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+	invalid = input
+	invalid.AssigneeID = "chen"
+	_, err = repo.CreateView(ctx, admin, project.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+
+	// A work item retains every status in the workflow it was created with.
+	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
+	must(t, err)
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	for i, kind := range config.Types {
+		if kind.ID == "requirement" {
+			kind.Workflow.Statuses = slices.DeleteFunc(kind.Workflow.Statuses, func(status store.WorkflowStatus) bool { return status.ID == "review" })
+			kind.Workflow.Transitions = slices.DeleteFunc(kind.Workflow.Transitions, func(edge store.WorkflowTransition) bool {
+				return edge.From == "review" || edge.To == "review"
+			})
+			config.Types[i] = kind
+		}
+	}
+	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	must(t, err)
+	adminViews, err = repo.Views(ctx, admin, project.ID)
+	must(t, err)
+	if adminViews[0].Stale {
+		t.Fatal("the historical workflow status stopped resolving")
+	}
+	edited := shared.ViewInput
+	edited.Name = "团队评审看板"
+	updated, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, edited)
+	must(t, err)
+	if updated.Revision != 2 || updated.Name != edited.Name {
+		t.Fatalf("expected saved update: %+v", updated)
+	}
+	noOp, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, updated.ViewInput)
+	must(t, err)
+	if noOp.Revision != updated.Revision {
+		t.Fatal("no-op update changed the revision")
+	}
+	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, 1), http.StatusConflict)
+
+	for i, kind := range config.Types {
+		if kind.ID == "requirement" {
+			config.Types[i].Fields = slices.DeleteFunc(kind.Fields, func(field store.Field) bool { return field.ID == "requirement_priority" })
+		}
+	}
+	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	must(t, err)
+	adminViews, err = repo.Views(ctx, admin, project.ID)
+	must(t, err)
+	if !adminViews[0].Stale {
+		t.Fatal("deleted group field/column did not mark the view stale")
+	}
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
+	must(t, repo.DeleteView(ctx, viewer, project.ID, personal.ID, personal.Revision))
+	viewerViews, err = repo.Views(ctx, viewer, project.ID)
+	must(t, err)
+	if len(viewerViews) != 0 {
+		t.Fatalf("deleted views still appear: %+v", viewerViews)
+	}
+
+	var count, linkedEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE payload->'data'->>'viewId' = $3)
+		FROM event_outbox WHERE tenant_id = $1 AND project_id = $2
+		AND event_type IN ('project.view_created', 'project.view_updated', 'project.view_deleted')`,
+		admin.TenantID, project.ID, shared.ID).Scan(&count, &linkedEvents))
+	if count != 3 || linkedEvents != 3 {
+		t.Fatalf("expected three shared view events and zero private events, got %d total / %d shared", count, linkedEvents)
+	}
+}
+
+func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	outside := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	formerAssignee := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	members := []store.Principal{reader, outside, formerAssignee}
+	space, err := repo.CreateSpace(ctx, admin, "视图历史类型范围")
+	must(t, err)
+	for _, actor := range members {
+		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		must(t, err)
+	}
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "历史类型读取组", MemberIDs: []string{reader.MemberID},
+	})
+	must(t, err)
+	const removedTypeID = "sensitive"
+	definitions := rollupFixture()
+	definitions.Types = append(definitions.Types, store.SpaceType{
+		ID: removedTypeID, Key: removedTypeID, Name: "历史机密类型", Disabled: true, ReadGroupIDs: []string{group.ID},
+	})
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "回收类型前后的视图权限", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	for _, actor := range members {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		must(t, err)
+	}
+	view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "历史排查", TypeID: removedTypeID, Visibility: "shared", Mode: "list", Search: "财务复盘",
+		AssigneeID: formerAssignee.MemberID,
+		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{
+			{MemberID: reader.MemberID, Role: "viewer"}, {MemberID: outside.MemberID, Role: "viewer"},
+		}},
+	})
+	must(t, err)
+	untyped, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "全部工作项", Visibility: "shared", Mode: "list"})
+	must(t, err)
+	assertVisibility := func(actor store.Principal, expected bool) {
+		t.Helper()
+		views, err := repo.Views(ctx, actor, project.ID)
+		must(t, err)
+		if slices.ContainsFunc(views, func(item store.SavedView) bool { return item.ID == view.ID }) != expected ||
+			!slices.ContainsFunc(views, func(item store.SavedView) bool { return item.ID == untyped.ID }) {
+			t.Fatalf("unexpected views for %s: %+v", actor.MemberID, views)
+		}
+		detail, err := repo.View(ctx, actor, project.ID, view.ID)
+		if expected {
+			must(t, err)
+			if actor == admin && (!detail.Stale || !detail.CanEdit) {
+				t.Fatalf("administrator lost stale repair access: %+v", detail)
+			}
+			return
+		}
+		requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	}
+	assertVisibility(reader, true)
+	assertVisibility(outside, false)
+	// Adoption permits already-stale views to remain so unrelated changes can
+	// proceed. Removing an assignee is a normal way for a view to become stale.
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, formerAssignee.MemberID))
+	stale, err := repo.View(ctx, reader, project.ID, view.ID)
+	must(t, err)
+	if !stale.Stale {
+		t.Fatalf("removed assignee did not make the view stale: %+v", stale)
+	}
+
+	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	draft.Types = slices.DeleteFunc(draft.Types, func(kind store.SpaceType) bool { return kind.ID == removedTypeID })
+	next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, next.Revision)
+	must(t, err)
+	assertVisibility(reader, false)
+	assertVisibility(outside, false)
+	assertVisibility(admin, true)
+	_, err = repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: view.ID})
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	_, err = repo.ExportRecords(ctx, reader, project.ID, store.RecordExportInput{Query: &store.RecordQueryInput{ViewID: view.ID}})
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+}

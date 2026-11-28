@@ -1,0 +1,133 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	space, err := repo.CreateSpace(ctx, admin, "草稿负责人")
+	must(t, err)
+	config := nodeFlowConfiguration()
+	flow := config.Workflows[0].NodeFlow
+	flow.Nodes[0].AssigneeMode, flow.Nodes[0].RoleIDs = store.NodeAssigneeModeDirect, nil
+	flow.Nodes[1].AssigneeMode = store.NodeAssigneeModeRoleScope
+	flow.Nodes[4].AssigneeMode, flow.Nodes[4].RoleIDs, flow.Nodes[4].Restricted = store.NodeAssigneeModeDirect, nil, true
+	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	config.Types = append(config.Types, store.SpaceType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "草稿负责人", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	for _, actor := range []store.Principal{editor, publisher} {
+		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
+		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
+	must(t, err)
+	child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "plan-task", OwnerID: root.ID, Title: "交付任务"}, "")
+	must(t, err)
+	intake, build, ship := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
+	childRow := "record:" + child.ID
+	row := func(id string) store.RecordPlanRow {
+		t.Helper()
+		plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+		must(t, err)
+		for _, activity := range plan.Rows {
+			if activity.ID == id {
+				return activity
+			}
+		}
+		t.Fatalf("missing activity %s", id)
+		return store.RecordPlanRow{}
+	}
+	if !row(intake).CanEditDraftAssignees || !row(build).CanEditDraftAssignees || !row(childRow).CanEditDraftAssignees ||
+		row(ship).CanEditDraftAssignees || row("node:"+root.ID+":quick").CanEditDraftAssignees {
+		t.Fatal("draft assignee editing capability ignored an activity's workflow mode or permissions")
+	}
+	save := func(actor store.Principal, revision int64, changes ...store.RecordPlanDraftEdit) (store.RecordPlanDraft, error) {
+		t.Helper()
+		return repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes})
+	}
+	_, err = save(editor, 0, store.RecordPlanDraftEdit{RowID: build, Assignees: &[]string{publisher.MemberID}})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
+	_, err = save(editor, 0, store.RecordPlanDraftEdit{RowID: ship, Assignees: &[]string{editor.MemberID}})
+	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	_, err = save(editor, 0, store.RecordPlanDraftEdit{RowID: "node:" + root.ID + ":quick", Assignees: &[]string{editor.MemberID}})
+	requireStatus(t, err, http.StatusForbidden)
+	_, err = repo.SetRecordNodeAssignees(ctx, editor, project.ID, root.ID, "intake", store.SetRecordNodeAssigneesInput{
+		Revision: root.Revision, MemberIDs: []string{editor.MemberID},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	_, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{
+		Revision: child.Revision, AssigneeIDs: []string{editor.MemberID},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	staged, err := save(editor, 0,
+		store.RecordPlanDraftEdit{RowID: intake, Assignees: &[]string{publisher.MemberID, editor.MemberID}},
+		store.RecordPlanDraftEdit{RowID: childRow, Assignees: &[]string{editor.MemberID}})
+	must(t, err)
+	if staged.Revision != 1 || len(row(intake).AssigneeIDs) != 0 || len(row(childRow).AssigneeIDs) != 0 {
+		t.Fatalf("staging owner assignments changed live rows: %+v", staged)
+	}
+	publish := func(revision int64) {
+		t.Helper()
+		request := store.PreviewRecordPlanDraftInput{Revision: revision}
+		preview, err := repo.PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, request)
+		must(t, err)
+		_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+			PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash,
+		})
+		must(t, err)
+	}
+	publish(staged.Revision)
+	if !slices.Equal(row(intake).AssigneeIDs, []string{editor.MemberID, publisher.MemberID}) ||
+		!slices.Equal(row(childRow).AssigneeIDs, []string{editor.MemberID}) {
+		t.Fatal("publication did not write node and task owner assignments")
+	}
+	var nodeEvents, taskEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE event_type = 'work_item.node_assignees_changed'),
+		count(*) FILTER (WHERE event_type = 'task.assignees_changed') FROM audit_events WHERE (tenant_id, project_id) = ($1,$2)`,
+		admin.TenantID, project.ID).Scan(&nodeEvents, &taskEvents))
+	if nodeEvents != 1 || taskEvents != 1 {
+		t.Fatalf("draft assignee publication bypassed the domain events: node=%d task=%d", nodeEvents, taskEvents)
+	}
+	head, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
+	must(t, err)
+	clear, err := save(editor, head.Revision,
+		store.RecordPlanDraftEdit{RowID: intake, Assignees: &[]string{}},
+		store.RecordPlanDraftEdit{RowID: childRow, Assignees: &[]string{}})
+	must(t, err)
+	publish(clear.Revision)
+	if len(row(intake).AssigneeIDs) != 0 || len(row(childRow).AssigneeIDs) != 0 {
+		t.Fatal("explicit empty lists must clear both assignment kinds")
+	}
+
+	head, err = repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
+	must(t, err)
+	scoped, err := save(editor, head.Revision, store.RecordPlanDraftEdit{RowID: build, Assignees: &[]string{editor.MemberID}})
+	must(t, err)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
+		Revision: row(build).RecordRevision,
+		RoleAssignments: map[string][]string{
+			"lead": {publisher.MemberID}, "developer": {publisher.MemberID},
+		},
+	})
+	must(t, err)
+	_, err = repo.PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: scoped.Revision})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
+	hidden, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
+	must(t, err)
+	if hidden.CanEdit || len(hidden.Changes) != 0 || len(row(build).AssigneeIDs) != 0 {
+		t.Fatal("draft review must use current role scope and hide staged assignees after authorization changes")
+	}
+}

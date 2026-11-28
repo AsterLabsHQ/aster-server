@@ -1,0 +1,204 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+type ProjectDefinitionReleaseSummary struct {
+	Revision             int64     `json:"revision"`
+	DraftRevision        int64     `json:"draftRevision"`
+	BaseProjectRevision  int64     `json:"baseProjectRevision"`
+	RestoredFromRevision int64     `json:"restoredFromRevision,omitempty"`
+	PublishedAt          time.Time `json:"publishedAt"`
+	IsCurrent            bool      `json:"isCurrent"`
+}
+
+type ProjectDefinitionReleasePage struct {
+	Items              []ProjectDefinitionReleaseSummary `json:"items"`
+	NextBeforeRevision int64                             `json:"nextBeforeRevision,omitempty"`
+}
+
+type ProjectDefinitionRelease struct {
+	ProjectDefinitionReleaseSummary
+	Configuration SpaceConfiguration `json:"configuration"`
+}
+
+type ProjectDefinitionReleaseChange struct {
+	ProjectDefinitionPublishChange
+	Before json.RawMessage `json:"before,omitempty"`
+	After  json.RawMessage `json:"after,omitempty"`
+}
+
+type ProjectDefinitionReleaseComparison struct {
+	FromRevision int64                            `json:"fromRevision"`
+	ToRevision   int64                            `json:"toRevision"`
+	Changes      []ProjectDefinitionReleaseChange `json:"changes"`
+}
+
+const projectDefinitionReleaseSummaryColumns = `revision, draft_revision, base_project_revision,
+	COALESCE(restored_from_revision, 0), published_at`
+
+func currentProjectDefinitionRevision(ctx context.Context, tx *sql.Tx, tenantID, projectID string, projectRevision int64) (int64, error) {
+	if projectRevision == 0 {
+		return 0, nil
+	}
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(definition_project_revision, 0)
+		FROM project_config_revisions WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`,
+		tenantID, projectID, projectRevision).Scan(&revision)
+	return revision, err
+}
+
+func projectDefinitionHistoryRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (int64, error) {
+	projectRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	if err != nil {
+		return 0, err
+	}
+	return currentProjectDefinitionRevision(ctx, tx, actor.TenantID, projectID, projectRevision)
+}
+
+func (s *Store) ProjectDefinitionReleases(ctx context.Context, actor Principal, projectID string, beforeRevision int64, limit int) (ProjectDefinitionReleasePage, error) {
+	if beforeRevision < 0 {
+		return ProjectDefinitionReleasePage{}, invalid("invalid_revision", "请提供有效的项目定义版本号")
+	}
+	if limit == 0 {
+		limit = 25
+	}
+	if limit < 1 || limit > 100 {
+		return ProjectDefinitionReleasePage{}, invalid("invalid_limit", "每页项目定义版本数量须为 1 至 100")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return ProjectDefinitionReleasePage{}, err
+	}
+	defer tx.Rollback()
+	current, err := projectDefinitionHistoryRevision(ctx, tx, actor, projectID)
+	if err != nil {
+		return ProjectDefinitionReleasePage{}, err
+	}
+	items, err := queryRows(ctx, tx, func(row scanner) (ProjectDefinitionReleaseSummary, error) {
+		var item ProjectDefinitionReleaseSummary
+		err := row.Scan(&item.Revision, &item.DraftRevision, &item.BaseProjectRevision, &item.RestoredFromRevision, &item.PublishedAt)
+		item.PublishedAt = item.PublishedAt.UTC()
+		item.IsCurrent = item.Revision == current
+		return item, err
+	}, `SELECT `+projectDefinitionReleaseSummaryColumns+` FROM project_definition_releases
+		WHERE (tenant_id, project_id) = ($1, $2) AND ($3::bigint = 0 OR revision < $3)
+		ORDER BY revision DESC LIMIT $4`, actor.TenantID, projectID, beforeRevision, limit+1)
+	if err != nil {
+		return ProjectDefinitionReleasePage{}, err
+	}
+	page := ProjectDefinitionReleasePage{Items: items}
+	if len(items) > limit {
+		page.NextBeforeRevision = items[limit-1].Revision
+		page.Items = items[:limit]
+	}
+	return page, tx.Commit()
+}
+
+func (s *Store) ProjectDefinitionRelease(ctx context.Context, actor Principal, projectID string, revision int64) (ProjectDefinitionRelease, error) {
+	if revision < 1 {
+		return ProjectDefinitionRelease{}, invalid("invalid_revision", "请提供有效的项目定义版本号")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return ProjectDefinitionRelease{}, err
+	}
+	defer tx.Rollback()
+	current, err := projectDefinitionHistoryRevision(ctx, tx, actor, projectID)
+	if err != nil {
+		return ProjectDefinitionRelease{}, err
+	}
+	release, err := loadProjectDefinitionRelease(ctx, tx, actor.TenantID, projectID, revision, current)
+	if err != nil {
+		return ProjectDefinitionRelease{}, err
+	}
+	return release, tx.Commit()
+}
+
+func loadProjectDefinitionRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision, currentDefinitionRevision int64) (ProjectDefinitionRelease, error) {
+	var release ProjectDefinitionRelease
+	var snapshot []byte
+	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionReleaseSummaryColumns+`, snapshot FROM project_definition_releases
+		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`, tenantID, projectID, revision).
+		Scan(&release.Revision, &release.DraftRevision, &release.BaseProjectRevision, &release.RestoredFromRevision, &release.PublishedAt, &snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ProjectDefinitionRelease{}, missing("project_definition_release_not_found", "项目定义版本不存在或无法访问")
+	}
+	if err != nil {
+		return ProjectDefinitionRelease{}, err
+	}
+	if err := json.Unmarshal(snapshot, &release.Configuration); err != nil {
+		return ProjectDefinitionRelease{}, err
+	}
+	release.Configuration.Revision = release.DraftRevision
+	release.PublishedAt = release.PublishedAt.UTC()
+	release.IsCurrent = release.Revision == currentDefinitionRevision
+	return release, nil
+}
+
+func (s *Store) CompareProjectDefinitionReleases(ctx context.Context, actor Principal, projectID string, fromRevision, toRevision int64) (ProjectDefinitionReleaseComparison, error) {
+	if fromRevision < 1 || toRevision < 1 {
+		return ProjectDefinitionReleaseComparison{}, invalid("invalid_revision", "请提供两个有效的项目定义版本号")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return ProjectDefinitionReleaseComparison{}, err
+	}
+	defer tx.Rollback()
+	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+		return ProjectDefinitionReleaseComparison{}, err
+	}
+	previous, err := loadProjectDefinitionRelease(ctx, tx, actor.TenantID, projectID, fromRevision, 0)
+	if err != nil {
+		return ProjectDefinitionReleaseComparison{}, err
+	}
+	next, err := loadProjectDefinitionRelease(ctx, tx, actor.TenantID, projectID, toRevision, 0)
+	if err != nil {
+		return ProjectDefinitionReleaseComparison{}, err
+	}
+	changes, err := compareProjectDefinitionHistory(previous.Configuration, next.Configuration)
+	if err != nil {
+		return ProjectDefinitionReleaseComparison{}, err
+	}
+	return ProjectDefinitionReleaseComparison{FromRevision: fromRevision, ToRevision: toRevision, Changes: changes}, tx.Commit()
+}
+
+func compareProjectDefinitionHistory(previous, next SpaceConfiguration) ([]ProjectDefinitionReleaseChange, error) {
+	changes, _, _ := diffProjectDefinitions(previous, next, nil)
+	result := make([]ProjectDefinitionReleaseChange, 0, len(changes))
+	if len(changes) == 0 {
+		return result, nil
+	}
+	oldCatalog := spaceSyncComponentIndex(spaceImportComponents(previous))
+	newCatalog := spaceSyncComponentIndex(spaceImportComponents(next))
+	for _, change := range changes {
+		ref := SpaceDefinitionRef{Kind: change.Kind, ID: change.ID}
+		switch ref.Kind {
+		case "node_resource":
+			ref.Kind = spaceDefinitionNodeResource
+		case "task_resource":
+			ref.Kind = spaceDefinitionTaskResource
+		}
+		item := ProjectDefinitionReleaseChange{ProjectDefinitionPublishChange: change}
+		var err error
+		if old, exists := oldCatalog[ref]; exists {
+			item.Before, err = json.Marshal(old.Definition)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if updated, exists := newCatalog[ref]; exists {
+			item.After, err = json.Marshal(updated.Definition)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result = append(result, item)
+	}
+	return result, nil
+}

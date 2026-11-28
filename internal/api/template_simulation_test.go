@@ -1,0 +1,107 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type templateSimulationTestStore struct {
+	Store
+	templateID string
+	input      store.TemplateSimulationInput
+}
+
+func (s *templateSimulationTestStore) SimulateTemplateDraft(_ context.Context, _ store.Principal, templateID string, input store.TemplateSimulationInput) (store.TemplateSimulationResult, error) {
+	s.templateID, s.input = templateID, input
+	return store.TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: input.TypeID, BusinessLineID: input.BusinessLineID, Mode: "status"}, nil
+}
+
+func TestTemplateSimulationRoute(t *testing.T) {
+	repo := &templateSimulationTestStore{}
+	server := testServer(t, repo, true)
+	path := "/open/v1/templates/test-template/draft:simulate"
+	for _, body := range []string{
+		`{"draftRevision":2,"typeId":"issue","baseProjectRevision":4}`,
+		`{"draftRevision":2,"typeId":"issue","roleDefaultBindings":{"routing":["demo"]}}`,
+		`{"draftRevision":2,"typeId":"issue","steps":[null]}`,
+		`{"draftRevision":2,"typeId":"issue","steps":[{"actorId":"demo","Action":"transition"}]}`,
+		`{"draftRevision":2,"typeId":"issue","steps":[{"actorId":"demo","action":"transition","Action":"confirm"}]}`,
+		`{"draftRevision":2,"typeId":"issue","businessLineId":null}`,
+		`{"draftRevision":2,"typeId":"issue","businessLineId":""}`,
+		`{"draftRevision":2,"typeId":"issue","businessLineId":"invalid id"}`,
+		`{"draftRevision":2,"typeId":"issue","skipBusinessLineDefault":null}`,
+		`{"draftRevision":2,"typeId":"issue","skipBusinessLineDefault":"true"}`,
+		`{"draftRevision":2,"typeId":"issue","businessLineId":"design","skipBusinessLineDefault":true}`,
+		`{"draftRevision":2,"typeId":"issue","roleAppearanceOverrides":{"qa":null}}`,
+		`{"draftRevision":2,"typeId":"issue","roleAppearanceOverrides":{"qa":"true"}}`,
+		`{"draftRevision":2,"typeId":"issue","roleAppearanceOverrides":{"qa":true,"qa":false}}`,
+		`{"draftRevision":2,"typeId":"issue","nodeAssigneeBindings":{"routing":null}}`,
+		`{"draftRevision":2,"typeId":"issue","nodeAssigneeBindings":{"routing":[],"routing":["demo"]}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_json") || repo.templateID != "" {
+			t.Fatalf("invalid simulation request reached the store: %d %s", res.Code, res.Body.String())
+		}
+	}
+	const valid = `{"draftRevision":2,"typeId":"issue","businessLineId":"design","values":{"note":null},"roleAppearanceOverrides":{"qa":true,"owner":false},"nodeAssigneeBindings":{"routing":["demo"]},"steps":[{"actorId":"demo","action":"transition","targetStatusId":"resolved"}]}`
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(valid))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || repo.templateID != "test-template" || repo.input.DraftRevision != 2 ||
+		repo.input.BusinessLineID != "design" || !strings.Contains(res.Body.String(), `"businessLineId":"design"`) ||
+		string(repo.input.Values["note"]) != "null" || len(repo.input.Steps) != 1 || repo.input.Steps[0].TargetStatusID != "resolved" ||
+		len(repo.input.RoleAppearanceOverrides) != 2 || !repo.input.RoleAppearanceOverrides["qa"] || repo.input.RoleAppearanceOverrides["owner"] ||
+		!slices.Equal(repo.input.NodeAssigneeBindings["routing"], []string{"demo"}) {
+		t.Fatalf("simulation request lost input: %d %s %#v", res.Code, res.Body.String(), repo.input)
+	}
+	res = serveBusinessLineRequest(server, http.MethodPost, path, "", `{"draftRevision":2,"typeId":"issue","skipBusinessLineDefault":true}`)
+	if res.Code != http.StatusOK || !repo.input.SkipBusinessLineDefault || repo.input.BusinessLineID != "" {
+		t.Fatalf("business line omission did not reach simulation: %d %s %#v", res.Code, res.Body.String(), repo.input)
+	}
+}
+
+func TestSimulationWorkTimeRegisteredTransport(t *testing.T) {
+	template := &templateSimulationTestStore{}
+	project := &projectDefinitionSimulationHTTPStore{}
+	for _, tc := range []struct {
+		name, path, projectFields string
+		repo                      Store
+		steps                     func() []store.TemplateSimulationStep
+	}{
+		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,
+			func() []store.TemplateSimulationStep { return template.input.Steps }},
+		{"project", "/open/v1/projects/allowed/definition-draft:simulate", `,"baseProjectRevision":4`, project,
+			func() []store.TemplateSimulationStep { return project.input.Steps }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := testServer(t, tc.repo, false)
+			const step = `{"actorId":"sample","action":"confirm","nodeId":"review"`
+			prefix := `{"draftRevision":2,"typeId":"issue"` + tc.projectFields + `,"steps":[` + step
+			for _, invalid := range []string{
+				`,"workTimeRegistered":null`, `,"workTimeRegistered":"true"`, `,"workTimeRegistered":1`,
+				`,"WorkTimeRegistered":true`, `,"workTimeRegistered":false,"workTimeRegistered":true`,
+			} {
+				response := serveBusinessLineRequest(server, http.MethodPost, tc.path, testToken, prefix+invalid+`}]}`)
+				if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) || len(tc.steps()) != 0 {
+					t.Fatalf("malformed sample work-time proof reached simulation: HTTP %d %s", response.Code, response.Body)
+				}
+			}
+			body := prefix + `,"workTimeRegistered":true},` + step + `,"workTimeRegistered":false},` + step + `}]}`
+			response := serveBusinessLineRequest(server, http.MethodPost, tc.path, testToken, body)
+			steps := tc.steps()
+			if response.Code != http.StatusOK || len(steps) != 3 || !steps[0].WorkTimeRegistered || steps[1].WorkTimeRegistered || steps[2].WorkTimeRegistered {
+				t.Fatalf("simulation changed sample work-time input: HTTP %d %s steps=%+v", response.Code, response.Body, steps)
+			}
+		})
+	}
+}

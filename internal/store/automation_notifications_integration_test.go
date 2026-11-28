@@ -1,0 +1,278 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestAutomationNotificationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	chen := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	foreign := permissionGroupFixture(t, db, repo, admin)
+	space, err := repo.CreateSpace(ctx, admin, "自动化通知")
+	must(t, err)
+	definitions := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "通知规则", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	for _, member := range []store.Principal{lin, zhou, chen} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		must(t, err)
+	}
+	installation := installStatusAutomationApp(t, repo, admin, project)
+	const ruleID, eventType = "deliver-inbox", "work_item.created"
+	const noticeMessage = "请核对交付材料。"
+	input := store.AutomationRuleInput{Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
+		Trigger: store.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
+		Action:  store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: "  " + noticeMessage + "  "},
+	}
+	incompatible := input
+	incompatible.Action.Title = "cannot-mix-action-fields"
+	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, incompatible)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
+	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	must(t, err)
+	if rule.Action.Message != noticeMessage || rule.Action.Recipient != "record_assignees" {
+		t.Fatalf("rule failed to persist the normalized notification action: %+v", rule.Action)
+	}
+
+	inbox := func(actor store.Principal) store.MemberNotificationPage {
+		t.Helper()
+		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
+		must(t, err)
+		return page
+	}
+	assertEmpty := func(actor store.Principal) {
+		t.Helper()
+		page := inbox(actor)
+		if len(page.Items) != 0 || page.UnreadCount != 0 {
+			t.Fatalf("recipient %s saw unintended notifications: %+v", actor.MemberID, page)
+		}
+	}
+	create := func(title string, members ...string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
+		must(t, err)
+		return record
+	}
+	source := create("confidential-source-title", lin.MemberID)
+	sourceEvent := statusAutomationEventID(t, db, admin, project, source, eventType)
+	updated, err := repo.UpdateRecord(ctx, admin, project.ID, source.ID,
+		store.UpdateRecordInput{Revision: source.Revision, AssigneeIDs: []string{zhou.MemberID, chen.MemberID}})
+	must(t, err)
+	withoutRecipients := create("暂未分配负责人")
+	noRecipientEvent := statusAutomationEventID(t, db, admin, project, withoutRecipients, eventType)
+	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: sourceEvent})
+	must(t, err)
+	if preview.Status != "would_apply" || preview.SourceRecordID != source.ID {
+		t.Fatalf("preview disagreed with current eligible recipient set: %+v", preview)
+	}
+	noRecipientPreview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: noRecipientEvent})
+	must(t, err)
+	if noRecipientPreview.Status != "skipped" || noRecipientPreview.ReasonCode != "automation_notification_no_recipients" {
+		t.Fatalf("preview did not explain an empty recipient set: %+v", noRecipientPreview)
+	}
+	assertEmpty(zhou)
+	assertEmpty(chen)
+
+	var beforeEvents int
+	eventCountSQL := `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`
+	must(t, db.QueryRowContext(ctx, eventCountSQL, admin.TenantID, project.ID).Scan(&beforeEvents))
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications ADD CONSTRAINT reject_test_automation_notification CHECK
+		(kind <> 'automation_work_item') NOT VALID`)
+	must(t, err)
+	if _, err := repo.RunNextAutomation(ctx); err == nil {
+		t.Fatal("failed inbox write unexpectedly acknowledged the worker event")
+	}
+	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	must(t, err)
+	if len(runs.Items) != 0 {
+		t.Fatalf("failed notification write committed a run receipt: %+v", runs.Items)
+	}
+	assertEmpty(zhou)
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_notifications DROP CONSTRAINT reject_test_automation_notification`)
+	must(t, err)
+	concurrent := make(chan error, 3)
+	for range cap(concurrent) {
+		go func() {
+			_, err := repo.RunNextAutomation(ctx)
+			concurrent <- err
+		}()
+	}
+	for range cap(concurrent) {
+		must(t, <-concurrent)
+	}
+	drainAutomation(t, ctx, repo)
+	drainAutomation(t, ctx, repo)
+	runs, err = repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+	must(t, err)
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+		return run.SourceRecordID == source.ID && run.Status == "succeeded" && run.ResultRecordID == ""
+	}) || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+		return run.SourceRecordID == withoutRecipients.ID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
+	}) {
+		t.Fatalf("worker did not persist success and skip in parity with preview: %+v", runs.Items)
+	}
+	var afterEvents int
+	must(t, db.QueryRowContext(ctx, eventCountSQL, admin.TenantID, project.ID).Scan(&afterEvents))
+	actual, err := repo.Record(ctx, admin, project.ID, source.ID)
+	must(t, err)
+	if afterEvents != beforeEvents || actual.Revision != updated.Revision {
+		t.Fatalf("notification mutated its source or emitted a project event: events %d→%d, item %d→%d", beforeEvents, afterEvents, updated.Revision, actual.Revision)
+	}
+	for _, actor := range []store.Principal{lin, foreign, admin} {
+		assertEmpty(actor)
+	}
+	var notificationID string
+	for _, actor := range []store.Principal{zhou, chen} {
+		page := inbox(actor)
+		if len(page.Items) != 1 || page.UnreadCount != 1 {
+			t.Fatalf("current assignee %s did not receive exactly one notification: %+v", actor.MemberID, page)
+		}
+		notification := page.Items[0]
+		if notification.Kind != "automation_work_item" || notification.ProjectID != project.ID ||
+			notification.RecordID != source.ID || notification.Message != noticeMessage || notification.Actionable {
+			t.Fatalf("invalid automation inbox projection: %+v", notification)
+		}
+		body, err := json.Marshal(notification)
+		must(t, err)
+		for _, confidential := range []string{"confidential-source-title", "requestId", "spaceId", "\"status\"", "recipientMemberId", "runId", "ruleId", installation.Installation.ID} {
+			if strings.Contains(string(body), confidential) {
+				t.Fatalf("notification disclosed %s: %s", confidential, body)
+			}
+		}
+		if actor.MemberID == zhou.MemberID {
+			notificationID = notification.ID
+		}
+	}
+
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付通知模板", ProjectID: project.ID})
+	must(t, err)
+	captured, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	must(t, err)
+	presets := captured.Configuration.AutomationTemplates
+	if len(presets) != 1 || presets[0].ID != ruleID || presets[0].Action.Message != noticeMessage || presets[0].Action.Recipient != "record_assignees" {
+		t.Fatalf("template capture lost the portable notification action: %+v", presets)
+	}
+	parts := []string{"automationTemplates"}
+	reused, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "重新采用通知模板", SpaceID: template.SpaceID, TemplateID: template.ID, TemplateRevision: template.Revision, TemplateParts: &parts,
+	})
+	must(t, err)
+	reusedConfig, err := repo.Config(ctx, admin, reused.ID)
+	must(t, err)
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, reused.ID, "editor")
+	must(t, err)
+	activated, err := repo.ActivateProjectAutomationTemplate(ctx, admin, reused.ID, ruleID,
+		store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
+	must(t, err)
+	if activated.Action.Recipient != "record_assignees" || activated.Action.Message != noticeMessage {
+		t.Fatalf("applying the template lost its notification semantics: %+v", activated.Action)
+	}
+
+	blockedRecord := create("应用撤权前的未处理事件", zhou.MemberID)
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	drainAutomation(t, ctx, repo)
+	if page := inbox(zhou); len(page.Items) != 1 {
+		t.Fatalf("revoked automation delivered another notification: %+v", page)
+	}
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "交付信息读取组", MemberIDs: []string{chen.MemberID},
+	})
+	must(t, err)
+	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	draft.Types[0].ReadGroupIDs = []string{group.ID}
+	restricted := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	currentConfig, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, currentConfig.Revision, restricted.Revision)
+	must(t, err)
+	assertEmpty(zhou)
+	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou)
+	must(t, err)
+	if marked != 0 {
+		t.Fatalf("batch read bypassed the active work-item permission group: %d", marked)
+	}
+	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{chen.MemberID, zhou.MemberID},
+	})
+	must(t, err)
+	if restored := inbox(zhou); len(restored.Items) != 1 || restored.UnreadCount != 1 {
+		t.Fatalf("hidden receipt was changed or lost during permission adjustment: %+v", restored)
+	}
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, source.ID,
+		store.UpdateRecordInput{Revision: actual.Revision, AssigneeIDs: []string{chen.MemberID}})
+	must(t, err)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, blockedRecord.ID,
+		store.UpdateRecordInput{Revision: blockedRecord.Revision, AssigneeIDs: []string{}})
+	must(t, err)
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, zhou.MemberID))
+	assertEmpty(zhou)
+	_, err = repo.MarkMemberNotificationRead(ctx, zhou, notificationID)
+	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
+	latest, err := repo.Record(ctx, admin, project.ID, source.ID)
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, source.ID, latest.Revision, true)
+	must(t, err)
+	assertEmpty(chen)
+}
+
+func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	space, err := repo.CreateSpace(ctx, admin, "排期通知")
+	must(t, err)
+	configuration := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "临期自动提醒", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "editor")
+	must(t, err)
+	installation := installStatusAutomationApp(t, repo, admin, project)
+	const ruleID = "deadline-notice"
+	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationRuleInput{
+		Name: "到期提醒", InstallationID: installation.Installation.ID, Enabled: true,
+		Trigger: store.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
+			Deadline: &store.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
+		Action: store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: "今天到期，请确认。"},
+	})
+	must(t, err)
+	when := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(12 * time.Hour)
+	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "delivery", Title: "有明确排期的交付项", AssigneeIDs: []string{recipient.MemberID},
+		Schedule: &store.Schedule{DueDate: when.Format(time.DateOnly)},
+	}, "")
+	must(t, err)
+	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{RecordID: record.ID})
+	must(t, err)
+	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(when) {
+		t.Fatalf("deadline notification preview changed scheduling semantics: %+v", preview)
+	}
+	advanced, err := repo.RunNextDeadlineAutomation(ctx, when.Add(-time.Second))
+	must(t, err)
+	if advanced {
+		t.Fatal("deadline notification ran before its scheduled time")
+	}
+	advanced, err = repo.RunNextDeadlineAutomation(ctx, when)
+	must(t, err)
+	page, err := repo.MemberNotifications(ctx, recipient, store.MemberNotificationQuery{})
+	must(t, err)
+	if !advanced || len(page.Items) != 1 || page.Items[0].RecordID != record.ID || page.UnreadCount != 1 {
+		t.Fatalf("scheduled rule did not produce exactly one recipient notification: %+v", page)
+	}
+}

@@ -1,0 +1,88 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type lifecycleTestStore struct {
+	Store
+	actor    store.Principal
+	project  string
+	record   string
+	revision int64
+	archived bool
+	query    store.RecordPageQuery
+}
+
+func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor store.Principal, project string, query store.RecordPageQuery) (store.ArchivedRecordPage, error) {
+	s.actor, s.project, s.query = actor, project, query
+	return store.ArchivedRecordPage{NextCursor: "next-page"}, nil
+}
+
+func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Principal, project, record string, revision int64, archived bool) (store.Record, error) {
+	s.actor, s.project, s.record = actor, project, record
+	s.revision, s.archived = revision, archived
+	return store.Record{ID: record, Revision: revision + 1}, nil
+}
+
+func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor store.Principal, project, record string, query store.RecordPageQuery) (store.RecordHistoryPage, error) {
+	s.actor, s.project, s.record, s.query = actor, project, record, query
+	return store.RecordHistoryPage{}, nil
+}
+
+func TestWorkItemArchiveCommands(t *testing.T) {
+	data := &lifecycleTestStore{}
+	server := testServer(t, data, true)
+	const record = "/open/v1/projects/project/records/" + httpTestRecordID
+	for _, body := range []string{`{}`, `{"revision":0}`, `{"revision":1,"archived":true}`, `{"revision":null}`} {
+		req := httptest.NewRequest(http.MethodPost, record+":archive", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || data.record != "" {
+			t.Fatalf("invalid archive body %s got %d: %s", body, res.Code, res.Body)
+		}
+	}
+	for _, cmd := range []string{"archive", "restore"} {
+		req := httptest.NewRequest(http.MethodPost, record+":"+cmd, strings.NewReader(`{"revision":3}`))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || data.actor.MemberID != "member" || data.project != "project" ||
+			data.record != httpTestRecordID || data.revision != 3 || data.archived != (cmd == "archive") ||
+			!strings.Contains(res.Body.String(), `"revision":4`) {
+			t.Fatalf("%s got %d: %s, store call: %+v", cmd, res.Code, res.Body, data)
+		}
+	}
+}
+
+func TestWorkItemArchiveAndHistoryPagination(t *testing.T) {
+	data := &lifecycleTestStore{}
+	server := testServer(t, data, true)
+	const records = "/open/v1/projects/project/records"
+	for _, suffix := range []string{"?limit=0", "?limit=101", "?cursor=x&cursor=y", "?cursor=%ZZ"} {
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, records+"/archived"+suffix, nil))
+		if res.Code != http.StatusBadRequest || data.project != "" {
+			t.Fatalf("invalid page query %s got %d: %s", suffix, res.Code, res.Body)
+		}
+	}
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, records+"/archived?limit=1&cursor=previous", nil))
+	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[],"nextCursor":"next-page"}` ||
+		data.project != "project" || data.query.Limit != 1 || data.query.Cursor != "previous" {
+		t.Fatalf("archive page got %d: %s, store call: %+v", res.Code, res.Body, data)
+	}
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, records+"/"+httpTestRecordID+"/history", nil))
+	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
+		data.record != httpTestRecordID || data.query.Limit != 50 || data.query.Cursor != "" {
+		t.Fatalf("history page got %d: %s, store call: %+v", res.Code, res.Body, data)
+	}
+}

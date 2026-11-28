@@ -1,0 +1,65 @@
+package api
+
+import (
+	"net/http"
+	"net/url"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/store"
+)
+
+func (s service) listRecordLinks(ctx kratoshttp.Context, actor store.Principal) error {
+	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
+	}
+	for key, entries := range values {
+		switch key {
+		case "direction", "relationId":
+			if len(entries) != 1 || entries[0] == "" {
+				return writeError(ctx, http.StatusBadRequest, "invalid_record_link_query", "supply one nonempty value for "+key)
+			}
+		case "cursor", "limit":
+		default:
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown record link query parameter")
+		}
+	}
+	pagination, ok := readRecordPageValues(ctx, values, 2048)
+	if !ok {
+		return nil
+	}
+	input := store.RecordLinkQueryInput{Direction: values.Get("direction"), RelationID: values.Get("relationId"), Limit: pagination.Limit, Cursor: pagination.Cursor}
+	vars := ctx.Vars()
+	page, err := s.storage.ListRecordLinks(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func (s service) replaceLink(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readJSONWithValidator[store.ReplaceLinkInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "direction", "anchorId", "previousId", "replacementId", "expectedConfigRevision")
+	})
+	if !ok {
+		return nil
+	}
+	if input.ExpectedConfigRevision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive project configuration revision")
+	}
+	if (input.Direction != "outbound" && input.Direction != "inbound") ||
+		!validIdentifier(input.AnchorID) || !validIdentifier(input.PreviousID) || !validIdentifier(input.ReplacementID) ||
+		input.AnchorID == input.PreviousID || input.AnchorID == input.ReplacementID || input.PreviousID == input.ReplacementID {
+		return writeError(ctx, http.StatusBadRequest, "invalid_link_replacement", "supply a valid direction and distinct anchor, previous and replacement work items")
+	}
+	key, ok := readIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	vars := ctx.Vars()
+	result, err := s.storage.ReplaceLink(ctx, actor, vars.Get("projectId"), vars.Get("relationId"), input, key)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}

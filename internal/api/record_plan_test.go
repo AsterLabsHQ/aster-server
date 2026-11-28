@@ -1,0 +1,175 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordPlanHTTPValidation(t *testing.T) {
+	server := testServer(t, &testStore{}, true)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan"
+	for _, body := range []string{
+		`{"recordRevision":1,"nodeSchedules":[],"milestones":[]}`,
+		`{"recordRevision":0,"revision":0,"nodeSchedules":[],"milestones":[]}`,
+		`{"recordRevision":1,"revision":0,"nodeSchedules":null,"milestones":[]}`,
+		`{"recordRevision":1,"revision":0,"nodeSchedules":[{"nodeId":"a","schedule":null}],"milestones":[]}`,
+		`{"recordRevision":1,"revision":0,"nodeSchedules":[{"nodeId":"a","schedule":{"dueDate":"2026-12-08","dueDate":"2026-12-09"}}],"milestones":[]}`,
+		`{"recordRevision":1,"revision":0,"nodeSchedules":[],"milestones":[{"id":"a","title":"Delivery","date":"2026-12-08","recordId":"other"}]}`,
+	} {
+		request := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+			t.Errorf("request %s returned %d: %s", body, response.Code, response.Body)
+		}
+	}
+}
+
+type recordPlanTestStore struct {
+	testStore
+	project, record, task string
+	input                 store.UpdateRecordPlanInput
+	dependencyInput       store.UpdateRecordPlanTaskDependenciesInput
+	activityInput         store.UpdateRecordPlanActivityDependenciesInput
+}
+
+func (s *recordPlanTestStore) UpdateRecordPlan(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordPlanInput) (store.RecordPlanSettings, error) {
+	s.project, s.record, s.input = projectID, recordID, input
+	return input.RecordPlanSettings, nil
+}
+
+func (s *recordPlanTestStore) UpdateRecordPlanTaskDependencies(_ context.Context, _ store.Principal, projectID, recordID, taskID string, input store.UpdateRecordPlanTaskDependenciesInput) (store.RecordPlanTaskDependencyResult, error) {
+	s.project, s.record, s.task, s.dependencyInput = projectID, recordID, taskID, input
+	return store.RecordPlanTaskDependencyResult{TaskID: taskID, Revision: input.Revision + 1}, nil
+}
+
+func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordPlanActivityDependenciesInput) (store.RecordPlanActivityDependencyResult, error) {
+	s.project, s.record, s.activityInput = projectID, recordID, input
+	return store.RecordPlanActivityDependencyResult{RecordID: recordID, Revision: input.Revision + 1}, nil
+}
+
+func TestActivityDependencyPatchHTTP(t *testing.T) {
+	data := &recordPlanTestStore{}
+	server := testServer(t, data, true)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/activity-dependencies"
+	for _, body := range []string{
+		`{"revision":5,"set":[]}`,
+		`{"targetId":"node:` + httpTestRecordID + `:review"}`,
+		`{"revision":5,"targetId":"milestone:root:delivery"}`,
+		`{"revision":5,"targetId":"node:` + httpTestRecordID + `:review:extra"}`,
+		`{"revision":5,"targetId":"node:` + httpTestRecordID + `:review","set":null}`,
+		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","remove":["node:` + httpTestRecordID + `:"]}`,
+		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","set":[{"predecessorId":"node:` + httpTestRecordID + `:review","kind":"finish_to_finish","kind":"finish_to_start"}]}`,
+		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","set":[{"predecessorId":"node:` + httpTestRecordID + `:review","kind":"finish_to_finish","scheduleLinked":"false"}]}`,
+	} {
+		request := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+			t.Errorf("request %s returned %d: %s", body, response.Code, response.Body)
+		}
+	}
+	request := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(
+		`{"revision":5,"targetId":"node:`+httpTestRecordID+`:review","set":[{"predecessorId":"record:`+httpTestTaskRecordID+`","kind":"finish_to_finish","scheduleLinked":false}],"remove":["node:`+httpTestRecordID+`:verify"]}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	input := data.activityInput
+	if response.Code != http.StatusOK || data.project != "project" || data.record != httpTestRecordID || input.Revision != 5 || input.TargetID != "node:"+httpTestRecordID+":review" ||
+		len(input.Set) != 1 || input.Set[0].PredecessorID != "record:"+httpTestTaskRecordID || input.Set[0].Kind != "finish_to_finish" ||
+		input.Set[0].ScheduleLinked == nil || *input.Set[0].ScheduleLinked || len(input.Remove) != 1 || input.Remove[0] != "node:"+httpTestRecordID+":verify" {
+		t.Fatalf("activity dependency response %d: %s, captured %q %q %+v", response.Code, response.Body, data.project, data.record, input)
+	}
+}
+
+func TestTaskDependencyPatchHTTP(t *testing.T) {
+	data := &recordPlanTestStore{}
+	server := testServer(t, data, true)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/task-dependencies/" + httpTestPeerRecordID
+	cases := []struct {
+		body   string
+		status int
+	}{
+		{`{"set":[]}`, http.StatusBadRequest},
+		{`{"revision":0,"remove":[]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":null}`, http.StatusBadRequest},
+		{`{"revision":1,"remove":[null]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":[{"predecessorId":"previous","kind":"unknown"}]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":[{"predecessorId":"previous","kind":"finish_to_start","extra":true}]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":[{"predecessorId":"previous","kind":"finish_to_start","kind":"finish_to_finish"}]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":[{"predecessorId":"previous","kind":"finish_to_start","scheduleLinked":null}]}`, http.StatusBadRequest},
+		{`{"revision":1,"set":[{"predecessorId":"previous","kind":"finish_to_start","scheduleLinked":true,"scheduleLinked":false}]}`, http.StatusBadRequest},
+		{`{"revision":8,"set":[{"predecessorId":"previous","kind":"finish_to_finish","scheduleLinked":true}],"remove":["another"]}`, http.StatusOK},
+	}
+	for _, tc := range cases {
+		request := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != tc.status {
+			t.Fatalf("%s returned %d: %s", tc.body, response.Code, response.Body)
+		}
+	}
+	input := data.dependencyInput
+	if data.project != "project" || data.record != httpTestRecordID || data.task != httpTestPeerRecordID || input.Revision != 8 ||
+		len(input.Set) != 1 || input.Set[0].PredecessorID != "previous" || input.Set[0].Kind != "finish_to_finish" ||
+		input.Set[0].ScheduleLinked == nil || !*input.Set[0].ScheduleLinked ||
+		len(input.Remove) != 1 || input.Remove[0] != "another" {
+		t.Fatalf("task dependency delta was not passed through: %+v", input)
+	}
+}
+
+func TestRecordPlanHTTPPassesIndependentRevisions(t *testing.T) {
+	data := &recordPlanTestStore{}
+	server := testServer(t, data, true)
+	request := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan", strings.NewReader(
+		`{"recordRevision":17,"revision":0,"nodeSchedules":[{"nodeId":"a","schedule":{"dueDate":"2026-12-08"}}],"milestones":[]}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	input := data.input
+	if response.Code != http.StatusOK || data.project != "project" || data.record != httpTestRecordID || input.RecordRevision != 17 ||
+		input.Revision != 0 || len(input.NodeSchedules) != 1 || input.NodeSchedules[0].Schedule.DueDate != "2026-12-08" {
+		t.Fatalf("response %d: %s, captured %q %q %+v", response.Code, response.Body, data.project, data.record, input)
+	}
+}
+
+func TestRecordPlanHTTPAllowsMaximumUnicodeMilestoneTitles(t *testing.T) {
+	data := &recordPlanTestStore{}
+	server := testServer(t, data, true)
+	input := store.UpdateRecordPlanInput{
+		RecordRevision: 1,
+		RecordPlanSettings: store.RecordPlanSettings{
+			NodeSchedules: []store.RecordPlanNodeSchedule{},
+			Milestones:    make([]store.RecordPlanMilestone, 100),
+		},
+	}
+	for i := range input.Milestones {
+		input.Milestones[i] = store.RecordPlanMilestone{
+			ID: fmt.Sprintf("milestone-%d", i), Title: strings.Repeat("界🌐", 100), Date: "2026-12-08",
+		}
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) <= maxJSONBody {
+		t.Fatalf("test body must exceed the ordinary limit: %d bytes", len(body))
+	}
+	request := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || len(data.input.Milestones) != len(input.Milestones) {
+		t.Fatalf("valid large plan returned HTTP %d or was truncated", response.Code)
+	}
+}

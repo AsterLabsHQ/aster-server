@@ -1,0 +1,205 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	lead := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
+	qa := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
+	secondAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
+	space, err := repo.CreateSpace(ctx, owner, "工作项和字段权限")
+	must(t, err)
+	config := nodeFlowConfiguration()
+	config.Types[0].Visibility = "participants"
+	protected := store.SpaceFieldBinding{FieldID: "evidence", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"},
+		DefaultValue: json.RawMessage(`"project-configured-default"`)}
+	config.Types[0].FieldBindings[1] = protected
+	config.Forms[0].Fields = append(config.Forms[0].Fields, store.SpaceFormField{FieldID: "evidence"})
+	config.Types = append(config.Types,
+		store.SpaceType{ID: "visible", Key: "visible", Name: "公开工作项"},
+		store.SpaceType{ID: "private-task", Key: "private-task", Name: "私有子任务", IsTask: true, Visibility: "participants",
+			FieldBindings: []store.SpaceFieldBinding{protected}, RoleIDs: []string{"qa"}},
+	)
+	config.Relations = []store.Relation{{ID: "visible-delivery", Name: "关联受理", ReverseName: "受理关联", SourceTypeID: "visible", TargetTypeID: "delivery"}}
+	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, config)
+	must(t, err)
+	release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	must(t, err)
+	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "工作项权限验证", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	for _, actor := range []store.Principal{lead, qa, outsider} {
+		_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	_, err = repo.SetProjectMember(ctx, owner, project.ID, secondAdmin.MemberID, "admin")
+	must(t, err)
+	projectConfig, err := repo.Config(ctx, owner, project.ID)
+	must(t, err)
+	projectConfig.TaskTemplates = []store.TaskTemplate{{ID: "protected-template", Name: "私有交付清单", ParentTypeID: "delivery",
+		Items: []store.TaskTemplateItem{{ID: "proof", Title: "交付确认", TypeID: "private-task",
+			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"template-protected-value"`)}}},
+	}}
+	_, err = repo.PublishConfig(ctx, owner, project.ID, projectConfig)
+	must(t, err)
+
+	create := store.CreateRecordInput{TypeID: "delivery", Title: "受限工作项",
+		RoleAssignments: map[string][]string{"lead": {lead.MemberID}, "qa": {qa.MemberID}},
+		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"protected-evidence"`)},
+	}
+	const key = "record-access-replay"
+	item, err := repo.CreateRecord(ctx, owner, project.ID, create, key)
+	must(t, err)
+	visible, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "visible", Title: "公开工作项"}, "")
+	must(t, err)
+	_, err = repo.Record(ctx, outsider, project.ID, item.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.UpdateRecord(ctx, outsider, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &create.Title})
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.RecordNodeFlow(ctx, outsider, project.ID, item.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	firstNodeAction := store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"}
+	_, err = repo.ActOnRecordNode(ctx, outsider, project.ID, item.ID, "intake", firstNodeAction)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	link := store.Link{RelationID: "visible-delivery", SourceID: visible.ID, TargetID: item.ID}
+	_, err = repo.CreateLink(ctx, outsider, project.ID, link)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.CreateLink(ctx, owner, project.ID, link)
+	must(t, err)
+	requireDomainError(t, repo.DeleteLink(ctx, outsider, project.ID, link), http.StatusNotFound, "record_not_found")
+	must(t, repo.DeleteLink(ctx, lead, project.ID, link))
+
+	projected, err := repo.Record(ctx, lead, project.ID, item.ID)
+	must(t, err)
+	if _, present := projected.Values["evidence"]; present {
+		t.Fatal("record read exposed a protected field")
+	}
+	flow, err := repo.RecordNodeFlow(ctx, lead, project.ID, item.ID)
+	must(t, err)
+	form := flow.Forms["routing-form"]
+	if form == nil || !slices.ContainsFunc(form.Fields, func(field store.Field) bool { return field.ID == "extended" }) ||
+		slices.ContainsFunc(form.Fields, func(field store.Field) bool { return field.ID == "evidence" }) {
+		t.Fatal("node form exposed protected metadata or hid the usable field")
+	}
+	_, err = repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: create.Values})
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	firstNodeAction.Values = map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"new-private-value"`)}
+	_, err = repo.ActOnRecordNode(ctx, lead, project.ID, item.ID, "intake", firstNodeAction)
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	delete(firstNodeAction.Values, "evidence")
+	flow, err = repo.ActOnRecordNode(ctx, lead, project.ID, item.ID, "intake", firstNodeAction)
+	must(t, err)
+	assertField, err := repo.Record(ctx, qa, project.ID, item.ID)
+	must(t, err)
+	if flow.Revision != item.Revision+1 || string(assertField.Values["evidence"]) != `"protected-evidence"` {
+		t.Fatal("rejected writes mutated the protected value or consumed the node attempt")
+	}
+
+	apply := store.ApplyTaskTemplateInput{AnchorDate: "2026-11-25"}
+	catalog, err := repo.TaskTemplateCatalog(ctx, lead, project.ID)
+	must(t, err)
+	if len(catalog.Items) != 1 || len(catalog.Items[0].Items[0].Values) != 0 {
+		t.Fatal("task template catalog exposed a protected configured value")
+	}
+	_, err = repo.ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	batch, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, item.ID, "protected-template", apply)
+	must(t, err)
+	if len(batch.Items) != 1 || string(batch.Items[0].Values["evidence"]) != `"template-protected-value"` {
+		t.Fatal("administrator could not apply an authorized task template")
+	}
+	_, err = repo.ApplyTaskTemplate(ctx, lead, project.ID, item.ID, "protected-template", apply)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+
+	title := "更新后的私有标题"
+	updated, err := repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: flow.Revision, Title: &title})
+	must(t, err)
+	if updated.Title != title || updated.Values["evidence"] != nil {
+		t.Fatal("ordinary update failed to project its response")
+	}
+	defaultInput := store.CreateRecordInput{TypeID: "delivery", Title: "使用系统默认值"}
+	withDefault, err := repo.CreateRecord(ctx, lead, project.ID, defaultInput, "")
+	must(t, err)
+	withDefaultAdmin, err := repo.Record(ctx, owner, project.ID, withDefault.ID)
+	must(t, err)
+	if withDefault.Values["evidence"] != nil || string(withDefaultAdmin.Values["evidence"]) != `"project-configured-default"` {
+		t.Fatal("server configured default was not retained under the creation field projection")
+	}
+	assigned, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "仅经指派可见",
+		AssigneeIDs: []string{outsider.MemberID}}, "")
+	must(t, err)
+	unassigned, err := repo.UpdateRecord(ctx, outsider, project.ID, assigned.ID, store.UpdateRecordInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
+	must(t, err)
+	if unassigned.ID != assigned.ID || unassigned.Values["evidence"] != nil {
+		t.Fatal("removing one's participation did not return a field-projected mutation response")
+	}
+	_, err = repo.Record(ctx, outsider, project.ID, assigned.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+
+	t.Run("applications cannot access participants-only records", func(t *testing.T) {
+		scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+		definition, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{Name: "记录权限测试", Visibility: "private", Scopes: scopes})
+		must(t, err)
+		installation, err := repo.InstallApplication(ctx, owner, store.InstallApplicationInput{ApplicationID: definition.ID, Scopes: scopes})
+		must(t, err)
+		_, err = repo.SetApplicationProjectGrant(ctx, owner, installation.Installation.ID, project.ID, "editor")
+		must(t, err)
+		token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, nil)
+		must(t, err)
+		app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
+		must(t, err)
+		_, err = repo.Record(ctx, app, project.ID, item.ID)
+		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+		_, err = repo.UpdateRecord(ctx, app, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision, Title: &title})
+		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+		_, err = repo.CreateRecord(ctx, app, project.ID, defaultInput, "")
+		requireDomainError(t, err, http.StatusForbidden, "record_type_access_forbidden")
+	})
+
+	t.Run("retired form field keeps its policy", func(t *testing.T) {
+		pinned, err := repo.CreateRecord(ctx, owner, project.ID, create, "")
+		must(t, err)
+		newDraft, err := repo.SpaceDraft(ctx, owner, space.ID)
+		must(t, err)
+		newDraft.Types[0].FieldBindings = slices.DeleteFunc(newDraft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool {
+			return binding.FieldID == "evidence"
+		})
+		for i := range newDraft.Forms {
+			newDraft.Forms[i].Fields = []store.SpaceFormField{{FieldID: "extended", Required: true}}
+		}
+		newDraft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, newDraft)
+		must(t, err)
+		newRelease, err := repo.PublishSpaceDraft(ctx, owner, space.ID, newDraft.Revision)
+		must(t, err)
+		current, err := repo.Config(ctx, owner, project.ID)
+		must(t, err)
+		_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, current.Revision, newRelease.Revision)
+		must(t, err)
+		_, err = repo.ActOnRecordNode(ctx, lead, project.ID, pinned.ID, "intake", store.RecordNodeActionInput{
+			Revision: pinned.Revision, Attempt: 1, Action: "confirm",
+			Values: map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"retired-field-write"`)},
+		})
+		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+		flow, err := repo.RecordNodeFlow(ctx, lead, project.ID, pinned.ID)
+		must(t, err)
+		if flow.Revision != pinned.Revision || flow.SpaceReleaseRevision != release.Revision || len(flow.Forms["routing-form"].Fields) != 1 {
+			t.Fatal("pinning did not retain its original authorizations for the retired field")
+		}
+	})
+
+	_, err = repo.SetProjectMember(ctx, secondAdmin, project.ID, owner.MemberID, "editor")
+	must(t, err)
+	replayed, err := repo.CreateRecord(ctx, owner, project.ID, create, key)
+	must(t, err)
+	if replayed.ID != item.ID || replayed.Revision != item.Revision || replayed.Title != item.Title || replayed.Values["evidence"] != nil {
+		t.Fatal("replay failed to retain its original receipt under the current field permissions")
+	}
+}

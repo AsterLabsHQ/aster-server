@@ -1,0 +1,156 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.CreateSpace(ctx, admin, "计划日期规则")
+	must(t, err)
+	config := nodeFlowConfiguration()
+	config.Workflows[0].NodeFlow.ScheduleRules = []store.SpaceNodeScheduleRule{{
+		SourceNodeID: "build", SourceDate: "finish", TargetNodeID: "verify", TargetDate: "start", OffsetWorkdays: 1,
+	}}
+	config.Types = append(config.Types,
+		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
+		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
+			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
+	)
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "计划日期规则", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+
+	create := func(typeID, ownerID, title string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: typeID, OwnerID: ownerID, Title: title,
+		}, "")
+		must(t, err)
+		return record
+	}
+	getPlan := func(actor store.Principal, recordID string) store.RecordPlan {
+		t.Helper()
+		plan, err := repo.RecordPlan(ctx, actor, project.ID, recordID)
+		must(t, err)
+		return plan
+	}
+	update := func(actor store.Principal, recordID string, rules *[]store.RecordPlanDateRule) (store.UpdateRecordPlanDateRulesResult, error) {
+		t.Helper()
+		plan := getPlan(actor, recordID)
+		return repo.UpdateRecordPlanDateRules(ctx, actor, project.ID, recordID, store.UpdateRecordPlanDateRulesInput{
+			RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: rules,
+		})
+	}
+
+	empty := []store.RecordPlanDateRule{}
+	root := create("delivery", "", "流程计划")
+	locked := create("locked-task", root.ID, "只读任务")
+	buildID, verifyID := "node:"+root.ID+":build", "node:"+root.ID+":verify"
+	toLocked := []store.RecordPlanDateRule{{
+		SourceRowID: buildID, SourceDate: "finish", TargetRowID: "record:" + locked.ID, TargetDate: "start",
+	}}
+	_, err = update(editor, root.ID, &toLocked)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	lockedOverride, err := update(admin, root.ID, &toLocked)
+	must(t, err)
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, locked.ID, locked.Revision), http.StatusConflict, "record_delete_blocked")
+	_, err = update(editor, root.ID, &empty)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	_, err = update(editor, root.ID, nil)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	if plan := getPlan(editor, root.ID); plan.Settings.Revision != lockedOverride.Revision || len(plan.DateRules) != 1 {
+		t.Fatalf("rejected edit removed a rule on a locked target: %+v", plan)
+	}
+
+	_, err = update(admin, root.ID, &empty)
+	must(t, err)
+	nested := create("locked-task", locked.ID, "上层计划引用的孙任务")
+	toNested := []store.RecordPlanDateRule{{
+		SourceRowID: buildID, SourceDate: "finish", TargetRowID: "record:" + nested.ID, TargetDate: "start",
+	}}
+	_, err = update(admin, root.ID, &toNested)
+	must(t, err)
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, nested.Revision), http.StatusConflict, "record_delete_blocked")
+	_, err = update(admin, root.ID, &empty)
+	must(t, err)
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, nested.Revision))
+	plan := getPlan(editor, root.ID)
+	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		TargetID: buildID, Revision: plan.RecordRevision,
+		Set: []store.PlanActivityDependency{{PredecessorID: verifyID, Kind: "finish_to_finish"}},
+	})
+	must(t, err)
+	_, err = update(editor, root.ID, nil)
+	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_cycle")
+	after := getPlan(editor, root.ID)
+	if !after.DateRulesOverridden || len(after.DateRules) != 0 || after.Settings.Revision != plan.Settings.Revision {
+		t.Fatalf("rejected restore changed the explicit empty override: %+v", after)
+	}
+
+	hiddenRoot := create("delivery", "", "含受限事项的流程计划")
+	hidden := create("private-task", hiddenRoot.ID, "受限事项")
+	privateRule := []store.RecordPlanDateRule{{
+		SourceRowID: "record:" + hidden.ID, SourceDate: "finish",
+		TargetRowID: "node:" + hiddenRoot.ID + ":ship", TargetDate: "start",
+	}}
+	saved, err := update(admin, hiddenRoot.ID, &privateRule)
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, hidden.ID, hidden.Revision, true)
+	must(t, err)
+	projected := getPlan(editor, hiddenRoot.ID)
+	if projected.Truncated || len(projected.DateRules) != 0 || !projected.DateRulesOverridden {
+		t.Fatalf("plan projected an inaccessible archived rule: %+v", projected)
+	}
+	_, err = update(editor, hiddenRoot.ID, &empty)
+	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	_, err = update(editor, hiddenRoot.ID, nil)
+	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	if plan := getPlan(admin, hiddenRoot.ID); plan.Settings.Revision != saved.Revision {
+		t.Fatalf("rejected replacement advanced plan revision to %d", plan.Settings.Revision)
+	}
+	_, err = update(admin, hiddenRoot.ID, nil)
+	must(t, err)
+	repaired := getPlan(editor, hiddenRoot.ID)
+	if repaired.DateRulesOverridden || len(repaired.DateRules) != 1 || repaired.Settings.Revision != saved.Revision+1 {
+		t.Fatalf("authorized repair did not restore the pinned preset: %+v", repaired)
+	}
+
+	taskOnly := create("locked-task", "", "没有绑定流程的计划")
+	// Records created before workflow pinning can still have a null flow key.
+	_, err = db.ExecContext(ctx, `UPDATE records SET flow_key = NULL
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, taskOnly.ID)
+	must(t, err)
+	first := create("locked-task", taskOnly.ID, "前置任务")
+	second := create("locked-task", taskOnly.ID, "后续任务")
+	taskRules := []store.RecordPlanDateRule{{
+		SourceRowID: "record:" + first.ID, SourceDate: "finish",
+		TargetRowID: "record:" + second.ID, TargetDate: "start", OffsetWorkdays: 1,
+	}}
+	_, err = update(admin, taskOnly.ID, &taskRules)
+	must(t, err)
+	unbound := getPlan(admin, taskOnly.ID)
+	if !unbound.DateRulesOverridden || !slices.Equal(unbound.DateRules, taskRules) {
+		t.Fatalf("task-only plan lost its persisted rules: %+v", unbound)
+	}
+	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, taskOnly.ID, store.RecordPlanScheduleInput{
+		AnchorDate: "2026-12-04", Direction: "forward",
+	})
+	must(t, err)
+	index := slices.IndexFunc(preview.Items, func(item store.RecordPlanScheduleItem) bool { return item.RowID == "record:"+second.ID })
+	if index < 0 || preview.Items[index].Schedule.StartDate != "2026-12-08" {
+		t.Fatalf("task-only rule did not affect preview: %+v", preview)
+	}
+}

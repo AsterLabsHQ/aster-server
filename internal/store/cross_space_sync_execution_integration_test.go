@@ -1,0 +1,469 @@
+package store_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	newProject := func(name string, config store.SpaceConfiguration) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, owner, name)
+		must(t, err)
+		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		return project
+	}
+
+	source := newProject("发送验证条件", nodeFlowConfiguration())
+	targetConfig := nodeFlowConfiguration()
+	for i := range 2 {
+		node := &targetConfig.Workflows[0].NodeFlow.Nodes[i]
+		node.AssigneeMode, node.RoleIDs = store.NodeAssigneeModeDirect, nil
+		node.AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsFirstMatch,
+			Rules: []store.NodeAssigneeDefaultRule{{ID: "full-verification", BindingKey: "verification-owners",
+				Conditions: []store.SpaceFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}}},
+		}
+	}
+	target := newProject("接收验证条件", targetConfig)
+	_, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, target.ID, store.ReplaceProjectRoleDefaultBindingsInput{
+		Bindings: []store.ProjectRoleDefaultBinding{{Key: "verification-owners", MemberIDs: []string{owner.MemberID}}},
+	})
+	must(t, err)
+	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		Name: "验证条件联动", ReverseName: "验证条件联动来源",
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+	})
+	must(t, err)
+	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	const direction = store.CrossSpaceSyncSourceToTarget
+	grant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, direction, store.CrossSpaceSyncGrantInput{
+		Enabled: true, WorkflowIDs: []string{"delivery-flow"}, FieldIDs: []string{"extended"},
+	})
+	must(t, err)
+	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceSyncRuleInput{
+		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
+	})
+	must(t, err)
+	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "delivery", Title: "来源"}, "")
+	must(t, err)
+	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "delivery", Title: "目标"}, "")
+	must(t, err)
+	_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
+	})
+	must(t, err)
+
+	assertRosters := func(want []string) {
+		t.Helper()
+		flow, err := repo.RecordNodeFlow(ctx, owner, target.ID, to.ID)
+		must(t, err)
+		found := 0
+		for _, node := range flow.Nodes {
+			if node.NodeID == "intake" || node.NodeID == "build" {
+				found++
+				if !slices.Equal(node.AssigneeIDs, want) {
+					t.Fatalf("%s assignees = %v, want %v", node.NodeID, node.AssigneeIDs, want)
+				}
+			}
+		}
+		if found != 2 {
+			t.Fatalf("found %d target nodes, want two", found)
+		}
+	}
+	assertRosters(nil)
+	_, err = repo.UpdateRecord(ctx, owner, source.ID, from.ID, store.UpdateRecordInput{
+		Revision: from.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
+	})
+	must(t, err)
+	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	runs, err := repo.ListCrossSpaceSyncRuns(ctx, owner, target.SpaceID, relation.ID, direction, store.RecordPageQuery{})
+	must(t, err)
+	if !worked || len(runs.Items) != 1 || runs.Items[0].Status != "succeeded" || runs.Items[0].Code != "applied" {
+		t.Fatalf("target condition did not apply: ran=%v receipts=%+v", worked, runs.Items)
+	}
+	assertRosters([]string{owner.MemberID})
+	actual, err := repo.Record(ctx, owner, target.ID, to.ID)
+	must(t, err)
+	if actual.Revision != to.Revision+1 || string(actual.Values["extended"]) != "true" {
+		t.Fatalf("refill did not share target field revision: %+v", actual)
+	}
+	jobID := runs.Items[0].ID
+	var validAudits, redactedAudits, updates int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE a.event_type='work_item.node_assignees_changed'
+			AND a.resource_revision=$5 AND a.details->>'nodeId' IN ('intake','build')
+			AND a.details->'previousMemberIds'='[]'::jsonb AND a.details->'memberIds'=jsonb_build_array($6::text)
+			AND o.payload->'actor'->>'kind'='system' AND o.payload->'actor'->>'crossSpaceSyncJobId'=$4),
+		count(*) FILTER (WHERE a.event_type='work_item.node_assignees_changed'
+			AND NOT (o.customer_payload ? 'actor')
+			AND o.customer_payload->'data' ? 'nodeId' AND NOT (o.customer_payload->'data' ? 'memberIds')),
+		count(*) FILTER (WHERE a.event_type='work_item.updated' AND a.resource_revision=$5)
+		FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
+		WHERE (a.tenant_id,a.project_id,a.resource_id,a.actor_cross_space_sync_job_id)=($1,$2,$3,$4)`,
+		owner.TenantID, target.ID, to.ID, jobID, actual.Revision, owner.MemberID).Scan(&validAudits, &redactedAudits, &updates))
+	if validAudits != 2 || redactedAudits != 2 || updates != 1 {
+		t.Fatalf("expected two scoped, redacted refill events and one update, got %d, %d, %d", validAudits, redactedAudits, updates)
+	}
+	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	if worked {
+		t.Fatal("a derived refill enqueued another cross-space sync")
+	}
+}
+
+func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	observer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	const forward = store.CrossSpaceSyncSourceToTarget
+	const reverse = store.CrossSpaceSyncTargetToSource
+	newProject := func(name string, fields ...store.SpaceField) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, owner, name+"空间")
+		must(t, err)
+		draft := sampleSpaceConfiguration()
+		draft.Revision = 1
+		for _, field := range fields {
+			draft.Fields = append(draft.Fields, field)
+			draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+		}
+		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		return project
+	}
+	source := newProject("联动发送", store.SpaceField{ID: "send-tags", Key: "send-tags", Name: "来源分类", Kind: "multi_select",
+		Options: []store.Option{{ID: "one", Label: "一"}, {ID: "two", Label: "二"}}})
+	target := newProject("联动接收", store.SpaceField{ID: "receive-tags", Key: "receive-tags", Name: "接收分类", Kind: "multi_select",
+		Options: []store.Option{{ID: "uno", Label: "第一类"}, {ID: "dos", Label: "第二类"}}},
+		store.SpaceField{ID: "receive-note", Key: "receive-note", Name: "接收备注", Kind: "text"})
+	_, err := repo.SetSpaceMember(ctx, owner, target.SpaceID, observer.MemberID, "admin")
+	must(t, err)
+	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		Name: "联动执行关系", ReverseName: "反向联动执行关系",
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+	})
+	must(t, err)
+	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	grantInput := store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence", "send-tags"}}
+	grant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+	must(t, err)
+	ruleInput := store.CrossSpaceSyncRuleInput{Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+		Mappings: []store.CrossSpaceSyncFieldMapping{
+			{SourceFieldID: "evidence", TargetFieldID: "receive-note"},
+			{SourceFieldID: "send-tags", TargetFieldID: "receive-tags", Options: map[string]string{"one": "uno", "two": "dos"}},
+		}}
+	rule, err := repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+	must(t, err)
+	reverseGrant, err := repo.SetCrossSpaceSyncGrant(ctx, owner, target.SpaceID, relation.ID, reverse,
+		store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"receive-tags"}})
+	must(t, err)
+	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, source.SpaceID, relation.ID, reverse, store.CrossSpaceSyncRuleInput{
+		Enabled: true, ExpectedGrantRevision: reverseGrant.Grant.Revision, Mappings: []store.CrossSpaceSyncFieldMapping{
+			{SourceFieldID: "receive-tags", TargetFieldID: "send-tags", Options: map[string]string{"uno": "one", "dos": "two"}},
+		},
+	})
+	must(t, err)
+	from, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源项"}, "")
+	must(t, err)
+	to, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "接收项",
+		Values: map[string]json.RawMessage{"receive-note": json.RawMessage(`"seed"`), "evidence": json.RawMessage(`"unrelated"`)}}, "")
+	must(t, err)
+	connect := func() store.CrossSpaceRecordLink {
+		t.Helper()
+		link, err := repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, store.CreateCrossSpaceRecordLinkInput{
+			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
+		})
+		must(t, err)
+		return link
+	}
+	edge := connect()
+	runs := func(actor store.Principal, spaceID, direction string) []store.CrossSpaceSyncRun {
+		t.Helper()
+		page, err := repo.ListCrossSpaceSyncRuns(ctx, actor, spaceID, relation.ID, direction, store.RecordPageQuery{})
+		must(t, err)
+		return page.Items
+	}
+	assertTarget := func(fields map[string]string) {
+		t.Helper()
+		current, err := repo.Record(ctx, owner, target.ID, to.ID)
+		must(t, err)
+		for id, raw := range fields {
+			var actual, expected any
+			must(t, json.Unmarshal(current.Values[id], &actual))
+			must(t, json.Unmarshal([]byte(raw), &expected))
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("target field %s = %s, want %s", id, current.Values[id], raw)
+			}
+		}
+	}
+	update := func(projectID string, record *store.Record, fields map[string]json.RawMessage) {
+		t.Helper()
+		current, err := repo.Record(ctx, owner, projectID, record.ID)
+		must(t, err)
+		*record, err = repo.UpdateRecord(ctx, owner, projectID, record.ID, store.UpdateRecordInput{Revision: current.Revision, Values: fields})
+		must(t, err)
+	}
+	latest := func() store.CrossSpaceSyncRun {
+		t.Helper()
+		items := runs(owner, target.SpaceID, forward)
+		if len(items) == 0 {
+			t.Fatal("expected a forward receipt")
+		}
+		return items[0]
+	}
+	consume := func(want bool) {
+		t.Helper()
+		worked, err := repo.RunNextCrossSpaceSync(ctx)
+		must(t, err)
+		if worked != want {
+			t.Fatalf("sync worker ran = %v, want %v", worked, want)
+		}
+	}
+	consume(false)
+	setWorkerProjectRecycled(t, ctx, db, owner, target.ID, true)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"not queued"`)})
+	var queued int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM cross_space_sync_jobs
+		WHERE (tenant_id, relation_id) = ($1, $2)`, owner.TenantID, relation.ID).Scan(&queued))
+	if queued != 0 {
+		t.Fatalf("sync queued %d job(s) for a recycled receiver", queued)
+	}
+	setWorkerProjectRecycled(t, ctx, db, owner, target.ID, false)
+	setWorkerSpaceRecycled(t, ctx, db, owner, target.SpaceID, true)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"space not queued"`)})
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM cross_space_sync_jobs
+		WHERE (tenant_id, relation_id) = ($1, $2)`, owner.TenantID, relation.ID).Scan(&queued))
+	if queued != 0 {
+		t.Fatalf("sync queued %d job(s) into a recycled space", queued)
+	}
+	setWorkerSpaceRecycled(t, ctx, db, owner, target.SpaceID, false)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"shared note"`), "send-tags": json.RawMessage(`["one","two"]`)})
+	job := latest()
+	if job.Status != "pending" || job.Attempts != 0 || job.FinishedAt != nil {
+		t.Fatalf("source write did not create a pending run: %+v", job)
+	}
+	assertTarget(map[string]string{"receive-note": `"seed"`})
+	_, err = repo.ListCrossSpaceSyncRuns(ctx, owner, source.SpaceID, relation.ID, forward, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
+	if visible := runs(observer, target.SpaceID, forward); len(visible) != 0 {
+		t.Fatalf("receiver space admin outside the target project saw receipts: %+v", visible)
+	}
+	for _, projectID := range []string{source.ID, target.ID} {
+		setWorkerProjectRecycled(t, ctx, db, owner, projectID, true)
+		consume(false)
+		var status string
+		var attempts int
+		must(t, db.QueryRowContext(ctx, `SELECT status, attempts FROM cross_space_sync_jobs
+			WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, job.ID).Scan(&status, &attempts))
+		if status != "pending" || attempts != 0 {
+			t.Fatalf("recycling changed queued sync work: status=%s attempts=%d", status, attempts)
+		}
+		setWorkerProjectRecycled(t, ctx, db, owner, projectID, false)
+	}
+	for _, spaceID := range []string{source.SpaceID, target.SpaceID} {
+		setWorkerSpaceRecycled(t, ctx, db, owner, spaceID, true)
+		consume(false)
+		var status string
+		var attempts int
+		must(t, db.QueryRowContext(ctx, `SELECT status, attempts FROM cross_space_sync_jobs
+			WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, job.ID).Scan(&status, &attempts))
+		if status != "pending" || attempts != 0 {
+			t.Fatalf("space recycling changed queued sync work: status=%s attempts=%d", status, attempts)
+		}
+		setWorkerSpaceRecycled(t, ctx, db, owner, spaceID, false)
+	}
+	consume(true)
+	assertTarget(map[string]string{"receive-note": `"shared note"`, "receive-tags": `["uno","dos"]`, "evidence": `"unrelated"`})
+	if done := latest(); done.ID != job.ID || done.Status != "succeeded" || done.Code != "applied" || done.Attempts != 1 || done.FinishedAt == nil {
+		t.Fatalf("applied run did not preserve its pending identity: %+v", done)
+	}
+	if reverseRuns := runs(owner, source.SpaceID, reverse); len(reverseRuns) != 0 {
+		t.Fatalf("sync writeback fed the enabled reverse rule: %+v", reverseRuns)
+	}
+	consume(false)
+	var customerPayload, internalPayload []byte
+	var systemOnly bool
+	must(t, db.QueryRowContext(ctx, `SELECT a.actor_member_id IS NULL AND a.actor_application_id IS NULL AND a.actor_installation_id IS NULL,
+		o.customer_payload, o.payload FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
+		WHERE (a.tenant_id,a.project_id,a.resource_id,a.actor_cross_space_sync_job_id,a.event_type)=($1,$2,$3,$4,'work_item.updated')`,
+		owner.TenantID, target.ID, to.ID, job.ID).Scan(&systemOnly, &customerPayload, &internalPayload))
+	var customer struct {
+		Data struct {
+			FieldIDs []string `json:"fieldIds"`
+		} `json:"data"`
+	}
+	must(t, json.Unmarshal(customerPayload, &customer))
+	if !systemOnly || !bytes.Contains(internalPayload, []byte(job.ID)) ||
+		!reflect.DeepEqual(customer.Data.FieldIDs, []string{"receive-note", "receive-tags"}) {
+		t.Fatalf("unexpected writeback audit or public projection: %s", customerPayload)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE audit_events SET resource_id=$3
+		WHERE (tenant_id,actor_cross_space_sync_job_id)=($1,$2)`, owner.TenantID, job.ID, from.ID)
+	var invalidEndpoint *pgconn.PgError
+	if !errors.As(err, &invalidEndpoint) || invalidEndpoint.Code != "23503" ||
+		invalidEndpoint.ConstraintName != "audit_events_cross_space_sync_job_fk" {
+		t.Fatalf("audit accepted a valid UUID outside the job's target endpoint: %v", err)
+	}
+	for _, private := range []string{job.ID, source.ID, from.ID, relation.ID, edge.ID, "shared note", "send-tags"} {
+		if bytes.Contains(customerPayload, []byte(private)) {
+			t.Fatalf("customer sync audit leaked %q: %s", private, customerPayload)
+		}
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"ABA-A"`), "send-tags": json.RawMessage(`["two"]`)})
+	older := latest()
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"ABA-B"`)})
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"ABA-A"`)})
+	consume(true)
+	assertTarget(map[string]string{"receive-note": `"shared note"`, "receive-tags": `["dos"]`})
+	for _, receipt := range runs(owner, target.SpaceID, forward) {
+		if receipt.ID == older.ID && (receipt.Status != "succeeded" || receipt.Code != "partially_applied") {
+			t.Fatalf("pending ABA discarded the unrelated field or applied the old value: %+v", receipt)
+		}
+	}
+	consume(true)
+	assertTarget(map[string]string{"receive-note": `"shared note"`})
+	consume(true)
+	assertTarget(map[string]string{"receive-note": `"ABA-A"`})
+	if done := latest(); done.Status != "succeeded" {
+		t.Fatalf("newest eligible run did not apply: %+v", done)
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before target edit"`)})
+	update(target.ID, &to, map[string]json.RawMessage{"receive-note": json.RawMessage(`"receiver edit"`)})
+	consume(true)
+	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
+	if done := latest(); done.Status != "skipped" || done.Code != "target_field_changed" {
+		t.Fatalf("receiver edit did not win: %+v", done)
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before revoke"`)})
+	beforeRevoke := latest()
+	revoked, err := repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, store.CrossSpaceSyncGrantInput{ExpectedRevision: grant.Grant.Revision})
+	must(t, err)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited while revoked"`)})
+	if done := latest(); done.ID != beforeRevoke.ID {
+		t.Fatalf("edit made during revocation queued a job: %+v", done)
+	}
+	grantInput.ExpectedRevision = revoked.Grant.Revision
+	grant, err = repo.SetCrossSpaceSyncGrant(ctx, owner, source.SpaceID, relation.ID, forward, grantInput)
+	must(t, err)
+	ruleInput.ExpectedRevision = rule.Rule.Revision
+	ruleInput.ExpectedGrantRevision = grant.Grant.Revision
+	_, err = repo.SetCrossSpaceSyncRule(ctx, owner, target.SpaceID, relation.ID, forward, ruleInput)
+	must(t, err)
+	consume(true)
+	if done := latest(); done.Status != "skipped" || done.Code != "authorization_changed" {
+		t.Fatalf("reauthorization replayed an older consent generation or exposed a later edit: %+v", done)
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before deletion"`)})
+	beforeRecovery := latest()
+	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, edge.ID))
+	from, err = repo.Record(ctx, owner, source.ID, from.ID)
+	must(t, err)
+	must(t, repo.DeleteRecord(ctx, owner, source.ID, from.ID, from.Revision))
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, owner, source.ID, from.ID, from.Revision+1)
+	must(t, err)
+	edge = connect()
+	consume(true)
+	if done := latest(); done.ID != beforeRecovery.ID || done.Status != "skipped" || done.Code != "work_item_recovered_since_event" {
+		t.Fatalf("recovered endpoint allowed a job from before deletion: %+v", done)
+	}
+	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
+	consume(false)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before unlink"`)})
+	oldEdge := latest()
+	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source.ID, from.ID, edge.ID))
+	if replacement := connect(); replacement.ID == edge.ID {
+		t.Fatal("the replacement edge reused a historical identity")
+	}
+	consume(true)
+	if done := latest(); done.ID != oldEdge.ID || done.Status != "skipped" || done.Code != "link_unavailable" {
+		t.Fatalf("replacement link replayed or removed the older edge receipt: %+v", done)
+	}
+	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
+	consume(false)
+	publishNoteAccess := func(spaceID, fieldID string, restricted bool) store.SpaceRelease {
+		t.Helper()
+		draft, err := repo.SpaceDraft(ctx, owner, spaceID)
+		must(t, err)
+		for i := range draft.Types[0].FieldBindings {
+			if draft.Types[0].FieldBindings[i].FieldID == fieldID {
+				draft.Types[0].FieldBindings[i].ReadRoleIDs = nil
+				if restricted {
+					draft.Types[0].FieldBindings[i].ReadRoleIDs = []string{"qa"}
+				}
+				return publishAccessPolicyRelease(t, repo, owner, spaceID, draft)
+			}
+		}
+		t.Fatalf("missing field binding %s", fieldID)
+		return store.SpaceRelease{}
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before definition restriction"`)})
+	oldDefinition := latest()
+	publishNoteAccess(source.SpaceID, "evidence", true)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited during definition restriction"`)})
+	if done := latest(); done.ID != oldDefinition.ID {
+		t.Fatalf("origin project with a still-public older configuration queued during publication restriction: %+v", done)
+	}
+	publishNoteAccess(source.SpaceID, "evidence", false)
+	consume(true)
+	if done := latest(); done.ID != oldDefinition.ID || done.Status != "skipped" || done.Code != "definition_changed" {
+		t.Fatalf("restoring a source field replayed an older publication epoch: %+v", done)
+	}
+	closedTarget := publishNoteAccess(target.SpaceID, "receive-note", true)
+	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, 1, closedTarget.Revision)
+	must(t, err)
+	openTarget := publishNoteAccess(target.SpaceID, "receive-note", false)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before target adoption"`)})
+	oldTargetConfig := latest()
+	if oldTargetConfig.Status != "pending" || oldTargetConfig.ID == oldDefinition.ID {
+		t.Fatalf("expected a new job under the latest open publication: %+v", oldTargetConfig)
+	}
+	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, adopted.Revision, openTarget.Revision)
+	must(t, err)
+	consume(true)
+	if done := latest(); done.ID != oldTargetConfig.ID || done.Status != "skipped" || done.Code != "definition_changed" {
+		t.Fatalf("adopting an open publication replayed a job made under older target ACL: %+v", done)
+	}
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before relation revocation"`)})
+	oldRelation := latest()
+	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, source.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	consume(true)
+	if done := latest(); done.ID != oldRelation.ID || done.Status != "skipped" || done.Code != "relation_unavailable" {
+		t.Fatalf("relation revocation failed to keep and stop the pending receipt: %+v", done)
+	}
+	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
+	consume(false)
+	history, err := repo.RecordHistory(ctx, owner, target.ID, to.ID, store.RecordPageQuery{})
+	must(t, err)
+	for _, entry := range history.Items {
+		if entry.Actor.Kind == "system" && entry.Type == "work_item.updated" && strings.TrimSpace(entry.Actor.ID) != "" {
+			return
+		}
+	}
+	t.Fatal("record history did not render a synced write as a system operation")
+}

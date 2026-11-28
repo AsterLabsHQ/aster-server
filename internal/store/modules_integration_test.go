@@ -1,0 +1,324 @@
+package store_test
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"ones.local/backend/internal/store"
+)
+
+func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	otherTenant := permissionGroupFixture(t, db, repo, admin)
+	grouped := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	ungrouped := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "模块入口权限", MemberIDs: []string{grouped.MemberID},
+	})
+	must(t, err)
+	foreignGroup, err := repo.CreateTenantPermissionGroup(ctx, otherTenant, store.CreateTenantPermissionGroupInput{Name: "异租户模块入口权限"})
+	must(t, err)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限", TemplateID: "software"})
+	must(t, err)
+	_, err = repo.Workspace(ctx, grouped, project.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	for _, actor := range []store.Principal{grouped, ungrouped} {
+		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		must(t, err)
+	}
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	kind := config.Types[0].ID
+	config.Modules = []store.Module{
+		{ID: "public-entry", Name: "公开入口", TypeID: kind},
+		{ID: "restricted-entry", Name: "按组可见入口", TypeID: kind, Hidden: true, VisibleGroupIDs: []string{foreignGroup.ID}},
+	}
+	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_visibility")
+	config.Modules[1].VisibleGroupIDs = []string{group.ID}
+	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: "数据权限独立"}, "")
+	must(t, err)
+	checkWorkspace := func(actor store.Principal, want int) {
+		t.Helper()
+		workspace, err := repo.Workspace(ctx, actor, project.ID)
+		must(t, err)
+		if len(workspace.Modules) != want || workspace.Modules[0].ID != "public-entry" {
+			t.Fatalf("unexpected module projection for %s: %+v", actor.MemberID, workspace.Modules)
+		}
+		if want == 2 && !reflect.DeepEqual(workspace.Modules[1], config.Modules[1]) {
+			t.Fatalf("group-visible module did not retain its navigation settings: %+v", workspace.Modules)
+		}
+		_, err = repo.Record(ctx, actor, project.ID, item.ID)
+		must(t, err)
+	}
+	checkWorkspace(admin, 2)
+	checkWorkspace(grouped, 2)
+	checkWorkspace(ungrouped, 1)
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
+	must(t, err)
+	preview, err := repo.TemplateRelease(ctx, ungrouped, template.ID, template.Revision)
+	must(t, err)
+	if len(preview.Configuration.Modules) != 1 || preview.Configuration.Modules[0].ID != "public-entry" {
+		t.Fatalf("tenant template preview exposed a restricted module: %+v", preview.Configuration.Modules)
+	}
+	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限模板实例", TemplateID: template.ID})
+	must(t, err)
+	cloned, err := repo.Config(ctx, admin, clone.ID)
+	must(t, err)
+	if !reflect.DeepEqual(cloned.Modules, config.Modules) {
+		t.Fatalf("template instantiation did not retain group visibility: %+v", cloned.Modules)
+	}
+	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
+	})
+	must(t, err)
+	checkWorkspace(grouped, 1)
+	checkWorkspace(admin, 2)
+	current, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	if current.Revision != config.Revision {
+		t.Fatalf("group deactivation created a project configuration revision: %+v", current)
+	}
+}
+
+func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	demo, err := repo.Workspace(ctx, actor, store.DemoProjectID)
+	must(t, err)
+	if len(demo.Modules) != 3 || demo.Modules[0].ID != "shots" || demo.Modules[1].ID != "assets" || demo.Modules[2].ID != "tasks" {
+		t.Fatalf("existing module identities or order changed: %+v", demo.Modules)
+	}
+	blank, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "空白模块项目"})
+	must(t, err)
+	blankConfig, err := repo.Config(ctx, actor, blank.ID)
+	must(t, err)
+	blankWorkspace, err := repo.Workspace(ctx, actor, blank.ID)
+	must(t, err)
+	if blankConfig.Modules == nil || len(blankConfig.Modules) != 0 || blankWorkspace.Modules == nil || len(blankWorkspace.Modules) != 0 {
+		t.Fatalf("blank project should expose empty module arrays: %+v / %+v", blankConfig.Modules, blankWorkspace.Modules)
+	}
+
+	builtIn, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发模块项目", TemplateID: "software"})
+	must(t, err)
+	config, err := repo.Config(ctx, actor, builtIn.ID)
+	must(t, err)
+	if len(config.Modules) == 0 || len(config.Modules) != len(config.Types) {
+		t.Fatalf("built-in preset should provide one module per type: %+v", config.Modules)
+	}
+	config.Modules = []store.Module{}
+	config, err = repo.PublishConfig(ctx, actor, builtIn.ID, config)
+	must(t, err)
+	if config.Modules == nil || len(config.Modules) != 0 {
+		t.Fatalf("explicit empty module array did not clear existing modules: %+v", config.Modules)
+	}
+	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
+	must(t, err)
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "无模块副本", TemplateID: template.ID})
+	must(t, err)
+	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
+	must(t, err)
+	if len(cloneConfig.Types) != len(config.Types) || cloneConfig.Modules == nil || len(cloneConfig.Modules) != 0 {
+		t.Fatalf("explicit empty template modules were replaced with defaults: %+v", cloneConfig)
+	}
+}
+
+func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "自定义导航项目"})
+	must(t, err)
+	config, err := repo.Config(ctx, actor, project.ID)
+	must(t, err)
+	config.Modules = nil
+	config.Types = []store.Type{
+		{ID: "ticket", Key: "ticket", Name: "请求", Fields: []store.Field{
+			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []store.Option{{ID: "high", Label: "高"}}},
+		}},
+		{ID: "bug", Key: "bug", Name: "缺陷"},
+	}
+	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	must(t, err)
+	if len(config.Modules) != 0 {
+		t.Fatalf("creating types implicitly created navigation: %+v", config.Modules)
+	}
+	_, err = repo.SetProjectMember(ctx, actor, project.ID, "zhou", "editor")
+	must(t, err)
+	board, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		Name: "优先级看板", TypeID: "ticket", Mode: "board", GroupFieldID: "priority", Visibility: "shared",
+	})
+	must(t, err)
+	assigned, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		Name: "当前人员分工", TypeID: "ticket", Mode: "list", AssigneeID: "zhou", Visibility: "shared",
+	})
+	must(t, err)
+	personal, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		Name: "个人清单", TypeID: "ticket", Mode: "list", Visibility: "private",
+	})
+	must(t, err)
+	wrongType, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		Name: "缺陷清单", TypeID: "bug", Mode: "list", Visibility: "shared",
+	})
+	must(t, err)
+	foreignProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "另一项目"})
+	must(t, err)
+	foreignConfig, err := repo.Config(ctx, actor, foreignProject.ID)
+	must(t, err)
+	foreignConfig.Types = config.Types
+	_, err = repo.PublishConfig(ctx, actor, foreignProject.ID, foreignConfig)
+	must(t, err)
+	foreignView, err := repo.CreateView(ctx, actor, foreignProject.ID, store.ViewInput{
+		Name: "其他项目共享请求", TypeID: "ticket", Mode: "list", Visibility: "shared",
+	})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('modules-other', '模块隔离测试')`)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id,id,user_id)
+		SELECT 'modules-other', id, user_id FROM tenant_members WHERE tenant_id = $1 AND id = $2`, actor.TenantID, actor.MemberID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO spaces (tenant_id,id,name) VALUES ('modules-other', $1, '隔离测试空间')`, project.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO projects (tenant_id,id,name,space_id) VALUES ('modules-other', $1, '同 ID 项目', $1)`, project.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by,visibility,revision,settings)
+		VALUES ('modules-other',$1,'other-tenant-view',$2,'shared',1,'{"name":"跨租户视图","visibility":"shared","typeId":"ticket","mode":"list"}')`,
+		project.ID, actor.MemberID)
+	must(t, err)
+	for _, id := range []string{personal.ID, wrongType.ID, foreignView.ID, "other-tenant-view"} {
+		invalid := config
+		invalid.Modules = []store.Module{{ID: "invalid", Name: "无效", TypeID: "ticket", DefaultViewID: id}}
+		_, err := repo.PublishConfig(ctx, actor, project.ID, invalid)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
+	}
+	config.Modules = []store.Module{
+		{ID: "team-queue", TypeID: "ticket", Name: "  团队分工  ", Icon: "clipboard", Hidden: true, DefaultViewID: assigned.ID},
+		{ID: "priority-board", TypeID: "ticket", Name: "优先级看板", Icon: "board", DefaultViewID: board.ID},
+		{ID: "defects", TypeID: "bug", Name: "缺陷区", Icon: "box"},
+	}
+	_, err = repo.PublishConfig(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID, config)
+	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
+	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	must(t, err)
+	workspace, err := repo.Workspace(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID)
+	must(t, err)
+	if !reflect.DeepEqual(workspace.Modules, config.Modules) || len(workspace.Modules) != 3 ||
+		workspace.Modules[0].Name != "团队分工" || !workspace.Modules[0].Hidden || workspace.Modules[1].ID != "priority-board" {
+		t.Fatalf("published module details did not round trip: %+v", workspace.Modules)
+	}
+	var publishedCount int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2 AND event_type='project.config_published'`,
+		actor.TenantID, project.ID).Scan(&publishedCount))
+	if publishedCount != 2 {
+		t.Fatalf("failed module changes emitted events or accepted changes did not: %d", publishedCount)
+	}
+
+	requireDomainError(t, repo.DeleteView(ctx, actor, project.ID, board.ID, board.Revision), http.StatusConflict, "view_bound_to_module")
+	move := board.ViewInput
+	move.TypeID, move.GroupFieldID = "bug", ""
+	_, err = repo.UpdateView(ctx, actor, project.ID, board.ID, move)
+	requireDomainError(t, err, http.StatusConflict, "view_bound_to_module")
+	_, err = db.ExecContext(ctx, `DELETE FROM project_views WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, actor.TenantID, project.ID, board.ID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("database did not prevent deleting a referenced view: %v", err)
+	}
+
+	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
+	must(t, err)
+	renamed := board.ViewInput
+	renamed.Name = "已经改名的源视图"
+	board, err = repo.UpdateView(ctx, actor, project.ID, board.ID, renamed)
+	must(t, err)
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "导航副本", TemplateID: template.ID})
+	must(t, err)
+	cloned, err := repo.Workspace(ctx, actor, clone.ID)
+	must(t, err)
+	views, err := repo.Views(ctx, actor, clone.ID)
+	must(t, err)
+	if len(cloned.Modules) != 3 || len(views) != 2 {
+		t.Fatalf("wrong clone modules or views: %+v / %+v", cloned.Modules, views)
+	}
+	var clonedBoard store.SavedView
+	for _, view := range views {
+		if view.Name == "优先级看板" {
+			clonedBoard = view
+		}
+	}
+	wantCloned := slices.Clone(config.Modules)
+	wantCloned[0].DefaultViewID, wantCloned[1].DefaultViewID = "", clonedBoard.ID
+	if clonedBoard.ID == "" || clonedBoard.ID == board.ID || clonedBoard.Stale || !reflect.DeepEqual(cloned.Modules, wantCloned) {
+		t.Fatalf("clone did not preserve modules and remap only portable default views: %+v / %+v", cloned.Modules, views)
+	}
+
+	invalid := config
+	invalid.Types = slices.Clone(config.Types)
+	invalid.Types[0].Fields = nil
+	_, err = repo.PublishConfig(ctx, actor, project.ID, invalid)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
+	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, "zhou"))
+	invalid = config
+	invalid.Modules = append(slices.Clone(config.Modules), store.Module{ID: "stale", TypeID: "ticket", Name: "无效的新绑定", DefaultViewID: assigned.ID})
+	_, err = repo.PublishConfig(ctx, actor, project.ID, invalid)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
+
+	reordered := slices.Clone(config.Modules)
+	reordered[0], reordered[1] = reordered[1], reordered[0]
+	config.Modules = reordered
+	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	must(t, err)
+	config.Types = config.Types[:1]
+	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_module")
+	config.Modules = nil
+	config.Types[0].Name = "更新后的请求类型"
+	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	must(t, err)
+	if !reflect.DeepEqual(config.Modules, reordered[:2]) {
+		t.Fatalf("omitting modules did not retain ordered surviving bindings: %+v", config.Modules)
+	}
+	config.Modules[0].DefaultViewID = ""
+	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	must(t, err)
+	move = board.ViewInput
+	move.TypeID, move.GroupFieldID = "", ""
+	board, err = repo.UpdateView(ctx, actor, project.ID, board.ID, move)
+	must(t, err)
+	must(t, repo.DeleteView(ctx, actor, project.ID, board.ID, board.Revision))
+
+	raceView, err := repo.CreateView(ctx, actor, project.ID, store.ViewInput{
+		Name: "并发绑定视图", TypeID: "ticket", Mode: "list", Visibility: "shared",
+	})
+	must(t, err)
+	config.Modules[0].DefaultViewID = raceView.ID
+	published, deleted := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := repo.PublishConfig(ctx, actor, project.ID, config)
+		published <- err
+	}()
+	go func() {
+		deleted <- repo.DeleteView(ctx, actor, project.ID, raceView.ID, raceView.Revision)
+	}()
+	publishErr, deleteErr := <-published, <-deleted
+	if publishErr == nil {
+		requireDomainError(t, deleteErr, http.StatusConflict, "view_bound_to_module")
+	} else {
+		must(t, deleteErr)
+		requireDomainError(t, publishErr, http.StatusBadRequest, "invalid_module_default_view")
+	}
+}
+
+func requireDomainError(t *testing.T, err error, status int, code string) {
+	t.Helper()
+	var domain *store.Error
+	if !errors.As(err, &domain) || domain.Status != status || domain.Code != code {
+		t.Fatalf("wanted %s (%d), got %v", code, status, err)
+	}
+}

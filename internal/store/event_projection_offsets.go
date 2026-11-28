@@ -1,0 +1,143 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"ones.local/backend/internal/eventbus"
+)
+
+const unboundBrokerTopicID = "00000000-0000-0000-0000-000000000000"
+
+func validateBrokerSource(source eventbus.BrokerSource) error {
+	topicID, err := uuid.Parse(source.TopicID)
+	if err != nil || topicID == uuid.Nil || topicID.String() != source.TopicID ||
+		!validBrokerStream(source.ClusterID) || !validBrokerStream(source.Topic) ||
+		len(source.GroupID) > 512 || !utf8.ValidString(source.GroupID) ||
+		strings.TrimSpace(source.GroupID) == "" || strings.IndexFunc(source.GroupID, unicode.IsControl) >= 0 {
+		return errors.New("invalid broker projection source")
+	}
+	return nil
+}
+
+// CheckBrokerOffsets compares the broker's sampled commits against durable
+// PostgreSQL progress. Callers must sample the broker before reading PostgreSQL.
+func (s *Store) CheckBrokerOffsets(ctx context.Context, source eventbus.BrokerSource, committed map[int32]int64) error {
+	if err := validateBrokerSource(source); err != nil {
+		return err
+	}
+	partitions := make([]int32, 0, len(committed))
+	offsets := make([]int64, 0, len(committed))
+	for partition, offset := range committed {
+		if offset < 0 {
+			continue
+		}
+		if partition < 0 {
+			return errors.New("invalid broker projection partition")
+		}
+		partitions = append(partitions, partition)
+		offsets = append(offsets, offset)
+	}
+	if len(partitions) == 0 {
+		return nil
+	}
+
+	var partition int32
+	var brokerOffset int64
+	var durable sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT committed.partition, committed.next_offset, stored.next_offset
+		FROM unnest($5::integer[], $6::bigint[]) AS committed(partition, next_offset)
+		LEFT JOIN event_projection_partition_offsets stored
+		ON (stored.consumer, stored.cluster_id, stored.topic_id, stored.group_id, stored.partition) =
+			($1, $2, $3, $4, committed.partition)
+		WHERE stored.next_offset IS NULL OR committed.next_offset > stored.next_offset
+		ORDER BY committed.partition LIMIT 1`,
+		brokerEventProjection, source.ClusterID, source.TopicID, source.GroupID, partitions, offsets).
+		Scan(&partition, &brokerOffset, &durable)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var durableOffset *int64
+	if durable.Valid {
+		durableOffset = &durable.Int64
+	}
+	return &eventbus.BrokerOffsetAheadError{Partition: partition, Committed: brokerOffset, Durable: durableOffset}
+}
+
+// ApplyBrokerRecord advances an assigned partition only with its durable
+// effect. The broker supplies records in order and can leave gaps in offsets.
+func (s *Store) ApplyBrokerRecord(ctx context.Context, record eventbus.BrokerRecord) (string, error) {
+	if err := validateBrokerSource(record.Source); err != nil {
+		return "", err
+	}
+	if record.Partition < 0 || record.Offset < 0 || record.Offset == math.MaxInt64 {
+		return "", errors.New("invalid broker projection coordinates")
+	}
+	reason := record.QuarantineReason
+	if reason == "" {
+		if err := record.Event.Validate(); err != nil {
+			return "", err
+		}
+	} else if !validBrokerQuarantineReason(reason) {
+		return "", errors.New("invalid broker event quarantine reason")
+	}
+
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	key := []any{brokerEventProjection, record.Source.ClusterID, record.Source.TopicID, record.Source.GroupID, record.Partition}
+	_, err = tx.ExecContext(ctx, `INSERT INTO event_projection_partition_offsets
+		(consumer, cluster_id, topic_id, group_id, partition, next_offset) VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT DO NOTHING`, append(key, record.Offset)...)
+	if err != nil {
+		return "", err
+	}
+	var nextOffset int64
+	err = tx.QueryRowContext(ctx, `SELECT next_offset FROM event_projection_partition_offsets
+		WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5) FOR UPDATE`, key...).Scan(&nextOffset)
+	if err != nil {
+		return "", err
+	}
+	if record.Offset < nextOffset {
+		return "", tx.Commit()
+	}
+
+	if reason == "" {
+		err := projectBrokerEvent(ctx, tx, record.Event)
+		switch {
+		case errors.Is(err, eventbus.ErrBrokerEventOutsideHistory):
+			reason = "outside_history"
+		case errors.Is(err, eventbus.ErrBrokerEventConflict):
+			reason = "identity_conflict"
+		case err != nil:
+			return "", err
+		}
+	}
+	if reason != "" {
+		if err := quarantineBrokerRecord(ctx, tx, record.Source, record.Partition, record.Offset, reason); err != nil {
+			return "", err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE event_projection_partition_offsets
+		SET next_offset=$6, updated_at=statement_timestamp()
+		WHERE (consumer,cluster_id,topic_id,group_id,partition)=($1,$2,$3,$4,$5)`, append(key, record.Offset+1)...)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return reason, nil
+}

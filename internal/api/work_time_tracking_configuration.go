@@ -1,0 +1,134 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"ones.local/backend/internal/store"
+)
+
+func validateDefinitionWorkPolicies(raw []byte) error {
+	var definition struct {
+		Types     []json.RawMessage `json:"types"`
+		Workflows []struct {
+			NodeFlow struct {
+				Nodes []json.RawMessage `json:"nodes"`
+			} `json:"nodeFlow"`
+		} `json:"workflows"`
+	}
+	if err := json.Unmarshal(raw, &definition); err != nil {
+		return err
+	}
+	for _, kind := range definition.Types {
+		if err := validateObjectMembers(kind, false, func(name string, value json.RawMessage) error {
+			if strings.EqualFold(name, "overallSchedule") {
+				if name != "overallSchedule" {
+					return errors.New("invalid work item overall schedule property")
+				}
+				return validateOverallScheduleJSON(value)
+			}
+			if strings.EqualFold(name, "actionPolicy") {
+				_, err := validateStrictWorkItemActionRules(value)
+				return err
+			}
+			if !strings.EqualFold(name, "workTimeTracking") {
+				return nil
+			}
+			if name != "workTimeTracking" {
+				return errors.New("invalid work time tracking property")
+			}
+			return validateWorkTimeTrackingMode(value)
+		}); err != nil {
+			return err
+		}
+	}
+	for _, workflow := range definition.Workflows {
+		for _, node := range workflow.NodeFlow.Nodes {
+			if err := validateObjectMembers(node, false, func(name string, value json.RawMessage) error {
+				for _, property := range []string{"timeTrackingDisabled", "requireActualWorkTime", "trackUnscheduled"} {
+					if strings.EqualFold(name, property) && (name != property || (string(value) != "true" && string(value) != "false")) {
+						return errors.New("invalid workflow node planning or time tracking flag")
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateStrictWorkItemActionRules(raw json.RawMessage) (bool, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return false, err
+	}
+	var present bool
+	var siblings []string
+	for name := range fields {
+		if strictWorkItemActionRuleName(name) != "" {
+			present = true
+		} else {
+			siblings = append(siblings, name)
+		}
+	}
+	if !present {
+		return false, nil
+	}
+	// The older project config decoder allows null for other action rules.
+	return true, validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		canonical := strictWorkItemActionRuleName(name)
+		if canonical == "" {
+			return nil
+		}
+		if name != canonical {
+			return errors.New("invalid work item action policy property")
+		}
+		return validateObjectProperties(value, "projectEditors", "creator", "assignees", "applications", "roleIds", "groupIds")
+	}, siblings...)
+}
+
+func strictWorkItemActionRuleName(name string) string {
+	switch strings.ToLower(name) {
+	case "teamworkload":
+		return "teamWorkload"
+	case "delete":
+		return "delete"
+	case "recover":
+		return "recover"
+	default:
+		return ""
+	}
+}
+
+func validateWorkTimeTrackingMode(raw json.RawMessage) error {
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil || mode == "" {
+		return errors.New("workTimeTracking must be a nonempty string")
+	}
+	return nil
+}
+
+func validateOverallScheduleJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "dateRangeFieldId", "estimateFieldId", "roleIds"); err != nil {
+		return err
+	}
+	var schedule store.WorkItemOverallSchedule
+	if err := json.Unmarshal(raw, &schedule); err != nil {
+		return err
+	}
+	if !validIdentifier(schedule.DateRangeFieldID) || !validIdentifier(schedule.EstimateFieldID) ||
+		len(schedule.RoleIDs) < 1 || len(schedule.RoleIDs) > 80 {
+		return errors.New("overallSchedule requires date range and estimate field IDs and 1 to 80 unique role IDs")
+	}
+	roles := make(map[string]struct{}, len(schedule.RoleIDs))
+	for _, roleID := range schedule.RoleIDs {
+		if _, duplicate := roles[roleID]; duplicate || !validIdentifier(roleID) {
+			return errors.New("overallSchedule role IDs must be valid and distinct")
+		}
+		roles[roleID] = struct{}{}
+	}
+	return nil
+}

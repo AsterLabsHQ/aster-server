@@ -1,0 +1,316 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type SpaceAccessRequest struct {
+	ID                string     `json:"id"`
+	ApplicantMemberID string     `json:"applicantMemberId"`
+	Reason            string     `json:"reason"`
+	Status            string     `json:"status"`
+	ReplacesRequestID string     `json:"replacesRequestId,omitempty"`
+	DecidedByMemberID string     `json:"decidedByMemberId,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	DecidedAt         *time.Time `json:"decidedAt,omitempty"`
+}
+
+type SubmitSpaceAccessRequestInput struct {
+	Reason            string `json:"reason"`
+	ReplacesRequestID string `json:"replacesRequestId,omitempty"`
+}
+
+type DecideSpaceAccessRequestInput struct {
+	Decision string `json:"decision"`
+}
+
+const (
+	spaceAccessRequestPending    = "pending"
+	spaceAccessRequestApproved   = "approved"
+	spaceAccessRequestRejected   = "rejected"
+	spaceAccessRequestSuperseded = "superseded"
+)
+
+const spaceAccessRequestColumns = `id, applicant_member_id, reason, status, COALESCE(replaces_request_id,''),
+	COALESCE(decided_by_member_id,''), created_at, decided_at`
+
+func scanSpaceAccessRequest(row scanner) (SpaceAccessRequest, error) {
+	var result SpaceAccessRequest
+	var decidedAt sql.NullTime
+	err := row.Scan(&result.ID, &result.ApplicantMemberID, &result.Reason, &result.Status, &result.ReplacesRequestID,
+		&result.DecidedByMemberID, &result.CreatedAt, &decidedAt)
+	if err == nil {
+		result.CreatedAt = result.CreatedAt.UTC()
+		if decidedAt.Valid {
+			when := decidedAt.Time.UTC()
+			result.DecidedAt = &when
+		}
+	}
+	return result, err
+}
+
+func (s *Store) SubmitSpaceAccessRequest(ctx context.Context, actor Principal, spaceID, idempotencyKey string,
+	input SubmitSpaceAccessRequestInput,
+) (SpaceAccessRequest, error) {
+	if actor.IsApplication() {
+		return SpaceAccessRequest{}, applicationOperationForbidden()
+	}
+	if !configIdentifier.MatchString(idempotencyKey) {
+		return SpaceAccessRequest{}, invalid("invalid_idempotency_key", "请提供有效的幂等键")
+	}
+	input.Reason = strings.TrimSpace(input.Reason)
+	if !utf8.ValidString(input.Reason) || !configText(input.Reason, 500) ||
+		(input.ReplacesRequestID != "" && !configIdentifier.MatchString(input.ReplacesRequestID)) {
+		return SpaceAccessRequest{}, invalid("invalid_space_access_request", "请填写 1 至 500 字的申请原因及有效的替换申请标识")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	defer tx.Rollback()
+	if err := lockSpaceAccessRequestScope(ctx, tx, actor, spaceID); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+
+	existing, err := scanSpaceAccessRequest(tx.QueryRowContext(ctx, `SELECT `+spaceAccessRequestColumns+`
+		FROM space_access_requests WHERE (tenant_id,space_id,applicant_member_id,idempotency_key)=($1,$2,$3,$4)`,
+		actor.TenantID, spaceID, actor.MemberID, idempotencyKey))
+	if err == nil {
+		if existing.Reason != input.Reason || existing.ReplacesRequestID != input.ReplacesRequestID {
+			return SpaceAccessRequest{}, conflict("idempotency_conflict", "该幂等键已用于不同的访问申请")
+		}
+		return existing, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return SpaceAccessRequest{}, err
+	}
+
+	recipients, err := loadActiveSpaceAccessApprovers(ctx, tx, actor.TenantID, spaceID)
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if len(recipients) == 0 {
+		return SpaceAccessRequest{}, spaceAccessRequestUnavailable()
+	}
+	if member, err := hasEffectiveSpaceAccess(ctx, tx, actor, spaceID); err != nil {
+		return SpaceAccessRequest{}, err
+	} else if member {
+		return SpaceAccessRequest{}, conflict("space_access_request_already_member", "当前身份已有该空间的访问权限")
+	}
+	if err := supersedeSpaceAccessRequest(ctx, tx, actor, spaceID, input.ReplacesRequestID); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+
+	result, err := insertSpaceAccessRequest(ctx, tx, actor, spaceID, idempotencyKey, input, recipients)
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	return result, tx.Commit()
+}
+
+func supersedeSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, replacesID string) error {
+	if replacesID == "" {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM space_access_requests
+			WHERE (tenant_id,space_id,applicant_member_id)=($1,$2,$3) AND status='pending')`,
+			actor.TenantID, spaceID, actor.MemberID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return conflict("space_access_request_pending", "已有待审批的申请，替换时请指定原申请")
+		}
+		return nil
+	}
+	var supersededAt time.Time
+	err := tx.QueryRowContext(ctx, `UPDATE space_access_requests SET status='superseded', decided_at=clock_timestamp()
+		WHERE (tenant_id,space_id,applicant_member_id,id)=($1,$2,$3,$4) AND status='pending' RETURNING decided_at`,
+		actor.TenantID, spaceID, actor.MemberID, replacesID).Scan(&supersededAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return staleSpaceAccessRequest()
+	}
+	if err != nil {
+		return err
+	}
+	return appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, replacesID, "space.access_request_superseded",
+		spaceAccessRequestSuperseded, supersededAt)
+}
+
+func insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, idempotencyKey string,
+	input SubmitSpaceAccessRequestInput, recipients []string,
+) (SpaceAccessRequest, error) {
+	id, err := newSystemID()
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	result, err := scanSpaceAccessRequest(tx.QueryRowContext(ctx, `INSERT INTO space_access_requests
+		(tenant_id,space_id,id,applicant_member_id,reason,idempotency_key,replaces_request_id)
+		VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')) RETURNING `+spaceAccessRequestColumns,
+		actor.TenantID, spaceID, id, actor.MemberID, input.Reason, idempotencyKey, input.ReplacesRequestID))
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_access_request_recipients (tenant_id,space_id,request_id,member_id)
+		SELECT $1,$2,$3,member_id FROM unnest($4::text[]) AS recipient(member_id)`,
+		actor.TenantID, spaceID, id, recipients); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, id, "space.access_request_submitted",
+		result.Status, result.CreatedAt); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	return result, nil
+}
+
+func (s *Store) DecideSpaceAccessRequest(ctx context.Context, actor Principal, spaceID, requestID string,
+	input DecideSpaceAccessRequestInput,
+) (SpaceAccessRequest, error) {
+	if actor.IsApplication() {
+		return SpaceAccessRequest{}, applicationOperationForbidden()
+	}
+	var decisionStatus string
+	switch input.Decision {
+	case "approve":
+		decisionStatus = spaceAccessRequestApproved
+	case "reject":
+		decisionStatus = spaceAccessRequestRejected
+	default:
+		return SpaceAccessRequest{}, invalid("invalid_space_access_request_decision", "请选择批准或拒绝")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	defer tx.Rollback()
+	if err := lockSpaceAccessRequestScope(ctx, tx, actor, spaceID); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if err := requireSpaceAccessRequestReviewer(ctx, tx, actor, spaceID); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+
+	existing, err := scanSpaceAccessRequest(tx.QueryRowContext(ctx, `SELECT `+spaceAccessRequestColumns+`
+		FROM space_access_requests WHERE (tenant_id,space_id,id)=($1,$2,$3)`, actor.TenantID, spaceID, requestID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SpaceAccessRequest{}, missing("space_access_request_not_found", "访问申请不存在或无法访问")
+	}
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	switch existing.Status {
+	case spaceAccessRequestSuperseded:
+		return SpaceAccessRequest{}, staleSpaceAccessRequest()
+	case spaceAccessRequestApproved, spaceAccessRequestRejected:
+		if existing.Status == decisionStatus && existing.DecidedByMemberID == actor.MemberID {
+			return existing, tx.Commit()
+		}
+		return SpaceAccessRequest{}, conflict("space_access_request_decision_conflict", "该访问申请已有审批结果")
+	}
+	if decisionStatus == spaceAccessRequestApproved {
+		if err := grantRequestedSpaceMembership(ctx, tx, actor, spaceID, existing.ApplicantMemberID); err != nil {
+			return SpaceAccessRequest{}, err
+		}
+	}
+
+	result, err := scanSpaceAccessRequest(tx.QueryRowContext(ctx, `UPDATE space_access_requests
+		SET status=$4, decided_by_member_id=$5, decided_at=clock_timestamp()
+		WHERE (tenant_id,space_id,id)=($1,$2,$3) AND status='pending' RETURNING `+spaceAccessRequestColumns,
+		actor.TenantID, spaceID, requestID, decisionStatus, actor.MemberID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return SpaceAccessRequest{}, staleSpaceAccessRequest()
+	}
+	if err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, requestID, "space.access_request_decided",
+		result.Status, *result.DecidedAt); err != nil {
+		return SpaceAccessRequest{}, err
+	}
+	return result, tx.Commit()
+}
+
+func grantRequestedSpaceMembership(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, applicantID string) error {
+	active, err := tenantMemberActive(ctx, tx, actor.TenantID, applicantID)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return conflict("space_access_request_applicant_inactive", "申请人已停用，无法开通空间访问权限")
+	}
+	// Directory and space locks stabilize both direct and inherited membership.
+	inserted, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id,space_id,member_id,role)
+		SELECT $1,$2,$3,'member' WHERE NOT EXISTS (SELECT 1 FROM space_effective_members
+			WHERE (tenant_id,space_id,member_id)=($1,$2,$3))
+		ON CONFLICT (tenant_id,space_id,member_id) DO NOTHING`, actor.TenantID, spaceID, applicantID)
+	if err != nil {
+		return err
+	}
+	count, err := inserted.RowsAffected()
+	if err != nil || count == 0 {
+		return err
+	}
+	return appendSpaceMembershipChange(ctx, tx, actor, spaceID, applicantID, "", "member")
+}
+
+func lockSpaceAccessRequestScope(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return err
+	}
+	if err := requireTenantMember(ctx, tx, actor); err != nil {
+		return err
+	}
+	// Applicants have no existing space role, so lock the scoped space row
+	// directly. The policy and the applicant's eligibility are checked after it.
+	var locked string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM spaces WHERE (tenant_id,id)=($1,$2) AND deleted_at IS NULL FOR UPDATE`,
+		actor.TenantID, spaceID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return spaceAccessRequestUnavailable()
+	}
+	return err
+}
+
+func hasEffectiveSpaceAccess(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) (bool, error) {
+	var member bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM space_effective_members m
+		JOIN active_spaces s ON (s.tenant_id,s.id)=(m.tenant_id,m.space_id)
+		WHERE (m.tenant_id,m.space_id,m.member_id)=($1,$2,$3))`, actor.TenantID, spaceID, actor.MemberID).Scan(&member)
+	return member, err
+}
+
+func requireSpaceAccessRequestReviewer(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
+	allowed, err := isActiveSpaceAccessApprover(ctx, tx, actor.TenantID, spaceID, actor.MemberID)
+	if err != nil || allowed {
+		return err
+	}
+	member, err := hasEffectiveSpaceAccess(ctx, tx, actor, spaceID)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return spaceAccessRequestUnavailable()
+	}
+	return &Error{Code: "space_access_request_review_forbidden", Message: "需要当前空间的访问申请审批权限", Status: 403}
+}
+
+func spaceAccessRequestUnavailable() error {
+	return missing("space_access_request_unavailable", "空间访问申请不可用")
+}
+
+func staleSpaceAccessRequest() error {
+	return conflict("stale_space_access_request", "待审批的访问申请已变更")
+}
+
+func appendSpaceAccessRequestEvent(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, requestID, eventType, status string,
+	occurredAt time.Time,
+) error {
+	data := map[string]any{"status": status}
+	return appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, eventResource{Type: "space_access_request", ID: requestID},
+		nil, occurredAt.UTC(), data, data)
+}

@@ -1,0 +1,117 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type recordLinksHTTPTestStore struct {
+	applicationHTTPTestStore
+	input               store.RecordLinkQueryInput
+	created             store.Link
+	deleted             store.Link
+	replacement         store.ReplaceLinkInput
+	replacementRelation string
+	replacementKey      string
+}
+
+func (s *recordLinksHTTPTestStore) ListRecordLinks(_ context.Context, actor store.Principal, project, record string, input store.RecordLinkQueryInput) (store.RecordLinkPage, error) {
+	s.actor, s.project, s.record, s.input = actor, project, record, input
+	return store.RecordLinkPage{ConfigRevision: 1, Items: []store.RecordLinkItem{}}, nil
+}
+
+func (s *recordLinksHTTPTestStore) CreateLink(_ context.Context, actor store.Principal, project string, input store.CreateLinkInput) (store.Link, error) {
+	s.actor, s.project, s.created = actor, project, input
+	return input, nil
+}
+
+func (s *recordLinksHTTPTestStore) DeleteLink(_ context.Context, actor store.Principal, project string, link store.Link) error {
+	s.actor, s.project, s.deleted = actor, project, link
+	return nil
+}
+
+func (s *recordLinksHTTPTestStore) ReplaceLink(_ context.Context, actor store.Principal, project, relation string, input store.ReplaceLinkInput, key string) (store.Link, error) {
+	s.actor, s.project, s.replacementRelation, s.replacement, s.replacementKey = actor, project, relation, input, key
+	return store.Link{RelationID: relation, SourceID: input.AnchorID, TargetID: input.ReplacementID}, nil
+}
+
+func TestRecordLinkRoutesAcceptApplicationIdentity(t *testing.T) {
+	data := &recordLinksHTTPTestStore{}
+	server := testServer(t, data, false)
+	const projectPath = "/open/v1/projects/project"
+	const anchor = projectPath + "/records/" + httpTestRecordID + "/links"
+	for _, test := range []struct {
+		method, path, body, contains string
+		status                       int
+	}{
+		{http.MethodGet, anchor + "?direction=inbound&relationId=rel&limit=2&cursor=cursor", "", `"configRevision":1`, 200},
+		{http.MethodGet, anchor + "?direction=inbound&direction=outbound", "", "invalid_record_link_query", 400},
+		{http.MethodGet, anchor + "?relationId=", "", "invalid_record_link_query", 400},
+		{http.MethodGet, anchor + "?tenantId=override", "", "invalid_query", 400},
+		{http.MethodGet, anchor + "?limit=0", "", "invalid_limit", 400},
+		{http.MethodPost, projectPath + "/links", `{"relationId":"rel","sourceId":"` + httpTestRecordID + `","targetId":"` + httpTestPeerRecordID + `"}`, `"targetId":"` + httpTestPeerRecordID + `"`, 201},
+		{http.MethodPost, projectPath + "/links", `{"relationId":"rel","sourceId":"legacy-source","targetId":"` + httpTestPeerRecordID + `"}`, "invalid_identifier", 400},
+		{http.MethodPost, projectPath + "/links", `{"relationId":"rel","sourceId":"` + httpTestRecordID + `","targetId":"legacy-target"}`, "invalid_identifier", 400},
+		{http.MethodDelete, projectPath + "/links/rel/" + httpTestRecordID + "/" + httpTestPeerRecordID, "", "", 204},
+		{http.MethodDelete, projectPath + "/links/rel/legacy-source/" + httpTestPeerRecordID, "", "invalid_path", 400},
+		{http.MethodDelete, projectPath + "/links/rel/" + httpTestRecordID + "/legacy-target", "", "invalid_path", 400},
+	} {
+		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
+		request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+		if test.body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != test.status || !strings.Contains(response.Body.String(), test.contains) || response.Header().Get("X-Request-ID") == "" {
+			t.Fatalf("%s %s got %d: %s", test.method, test.path, response.Code, response.Body)
+		}
+	}
+	wantLink := store.Link{RelationID: "rel", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}
+	if data.project != "project" || data.record != httpTestRecordID || data.actor.TenantID != "installed-tenant" ||
+		data.actor.InstallationID != "installation" || data.created != wantLink || data.deleted != wantLink ||
+		data.input != (store.RecordLinkQueryInput{RelationID: "rel", Direction: "inbound", Limit: 2, Cursor: "cursor"}) {
+		t.Fatalf("link route lost scoped inputs: %+v", data)
+	}
+}
+
+func TestLinkReplacementRouteAndIdempotencyHeader(t *testing.T) {
+	data := &recordLinksHTTPTestStore{}
+	server := testServer(t, data, false)
+	const path = "/open/v1/projects/project/links/relation:replace"
+	const valid = `{"direction":"outbound","anchorId":"source","previousId":"old","replacementId":"new","expectedConfigRevision":2}`
+	for _, test := range []struct {
+		body, contains string
+		keys           []string
+		status         int
+	}{
+		{valid, `"targetId":"new"`, []string{"retry.1"}, 200},
+		{valid, "invalid_idempotency_key", []string{"retry.1", "retry.2"}, 400},
+		{`{"direction":"outbound","anchorId":"source","previousId":"old","replacementId":"new"}`, "invalid_revision", nil, 400},
+		{`{"direction":"both","anchorId":"source","previousId":"old","replacementId":"new","expectedConfigRevision":1}`, "invalid_link_replacement", nil, 400},
+		{`{"direction":"inbound","anchorId":"source","previousId":"old","replacementId":"old","expectedConfigRevision":1}`, "invalid_link_replacement", nil, 400},
+		{`{"direction":"outbound","anchorId":"source","previousId":"old","replacementId":null,"expectedConfigRevision":1}`, "invalid_json", nil, 400},
+	} {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(test.body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+		for _, key := range test.keys {
+			request.Header.Add("Idempotency-Key", key)
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != test.status || !strings.Contains(response.Body.String(), test.contains) {
+			t.Fatalf("replacement got %d: %s", response.Code, response.Body)
+		}
+	}
+	expected := store.ReplaceLinkInput{Direction: "outbound", AnchorID: "source", PreviousID: "old", ReplacementID: "new", ExpectedConfigRevision: 2}
+	if data.project != "project" || data.replacementRelation != "relation" || data.replacement != expected || data.replacementKey != "retry.1" ||
+		data.actor.TenantID != "installed-tenant" || data.actor.InstallationID != "installation" {
+		t.Fatalf("replacement did not forward authorized inputs: %+v", data)
+	}
+}

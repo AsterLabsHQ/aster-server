@@ -1,0 +1,98 @@
+package store
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+func TestAutomationCollectionFilterModel(t *testing.T) {
+	const typeID = "work"
+	kind := Type{ID: typeID, Fields: []Field{{ID: "deadline", Kind: "date"}, {ID: "marker", Kind: "text"}},
+		Workflow: &Workflow{Statuses: []WorkflowStatus{{ID: "open"}}}}
+	kinds := map[string]Type{typeID: kind}
+	definition := &SpaceConfiguration{
+		Types: []SpaceType{{ID: typeID, WorkflowIDs: []string{"workflow"}}},
+		Workflows: []SpaceWorkflow{{ID: "workflow", Statuses: []WorkflowStatus{{ID: "open"}},
+			NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: "review"}}}}},
+	}
+	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"matched"`)}}
+	z := 0
+	publicDate := AutomationCollectionFilter{Kind: automationCollectionFilterDateWindow, Source: automationCollectionDateField,
+		FromDays: &z, ToDays: &z, FieldID: "deadline"}
+	trigger := AutomationTrigger{EventType: automationCollectionEventType, TypeID: typeID,
+		Collection: &AutomationCollectionSchedule{Frequency: automationCollectionDay, Every: 1, StartDate: "2026-01-01", LocalTime: "09:00", TimeZone: "UTC"}}
+	for _, test := range []struct {
+		name       string
+		filter     AutomationCollectionFilter
+		definition *SpaceConfiguration
+		validShape bool
+		validRefs  bool
+	}{
+		{"authored status", AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}, WorkflowID: "workflow"}, definition, true, true},
+		{"legacy status", AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}}, nil, true, true},
+		{"authored status needs a workflow", AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}}, definition, true, false},
+		{"wrong bound flow", AutomationCollectionFilter{Kind: "active_node", WorkflowID: "unbound", NodeIDs: []string{"review"}}, definition, true, false},
+		{"unknown node", AutomationCollectionFilter{Kind: "workflow_node", WorkflowID: "workflow", NodeIDs: []string{"unknown"}}, definition, true, false},
+		{"duplicate category", AutomationCollectionFilter{Kind: "status_category", Operator: "not_in", Categories: []string{"done", "done"}}, definition, false, false},
+		{"expected date window", publicDate, definition, true, true},
+		{"node planned start date window", AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, definition, true, true},
+		{"node planned due date window", AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, definition, true, true},
+		{"node planned due date needs a single node", AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeIDs: []string{"review"}}, definition, false, false},
+		{"node planned date must match a configured node", AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "unknown"}, definition, true, false},
+		{"incompatible date window source", AutomationCollectionFilter{Kind: "date_window", Source: "planned_due_date", FromDays: &z, ToDays: &z, FieldID: "deadline"}, definition, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			trigger.Collection.Filters = []AutomationCollectionFilter{test.filter}
+			if err := validateAutomationTriggerShape(trigger, nil, action); (err == nil) != test.validShape {
+				t.Fatalf("shape: %v", err)
+			}
+			if test.validShape {
+				if err := validateAutomationReferences(kinds, test.definition, trigger, nil, action); (err == nil) != test.validRefs {
+					t.Fatalf("references: %v", err)
+				}
+			}
+		})
+	}
+	trigger.Collection.Filters = []AutomationCollectionFilter{
+		{Kind: automationCollectionFilterWorkflowNode, WorkflowID: "older-pinned-workflow", NodeIDs: []string{"review"}}, publicDate,
+	}
+	if err := validateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err != nil {
+		t.Fatalf("execution rejected pinned workflow selectors: %v", err)
+	}
+	kind.Fields[0].ReadGroupIDs = []string{"restricted"}
+	if err := validateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err == nil {
+		t.Fatal("execution granted access to a now-restricted date field")
+	}
+	if err := validateAutomationTriggerShape(trigger, make([]AutomationCondition, 19), action); err == nil {
+		t.Fatal("accepted more than 20 combined predicates")
+	}
+}
+
+func TestAutomationCollectionFilterTemplateRewrite(t *testing.T) {
+	z := 0
+	filters := []AutomationCollectionFilter{
+		{Kind: "status", WorkflowID: "flow", Operator: "in", StatusIDs: []string{"review", "open"}},
+		{Kind: "active_node", WorkflowID: "flow", NodeIDs: []string{"review", "archive"}},
+		{Kind: "date_window", Source: "date_field", FieldID: "date", FromDays: &z, ToDays: &z},
+		{Kind: "date_window", Source: "node_completed_date", WorkflowID: "flow", NodeID: "review", FromDays: &z, ToDays: &z},
+	}
+	trigger := AutomationTrigger{Collection: &AutomationCollectionSchedule{Filters: filters}}
+	trigger.normalizeSelectors()
+	result := rewriteImportedTemplateAutomation(AutomationTemplate{Trigger: trigger}, "copied", "Copy", func(kind, id string) string {
+		if id == "" {
+			return ""
+		}
+		return kind + "-" + id
+	}).Trigger.Collection.Filters
+	if result[0].WorkflowID != "workflow-flow" || result[1].WorkflowID != "workflow-flow" || result[2].FieldID != "field-date" ||
+		result[3].WorkflowID != "workflow-flow" || result[3].NodeID != "review" || !slices.Equal(result[0].StatusIDs, []string{"open", "review"}) ||
+		!slices.Equal(result[1].NodeIDs, []string{"archive", "review"}) {
+		t.Fatalf("incorrect filter remap: %+v", result)
+	}
+	*result[2].FromDays = 1
+	if filters[0].WorkflowID != "flow" || filters[0].StatusIDs[0] != "review" || filters[1].NodeIDs[0] != "review" ||
+		filters[2].FieldID != "date" || *filters[2].FromDays != 0 {
+		t.Fatal("normalization or import mutated source filters")
+	}
+}

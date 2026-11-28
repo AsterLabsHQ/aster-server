@@ -1,0 +1,230 @@
+package store_test
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.CreateSpace(ctx, admin, "跨项目单项联动")
+	must(t, err)
+	config := nodeFlowConfiguration()
+	config.Types = append(config.Types,
+		store.SpaceType{ID: "plan", Key: "plan", Name: "计划"},
+		store.SpaceType{ID: "open-task", Key: "open-task", Name: "协作任务", IsTask: true},
+		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "保护任务", IsTask: true,
+			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
+	)
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	createProject := func(name string) store.Project {
+		t.Helper()
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+		})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		must(t, err)
+		return project
+	}
+	source, target := createProject("上游"), createProject("下游")
+	create := func(project store.Project, kind, owner, title string, dates *store.Schedule) store.Record {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: kind, OwnerID: owner, Title: title, Schedule: dates,
+		}, "")
+		must(t, err)
+		return item
+	}
+	left := create(source, "plan", "", "上游计划", nil)
+	right := create(target, "delivery", "", "交付计划", nil)
+	original := &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"}
+	origin := create(source, "open-task", left.ID, "原计划活动", original)
+	spare := create(source, "locked-task", left.ID, "无关联活动", &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"})
+	protected := create(target, "locked-task", right.ID, "受保护的下游", &store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"})
+	from := store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: left.ID, ActivityID: "record:" + origin.ID}
+	node := func(nodeID string) store.CrossProjectPlanEndpoint {
+		return store.CrossProjectPlanEndpoint{ProjectID: target.ID, RootRecordID: right.ID, ActivityID: "node:" + right.ID + ":" + nodeID}
+	}
+	build, ship := node("build"), node("ship")
+	linked := true
+	edge, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, right.ID, store.UpdateCrossProjectPlanDependencyInput{
+		TargetID: build.ActivityID, Revision: right.Revision, Predecessor: from, Kind: "finish_to_start", ScheduleLinked: &linked,
+	})
+	must(t, err)
+	settings := store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
+		{NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-04"}},
+		{NodeID: "build", Schedule: store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"}},
+		{NodeID: "verify", Schedule: store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"}},
+		{NodeID: "quick", Schedule: store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-09"}},
+		{NodeID: "ship", Schedule: store.Schedule{StartDate: "2026-12-15", DueDate: "2026-12-15"}},
+	}}
+	_, err = repo.UpdateRecordPlan(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanInput{RecordRevision: edge.Revision, RecordPlanSettings: settings})
+	must(t, err)
+	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
+		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-10", Working: false}},
+	})
+	must(t, err)
+	readTarget := func() store.RecordPlan {
+		t.Helper()
+		plan, err := repo.RecordPlan(ctx, editor, target.ID, right.ID)
+		must(t, err)
+		return plan
+	}
+	readTask := func(project store.Project, task store.Record) store.Record {
+		t.Helper()
+		item, err := repo.Record(ctx, editor, project.ID, task.ID)
+		must(t, err)
+		return item
+	}
+	beforeTarget := readTarget()
+	preview := func(actor store.Principal, request store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error) {
+		return repo.PreviewCrossProjectPlanSchedule(ctx, actor, request)
+	}
+	apply := func(request store.CrossProjectPlanScheduleInput, hash string) (store.CrossProjectPlanScheduleApplyResult, error) {
+		return repo.ApplyCrossProjectPlanSchedule(ctx, editor, store.ApplyCrossProjectPlanScheduleInput{
+			CrossProjectPlanScheduleInput: request, PreviewHash: hash,
+		})
+	}
+	itemFor := func(result store.CrossProjectPlanSchedulePreview, e store.CrossProjectPlanEndpoint) store.CrossProjectPlanScheduleItem {
+		t.Helper()
+		for _, part := range result.Plans {
+			if part.ProjectID != e.ProjectID || part.RecordID != e.RootRecordID {
+				continue
+			}
+			for _, item := range part.Items {
+				if item.RowID == e.ActivityID {
+					return item
+				}
+			}
+		}
+		t.Fatalf("preview omitted %+v: %+v", e, result.Plans)
+		return store.CrossProjectPlanScheduleItem{}
+	}
+	input := store.CrossProjectPlanScheduleInput{
+		Plans:     []store.CrossProjectPlanReference{{ProjectID: source.ID, RecordID: left.ID}, {ProjectID: target.ID, RecordID: right.ID}},
+		Direction: "forward", Change: &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from, Date: "2026-12-08", Keep: []store.CrossProjectPlanEndpoint{ship}},
+	}
+	assertForward := func(proposed store.CrossProjectPlanSchedulePreview) {
+		t.Helper()
+		if proposed.CalendarRevision != calendar.Revision || len(proposed.Plans) != 2 || len(proposed.Plans[0].Items)+len(proposed.Plans[1].Items) != 3 {
+			t.Fatalf("expected original activity, linked node and kept successor only: %+v", proposed)
+		}
+		originItem, buildItem, shipItem := itemFor(proposed, from), itemFor(proposed, build), itemFor(proposed, ship)
+		if originItem.Reason != "requested" || !originItem.Changed || originItem.Schedule.DueDate != "2026-12-09" {
+			t.Fatalf("unexpected requested activity: %+v", originItem)
+		}
+		if buildItem.Reason != "dependency" || !buildItem.Changed || buildItem.Schedule.StartDate != "2026-12-11" ||
+			!reflect.DeepEqual(buildItem.RelatedActivities, []store.CrossProjectPlanEndpoint{from}) || len(buildItem.RelatedRowIDs) != 0 {
+			t.Fatalf("expected downstream date after the holiday with a project-qualified cause: %+v", buildItem)
+		}
+		if !shipItem.Fixed || shipItem.Changed || shipItem.Schedule.StartDate != "2026-12-15" {
+			t.Fatalf("expected the last node to keep its chosen date: %+v", shipItem)
+		}
+	}
+	first, err := preview(editor, input)
+	must(t, err)
+	assertForward(first)
+	beforeOrigin := readTask(source, origin)
+	if !reflect.DeepEqual(beforeOrigin.Schedule, original) || !reflect.DeepEqual(readTarget(), beforeTarget) {
+		t.Fatal("preview wrote schedule dates")
+	}
+	conflict := input
+	conflict.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from, Date: input.Change.Date, Keep: []store.CrossProjectPlanEndpoint{build}}
+	_, err = preview(editor, conflict)
+	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_change_keep_conflict")
+	wrongScope := input
+	wrongScope.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: store.CrossProjectPlanEndpoint{
+		ProjectID: target.ID, RootRecordID: right.ID, ActivityID: from.ActivityID,
+	}, Date: input.Change.Date}
+	_, err = preview(editor, wrongScope)
+	requireStatus(t, err, http.StatusBadRequest)
+	forbidden := input
+	forbidden.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: store.CrossProjectPlanEndpoint{
+		ProjectID: source.ID, RootRecordID: left.ID, ActivityID: "record:" + spare.ID,
+	}, Date: spare.Schedule.StartDate}
+	_, err = preview(editor, forbidden)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+
+	estimateOnly := input
+	estimated := *original
+	minutes := 90
+	estimated.EstimateMinutes = &minutes
+	estimateOnly.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: from,
+		Schedule: &estimated, ExpectedRecordRevision: &beforeOrigin.Revision,
+	}
+	estimatedPreview, err := preview(editor, estimateOnly)
+	must(t, err)
+	if len(estimatedPreview.Plans[0].Items)+len(estimatedPreview.Plans[1].Items) != 1 ||
+		!reflect.DeepEqual(itemFor(estimatedPreview, from).Schedule, estimated) {
+		t.Fatal("estimate-only change should affect the source task without propagating dates")
+	}
+
+	// A form-based node edit supports backward propagation to the task in a peer project.
+	backward := input
+	backward.Direction = "backward"
+	backward.Change = &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: build,
+		Schedule:               &store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-08"},
+		ExpectedRecordRevision: &beforeTarget.RecordRevision, ExpectedPlanRevision: &beforeTarget.Settings.Revision,
+	}
+	back, err := preview(editor, backward)
+	must(t, err)
+	if item := itemFor(back, from); item.Schedule.StartDate != "2026-12-04" || item.Schedule.DueDate != "2026-12-07" ||
+		!reflect.DeepEqual(item.RelatedActivities, []store.CrossProjectPlanEndpoint{build}) {
+		t.Fatalf("unexpected backward propagation: %+v", item)
+	}
+	stalePlanRevision := beforeTarget.Settings.Revision - 1
+	backward.Change.ExpectedPlanRevision = &stalePlanRevision
+	_, err = preview(editor, backward)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
+
+	credential := installLinkTestApplication(t, repo, admin, source, "跨项目单项应用", "editor",
+		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
+	app := issueEventTestPrincipal(t, repo, credential, nil)
+	_, err = preview(app, input)
+	requireStatus(t, err, http.StatusNotFound)
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
+	must(t, err)
+	appPreview, err := preview(app, input)
+	must(t, err)
+	assertForward(appPreview)
+	_, err = apply(input, appPreview.PreviewHash)
+	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")
+
+	title := "无关联活动已改名"
+	spare, err = repo.UpdateRecord(ctx, admin, source.ID, spare.ID, store.UpdateRecordInput{Revision: spare.Revision, Title: &title})
+	must(t, err)
+	_, err = apply(input, first.PreviewHash)
+	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")
+	fresh, err := preview(editor, input)
+	must(t, err)
+	result, err := apply(input, fresh.PreviewHash)
+	must(t, err)
+	if result.ChangedCount != 2 || result.ApplicationID == "" || readTask(source, origin).Schedule.StartDate != "2026-12-08" {
+		t.Fatalf("expected a receipt for both affected projects: %+v", result)
+	}
+	if unchanged := readTask(source, spare); unchanged.Revision != spare.Revision || unchanged.Title != title {
+		t.Fatal("single-activity change wrote to an unaffected task")
+	}
+	undo, err := repo.UndoCrossProjectPlanSchedule(ctx, editor, result.ApplicationID)
+	must(t, err)
+	if undo.ChangedCount != 2 || !reflect.DeepEqual(readTask(source, origin).Schedule, original) ||
+		!reflect.DeepEqual(readTarget().Settings.NodeSchedules, beforeTarget.Settings.NodeSchedules) {
+		t.Fatal("batch undo failed to restore original cross-project dates")
+	}
+
+	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, target.ID, right.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		Revision: protected.Revision, TargetID: "record:" + protected.ID,
+		Set: []store.PlanActivityDependency{{PredecessorID: build.ActivityID, Kind: "finish_to_start"}},
+	})
+	must(t, err)
+	_, err = preview(editor, input)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+}

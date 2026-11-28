@@ -1,0 +1,97 @@
+package store_test
+
+import (
+	"reflect"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	source, err := repo.CreateSpace(ctx, admin, "共享视图来源空间")
+	must(t, err)
+	target, err := repo.CreateSpace(ctx, admin, "共享视图落地空间")
+	must(t, err)
+	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, source.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+		{ID: "source-line", Name: "原审批业务", RoutingKey: "review", Active: true},
+	}})
+	must(t, err)
+	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{Items: []store.BusinessLineDefinition{
+		{ID: "local-department", Name: "目标审批业务", RoutingKey: "review", Active: true},
+		{ID: "child-department", ParentID: "local-department", Name: "后续协作", Active: true},
+		{ID: "source-line", Name: "同名标识的独立业务", RoutingKey: "other", Active: true},
+	}})
+	must(t, err)
+	config := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "事项"}}}
+	release := publishAccessPolicyRelease(t, repo, admin, source.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "来源视图项目", SpaceID: source.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	portable := &store.BusinessLineFilter{RoutingKeys: []string{"review"}, IncludeDescendants: true, IncludeUnassigned: true}
+	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "共享审批视图", Visibility: "shared", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
+	})
+	must(t, err)
+	_, err = repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "原空间本地视图", Visibility: "shared", TypeID: "issue", Mode: "list",
+		BusinessLineFilter: &store.BusinessLineFilter{LineIDs: []string{"source-line"}},
+	})
+	must(t, err)
+	_, err = repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "个人审批视图", Visibility: "private", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
+	})
+	must(t, err)
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "复用共享审批视图", ProjectID: project.ID})
+	must(t, err)
+	published, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	must(t, err)
+	if len(published.SharedViews) != 1 || published.SharedViews[0].SourceID != shared.ID ||
+		!reflect.DeepEqual(published.SharedViews[0].BusinessLineFilter, portable) {
+		t.Fatalf("project snapshot did not preserve just the portable shared filter: %+v", published.SharedViews)
+	}
+
+	destination, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+		Name: "目标空间的审批模板", SpaceID: target.ID, IndependentDefinitions: true, DraftOnly: true,
+	})
+	must(t, err)
+	selection := store.ProjectTemplateImportInput{
+		SourceTemplateID: template.ID, SourceTemplateRevision: template.Revision, ExpectedDraftRevision: 1,
+		Selections: []store.SpaceDefinitionRef{{Kind: "sharedView", ID: shared.ID}},
+	}
+	preflight, err := repo.PreviewProjectTemplateImport(ctx, admin, destination.ID, selection)
+	must(t, err)
+	if !preflight.CanImport {
+		t.Fatalf("portable project view was not importable in another space: %+v", preflight)
+	}
+	draft, err := repo.ImportProjectTemplate(ctx, admin, destination.ID, selection, preflight.PreviewHash)
+	must(t, err)
+	compiled, err := repo.PublishTemplateDraft(ctx, admin, destination.ID, draft.DraftRevision)
+	must(t, err)
+	newProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "目标审批项目", SpaceID: target.ID, TemplateID: destination.ID, TemplateRevision: compiled.Revision,
+	})
+	must(t, err)
+	views, err := repo.Views(ctx, admin, newProject.ID)
+	must(t, err)
+	if len(views) != 1 || views[0].ID == shared.ID || !reflect.DeepEqual(views[0].BusinessLineFilter, portable) || views[0].Stale {
+		t.Fatalf("destination did not adopt the view as its own configurable shared view: %+v", views)
+	}
+	for _, line := range []string{"local-department", "child-department", "source-line", ""} {
+		_, err := repo.CreateRecord(ctx, admin, newProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
+		must(t, err)
+	}
+	hits, err := repo.QueryRecords(ctx, admin, newProject.ID, store.RecordQueryInput{ViewID: views[0].ID})
+	must(t, err)
+	found := make(map[string]bool, len(hits.Items))
+	for _, item := range hits.Items {
+		found[item.BusinessLineID] = true
+	}
+	if want := (map[string]bool{"local-department": true, "child-department": true, "": true}); !reflect.DeepEqual(found, want) {
+		t.Fatalf("filter retained source-local IDs or dropped the destination subtree: %v", found)
+	}
+}

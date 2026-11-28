@@ -1,0 +1,219 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+const crossProjectScheduleApplicationID = "96cc5edf-efe1-44f9-b8ff-a0a8fad6c56c"
+
+type crossProjectScheduleTestStore struct {
+	testStore
+	previewCalls, applyCalls int
+	input                    store.CrossProjectPlanScheduleInput
+	apply                    store.ApplyCrossProjectPlanScheduleInput
+	preview                  store.CrossProjectPlanSchedulePreview
+	undoCalls                int
+	undoApplicationID        string
+	undoActor                store.Principal
+	undoError                error
+}
+
+func (s *crossProjectScheduleTestStore) PreviewCrossProjectPlanSchedule(_ context.Context, _ store.Principal, input store.CrossProjectPlanScheduleInput) (store.CrossProjectPlanSchedulePreview, error) {
+	s.previewCalls++
+	s.input = input
+	return s.preview, nil
+}
+
+func (s *crossProjectScheduleTestStore) ApplyCrossProjectPlanSchedule(_ context.Context, _ store.Principal, input store.ApplyCrossProjectPlanScheduleInput) (store.CrossProjectPlanScheduleApplyResult, error) {
+	s.applyCalls++
+	s.apply = input
+	return store.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2, ApplicationID: crossProjectScheduleApplicationID}, nil
+}
+
+func (s *crossProjectScheduleTestStore) UndoCrossProjectPlanSchedule(_ context.Context, actor store.Principal, applicationID string) (store.CrossProjectPlanScheduleApplyResult, error) {
+	s.undoCalls++
+	s.undoActor, s.undoApplicationID = actor, applicationID
+	return store.CrossProjectPlanScheduleApplyResult{CalendarRevision: 2, ChangedCount: 2}, s.undoError
+}
+
+func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
+}
+
+func TestCrossProjectPlanScheduleHTTP(t *testing.T) {
+	data := &crossProjectScheduleTestStore{preview: store.CrossProjectPlanSchedulePreview{CalendarRevision: 2}}
+	server := testServer(t, data, true)
+	post := func(operation, fields string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/cross-project-plan-schedules:"+operation, strings.NewReader("{"+fields+"}"))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		return response
+	}
+	const plans = `"plans":[{"projectId":"a","recordId":"` + httpTestRecordID + `"},{"projectId":"b","recordId":"` + httpTestPeerRecordID + `"}]`
+	const dates = `"direction":"forward","anchorDate":"2026-12-07"`
+	const duration = `"durations":[{"projectId":"a","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `","workdays":3}]`
+	hash := strings.Repeat("a", 64)
+	for _, fields := range []string{
+		dates,
+		plans + `,"direction":"forward","anchorDate":"2026-02-29"`,
+		plans + "," + dates + `,"previewHash":"` + hash + `"`,
+		plans + "," + dates + `,"fixed":null`,
+		plans + "," + dates + `,"fixed":[{"projectId":"a","rootRecordId":"` + httpTestRecordID + `","activityId":"node:bad:"}]`,
+		plans + "," + dates + `,"durations":[{"projectId":"a","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `","workdays":0}]`,
+		`"plans":[{"projectId":"a","projectId":"b","recordId":"` + httpTestRecordID + `"},{"projectId":"b","recordId":"` + httpTestPeerRecordID + `"}],` + dates,
+	} {
+		response := post("preview", fields)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+			t.Errorf("invalid request %s: %d %s", fields, response.Code, response.Body)
+		}
+	}
+	response := post("preview", plans+","+dates+","+duration)
+	if response.Code != http.StatusOK || data.previewCalls != 1 || len(data.input.Plans) != 2 || data.input.Plans[1].ProjectID != "b" ||
+		len(data.input.Durations) != 1 || data.input.Durations[0].ActivityID != "record:"+httpTestTaskRecordID || data.input.Durations[0].Workdays != 3 {
+		t.Fatalf("unexpected preview: %d %s, captured %+v", response.Code, response.Body, data.input)
+	}
+	response = post("apply", plans+","+dates)
+	if response.Code != http.StatusBadRequest || data.applyCalls != 0 {
+		t.Fatalf("apply without hash: %d %s", response.Code, response.Body)
+	}
+	response = post("apply", plans+","+dates+`,"previewHash":"`+hash+`"`)
+	if response.Code != http.StatusOK || data.applyCalls != 1 || data.apply.PreviewHash != hash ||
+		!strings.Contains(response.Body.String(), `"changedCount":2`) ||
+		!strings.Contains(response.Body.String(), `"applicationId":"`+crossProjectScheduleApplicationID+`"`) {
+		t.Fatalf("unexpected apply: %d %s, captured %+v", response.Code, response.Body, data.apply)
+	}
+}
+
+func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
+	origin := store.CrossProjectPlanEndpoint{ProjectID: "a", RootRecordID: httpTestRecordID, ActivityID: "record:" + httpTestTaskRecordID}
+	data := &crossProjectScheduleTestStore{preview: store.CrossProjectPlanSchedulePreview{
+		Plans: []store.CrossProjectPlanSchedulePlanPreview{{
+			ProjectID: "b", RecordID: httpTestPeerRecordID,
+			Items: []store.CrossProjectPlanScheduleItem{{
+				RecordPlanScheduleItem: store.RecordPlanScheduleItem{RowID: "node:" + httpTestPeerRecordID + ":close", Reason: "dependency"},
+				RelatedActivities:      []store.CrossProjectPlanEndpoint{origin},
+			}},
+		}},
+	}}
+	server := testServer(t, data, true)
+	post := func(operation, fields string) *httptest.ResponseRecorder {
+		t.Helper()
+		const shared = `"plans":[{"projectId":"a","recordId":"` + httpTestRecordID + `"},{"projectId":"b","recordId":"` + httpTestPeerRecordID + `"}],"direction":"forward"`
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/cross-project-plan-schedules:"+operation, strings.NewReader("{"+shared+","+fields+"}"))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		return response
+	}
+	const task = `"projectId":"a","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `"`
+	const node = `"projectId":"b","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:close"`
+	const exact = `"schedule":{"startDate":"2026-12-07","dueDate":"2026-12-08","estimateMinutes":0},"expectedRecordRevision":5`
+	const simple = `"change":{` + task + `,"date":"2026-12-07","keep":[{` + node + `}]}`
+	for _, fields := range []string{
+		`"change":null`,
+		`"change":{` + task + `}`,
+		`"change":{` + task + `,"date":null,"workdays":3}`,
+		`"change":{"projectId":"a","activityId":"record:` + httpTestTaskRecordID + `","date":"2026-12-07"}`,
+		`"change":{` + task + `,"date":"2026-02-29"}`,
+		`"change":{` + task + `,"workdays":367}`,
+		`"change":{` + task + `,"workdays":2,"keep":null}`,
+		`"change":{` + task + `,"workdays":2,"keep":[{"projectId":"b","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"unknown"}]}`,
+		`"change":{` + task + `,"workdays":2,"keep":[{` + node + `,"unknown":1}]}`,
+		`"change":{` + task + `,"workdays":2,"workdays":3}`,
+		`"change":{` + task + `,"workdays":2,"expectedRecordRevision":1}`,
+		`"change":{` + node + `,` + exact + `}`,
+		`"change":{` + task + `,` + exact + `,"date":"2026-12-07"}`,
+		simple + `,"anchorDate":""`,
+		simple + `,"durations":[]`,
+		simple + `,"fixed":[]`,
+	} {
+		if response := post("preview", fields); response.Code != http.StatusBadRequest || data.previewCalls != 0 {
+			t.Errorf("invalid change %s: %d %s, calls %d", fields, response.Code, response.Body, data.previewCalls)
+		}
+	}
+	response := post("preview", simple)
+	change := data.input.Change
+	if response.Code != http.StatusOK || data.previewCalls != 1 || change == nil ||
+		change.CrossProjectPlanEndpoint != origin || change.Date != "2026-12-07" || len(change.Keep) != 1 || change.Keep[0].ActivityID != "node:"+httpTestPeerRecordID+":close" ||
+		!strings.Contains(response.Body.String(), `"rowId":"node:`+httpTestPeerRecordID+`:close"`) ||
+		!strings.Contains(response.Body.String(), `"relatedActivities":[{"projectId":"a","rootRecordId":"`+httpTestRecordID+`","activityId":"record:`+httpTestTaskRecordID+`"}]`) ||
+		strings.Contains(response.Body.String(), `"relatedRowIds"`) {
+		t.Fatalf("unexpected preview: %d %s, captured %+v", response.Code, response.Body, change)
+	}
+	hash := strings.Repeat("a", 64)
+	response = post("apply", `"change":{`+node+`,`+exact+`,"expectedPlanRevision":0},"previewHash":"`+hash+`"`)
+	change = data.apply.Change
+	if response.Code != http.StatusOK || data.applyCalls != 1 || data.apply.PreviewHash != hash || change == nil ||
+		change.Schedule == nil || change.Schedule.DueDate != "2026-12-08" ||
+		change.ExpectedRecordRevision == nil || *change.ExpectedRecordRevision != 5 ||
+		change.ExpectedPlanRevision == nil || *change.ExpectedPlanRevision != 0 {
+		t.Fatalf("unexpected exact node apply: %d %s, captured %+v", response.Code, response.Body, data.apply)
+	}
+	response = post("preview", `"change":{`+task+`,"plannedDuration":{"workdays":2}}`)
+	change = data.input.Change
+	if response.Code != http.StatusOK || change == nil || change.PlannedDuration == nil || change.PlannedDuration.Workdays == nil || *change.PlannedDuration.Workdays != 2 {
+		t.Fatalf("unexpected planned duration preview: %d %s, captured %+v", response.Code, response.Body, data.input)
+	}
+}
+
+func TestCrossProjectPlanScheduleUndoHTTP(t *testing.T) {
+	data := &crossProjectScheduleTestStore{}
+	server := testServer(t, data, false)
+	post := func(token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/cross-project-plan-schedules:undo", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		return response
+	}
+	valid := `{"applicationId":"` + crossProjectScheduleApplicationID + `"}`
+	if response := post("", valid); response.Code != http.StatusUnauthorized || data.undoCalls != 0 {
+		t.Fatalf("undo without credentials: %d %s", response.Code, response.Body)
+	}
+	for _, body := range []string{
+		`{}`,
+		`null`,
+		`{"applicationId":null}`,
+		`{"applicationId":1}`,
+		`{"applicationId":"invalid"}`,
+		`{"applicationId":"` + strings.ToUpper(crossProjectScheduleApplicationID) + `"}`,
+		`{"applicationId":"` + strings.ReplaceAll(crossProjectScheduleApplicationID, "-", "") + `"}`,
+		`{"applicationId":"urn:uuid:` + crossProjectScheduleApplicationID + `"}`,
+		`{"applicationId":"` + crossProjectScheduleApplicationID + `","applicationId":"` + crossProjectScheduleApplicationID + `"}`,
+		`{"ApplicationId":"` + crossProjectScheduleApplicationID + `"}`,
+		`{"applicationId":"` + crossProjectScheduleApplicationID + `","plans":[]}`,
+		valid + `{}`,
+	} {
+		if response := post(testToken, body); response.Code != http.StatusBadRequest || data.undoCalls != 0 {
+			t.Errorf("invalid undo request %s: %d %s, calls %d", body, response.Code, response.Body, data.undoCalls)
+		}
+	}
+	response := post(testToken, valid)
+	if response.Code != http.StatusOK || data.undoCalls != 1 || data.undoApplicationID != crossProjectScheduleApplicationID ||
+		data.undoActor.TenantID != "tenant" || data.undoActor.MemberID != "member" ||
+		!strings.Contains(response.Body.String(), `"changedCount":2`) || strings.Contains(response.Body.String(), `"applicationId"`) {
+		t.Fatalf("member undo: %d %s, application %s, actor %+v", response.Code, response.Body, data.undoApplicationID, data.undoActor)
+	}
+	response = post(oauthTestAccessToken, valid)
+	if response.Code != http.StatusOK || data.undoCalls != 2 || data.undoApplicationID != crossProjectScheduleApplicationID ||
+		data.undoActor.TenantID != "installed-tenant" || data.undoActor.InstallationID != "installation" {
+		t.Fatalf("application undo: %d %s, application %s, actor %+v", response.Code, response.Body, data.undoApplicationID, data.undoActor)
+	}
+	data.undoError = &store.Error{Status: http.StatusConflict, Code: "stale_cross_project_plan_schedule_application"}
+	if response := post(testToken, valid); response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), `"code":"stale_cross_project_plan_schedule_application"`) {
+		t.Fatalf("stale undo: %d %s", response.Code, response.Body)
+	}
+}

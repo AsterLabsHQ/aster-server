@@ -1,0 +1,67 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/store"
+)
+
+func (s service) updateRecordPlanDateRules(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
+	if !validIdentifier(projectID) || !validIdentifier(recordID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+	}
+	input, ok := readJSONWithValidator[store.UpdateRecordPlanDateRulesInput](ctx, maxRecordValueJSONBody, validateRecordPlanDateRulesJSON)
+	if !ok {
+		return nil
+	}
+	result, err := s.storage.UpdateRecordPlanDateRules(ctx, actor, projectID, recordID, input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateRecordPlanDateRulesJSON(raw []byte) error {
+	if err := validateObjectMembers(raw, false, func(name string, _ json.RawMessage) error {
+		switch name {
+		case "recordRevision", "revision", "rules":
+			return nil
+		default:
+			return errors.New("unknown object property")
+		}
+	}, "rules"); err != nil {
+		return err
+	}
+	var input struct {
+		RecordRevision *int64          `json:"recordRevision"`
+		Revision       *int64          `json:"revision"`
+		Rules          json.RawMessage `json:"rules"`
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
+	}
+	if input.RecordRevision == nil || *input.RecordRevision < 1 || input.Revision == nil || *input.Revision < 0 || len(input.Rules) == 0 {
+		return errors.New("work item revision, plan revision and explicit rules are required")
+	}
+	if bytes.Equal(bytes.TrimSpace(input.Rules), []byte("null")) {
+		return nil
+	}
+	return validateRecordPlanArray(input.Rules, 250, func(raw json.RawMessage) error {
+		if err := validateObjectProperties(raw, "sourceRowId", "sourceDate", "targetRowId", "targetDate", "offsetWorkdays"); err != nil {
+			return err
+		}
+		var rule store.RecordPlanDateRule
+		if json.Unmarshal(raw, &rule) != nil || !validPlanActivityID(rule.SourceRowID) || !validPlanActivityID(rule.TargetRowID) ||
+			rule.SourceRowID == rule.TargetRowID || (rule.SourceDate != "start" && rule.SourceDate != "finish") ||
+			(rule.TargetDate != "start" && rule.TargetDate != "finish") || rule.OffsetWorkdays < -366 || rule.OffsetWorkdays > 366 {
+			return errors.New("invalid plan date rule")
+		}
+		return nil
+	})
+}

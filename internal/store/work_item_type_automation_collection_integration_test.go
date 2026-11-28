@@ -1,0 +1,79 @@
+package store_test
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "停用周期自动化目标")
+	must(t, err)
+	definition := store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "source", Key: "source", Name: "源事项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "eligible"}}},
+			{ID: "target", Key: "target", Name: "目标工作项"},
+		},
+		Fields: []store.SpaceField{{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"}},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "周期自动化验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "预览样本",
+		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
+	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	installed := installLinkTestApplication(t, repo, admin, project, "集合执行者", "editor", scopes)
+
+	slot := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(8 * time.Hour)
+	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "disabled-target", store.AutomationRuleInput{
+		Name: "周期创建", InstallationID: installed.Installation.ID, Enabled: true,
+		Trigger: store.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "source", Collection: &store.AutomationCollectionSchedule{
+			Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
+		}},
+		Conditions: []store.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
+		Action:     store.AutomationAction{Kind: "create_record", TypeID: "target", Title: "生成目标"},
+	})
+	must(t, err)
+	check := func(wantIssue bool) {
+		t.Helper()
+		preview, err := repo.PreviewAutomationCollection(ctx, admin, project.ID, rule.ID, &rule.Revision)
+		must(t, err)
+		if !slices.Equal(preview.Samples, []store.AutomationCollectionSample{{RecordID: record.ID, Title: record.Title}}) ||
+			preview.NextScheduledFor == nil || !preview.NextScheduledFor.Equal(slot) || preview.Truncated {
+			t.Fatalf("target availability changed source matches or scheduling: %+v", preview)
+		}
+		if wantIssue {
+			if preview.ActionIssue == nil || preview.ActionIssue.Code != "work_item_type_disabled" {
+				t.Fatalf("preview should explain why creation will fail: %+v", preview)
+			}
+		} else if preview.ActionIssue != nil {
+			t.Fatalf("preview retained the obsolete issue: %+v", preview.ActionIssue)
+		}
+	}
+	publish := func(disabled bool) {
+		t.Helper()
+		draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+		must(t, err)
+		draft.Types[1].Disabled = disabled
+		next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		config, err := repo.Config(ctx, admin, project.ID)
+		must(t, err)
+		_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, next.Revision)
+		must(t, err)
+	}
+	check(false)
+	publish(true)
+	check(true)
+	publish(false)
+	check(false)
+}

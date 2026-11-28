@@ -1,0 +1,200 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	peer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.CreateSpace(ctx, admin, "必填实际工时")
+	must(t, err)
+	definition := nodeFlowConfiguration()
+	definition.Roles[1].Multiple = true
+	definition.Workflows[0].NodeFlow.Nodes[0].RequireActualWorkTime = true
+	definition.Workflows[0].NodeFlow.Nodes[0].TimeTrackingDisabled = true
+	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_work_time")
+	definition.Workflows[0].NodeFlow.Nodes[0].TimeTrackingDisabled = false
+	build := &definition.Workflows[0].NodeFlow.Nodes[1]
+	build.Completion, build.ReturnToNodeIDs, build.RequireActualWorkTime = "all", []string{"intake"}, true
+	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingWorkItem
+	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	must(t, err)
+	_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_work_time")
+	saved.Types[0].WorkTimeTracking = store.WorkTimeTrackingAll
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, saved)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工时和节点确认", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	for _, who := range []store.Principal{reviewer, peer} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "editor")
+		must(t, err)
+	}
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "工时提交验证",
+		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {reviewer.MemberID, peer.MemberID}, "qa": {admin.MemberID}},
+	}, "")
+	must(t, err)
+	read := func(who store.Principal) store.RecordNodeFlow {
+		t.Helper()
+		flow, err := repo.RecordNodeFlow(ctx, who, project.ID, item.ID)
+		must(t, err)
+		return flow
+	}
+	logTime := func(who store.Principal, nodeID, key string) store.WorkTimeEntry {
+		t.Helper()
+		entry, err := repo.CreateWorkTimeEntry(ctx, who, project.ID, item.ID, store.CreateWorkTimeEntryInput{
+			NodeID: nodeID, WorkDate: "2026-12-01", Minutes: 30,
+		}, key)
+		must(t, err)
+		return entry
+	}
+	void := func(who store.Principal, entry store.WorkTimeEntry) {
+		t.Helper()
+		_, err := repo.VoidWorkTimeEntry(ctx, who, project.ID, item.ID, entry.ID, entry.Revision)
+		must(t, err)
+	}
+	intakeAction := func(flow store.RecordNodeFlow) store.RecordNodeActionInput {
+		return store.RecordNodeActionInput{Revision: flow.Revision, Attempt: requireNodeState(t, flow, "intake", "active").Attempt,
+			Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}
+	}
+	if preplanned, direct := logTime(reviewer, "build", "before-active"), logTime(admin, "", "work-item-only"); preplanned.NodeAttempt != 0 || direct.NodeAttempt != 0 {
+		t.Fatalf("assigned entries should have no attempt before activation or outside a node: %+v / %+v", preplanned, direct)
+	}
+	initial := read(admin)
+	if node := requireNodeState(t, initial, "intake", "active"); node.CanConfirm || node.BlockingReason == "" {
+		t.Fatalf("node capability suggested completion without registered time: %+v", node)
+	}
+	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", intakeAction(initial))
+	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
+	if after := read(admin); after.Revision != initial.Revision {
+		t.Fatalf("failed completion changed the workflow: %+v", after)
+	}
+	first := logTime(admin, "intake", "active-attempt-one")
+	if first.NodeAttempt != 1 {
+		t.Fatalf("active registration did not retain the node attempt: %+v", first)
+	}
+	if node := requireNodeState(t, read(admin), "intake", "active"); !node.CanConfirm || node.BlockingReason != "" {
+		t.Fatalf("node capability did not see the recorded time: %+v", node)
+	}
+	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", intakeAction(initial))
+	must(t, err)
+	beginBuild := read(reviewer)
+	buildNode := requireNodeState(t, beginBuild, "build", "active")
+	if !buildNode.CanConfirm || buildNode.ConfirmationCompletes {
+		t.Fatalf("partial vote incorrectly required team time: %+v", buildNode)
+	}
+	_, err = repo.ActOnRecordNode(ctx, reviewer, project.ID, item.ID, "build", store.RecordNodeActionInput{
+		Revision: beginBuild.Revision, Attempt: buildNode.Attempt, Action: "confirm",
+	})
+	must(t, err)
+	beforeFinish := read(peer)
+	_, err = repo.ActOnRecordNode(ctx, peer, project.ID, item.ID, "build", store.RecordNodeActionInput{
+		Revision: beforeFinish.Revision, Attempt: buildNode.Attempt, Action: "confirm",
+	})
+	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
+	returned, err := repo.ActOnRecordNode(ctx, peer, project.ID, item.ID, "build", store.RecordNodeActionInput{
+		Revision: beforeFinish.Revision, Attempt: buildNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
+	})
+	must(t, err)
+	second := intakeAction(returned)
+	if second.Attempt != 2 {
+		t.Fatalf("return did not create a new intake attempt: %+v", second)
+	}
+	oldReceipt := logTime(admin, "intake", "active-attempt-one")
+	if oldReceipt.ID != first.ID || oldReceipt.NodeAttempt != first.NodeAttempt {
+		t.Fatalf("retry rebound an earlier log to the new attempt: %+v", oldReceipt)
+	}
+	projectConfig, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	batch := store.RecordBatchNodeActionInput{ExpectedConfigRevision: projectConfig.Revision,
+		Items: []store.RecordBatchNodeActionItem{{ID: item.ID, NodeID: "intake", RecordNodeActionInput: second}}}
+	blocked, err := repo.PreviewRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	must(t, err)
+	if blocked.CanApply || len(blocked.Items) != 1 || blocked.Items[0].Code != "node_work_time_required" || blocked.PreviewHash != "" {
+		t.Fatalf("batch preview accepted evidence from an earlier attempt: %+v", blocked)
+	}
+	entry := logTime(admin, "intake", "current-attempt-to-void")
+	if entry.NodeAttempt != second.Attempt {
+		t.Fatalf("reopened node log was bound to the wrong attempt: %+v", entry)
+	}
+	ready, err := repo.PreviewRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	must(t, err)
+	if !ready.CanApply || ready.PreviewHash == "" {
+		t.Fatalf("active attempt evidence did not unblock batch preview: %+v", ready)
+	}
+	batch.PreviewHash = ready.PreviewHash
+	void(admin, entry)
+	_, err = repo.ApplyRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
+	if after := read(admin); after.Revision != second.Revision {
+		t.Fatalf("batch revalidation mutated the node despite voided evidence: %+v", after)
+	}
+	logTime(admin, "intake", "current-attempt-final")
+	_, err = repo.ApplyRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	must(t, err)
+	requireNodeState(t, read(admin), "intake", "completed")
+
+	next, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	next.Types[0].WorkTimeTracking = store.WorkTimeTrackingDisabled
+	for i := range next.Workflows[0].NodeFlow.Nodes {
+		next.Workflows[0].NodeFlow.Nodes[i].RequireActualWorkTime = false
+	}
+	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, next)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
+	current, err := repo.Record(ctx, admin, project.ID, item.ID)
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, current.Revision, true)
+	must(t, err)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
+}
+
+func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "工时必填迁移检查")
+	must(t, err)
+	definition := nodeFlowConfiguration()
+	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingWorkItem
+	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "仍保有停用类型的项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
+	})
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
+	must(t, err)
+	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	newFlow := nodeFlowConfiguration().Workflows[0]
+	newFlow.ID, newFlow.Key, newFlow.Name = "required-time-flow", "required-time-flow", "需要登记的目标流程"
+	newFlow.NodeFlow.Nodes[0].RequireActualWorkTime = true
+	draft.Types[0].Disabled = true
+	draft.Types[0].WorkflowIDs = append(draft.Types[0].WorkflowIDs, newFlow.ID)
+	draft.Workflows = append(draft.Workflows, newFlow)
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, release.Revision)
+	must(t, err)
+	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, store.RecordWorkflowMigrationInput{
+		ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
+			RecordID: item.ID, ExpectedRevision: item.Revision, TargetWorkflowID: newFlow.ID,
+		}},
+	})
+	must(t, err)
+	if preview.CanApply || len(preview.Items) != 1 || len(preview.Items[0].Issues) != 1 ||
+		preview.Items[0].Issues[0].Code != "work_time_tracking_required_by_pinned_flow" {
+		t.Fatalf("workflow migration allowed an item that could never register required time: %+v", preview)
+	}
+}

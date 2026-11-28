@@ -1,0 +1,303 @@
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestFixedPanoramaViewOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	collaborator := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
+	home, err := repo.CreateSpace(ctx, owner, "全景评审工作台")
+	must(t, err)
+	first := createLinkTestProject(t, repo, owner, "需求平台一")
+	second := createLinkTestProject(t, repo, owner, "需求平台二")
+	for _, actor := range []store.Principal{collaborator, reader} {
+		_, err = repo.SetSpaceMember(ctx, owner, home.ID, actor.MemberID, "member")
+		must(t, err)
+		for _, project := range []store.Project{first, second} {
+			_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
+			must(t, err)
+		}
+	}
+	team, err := repo.CreateSpaceUserGroup(ctx, owner, home.ID, store.CreateTenantPermissionGroupInput{
+		Name: "跨项目评审协作者", MemberIDs: []string{collaborator.MemberID},
+	})
+	must(t, err)
+	issue := func(project store.Project, title, priority string) store.PanoramaViewRecordRef {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title,
+			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)},
+		}, "")
+		must(t, err)
+		return store.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
+	}
+	firstItem := issue(first, "A selected first", "urgent")
+	secondItem := issue(second, "B selected second", "urgent")
+	filteredItem := issue(second, "D selected but filtered", "normal")
+	issue(first, "0 not selected", "urgent")
+	replacement := issue(second, "C add later", "urgent")
+	private, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private-case", Title: "E hidden selected item"}, "")
+	must(t, err)
+	privateRef := store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: private.ID}
+	wrongType, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "requirement", Title: "Wrong source type"}, "")
+	must(t, err)
+	wrongTypeRef := store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: wrongType.ID}
+	selected := []store.PanoramaViewRecordRef{firstItem, secondItem, filteredItem, privateRef}
+	settings := store.PanoramaViewInput{
+		Name: "跨项目固定评审集", SpaceID: home.ID, Visibility: "shared", Sort: "title_asc", Scope: "fixed", Records: &selected,
+		Access: &store.ViewAccessSettings{Mode: "space", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
+		Sources: []store.PanoramaViewSource{
+			{ProjectID: first.ID, TypeID: "bug"},
+			{ProjectID: second.ID, TypeID: "bug", Filter: &store.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
+			{ProjectID: first.ID, TypeID: "private-case"},
+		},
+		Columns: []store.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: []store.PanoramaViewColumnMapping{
+			{ProjectID: first.ID, TypeID: "bug", FieldID: "priority"}, {ProjectID: second.ID, TypeID: "bug", FieldID: "priority"},
+		}}},
+	}
+	bad := settings
+	wrongSelection := []store.PanoramaViewRecordRef{firstItem, wrongTypeRef}
+	bad.Records = &wrongSelection
+	_, err = repo.CreatePanoramaView(ctx, owner, bad)
+	requireStatus(t, err, http.StatusBadRequest)
+	list, err := repo.PanoramaViews(ctx, owner)
+	must(t, err)
+	if len(list) != 0 {
+		t.Fatalf("invalid seed left saved panorama state: %+v", list)
+	}
+	view, err := repo.CreatePanoramaView(ctx, owner, settings)
+	must(t, err)
+	if view.Scope != "fixed" || view.Revision != 1 || view.Records != nil {
+		t.Fatalf("fixed view stored or returned an invalid scope: %+v", view)
+	}
+	list, err = repo.PanoramaViews(ctx, reader)
+	must(t, err)
+	metadata, err := json.Marshal(list)
+	must(t, err)
+	if len(list) != 1 || list[0].Scope != "fixed" || list[0].CanEdit || strings.Contains(string(metadata), private.ID) || strings.Contains(string(metadata), `"records"`) {
+		t.Fatalf("list exposed unfiltered membership: %s", metadata)
+	}
+	assertQuery := func(actor store.Principal, input store.PanoramaViewQueryInput, want ...store.PanoramaViewRecordRef) store.PanoramaViewPage {
+		t.Helper()
+		page, err := repo.QueryPanoramaView(ctx, actor, view.ID, input)
+		must(t, err)
+		items := make([]store.PanoramaViewRecordRef, 0, len(page.Items))
+		for _, item := range page.Items {
+			items = append(items, store.PanoramaViewRecordRef{ProjectID: item.Project.ID, RecordID: item.Record.ID})
+		}
+		if !slices.Equal(items, want) {
+			t.Fatalf("query for %s returned %+v, want %+v", actor.MemberID, items, want)
+		}
+		return page
+	}
+	base := store.PanoramaViewQueryInput{}
+	assertQuery(owner, base, firstItem, secondItem, privateRef)
+	assertQuery(reader, base, firstItem, secondItem)
+	assertQuery(reader, store.PanoramaViewQueryInput{Search: "not selected"})
+	assertQuery(reader, store.PanoramaViewQueryInput{Search: "filtered"})
+	operation := store.PanoramaViewQueryInput{GroupColumnID: "severity", Filter: &store.RecordQueryFilter{
+		FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"紧急"`),
+	}}
+	assertQuery(reader, operation, firstItem, secondItem)
+	operation.Limit = 1
+	page := assertQuery(reader, operation, firstItem)
+	if page.NextCursor == "" {
+		t.Fatal("fixed query did not yield a cursor for its second matching item")
+	}
+	operation.Cursor = page.NextCursor
+	last := assertQuery(reader, operation, secondItem)
+	if last.NextCursor != "" {
+		t.Fatal("operation query counted items outside the fixed data set")
+	}
+
+	beforeUpdate := view.PanoramaViewInput
+	beforeUpdate.Scope = ""
+	retained, err := repo.UpdatePanoramaView(ctx, owner, view.ID, beforeUpdate)
+	must(t, err)
+	if retained.Scope != "fixed" || retained.Revision != view.Revision {
+		t.Fatalf("an old settings client widened the fixed view: %+v", retained)
+	}
+	beforeUpdate.Scope = "condition"
+	_, err = repo.UpdatePanoramaView(ctx, owner, view.ID, beforeUpdate)
+	requireStatus(t, err, http.StatusConflict)
+	change := store.PanoramaViewMembershipInput{Revision: view.Revision, AddRecords: []store.PanoramaViewRecordRef{replacement},
+		RemoveRecords: []store.PanoramaViewRecordRef{firstItem}}
+	_, err = repo.UpdatePanoramaViewMembership(ctx, reader, view.ID, change)
+	requireStatus(t, err, http.StatusForbidden)
+	invalid := change
+	invalid.AddRecords = []store.PanoramaViewRecordRef{replacement, {ProjectID: second.ID, RecordID: firstItem.RecordID}}
+	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+	invalid = change
+	invalid.RemoveRecords = []store.PanoramaViewRecordRef{privateRef}
+	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+	assertQuery(collaborator, base, firstItem, secondItem)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_panorama_membership_rollback
+		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
+	must(t, err)
+	if _, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change); err == nil {
+		t.Fatal("fixed membership was allowed to commit without its event")
+	}
+	assertQuery(collaborator, base, firstItem, secondItem)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_panorama_membership_rollback`)
+	must(t, err)
+	updated, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	must(t, err)
+	if updated.Revision != view.Revision+1 || updated.Records != nil || !updated.CanEdit || updated.CanDelete {
+		t.Fatalf("incorrect membership update response: %+v", updated)
+	}
+	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, operation)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	requireStatus(t, err, http.StatusConflict)
+	change.Revision = updated.Revision
+	unchanged, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
+	must(t, err)
+	if unchanged.Revision != updated.Revision {
+		t.Fatalf("equivalent update advanced fixed membership revision: %+v", unchanged)
+	}
+	assertQuery(collaborator, base, secondItem, replacement)
+	assertQuery(reader, store.PanoramaViewQueryInput{Search: "not selected"})
+
+	item, err := repo.Record(ctx, owner, second.ID, secondItem.RecordID)
+	must(t, err)
+	archived, err := repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, item.Revision, true)
+	must(t, err)
+	assertQuery(reader, base, replacement)
+	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+		Revision: updated.Revision, AddRecords: []store.PanoramaViewRecordRef{secondItem},
+	})
+	requireStatus(t, err, http.StatusBadRequest)
+	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, archived.Revision, false)
+	must(t, err)
+	assertQuery(reader, base, secondItem, replacement)
+	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	assertQuery(reader, base)
+	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
+	must(t, err)
+	assertQuery(reader, base, secondItem, replacement)
+
+	current, err := repo.PanoramaView(ctx, owner, view.ID)
+	must(t, err)
+	replacementSettings := current.PanoramaViewInput
+	replacementSettings.Sources = []store.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
+	replacementSettings.Columns = []store.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
+	pruned, err := repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
+	must(t, err)
+	assertQuery(owner, base, privateRef)
+	replacementSettings.Revision = pruned.Revision
+	replacementSettings.Sources, replacementSettings.Columns = settings.Sources, settings.Columns
+	_, err = repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
+	must(t, err)
+	assertQuery(owner, base, privateRef)
+	assertQuery(reader, base)
+	var membershipRows, leakedEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM panorama_view_records WHERE (tenant_id,view_id)=($1,$2)`, owner.TenantID, view.ID).Scan(&membershipRows))
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox WHERE tenant_id=$1 AND payload->'resource'->>'id'=$2
+		AND payload->'data' IS DISTINCT FROM jsonb_build_object('viewId',$2::text,'revision',(payload->'resource'->>'revision')::bigint)`,
+		owner.TenantID, view.ID).Scan(&leakedEvents))
+	if membershipRows != 1 || leakedEvents != 0 {
+		t.Fatalf("removed sources retained stale membership or events exposed a roster: rows=%d leaks=%d", membershipRows, leakedEvents)
+	}
+	emptySettings := settings
+	emptySettings.Name, emptySettings.Visibility = "个人空白固定清单", "private"
+	emptySettings.Access, emptySettings.Records = nil, nil
+	empty, err := repo.CreatePanoramaView(ctx, owner, emptySettings)
+	must(t, err)
+	for _, input := range []store.PanoramaViewQueryInput{base, {Filter: &store.RecordQueryFilter{FieldID: "severity", Operator: "is_empty"}}} {
+		page, err := repo.QueryPanoramaView(ctx, owner, empty.ID, input)
+		must(t, err)
+		if len(page.Items) != 0 || page.NextCursor != "" {
+			t.Fatalf("fixed view without selected items returned candidates: %+v", page)
+		}
+	}
+	_, err = repo.QueryPanoramaView(ctx, reader, empty.ID, base)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, empty.ID, store.PanoramaViewMembershipInput{
+		Revision: empty.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
+	})
+	must(t, err)
+	guardedSettings := settings
+	guardedSettings.Name, guardedSettings.Records = "另一来源有独立默认查询", nil
+	guardedSettings.Sources = settings.Sources[:2]
+	guardedSettings.Columns = []store.PanoramaViewColumn{{ID: "second-severity", Name: "第二项目的紧急程度", Mappings: settings.Columns[0].Mappings[1:]}}
+	guardedSettings.DefaultOperations = &store.PanoramaViewOperations{SortColumnID: "second-severity"}
+	guarded, err := repo.CreatePanoramaView(ctx, owner, guardedSettings)
+	must(t, err)
+	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, collaborator.MemberID))
+	projected, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, guarded.ID, store.PanoramaViewMembershipInput{
+		Revision: guarded.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
+	})
+	must(t, err)
+	if projected.Revision != guarded.Revision+1 || projected.UnavailableSources != 1 || len(projected.Sources) != 1 ||
+		projected.Sources[0].ProjectID != first.ID || len(projected.Columns) != 0 || projected.DefaultOperations != nil || !projected.DefaultOperationsUnavailable {
+		t.Fatalf("membership response exposed unavailable source configuration: %+v", projected)
+	}
+	_, err = repo.SetProjectMember(ctx, owner, second.ID, collaborator.MemberID, "viewer")
+	must(t, err)
+
+	t.Run("waiting membership edit rechecks collaborator grant", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		current, err := repo.PanoramaView(ctx, collaborator, view.ID)
+		must(t, err)
+		revoke, err := db.BeginTx(ctx, nil)
+		must(t, err)
+		defer revoke.Rollback()
+		var blocker int
+		must(t, revoke.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM tenant_permission_groups WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, owner.TenantID, team.ID).Scan(&blocker))
+		_, err = revoke.ExecContext(ctx, `DELETE FROM tenant_permission_group_members WHERE (tenant_id,group_id,member_id)=($1,$2,$3)`,
+			owner.TenantID, team.ID, collaborator.MemberID)
+		must(t, err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, store.PanoramaViewMembershipInput{
+				Revision: current.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
+			})
+			done <- err
+		}()
+		poll := time.NewTicker(20 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			var waiting bool
+			must(t, db.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, blocker).Scan(&waiting))
+			if waiting {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("membership update finished while a group revocation was pending: %v", err)
+			case <-ctx.Done():
+				t.Fatal("membership update did not wait for the group lock")
+			case <-poll.C:
+			}
+		}
+		must(t, revoke.Commit())
+		select {
+		case err := <-done:
+			requireStatus(t, err, http.StatusForbidden)
+		case <-ctx.Done():
+			t.Fatal("membership update never returned after the revocation")
+		}
+		after, err := repo.PanoramaView(ctx, collaborator, view.ID)
+		must(t, err)
+		if after.CanEdit || after.Revision != current.Revision {
+			t.Fatalf("revoked collaborator changed the saved view: %+v", after)
+		}
+	})
+	assertQuery(owner, base, privateRef)
+}

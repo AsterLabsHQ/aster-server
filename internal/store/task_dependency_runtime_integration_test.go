@@ -1,0 +1,153 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"reflect"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "task-dependency-runtime"}
+	space, err := repo.CreateSpace(ctx, actor, "任务依赖运行空间")
+	must(t, err)
+	config := batchWorkflowMigrationConfiguration()
+	config.Types[0].IsTask = true
+	config.Types[1].IsTask = true
+	config.Workflows[0].NodeFlow.Nodes[1].FormID = "evidence-form"
+	v1 := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
+	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
+		Name: "任务依赖运行项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
+	})
+	must(t, err)
+
+	createStatusTask := func(title string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title}, "")
+		must(t, err)
+		return record
+	}
+	updateStatus := func(record store.Record, status string) (store.Record, error) {
+		return repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+	}
+	addFinishDependency := func(task, predecessor store.Record) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `INSERT INTO task_dependencies (tenant_id, project_id, task_id, predecessor_id, kind)
+			VALUES ($1, $2, $3, $4, 'finish_to_finish')`, actor.TenantID, project.ID, task.ID, predecessor.ID)
+		must(t, err)
+	}
+
+	predecessor := createStatusTask("前置任务")
+	startDependent := createStatusTask("开始依赖任务")
+	finishDependent := createStatusTask("完成依赖任务")
+	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies (tenant_id, project_id, task_id, predecessor_id)
+		VALUES ($1, $2, $3, $4)`, actor.TenantID, project.ID, startDependent.ID, predecessor.ID)
+	must(t, err)
+	_, err = updateStatus(startDependent, "reviewing")
+	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
+	addFinishDependency(finishDependent, predecessor)
+	finishDependent, err = updateStatus(finishDependent, "reviewing")
+	must(t, err)
+	_, err = updateStatus(finishDependent, "closed")
+	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete_for_finish")
+	unchanged, err := repo.Record(ctx, actor, project.ID, finishDependent.ID)
+	must(t, err)
+	if unchanged.Revision != finishDependent.Revision || unchanged.Status != "reviewing" {
+		t.Fatalf("blocked completion changed the record: %+v", unchanged)
+	}
+
+	nodeDependent, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+		Title: "节点完成依赖任务", TypeID: "delivery",
+		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}},
+	}, "")
+	must(t, err)
+	addFinishDependency(nodeDependent, predecessor)
+	started, err := repo.ActOnRecordNode(ctx, actor, project.ID, nodeDependent.ID, "intake", store.RecordNodeActionInput{
+		Revision: nodeDependent.Revision, Attempt: 1, Action: "confirm",
+	})
+	must(t, err)
+	if started.Status != "building" {
+		t.Fatalf("finish dependency prevented node flow progress: %+v", started)
+	}
+	requireNodeState(t, started, "review", "active")
+	eventCounts := func() [2]int {
+		t.Helper()
+		var count [2]int
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2),
+			(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND project_id=$2)`,
+			actor.TenantID, project.ID).Scan(&count[0], &count[1]))
+		return count
+	}
+	command := store.RecordNodeActionInput{
+		Revision: started.Revision, Attempt: 1, Action: "confirm",
+		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"交付记录"`)},
+	}
+	beforeEvents := eventCounts()
+	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, nodeDependent.ID, "review", command)
+	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete_for_finish")
+	blocked, err := repo.RecordNodeFlow(ctx, actor, project.ID, nodeDependent.ID)
+	must(t, err)
+	nodeRecord, err := repo.Record(ctx, actor, project.ID, nodeDependent.ID)
+	must(t, err)
+	if !reflect.DeepEqual(blocked, started) || len(nodeRecord.Values["evidence"]) != 0 || eventCounts() != beforeEvents {
+		t.Fatalf("blocked confirmation left node changes, form values or events: before=%+v after=%+v", started, blocked)
+	}
+
+	predecessor, err = updateStatus(predecessor, "reviewing")
+	must(t, err)
+	_, err = updateStatus(predecessor, "closed")
+	must(t, err)
+	_, err = updateStatus(startDependent, "reviewing")
+	must(t, err)
+	finished, err := updateStatus(finishDependent, "closed")
+	must(t, err)
+	finishedNode, err := repo.ActOnRecordNode(ctx, actor, project.ID, nodeDependent.ID, "review", command)
+	must(t, err)
+	if finished.Status != "closed" || finishedNode.Status != "released" || finishedNode.State != "completed" {
+		t.Fatalf("completed predecessor did not release its dependents: status=%+v node=%+v", finished, finishedNode)
+	}
+
+	migrationPredecessor := createStatusTask("待同时迁移的前置任务")
+	migrationDependent := createStatusTask("待完成的迁移任务")
+	addFinishDependency(migrationDependent, migrationPredecessor)
+	beforeAdoption, err := repo.Config(ctx, actor, project.ID)
+	must(t, err)
+	v2Config := v1.Configuration
+	v2Config.Workflows[1].Name = "新版缺陷流程"
+	v2 := publishAccessPolicyRelease(t, repo, actor, space.ID, v2Config)
+	adopted, err := repo.AdoptProjectSpaceRelease(ctx, actor, project.ID, beforeAdoption.Revision, v2.Revision)
+	must(t, err)
+	input := store.RecordWorkflowMigrationInput{
+		ExpectedConfigRevision: adopted.Revision,
+		Records: []store.RecordWorkflowMigrationRecordInput{
+			{RecordID: migrationDependent.ID, ExpectedRevision: migrationDependent.Revision, TargetStatusID: "closed"},
+		},
+	}
+	preview, err := repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	must(t, err)
+	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+		return issue.Code == "task_predecessors_incomplete_for_finish"
+	}) {
+		t.Fatalf("workflow migration allowed early completion: %+v", preview)
+	}
+	input.Records = append(input.Records, store.RecordWorkflowMigrationRecordInput{
+		RecordID: migrationPredecessor.ID, ExpectedRevision: migrationPredecessor.Revision, TargetStatusID: "closed",
+	})
+	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	must(t, err)
+	if !preview.CanApply {
+		t.Fatalf("migration failed to use predecessor's planned completion: %+v", preview)
+	}
+	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
+	must(t, err)
+	if len(migrated.Items) != 2 || migrated.Items[0].Status != "closed" || migrated.Items[1].Status != "closed" {
+		t.Fatalf("batch did not complete both tasks atomically: %+v", migrated)
+	}
+}

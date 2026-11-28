@@ -1,0 +1,92 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type recordNodePersonalPlanTestStore struct {
+	testStore
+	actor  store.Principal
+	node   string
+	input  store.UpdateRecordNodePersonalPlanInput
+	reads  int
+	writes int
+}
+
+func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
+	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
+}
+
+func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string) (store.RecordNodePersonalPlan, error) {
+	s.actor, s.node = actor, node
+	s.reads++
+	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: 5}, nil
+}
+
+func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string, input store.UpdateRecordNodePersonalPlanInput) (store.RecordNodePersonalPlan, error) {
+	s.actor, s.node, s.input = actor, node, input
+	s.writes++
+	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision + 1}, nil
+}
+
+func TestRecordNodePersonalPlanHTTP(t *testing.T) {
+	data := &recordNodePersonalPlanTestStore{}
+	server := testServer(t, data, false)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/nodes/review/personal-plan"
+	request := func(method, token, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		if response.Code != want {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, body, response.Code, want, response.Body)
+		}
+		return response
+	}
+	response := request(http.MethodGet, oauthTestAccessToken, "", http.StatusOK)
+	if data.reads != 1 || !data.actor.IsApplication() || data.node != "review" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected application read: %+v", data)
+	}
+	const clear = `{"recordRevision":5,"revision":0,"schedule":null}`
+	request(http.MethodPut, oauthTestAccessToken, clear, http.StatusForbidden)
+	for _, body := range []string{
+		`{"revision":0,"schedule":null}`,
+		`{"recordRevision":5,"schedule":null}`,
+		`{"recordRevision":5,"revision":0}`,
+		`{"recordRevision":5,"revision":0,"mode":"per_person","schedule":null}`,
+		`{"recordRevision":5,"revision":0,"mode":"automatic"}`,
+		`{"recordRevision":5,"revision":0,"schedule":{}}`,
+		`{"recordRevision":5,"revision":0,"schedule":{"dueDate":null}}`,
+		`{"recordRevision":5,"revision":0,"schedule":{"estimateMinutes":1,"estimateMinutes":2}}`,
+		`{"recordRevision":5,"revision":0,"schedule":null,"memberId":"someone-else"}`,
+	} {
+		request(http.MethodPut, testToken, body, http.StatusBadRequest)
+	}
+	if data.writes != 0 {
+		t.Fatalf("unauthorized or invalid command reached the store: %d", data.writes)
+	}
+	request(http.MethodPut, testToken, clear, http.StatusOK)
+	if !data.input.ScheduleSet || data.input.Schedule != nil || data.input.Revision != 0 || data.actor.MemberID != "member" {
+		t.Fatalf("clear semantics changed: %+v", data.input)
+	}
+	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":1,"schedule":{"estimateMinutes":0}}`, http.StatusOK)
+	if !data.input.ScheduleSet || data.input.Schedule == nil || data.input.Schedule.EstimateMinutes == nil || *data.input.Schedule.EstimateMinutes != 0 {
+		t.Fatalf("zero estimate lost: %+v", data.input)
+	}
+	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":2,"mode":"node_total"}`, http.StatusOK)
+	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeNodeTotal {
+		t.Fatalf("mode command changed: %+v", data.input)
+	}
+	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":3,"mode":"dynamic"}`, http.StatusOK)
+	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeDynamic {
+		t.Fatalf("dynamic mode command changed: %+v", data.input)
+	}
+}

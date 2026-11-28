@@ -1,0 +1,282 @@
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, admin store.Principal) {
+	t.Helper()
+	space, err := repo.CreateSpace(ctx, admin, "工作项授权测试")
+	must(t, err)
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
+	must(t, err)
+	draft := sampleSpaceConfiguration()
+	draft.Revision = 1
+	draft.Types[0].FieldBindings[1] = store.SpaceFieldBinding{
+		FieldID: "evidence", DefaultValue: json.RawMessage(`"internal default"`),
+		ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"},
+	}
+	draft.Types[1].Visibility = "participants"
+	draft.Relations[0].TargetFieldID, draft.Relations[0].TargetOptionID = "", ""
+	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	must(t, err)
+	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	must(t, err)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "可见范围", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	publicInput := store.CreateRecordInput{TypeID: "bug", Title: "公开工作项", AssigneeIDs: []string{editor.MemberID}}
+	public, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
+	must(t, err)
+	if public.Values["evidence"] != nil {
+		t.Fatalf("create exposed the restricted default: %#v", public.Values)
+	}
+	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "参与者工作项"}, "")
+	must(t, err)
+	link := store.Link{RelationID: "issue_requirement", SourceID: public.ID, TargetID: private.ID}
+	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	must(t, err)
+
+	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.CreateLink(ctx, editor, project.ID, link)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	requireDomainError(t, repo.DeleteLink(ctx, editor, project.ID, link), http.StatusNotFound, "record_not_found")
+	workspace, err := repo.Workspace(ctx, editor, project.ID)
+	must(t, err)
+	if len(workspace.Records) != 1 || workspace.Records[0].ID != public.ID || len(workspace.Links) != 0 {
+		t.Fatalf("workspace exposed a restricted item or link: %#v", workspace)
+	}
+	memberRelease, err := repo.SpaceRelease(ctx, editor, space.ID, release.Revision)
+	must(t, err)
+	for _, configuration := range []any{workspace.SpaceRelease, memberRelease} {
+		raw, err := json.Marshal(configuration)
+		must(t, err)
+		if strings.Contains(string(raw), "internal default") {
+			t.Fatalf("member release exposed a restricted field default: %s", raw)
+		}
+	}
+
+	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, private.Revision, true)
+	must(t, err)
+	archived, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{Limit: 1})
+	must(t, err)
+	if len(archived.Items) != 0 || archived.NextCursor != "" {
+		t.Fatalf("archive pagination exposed a restricted item: %#v", archived)
+	}
+	_, err = repo.SetRecordArchived(ctx, editor, project.ID, private.ID, private.Revision, false)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, private.Revision, false)
+	must(t, err)
+	private, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
+	must(t, err)
+	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	must(t, err)
+	privateHistory, err := repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1})
+	must(t, err)
+	if len(privateHistory.Items) != 1 || privateHistory.NextCursor == "" {
+		t.Fatalf("assigned member could not page through work item history: %+v", privateHistory)
+	}
+	_, err = repo.UpdateRecord(ctx, editor, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
+	must(t, err)
+	_, err = repo.Record(ctx, editor, project.ID, private.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = repo.RecordHistory(ctx, editor, project.ID, private.ID, store.RecordPageQuery{Limit: 1, Cursor: privateHistory.NextCursor})
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	creatorInput := store.CreateRecordInput{TypeID: "requirement", Title: "创建人可见"}
+	created, err := repo.CreateRecord(ctx, editor, project.ID, creatorInput, "")
+	must(t, err)
+	_, err = repo.Record(ctx, editor, project.ID, created.ID)
+	must(t, err)
+
+	secret := map[string]json.RawMessage{"evidence": json.RawMessage(`"internal edit"`)}
+	_, err = repo.UpdateRecord(ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
+	requireStatus(t, err, http.StatusForbidden)
+	public, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
+		Revision: public.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
+	})
+	must(t, err)
+	public, err = repo.UpdateRecord(ctx, editor, project.ID, public.ID, store.UpdateRecordInput{Revision: public.Revision, Values: secret})
+	must(t, err)
+	history, err := repo.RecordHistory(ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
+	must(t, err)
+	if !slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
+		return slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {
+			return change.FieldID == "evidence" && string(change.After) == `"internal edit"`
+		})
+	}) {
+		t.Fatalf("assigned QA could not read the protected history change: %#v", history)
+	}
+	public, err = repo.UpdateRecord(ctx, admin, project.ID, public.ID, store.UpdateRecordInput{
+		Revision: public.Revision, RoleAssignments: map[string][]string{},
+	})
+	must(t, err)
+	result, err := repo.Record(ctx, editor, project.ID, public.ID)
+	must(t, err)
+	retry, err := repo.CreateRecord(ctx, editor, project.ID, publicInput, "access-receipt")
+	must(t, err)
+	if result.Values["evidence"] != nil || retry.Values["evidence"] != nil || retry.ID != public.ID || retry.Revision != 1 {
+		t.Fatalf("field projection or creation receipt diverged: record=%#v retry=%#v", result, retry)
+	}
+	items, err := repo.MyWork(ctx, editor, store.MyWorkQuery{Limit: 100})
+	must(t, err)
+	if !slices.ContainsFunc(items.Items, func(item store.MyWorkItem) bool {
+		return item.Record.ID == public.ID && item.Record.Values["evidence"] == nil
+	}) {
+		t.Fatalf("my work did not project the public item: %#v", items)
+	}
+	history, err = repo.RecordHistory(ctx, editor, project.ID, public.ID, store.RecordPageQuery{})
+	must(t, err)
+	raw, err := json.Marshal(history)
+	must(t, err)
+	if strings.Contains(string(raw), "evidence") || strings.Contains(string(raw), "internal edit") || strings.Contains(string(raw), private.ID) {
+		t.Fatalf("history exposed a hidden field or link after revocation: %s", raw)
+	}
+
+	t.Run("historical form answer keeps its pinned read policy", func(t *testing.T) {
+		exercisePinnedFormHistoryAccess(t, ctx, repo, admin, editor)
+	})
+}
+
+func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *store.Store, admin, editor store.Principal) {
+	t.Helper()
+	space, err := repo.CreateSpace(ctx, admin, "历史表单权限")
+	must(t, err)
+	draft := sampleSpaceConfiguration()
+	draft.Revision = 1
+	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
+	draft.Workflows[1].Transitions[0].RoleIDs = []string{"qa", "developer"}
+	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	must(t, err)
+	first, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	must(t, err)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "历史表单权限", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
+	})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	other := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, other.MemberID, "editor")
+	must(t, err)
+	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "固定旧版表单", WorkflowID: "hotfix",
+		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {other.MemberID}},
+	}, "")
+	must(t, err)
+	saved.Types[0].FieldBindings[1].ReadRoleIDs = nil
+	updated, err := repo.SaveSpaceDraft(ctx, admin, space.ID, saved)
+	must(t, err)
+	second, err := repo.PublishSpaceDraft(ctx, admin, space.ID, updated.Revision)
+	must(t, err)
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, second.Revision)
+	must(t, err)
+	closed := "closed"
+	answer := json.RawMessage(`"pinned form answer"`)
+	_, err = repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+		Revision: record.Revision, Status: &closed, Values: map[string]json.RawMessage{"evidence": answer},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	updated.Fields[1].Kind = "number"
+	updated.Workflows[1].Statuses[1].Category = "in_progress"
+	updated.Workflows[1].Transitions = append(updated.Workflows[1].Transitions, store.SpaceWorkflowTransition{
+		From: "closed", To: "open", RoleIDs: []string{"developer"},
+	})
+	updated, err = repo.SaveSpaceDraft(ctx, admin, space.ID, updated)
+	must(t, err)
+	third, err := repo.PublishSpaceDraft(ctx, admin, space.ID, updated.Revision)
+	must(t, err)
+	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, third.Revision)
+	must(t, err)
+	record, err = repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
+		Revision: record.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": answer},
+	})
+	must(t, err)
+	if record.Values["evidence"] != nil {
+		t.Fatalf("pinned answer entered the active field: %#v", record.Values)
+	}
+	for _, actor := range []store.Principal{editor, other} {
+		history, err := repo.RecordHistory(ctx, actor, project.ID, record.ID, store.RecordPageQuery{})
+		must(t, err)
+		found := slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
+			return slices.ContainsFunc(entry.Changes, func(change store.RecordHistoryChange) bool {
+				return change.FieldID == "evidence" && string(change.After) == string(answer)
+			})
+		})
+		if want := actor.MemberID == editor.MemberID; found != want {
+			t.Fatalf("pinned form answer visibility for %s = %t, want %t", actor.MemberID, found, want)
+		}
+	}
+
+	inProgress, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "只看进行中", Visibility: "shared", Mode: "list", StatusID: "in_progress",
+	})
+	must(t, err)
+	oldView, err := repo.QueryRecords(ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
+	must(t, err)
+	if len(oldView.Items) != 0 {
+		t.Fatalf("view used the latest workflow before migration: %+v", oldView.Items)
+	}
+	input := store.RecordWorkflowMigrationInput{
+		ExpectedConfigRevision: config.Revision,
+		Records: []store.RecordWorkflowMigrationRecordInput{{
+			RecordID: record.ID, ExpectedRevision: record.Revision, TargetStatusID: closed,
+		}},
+	}
+	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+	must(t, err)
+	if !preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Action != "migrate" {
+		t.Fatalf("expected pinned workflow upgrade: %+v", preview)
+	}
+	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+	must(t, err)
+	if len(migrated.Items) != 1 || migrated.Items[0].SpaceReleaseRevision != third.Revision || migrated.Items[0].Status != closed {
+		t.Fatalf("wrong flow after explicit migration: %+v", migrated)
+	}
+	newView, err := repo.QueryRecords(ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})
+	must(t, err)
+	if len(newView.Items) != 1 || newView.Items[0].ID != record.ID {
+		t.Fatalf("view did not use the migrated workflow's status category: %+v", newView.Items)
+	}
+	open := "open"
+	reopened, err := repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+		Revision: migrated.Items[0].Revision, Status: &open,
+	})
+	must(t, err)
+	_, err = repo.UpdateRecord(ctx, other, project.ID, record.ID, store.UpdateRecordInput{
+		Revision: reopened.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": json.RawMessage(`42`)},
+	})
+	must(t, err)
+	history, err := repo.RecordHistory(ctx, other, project.ID, record.ID, store.RecordPageQuery{})
+	must(t, err)
+	var visibleCurrent bool
+	for _, item := range history.Items {
+		for _, change := range item.Changes {
+			if change.FieldID != "evidence" {
+				continue
+			}
+			if string(change.After) == string(answer) {
+				t.Fatal("explicit workflow migration exposed a restricted historical form answer")
+			}
+			visibleCurrent = visibleCurrent || string(change.After) == "42"
+		}
+	}
+	if !visibleCurrent {
+		t.Fatalf("the older restriction hid a current public form answer: %+v", history.Items)
+	}
+}

@@ -1,0 +1,183 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/eventbus"
+	"ones.local/backend/internal/store"
+)
+
+func TestEventRelayQueueOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	const tenantID = store.DemoTenantID
+	const firstProject = store.DemoProjectID
+	const secondProject = "relay-second-project"
+	var spaceID string
+	must(t, db.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, tenantID, firstProject).Scan(&spaceID))
+	_, err := db.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, space_id, name) VALUES ($1, $2, $3, 'Second stream')`,
+		tenantID, secondProject, spaceID)
+	must(t, err)
+	when := time.Date(2026, 3, 1, 8, 0, 0, 123456000, time.UTC)
+	projectEvent := func(exec eventRelayExecer, projectID, eventID string) {
+		t.Helper()
+		_, err := exec.ExecContext(ctx, `INSERT INTO audit_events
+			(id, tenant_id, project_id, actor_member_id, request_id, event_type, resource_type, resource_id, details, occurred_at)
+			VALUES ($1, $2, $3, $4, 'relay-test', 'work_item.updated', 'work_item', 'private-resource', '{"secret":"audit"}', $5)`,
+			eventID, tenantID, projectID, store.DemoMemberID, when)
+		must(t, err)
+		_, err = exec.ExecContext(ctx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type, schema_version, payload, occurred_at, customer_visible)
+			VALUES ($1, $2, $3, 'work_item.updated', 2, '{"secret":"payload"}', $4, false)`, eventID, tenantID, projectID, when)
+		must(t, err)
+	}
+	lease := func(kind, scopeID, eventID, eventType string, sequence int64, attempt int) eventbus.Lease {
+		t.Helper()
+		got, err := repo.LeaseEventRelay(ctx)
+		must(t, err)
+		want := eventbus.Event{EventID: eventID, TenantID: tenantID, ScopeKind: kind, ScopeID: scopeID,
+			Type: eventType, SchemaVersion: 2, Sequence: sequence, OccurredAt: when}
+		if got == nil || got.Event != want || got.Attempt != attempt || got.Token == "" {
+			t.Fatalf("lease for %+v on attempt %d: %+v", want, attempt, got)
+		}
+		return *got
+	}
+	assertIdle := func() {
+		t.Helper()
+		got, err := repo.LeaseEventRelay(ctx)
+		must(t, err)
+		if got != nil {
+			t.Fatalf("unexpected eligible lease: %+v", got.Event)
+		}
+	}
+	complete := func(lease eventbus.Lease, want bool) {
+		t.Helper()
+		changed, err := repo.CompleteEventRelay(ctx, lease)
+		must(t, err)
+		if changed != want {
+			t.Fatalf("complete %s returned %t, want %t", lease.Event.EventID, changed, want)
+		}
+	}
+	retry := func(lease eventbus.Lease, want bool) {
+		t.Helper()
+		changed, err := repo.RetryEventRelay(ctx, lease)
+		must(t, err)
+		if changed != want {
+			t.Fatalf("retry %s returned %t, want %t", lease.Event.EventID, changed, want)
+		}
+	}
+
+	assertIdle()
+	first, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer first.Rollback()
+	projectEvent(first, firstProject, "relay-first-1")
+	projectEvent(first, firstProject, "relay-first-2")
+	projectEvent(db, secondProject, "relay-second-1")
+	complete(lease(eventbus.ProjectScope, secondProject, "relay-second-1", "work_item.updated", 1, 1), true)
+	assertIdle()
+	must(t, first.Commit())
+
+	// The space has the same ID as the first project. Its independent sequence
+	// is eligible even while the project's first event is locked by another relay.
+	_, err = db.ExecContext(ctx, `INSERT INTO space_config_audit_events
+		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at)
+		VALUES ('relay-first-1', $1, $2, $3, 'relay-test', 'space.config_copied', '{"secret":"audit"}', $4)`,
+		tenantID, spaceID, store.DemoMemberID, when)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO space_config_outbox (event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
+		VALUES ('relay-first-1', $1, $2, 'space.config_copied', 2, '{"secret":"payload"}', $3)`, tenantID, spaceID, when)
+	must(t, err)
+	locked, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer locked.Rollback()
+	_, err = locked.ExecContext(ctx, `SELECT 1 FROM event_relay_queue WHERE (scope_kind, event_id) = ('project', 'relay-first-1') FOR UPDATE`)
+	must(t, err)
+	complete(lease(eventbus.SpaceScope, spaceID, "relay-first-1", "space.config_copied", 1, 1), true)
+	assertIdle()
+	must(t, locked.Commit())
+
+	initial := lease(eventbus.ProjectScope, firstProject, "relay-first-1", "work_item.updated", 1, 1)
+	assertIdle()
+	var beforeRetry time.Time
+	must(t, db.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&beforeRetry))
+	retry(initial, true)
+	complete(initial, false)
+	var deferred bool
+	must(t, db.QueryRowContext(ctx, `SELECT available_at > $1 AND lease_token IS NULL FROM event_relay_queue
+		WHERE (scope_kind, event_id) = ('project', 'relay-first-1')`, beforeRetry).Scan(&deferred))
+	if !deferred {
+		t.Fatal("retry did not clear the lease and defer the event")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE event_relay_queue SET available_at = statement_timestamp() + interval '1 hour'
+		WHERE (scope_kind, event_id) = ('project', 'relay-first-1')`)
+	must(t, err)
+	assertIdle()
+	expireHead := func() {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE event_relay_queue SET available_at = statement_timestamp() - interval '1 second'
+			WHERE (scope_kind, event_id) = ('project', 'relay-first-1')`)
+		must(t, err)
+	}
+	expireHead()
+	retried := lease(eventbus.ProjectScope, firstProject, "relay-first-1", "work_item.updated", 1, 2)
+	expireHead()
+	complete(retried, false)
+	retry(retried, false)
+	recovered := lease(eventbus.ProjectScope, firstProject, "relay-first-1", "work_item.updated", 1, 3)
+	if initial.Token == retried.Token || retried.Token == recovered.Token {
+		t.Fatal("renewed event lease kept its previous token")
+	}
+	complete(retried, false)
+	retry(retried, false)
+	complete(recovered, true)
+	complete(recovered, false)
+	complete(lease(eventbus.ProjectScope, firstProject, "relay-first-2", "work_item.updated", 2, 1), true)
+
+	rolledBack, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer rolledBack.Rollback()
+	projectEvent(rolledBack, firstProject, "relay-rolled-back")
+	must(t, rolledBack.Rollback())
+	assertIdle()
+	var rollbackClean bool
+	must(t, db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM event_relay_queue WHERE event_id = 'relay-rolled-back')
+		AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE event_id = 'relay-rolled-back')`).Scan(&rollbackClean))
+	if !rollbackClean {
+		t.Fatal("source transaction rollback leaked an event")
+	}
+	projectEvent(db, firstProject, "relay-first-3")
+	complete(lease(eventbus.ProjectScope, firstProject, "relay-first-3", "work_item.updated", 3, 1), true)
+	assertIdle()
+
+	projectEvent(db, firstProject, "relay-invalid-head")
+	projectEvent(db, firstProject, "relay-ordered-after-invalid")
+	poison := lease(eventbus.ProjectScope, firstProject, "relay-invalid-head", "work_item.updated", 4, 1)
+	changed, err := repo.BlockEventRelay(ctx, poison)
+	must(t, err)
+	if !changed {
+		t.Fatal("live lease could not block a deterministic invalid head")
+	}
+	changed, err = repo.BlockEventRelay(ctx, poison)
+	must(t, err)
+	if changed {
+		t.Fatal("settled lease could block an event again")
+	}
+	projectEvent(db, secondProject, "relay-other-stream-continues")
+	complete(lease(eventbus.ProjectScope, secondProject, "relay-other-stream-continues", "work_item.updated", 2, 1), true)
+	assertIdle()
+	var blocked bool
+	must(t, db.QueryRowContext(ctx, `SELECT blocked_at IS NOT NULL AND blocked_reason = 'invalid_metadata' AND lease_token IS NULL
+		FROM event_relay_queue WHERE (scope_kind,event_id)=('project','relay-invalid-head')`).Scan(&blocked))
+	if !blocked {
+		t.Fatal("blocking did not persist inspectable event metadata")
+	}
+}
+
+type eventRelayExecer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}

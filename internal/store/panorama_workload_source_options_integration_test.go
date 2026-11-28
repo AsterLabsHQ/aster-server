@@ -1,0 +1,163 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	scheduleReader := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.CreateSpace(ctx, admin, "排期来源选择")
+	must(t, err)
+	for _, actor := range []store.Principal{reader, outsider} {
+		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
+		must(t, err)
+	}
+	blank, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
+	must(t, err)
+	blankConfig, err := repo.Config(ctx, admin, blank.ID)
+	must(t, err)
+	blankOptions, err := repo.PanoramaWorkloadSourceOptions(ctx, admin, blank.ID)
+	must(t, err)
+	if blankOptions.ProjectID != blank.ID || blankOptions.ProjectName != blank.Name || blankOptions.ConfigRevision != blankConfig.Revision || len(blankOptions.Types) != 0 {
+		t.Fatalf("a blank project returned unexpected source options or revision: %+v", blankOptions)
+	}
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "授权查看保密排期字段", MemberIDs: []string{scheduleReader.MemberID},
+	})
+	must(t, err)
+	config := nodeFlowConfiguration()
+	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
+	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{ProjectEditors: true}}
+	const windowID, estimateID = "source-planning-window", "source-planning-minutes"
+	config.Fields = append(config.Fields,
+		store.SpaceField{ID: windowID, Key: windowID, Name: "来源排期区间", Kind: "date_range"},
+		store.SpaceField{ID: estimateID, Key: estimateID, Name: "来源排期分钟", Kind: "number"})
+	status := store.SpaceType{ID: "status-plan", Key: "status-plan", Name: "整体排期",
+		FieldBindings: []store.SpaceFieldBinding{{FieldID: windowID}, {FieldID: estimateID}}, RoleIDs: []string{"lead"},
+		OverallSchedule: &store.WorkItemOverallSchedule{DateRangeFieldID: windowID, EstimateFieldID: estimateID, RoleIDs: []string{"lead"}}}
+	protected := status
+	protected.ID, protected.Key, protected.Name = "protected-plan", "protected-plan", "保密工时的计划"
+	protected.FieldBindings = slices.Clone(status.FieldBindings)
+	protected.FieldBindings[1].ReadGroupIDs = []string{group.ID}
+	config.Types = append(config.Types, status, protected,
+		store.SpaceType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true},
+		store.SpaceType{ID: "root-only", Key: "root-only", Name: "只用于展开普通任务"},
+		store.SpaceType{ID: "restricted-task", Key: "restricted-task", Name: "限权限组任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
+		store.SpaceType{ID: "participant-task", Key: "participant-task", Name: "限参与者任务", IsTask: true, Visibility: "participants"},
+		store.SpaceType{ID: "retired-task", Key: "retired-task", Name: "停用任务", IsTask: true, Disabled: true})
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "正式排期项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	for _, actor := range []store.Principal{reader, scheduleReader} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
+		must(t, err)
+	}
+	read := func(actor store.Principal) store.PanoramaWorkloadSourceOptions {
+		t.Helper()
+		result, err := repo.PanoramaWorkloadSourceOptions(ctx, actor, project.ID)
+		must(t, err)
+		if result.ProjectID != project.ID || result.ProjectName != project.Name || result.ConfigRevision < 1 {
+			t.Fatalf("source options lacked stable project identity: %+v", result)
+		}
+		return result
+	}
+	get := func(result store.PanoramaWorkloadSourceOptions, id string) (store.PanoramaWorkloadSourceOption, bool) {
+		for _, item := range result.Types {
+			if item.TypeID == id {
+				return item, true
+			}
+		}
+		return store.PanoramaWorkloadSourceOption{}, false
+	}
+	assertKind := func(result store.PanoramaWorkloadSourceOptions, id string, expected ...string) store.PanoramaWorkloadSourceOption {
+		t.Helper()
+		item, found := get(result, id)
+		if !found || !slices.Equal(item.ScheduleKinds, expected) {
+			t.Fatalf("wrong capabilities for type %s: %+v", id, item)
+		}
+		return item
+	}
+	ordinary := read(reader)
+	delivery := assertKind(ordinary, "delivery", "node")
+	if !delivery.TeamWorkloadConfigured || !slices.ContainsFunc(delivery.Nodes, func(node store.PanoramaWorkloadSourceNode) bool {
+		return node.ID == "intake" && node.Name == "受理"
+	}) || slices.ContainsFunc(delivery.Nodes, func(node store.PanoramaWorkloadSourceNode) bool { return node.ID == "build" }) {
+		t.Fatalf("ordinary source options omitted a public node or disclosed a restricted one: %+v", delivery)
+	}
+	assertKind(ordinary, status.ID, "overall")
+	assertKind(ordinary, protected.ID)
+	assertKind(ordinary, "ordinary-task", "task")
+	assertKind(ordinary, "root-only")
+	for _, id := range []string{"restricted-task", "participant-task", "retired-task"} {
+		if _, found := get(ordinary, id); found {
+			t.Fatalf("ordinary source options included inaccessible or disabled type %s", id)
+		}
+	}
+	encoded, err := json.Marshal(ordinary)
+	must(t, err)
+	for _, hidden := range []string{group.ID, estimateID, "workflowIds", "readGroupIds"} {
+		if strings.Contains(string(encoded), hidden) {
+			t.Fatalf("source option metadata disclosed its underlying permission or field settings: %s", encoded)
+		}
+	}
+	authorized := read(scheduleReader)
+	assertKind(authorized, "restricted-task", "task")
+	assertKind(authorized, protected.ID, "overall")
+	adminOptions := read(admin)
+	assertKind(adminOptions, "participant-task", "task")
+	if !slices.ContainsFunc(assertKind(adminOptions, "delivery", "node").Nodes, func(node store.PanoramaWorkloadSourceNode) bool {
+		return node.ID == "build" && node.Name == "实施"
+	}) {
+		t.Fatal("an administrator did not receive the project's protected node option")
+	}
+	if _, found := get(adminOptions, "retired-task"); found {
+		t.Fatal("administrator should not be offered a disabled type")
+	}
+	_, err = repo.PanoramaWorkloadSourceOptions(ctx, outsider, project.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.PanoramaWorkloadSourceOptions(ctx, store.Principal{TenantID: admin.TenantID, AppID: "source-options-app"}, project.ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+
+	_, err = repo.CreatePanoramaView(ctx, reader, store.PanoramaViewInput{Name: "按可选类型配置", SpaceID: space.ID, Visibility: "private",
+		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: delivery.TypeID}},
+		WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{
+			NodeFilters: []store.PanoramaWorkloadTimelineNodeFilter{{ProjectID: project.ID, TypeID: delivery.TypeID, NodeIDs: []string{"intake"}}},
+		},
+	})
+	must(t, err)
+	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
+	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, ordinary.ConfigRevision, newRelease.Revision)
+	must(t, err)
+	updated := read(reader)
+	if updated.ConfigRevision <= ordinary.ConfigRevision || !slices.ContainsFunc(assertKind(updated, "delivery", "node").Nodes,
+		func(node store.PanoramaWorkloadSourceNode) bool {
+			return node.ID == "intake" && node.Name == "新版受理"
+		}) {
+		t.Fatalf("picker did not reflect adopted workflow release: %+v", updated)
+	}
+	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
+	})
+	must(t, err)
+	after := read(scheduleReader)
+	assertKind(after, protected.ID)
+	if _, found := get(after, "restricted-task"); found {
+		t.Fatal("removed type authorization remained in source options")
+	}
+}

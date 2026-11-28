@@ -1,0 +1,132 @@
+package store_test
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	otherAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	source, err := repo.CreateSpace(ctx, admin, "需求空间")
+	must(t, err)
+	target := createLinkTestProject(t, repo, admin, "迭代空间")
+	via, err := repo.CreateSpace(ctx, admin, "路线图空间")
+	must(t, err)
+	for _, id := range []string{target.SpaceID, via.ID} {
+		_, err := repo.SetSpaceMember(ctx, admin, id, otherAdmin.MemberID, "member")
+		must(t, err)
+	}
+	group, err := repo.CreateSpaceUserGroup(ctx, admin, via.ID, store.CreateTenantPermissionGroupInput{
+		Name: "路线图读者", MemberIDs: []string{admin.MemberID},
+	})
+	must(t, err)
+	viaDraft := sampleSpaceConfiguration()
+	viaDraft.Revision = 1
+	viaDraft.Types[0].Name = "路线图"
+	viaDraft.Types[0].ReadGroupIDs = []string{group.ID}
+	publishAccessPolicyRelease(t, repo, admin, via.ID, viaDraft)
+	sourceDraft := sampleSpaceConfiguration()
+	sourceDraft.Revision = 1
+	sourceDraft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "iteration", Name: "规划迭代", Contexts: []string{"create", "detail"}}}
+	release := publishAccessPolicyRelease(t, repo, admin, source.ID, sourceDraft)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "需求项目", SpaceID: source.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, otherAdmin.MemberID, "admin")
+	must(t, err)
+	connect := func(from, to store.CrossSpaceRelationEndpoint, name, reverseName string) store.CrossSpaceRelation {
+		t.Helper()
+		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
+			Source: from, Target: to, Name: name, ReverseName: reverseName,
+		})
+		must(t, err)
+		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, to.SpaceID, relation.ID, relation.Revision)
+		must(t, err)
+		return relation
+	}
+	sourceEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "bug"}
+	targetEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"}
+	viaEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: via.ID, TypeID: "bug"}
+	main := connect(sourceEndpoint, targetEndpoint, "规划迭代", "迭代需求")
+	first := connect(viaEndpoint, sourceEndpoint, "路线需求", "所属路线")
+	second := connect(targetEndpoint, viaEndpoint, "迭代所属路线", "路线迭代")
+	wrong := connect(targetEndpoint, store.CrossSpaceRelationEndpoint{SpaceID: via.ID, TypeID: "requirement"}, "其他路线类型", "其他路线迭代")
+	path := store.CrossSpaceCandidateSharedPath{SourceRelationID: first.ID, TargetRelationID: second.ID}
+	read := func(actor store.Principal) []store.CrossSpaceCandidateSharedPathOption {
+		t.Helper()
+		config, err := repo.ProjectCrossSpaceFieldBindings(ctx, actor, project.ID)
+		must(t, err)
+		for _, option := range config.Options {
+			if option.RelationID == main.ID {
+				return option.SharedPathOptions
+			}
+		}
+		t.Fatal("main relation missing from field options")
+		return nil
+	}
+	set := func(actor store.Principal, revision int64, scope *store.CrossSpaceCandidateScope) (store.ProjectCrossSpaceFieldBindings, error) {
+		t.Helper()
+		return repo.ReplaceProjectCrossSpaceFieldBindings(ctx, actor, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+			ExpectedRevision: revision,
+			Bindings: []store.ProjectCrossSpaceFieldBinding{
+				{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: scope},
+			},
+		})
+	}
+	want := []store.CrossSpaceCandidateSharedPathOption{{
+		CrossSpaceCandidateSharedPath: path, SourceRelationName: "所属路线", TargetRelationName: "迭代所属路线",
+		ViaSpaceID: via.ID, ViaTypeID: "bug", ViaSpaceName: via.Name, ViaTypeName: "路线图",
+	}}
+	if got := read(admin); !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected shared paths: %+v", got)
+	}
+	if got := read(otherAdmin); len(got) != 0 {
+		t.Fatalf("scope catalogue leaked the group-restricted mediator: %+v", got)
+	}
+	_, err = set(otherAdmin, 0, &store.CrossSpaceCandidateScope{SharedPath: &path})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
+	for _, invalidPath := range []store.CrossSpaceCandidateSharedPath{
+		{SourceRelationID: first.ID, TargetRelationID: wrong.ID},
+		{SourceRelationID: second.ID, TargetRelationID: first.ID},
+		{SourceRelationID: main.ID, TargetRelationID: second.ID},
+		{SourceRelationID: first.ID, TargetRelationID: first.ID},
+	} {
+		_, err := set(admin, 0, &store.CrossSpaceCandidateScope{SharedPath: &invalidPath})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
+	}
+	saved, err := set(admin, 0, &store.CrossSpaceCandidateScope{SharedPath: &path})
+	must(t, err)
+	if saved.Revision != 1 || !reflect.DeepEqual(saved.Bindings[0].CandidateScope.SharedPath, &path) {
+		t.Fatalf("shared path not saved: %+v", saved.Bindings)
+	}
+	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, via.ID, first.ID, first.Revision)
+	must(t, err)
+	if got := read(admin); len(got) != 0 {
+		t.Fatalf("revoked relation remained an available path: %+v", got)
+	}
+	retained, err := set(admin, saved.Revision, nil)
+	must(t, err)
+	if retained.Revision != saved.Revision || !reflect.DeepEqual(retained.Bindings[0].CandidateScope.SharedPath, &path) {
+		t.Fatalf("legacy save changed a revoked path: %+v", retained)
+	}
+	updated, err := set(admin, retained.Revision, &store.CrossSpaceCandidateScope{TitleContains: "发布", SharedPath: &path})
+	must(t, err)
+	if updated.Revision != retained.Revision+1 || updated.Bindings[0].CandidateScope.TitleContains != "发布" ||
+		!reflect.DeepEqual(updated.Bindings[0].CandidateScope.SharedPath, &path) {
+		t.Fatalf("editing an unrelated condition changed the revoked path: %+v", updated)
+	}
+	cleared, err := set(admin, updated.Revision, &store.CrossSpaceCandidateScope{})
+	must(t, err)
+	if cleared.Revision != updated.Revision+1 || cleared.Bindings[0].CandidateScope != nil {
+		t.Fatalf("revoked path could not be removed: %+v", cleared)
+	}
+	_, err = set(admin, cleared.Revision, &store.CrossSpaceCandidateScope{SharedPath: &path})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
+}

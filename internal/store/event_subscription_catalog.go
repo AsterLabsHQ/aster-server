@@ -1,0 +1,419 @@
+package store
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+)
+
+type EventType struct {
+	Type          string                     `json:"type"`
+	SchemaVersion int                        `json:"schemaVersion"`
+	RequiredScope string                     `json:"requiredScope"`
+	Description   string                     `json:"description"`
+	Fields        []string                   `json:"fields"`
+	DataSchema    map[string]any             `json:"dataSchema"`
+	Example       map[string]json.RawMessage `json:"example"`
+}
+
+type SubscriptionEventResource struct {
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Revision int64  `json:"revision,omitempty"`
+}
+
+type SubscriptionEventActor struct {
+	Kind           string `json:"kind"`
+	ApplicationID  string `json:"applicationId,omitempty"`
+	InstallationID string `json:"installationId,omitempty"`
+}
+
+type SubscriptionEvent struct {
+	ID            string                     `json:"event_id"`
+	Type          string                     `json:"type"`
+	SchemaVersion int                        `json:"schema_version"`
+	OccurredAt    time.Time                  `json:"occurred_at"`
+	TenantID      string                     `json:"tenant_id"`
+	ProjectID     string                     `json:"project_id"`
+	Actor         *SubscriptionEventActor    `json:"actor,omitempty"`
+	Resource      SubscriptionEventResource  `json:"resource"`
+	Data          map[string]json.RawMessage `json:"data"`
+}
+
+const (
+	recordBusinessLineChangedEvent   = "work_item.business_line_changed"
+	recordRolesChangedEvent          = "work_item.roles_changed"
+	recordRoleAppearanceChangedEvent = "work_item.role_appearance_changed"
+	recordDeletedEvent               = "work_item.deleted"
+	recordRecoveredEvent             = "work_item.recovered"
+)
+
+var subscriptionEventTypes = map[string]struct {
+	description string
+	fields      []string
+}{
+	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
+	"project.space_release_adopted":        {"项目已采用新的配置版本，请重新读取当前配置。", []string{"projectRevision"}},
+	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "spaceReleaseRevision", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "businessLineId", "displayCode"}},
+	recordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
+	recordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
+	recordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
+	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
+	"work_item.status_changed":             {"工作项从一个状态流转到另一个状态。", []string{"previousStatus", "status"}},
+	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "spaceReleaseRevision", "previousStatus", "status", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
+	"work_item.archived":                   {"工作项归档。", []string{"archivedAt"}},
+	"work_item.restored":                   {"已归档的工作项恢复。", []string{"previousArchivedAt"}},
+	recordDeletedEvent:                     {"工作项已移入回收站。", []string{"deletedAt"}},
+	recordRecoveredEvent:                   {"工作项已从回收站恢复。", []string{"previousDeletedAt"}},
+	"work_item.linked":                     {"两个可见工作项建立关联。", []string{"relationId", "sourceId", "targetId"}},
+	"work_item.unlinked":                   {"两个可见工作项解除关联。", []string{"relationId", "sourceId", "targetId"}},
+	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
+	"work_item.cross_space_unlinked":       {"两个空间的工作项解除关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
+	"work_item.node_activated":             {"节点进入可处理的一轮。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
+	"work_item.node_confirmed":             {"具备执行权限的成员提交节点确认。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "completed", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
+	"work_item.node_completed":             {"节点满足完成规则或按业务线授权显式确认，并确定后续路径。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "selectedSuccessorIds", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "confirmationOverridden", "completionTrigger"}},
+	"work_item.node_returned":              {"节点退回到允许的上游节点，目标轮次在满足启动条件后开始。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "targetNodeId", "targetAttempt", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "delegated"}},
+	recordNodeAssigneesChangedEvent:        {"节点的独立负责人名单已更新。", []string{"nodeId", "workflowId"}},
+	"work_item.node_confirmations_revoked": {"项目成员或流程角色变更后，撤销尚在进行的节点确认。", []string{"attempts"}},
+}
+
+var crossSpaceLinkEventFields = []string{"relationId", "sourceProjectId", "sourceRecordId", "targetProjectId", "targetRecordId"}
+
+type eventFieldKind string
+
+const (
+	eventIdentifier         eventFieldKind = "identifier"
+	eventNullableIdentifier eventFieldKind = "nullable-identifier"
+	eventInteger            eventFieldKind = "positive-integer"
+	eventBoolean            eventFieldKind = "boolean"
+	eventTimestamp          eventFieldKind = "timestamp"
+	eventDisplayCode        eventFieldKind = "display-code"
+	eventIdentifiers        eventFieldKind = "identifiers"
+	eventAttempts           eventFieldKind = "attempts"
+)
+
+var subscriptionEventFieldSpecs = map[string]struct {
+	kind    eventFieldKind
+	example string
+}{
+	"revision":                   {eventInteger, `2`},
+	"projectRevision":            {eventInteger, `3`},
+	"typeId":                     {eventIdentifier, `"delivery"`},
+	"businessLineId":             {eventIdentifier, `"studio"`},
+	"displayCode":                {eventDisplayCode, `"REQ-1042"`},
+	"previousBusinessLineId":     {eventNullableIdentifier, `null`},
+	"roleIds":                    {eventIdentifiers, `["reviewer"]`},
+	"activatedRoleIds":           {eventIdentifiers, `["advisor"]`},
+	"deactivatedRoleIds":         {eventIdentifiers, `["reviewer"]`},
+	"ownerId":                    {eventIdentifier, `"work-item-123"`},
+	"relationId":                 {eventIdentifier, `"implements"`},
+	"sourceId":                   {eventIdentifier, `"requirement-123"`},
+	"targetId":                   {eventIdentifier, `"task-456"`},
+	"sourceProjectId":            {eventIdentifier, `"planning"`},
+	"sourceRecordId":             {eventIdentifier, `"shot-123"`},
+	"targetProjectId":            {eventIdentifier, `"production"`},
+	"targetRecordId":             {eventIdentifier, `"asset-456"`},
+	"workflowId":                 {eventIdentifier, `"delivery-flow"`},
+	"spaceReleaseRevision":       {eventInteger, `3`},
+	"definitionTemplateId":       {eventIdentifier, `"delivery-template"`},
+	"definitionTemplateRevision": {eventInteger, `2`},
+	"definitionProjectRevision":  {eventInteger, `4`},
+	"titleChanged":               {eventBoolean, `true`},
+	"fieldIds":                   {eventIdentifiers, `["priority"]`},
+	"previousStatus":             {eventIdentifier, `"in_progress"`},
+	"status":                     {eventIdentifier, `"completed"`},
+	"archivedAt":                 {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousArchivedAt":         {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"deletedAt":                  {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousDeletedAt":          {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"nodeId":                     {eventIdentifier, `"review"`},
+	"attempt":                    {eventInteger, `1`},
+	"completed":                  {eventBoolean, `true`},
+	"confirmationOverridden":     {eventBoolean, `true`},
+	"completionTrigger":          {eventIdentifier, `"deliverables"`},
+	"delegated":                  {eventBoolean, `true`},
+	"selectedSuccessorIds":       {eventIdentifiers, `["ship"]`},
+	"targetNodeId":               {eventIdentifier, `"build"`},
+	"targetAttempt":              {eventInteger, `2`},
+	"attempts":                   {eventAttempts, `[{"nodeId":"review","attempt":1}]`},
+}
+
+func EventCatalog() []EventType {
+	items := make([]EventType, 0, len(subscriptionEventTypes))
+	for eventType, definition := range subscriptionEventTypes {
+		fields := definition.fields
+		properties := make(map[string]any, len(fields))
+		example := make(map[string]json.RawMessage, len(fields))
+		for _, field := range fields {
+			spec := subscriptionEventFieldSpecs[field]
+			properties[field] = subscriptionEventFieldSchema(subscriptionEventFieldKind(eventType, field))
+			example[field] = json.RawMessage(spec.example)
+		}
+		if _, exampleUsesSpaceRelease := example["spaceReleaseRevision"]; exampleUsesSpaceRelease {
+			delete(example, "definitionTemplateId")
+			delete(example, "definitionTemplateRevision")
+			delete(example, "definitionProjectRevision")
+		}
+		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
+			dataSchema["required"] = []string{configRevisionField}
+		} else if isRecordLinkEvent(eventType) || isCrossSpaceLinkEvent(eventType) || isRecordRecycleEvent(eventType) ||
+			eventType == recordBusinessLineChangedEvent || eventType == recordRolesChangedEvent ||
+			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent {
+			dataSchema["required"] = slices.Clone(fields)
+		}
+		if eventType == recordRolesChangedEvent {
+			roleIDs := properties["roleIds"].(map[string]any)
+			roleIDs["minItems"], roleIDs["maxItems"], roleIDs["uniqueItems"] = 1, 80, true
+		}
+		items = append(items, EventType{Type: eventType, SchemaVersion: 1, Fields: slices.Clone(fields),
+			RequiredScope: ApplicationScopeEventsRead, Description: definition.description, DataSchema: dataSchema, Example: example})
+	}
+	slices.SortFunc(items, func(a, b EventType) int {
+		return cmp.Compare(a.Type, b.Type)
+	})
+	return items
+}
+
+func isRecordLinkEvent(eventType string) bool {
+	return eventType == "work_item.linked" || eventType == "work_item.unlinked"
+}
+
+func isCrossSpaceLinkEvent(eventType string) bool {
+	return eventType == "work_item.cross_space_linked" || eventType == "work_item.cross_space_unlinked"
+}
+
+func isRecordRecycleEvent(eventType string) bool {
+	return eventType == recordDeletedEvent || eventType == recordRecoveredEvent
+}
+
+func projectConfigEventRevisionField(eventType string) string {
+	switch eventType {
+	case "project.config_published":
+		return "revision"
+	case "project.space_release_adopted":
+		return "projectRevision"
+	default:
+		return ""
+	}
+}
+
+func subscriptionEventFieldKind(eventType, field string) eventFieldKind {
+	if eventType == recordBusinessLineChangedEvent && field == "businessLineId" {
+		return eventNullableIdentifier
+	}
+	return subscriptionEventFieldSpecs[field].kind
+}
+
+func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
+	switch kind {
+	case eventIdentifier:
+		return map[string]any{"type": "string", "pattern": configIdentifier.String()}
+	case eventNullableIdentifier:
+		return map[string]any{"type": []string{"string", "null"}, "pattern": configIdentifier.String()}
+	case eventInteger:
+		return map[string]any{"type": "integer", "minimum": 1}
+	case eventBoolean:
+		return map[string]any{"type": "boolean"}
+	case eventTimestamp:
+		return map[string]any{"type": "string", "format": "date-time"}
+	case eventDisplayCode:
+		return map[string]any{"type": "string", "pattern": recordDisplayCodePattern, "maxLength": 32}
+	case eventIdentifiers:
+		return map[string]any{"type": "array", "items": subscriptionEventFieldSchema(eventIdentifier)}
+	case eventAttempts:
+		return map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"nodeId", "attempt"}, "additionalProperties": false,
+			"properties": map[string]any{"nodeId": subscriptionEventFieldSchema(eventIdentifier), "attempt": subscriptionEventFieldSchema(eventInteger)},
+		}}
+	default:
+		return nil
+	}
+}
+
+func normalizeSubscriptionEventTypes(types []string) ([]string, error) {
+	if len(types) == 0 || len(types) > len(subscriptionEventTypes) {
+		return nil, invalid("invalid_event_types", "请选择要订阅的公开事件类型")
+	}
+	eventTypes := slices.Clone(types)
+	slices.Sort(eventTypes)
+	for index, eventType := range eventTypes {
+		if _, supported := subscriptionEventTypes[eventType]; !supported || (index > 0 && eventType == eventTypes[index-1]) {
+			return nil, invalid("invalid_event_types", "订阅事件类型无效或重复")
+		}
+	}
+	return eventTypes, nil
+}
+
+func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
+	var event SubscriptionEvent
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return SubscriptionEvent{}, errors.New("invalid subscription event envelope")
+	}
+	definition, supported := subscriptionEventTypes[event.Type]
+	configRevisionField := projectConfigEventRevisionField(event.Type)
+	resourceType := "work_item"
+	if configRevisionField != "" {
+		resourceType = "project_config"
+	} else if isRecordLinkEvent(event.Type) {
+		resourceType = "record_link"
+	} else if isCrossSpaceLinkEvent(event.Type) {
+		resourceType = "cross_space_link"
+	}
+	if !supported || event.SchemaVersion != 1 || event.Resource.Type != resourceType ||
+		!configIdentifier.MatchString(event.ID) || !configIdentifier.MatchString(event.Resource.ID) ||
+		!configIdentifier.MatchString(event.TenantID) || !configIdentifier.MatchString(event.ProjectID) || event.OccurredAt.IsZero() {
+		return SubscriptionEvent{}, errors.New("unsupported subscription event envelope")
+	}
+	if configRevisionField != "" {
+		var revision int64
+		if event.Resource.ID != event.ProjectID || event.Resource.Revision < 1 ||
+			json.Unmarshal(event.Data[configRevisionField], &revision) != nil || revision != event.Resource.Revision {
+			return SubscriptionEvent{}, errors.New("invalid project configuration event revision")
+		}
+	}
+	if resourceType == "record_link" {
+		var link Link
+		if json.Unmarshal(event.Data["relationId"], &link.RelationID) != nil ||
+			json.Unmarshal(event.Data["sourceId"], &link.SourceID) != nil || json.Unmarshal(event.Data["targetId"], &link.TargetID) != nil ||
+			!configIdentifier.MatchString(link.RelationID) || !configIdentifier.MatchString(link.SourceID) ||
+			!configIdentifier.MatchString(link.TargetID) || link.SourceID == link.TargetID || event.Resource.Revision != 0 ||
+			event.Resource.ID != recordLinkResourceID(event.TenantID, event.ProjectID, link) {
+			return SubscriptionEvent{}, errors.New("invalid record link event resource")
+		}
+	}
+	if resourceType == "cross_space_link" {
+		if err := validateCrossSpaceLinkEvent(event); err != nil {
+			return SubscriptionEvent{}, err
+		}
+	}
+	if event.Actor != nil {
+		switch event.Actor.Kind {
+		case "member":
+			event.Actor = &SubscriptionEventActor{Kind: "member"}
+		case "application":
+			if !configIdentifier.MatchString(event.Actor.ApplicationID) || !configIdentifier.MatchString(event.Actor.InstallationID) {
+				event.Actor = nil
+			}
+		default:
+			event.Actor = nil
+		}
+	}
+	public := make(map[string]json.RawMessage, len(definition.fields))
+	for _, field := range definition.fields {
+		if raw, ok := projectSubscriptionEventField(subscriptionEventFieldKind(event.Type, field), event.Data[field]); ok {
+			public[field] = raw
+		}
+	}
+	if event.Type == recordBusinessLineChangedEvent && len(public) != len(definition.fields) {
+		return SubscriptionEvent{}, errors.New("invalid business line change event data")
+	}
+	if event.Type == recordRolesChangedEvent {
+		var roles []string
+		if event.Resource.Revision < 1 || json.Unmarshal(public["roleIds"], &roles) != nil || len(roles) == 0 || !validSpaceIDs(roles, 80) {
+			return SubscriptionEvent{}, errors.New("invalid role assignment change event data")
+		}
+	}
+	if event.Type == recordRoleAppearanceChangedEvent && (event.Resource.Revision < 1 || len(public) != len(definition.fields)) {
+		return SubscriptionEvent{}, errors.New("invalid role appearance change event data")
+	}
+	if event.Type == recordNodeAssigneesChangedEvent && (event.Resource.Revision < 1 || len(public) != len(definition.fields)) {
+		return SubscriptionEvent{}, errors.New("invalid node assignee change event data")
+	}
+	if isRecordRecycleEvent(event.Type) {
+		if event.Resource.Revision < 1 || len(public) != len(definition.fields) {
+			return SubscriptionEvent{}, errors.New("invalid work item recycle event data")
+		}
+		event.Actor = nil
+	}
+	event.Data = public
+	return event, nil
+}
+
+func validateCrossSpaceLinkEvent(event SubscriptionEvent) error {
+	invalidEvent := errors.New("invalid cross-space link event resource")
+	if event.Resource.Revision != 0 {
+		return invalidEvent
+	}
+	ids := make(map[string]string, len(crossSpaceLinkEventFields))
+	for _, field := range crossSpaceLinkEventFields {
+		var id string
+		if json.Unmarshal(event.Data[field], &id) != nil || !configIdentifier.MatchString(id) {
+			return invalidEvent
+		}
+		ids[field] = id
+	}
+	source, target := ids["sourceProjectId"], ids["targetProjectId"]
+	if source == target || (event.ProjectID != source && event.ProjectID != target) {
+		return invalidEvent
+	}
+	return nil
+}
+
+func projectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
+	event, err := projectSubscriptionEvent(payload)
+	if err != nil {
+		return SubscriptionEvent{}, err
+	}
+	if event.ID != id || event.Type != eventType || event.TenantID != tenantID || event.ProjectID != projectID {
+		return SubscriptionEvent{}, errors.New("subscription outbox scope mismatch")
+	}
+	return event, nil
+}
+
+func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (json.RawMessage, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	switch kind {
+	case eventIdentifier:
+		var value string
+		return raw, json.Unmarshal(raw, &value) == nil && configIdentifier.MatchString(value)
+	case eventNullableIdentifier:
+		var value *string
+		return raw, json.Unmarshal(raw, &value) == nil && (value == nil || configIdentifier.MatchString(*value))
+	case eventInteger:
+		var value int64
+		return raw, json.Unmarshal(raw, &value) == nil && value > 0
+	case eventBoolean:
+		var value *bool
+		return raw, json.Unmarshal(raw, &value) == nil && value != nil
+	case eventTimestamp:
+		var value time.Time
+		return raw, json.Unmarshal(raw, &value) == nil && !value.IsZero()
+	case eventDisplayCode:
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, false
+		}
+		_, _, ok := parseRecordDisplayCode(value)
+		return raw, ok
+	case eventIdentifiers:
+		var identifiers []string
+		if json.Unmarshal(raw, &identifiers) != nil || identifiers == nil {
+			return nil, false
+		}
+		for _, id := range identifiers {
+			if !configIdentifier.MatchString(id) {
+				return nil, false
+			}
+		}
+		return raw, true
+	case eventAttempts:
+		var attempts []recordNodeAttemptRef
+		if json.Unmarshal(raw, &attempts) != nil || attempts == nil {
+			return nil, false
+		}
+		for _, attempt := range attempts {
+			if !configIdentifier.MatchString(attempt.NodeID) || attempt.Attempt < 1 {
+				return nil, false
+			}
+		}
+		sanitized, err := json.Marshal(attempts)
+		return sanitized, err == nil
+	default:
+		return nil, false
+	}
+}

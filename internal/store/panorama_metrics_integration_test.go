@@ -1,0 +1,327 @@
+package store_test
+
+import (
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestPanoramaMetricsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
+	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
+	home, err := repo.CreateSpace(ctx, owner, "全景度量评审")
+	must(t, err)
+	for _, actor := range []store.Principal{editor, reader, outsider} {
+		_, err := repo.SetSpaceMember(ctx, owner, home.ID, actor.MemberID, "member")
+		must(t, err)
+	}
+	team, err := repo.CreateSpaceUserGroup(ctx, owner, home.ID, store.CreateTenantPermissionGroupInput{
+		Name: "指标维护组", MemberIDs: []string{editor.MemberID},
+	})
+	must(t, err)
+	newProject := func(prefix string) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, owner, prefix+"配置空间")
+		must(t, err)
+		release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{
+			Revision: 1, Types: []store.SpaceType{
+				{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}, FieldBindings: []store.SpaceFieldBinding{
+					{FieldID: "amount"}, {FieldID: "phase"}, {FieldID: "included"}, {FieldID: "secret", ReadRoleIDs: []string{"review"}},
+				}},
+				{ID: "private", Key: "private", Name: "受限记录", Visibility: "participants"},
+			},
+			Fields: []store.SpaceField{
+				{ID: "amount", Key: "amount", Name: "估算工时", Kind: "number"},
+				{ID: "phase", Key: "phase", Name: "处理阶段", Kind: "select", Options: []store.Option{
+					{ID: prefix + "-pending", Label: "待处理"}, {ID: prefix + "-done", Label: "完成"},
+				}},
+				{ID: "included", Key: "included", Name: "是否纳入", Kind: "boolean"},
+				{ID: "secret", Key: "secret", Name: "受限数值", Kind: "number"},
+			},
+			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}},
+		})
+		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		for _, actor := range []store.Principal{editor, reader, outsider} {
+			_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
+			must(t, err)
+		}
+		return project
+	}
+	first, second := newProject("first"), newProject("second")
+	makeRecord := func(project store.Project, title, phase, amount string, included bool) store.PanoramaViewRecordRef {
+		t.Helper()
+		include, err := json.Marshal(included)
+		must(t, err)
+		values := map[string]json.RawMessage{"phase": json.RawMessage(`"` + project.Name + "-" + phase + `"`), "included": include, "secret": json.RawMessage("88")}
+		if amount != "" {
+			values["amount"] = json.RawMessage(amount)
+		}
+		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
+		must(t, err)
+		return store.PanoramaViewRecordRef{ProjectID: project.ID, RecordID: item.ID}
+	}
+	large := makeRecord(first, "Release first", "pending", "9007199254740993", true)
+	negative := makeRecord(first, "Release second", "done", "-2.5", true)
+	small := makeRecord(second, "Release third", "pending", "0.25", true)
+	unfilled := makeRecord(second, "Release fourth", "done", "", true)
+	filtered := makeRecord(second, "Release excluded by source", "pending", "1000", false)
+	makeRecord(first, "Release excluded by fixed scope", "pending", "2000", true)
+	privateRef := func(title string, assignees ...string) store.PanoramaViewRecordRef {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, owner, first.ID, store.CreateRecordInput{TypeID: "private", Title: title, AssigneeIDs: assignees}, "")
+		must(t, err)
+		return store.PanoramaViewRecordRef{ProjectID: first.ID, RecordID: item.ID}
+	}
+	readable := privateRef("Release readable for named reader", reader.MemberID)
+	hidden := privateRef("Release private for owner")
+	selected := []store.PanoramaViewRecordRef{large, negative, small, unfilled, filtered, readable, hidden}
+	column := func(id, label, field string, projects ...store.Project) store.PanoramaViewColumn {
+		result := store.PanoramaViewColumn{ID: id, Name: label}
+		for _, project := range projects {
+			result.Mappings = append(result.Mappings, store.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: "work", FieldID: field})
+		}
+		return result
+	}
+	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+		Name: "发布评审指标", SpaceID: home.ID, Visibility: "shared", Scope: "fixed", Records: &selected,
+		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}},
+			GroupGrants: []store.ViewAccessGroupGrant{{GroupID: team.ID, Role: "collaborator"}}},
+		Sources: []store.PanoramaViewSource{
+			{ProjectID: first.ID, TypeID: "work"}, {ProjectID: first.ID, TypeID: "private"},
+			{ProjectID: second.ID, TypeID: "work", Filter: &store.RecordQueryFilter{FieldID: "included", Operator: "eq", Value: json.RawMessage("true")}},
+		},
+		Columns: []store.PanoramaViewColumn{
+			column("effort", "估算投入", "amount", first, second), column("phase", "阶段", "phase", first, second),
+			column("restricted", "保密", "secret", first, second), column("second-effort", "第二来源投入", "amount", second),
+		},
+		DefaultOperations: &store.PanoramaViewOperations{Filter: &store.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}},
+	})
+	must(t, err)
+	measure := func(id, operation, columnID string) store.PanoramaMetricMeasure {
+		return store.PanoramaMetricMeasure{ID: id, Operation: operation, ColumnID: columnID}
+	}
+	input := store.PanoramaMetricQueryInput{
+		Search: "Release", Dimension: &store.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"},
+		Measures: []store.PanoramaMetricMeasure{
+			measure("count", "count", ""), measure("sum", "sum", "effort"), measure("avg", "avg", "effort"),
+			measure("min", "min", "effort"), measure("max", "max", "effort"),
+		},
+	}
+	query := func(actor store.Principal, in store.PanoramaMetricQueryInput) store.PanoramaMetricResult {
+		t.Helper()
+		result, err := repo.QueryPanoramaMetrics(ctx, actor, view.ID, in)
+		must(t, err)
+		if result.ViewRevision != view.Revision || result.ChartRevision != 0 {
+			t.Fatalf("metric used a different view revision: %+v", result)
+		}
+		return result
+	}
+	key := func(result store.PanoramaMetricResult, name string) store.PanoramaMetricBucket {
+		t.Helper()
+		for _, bucket := range result.Buckets {
+			if bucket.Key != nil && *bucket.Key == name {
+				return bucket
+			}
+		}
+		t.Fatalf("metric missed group %q: %+v", name, result.Buckets)
+		return store.PanoramaMetricBucket{}
+	}
+	value := func(bucket store.PanoramaMetricBucket, id, expected string) {
+		t.Helper()
+		raw := bucket.Values[id]
+		if raw == nil {
+			t.Fatalf("missing metric %s for group %+v", id, bucket)
+		}
+		got, parsed := new(big.Rat).SetString(*raw)
+		want, valid := new(big.Rat).SetString(expected)
+		if !parsed || !valid || got.Cmp(want) != 0 {
+			t.Fatalf("metric %s = %s, want %s", id, *raw, expected)
+		}
+	}
+	result := query(reader, input)
+	if len(result.Buckets) != 3 {
+		t.Fatalf("grouping lost nil mapping or merged distinct labels: %+v", result)
+	}
+	pending, done, nilBucket := key(result, "待处理"), key(result, "完成"), result.Buckets[2]
+	if pending.RowCount != 2 || done.RowCount != 2 || nilBucket.Key != nil || nilBucket.RowCount != 1 || nilBucket.Values["sum"] != nil {
+		t.Fatalf("metrics widened a source, counted unselected items or exposed private records: %+v", result)
+	}
+	value(pending, "count", "2")
+	value(pending, "sum", "9007199254740993.25")
+	value(pending, "min", "0.25")
+	value(pending, "max", "9007199254740993")
+	value(done, "sum", "-2.5")
+	value(done, "avg", "-2.5")
+	value(nilBucket, "count", "1")
+	projectQuery := input
+	projectQuery.Dimension = &store.PanoramaMetricDimension{Kind: "project"}
+	projects := query(reader, projectQuery)
+	if len(projects.Buckets) != 2 || key(projects, first.ID).RowCount != 3 || key(projects, second.ID).RowCount != 2 {
+		t.Fatalf("project dimension altered record authorization: %+v", projects)
+	}
+	filteredQuery := input
+	filteredQuery.Dimension = nil
+	filteredQuery.Filter = &store.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
+	filteredResult := query(reader, filteredQuery)
+	if len(filteredResult.Buckets) != 1 || filteredResult.Buckets[0].Key != nil || filteredResult.Buckets[0].RowCount != 2 {
+		t.Fatalf("chart filter or grand total scope is incorrect: %+v", filteredResult)
+	}
+	filteredQuery.Search = "nothing matching"
+	empty := query(reader, filteredQuery)
+	if len(empty.Buckets) != 1 || empty.Buckets[0].RowCount != 0 || empty.Buckets[0].Values["sum"] != nil {
+		t.Fatalf("an empty query should produce a zero grand total and null numeric values: %+v", empty)
+	}
+	value(empty.Buckets[0], "count", "0")
+	invalid := input
+	invalid.Measures = []store.PanoramaMetricMeasure{measure("private", "sum", "restricted")}
+	_, err = repo.QueryPanoramaMetrics(ctx, owner, view.ID, invalid)
+	requireStatus(t, err, http.StatusBadRequest)
+	_, err = repo.QueryPanoramaMetrics(ctx, outsider, view.ID, input)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.QueryPanoramaMetrics(ctx, store.Principal{TenantID: owner.TenantID, AppID: "test-app"}, view.ID, input)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	t.Run("measure conditions do not change the bucket scope", func(t *testing.T) {
+		exercisePanoramaConditionalMetrics(t, repo, owner, reader, view, large, small, negative)
+	})
+	t.Run("derived metrics and contributing records", func(t *testing.T) {
+		exercisePanoramaDerivedMetrics(t, repo, owner, reader, view,
+			[2]store.PanoramaViewRecordRef{large, small}, [2]store.PanoramaViewRecordRef{negative, unfilled}, readable)
+	})
+
+	chartInput := store.PanoramaMetricChartInput{Name: "分阶段估算", Query: input}
+	_, err = repo.CreatePanoramaMetricChart(ctx, reader, view.ID, chartInput)
+	requireStatus(t, err, http.StatusForbidden)
+	chart, err := repo.CreatePanoramaMetricChart(ctx, editor, view.ID, chartInput)
+	must(t, err)
+	if !chart.Available || chart.Revision != 1 || chart.Query == nil {
+		t.Fatalf("unexpected saved metric chart: %+v", chart)
+	}
+	list, err := repo.PanoramaMetricCharts(ctx, reader, view.ID)
+	must(t, err)
+	if len(list) != 1 || list[0].ID != chart.ID || !list[0].Available || list[0].Query != nil {
+		t.Fatalf("authorized viewer could not list saved metrics: %+v", list)
+	}
+	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	must(t, err)
+	if saved.ChartRevision != chart.Revision || saved.ViewRevision != view.Revision {
+		t.Fatalf("saved metric response lost either source revision: %+v", saved)
+	}
+	value(key(saved, "待处理"), "sum", "9007199254740993.25")
+	chartInput.Revision, chartInput.Name = chart.Revision, "按阶段汇总"
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
+		CHECK(event_type <> 'space.panorama_metric_chart_updated') NOT VALID`)
+	must(t, err)
+	if _, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput); err == nil {
+		t.Fatal("chart settings committed without their audit event")
+	}
+	retained, err := repo.PanoramaMetricChart(ctx, editor, view.ID, chart.ID)
+	must(t, err)
+	if retained.Revision != chart.Revision || retained.Name != chart.Name {
+		t.Fatalf("outbox failure partially committed chart update: %+v", retained)
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_panorama_metrics_outbox_rollback`)
+	must(t, err)
+	updated, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
+	must(t, err)
+	if updated.Revision != chart.Revision+1 || updated.Name != chartInput.Name {
+		t.Fatalf("saved chart did not update: %+v", updated)
+	}
+	_, err = repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
+	requireStatus(t, err, http.StatusConflict)
+	viewAgain, err := repo.PanoramaView(ctx, owner, view.ID)
+	must(t, err)
+	if viewAgain.Revision != view.Revision {
+		t.Fatalf("editing a chart changed the underlying view revision: %+v", viewAgain)
+	}
+	secondOnly := store.PanoramaMetricChartInput{Name: "第二来源投入", Query: store.PanoramaMetricQueryInput{
+		Measures: []store.PanoramaMetricMeasure{measure("sum", "sum", "second-effort")},
+	}}
+	chart2, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, secondOnly)
+	must(t, err)
+	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	unavailable, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
+	must(t, err)
+	if unavailable.Available || unavailable.Query != nil {
+		t.Fatalf("saved chart exposed a configuration tied to an unavailable source: %+v", unavailable)
+	}
+	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
+	requireStatus(t, err, http.StatusConflict)
+	saved, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	must(t, err)
+	if saved.ChartRevision != updated.Revision || saved.ViewRevision != view.Revision {
+		t.Fatalf("metric calculations used the wrong definition revision: %+v", saved)
+	}
+	pending = key(saved, "待处理")
+	if pending.RowCount != 1 {
+		t.Fatalf("revoked source still affected saved metric: %+v", saved)
+	}
+	value(pending, "sum", "9007199254740993")
+	requireStatus(t, repo.DeletePanoramaMetricChart(ctx, reader, view.ID, chart.ID, updated.Revision), http.StatusForbidden)
+	must(t, repo.DeletePanoramaMetricChart(ctx, editor, view.ID, chart.ID, updated.Revision))
+	_, err = repo.PanoramaMetricChart(ctx, reader, view.ID, chart.ID)
+	requireStatus(t, err, http.StatusNotFound)
+	var entries int
+	var payloads string
+	must(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(string_agg((payload->'data')::text, ''), '') FROM space_config_outbox
+		WHERE (tenant_id,space_id)=($1,$2) AND payload->'data'->>'chartId'=$3`, owner.TenantID, home.ID, chart.ID).Scan(&entries, &payloads))
+	if entries != 3 || strings.Contains(payloads, "measures") || strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
+		t.Fatalf("metric chart events missing or leaked saved criteria: %d %s", entries, payloads)
+	}
+	audit, err := repo.SpaceConfigurationAudit(ctx, owner, home.ID, store.SpaceConfigurationAuditQuery{EventType: "space.panorama_metric_chart_updated"})
+	must(t, err)
+	if len(audit.Items) != 1 || audit.Items[0].Resource == nil || audit.Items[0].Resource.ID != chart.ID {
+		t.Fatalf("shared chart update was not recorded in the space audit: %+v", audit)
+	}
+	auditDetail, err := repo.SpaceConfigurationAuditEvent(ctx, owner, home.ID, audit.Items[0].ID)
+	must(t, err)
+	if len(auditDetail.Details) != 3 || auditDetail.Details["chartId"] != chart.ID || auditDetail.Details["viewId"] != view.ID ||
+		auditDetail.Details["revision"] != updated.Revision {
+		t.Fatalf("space audit did not project safe chart metadata: %+v", auditDetail)
+	}
+	_, err = repo.UpdateSpaceUserGroup(ctx, owner, home.ID, team.ID, store.UpdateTenantPermissionGroupInput{
+		Name: team.Name, Active: true, Revision: team.Revision, MemberIDs: []string{},
+	})
+	must(t, err)
+	_, err = repo.QueryPanoramaMetricChart(ctx, editor, view.ID, chart2.ID)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.CreatePanoramaMetricChart(ctx, editor, view.ID, secondOnly)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+
+	capacity, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{SpaceID: home.ID, Visibility: "private", Name: "分组边界",
+		Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "work"}},
+		Columns: []store.PanoramaViewColumn{column("effort", "估算投入", "amount", first)},
+	})
+	must(t, err)
+	capacityInput := store.PanoramaMetricQueryInput{Search: "Metric bucket fixture", Dimension: &store.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"},
+		Measures: []store.PanoramaMetricMeasure{measure("count", "count", "")}}
+	for i := range 200 {
+		makeRecord(first, "Metric bucket fixture", "pending", strconv.Itoa(i), true)
+	}
+	allowed, err := repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	must(t, err)
+	if len(allowed.Buckets) != 200 {
+		t.Fatalf("metric query did not return all 200 allowed buckets: %d", len(allowed.Buckets))
+	}
+	makeRecord(first, "Metric bucket fixture", "pending", "200", true)
+	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_bucket_limit")
+	makeRecord(first, "Small exponent fixture", "pending", "1e-5000", true)
+	capacityInput.Search = "Small exponent fixture"
+	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_key_limit")
+	capacityInput.Dimension = nil
+	capacityInput.Measures = []store.PanoramaMetricMeasure{measure("sum", "sum", "effort")}
+	_, err = repo.QueryPanoramaMetrics(ctx, owner, capacity.ID, capacityInput)
+	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_value_limit")
+}

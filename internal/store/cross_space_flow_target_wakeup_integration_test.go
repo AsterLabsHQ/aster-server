@@ -1,0 +1,216 @@
+package store_test
+
+import (
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	const direction = store.CrossSpaceSyncSourceToTarget
+	const flowID, gateID = "target-flow", "automatic-gate"
+	project := func(name string, config store.SpaceConfiguration, spaceID string, revision int64) (store.Project, int64) {
+		t.Helper()
+		if spaceID == "" {
+			space, err := repo.CreateSpace(ctx, owner, name+"空间")
+			must(t, err)
+			spaceID = space.ID
+			config.Revision = 1
+			release := publishAccessPolicyRelease(t, repo, owner, spaceID, config)
+			revision = release.Revision
+		}
+		item, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: revision})
+		must(t, err)
+		return item, revision
+	}
+	sourceConfig := sampleSpaceConfiguration()
+	source1, release := project("来源甲", sourceConfig, "", 0)
+	source2, _ := project("来源乙", sourceConfig, source1.SpaceID, release)
+	targetConfig := sampleSpaceConfiguration()
+	targetConfig.Types[0].WorkflowIDs = append(targetConfig.Types[0].WorkflowIDs, flowID)
+	targetConfig.Workflows = append(targetConfig.Workflows, store.SpaceWorkflow{ID: flowID, Key: flowID, Name: "接收流程", InitialStatusID: "draft",
+		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
+			{ID: "done", Name: "已完成", Category: "done"}},
+		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.SpaceWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
+				{ID: gateID, Name: "自动门禁", Completion: "automatic"},
+				{ID: "review", Name: "人工复核", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{gateID}}},
+			Edges: []store.SpaceNodeEdge{{From: "prepare", To: gateID}, {From: gateID, To: "review"}},
+		}})
+	target, _ := project("接收项目", targetConfig, "", 0)
+	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source1.SpaceID, store.CreateCrossSpaceRelationInput{
+		Name: "跨项目门禁", ReverseName: "门禁来源",
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source1.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{flowID}},
+	})
+	must(t, err)
+	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source1.SpaceID, relation.ID, direction,
+		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+	must(t, err)
+	_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+		Rules: []store.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: store.CrossSpaceFlowPrerequisite,
+			Source: store.CrossSpaceFlowSource{WorkflowID: "regular", Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
+			Target: store.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: gateID}}},
+	})
+	must(t, err)
+	create := func(projectID, workflow, title string) store.Record {
+		t.Helper()
+		input := store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow}
+		if workflow == flowID {
+			input.RoleAssignments = map[string][]string{"qa": {owner.MemberID}}
+		}
+		item, err := repo.CreateRecord(ctx, owner, projectID, input, "")
+		must(t, err)
+		return item
+	}
+	link := func(projectID, sourceID, targetID string) store.CrossSpaceRecordLink {
+		t.Helper()
+		item, err := repo.CreateCrossSpaceRecordLink(ctx, owner, projectID, sourceID, store.CreateCrossSpaceRecordLinkInput{
+			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: targetID,
+		})
+		must(t, err)
+		return item
+	}
+	finish := func(projectID string, source store.Record) {
+		t.Helper()
+		status := "closed"
+		_, err := repo.UpdateRecord(ctx, owner, projectID, source.ID, store.UpdateRecordInput{Revision: source.Revision, Status: &status})
+		must(t, err)
+	}
+	flow := func(recordID string) store.RecordNodeFlow {
+		t.Helper()
+		current, err := repo.RecordNodeFlow(ctx, owner, target.ID, recordID)
+		must(t, err)
+		return current
+	}
+	act := func(recordID, nodeID, action, returnTo string) {
+		t.Helper()
+		current := flow(recordID)
+		node := requireNodeState(t, current, nodeID, "active")
+		input := store.RecordNodeActionInput{Revision: current.Revision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
+		if returnTo != "" {
+			input.Reason = "复核后重新启动"
+		}
+		_, err := repo.ActOnRecordNode(ctx, owner, target.ID, recordID, nodeID, input)
+		must(t, err)
+	}
+	drain := func(expected int) {
+		t.Helper()
+		for i := 0; i <= expected; i++ {
+			worked, err := repo.RunNextCrossSpaceSync(ctx)
+			must(t, err)
+			if worked != (i < expected) {
+				t.Fatalf("worker job %d processed=%v; expected %d jobs", i, worked, expected)
+			}
+		}
+	}
+	count := func(recordID string, attempt int, event, status, code string) int {
+		t.Helper()
+		var n int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM cross_space_sync_jobs job
+			JOIN audit_events e ON (e.tenant_id,e.project_id,e.id)=(job.tenant_id,job.target_project_id,job.target_event_id)
+			WHERE (job.tenant_id,job.target_project_id,job.target_record_id,job.target_node_attempt) = ($1,$2,$3,$4)
+			AND job.source_event_id IS NULL AND (e.event_type,job.status,job.code)=($5,$6,$7)`,
+			owner.TenantID, target.ID, recordID, attempt, event, status, code).Scan(&n))
+		return n
+	}
+	first := create(source1.ID, "regular", "已完成来源甲")
+	second := create(source2.ID, "regular", "已完成来源乙")
+	receiver := create(target.ID, flowID, "晚到达")
+	link(source1.ID, first.ID, receiver.ID)
+	link(source2.ID, second.ID, receiver.ID)
+	finish(source1.ID, first)
+	finish(source2.ID, second)
+	drain(0)
+	act(receiver.ID, "prepare", "confirm", "")
+	if n := count(receiver.ID, 1, "work_item.node_activated", "pending", ""); n != 2 {
+		t.Fatalf("target arrival queued %d jobs for two distinct source projects", n)
+	}
+	originTx, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer originTx.Rollback()
+	_, err = originTx.ExecContext(ctx, `SELECT id FROM projects WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, owner.TenantID, source2.ID)
+	must(t, err)
+	worked, err := repo.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	if !worked {
+		t.Fatal("target arrival lost its wakeup")
+	}
+	worked, err = repo.RunNextCrossSpaceSync(ctx)
+	must(t, err)
+	if worked {
+		t.Fatal("receiver wakeup consumed a candidate while its source project was locked")
+	}
+	must(t, originTx.Rollback())
+	requireNodeState(t, flow(receiver.ID), gateID, "completed")
+	act(receiver.ID, "review", "return", gateID)
+	requireNodeState(t, flow(receiver.ID), gateID, "active")
+	drain(3)
+	requireNodeState(t, flow(receiver.ID), gateID, "completed")
+	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "target_node_attempt_changed") != 1 ||
+		count(receiver.ID, 2, "work_item.node_activated", "succeeded", "applied") != 1 {
+		t.Fatal("reopened attempt did not receive a new wakeup or stale attempt was applied")
+	}
+
+	receiver = create(target.ID, flowID, "移除阻塞项")
+	blocker := create(source2.ID, "regular", "尚未完成来源")
+	blockedEdge := link(source2.ID, blocker.ID, receiver.ID)
+	link(source1.ID, first.ID, receiver.ID)
+	act(receiver.ID, "prepare", "confirm", "")
+	drain(2)
+	requireNodeState(t, flow(receiver.ID), gateID, "active")
+	must(t, repo.DeleteCrossSpaceRecordLink(ctx, owner, source2.ID, blocker.ID, blockedEdge.ID))
+	drain(1)
+	requireNodeState(t, flow(receiver.ID), gateID, "completed")
+	if count(receiver.ID, 1, "work_item.cross_space_unlinked", "succeeded", "applied") != 1 {
+		t.Fatal("unlink did not recheck remaining prerequisites")
+	}
+
+	receiver = create(target.ID, flowID, "迁移重开轮次")
+	link(source1.ID, first.ID, receiver.ID)
+	act(receiver.ID, "prepare", "confirm", "")
+	before, err := repo.Config(ctx, owner, target.ID)
+	must(t, err)
+	draft, err := repo.SpaceDraft(ctx, owner, target.SpaceID)
+	must(t, err)
+	for i := range draft.Workflows {
+		if draft.Workflows[i].ID == flowID {
+			draft.Workflows[i].Name = "新版接收流程"
+		}
+	}
+	v2 := publishAccessPolicyRelease(t, repo, owner, target.SpaceID, draft)
+	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, before.Revision, v2.Revision)
+	must(t, err)
+	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
+		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: flow(receiver.ID).Revision}}}
+	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, target.ID, input)
+	must(t, err)
+	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, target.ID, input, preview.PreviewHash)
+	must(t, err)
+	migratedAttempt := requireNodeState(t, flow(receiver.ID), gateID, "active").Attempt
+	drain(2)
+	requireNodeState(t, flow(receiver.ID), gateID, "completed")
+	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "definition_changed") != 1 ||
+		count(receiver.ID, migratedAttempt, "work_item.workflow_migrated", "succeeded", "applied") != 1 {
+		t.Fatal("migration did not obsolete the old wake and check the migrated attempt")
+	}
+
+	receiver = create(target.ID, flowID, "授权已撤销")
+	link(source1.ID, first.ID, receiver.ID)
+	act(receiver.ID, "prepare", "confirm", "")
+	_, err = repo.SetCrossSpaceFlowGrant(ctx, owner, source1.SpaceID, relation.ID, direction,
+		store.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
+	must(t, err)
+	drain(1)
+	requireNodeState(t, flow(receiver.ID), gateID, "active")
+	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "authorization_changed") != 1 {
+		t.Fatal("revoked target wake applied or did not emit a generic skip reason")
+	}
+}

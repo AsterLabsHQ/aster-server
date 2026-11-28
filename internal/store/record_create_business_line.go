@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+)
+
+const (
+	businessLineDefaultUnavailable = "business_line_default_unavailable"
+	businessLineDefaultAmbiguous   = "business_line_default_ambiguous"
+)
+
+type createBusinessLineChoice struct {
+	lineID           string
+	skipDefault      bool
+	expectedRevision *int64
+}
+
+type createBusinessLineSelection struct {
+	id                  string
+	spaceID             string
+	routingKey          string
+	ancestorRoutingKeys []string
+}
+
+func (input CreateRecordInput) businessLineChoice() createBusinessLineChoice {
+	return createBusinessLineChoice{
+		lineID: input.BusinessLineID, skipDefault: input.SkipBusinessLineDefault,
+		expectedRevision: input.ExpectedBusinessLineDirectoryRevision,
+	}
+}
+
+func resolveProjectCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	policy *SpaceBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
+	if choice.lineID == "" && !choice.skipDefault && choice.expectedRevision == nil &&
+		(policy == nil || policy.DefaultRoutingKey == "") {
+		return createBusinessLineSelection{}, requireCreateBusinessLine(policy, values)
+	}
+	var spaceID string
+	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, tenantID, projectID).Scan(&spaceID); err != nil {
+		return createBusinessLineSelection{}, err
+	}
+	return resolveSpaceCreateBusinessLine(ctx, tx, tenantID, spaceID, policy, values, choice, write)
+}
+
+func resolveSpaceCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
+	policy *SpaceBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
+	if policy != nil && policy.CreateMode == spaceBusinessLineCreateHidden && (choice.lineID != "" || choice.skipDefault) {
+		return createBusinessLineSelection{}, &Error{Status: 403, Code: "business_line_create_field_hidden", Message: "当前创建表单由空间配置业务线"}
+	}
+	if choice.skipDefault && (choice.lineID != "" || policy == nil || policy.DefaultRoutingKey == "") {
+		return createBusinessLineSelection{}, invalid("invalid_business_line_default_choice", "仅在使用可见的业务线默认值时可以选择不采用默认值")
+	}
+	if choice.expectedRevision != nil && (*choice.expectedRevision < 0 || (policy == nil && choice.lineID == "")) {
+		return createBusinessLineSelection{}, invalid("invalid_revision", "预期目录修订号须为非负整数，并与业务线选择或表单配置一同使用")
+	}
+	useDefault := choice.lineID == "" && !choice.skipDefault && policy != nil && policy.DefaultRoutingKey != ""
+	if choice.lineID == "" && !useDefault && choice.expectedRevision == nil {
+		return createBusinessLineSelection{}, requireCreateBusinessLine(policy, values)
+	}
+
+	revision, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, write)
+	if err != nil {
+		return createBusinessLineSelection{}, err
+	}
+	if err := ensureCurrentBusinessLineDirectoryRevision(revision, choice.expectedRevision); err != nil {
+		return createBusinessLineSelection{}, err
+	}
+	if choice.lineID != "" {
+		if revision == 0 {
+			return createBusinessLineSelection{}, unavailableBusinessLine()
+		}
+		routing, _, err := readActiveBusinessLineRouting(ctx, tx, tenantID, spaceID, choice.lineID)
+		if err != nil {
+			return createBusinessLineSelection{}, err
+		}
+		return createBusinessLineSelection{id: choice.lineID, routingKey: routing.key, spaceID: spaceID, ancestorRoutingKeys: routing.ancestors}, nil
+	}
+	if useDefault {
+		if revision == 0 {
+			return createBusinessLineSelection{}, createBusinessLineDefaultError(businessLineDefaultUnavailable)
+		}
+		directory, err := readBusinessLineDirectory(ctx, tx, tenantID, spaceID, false)
+		if err != nil {
+			return createBusinessLineSelection{}, err
+		}
+		match, issue := defaultBusinessLine(directory.Items, policy.DefaultRoutingKey)
+		if issue != "" {
+			return createBusinessLineSelection{}, createBusinessLineDefaultError(issue)
+		}
+		return createBusinessLineSelection{id: match.ID, routingKey: match.RoutingKey, spaceID: spaceID,
+			ancestorRoutingKeys: businessLineAncestorRoutingKeys(directory.Items, match)}, nil
+	}
+	return createBusinessLineSelection{}, requireCreateBusinessLine(policy, values)
+}
+
+func readCreateBusinessLineDirectoryRevision(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, write bool) (int64, error) {
+	query := businessLineDirectoryRevisionSQL
+	if write {
+		// Lock the shared head before reading effective activity and routing.
+		// A missing head represents the empty revision.
+		query += ` FOR SHARE`
+	}
+	var revision int64
+	err := tx.QueryRowContext(ctx, query, tenantID, spaceID).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return revision, err
+}
+
+func ensureCurrentBusinessLineDirectoryRevision(revision int64, expected *int64) error {
+	if expected != nil && revision != *expected {
+		return conflict("stale_business_line_directory_revision", "业务线目录已更新，请刷新表单后重试")
+	}
+	return nil
+}
+
+func checkTaskTemplateBusinessLineDirectory(ctx context.Context, tx *sql.Tx, tenantID, projectID string, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	var spaceID string
+	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`, tenantID, projectID).Scan(&spaceID); err != nil {
+		return err
+	}
+	revision, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, true)
+	if err != nil {
+		return err
+	}
+	return ensureCurrentBusinessLineDirectoryRevision(revision, expected)
+}
+
+func defaultBusinessLine(items []BusinessLine, key string) (BusinessLine, string) {
+	if key == "" {
+		return BusinessLine{}, ""
+	}
+	var match BusinessLine
+	for _, item := range items {
+		if !item.EffectiveActive || item.RoutingKey != key {
+			continue
+		}
+		if match.ID != "" {
+			return BusinessLine{}, businessLineDefaultAmbiguous
+		}
+		match = item
+	}
+	if match.ID == "" {
+		return BusinessLine{}, businessLineDefaultUnavailable
+	}
+	return match, ""
+}
+
+func createBusinessLineDefaultError(code string) error {
+	if code == businessLineDefaultAmbiguous {
+		return conflict(code, "业务线默认规则匹配到多条已启用的业务线")
+	}
+	return conflict(code, "业务线默认规则尚未匹配到已启用的业务线")
+}
+
+func requireCreateBusinessLine(policy *SpaceBusinessLineForm, values map[string]json.RawMessage) error {
+	if policy.required(values) {
+		return invalid("business_line_required", "请填写业务线")
+	}
+	return nil
+}
+
+func generatedRecordNeedsBusinessLine(policy *SpaceBusinessLineForm, values map[string]json.RawMessage, runtimeFields []string) bool {
+	return policy != nil && policy.DefaultRoutingKey == "" &&
+		(requireCreateBusinessLine(policy, values) != nil ||
+			(policy.RequiredWhen != nil && slices.Contains(runtimeFields, policy.RequiredWhen.FieldID)))
+}
+
+func generatedBusinessLineRoutingKey(kind SpaceType) string {
+	if kind.BusinessLineForm != nil {
+		return kind.BusinessLineForm.DefaultRoutingKey
+	}
+	return ""
+}

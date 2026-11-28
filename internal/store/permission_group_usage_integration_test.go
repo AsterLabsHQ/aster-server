@@ -1,0 +1,286 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
+	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	ordinary := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
+	foreign := permissionGroupFixture(t, db, repo, owner)
+	space, err := repo.CreateSpace(ctx, owner, "权限组来源")
+	must(t, err)
+	sibling, err := repo.CreateSpace(ctx, owner, "邻接空间")
+	must(t, err)
+	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceAdmin.MemberID, "admin")
+	must(t, err)
+	_, err = repo.SetSpaceMember(ctx, owner, space.ID, ordinary.MemberID, "member")
+	must(t, err)
+	group, err := repo.CreateSpaceUserGroup(ctx, owner, space.ID, store.CreateTenantPermissionGroupInput{
+		Name: "采购组", MemberIDs: []string{ordinary.MemberID},
+	})
+	must(t, err)
+	alternate, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{
+		Name: "映射到全局组", MemberIDs: []string{ordinary.MemberID},
+	})
+	must(t, err)
+	foreignGroup, err := repo.CreateSpaceUserGroup(ctx, owner, sibling.ID, store.CreateTenantPermissionGroupInput{Name: "相邻空间组"})
+	must(t, err)
+
+	const privatePolicyValue = "hidden-condition-payload-marker"
+	makeDefinition := func(typeName string) store.SpaceConfiguration {
+		return store.SpaceConfiguration{Revision: 1,
+			Fields: []store.SpaceField{
+				{ID: "report", Key: "report", Name: "报价记录", Kind: "text"},
+				{ID: "classification", Key: "classification", Name: "业务分类", Kind: "text"},
+			},
+			Types: []store.SpaceType{{ID: "order", Key: "order", Name: typeName, ReadGroupIDs: []string{group.ID},
+				FieldBindings: []store.SpaceFieldBinding{{FieldID: "report", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}, {FieldID: "classification"}},
+				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "restricted-orders", Name: "限制订单可见性", Match: "all", GroupIDs: []string{group.ID},
+					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "classification", Operator: "equals", Value: json.RawMessage(`"` + privatePolicyValue + `"`)}},
+				}},
+				ActionPolicy: &store.WorkItemActionPolicy{
+					Create: &store.WorkItemActionRule{GroupIDs: []string{group.ID}},
+					Export: &store.WorkItemActionRule{GroupIDs: []string{group.ID}},
+				},
+			}},
+		}
+	}
+	shared := makeDefinition("共享发布的订单")
+	published := publishAccessPolicyRelease(t, repo, owner, space.ID, shared)
+	sharedDraft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	must(t, err)
+	sharedDraft.Types[0].Name = "共享草稿中的订单"
+	sharedDraft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, sharedDraft)
+	must(t, err)
+
+	createProject := func(name string, mappings map[string]string) store.Project {
+		t.Helper()
+		input := store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: published.Revision, GroupMappings: mappings}
+		preview, err := repo.PreviewProjectCreation(ctx, owner, input)
+		must(t, err)
+		if !preview.CanCreate {
+			t.Fatalf("project fixture cannot be created: %+v", preview)
+		}
+		input.PreviewHash = preview.PreviewHash
+		project, err := repo.CreateProject(ctx, owner, input)
+		must(t, err)
+		return project
+	}
+	owned := createProject("可管理的本地定义项目", nil)
+	hidden := createProject("hidden-project-name-marker", nil)
+	mapped := createProject("已映射权限组的项目", map[string]string{group.ID: alternate.ID})
+	empty, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID})
+	must(t, err)
+	for _, project := range []store.Project{owned, mapped, empty} {
+		_, err = repo.SetProjectMember(ctx, owner, project.ID, spaceAdmin.MemberID, "admin")
+		must(t, err)
+	}
+	_, err = repo.SetProjectMember(ctx, owner, owned.ID, projectAdmin.MemberID, "admin")
+	must(t, err)
+
+	projectDraft, err := repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
+	must(t, err)
+	projectDraft, err = repo.SaveProjectDefinitionDraft(ctx, owner, owned.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: projectDraft.Revision, BaseProjectRevision: projectDraft.BaseProjectRevision,
+		Configuration: makeDefinition("项目现用的自有订单定义"),
+	})
+	must(t, err)
+	projectCurrent, err := repo.PublishProjectDefinitionDraft(ctx, owner, owned.ID, store.PublishProjectDefinitionDraftInput{
+		Revision: projectDraft.Revision, BaseProjectRevision: projectDraft.BaseProjectRevision,
+	})
+	must(t, err)
+	projectCurrent.Modules = []store.Module{{ID: "orders", TypeID: "order", Name: "订单入口", VisibleGroupIDs: []string{group.ID}}}
+	projectCurrent, err = repo.PublishConfig(ctx, owner, owned.ID, projectCurrent)
+	must(t, err)
+	projectDraft, err = repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
+	must(t, err)
+	projectDraft, err = repo.SaveProjectDefinitionDraft(ctx, owner, owned.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: projectDraft.Revision, BaseProjectRevision: projectCurrent.Revision,
+		Configuration: makeDefinition("项目草稿中的订单定义"),
+	})
+	must(t, err)
+
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+		Name: "空间模板", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true,
+	})
+	must(t, err)
+	templateDefinition := makeDefinition("模板发布的订单")
+	modules := []store.Module{{ID: "template-orders", TypeID: "order", Name: "模板订单入口", VisibleGroupIDs: []string{group.ID}}}
+	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &templateDefinition, Modules: &modules,
+	})
+	must(t, err)
+	templateRelease, err := repo.PublishTemplateDraft(ctx, owner, template.ID, templateDraft.DraftRevision)
+	must(t, err)
+	templateDefinition.Types[0].Name = "模板草稿中的订单"
+	templateDraft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: templateDraft.DraftRevision, Name: "待发布模板名称", SpaceConfiguration: &templateDefinition,
+	})
+	must(t, err)
+
+	list := func(actor store.Principal, groupID string, query store.PermissionGroupUsageQuery) store.PermissionGroupUsagePage {
+		t.Helper()
+		page, err := repo.SpacePermissionGroupUsage(ctx, actor, space.ID, groupID, query)
+		must(t, err)
+		return page
+	}
+	query := store.PermissionGroupUsageQuery{Limit: 1}
+	first := list(spaceAdmin, group.ID, query)
+	if first.GroupID != group.ID || !first.Active || first.NextCursor == "" || len(first.Items) != 1 {
+		t.Fatalf("expected the first authorized source and cursor: %+v", first)
+	}
+	for _, check := range []struct {
+		actor store.Principal
+		group string
+		kind  string
+	}{{owner, group.ID, ""}, {spaceAdmin, alternate.ID, ""}, {spaceAdmin, group.ID, "template"}} {
+		_, err := repo.SpacePermissionGroupUsage(ctx, check.actor, space.ID, check.group,
+			store.PermissionGroupUsageQuery{Cursor: first.NextCursor, SourceKind: check.kind})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	}
+	query.Cursor = first.NextCursor
+	sources := slices.Clone(first.Items)
+	sawEmptyContinuation := false
+	for i := 0; query.Cursor != ""; i++ {
+		if i >= 12 {
+			t.Fatal("source cursor did not terminate")
+		}
+		page := list(spaceAdmin, group.ID, query)
+		if len(page.Items) > 1 || page.NextCursor == query.Cursor {
+			t.Fatalf("source scan exceeded its bound or repeated a cursor: %+v", page)
+		}
+		sawEmptyContinuation = sawEmptyContinuation || (len(page.Items) == 0 && page.NextCursor != "")
+		sources = append(sources, page.Items...)
+		query.Cursor = page.NextCursor
+	}
+	if len(sources) != 6 || !sawEmptyContinuation {
+		t.Fatalf("expected six distinct authorized matching versions and a bounded unmatched scan: %+v", sources)
+	}
+	expected := []struct {
+		kind, id, state, typeName string
+		revision                  int64
+		module                    bool
+	}{
+		{"space", space.ID, "draft", "共享草稿中的订单", sharedDraft.Revision, false},
+		{"space", space.ID, "published", "共享发布的订单", published.Revision, false},
+		{"project", owned.ID, "current", "项目现用的自有订单定义", projectCurrent.Revision, true},
+		{"project", owned.ID, "draft", "项目草稿中的订单定义", projectDraft.Revision, false},
+		{"template", template.ID, "draft", "模板草稿中的订单", templateDraft.DraftRevision, true},
+		{"template", template.ID, "published", "模板发布的订单", templateRelease.Revision, true},
+	}
+	for _, target := range expected {
+		i := slices.IndexFunc(sources, func(source store.PermissionGroupUsageSource) bool {
+			return source.Kind == target.kind && source.ID == target.id && source.State == target.state
+		})
+		if i < 0 || sources[i].Revision != target.revision {
+			t.Fatalf("missing source version %+v in %+v", target, sources)
+		}
+		refs := sources[i].References
+		want := []string{"type_read", "conditional_row_visibility", "field_read", "field_write", "create", "export"}
+		if target.module {
+			want = append(want, "module_visibility")
+		}
+		var actual []string
+		for _, ref := range refs {
+			if ref.TypeID != "order" || ref.TypeName != target.typeName || ref.TargetID == "" || ref.TargetName == "" {
+				t.Fatalf("reference lost its exact configured location: %+v", ref)
+			}
+			actual = append(actual, ref.Permission)
+		}
+		slices.Sort(actual)
+		slices.Sort(want)
+		if !slices.Equal(actual, want) {
+			t.Fatalf("incorrect permissions for %+v: %+v", target, refs)
+		}
+	}
+	raw, err := json.Marshal(sources)
+	must(t, err)
+	for _, secret := range []string{privatePolicyValue, hidden.ID, hidden.Name, "conditions", "memberIds"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("usage projection exposed %q: %s", secret, raw)
+		}
+	}
+	alternateUsage := list(spaceAdmin, alternate.ID, store.PermissionGroupUsageQuery{SourceKind: "project"})
+	if len(alternateUsage.Items) != 1 || alternateUsage.Items[0].ID != mapped.ID || len(alternateUsage.Items[0].References) != 6 {
+		t.Fatalf("project group mapping did not use the currently effective target group: %+v", alternateUsage)
+	}
+	_, err = repo.SpacePermissionGroupUsage(ctx, owner, space.ID, foreignGroup.ID, store.PermissionGroupUsageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
+	for _, check := range []struct {
+		actor store.Principal
+		code  int
+	}{{ordinary, http.StatusForbidden}, {projectAdmin, http.StatusNotFound}, {foreign, http.StatusNotFound},
+		{store.Principal{TenantID: owner.TenantID, AppID: "app"}, http.StatusForbidden}} {
+		_, err = repo.SpacePermissionGroupUsage(ctx, check.actor, space.ID, group.ID, store.PermissionGroupUsageQuery{})
+		requireStatus(t, err, check.code)
+	}
+	_, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
+	})
+	must(t, err)
+
+	server := kratoshttp.NewServer()
+	const token = "permission-usage-http-fixture-token"
+	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: spaceAdmin.TenantID, MemberID: spaceAdmin.MemberID, BearerToken: token}))
+	req := httptest.NewRequest(http.MethodGet, "/open/v1/spaces/"+space.ID+"/permission-groups/"+group.ID+"/usage?sourceKind=project", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, req)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("admin HTTP did not expose the scoped no-store usage response: %d %s", response.Code, response.Body)
+	}
+	var inactive store.PermissionGroupUsagePage
+	must(t, json.Unmarshal(response.Body.Bytes(), &inactive))
+	if inactive.Active || len(inactive.Items) != 2 {
+		t.Fatalf("disabled group lost its configured locations: %+v", inactive)
+	}
+	_, err = repo.SetProjectMember(ctx, owner, owned.ID, spaceAdmin.MemberID, "viewer")
+	must(t, err)
+	if demoted := list(spaceAdmin, group.ID, store.PermissionGroupUsageQuery{SourceKind: "project"}); len(demoted.Items) != 0 {
+		t.Fatalf("space administrator retained inspection after project role was removed: %+v", demoted)
+	}
+
+	inherited := store.Principal{TenantID: owner.TenantID, MemberID: "fang"}
+	directory, err := repo.ReplaceOrganizationDirectory(ctx, owner, store.OrganizationDirectoryInput{
+		Departments: []store.OrganizationDepartmentInput{{Key: "group-review", Name: "权限配置复核", Active: true,
+			MemberIDs: []string{inherited.MemberID}}},
+	})
+	must(t, err)
+	grants, err := repo.ReplaceSpaceDepartmentGrants(ctx, owner, space.ID, store.SpaceDepartmentGrantsInput{
+		AdminDepartmentIDs: []string{directory.Departments[0].ID}, MemberDepartmentIDs: []string{},
+	})
+	must(t, err)
+	inheritedView := list(inherited, group.ID, store.PermissionGroupUsageQuery{})
+	if len(inheritedView.Items) != 4 || slices.ContainsFunc(inheritedView.Items, func(item store.PermissionGroupUsageSource) bool {
+		return item.Kind == "project"
+	}) {
+		t.Fatalf("inherited space admin got incorrect source scope: %+v", inheritedView)
+	}
+	inheritedFirst := list(inherited, group.ID, store.PermissionGroupUsageQuery{Limit: 1})
+	_, err = repo.ReplaceSpaceDepartmentGrants(ctx, owner, space.ID, store.SpaceDepartmentGrantsInput{
+		Revision: grants.Revision, AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{},
+	})
+	must(t, err)
+	_, err = repo.SpacePermissionGroupUsage(ctx, inherited, space.ID, group.ID, store.PermissionGroupUsageQuery{Cursor: inheritedFirst.NextCursor})
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+
+	_, err = repo.SetSpaceMember(ctx, owner, space.ID, spaceAdmin.MemberID, "member")
+	must(t, err)
+	_, err = repo.SpacePermissionGroupUsage(ctx, spaceAdmin, space.ID, group.ID, store.PermissionGroupUsageQuery{Cursor: first.NextCursor})
+	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
+}

@@ -1,0 +1,143 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	sourceAdmin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	targetAdmin := store.Principal{TenantID: sourceAdmin.TenantID, MemberID: "zhou"}
+	source, err := repo.CreateSpace(ctx, sourceAdmin, "需求空间")
+	must(t, err)
+	target, err := repo.CreateSpace(ctx, targetAdmin, "交付空间")
+	must(t, err)
+	_, err = repo.SetSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID, "member")
+	must(t, err)
+	group, err := repo.CreateTenantPermissionGroup(ctx, sourceAdmin, store.CreateTenantPermissionGroupInput{
+		Name: "保密交付", MemberIDs: []string{"chen"},
+	})
+	must(t, err)
+
+	canonical := sampleSpaceConfiguration()
+	canonical.Revision = 1
+	canonical.Types[1].ReadGroupIDs = []string{group.ID}
+	draft, err := repo.SaveSpaceDraft(ctx, sourceAdmin, source.ID, canonical)
+	must(t, err)
+	_, err = repo.PublishSpaceDraft(ctx, sourceAdmin, source.ID, draft.Revision)
+	must(t, err)
+	identity, err := repo.CreateTemplate(ctx, targetAdmin, store.CreateTemplateInput{
+		Name: "独立交付模板", SpaceID: target.ID, DraftOnly: true, IndependentDefinitions: true,
+	})
+	must(t, err)
+	independent := sampleSpaceConfiguration()
+	independent.Types[0].ReadGroupIDs = []string{group.ID}
+	templateDraft, err := repo.SaveTemplateDraft(ctx, targetAdmin, identity.ID, store.SaveProjectTemplateDraftInput{
+		Name: identity.Name, DraftRevision: 1, SpaceConfiguration: &independent,
+	})
+	must(t, err)
+	_, err = repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, templateDraft.DraftRevision)
+	must(t, err)
+
+	limit := 2
+	input := store.CreateCrossSpaceRelationInput{
+		Name: "  交付缺陷  ", ReverseName: "所属需求", SourceMax: &limit,
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "requirement"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, TemplateID: identity.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+	}
+	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
+	group, err = repo.UpdateTenantPermissionGroup(ctx, sourceAdmin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID},
+	})
+	must(t, err)
+	wrongFlow := input
+	wrongFlow.Target.WorkflowIDs = []string{"unknown"}
+	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, wrongFlow)
+	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
+	wrongFamily := input
+	wrongFamily.Target.TemplateID = ""
+	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, wrongFamily)
+	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
+	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id,name) VALUES ('outside-relation-tenant','另一组织');
+		INSERT INTO spaces (tenant_id,id,name) VALUES ('outside-relation-tenant','outside-relation-space','另一空间')`)
+	must(t, err)
+	foreign := input
+	foreign.Target.SpaceID = "outside-relation-space"
+	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, foreign)
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+
+	relation, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	must(t, err)
+	if relation.State != "pending" || relation.Revision != 1 || relation.Name != "交付缺陷" ||
+		relation.Target.TemplateID != identity.ID || !slices.Equal(relation.Target.WorkflowIDs, []string{"hotfix", "regular"}) {
+		t.Fatalf("incorrect proposed relation: %+v", relation)
+	}
+	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
+	requireDomainError(t, err, http.StatusConflict, "duplicate_cross_space_relation")
+	_, err = repo.CrossSpaceRelations(ctx, sourceAdmin, target.ID)
+	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
+	_, err = repo.AcceptCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, relation.Revision)
+	requireDomainError(t, err, http.StatusForbidden, "cross_space_relation_target_required")
+	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+	_, err = repo.SetSpaceMember(ctx, sourceAdmin, source.ID, targetAdmin.MemberID, "member")
+	must(t, err)
+	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
+	_, err = repo.UpdateTenantPermissionGroup(ctx, sourceAdmin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID, targetAdmin.MemberID},
+	})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT reject_cross_space_accept
+		CHECK (event_type <> 'space.cross_space_relation_accepted')`)
+	must(t, err)
+	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	var enqueueError *pgconn.PgError
+	if !errors.As(err, &enqueueError) || enqueueError.ConstraintName != "reject_cross_space_accept" {
+		t.Fatalf("unexpected acceptance failure: %v", err)
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT reject_cross_space_accept`)
+	must(t, err)
+	relations, err := repo.CrossSpaceRelations(ctx, targetAdmin, target.ID)
+	must(t, err)
+	if len(relations) != 1 || relations[0].Revision != relation.Revision || relations[0].State != "pending" {
+		t.Fatalf("failed event changed relationship: %+v", relations)
+	}
+	active, err := repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
+	must(t, err)
+	if active.State != "active" || active.Revision != 2 {
+		t.Fatalf("incorrect accepted relation: %+v", active)
+	}
+	must(t, repo.RemoveSpaceMember(ctx, targetAdmin, target.ID, sourceAdmin.MemberID))
+	_, err = repo.RevokeCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, relation.Revision)
+	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")
+	revoked, err := repo.RevokeCrossSpaceRelation(ctx, sourceAdmin, source.ID, relation.ID, active.Revision)
+	must(t, err)
+	if revoked.State != "revoked" || revoked.Revision != 3 {
+		t.Fatalf("incorrect revoked relation: %+v", revoked)
+	}
+	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, revoked.Revision)
+	requireDomainError(t, err, http.StatusConflict, "invalid_cross_space_relation_state")
+	for _, side := range []string{source.ID, target.ID} {
+		var events, audits int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox
+			WHERE tenant_id = $1 AND space_id = $2 AND payload->'resource'->>'id' = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&events))
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events
+			WHERE tenant_id = $1 AND space_id = $2 AND details->>'relationId' = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&audits))
+		if events != 3 || audits != 3 {
+			t.Fatalf("unexpected audit and event counts for %s: %d %d", side, audits, events)
+		}
+	}
+}

@@ -1,0 +1,429 @@
+package store_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "循环期限自动化")
+	must(t, err)
+	definition := batchWorkflowMigrationConfiguration()
+	definition.Fields = append(definition.Fields,
+		store.SpaceField{ID: "allow_run", Key: "allow_run", Name: "允许处理", Kind: "boolean"},
+		store.SpaceField{ID: "stop", Key: "stop", Name: "停止循环", Kind: "boolean"},
+		store.SpaceField{ID: "secret_stop", Key: "secret_stop", Name: "内部停止标记", Kind: "boolean"},
+	)
+	definition.Types[1].RoleIDs = []string{"qa"}
+	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{
+		{FieldID: "evidence"}, {FieldID: "allow_run"}, {FieldID: "stop"}, {FieldID: "secret_stop", ReadRoleIDs: []string{"qa"}},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "日期循环验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	installed := installLinkTestApplication(t, repo, admin, project, "循环日期执行者", "editor", scopes)
+	server := kratoshttp.NewServer()
+	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	request := func(method, route string, body any, want int) []byte {
+		t.Helper()
+		var content []byte
+		if body != nil {
+			var err error
+			content, err = json.Marshal(body)
+			must(t, err)
+		}
+		req := httptest.NewRequest(method, "/open/v1/projects/"+project.ID+"/automation-rules/"+route, bytes.NewReader(content))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		if response.Code != want {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, route, response.Code, want, response.Body)
+		}
+		return response.Body.Bytes()
+	}
+	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
+	create := func(title string, sourceDate time.Time) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: "issue", Title: title, Schedule: &store.Schedule{DueDate: sourceDate.Format(time.DateOnly)},
+		}, "")
+		must(t, err)
+		return record
+	}
+	active := create("启用规则前创建的工作项", day)
+	old := create("启用前已错过首期的工作项", day.AddDate(0, 0, -30))
+	deadline := &store.AutomationDeadline{Source: "planned_due_date", OffsetDays: -2, LocalTime: "08:00", TimeZone: "UTC",
+		Recurrence: &store.AutomationDeadlineRecurrence{EveryDays: 2,
+			StopWhen: []store.AutomationCondition{{FieldID: "stop", Equals: json.RawMessage("true")}}}}
+	input := store.AutomationRuleInput{Name: "临期循环", InstallationID: installed.Installation.ID, Enabled: true,
+		Trigger:    store.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: deadline},
+		Conditions: []store.AutomationCondition{{FieldID: "allow_run", Equals: json.RawMessage("true")}},
+		Action:     store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已处理日期循环"`)}},
+	}
+	invalid := input
+	invalidTrigger := *deadline
+	invalidTrigger.Recurrence = &store.AutomationDeadlineRecurrence{EveryDays: 2,
+		StopWhen: []store.AutomationCondition{{FieldID: "secret_stop", Equals: json.RawMessage("true")}}}
+	invalid.Trigger.Deadline = &invalidTrigger
+	request(http.MethodPut, "private-stop", invalid, http.StatusBadRequest)
+	const ruleID = "recurring-deadline"
+	put := func() store.AutomationRule {
+		t.Helper()
+		var rule store.AutomationRule
+		must(t, json.Unmarshal(request(http.MethodPut, ruleID, input, http.StatusOK), &rule))
+		input.ExpectedRevision = rule.Revision
+		return rule
+	}
+	rule := put()
+	if recurrence := rule.Trigger.Deadline.Recurrence; recurrence == nil || recurrence.EveryDays != 2 || len(recurrence.StopWhen) != 1 {
+		t.Fatalf("rule lost recurrence configuration: %+v", rule.Trigger)
+	}
+	preview := func(id string) store.AutomationPreview {
+		t.Helper()
+		var result store.AutomationPreview
+		must(t, json.Unmarshal(request(http.MethodPost, ruleID+":preview", store.AutomationPreviewInput{RecordID: id}, http.StatusOK), &result))
+		return result
+	}
+	runs := func() []store.AutomationRun {
+		t.Helper()
+		var result store.AutomationRunPage
+		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/runs", nil, http.StatusOK), &result))
+		return result.Items
+	}
+	drain := func(at time.Time) {
+		t.Helper()
+		for range 8 {
+			advanced, err := repo.RunNextRecurringDeadlineAutomation(ctx, at)
+			must(t, err)
+			if !advanced {
+				return
+			}
+		}
+		t.Fatalf("recurrence queue kept selecting candidates at %v", at)
+	}
+	assertRun := func(count int, at time.Time, phase, status, reason string) store.AutomationRun {
+		t.Helper()
+		items := runs()
+		if len(items) != count {
+			t.Fatalf("got %d recurring receipts, want %d: %+v", len(items), count, items)
+		}
+		latest := items[0]
+		if latest.SourceRecordID != active.ID || latest.EventID != "" || latest.ScheduledFor == nil ||
+			!latest.ScheduledFor.Equal(at) || latest.OccurrenceDate != at.Format(time.DateOnly) || latest.DatePhase != phase ||
+			latest.Status != status || latest.ReasonCode != reason {
+			t.Fatalf("wrong recurring receipt at %v: %+v", at, latest)
+		}
+		return latest
+	}
+	get := func() store.Record {
+		t.Helper()
+		record, err := repo.Record(ctx, admin, project.ID, active.ID)
+		must(t, err)
+		return record
+	}
+	setBoolean := func(field string, value bool) {
+		t.Helper()
+		encoded, err := json.Marshal(value)
+		must(t, err)
+		_, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+			Revision: get().Revision, Values: map[string]json.RawMessage{field: encoded},
+		})
+		must(t, err)
+	}
+	early := day.AddDate(0, 0, -2).Add(8 * time.Hour)
+	result := preview(active.ID)
+	if result.Status != "skipped" || result.ReasonCode != "conditions_not_met" || result.ScheduledFor == nil ||
+		!result.ScheduledFor.Equal(early) || result.OccurrenceDate != early.Format(time.DateOnly) || result.DatePhase != "early" {
+		t.Fatalf("preview did not resolve the first occurrence: %+v", result)
+	}
+	if result := preview(old.ID); result.Status == "would_apply" || result.ScheduledFor != nil {
+		t.Fatalf("rule offered a backfill for a deadline whose first slot predated activation: %+v", result)
+	}
+	drain(early.Add(-time.Microsecond))
+	if items := runs(); len(items) != 0 {
+		t.Fatalf("due work ran prematurely: %+v", items)
+	}
+	workers := make(chan error, 4)
+	for range cap(workers) {
+		go func() {
+			_, err := repo.RunNextRecurringDeadlineAutomation(ctx, early)
+			workers <- err
+		}()
+	}
+	for range cap(workers) {
+		must(t, <-workers)
+	}
+	drain(early)
+	assertRun(1, early, "early", "skipped", "conditions_not_met")
+	setBoolean("allow_run", true)
+	deadline.LocalTime = "13:00"
+	rule = put()
+	drain(early.Add(5 * time.Hour))
+	assertRun(1, early, "early", "skipped", "conditions_not_met")
+
+	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, rule.Revision)
+	must(t, err)
+	input.ExpectedRevision = paused.Revision
+	due := day.Add(13 * time.Hour)
+	drain(due)
+	assertRun(1, early, "early", "skipped", "conditions_not_met")
+	rule = put()
+	if result := preview(active.ID); result.ScheduledFor == nil || !result.ScheduledFor.Equal(due) || result.DatePhase != "due" {
+		t.Fatalf("resume did not retain the next unconsumed date with the changed clock: %+v", result)
+	}
+	drain(due)
+	if receipt := assertRun(2, due, "due", "succeeded", ""); receipt.RuleRevision != rule.Revision {
+		t.Fatalf("receipt lost the actual running revision: %+v", receipt)
+	}
+	if get().Values["evidence"] == nil {
+		t.Fatal("successful recurring occurrence did not apply its action")
+	}
+	paused, err = repo.PauseAutomationRule(ctx, admin, project.ID, ruleID, rule.Revision)
+	must(t, err)
+	input.ExpectedRevision = paused.Revision
+	rule = put()
+	// Observe one scheduled date in the paused period without advancing the database wall clock.
+	_, err = db.ExecContext(ctx, `UPDATE automation_rule_revisions SET recurrence_active_since=$5
+		WHERE (tenant_id,project_id,rule_id,revision)=($1,$2,$3,$4)`, admin.TenantID, project.ID, rule.ID, rule.Revision, due.AddDate(0, 0, 3))
+	must(t, err)
+	drain(due.AddDate(0, 0, 2))
+	assertRun(2, due, "due", "succeeded", "")
+	if result := preview(active.ID); result.ScheduledFor == nil || !result.ScheduledFor.Equal(due.AddDate(0, 0, 4)) {
+		t.Fatalf("preview included a slot during the pause: %+v", result)
+	}
+
+	later := due.AddDate(0, 0, 8)
+	drain(later)
+	assertRun(3, later, "late", "succeeded", "")
+	setBoolean("stop", true)
+	if result := preview(active.ID); result.Status != "skipped" || result.ReasonCode != "recurrence_stopped" {
+		t.Fatalf("preview did not explain matching stop conditions: %+v", result)
+	}
+	drain(later.AddDate(0, 0, 2))
+	assertRun(3, later, "late", "succeeded", "")
+	setBoolean("stop", false)
+	drain(later.AddDate(0, 0, 4))
+	assertRun(3, later, "late", "succeeded", "")
+
+	rescheduled := day.AddDate(0, 0, 18)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, active.ID, store.UpdateRecordInput{
+		Revision: get().Revision, Schedule: &store.Schedule{DueDate: rescheduled.Format(time.DateOnly)},
+	})
+	must(t, err)
+	terminal := create("已完成的工作项不启动循环", rescheduled)
+	reviewing, closed := "reviewing", "closed"
+	terminal, err = repo.UpdateRecord(ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{
+		Revision: terminal.Revision, Status: &reviewing, Values: map[string]json.RawMessage{"allow_run": json.RawMessage("true")},
+	})
+	must(t, err)
+	terminal, err = repo.UpdateRecord(ctx, admin, project.ID, terminal.ID, store.UpdateRecordInput{Revision: terminal.Revision, Status: &closed})
+	must(t, err)
+	if result := preview(terminal.ID); result.Status != "skipped" || result.ReasonCode != "recurrence_stopped" {
+		t.Fatalf("completed work item remained eligible: %+v", result)
+	}
+	newFirst := rescheduled.AddDate(0, 0, -2).Add(13 * time.Hour)
+	drain(newFirst)
+	assertRun(4, newFirst, "early", "succeeded", "")
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID))
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installed.Installation.ID, project.ID, "editor")
+	must(t, err)
+	drain(newFirst.AddDate(0, 0, 2))
+	assertRun(4, newFirst, "early", "succeeded", "")
+
+	activationDay := rescheduled.AddDate(0, 0, 5)
+	pending := create("变更未执行首期的钟点", activationDay)
+	for _, test := range []struct {
+		id, before, after string
+		wantFirst         time.Time
+	}{
+		{"pending-clock-earlier", "13:00", "08:00", activationDay.AddDate(0, 0, 1).Add(8 * time.Hour)},
+		{"pending-clock-later", "08:00", "13:00", time.Time{}},
+	} {
+		pendingDeadline := &store.AutomationDeadline{Source: "planned_due_date", LocalTime: test.before, TimeZone: "UTC",
+			Recurrence: &store.AutomationDeadlineRecurrence{EveryDays: 1}}
+		pendingInput := store.AutomationRuleInput{Name: test.id, Enabled: true, InstallationID: installed.Installation.ID,
+			Trigger: store.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Action: input.Action}
+		before, err := repo.PutAutomationRule(ctx, admin, project.ID, test.id, pendingInput)
+		must(t, err)
+		// Put the activation cutoff between the two clock settings without waiting for the local day.
+		_, err = db.ExecContext(ctx, `UPDATE automation_rule_revisions SET recurrence_started_at=$5,recurrence_active_since=$5
+			WHERE (tenant_id,project_id,rule_id,revision)=($1,$2,$3,$4)`,
+			admin.TenantID, project.ID, test.id, before.Revision, activationDay.Add(10*time.Hour))
+		must(t, err)
+		pendingDeadline.LocalTime = test.after
+		pendingInput.ExpectedRevision = before.Revision
+		after, err := repo.PutAutomationRule(ctx, admin, project.ID, test.id, pendingInput)
+		must(t, err)
+		out, err := repo.PreviewAutomationRule(ctx, admin, project.ID, test.id, store.AutomationPreviewInput{RecordID: pending.ID})
+		must(t, err)
+		if test.wantFirst.IsZero() {
+			if out.Status == "would_apply" || out.ScheduledFor != nil {
+				t.Fatalf("clock edit revived a source that had missed activation: %+v", out)
+			}
+			drain(activationDay.AddDate(0, 0, 2))
+		} else {
+			if out.Status != "would_apply" || out.ScheduledFor == nil || !out.ScheduledFor.Equal(test.wantFirst) {
+				t.Fatalf("clock edit lost the first upcoming occurrence: %+v", out)
+			}
+			drain(activationDay.Add(13 * time.Hour))
+			drain(test.wantFirst)
+		}
+		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, test.id, store.RecordPageQuery{})
+		must(t, err)
+		if test.wantFirst.IsZero() {
+			if len(page.Items) != 0 {
+				t.Fatalf("clock edit revived an ineligible series: %+v", page.Items)
+			}
+		} else if len(page.Items) != 1 || page.Items[0].SourceRecordID != pending.ID || page.Items[0].ScheduledFor == nil ||
+			!page.Items[0].ScheduledFor.Equal(test.wantFirst) {
+			t.Fatalf("clock edit produced an unexpected set of occurrences: %+v", page.Items)
+		}
+		_, err = repo.PauseAutomationRule(ctx, admin, project.ID, test.id, after.Revision)
+		must(t, err)
+	}
+}
+
+func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "循环节点排期自动化")
+	must(t, err)
+	definition := batchWorkflowMigrationConfiguration()
+	graph := definition.Workflows[0].NodeFlow
+	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
+	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}})
+	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "handoff"})
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+		Name: "节点循环日期验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+	})
+	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	installed := installLinkTestApplication(t, repo, admin, project, "节点循环执行者", "editor", scopes)
+	location, err := time.LoadLocation("America/New_York")
+	must(t, err)
+	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "recurring-node", store.AutomationRuleInput{
+		Name: "复核节点日期循环", Enabled: true, InstallationID: installed.Installation.ID,
+		Trigger: store.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "review",
+			Deadline: &store.AutomationDeadline{Source: "node_planned_due", LocalTime: "08:00", TimeZone: location.String(),
+				Recurrence: &store.AutomationDeadlineRecurrence{EveryDays: 1}}},
+		Action: store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"节点循环已完成"`)}},
+	})
+	must(t, err)
+	local := time.Now().In(location).AddDate(0, 0, 4)
+	first := time.Date(local.Year(), local.Month(), local.Day(), 8, 0, 0, 0, location)
+	for range 370 {
+		if first.AddDate(0, 0, 1).Sub(first) < 24*time.Hour {
+			break
+		}
+		first = first.AddDate(0, 0, 1)
+	}
+	second := first.AddDate(0, 0, 1)
+	if second.Sub(first) != 23*time.Hour {
+		t.Fatalf("test could not locate the next DST advance: %v to %v", first, second)
+	}
+	create := func(title string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
+		}, "")
+		must(t, err)
+		return record
+	}
+	setPlan := func(id string, revision int64, day time.Time) {
+		t.Helper()
+		record, err := repo.Record(ctx, admin, project.ID, id)
+		must(t, err)
+		_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, id, store.UpdateRecordPlanInput{
+			RecordRevision: record.Revision, RecordPlanSettings: store.RecordPlanSettings{Revision: revision,
+				NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "review", Schedule: store.Schedule{DueDate: day.Format(time.DateOnly)}}}},
+		})
+		must(t, err)
+	}
+	act := func(id, node, action string, attempt int) store.RecordNodeFlow {
+		t.Helper()
+		current, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
+		must(t, err)
+		input := store.RecordNodeActionInput{Action: action, Revision: current.Revision, Attempt: attempt}
+		if action == "return" {
+			input.TargetNodeID, input.Reason = "intake", "需要重新开始"
+		}
+		result, err := repo.ActOnRecordNode(ctx, admin, project.ID, id, node, input)
+		must(t, err)
+		return result
+	}
+	drain := func(at time.Time) {
+		t.Helper()
+		for range 5 {
+			advanced, err := repo.RunNextRecurringDeadlineAutomation(ctx, at)
+			must(t, err)
+			if !advanced {
+				return
+			}
+		}
+		t.Fatalf("node recurrence queue never drained at %s", at)
+	}
+	assertLatest := func(count int, recordID string, attempt int, at time.Time, phase string) {
+		t.Helper()
+		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
+		must(t, err)
+		if len(page.Items) != count {
+			t.Fatalf("got %d node recurrence receipts, want %d: %+v", len(page.Items), count, page.Items)
+		}
+		latest := page.Items[0]
+		if latest.SourceRecordID != recordID || latest.SourceNodeID != "review" || latest.SourceNodeAttempt != attempt ||
+			latest.ScheduledFor == nil || !latest.ScheduledFor.Equal(at) || latest.OccurrenceDate != at.Format(time.DateOnly) ||
+			latest.DatePhase != phase || latest.Status != "succeeded" {
+			t.Fatalf("unexpected node recurrence receipt: %+v", latest)
+		}
+	}
+	record := create("跨夏令时的节点期限")
+	act(record.ID, "intake", "confirm", 1)
+	setPlan(record.ID, 0, first)
+	drain(first)
+	assertLatest(1, record.ID, 1, first, "due")
+	drain(second)
+	assertLatest(2, record.ID, 1, second, "late")
+	flow := act(record.ID, "review", "confirm", 1)
+	if workflowBatchAttempt(t, flow, "handoff", 1).State != "active" {
+		t.Fatal("test fixture unexpectedly completed the entire workflow")
+	}
+	drain(second.AddDate(0, 0, 1))
+	assertLatest(2, record.ID, 1, second, "late")
+
+	reopened := create("退回并重新排期的节点期限")
+	act(reopened.ID, "intake", "confirm", 1)
+	original := second.AddDate(0, 0, 4)
+	setPlan(reopened.ID, 0, original)
+	firstSeenAfterOutage := original.AddDate(0, 0, 9)
+	drain(firstSeenAfterOutage)
+	assertLatest(3, reopened.ID, 1, firstSeenAfterOutage, "late")
+	act(reopened.ID, "review", "return", 1)
+	act(reopened.ID, "intake", "confirm", 2)
+	rescheduled := firstSeenAfterOutage.AddDate(0, 0, 2)
+	setPlan(reopened.ID, 1, rescheduled)
+	drain(firstSeenAfterOutage.AddDate(0, 0, 1))
+	assertLatest(3, reopened.ID, 1, firstSeenAfterOutage, "late")
+	drain(rescheduled)
+	assertLatest(4, reopened.ID, 2, rescheduled, "due")
+}

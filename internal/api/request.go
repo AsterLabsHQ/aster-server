@@ -1,0 +1,221 @@
+package api
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/store"
+)
+
+const maxJSONBody = 1 << 16
+const maxRecordValueJSONBody = 1 << 18
+const maxConfigJSONBody = 1 << 20
+
+var identifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
+
+func validIdentifier(value string) bool {
+	return identifierPattern.MatchString(value)
+}
+
+func validPathIdentifier(name, value string) bool {
+	switch name {
+	case "recordId", "taskId", "sourceId", "targetId":
+		// The link deletion route uses sourceId and targetId for its two work items.
+		return store.ValidWorkItemID(value)
+	default:
+		return validIdentifier(value)
+	}
+}
+
+func requestHasBody(request *http.Request) bool {
+	if request.ContentLength > 0 {
+		return true
+	}
+	if request.Body == nil || request.Body == http.NoBody {
+		return false
+	}
+	// Check streamed requests without consuming more than one byte.
+	var firstByte [1]byte
+	_, err := io.ReadFull(request.Body, firstByte[:])
+	return err != io.EOF
+}
+
+func limitRequestBody(ctx kratoshttp.Context, limit int64) io.ReadCloser {
+	response := ctx.Response()
+	// MaxBytesReader tells the server to close an oversized request via a
+	// private writer method that does not follow Unwrap.
+	if wrapped, ok := response.(*accessLogResponseWriter); ok {
+		response = wrapped.Unwrap()
+	}
+	return http.MaxBytesReader(response, ctx.Request().Body, limit)
+}
+
+func validIdentifiers(values []string) bool {
+	for _, value := range values {
+		if !validIdentifier(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func readIdempotencyKey(ctx kratoshttp.Context) (string, bool) {
+	keys := ctx.Header().Values("Idempotency-Key")
+	if len(keys) == 0 {
+		return "", true
+	}
+	if len(keys) != 1 || !validIdentifier(keys[0]) {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply one idempotency key of up to 128 letters, digits, dots, underscores or hyphens")
+		return "", false
+	}
+	return keys[0], true
+}
+
+func newRequestID() (string, error) {
+	var data [16]byte
+	if _, err := rand.Read(data[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(data[:]), nil
+}
+
+func ensureRequestID(ctx kratoshttp.Context) (string, error) {
+	state := currentRequestAccessLog(ctx)
+	if state != nil && state.requestID != "" {
+		return state.requestID, nil
+	}
+	id, err := newRequestID()
+	if err == nil {
+		ctx.Response().Header().Set("X-Request-ID", id)
+		if state != nil {
+			state.requestID = id
+		}
+	}
+	return id, err
+}
+
+func readJSON[T any](ctx kratoshttp.Context) (T, bool) {
+	return readJSONLimit[T](ctx, maxJSONBody)
+}
+
+func readJSONLimit[T any](ctx kratoshttp.Context, sizeLimit int64) (T, bool) {
+	return readJSONWithValidator[T](ctx, sizeLimit, validateObject)
+}
+
+func readJSONWithValidator[T any](ctx kratoshttp.Context, sizeLimit int64, validate func([]byte) error) (T, bool) {
+	var zero T
+	request := ctx.Request()
+	contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		_ = writeError(ctx, http.StatusUnsupportedMediaType, "unsupported_media_type", "send an application/json body")
+		return zero, false
+	}
+	reader := limitRequestBody(ctx, sizeLimit)
+	defer reader.Close()
+	decoder := json.NewDecoder(reader)
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		writeJSONError(ctx, err)
+		return zero, false
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		writeJSONError(ctx, err)
+		return zero, false
+	}
+	if err := validate(raw); err != nil {
+		writeJSONError(ctx, err)
+		return zero, false
+	}
+	typed := json.NewDecoder(bytes.NewReader(raw))
+	typed.DisallowUnknownFields()
+	typed.UseNumber()
+	var input T
+	if err := typed.Decode(&input); err != nil {
+		writeJSONError(ctx, err)
+		return zero, false
+	}
+	return input, true
+}
+
+// validateObject rejects ambiguous duplicates and explicit nulls before the
+// typed decoder treats optional fields as omitted.
+func validateObject(raw []byte) error {
+	return validateObjectMembers(raw, true, nil)
+}
+
+func validateObjectMembers(raw []byte, foldNames bool, visit func(string, json.RawMessage) error, nullableFields ...string) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return errors.New("expected an object")
+	}
+	names := make(map[string]struct{})
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		field, ok := token.(string)
+		if !ok {
+			return errors.New("expected an object field")
+		}
+		name := field
+		if foldNames {
+			name = strings.ToLower(field)
+		}
+		if _, seen := names[name]; seen {
+			return errors.New("duplicate object field")
+		}
+		names[name] = struct{}{}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		if bytes.Equal(value, []byte("null")) && !slices.Contains(nullableFields, name) {
+			return errors.New("explicit null field")
+		}
+		if visit != nil {
+			if err := visit(name, value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateObjectProperties(raw []byte, properties ...string) error {
+	if err := validateObject(raw); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		if !slices.Contains(properties, key) {
+			return errors.New("unknown object property")
+		}
+	}
+	return nil
+}
+
+func writeJSONError(ctx kratoshttp.Context, err error) {
+	var limit *http.MaxBytesError
+	if errors.As(err, &limit) {
+		_ = writeError(ctx, http.StatusRequestEntityTooLarge, "body_too_large", "the request body exceeds this operation's limit")
+		return
+	}
+	_ = writeError(ctx, http.StatusBadRequest, "invalid_json", "expected one JSON object matching the operation schema")
+}

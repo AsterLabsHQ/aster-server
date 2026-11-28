@@ -1,0 +1,395 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type PanoramaMetricDrilldownInput struct {
+	Query         *PanoramaMetricQueryInput `json:"query,omitempty"`
+	Keys          []*string                 `json:"keys"`
+	MeasureID     string                    `json:"measureId"`
+	ViewRevision  int64                     `json:"viewRevision"`
+	ChartRevision int64                     `json:"chartRevision,omitempty"`
+	Limit         int                       `json:"limit,omitempty"`
+	Cursor        string                    `json:"cursor,omitempty"`
+}
+
+type PanoramaMetricDrilldownItem struct {
+	PanoramaViewItem
+	Contribution  string                    `json:"contribution,omitempty"`
+	Contributions map[string]string         `json:"contributions,omitempty"`
+	Object        *PanoramaMetricObjectItem `json:"object,omitempty"`
+}
+
+type PanoramaMetricDrilldownPage struct {
+	Items         []PanoramaMetricDrilldownItem `json:"items"`
+	ViewRevision  int64                         `json:"viewRevision"`
+	ChartRevision int64                         `json:"chartRevision,omitempty"`
+	NextCursor    string                        `json:"nextCursor,omitempty"`
+}
+
+func (s *Store) DrilldownPanoramaMetrics(ctx context.Context, actor Principal, viewID string,
+	input PanoramaMetricDrilldownInput,
+) (PanoramaMetricDrilldownPage, error) {
+	return s.drilldownPanoramaMetrics(ctx, actor, viewID, "", input)
+}
+
+func (s *Store) DrilldownPanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
+	input PanoramaMetricDrilldownInput,
+) (PanoramaMetricDrilldownPage, error) {
+	if actor.IsApplication() {
+		return PanoramaMetricDrilldownPage{}, applicationOperationForbidden()
+	}
+	if !configIdentifier.MatchString(chartID) {
+		return PanoramaMetricDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供有效的全景图表标识")
+	}
+	return s.drilldownPanoramaMetrics(ctx, actor, viewID, chartID, input)
+}
+
+func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, viewID, chartID string,
+	input PanoramaMetricDrilldownInput,
+) (PanoramaMetricDrilldownPage, error) {
+	if actor.IsApplication() {
+		return PanoramaMetricDrilldownPage{}, applicationOperationForbidden()
+	}
+	if err := normalizePanoramaMetricDrilldown(&input, viewID, chartID != ""); err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	defer tx.Rollback()
+	view, err := findPanoramaView(ctx, tx, actor, viewID)
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	if input.ViewRevision != view.Revision {
+		return PanoramaMetricDrilldownPage{}, stalePanoramaViewRevision()
+	}
+	if chartID != "" {
+		chart, err := findPanoramaMetricChart(ctx, tx, actor.TenantID, view.ID, chartID)
+		if err != nil {
+			return PanoramaMetricDrilldownPage{}, err
+		}
+		if input.ChartRevision != chart.Revision {
+			return PanoramaMetricDrilldownPage{}, stalePanoramaMetricChartRevision()
+		}
+		input.Query = chart.Query
+	}
+	plan, err := preparePanoramaMetrics(ctx, tx, actor, view, *input.Query, true)
+	if err != nil {
+		if chartID != "" {
+			err = panoramaMetricChartQueryError(err)
+		}
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	page, err := queryPanoramaMetricDrilldown(ctx, tx, actor, view, chartID, plan, input)
+	if err != nil {
+		if chartID != "" {
+			err = panoramaMetricChartQueryError(err)
+		}
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	return page, tx.Commit()
+}
+
+func normalizePanoramaMetricDrilldown(input *PanoramaMetricDrilldownInput, viewID string, saved bool) error {
+	if !configIdentifier.MatchString(viewID) || input.ViewRevision < 1 || !configIdentifier.MatchString(input.MeasureID) {
+		return invalidPanoramaMetricDrilldown("请选择有效的全景视图、视图版本和指标")
+	}
+	if saved && (input.Query != nil || input.ChartRevision < 1) || !saved && (input.Query == nil || input.ChartRevision != 0) {
+		return invalidPanoramaMetricDrilldown("已保存图表须提供图表版本，即席查询须提供查询配置")
+	}
+	if input.Keys == nil || len(input.Keys) > maxPanoramaMetricDimensions {
+		return invalidPanoramaMetricDrilldown("请提供与每个分组维度对应的键，无分组时使用空数组")
+	}
+	for _, key := range input.Keys {
+		if key != nil && (len(*key) == 0 || len(*key) > maxPanoramaMetricScalarBytes ||
+			!utf8.ValidString(*key) || strings.ContainsRune(*key, 0)) {
+			return invalidPanoramaMetricDrilldown("分组键无效或超过 4096 字节")
+		}
+	}
+	if input.Limit == 0 {
+		input.Limit = 50
+	}
+	if input.Limit < 1 || input.Limit > 100 {
+		return invalidPanoramaMetricDrilldown("每页须查询 1 至 100 条工作项")
+	}
+	return nil
+}
+
+func invalidPanoramaMetricDrilldown(message string) error {
+	return invalid("invalid_panorama_metric_drilldown", message)
+}
+
+func normalizePanoramaMetricBucketKeys(plan panoramaMetricPlan, keys []*string) ([]*string, error) {
+	dimensions := metricDimensions(plan.input)
+	if len(keys) != len(dimensions) {
+		return nil, invalidPanoramaMetricDrilldown("分组键的数量须与全部分组维度一致")
+	}
+	result := make([]*string, len(keys))
+	for i, key := range keys {
+		if key == nil {
+			continue
+		}
+		value := *key
+		_, kind := panoramaMetricDimensionExpression(dimensions[i], plan.columns)
+		valid := true
+		switch {
+		case dimensions[i].Kind == "project":
+			valid = configIdentifier.MatchString(value)
+		case kind == "date":
+			valid = validScheduleDate(value)
+		case kind == "boolean":
+			valid = value == "true" || value == "false"
+		case kind == "number" || kind == "percentage":
+			value, valid = normalizePanoramaMetricNumericKey(value)
+		}
+		if !valid {
+			return nil, invalidPanoramaMetricDrilldown("分组键与所属维度的类型不匹配")
+		}
+		result[i] = &value
+	}
+	return result, nil
+}
+
+func normalizePanoramaMetricNumericKey(value string) (string, bool) {
+	var number json.Number
+	if err := json.Unmarshal([]byte(value), &number); err != nil || number.String() != value ||
+		value == "" || (value[0] != '-' && (value[0] < '0' || value[0] > '9')) {
+		return "", false
+	}
+	normalized, err := normalizeRecordFilterNumber(value)
+	return string(normalized), err == nil
+}
+
+func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chartID string,
+	plan panoramaMetricPlan, input PanoramaMetricDrilldownInput,
+) (PanoramaMetricDrilldownPage, error) {
+	measureIndex := slices.IndexFunc(plan.input.Measures, func(measure PanoramaMetricMeasure) bool { return measure.ID == input.MeasureID })
+	if measureIndex < 0 {
+		return PanoramaMetricDrilldownPage{}, invalidPanoramaMetricDrilldown("指标不存在于此查询")
+	}
+	keys, err := normalizePanoramaMetricBucketKeys(plan, input.Keys)
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	_, state, err := panoramaQueryFingerprints(actor, view, "", plan.sources, PanoramaViewOperations{}, false)
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	if plan.teamMembers != nil {
+		state = recordQueryChecksum([]byte(state + ":team_roster:" + plan.teamRosterFingerprint))
+	}
+	var calendar TenantWorkCalendar
+	if plan.input.DateRange != nil {
+		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		if err != nil {
+			return PanoramaMetricDrilldownPage{}, err
+		}
+		state = recordQueryChecksum([]byte(state + ":" + strconv.FormatInt(calendar.Revision, 10)))
+	}
+	scopeJSON, err := json.Marshal([]any{"panorama_metric_drilldown", actor.TenantID, actor.MemberID, view.ID,
+		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID})
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	scope := recordQueryChecksum(scopeJSON)
+	position, err := decodePanoramaOperationCursor(input.Cursor, scope, state, view.Revision, plan.input.Object == "")
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	page := PanoramaMetricDrilldownPage{Items: []PanoramaMetricDrilldownItem{}, ViewRevision: view.Revision, ChartRevision: input.ChartRevision}
+	measure := plan.input.Measures[measureIndex]
+	baseMeasures := panoramaMetricBaseMeasures(plan.input.Measures, measure)
+	if len(plan.sources) == 0 || len(baseMeasures) == 0 {
+		return page, nil
+	}
+	formula := measure.Operation == panoramaMetricFormulaOperation
+	if plan.input.Object != "" {
+		return plan.drilldownObjects(ctx, tx, actor, calendar, page, keys, baseMeasures, formula, position, input.Limit, scope, state)
+	}
+	order := recordQueryOrderFor(view.Sort, SavedView{})
+	candidates, err := plan.queryDrilldownRows(ctx, tx, order, keys, baseMeasures, formula, position, input.Limit)
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	if len(candidates) > input.Limit {
+		candidates = candidates[:input.Limit]
+		last := candidates[len(candidates)-1]
+		page.NextCursor, err = encodePanoramaOperationCursor(scope, state, view.Revision, last, plan.sources[last.source].source.ProjectID)
+		if err != nil {
+			return PanoramaMetricDrilldownPage{}, err
+		}
+	}
+	page.Items = make([]PanoramaMetricDrilldownItem, len(candidates))
+	for i, row := range candidates {
+		if err := page.Items[i].setContribution(row.sortValue, formula); err != nil {
+			return PanoramaMetricDrilldownPage{}, err
+		}
+	}
+	if err := populatePanoramaQueryCells(ctx, tx, plan.sources, candidates); err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	if err := populatePanoramaQueryStatuses(ctx, tx, actor.TenantID, plan.sources, candidates); err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	for i, row := range candidates {
+		source := plan.sources[row.source]
+		page.Items[i].PanoramaViewItem = PanoramaViewItem{Project: source.project, SpaceName: source.spaceName, TypeName: source.typeName,
+			StatusName: row.statusName, StatusCategory: row.statusCategory, Record: row.RecordQueryItem, DisplayValues: row.displayValues}
+	}
+	return page, nil
+}
+
+func (item *PanoramaMetricDrilldownItem) setContribution(projected *string, formula bool) error {
+	tooLong := func() error {
+		return invalid("panorama_metric_contribution_limit", "单条工作项的指标数值超过 4096 字节，请调整指标或缩小查询范围")
+	}
+	if projected == nil || *projected == "" {
+		return tooLong()
+	}
+	if !formula {
+		item.Contribution = *projected
+		return nil
+	}
+	if err := json.Unmarshal([]byte(*projected), &item.Contributions); err != nil {
+		return err
+	}
+	for _, contribution := range item.Contributions {
+		if contribution == "" {
+			return tooLong()
+		}
+	}
+	return nil
+}
+
+func (plan panoramaMetricPlan) queryDrilldownRows(ctx context.Context, tx *sql.Tx, order recordQueryOrder, keys []*string,
+	measures []PanoramaMetricMeasure, formula bool, position panoramaViewCursor, limit int,
+) ([]panoramaQueryRow, error) {
+	parts, args, err := plan.drilldownCandidateParts(ctx, order, keys, measures)
+	if err != nil {
+		return nil, err
+	}
+	query := &recordQueryStatement{args: args}
+	eligible, contribution := panoramaMetricDrilldownProjection(measures, formula, query.bind)
+	candidates := "WITH projected AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") +
+		"), candidates AS NOT MATERIALIZED (SELECT * FROM projected WHERE " + eligible + ")"
+	predicate := ""
+	if position.ID != "" {
+		anchor, err := lookupPanoramaOperationAnchor(ctx, tx, candidates, query.args, position, "NULL::text", contribution)
+		if err != nil {
+			return nil, err
+		}
+		predicate = "WHERE " + panoramaAfterAnchor(query, order, PanoramaViewOperations{}, panoramaOperationColumn{},
+			panoramaOperationColumn{}, anchor, position.ProjectID)
+	}
+	orderBy := panoramaOperationOrder(order, PanoramaViewOperations{})
+	// The common panorama scanner's auxiliary sort slot carries the bounded
+	// scalar or canonical JSONB map. The anchor checksum binds it without exposing it.
+	statement := candidates + `, selected AS MATERIALIZED (
+		SELECT * FROM candidates ` + predicate + ` ORDER BY ` + orderBy + ` LIMIT ` + query.bind(limit+1) + `
+	)
+	SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, r.title_key, '{}'::jsonb, '[]'::jsonb,
+		COALESCE((SELECT jsonb_agg(assignee.member_id ORDER BY assignee.member_id) FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
+		COALESCE(r.business_line_id, ''), r.source_index, NULL::text, ` + contribution + `
+	FROM selected r ORDER BY ` + orderBy
+	return queryRows(ctx, tx, scanPanoramaOperationRow, statement, query.args...)
+}
+
+func panoramaMetricDrilldownProjection(measures []PanoramaMetricMeasure, formula bool, bind func(any) string) (string, string) {
+	checks := make([]string, 0, len(measures))
+	object := make([]string, 0, 2*len(measures))
+	var contribution string
+	for i, measure := range measures {
+		column := panoramaMetricContributionColumn(i)
+		checks = append(checks, column+" IS NOT NULL")
+		bounded := boundedPanoramaMetricContribution(column, measure.Operation)
+		if formula {
+			object = append(object, bind(measure.ID)+"::text", bounded)
+		} else {
+			contribution = bounded
+		}
+	}
+	if formula {
+		contribution = "jsonb_strip_nulls(jsonb_build_object(" + strings.Join(object, ", ") + "))::text"
+	}
+	return strings.Join(checks, " OR "), contribution
+}
+
+func panoramaMetricContributionColumn(index int) string {
+	return "contribution_" + strconv.Itoa(index)
+}
+
+func boundedPanoramaMetricContribution(column, operation string) string {
+	// Empty text marks a participating value that is too large for the response.
+	// NULL keeps a nonparticipating base leaf out of the formula's contribution map.
+	if operation != "count" {
+		column = panoramaScalarText(column, "number")
+	}
+	return "CASE WHEN octet_length(" + column + ") > " + strconv.Itoa(maxPanoramaMetricScalarBytes) + " THEN '' ELSE " + column + " END"
+}
+
+func (plan panoramaMetricPlan) drilldownCandidateParts(ctx context.Context, order recordQueryOrder, keys []*string,
+	measures []PanoramaMetricMeasure,
+) ([]string, []any, error) {
+	parts := make([]string, 0, len(plan.sources))
+	var args []any
+	dimensions := metricDimensions(plan.input)
+	titleKey := "''::text"
+	if order.title {
+		titleKey = order.key
+	}
+	for index, source := range plan.sources {
+		relation, params, err := panoramaMappedCandidates(ctx, source, RecordQueryInput{Search: plan.input.Search},
+			plan.input.Filter, plan.columnIDs, plan.columns, len(args))
+		if err != nil {
+			return nil, nil, err
+		}
+		query := &recordQueryStatement{args: append(args, params...)}
+		contributions, err := plan.drilldownContributionColumns(measures, query.bind)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, dimension := range dimensions {
+			expression, kind := panoramaMetricDimensionExpression(dimension, plan.columns)
+			operand := "NULL"
+			if keys[i] != nil {
+				operand = (panoramaOperationColumn{kind: kind}).operand(query.bind, *keys[i])
+			}
+			relation += " AND " + expression + " IS NOT DISTINCT FROM " + operand
+		}
+		parts = append(parts, `SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.created_at,
+			r.business_line_id, `+titleKey+` AS title_key, `+order.key+` AS base_key, `+strconv.Itoa(index)+` AS source_index,
+			`+strings.Join(contributions, ", ")+" "+relation)
+		args = query.args
+	}
+	return parts, args, nil
+}
+
+func (plan panoramaMetricPlan) drilldownContributionColumns(measures []PanoramaMetricMeasure, bind func(any) string) ([]string, error) {
+	contributions := make([]string, 0, len(measures))
+	for i, measure := range measures {
+		value := "'1'::text"
+		if measure.Operation != "count" {
+			value = "mapped." + plan.columns[measure.ColumnID].alias
+		}
+		predicate, err := panoramaMetricFilter(measure.Filter, plan.columns, bind)
+		if err != nil {
+			return nil, err
+		}
+		if predicate != "" {
+			value = "CASE WHEN (" + predicate + ") THEN " + value + " END"
+		}
+		contributions = append(contributions, value+" AS "+panoramaMetricContributionColumn(i))
+	}
+	return contributions, nil
+}

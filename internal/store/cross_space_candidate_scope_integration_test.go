@@ -1,0 +1,207 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	newProject := func(name string) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, admin, name+"空间")
+		must(t, err)
+		draft := sampleSpaceConfiguration()
+		draft.Revision = 1
+		draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{
+			ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"},
+		}}
+		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+		})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		must(t, err)
+		return project
+	}
+	source, target := newProject("产品研发"), newProject("版本交付")
+	_, err := repo.ReplaceSpaceBusinessLines(ctx, admin, source.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+		Items: []store.BusinessLineDefinition{{ID: "ios", Name: "iOS", Active: true}},
+	})
+	must(t, err)
+	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, target.SpaceID, store.ReplaceBusinessLineDirectoryInput{
+		Items: []store.BusinessLineDefinition{{ID: "other", Name: "对端业务线", Active: true}},
+	})
+	must(t, err)
+	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
+		Name: "交付版本", ReverseName: "交付需求",
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+	})
+	must(t, err)
+	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	bind := func(project store.Project, policy *store.CrossSpaceCandidateScope) store.ProjectCrossSpaceFieldBindings {
+		t.Helper()
+		bindings, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: policy}},
+		})
+		must(t, err)
+		return bindings
+	}
+	bindings := bind(source, &store.CrossSpaceCandidateScope{
+		ExcludeStatuses: []string{"closed"}, TitleContains: "Release",
+		ByBusinessLine: []store.CrossSpaceCandidateBusinessLineRule{{BusinessLineID: "ios", TitleContains: "ios"}},
+	})
+	bind(target, &store.CrossSpaceCandidateScope{TitleContains: "ready", ExcludeStatuses: []string{"closed"}})
+	install := installLinkTestApplication(t, repo, admin, source, "交付范围应用", "editor",
+		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, install.Installation.ID, target.ID, "editor")
+	must(t, err)
+	app := issueEventTestPrincipal(t, repo, install, nil)
+
+	newRecord := func(project store.Project, title, line string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: title, BusinessLineID: line}, "")
+		must(t, err)
+		return record
+	}
+	closeRecord := func(project store.Project, record store.Record) store.Record {
+		t.Helper()
+		status := "closed"
+		updated, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
+		must(t, err)
+		return updated
+	}
+	closed := closeRecord(target, newRecord(target, "iOS Release closed", ""))
+	wrongTitle := newRecord(target, "iOS build", "")
+	android := newRecord(target, "Android Release", "")
+	ios := newRecord(target, "iOS RELEASE", "")
+	anchor := newRecord(source, "Ready to ship", "ios")
+	notReady := newRecord(source, "Draft", "ios")
+
+	assertCandidates := func(page store.CrossSpaceCandidatePage, want ...string) {
+		t.Helper()
+		ids := make([]string, 0, len(page.Items))
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		slices.Sort(ids)
+		slices.Sort(want)
+		if !slices.Equal(ids, want) || page.Items == nil || page.NextCursor != "" {
+			t.Fatalf("candidate page %+v, want ids %+v", page, want)
+		}
+	}
+	formCandidates := func(actor store.Principal, line, title string, limit int) store.CrossSpaceCandidatePage {
+		t.Helper()
+		page, err := repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+			BusinessLineID: line, SourceTitle: title, Limit: limit,
+		})
+		must(t, err)
+		return page
+	}
+	link := func(actor store.Principal, from store.Project, anchor store.Record, to store.Project, peer store.Record,
+		field *store.CrossSpaceFieldLinkGuard) (store.CrossSpaceRecordLink, error) {
+		t.Helper()
+		return repo.CreateCrossSpaceRecordLink(ctx, actor, from.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
+			RelationID: relation.ID, TargetProjectID: to.ID, TargetRecordID: peer.ID, Field: field,
+		})
+	}
+	detail, err := repo.RecordDetailForm(ctx, editor, source.ID, anchor.ID)
+	must(t, err)
+	guard := store.CrossSpaceFieldLinkGuard{
+		FieldID: "delivery", ExpectedConfigRevision: detail.ConfigRevision, ExpectedCrossSpaceFieldBindingsRevision: bindings.Revision,
+	}
+	for _, actor := range []store.Principal{editor, app} {
+		assertCandidates(formCandidates(actor, "ios", "Ready to ship", 1), ios.ID)
+		assertCandidates(formCandidates(actor, "", "Ready to ship", 0), ios.ID, android.ID)
+		assertCandidates(formCandidates(actor, "ios", "Draft", 0))
+		_, err = repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+			BusinessLineID: "other", SourceTitle: "Ready to ship",
+		})
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		fromSource, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
+			RelationID: relation.ID, Limit: 1,
+		})
+		must(t, err)
+		assertCandidates(fromSource, ios.ID)
+		fromTarget, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, target.ID, android.ID, store.CrossSpaceCandidateQueryInput{RelationID: relation.ID})
+		must(t, err)
+		assertCandidates(fromTarget)
+		for _, rejected := range []store.Record{closed, wrongTitle, android} {
+			_, err = link(actor, source, anchor, target, rejected, nil)
+			requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+			_, err = link(actor, target, rejected, source, anchor, nil)
+			requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		}
+		_, err = link(actor, source, anchor, target, android, &guard)
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		_, err = link(actor, source, notReady, target, ios, nil)
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		_, err = repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{
+			TypeID: "bug", Title: "Ready rollback", BusinessLineID: "ios",
+			CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: android.ID}}},
+		}, "")
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		_, err = repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{
+			TypeID: "bug", Title: "Draft rollback", BusinessLineID: "ios",
+			CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
+		}, "")
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+	}
+	var rolledBack int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id, project_id) = ($1, $2)
+		AND title IN ('Ready rollback', 'Draft rollback')`, admin.TenantID, source.ID).Scan(&rolledBack))
+	if rolledBack != 0 {
+		t.Fatal("out-of-scope field input committed work item creation")
+	}
+	submitted, err := repo.CreateRecord(ctx, editor, source.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "Ready for delivery", BusinessLineID: "ios",
+		CrossSpaceFieldValues: map[string][]store.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
+	}, "")
+	must(t, err)
+	createdLinks, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, submitted.ID, store.CrossSpaceLinkQueryInput{})
+	must(t, err)
+	if len(createdLinks.Items) != 1 || createdLinks.Items[0].Record.ID != ios.ID {
+		t.Fatalf("valid creation did not commit the edge: %+v", createdLinks)
+	}
+
+	draftPage := formCandidates(editor, "", "Ready to ship", 1)
+	if len(draftPage.Items) != 1 || draftPage.NextCursor == "" {
+		t.Fatalf("expected a draft candidate cursor: %+v", draftPage)
+	}
+	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+		BusinessLineID: "ios", SourceTitle: "Ready to ship", Cursor: draftPage.NextCursor,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{
+		SourceTitle: "Ready changed", Cursor: draftPage.NextCursor,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+
+	initial, err := link(editor, source, anchor, target, ios, &guard)
+	must(t, err)
+	ios = closeRecord(target, ios)
+	assertCandidates(formCandidates(editor, "ios", "Ready to ship", 0))
+	history, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
+	must(t, err)
+	if len(history.Items) != 1 || history.Items[0].ID != initial.ID {
+		t.Fatalf("existing edge not visible after counterpart left scope: %+v", history)
+	}
+	replay, err := link(app, target, ios, source, anchor, nil)
+	must(t, err)
+	if replay.ID != initial.ID {
+		t.Fatalf("expected original edge on replay, got %+v", replay)
+	}
+	must(t, repo.DeleteCrossSpaceFieldRecordLink(ctx, editor, source.ID, anchor.ID, initial.ID, guard))
+	_, err = link(editor, source, anchor, target, ios, nil)
+	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+}

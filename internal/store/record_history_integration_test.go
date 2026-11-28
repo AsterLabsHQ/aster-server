@@ -1,0 +1,199 @@
+package store_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"ones.local/backend/internal/store"
+)
+
+func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作项动态验证", TemplateID: "software"})
+	must(t, err)
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "history-viewer"}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "history-editor"}
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	const originalTitle = "private history title before"
+	const changedTitle = "private history title after"
+	const beforeValue = `"private history field before"`
+	const afterValue = `"private history field after"`
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "requirement", Title: originalTitle, Values: map[string]json.RawMessage{
+			"requirement_acceptance": json.RawMessage(beforeValue), "requirement_priority": json.RawMessage(`"high"`),
+		},
+	}, "history-create")
+	must(t, err)
+	created, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(created.Items) != 1 || created.Items[0].Type != "work_item.created" || created.Items[0].Revision != 1 ||
+		created.Items[0].Actor.ID != admin.MemberID || created.Items[0].Actor.Name == "" || created.Items[0].OccurredAt.IsZero() ||
+		len(created.Items[0].Changes) != 3 {
+		t.Fatalf("unexpected creation history: %+v", created.Items)
+	}
+	assertHistoryChange(t, created.Items[0].Changes[0], "title", "", "null", `"`+originalTitle+`"`)
+	assertHistoryChange(t, created.Items[0].Changes[1], "value", "requirement_acceptance", "null", beforeValue)
+	assertHistoryChange(t, created.Items[0].Changes[2], "value", "requirement_priority", "null", `"high"`)
+
+	target, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "关联缺陷"}, "")
+	must(t, err)
+	status, title := "review", changedTitle
+	updated, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{
+		Revision: item.Revision, Title: &title, Status: &status, AssigneeIDs: []string{viewer.MemberID},
+		Schedule: &store.Schedule{StartDate: "2026-12-15"},
+		Values: map[string]json.RawMessage{
+			"requirement_acceptance": json.RawMessage(afterValue), "requirement_priority": json.RawMessage("null"),
+		},
+	})
+	must(t, err)
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
+	_, err = repo.RecordHistory(ctx, editor, project.ID, item.ID, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.RecordHistory(ctx, store.Principal{TenantID: "other-tenant", MemberID: viewer.MemberID}, project.ID, item.ID, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.RecordHistory(ctx, viewer, project.ID, "missing-work-item", store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+
+	link := store.Link{SourceID: item.ID, TargetID: target.ID, RelationID: "requirement_bug"}
+	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	must(t, err)
+	_, err = repo.CreateLink(ctx, admin, project.ID, link)
+	must(t, err)
+	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, updated.Revision, true)
+	must(t, err)
+	archivePage, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
+	must(t, err)
+	if len(archivePage.Items) != 1 || archivePage.Items[0].Type != "work_item.archived" || archivePage.Items[0].Revision != archived.Revision ||
+		!strings.Contains(string(archivePage.Items[0].Data), `"archivedAt"`) || archivePage.NextCursor == "" {
+		t.Fatalf("archived work item history is missing lifecycle details: %+v", archivePage)
+	}
+	requireDomainError(t, repo.DeleteLink(ctx, admin, project.ID, link), http.StatusConflict, "record_link_archived")
+	missingTarget, err := uuid.NewV7()
+	must(t, err)
+	absent := link
+	absent.TargetID = missingTarget.String()
+	must(t, repo.DeleteLink(ctx, admin, project.ID, absent))
+	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, archived.Revision, false)
+	must(t, err)
+	must(t, repo.DeleteLink(ctx, admin, project.ID, link))
+	must(t, repo.DeleteLink(ctx, admin, project.ID, link))
+
+	// Legacy audit has metadata only and can exist after an outbox event has expired.
+	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
+		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details,occurred_at)
+		VALUES ('history-legacy-updated',$1,$2,$3,'legacy','work_item.updated','work_item',$4,1,
+		'{"titleChanged":true,"fieldIds":["requirement_acceptance"]}', '2025-03-01 00:00:00+00'),
+		('history-legacy-link',$1,$2,$3,'legacy','work_item.linked','record_link','legacy-link',NULL,
+		jsonb_build_object('sourceId',$4::text,'targetId',$5::text,'relationId','requirement_bug'),'2025-03-01 00:00:00+00')`,
+		admin.TenantID, project.ID, admin.MemberID, item.ID, target.ID)
+	must(t, err)
+	all, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(all.Items) != 11 || all.NextCursor != "" || all.Items[len(all.Items)-2].ID != "history-legacy-updated" ||
+		all.Items[len(all.Items)-1].ID != "history-legacy-link" || len(all.Items[len(all.Items)-2].Changes) != 0 {
+		t.Fatalf("unexpected legacy or live audit projection: %+v", all)
+	}
+	var linkedID, unlinkedID string
+	for _, event := range all.Items {
+		if event.Type == "work_item.updated" && event.ID != "history-legacy-updated" {
+			if event.Actor.ID != editor.MemberID || event.Actor.Name == "" || len(event.Changes) != 3 || event.Revision != updated.Revision {
+				t.Fatalf("failed to read edit by former project member: %+v", event)
+			}
+			assertHistoryChange(t, event.Changes[0], "title", "", `"`+originalTitle+`"`, `"`+changedTitle+`"`)
+			assertHistoryChange(t, event.Changes[1], "value", "requirement_acceptance", beforeValue, afterValue)
+			assertHistoryChange(t, event.Changes[2], "value", "requirement_priority", `"high"`, "null")
+		}
+		switch event.Type {
+		case "work_item.linked":
+			if event.ID != "history-legacy-link" {
+				linkedID = event.ID
+			}
+		case "work_item.unlinked":
+			unlinkedID = event.ID
+		case "work_item.restored":
+			if event.Revision != restored.Revision || !strings.Contains(string(event.Data), `"previousArchivedAt"`) {
+				t.Fatalf("restore metadata missing: %+v", event)
+			}
+		case "work_item.assignees_changed", "work_item.schedule_changed", "work_item.status_changed":
+			if len(event.Changes) != 0 || event.Revision != updated.Revision || event.Actor.ID != editor.MemberID {
+				t.Fatalf("wrong change metadata: %+v", event)
+			}
+		}
+	}
+	targetHistory, err := repo.RecordHistory(ctx, viewer, project.ID, target.ID, store.RecordPageQuery{})
+	must(t, err)
+	if linkedID == "" || unlinkedID == "" || len(targetHistory.Items) != 4 ||
+		targetHistory.Items[0].ID != unlinkedID || targetHistory.Items[1].ID != linkedID || targetHistory.Items[3].ID != "history-legacy-link" {
+		t.Fatalf("link histories do not project the same event IDs to both endpoints: %+v", targetHistory.Items)
+	}
+
+	var pagedIDs, allIDs []string
+	for _, event := range all.Items {
+		allIDs = append(allIDs, event.ID)
+	}
+	query := store.RecordPageQuery{Limit: 1}
+	for range len(all.Items) {
+		page, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, query)
+		must(t, err)
+		if len(page.Items) != 1 {
+			t.Fatalf("missing history page: %+v", page)
+		}
+		pagedIDs = append(pagedIDs, page.Items[0].ID)
+		query.Cursor = page.NextCursor
+	}
+	if !slices.Equal(allIDs, pagedIDs) || query.Cursor != "" {
+		t.Fatalf("history cursor lost or repeated IDs: all=%v paged=%v", allIDs, pagedIDs)
+	}
+	_, err = repo.RecordHistory(ctx, viewer, project.ID, target.ID, store.RecordPageQuery{Cursor: archivePage.NextCursor})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	_, err = repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 101})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
+
+	var privateCount, leaked, metadataDrift, linkRows int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE a.private_changes IS NOT NULL),
+		count(*) FILTER (WHERE e.payload::text LIKE '%private history%' OR a.details::text LIKE '%private history%'),
+		count(*) FILTER (WHERE e.payload->'data' IS DISTINCT FROM a.details),
+		count(*) FILTER (WHERE e.event_type IN ('work_item.linked','work_item.unlinked'))
+		FROM event_outbox e JOIN audit_events a ON a.id=e.event_id WHERE e.tenant_id=$1 AND e.project_id=$2`,
+		admin.TenantID, project.ID).Scan(&privateCount, &leaked, &metadataDrift, &linkRows))
+	if privateCount != 3 || leaked != 0 || metadataDrift != 0 || linkRows != 2 {
+		t.Fatalf("wrong audit and customer event projection: private=%d leaked=%d metadataDrift=%d links=%d", privateCount, leaked, metadataDrift, linkRows)
+	}
+
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_history_outbox_reject_edit
+		CHECK (event_type <> 'work_item.updated') NOT VALID`)
+	must(t, err)
+	rejectedTitle := "事务失败不得保留"
+	_, updateErr := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: restored.Revision, Title: &rejectedTitle})
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_history_outbox_reject_edit`)
+	must(t, err)
+	if updateErr == nil {
+		t.Fatal("outbox constraint should reject the edit")
+	}
+	var savedTitle string
+	var savedRevision int64
+	must(t, db.QueryRowContext(ctx, `SELECT title, revision FROM records WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+		admin.TenantID, project.ID, item.ID).Scan(&savedTitle, &savedRevision))
+	retained, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	must(t, err)
+	if savedTitle != changedTitle || savedRevision != restored.Revision || len(retained.Items) != len(all.Items) {
+		t.Fatalf("rejected outbox event left record or private audit changes: %q rev=%d audit=%d", savedTitle, savedRevision, len(retained.Items))
+	}
+}
+
+func assertHistoryChange(t *testing.T, got store.RecordHistoryChange, field, fieldID, before, after string) {
+	t.Helper()
+	if got.Field != field || got.FieldID != fieldID || string(got.Before) != before || string(got.After) != after {
+		t.Fatalf("wrong history change for %s/%s: before %s, after %s", field, fieldID, got.Before, got.After)
+	}
+}

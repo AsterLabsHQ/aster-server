@@ -1,0 +1,258 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+)
+
+type CrossSpaceFieldValue struct {
+	ProjectID string `json:"projectId"`
+	RecordID  string `json:"recordId"`
+}
+
+type CrossSpaceFieldLinkGuard struct {
+	FieldID                                 string `json:"fieldId"`
+	ExpectedConfigRevision                  int64  `json:"expectedConfigRevision"`
+	ExpectedCrossSpaceFieldBindingsRevision int64  `json:"expectedCrossSpaceFieldBindingsRevision"`
+}
+
+func validateCrossSpaceFieldLinkGuard(field CrossSpaceFieldLinkGuard) error {
+	if !configIdentifier.MatchString(field.FieldID) {
+		return invalid("invalid_cross_space_field", "请选择有效的跨空间关联字段")
+	}
+	if field.ExpectedConfigRevision < 1 || field.ExpectedCrossSpaceFieldBindingsRevision < 0 {
+		return invalid("invalid_revision", "请选择有效的项目配置和跨空间关联字段绑定修订号")
+	}
+	return nil
+}
+
+func checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx, actor Principal, record crossSpaceLinkRecord, relationID string, guard CrossSpaceFieldLinkGuard) error {
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(current_config_revision, 0)
+		FROM projects WHERE tenant_id = $1 AND id = $2`, actor.TenantID, record.ProjectID).Scan(&revision)
+	if err != nil {
+		return err
+	}
+	if revision != guard.ExpectedConfigRevision {
+		return conflict("stale_config_revision", "项目配置已更新，请刷新工作项详情")
+	}
+	snapshot, err := loadCrossSpaceFieldBindings(ctx, tx, actor.TenantID, record.ProjectID)
+	if err != nil {
+		return err
+	}
+	if snapshot.Revision != guard.ExpectedCrossSpaceFieldBindingsRevision {
+		return conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新工作项详情")
+	}
+	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, record.ProjectID, revision)
+	if err != nil {
+		return err
+	}
+	if _, _, supported := crossSpaceDefinitionEndpoint(release); !supported {
+		return crossSpaceLinkUnavailable()
+	}
+	kind, err := configuredSpaceType(release.Configuration, record.TypeID)
+	if err != nil {
+		return maskCrossSpaceLinkMissing(err)
+	}
+	if crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
+		!slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+			return field.ID == guard.FieldID && field.applies(crossSpaceFieldDetail, record.flowKey)
+		}) {
+		return crossSpaceLinkUnavailable()
+	}
+	return nil
+}
+
+const maxCreateCrossSpaceFieldValues = 40
+
+func normalizeCrossSpaceFieldValues(projectID string, input map[string][]CrossSpaceFieldValue) (map[string][]CrossSpaceFieldValue, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	if len(input) > maxCreateCrossSpaceFieldValues {
+		return nil, invalidCrossSpaceFieldValues()
+	}
+	result := make(map[string][]CrossSpaceFieldValue, len(input))
+	count := 0
+	for fieldID, values := range input {
+		count += len(values)
+		if !configIdentifier.MatchString(fieldID) || values == nil || count > maxCreateCrossSpaceFieldValues {
+			return nil, invalidCrossSpaceFieldValues()
+		}
+		if len(values) == 0 {
+			continue
+		}
+		values = slices.Clone(values)
+		slices.SortFunc(values, func(a, b CrossSpaceFieldValue) int {
+			if comparison := strings.Compare(a.ProjectID, b.ProjectID); comparison != 0 {
+				return comparison
+			}
+			return strings.Compare(a.RecordID, b.RecordID)
+		})
+		for i, value := range values {
+			if !configIdentifier.MatchString(value.ProjectID) || !ValidWorkItemID(value.RecordID) ||
+				value.ProjectID == projectID || (i > 0 && value == values[i-1]) {
+				return nil, invalidCrossSpaceFieldValues()
+			}
+		}
+		result[fieldID] = values
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
+}
+
+func invalidCrossSpaceFieldValues() error {
+	return invalid("invalid_cross_space_field_values", "跨空间关联字段最多接受 40 个有效且不重复的目标工作项")
+}
+
+func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Principal, projectID string,
+	values map[string][]CrossSpaceFieldValue, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
+	targets := make(map[string]bool)
+	for _, endpoints := range values {
+		for _, endpoint := range endpoints {
+			targets[endpoint.ProjectID] = true
+		}
+	}
+	if len(targets) == 0 && len(dateRuleProjects) == 0 {
+		// Default templates can generate node tasks that depend on the active tenant directory.
+		return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, revision int64) error {
+			return fn(tx, revision, true, true)
+		})
+	}
+	if actor.automation != nil {
+		return applicationOperationForbidden()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return err
+	}
+	// Lock admitted projects in one stable order before app scope can lock the
+	// installation. Never take a peer project lock after the installation.
+	projects, identity, member := crossSpaceAccessibleProjects(actor)
+	allProjects := maps.Clone(targets)
+	for _, peer := range dateRuleProjects {
+		allProjects[peer] = true
+	}
+	ids := append(slices.Collect(maps.Keys(allProjects)), projectID)
+	locked, err := queryRows(ctx, tx, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	}, `WITH `+projects+` SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
+		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND (peer.editor OR p.id = $4) AND p.deleted_at IS NULL
+		AND (`+member+` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = `+member+` AND m.disabled_at IS NULL))
+		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`, actor.TenantID, identity, ids, projectID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(locked, projectID) {
+		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
+		if err != nil {
+			return err
+		}
+		if revision == 0 {
+			return conflict("project_unpublished", "项目配置尚未发布")
+		}
+		return missing("project_not_found", "项目不存在或无法访问")
+	}
+	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, true)
+	if err != nil {
+		return err
+	}
+	if revision == 0 {
+		return conflict("project_unpublished", "项目配置尚未发布")
+	}
+	// Missing peer grants are surfaced on new commands, after the anchor-only
+	// receipt can be safely replayed.
+	fieldsLocked := true
+	for peer := range targets {
+		fieldsLocked = fieldsLocked && slices.Contains(locked, peer)
+	}
+	dateRulesLocked := true
+	for _, peer := range dateRuleProjects {
+		dateRulesLocked = dateRulesLocked && slices.Contains(locked, peer)
+	}
+	if err := fn(tx, revision, fieldsLocked, dateRulesLocked); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind SpaceType, workflowID string,
+	values map[string][]CrossSpaceFieldValue, expectedRevision *int64) ([]CreateCrossSpaceRecordLinkInput, error) {
+	if len(values) == 0 && expectedRevision == nil && !hasRequiredCrossSpaceField(kind, workflowID) {
+		return nil, nil
+	}
+	snapshot, err := loadCrossSpaceFieldBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
+	if err != nil {
+		return nil, err
+	}
+	if expectedRevision != nil && *expectedRevision != snapshot.Revision {
+		return nil, conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新表单并重新选择")
+	}
+	fields := indexBy(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) string { return field.ID })
+	bindings := crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)
+	for id := range values {
+		if field, ok := fields[id]; !ok || !field.applies("create", workflowID) {
+			return nil, invalid("invalid_cross_space_field", "跨空间关联字段未在当前创建表单或工作流中启用")
+		}
+	}
+	var links []CreateCrossSpaceRecordLinkInput
+	for _, field := range kind.CrossSpaceFields {
+		if !field.applies("create", workflowID) {
+			continue
+		}
+		targets := values[field.ID]
+		if len(targets) == 0 && !field.RequiredOnCreate {
+			continue
+		}
+		relationID := bindings[field.ID]
+		if relationID == "" {
+			return nil, conflict("cross_space_field_unbound", "跨空间关联字段缺少项目绑定，请联系项目管理员")
+		}
+		if len(targets) == 0 {
+			return nil, invalid("cross_space_field_required", "请填写必填的跨空间关联字段")
+		}
+		for _, target := range targets {
+			revision, _, err := authorizeRecordForm(ctx, access.tx, access.actor, target.ProjectID, true)
+			var domain *Error
+			if (errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404)) || (err == nil && revision == 0) {
+				return nil, crossSpaceLinkUnavailable()
+			}
+			if err != nil {
+				return nil, err
+			}
+			links = append(links, CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
+		}
+	}
+	// Separate installations can touch more than one of the same bilateral
+	// relations even when their project sets are disjoint.
+	slices.SortStableFunc(links, func(a, b CreateCrossSpaceRecordLinkInput) int { return strings.Compare(a.RelationID, b.RelationID) })
+	return links, nil
+}
+
+func hasRequiredCrossSpaceField(kind SpaceType, workflowID string) bool {
+	return slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+		return field.RequiredOnCreate && field.applies("create", workflowID)
+	})
+}
+
+func crossSpaceFieldRelationIDs(bindings []ProjectCrossSpaceFieldBinding, typeID string) map[string]string {
+	result := make(map[string]string)
+	for _, binding := range bindings {
+		if binding.TypeID == typeID {
+			result[binding.FieldID] = binding.RelationID
+		}
+	}
+	return result
+}

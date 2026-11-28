@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+const MemberSessionTokenPrefix = "ones_member_"
+
+type MemberSession struct {
+	TenantID  string    `json:"tenantId"`
+	MemberID  string    `json:"memberId"`
+	Name      string    `json:"name"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type MemberSessionCredential struct {
+	MemberSession
+	Token string `json:"-"`
+}
+
+type MemberSessionProvider struct {
+	ClientID  string
+	SessionID string
+}
+
+func invalidMemberSession() error {
+	return &Error{Code: "invalid_member_session", Message: "成员会话无效或已过期", Status: 401}
+}
+
+func memberIdentityNotBound() error {
+	return &Error{Code: "member_identity_not_bound", Message: "该登录身份未绑定目标租户的启用成员", Status: 403}
+}
+
+// CreateMemberSession takes the exact claims already verified by the OIDC callback.
+func (s *Store) CreateMemberSession(ctx context.Context, tenantID, issuer, subject string, provider MemberSessionProvider) (MemberSessionCredential, error) {
+	if tenantID == "" || validateMemberOIDCIdentity(issuer, subject) != nil {
+		return MemberSessionCredential{}, memberIdentityNotBound()
+	}
+	target := s.db.QueryRowContext
+	var clientID any
+	var providerScope []byte
+	var providerTx *sql.Tx
+	if provider.SessionID != "" {
+		scope, ok := memberProviderSessionScope(issuer, provider)
+		if !ok {
+			return MemberSessionCredential{}, invalidMemberLogin()
+		}
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			return MemberSessionCredential{}, err
+		}
+		defer tx.Rollback()
+		if err := lockMemberProviderSession(ctx, tx, scope); err != nil {
+			return MemberSessionCredential{}, err
+		}
+		// Use a fresh statement after acquiring the lock to observe a concurrent logout commit.
+		var revoked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM member_oidc_session_revocations
+			WHERE provider_session_scope = $1 AND subject IN ('', $2))`, scope[:], subject).Scan(&revoked); err != nil {
+			return MemberSessionCredential{}, err
+		}
+		if revoked {
+			return MemberSessionCredential{}, invalidMemberLogin()
+		}
+		target, clientID, providerScope, providerTx = tx.QueryRowContext, provider.ClientID, scope[:], tx
+	}
+	credential := MemberSessionCredential{Token: newOpaqueCredential(MemberSessionTokenPrefix)}
+	digest := sha256.Sum256([]byte(credential.Token))
+	// Lock the member, account and binding in that order before issuing a session.
+	err := target(ctx, `WITH member AS MATERIALIZED (
+		SELECT m.tenant_id, m.id, m.user_id, m.display_name FROM member_oidc_identities identity
+		JOIN tenant_members m ON m.user_id = identity.user_id
+		WHERE identity.issuer = $2 AND identity.subject = $3 AND m.tenant_id = $1 AND m.disabled_at IS NULL
+		FOR NO KEY UPDATE OF m
+	), account AS MATERIALIZED (
+		SELECT u.id, u.display_name FROM member JOIN users u ON u.id = member.user_id
+		WHERE u.status = 'active' FOR NO KEY UPDATE OF u
+	), binding AS MATERIALIZED (
+		SELECT identity.issuer, identity.subject FROM account
+		JOIN member_oidc_identities identity ON identity.user_id = account.id
+		WHERE identity.issuer = $2 AND identity.subject = $3 AND identity.revoked_at IS NULL
+		FOR NO KEY UPDATE OF identity
+	), created AS (
+		INSERT INTO member_sessions (digest, tenant_id, member_id, issuer, subject, provider_client_id, provider_session_scope, expires_at)
+		SELECT $4, member.tenant_id, member.id, binding.issuer, binding.subject, $5, $6, clock_timestamp() + interval '8 hours'
+		FROM member CROSS JOIN binding
+		RETURNING created_at, expires_at
+	), account_login AS (
+		UPDATE users u SET last_login_at = GREATEST(u.last_login_at, created.created_at)
+		FROM account, created WHERE u.id = account.id
+	), member_login AS (
+		UPDATE tenant_members m SET last_login_at = GREATEST(m.last_login_at, created.created_at)
+		FROM member, created WHERE (m.tenant_id, m.id) = (member.tenant_id, member.id)
+	), binding_login AS (
+		UPDATE member_oidc_identities identity SET last_used_at = GREATEST(identity.last_used_at, created.created_at)
+		FROM binding, created WHERE (identity.issuer, identity.subject) = (binding.issuer, binding.subject)
+	)
+	SELECT member.tenant_id, member.id, COALESCE(member.display_name, account.display_name), created.expires_at
+	FROM member CROSS JOIN account CROSS JOIN created`,
+		tenantID, issuer, subject, digest[:], clientID, providerScope).Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSessionCredential{}, memberIdentityNotBound()
+	}
+	if err != nil {
+		return MemberSessionCredential{}, err
+	}
+	if providerTx != nil {
+		if err := providerTx.Commit(); err != nil {
+			return MemberSessionCredential{}, err
+		}
+	}
+	credential.ExpiresAt = credential.ExpiresAt.UTC()
+	return credential, nil
+}
+
+func (s *Store) ResolveMemberSession(ctx context.Context, raw string) (MemberSession, error) {
+	if !validOpaqueCredential(raw, MemberSessionTokenPrefix) {
+		return MemberSession{}, invalidMemberSession()
+	}
+	digest := sha256.Sum256([]byte(raw))
+	var session MemberSession
+	err := s.db.QueryRowContext(ctx, `SELECT s.tenant_id, s.member_id, COALESCE(m.display_name, u.display_name), s.expires_at FROM member_sessions s
+		JOIN tenant_members m ON (m.tenant_id, m.id) = (s.tenant_id, s.member_id)
+		JOIN member_oidc_identities identity ON (identity.issuer, identity.subject, identity.user_id) = (s.issuer, s.subject, m.user_id)
+		JOIN users u ON u.id = m.user_id
+		WHERE s.digest = $1 AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp()
+		AND m.disabled_at IS NULL AND u.status = 'active' AND identity.revoked_at IS NULL`, digest[:]).Scan(&session.TenantID, &session.MemberID, &session.Name, &session.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSession{}, invalidMemberSession()
+	}
+	if err != nil {
+		return MemberSession{}, err
+	}
+	session.ExpiresAt = session.ExpiresAt.UTC()
+	return session, nil
+}
+
+func (s *Store) RevokeMemberSession(ctx context.Context, raw string) error {
+	if !validOpaqueCredential(raw, MemberSessionTokenPrefix) {
+		return nil
+	}
+	digest := sha256.Sum256([]byte(raw))
+	_, err := s.db.ExecContext(ctx, `UPDATE member_sessions SET revoked_at = clock_timestamp()
+		WHERE digest = $1 AND revoked_at IS NULL`, digest[:])
+	return err
+}

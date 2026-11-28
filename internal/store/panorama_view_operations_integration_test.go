@@ -1,0 +1,170 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	project := func(prefix string, participants bool) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, owner, prefix+" 来源")
+		must(t, err)
+		fields := []store.SpaceField{
+			{ID: prefix + "-estimate", Key: prefix + "-estimate", Name: "预计工时", Kind: "number"},
+			{ID: prefix + "-phase", Key: prefix + "-phase", Name: "处理阶段", Kind: "select",
+				Options: []store.Option{{ID: prefix + "-queued", Label: "待处理"}, {ID: prefix + "-done", Label: "已完成"}}},
+			{ID: prefix + "-description", Key: prefix + "-description", Name: "说明", Kind: "text"},
+			{ID: prefix + "-secret", Key: prefix + "-secret", Name: "内部备注", Kind: "text"},
+		}
+		kind := store.SpaceType{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}}
+		if participants {
+			kind.Visibility = "participants"
+		}
+		for _, field := range fields {
+			kind.FieldBindings = append(kind.FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+		}
+		kind.FieldBindings[3].ReadRoleIDs = []string{"review"}
+		draft := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{kind}, Fields: fields,
+			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}}}
+		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+		result, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, owner, result.ID, reader.MemberID, "viewer")
+		must(t, err)
+		return result
+	}
+	first, second, hidden := project("one", false), project("two", false), project("hidden", true)
+	_, err := repo.SetSpaceMember(ctx, owner, first.SpaceID, reader.MemberID, "member")
+	must(t, err)
+	large := strings.Repeat("a", 9000)
+	create := func(project store.Project, title, estimate, phase, description string) store.Record {
+		t.Helper()
+		values := map[string]json.RawMessage{project.Name + "-secret": json.RawMessage(`"private"`)}
+		if description != "" {
+			raw, err := json.Marshal(description)
+			must(t, err)
+			values[project.Name+"-description"] = raw
+		}
+		if estimate != "" {
+			values[project.Name+"-estimate"] = json.RawMessage(estimate)
+		}
+		if phase != "" {
+			values[project.Name+"-phase"] = json.RawMessage(`"` + project.Name + "-" + phase + `"`)
+		}
+		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "work", Title: title, Values: values}, "")
+		must(t, err)
+		return record
+	}
+	high := create(first, "B", "9007199254740993", "queued", large)
+	next := create(second, "A", "9007199254740992", "queued", "Zulu")
+	low := create(second, "C", "2", "done", "")
+	empty := create(first, "D", "", "", "Équipe")
+	create(hidden, "不可见", "42", "done", "private")
+	columns := []store.PanoramaViewColumn{
+		{ID: "effort", Name: "工时"}, {ID: "phase", Name: "阶段"}, {ID: "description", Name: "说明"},
+		{ID: "secret", Name: "内部备注"}, {ID: "private-type", Name: "参与者类型"}, {ID: "second-only", Name: "第二项目工时"},
+	}
+	for index, field := range []string{"estimate", "phase", "description", "secret"} {
+		for _, item := range []store.Project{first, second} {
+			columns[index].Mappings = append(columns[index].Mappings, store.PanoramaViewColumnMapping{
+				ProjectID: item.ID, TypeID: "work", FieldID: item.Name + "-" + field,
+			})
+		}
+	}
+	columns[4].Mappings = []store.PanoramaViewColumnMapping{{ProjectID: hidden.ID, TypeID: "work", FieldID: "hidden-estimate"}}
+	columns[5].Mappings = []store.PanoramaViewColumnMapping{{ProjectID: second.ID, TypeID: "work", FieldID: "two-estimate"}}
+	view, err := repo.CreatePanoramaView(ctx, owner, store.PanoramaViewInput{
+		Name: "聚合列", SpaceID: first.SpaceID, Visibility: "shared", Sort: "title_asc", Columns: columns,
+		Sources: []store.PanoramaViewSource{
+			{ProjectID: first.ID, TypeID: "work"}, {ProjectID: second.ID, TypeID: "work",
+				Filter: &store.RecordQueryFilter{FieldID: "two-estimate", Operator: "is_set"}}, {ProjectID: hidden.ID, TypeID: "work"},
+		},
+	})
+	must(t, err)
+	detail, err := repo.PanoramaView(ctx, reader, view.ID)
+	must(t, err)
+	for i, expected := range []string{"number", "select", "text", "", "", "number"} {
+		if column := detail.Columns[i]; column.OperationsKind != expected || len(column.Mappings) != 0 {
+			t.Fatalf("unexpected reader column metadata: %+v", column)
+		}
+	}
+	list, err := repo.PanoramaViews(ctx, reader)
+	must(t, err)
+	if len(list) != 1 || list[0].Columns[0].OperationsKind != "" {
+		t.Fatalf("list exposed runtime capability: %+v", list)
+	}
+	query := func(input store.PanoramaViewQueryInput) store.PanoramaViewPage {
+		t.Helper()
+		page, err := repo.QueryPanoramaView(ctx, reader, view.ID, input)
+		must(t, err)
+		return page
+	}
+	assertOrder := func(input store.PanoramaViewQueryInput, want []string) {
+		t.Helper()
+		var actual []string
+		input.Limit = 1
+		for range want {
+			page := query(input)
+			if len(page.Items) != 1 {
+				t.Fatalf("expected one item in page: %+v", page)
+			}
+			actual = append(actual, page.Items[0].Record.ID)
+			input.Cursor = page.NextCursor
+		}
+		if !slices.Equal(actual, want) || input.Cursor != "" {
+			t.Fatalf("row order = %v, want %v with no remaining cursor", actual, want)
+		}
+	}
+	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "effort"}, []string{low.ID, next.ID, high.ID, empty.ID})
+	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "effort", SortDirection: "desc"}, []string{high.ID, next.ID, low.ID, empty.ID})
+	assertOrder(store.PanoramaViewQueryInput{GroupColumnID: "phase", SortColumnID: "effort", SortDirection: "desc"}, []string{low.ID, high.ID, next.ID, empty.ID})
+	assertOrder(store.PanoramaViewQueryInput{SortColumnID: "description"}, []string{next.ID, high.ID, empty.ID, low.ID})
+	filter := store.PanoramaViewQueryInput{GroupColumnID: "phase", Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+		{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)},
+		{Any: []store.RecordQueryFilter{{FieldID: "effort", Operator: "gt", Value: json.RawMessage("9007199254740992")}}},
+	}}}
+	page := query(filter)
+	if len(page.Items) != 1 || page.Items[0].Record.ID != high.ID || page.Items[0].GroupValue == nil ||
+		*page.Items[0].GroupValue != "待处理" || page.Items[0].DisplayValues["effort"] != "9007199254740993" {
+		t.Fatalf("unexpected grouped and filtered results: %+v", page)
+	}
+	assertOrder(store.PanoramaViewQueryInput{Filter: &store.RecordQueryFilter{FieldID: "second-only", Operator: "is_empty"}},
+		[]string{high.ID, empty.ID})
+	assertOrder(store.PanoramaViewQueryInput{Filter: &store.RecordQueryFilter{FieldID: "description", Operator: "contains", Value: json.RawMessage(`"équipe"`)}},
+		[]string{empty.ID})
+	_, err = repo.QueryPanoramaView(ctx, owner, view.ID, store.PanoramaViewQueryInput{SortColumnID: "secret"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
+	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{GroupColumnID: "private-type"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
+	ordered := store.PanoramaViewQueryInput{SortColumnID: "effort", SortDirection: "desc", Limit: 1}
+	ordered.Cursor = query(ordered).NextCursor
+	changed := ordered
+	changed.SortDirection = "asc"
+	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, changed)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	_, err = repo.SetRecordArchived(ctx, owner, first.ID, high.ID, high.Revision, true)
+	must(t, err)
+	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, ordered)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	revoke := store.PanoramaViewQueryInput{SortColumnID: "second-only", Limit: 1}
+	revoke.Cursor = query(revoke).NextCursor
+	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
+	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, revoke)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	detail, err = repo.PanoramaView(ctx, reader, view.ID)
+	must(t, err)
+	if detail.Columns[5].OperationsKind != "" {
+		t.Fatalf("last mapping revoked but column operation still displayed: %+v", detail.Columns[5])
+	}
+}

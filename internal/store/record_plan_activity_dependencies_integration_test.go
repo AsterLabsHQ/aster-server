@@ -1,0 +1,123 @@
+package store_test
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "activity-edit"}
+	space, err := repo.CreateSpace(ctx, admin, "流程节点依赖空间")
+	must(t, err)
+	config := nodeFlowConfiguration()
+	config.Types = append(config.Types,
+		store.SpaceType{ID: "public-task", Key: "public-task", Name: "执行任务", IsTask: true},
+		store.SpaceType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"},
+		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
+			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
+	)
+	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	must(t, err)
+	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "流程节点依赖项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	create := func(typeID, ownerID, name string) store.Record {
+		t.Helper()
+		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, OwnerID: ownerID, Title: name}, "")
+		must(t, err)
+		return row
+	}
+	root := create("delivery", "", "交付计划")
+	outside := create("delivery", "", "独立交付计划")
+	first := create("public-task", root.ID, "第一任务")
+	second := create("public-task", root.ID, "第二任务")
+	hidden := create("private-task", root.ID, "内部任务")
+	locked := create("locked-task", root.ID, "限制编辑任务")
+	intakeID, buildID, shipID := "node:"+root.ID+":intake", "node:"+root.ID+":build", "node:"+root.ID+":ship"
+	const ff = "finish_to_finish"
+	const fs = "finish_to_start"
+	set := func(actor store.Principal, target string, revision int64, pred, kind string) (store.RecordPlanActivityDependencyResult, error) {
+		t.Helper()
+		return repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+			TargetID: target, Revision: revision, Set: []store.PlanActivityDependency{{PredecessorID: pred, Kind: kind}},
+		})
+	}
+	_, err = set(editor, intakeID, root.Revision, shipID, ff)
+	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
+	_, err = set(editor, "record:"+second.ID, second.Revision, "node:"+outside.ID+":intake", ff)
+	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
+	_, err = set(editor, "record:"+locked.ID, locked.Revision, buildID, ff)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	_, err = set(editor, buildID, root.Revision, "record:"+hidden.ID, ff)
+	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
+
+	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, hidden.ID, store.UpdateRecordPlanTaskDependenciesInput{
+		Revision: hidden.Revision, Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: ff}},
+	})
+	must(t, err)
+	rootEdit, err := set(admin, buildID, root.Revision, "record:"+hidden.ID, ff)
+	must(t, err)
+	taskEdit, err := set(editor, "record:"+second.ID, second.Revision, buildID, ff)
+	must(t, err)
+	if rootEdit.RecordID != root.ID || rootEdit.Revision != root.Revision+1 || taskEdit.RecordID != second.ID || taskEdit.Revision != second.Revision+1 {
+		t.Fatalf("unexpected mixed edit revisions: root=%+v task=%+v", rootEdit, taskEdit)
+	}
+	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, first.ID, store.UpdateRecordPlanTaskDependenciesInput{
+		Revision: first.Revision, Set: []store.TaskDependency{{PredecessorID: second.ID, Kind: ff}},
+	})
+	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
+	_, err = set(editor, "record:"+second.ID, second.Revision, buildID, ff)
+	requireDomainError(t, err, http.StatusConflict, "stale_revision")
+	noOp, err := set(editor, "record:"+second.ID, taskEdit.Revision, buildID, ff)
+	must(t, err)
+	if noOp != taskEdit {
+		t.Fatalf("identical patch changed revision: %+v", noOp)
+	}
+	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+	must(t, err)
+	rows := make(map[string]store.RecordPlanRow, len(plan.Rows))
+	for _, row := range plan.Rows {
+		rows[row.ID] = row
+	}
+	build := rows[buildID]
+	listed := rows["record:"+second.ID]
+	linked := true
+	if rows["record:"+hidden.ID].ID != "" || len(build.ActivityDependencies) != 0 || len(build.PredecessorIDs) != 1 || build.PredecessorIDs[0] != intakeID ||
+		build.RecordRevision != rootEdit.Revision || !build.CanEditActivityDependencies || !listed.CanEditActivityDependencies || rows["record:"+locked.ID].CanEditActivityDependencies ||
+		!reflect.DeepEqual(listed.ActivityDependencies, []store.PlanActivityDependency{{PredecessorID: buildID, Kind: ff, ScheduleLinked: &linked}}) {
+		t.Fatalf("unexpected mixed dependency projection: build=%+v task=%+v locked=%+v", build, listed, rows["record:"+locked.ID])
+	}
+	var auditCount, outboxCount int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,resource_id)=($1,$2,$3)
+		 AND event_type='work_item.plan_activity_dependencies_updated'
+		 AND details=jsonb_build_object('setCount',1,'removeCount',0,'recordRevision',$4::bigint)),
+		(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)
+		 AND event_type='work_item.plan_activity_dependencies_updated' AND NOT customer_visible)`,
+		admin.TenantID, project.ID, second.ID, taskEdit.Revision).Scan(&auditCount, &outboxCount))
+	if auditCount != 1 || outboxCount != 2 {
+		t.Fatalf("expected one metadata-only audit and two private outbox events, found %d and %d", auditCount, outboxCount)
+	}
+	started := "in_progress"
+	progress, err := repo.UpdateRecord(ctx, editor, project.ID, second.ID, store.UpdateRecordInput{Revision: taskEdit.Revision, Status: &started})
+	must(t, err)
+	_, err = set(editor, "record:"+second.ID, progress.Revision, buildID, fs)
+	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
+	removed, err := repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		TargetID: "record:" + second.ID, Revision: progress.Revision, Remove: []string{buildID},
+	})
+	must(t, err)
+	if removed.Revision != progress.Revision+1 {
+		t.Fatalf("removal did not advance task revision: %+v", removed)
+	}
+}

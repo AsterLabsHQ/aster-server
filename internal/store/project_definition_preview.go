@@ -1,0 +1,263 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+)
+
+type PreviewProjectDefinitionDraftInput struct {
+	Revision            int64 `json:"revision"`
+	BaseProjectRevision int64 `json:"baseProjectRevision"`
+}
+
+type ProjectDefinitionPublishIssue = TemplatePublicationIssue
+
+type ProjectDefinitionPublishPreview struct {
+	ProjectID            string                               `json:"projectId"`
+	DraftRevision        int64                                `json:"draftRevision"`
+	BaseProjectRevision  int64                                `json:"baseProjectRevision"`
+	RestoredFromRevision int64                                `json:"restoredFromRevision,omitempty"`
+	CanPublish           bool                                 `json:"canPublish"`
+	Changes              []ProjectDefinitionPublishChange     `json:"changes"`
+	AffectedTypes        []ProjectDefinitionPublishTypeImpact `json:"affectedTypes"`
+	Issues               []ProjectDefinitionPublishIssue      `json:"issues"`
+	IssuesTruncated      bool                                 `json:"issuesTruncated,omitempty"`
+	PreviewHash          string                               `json:"previewHash,omitempty"`
+}
+
+type projectDefinitionPublication struct {
+	previous          ProjectConfig
+	next              ProjectConfig
+	roleDefaultLimits map[string]int
+	crossSpaceFields  *crossSpaceFieldAdoption
+}
+
+func newProjectDefinitionPublishPreview(draft ProjectDefinitionDraft) *ProjectDefinitionPublishPreview {
+	return &ProjectDefinitionPublishPreview{ProjectID: draft.ProjectID, DraftRevision: draft.Revision,
+		BaseProjectRevision: draft.BaseProjectRevision, RestoredFromRevision: draft.RestoredFromRevision, Issues: []ProjectDefinitionPublishIssue{}}
+}
+
+func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string,
+	input PreviewProjectDefinitionDraftInput) (ProjectDefinitionPublishPreview, error) {
+	if input.Revision < 1 || input.BaseProjectRevision < 1 {
+		return ProjectDefinitionPublishPreview{}, invalid("invalid_revision", "请提供项目配置及待预检草稿的修订号")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	defer tx.Rollback()
+	current, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	if err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
+	draft, err := scope.requireProjectDefinitionDraft(ctx, current, input.Revision, input.BaseProjectRevision)
+	if err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	var alreadyPublished bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_definition_releases
+		WHERE (tenant_id, project_id, draft_revision) = ($1, $2, $3))`, scope.args(draft.Revision)...).
+		Scan(&alreadyPublished); err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	if alreadyPublished {
+		return ProjectDefinitionPublishPreview{}, staleProjectDefinitionDraft()
+	}
+	preview := newProjectDefinitionPublishPreview(draft)
+	if _, err := scope.planProjectDefinitionPublication(ctx, draft, preview); err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	if err := preview.finalize(actor, draft.Configuration); err != nil {
+		return ProjectDefinitionPublishPreview{}, err
+	}
+	return *preview, tx.Commit()
+}
+
+func (scope configScope) requireProjectDefinitionDraft(ctx context.Context, current, draftRevision,
+	baseRevision int64) (ProjectDefinitionDraft, error) {
+	if current != baseRevision {
+		return ProjectDefinitionDraft{}, staleProjectDefinitionBase()
+	}
+	draft, err := loadProjectDefinitionDraft(ctx, scope.tx, scope.tenant, scope.project)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (draft.Revision != draftRevision || draft.BaseProjectRevision != current)) {
+		return ProjectDefinitionDraft{}, staleProjectDefinitionDraft()
+	}
+	return draft, err
+}
+
+func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft SpaceConfiguration) error {
+	preview.CanPublish = len(preview.Issues) == 0
+	if !preview.CanPublish {
+		return nil
+	}
+	// Bind approval to the administrator, immutable draft input, and displayed impact.
+	encoded, err := json.Marshal(struct {
+		Tenant, Member string
+		Draft          SpaceConfiguration
+		Preview        ProjectDefinitionPublishPreview
+	}{actor.TenantID, actor.MemberID, draft, *preview})
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(encoded)
+	preview.PreviewHash = hex.EncodeToString(digest[:])
+	return nil
+}
+
+func projectDefinitionConfirmation(memberID, previewHash string) string {
+	if previewHash == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(memberID + "\x00" + previewHash))
+	return hex.EncodeToString(digest[:])
+}
+
+func staleProjectDefinitionPreview() error {
+	return conflict("stale_project_definition_preview", "项目配置发布影响已变化，请重新预检")
+}
+
+func (preview *ProjectDefinitionPublishPreview) check(err error, location TemplatePublicationLocation) error {
+	if err == nil || preview == nil {
+		return err
+	}
+	problem, ok := templatePublicationProblem(err)
+	if !ok {
+		return err
+	}
+	issue := ProjectDefinitionPublishIssue{Code: problem.Code, Message: problem.Message}
+	if location.Section != "" && configIdentifier.MatchString(location.ID) {
+		issue.Location = &location
+	}
+	if slices.ContainsFunc(preview.Issues, func(other ProjectDefinitionPublishIssue) bool {
+		if other.Code != issue.Code || other.Message != issue.Message {
+			return false
+		}
+		if other.Location == nil || issue.Location == nil {
+			return other.Location == issue.Location
+		}
+		return *other.Location == *issue.Location
+	}) {
+		return nil
+	}
+	if len(preview.Issues) == maxTemplatePublicationIssues {
+		preview.IssuesTruncated = true
+	} else {
+		preview.Issues = append(preview.Issues, issue)
+	}
+	return nil
+}
+
+func (scope configScope) planProjectDefinitionPublication(ctx context.Context, draft ProjectDefinitionDraft,
+	preview *ProjectDefinitionPublishPreview) (projectDefinitionPublication, error) {
+	var plan projectDefinitionPublication
+	var spaceID string
+	if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`,
+		scope.args()...).Scan(&spaceID); err != nil {
+		return plan, err
+	}
+	definitionErr := validateSpacePublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
+	if definitionErr != nil {
+		primary, problem := templatePublicationProblem(definitionErr)
+		if preview == nil || !problem {
+			return plan, definitionErr
+		}
+		var diagnosticErr error
+		if err := collectSpaceTemplatePublicationIssues(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration,
+			func(err error, location TemplatePublicationLocation) {
+				if checked := preview.check(err, location); checked != nil && diagnosticErr == nil {
+					diagnosticErr = checked
+				}
+			}); err != nil {
+			return plan, err
+		}
+		if diagnosticErr != nil {
+			return plan, diagnosticErr
+		}
+		if !slices.ContainsFunc(preview.Issues, func(issue ProjectDefinitionPublishIssue) bool {
+			return issue.Code == primary.Code && issue.Message == primary.Message
+		}) {
+			if err := preview.check(definitionErr, TemplatePublicationLocation{}); err != nil {
+				return plan, err
+			}
+		}
+	}
+	if err := preview.check(scope.checkProjectDefinitionLinkScope(ctx, spaceID, draft.Configuration), TemplatePublicationLocation{}); err != nil {
+		return plan, err
+	}
+	previous, err := readConfig(ctx, scope.tx, scope.tenant, scope.project, draft.BaseProjectRevision)
+	if err != nil {
+		return plan, err
+	}
+	prior, err := loadAdoptedSpaceRelease(ctx, scope.tx, scope.tenant, scope.project, previous.Revision)
+	if err != nil {
+		return plan, err
+	}
+	if preview != nil {
+		var baseline SpaceConfiguration
+		var ambiguousFields map[string]bool
+		if prior != nil {
+			baseline = prior.Configuration
+		} else {
+			baseline, ambiguousFields, err = projectDefinitionLegacyBaseline(scope.tenant, scope.project, previous)
+			if err != nil {
+				return plan, err
+			}
+		}
+		preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, baseline, draft.Configuration, ambiguousFields)
+		if err != nil || definitionErr != nil {
+			return plan, err
+		}
+	}
+	revision := previous.Revision + 1
+	target := SpaceRelease{Configuration: draft.Configuration, TemplateDefinitionSource: projectDefinitionSource(scope.project, revision)}
+	next := materializeProjectRelease(target)
+	next.Revision, next.Modules, next.RecordNumberSeries = revision, previous.Modules, previous.RecordNumberSeries
+	next.AutomationTemplates = previous.AutomationTemplates
+	next.TaskTemplates, err = materializeTaskTemplateResources(previous.TaskTemplates, &draft.Configuration, true)
+	if err != nil {
+		return plan, preview.check(err, TemplatePublicationLocation{})
+	}
+	next, err = normalizeConfigWithCatalog(next, next.managedDefinitions(), &draft.Configuration)
+	if err != nil {
+		return plan, preview.check(err, TemplatePublicationLocation{})
+	}
+	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: projectRoleDefaultKeyLimits(&target)}
+	plan.crossSpaceFields, err = (projectReleaseScope{configScope: scope, spaceID: spaceID}).planCrossSpaceFieldAdoption(ctx, &target)
+	if err := preview.check(err, TemplatePublicationLocation{}); err != nil {
+		return plan, err
+	}
+	return plan, scope.checkProjectDefinitionPublication(ctx, plan, prior, &target, preview)
+}
+
+func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, plan projectDefinitionPublication,
+	prior, target *SpaceRelease, preview *ProjectDefinitionPublishPreview) error {
+	previous, next := plan.previous, plan.next
+	checks := []func() error{
+		func() error { return scope.checkCompatibility(ctx, previous, next) },
+		func() error { return scope.checkModuleDefaultViews(ctx, previous, next) },
+		func() error {
+			return (projectReleaseScope{configScope: scope}).checkAdoptionViews(ctx, previous, next, prior, target)
+		},
+		func() error { return validateTaskTemplateCreateForms(target.Configuration, next.TaskTemplates) },
+		func() error {
+			return validateAutomationTemplates(next.AutomationTemplates, next.Types, &target.Configuration)
+		},
+	}
+	for _, check := range checks {
+		if err := preview.check(check(), TemplatePublicationLocation{}); err != nil {
+			return err
+		}
+	}
+	bindings, err := loadProjectRoleDefaultBindings(ctx, scope.tx, scope.tenant, scope.project)
+	if err != nil {
+		return err
+	}
+	return preview.check(checkProjectRoleDefaultAdoption(bindings, plan.roleDefaultLimits), TemplatePublicationLocation{})
+}

@@ -1,0 +1,220 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+func (s *Store) CreateLink(ctx context.Context, principal Principal, projectID string, input CreateLinkInput) (Link, error) {
+	if input.RelationID == "" || input.SourceID == "" || input.TargetID == "" || input.SourceID == input.TargetID {
+		return Link{}, invalid("invalid_link", "请选择关系及两条不同的工作项")
+	}
+	err := s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
+		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
+		if err != nil {
+			return err
+		}
+		return createPlanDeliverableLinkInTransaction(ctx, access, input, revision)
+	})
+	return input, err
+}
+
+func createLinkInTransaction(ctx context.Context, access recordAccess, input CreateLinkInput) error {
+	return createPlanDeliverableLinkInTransaction(ctx, access, input, 0)
+}
+
+func createPlanDeliverableLinkInTransaction(ctx context.Context, access recordAccess, input CreateLinkInput, revision int64) error {
+	definition, err := validateLink(ctx, access, input, true)
+	if err != nil {
+		return err
+	}
+	if revision != 0 {
+		if err := requireDeliverableLinkPublication(ctx, access, revision, input); err != nil {
+			return err
+		}
+	}
+	return insertRecordLinkWithEvent(ctx, access, input, definition)
+}
+
+func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition Relation) error {
+	created, err := insertRecordLink(ctx, access, input, definition)
+	if err != nil || !created {
+		return err
+	}
+	return appendLinkEvent(ctx, access.tx, access.actor, access.projectID, "work_item.linked", input)
+}
+
+func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation) (bool, error) {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
+	var alreadyLinked bool
+	var sourceCount, targetCount int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5
+		), (
+			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4
+		), (
+			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND target_id = $5
+		)`, tenantID, projectID, input.RelationID, input.SourceID, input.TargetID).
+		Scan(&alreadyLinked, &sourceCount, &targetCount); err != nil {
+		return false, err
+	}
+	if alreadyLinked {
+		return false, nil
+	}
+	if (definition.SourceMax != nil && sourceCount >= *definition.SourceMax) ||
+		(definition.TargetMax != nil && targetCount >= *definition.TargetMax) {
+		return false, conflict("relation_limit", "此关系的关联数量已达到上限")
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO record_links
+		(tenant_id, project_id, relation_id, source_type_id, target_type_id, source_id, target_id)
+		VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid)`,
+		tenantID, projectID, input.RelationID,
+		definition.SourceTypeID, definition.TargetTypeID, input.SourceID, input.TargetID)
+	return err == nil, err
+}
+
+func (s *Store) DeleteLink(ctx context.Context, principal Principal, projectID string, link Link) error {
+	if !ValidWorkItemID(link.SourceID) || !ValidWorkItemID(link.TargetID) {
+		return invalid("invalid_link", "请选择关系及两条不同的工作项")
+	}
+	return s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
+		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
+		if err != nil {
+			return err
+		}
+		return deleteLinkInTransaction(ctx, access, link, revision)
+	})
+}
+
+func deleteLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
+	if access.actor.IsApplication() {
+		// Check visibility and selector permissions even when the edge is absent.
+		if _, err := validateLink(ctx, access, link, false); err != nil {
+			return err
+		}
+	} else if !access.admin {
+		if err := requireLinkEndpoints(ctx, access, link); err != nil {
+			return err
+		}
+	}
+	return deleteAuthorizedLinkInTransaction(ctx, access, link, revision)
+}
+
+func deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
+	tx, principal, projectID := access.tx, access.actor, access.projectID
+	var archived, deleted bool
+	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL OR target.archived_at IS NOT NULL,
+			source.deleted_at IS NOT NULL OR target.deleted_at IS NOT NULL
+			FROM record_links link
+			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
+			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
+			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
+		principal.TenantID, projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&archived, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if deleted {
+		return invisibleRecord()
+	}
+	if archived {
+		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
+	if err := requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
+			WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
+		principal.TenantID, projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
+		return err
+	}
+	return appendLinkEvent(ctx, tx, principal, projectID, "work_item.unlinked", link)
+}
+
+func validateLink(ctx context.Context, access recordAccess, link Link, creating bool) (Relation, error) {
+	if err := requireLinkEndpoints(ctx, access, link); err != nil {
+		return Relation{}, err
+	}
+	return validateLinkDefinition(ctx, access, link, creating)
+}
+
+func validateLinkDefinition(ctx context.Context, access recordAccess, link Link, creating bool) (Relation, error) {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
+	definition, err := scanRelation(tx.QueryRowContext(ctx, `SELECT `+relationColumns+
+		` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+		tenantID, projectID, link.RelationID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Relation{}, invalid("unknown_relation", "请选择项目中可用的关系")
+	}
+	if err != nil {
+		return Relation{}, err
+	}
+	source, err := findRecord(ctx, tx, tenantID, projectID, link.SourceID)
+	if err != nil {
+		return Relation{}, err
+	}
+	target, err := findRecord(ctx, tx, tenantID, projectID, link.TargetID)
+	if err != nil {
+		return Relation{}, err
+	}
+	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {
+		return Relation{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")
+	}
+	if definition.TargetFieldID != "" {
+		fields, err := access.fieldPolicies(ctx, target.TypeID)
+		if err != nil {
+			return Relation{}, err
+		}
+		field, exists := fields[definition.TargetFieldID]
+		allowed, err := access.allowsField(ctx, target, field.read, access.writing)
+		if err != nil {
+			return Relation{}, err
+		}
+		if !access.admin && (!exists || !allowed) {
+			return Relation{}, &Error{Code: "record_field_read_forbidden", Message: "无权读取此关联的目标筛选字段", Status: 403}
+		}
+		if creating {
+			var option string
+			if err := json.Unmarshal(target.Values[definition.TargetFieldID], &option); err != nil || option != definition.TargetOptionID {
+				return Relation{}, invalid("invalid_link_category", "目标工作项的分类与关系定义不匹配")
+			}
+		}
+	}
+	return definition, nil
+}
+
+func requireLinkEndpoints(ctx context.Context, access recordAccess, link Link) error {
+	if !ValidWorkItemID(link.SourceID) || !ValidWorkItemID(link.TargetID) {
+		return invalid("invalid_link", "请选择关系及两条不同的工作项")
+	}
+	if access.actor.IsApplication() {
+		var bothActiveAndVisible bool
+		err := access.tx.QueryRowContext(ctx, `SELECT count(*) = 2 FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id IN ($3, $4) AND r.archived_at IS NULL
+			AND `+recordVisibilitySQL("r", "''", "false"), access.actor.TenantID, access.projectID, link.SourceID, link.TargetID).Scan(&bothActiveAndVisible)
+		if err == nil && !bothActiveAndVisible {
+			return missing("record_not_found", "工作项不存在或无法访问")
+		}
+		return err
+	}
+	if err := access.requireVisible(ctx, link.SourceID); err != nil {
+		return err
+	}
+	return access.requireVisible(ctx, link.TargetID)
+}
+
+func appendLinkEvent(ctx context.Context, tx *sql.Tx, principal Principal, projectID, name string, link Link) error {
+	resource := eventResource{Type: "record_link", ID: recordLinkResourceID(principal.TenantID, projectID, link)}
+	return appendEvent(ctx, tx, principal, projectID, name, resource, link)
+}
+
+func recordLinkResourceID(tenantID, projectID string, link Link) string {
+	identity, _ := json.Marshal([5]string{tenantID, projectID, link.RelationID, link.SourceID, link.TargetID})
+	return uuid.NewSHA1(uuid.NameSpaceOID, identity).String()
+}

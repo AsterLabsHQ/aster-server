@@ -1,0 +1,215 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+
+	"github.com/google/uuid"
+)
+
+type projectTemplateSnapshot struct {
+	ProjectConfig
+	SharedViews []templateViewSnapshot `json:"sharedViews,omitempty"`
+}
+
+type templateViewSnapshot struct {
+	ViewInput
+	SourceID string `json:"sourceId,omitempty"`
+}
+
+func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, release *SpaceRelease) ([]templateViewSnapshot, error) {
+	views, err := queryRows(ctx, tx, scanView, `SELECT id, revision, settings FROM project_views
+		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
+		ORDER BY settings->>'name', id`, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	catalog := viewCatalog{
+		types:            indexBy(config.Types, func(kind Type) string { return kind.ID }),
+		workflowStatuses: viewWorkflowStatuses(release),
+	}
+	inputs := make([]templateViewSnapshot, 0, len(views))
+	for _, view := range views {
+		input := view.ViewInput
+		input.Revision = 0
+		if normalizeTemplateViewScope(&input) == nil && validateTemplateViewPortability(input, catalog) == nil && catalog.validate(input) == nil {
+			inputs = append(inputs, templateViewSnapshot{ViewInput: input, SourceID: view.ID})
+		}
+	}
+	return inputs, nil
+}
+
+func normalizeTemplateViewScope(input *ViewInput) error {
+	if input.Access != nil {
+		return invalid("invalid_template_shared_view", "可复用模板视图不能设置来源项目的访问权限")
+	}
+	switch input.Scope {
+	case "", viewScopeCondition:
+		if input.RecordIDs == nil {
+			input.Scope = ""
+			return nil
+		}
+	}
+	return invalid("invalid_template_shared_view", "可复用模板视图须使用条件范围，不能携带固定工作项清单")
+}
+
+func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error {
+	if input.AssigneeID != "" {
+		return invalid("invalid_template_shared_view", "可复用模板视图不能筛选项目中的具体执行人员")
+	}
+	if err := templateViewBusinessLineFilter(input.BusinessLineFilter); err != nil {
+		return err
+	}
+	if input.Filter != nil && templateViewFilterUsesMember(*input.Filter, catalog.types[input.TypeID].Fields) {
+		return invalid("invalid_template_shared_view", "可复用模板视图不能以具体成员标识作为字段筛选值")
+	}
+	return nil
+}
+
+func templateViewFilterUsesMember(filter RecordQueryFilter, fields []Field) bool {
+	if filter.FieldID != "" {
+		if filter.Operator == "is_set" || filter.Operator == "is_empty" {
+			return false
+		}
+		for _, field := range fields {
+			if field.ID == filter.FieldID {
+				return field.Kind == "member" || field.Kind == "multi_member"
+			}
+		}
+		return false
+	}
+	for _, child := range filter.All {
+		if templateViewFilterUsesMember(child, fields) {
+			return true
+		}
+	}
+	for _, child := range filter.Any {
+		if templateViewFilterUsesMember(child, fields) {
+			return true
+		}
+	}
+	return false
+}
+
+func templateViewBusinessLineFilter(filter *BusinessLineFilter) error {
+	if filter != nil && len(filter.LineIDs) != 0 {
+		return invalid("invalid_template_shared_view", "可复用模板视图须用路由键筛选业务线")
+	}
+	return nil
+}
+
+// Fixed membership and view access belong to their source project. Reject
+// stored template settings that could widen a view when built or imported.
+func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
+	for i := range views {
+		if err := normalizeTemplateViewScope(&views[i].ViewInput); err != nil {
+			return err
+		}
+		if views[i].Filter == nil {
+			continue
+		}
+		// PostgreSQL JSONB expands numeric notation. Normalize valid filters
+		// on read so live views compare consistently during an upgrade.
+		if filter, err := normalizeRecordQueryFilter(views[i].Filter); err == nil {
+			views[i].Filter = filter
+		}
+	}
+	return nil
+}
+
+// Like restricted draft defaults and formula bodies, criteria on protected
+// fields belong to the template management projection. Hide the whole view so
+// its preview cannot be mistaken for a wider, unfiltered view.
+func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, release *SpaceRelease) []templateViewSnapshot {
+	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
+		return view.Filter != nil || view.FormulaSort != nil
+	}) {
+		return views
+	}
+	types := indexBy(config.Types, func(kind Type) string { return kind.ID })
+	fields := make(map[string]map[string]Field, len(types))
+	for id, kind := range types {
+		fields[id] = indexBy(kind.Fields, func(field Field) string { return field.ID })
+	}
+	readRollup := templateViewRollupReadability(release, types, fields)
+	hidden := make(map[string]bool)
+	visible := filterReleaseItems(views, func(view templateViewSnapshot) bool {
+		var ids []string
+		if view.Filter != nil {
+			ids = collectRecordFilterFields(*view.Filter, ids)
+		}
+		if view.FormulaSort != nil {
+			ids = append(ids, view.FormulaSort.FieldID)
+		}
+		bound := fields[view.TypeID]
+		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
+		if slices.ContainsFunc(ids, func(id string) bool { return !canRead(id) }) {
+			hidden[view.SourceID] = true
+			return false
+		}
+		return true
+	})
+	if len(hidden) == 0 {
+		return views
+	}
+	config.Modules = slices.Clone(config.Modules)
+	for i := range config.Modules {
+		if hidden[config.Modules[i].DefaultViewID] {
+			config.Modules[i].DefaultViewID = ""
+		}
+	}
+	return visible
+}
+
+func templateViewRollupReadability(release *SpaceRelease, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
+	readable := make(map[string]bool)
+	if release != nil {
+		definition := release.Configuration
+		readableTypes := make(map[string]SpaceType)
+		for _, kind := range definition.Types {
+			if projectType, exists := types[kind.ID]; exists && len(projectType.ReadGroupIDs) == 0 {
+				readableTypes[kind.ID] = kind
+			}
+		}
+		relations := indexBy(definition.Relations, func(relation Relation) string { return relation.ID })
+		for _, rollup := range definition.Rollups {
+			terminal, err := rollupTerminalType(rollup, readableTypes, relations)
+			if err != nil {
+				continue
+			}
+			field, exists := fields[terminal][rollup.FieldID]
+			readable[rollup.ID] = rollup.FieldID == "" || exists && !field.hasReadRestrictions()
+		}
+	}
+	return func(ref formulaRollupRef) bool { return readable[ref.ID] }
+}
+
+func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, views []templateViewSnapshot) (map[string]string, error) {
+	ids := make(map[string]string, len(views))
+	for _, view := range views {
+		input := view.ViewInput
+		if input.Visibility != "shared" {
+			continue
+		}
+		if err := normalizeTemplateViewScope(&input); err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		id := uuid.NewString()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO project_views
+			(tenant_id, project_id, id, created_by, visibility, revision, settings)
+			VALUES ($1, $2, $3, $4, 'shared', 1, $5)`,
+			actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
+			return nil, err
+		}
+		if view.SourceID != "" {
+			ids[view.SourceID] = id
+		}
+	}
+	return ids, nil
+}
