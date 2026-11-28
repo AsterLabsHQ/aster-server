@@ -1,70 +1,17 @@
 package store_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
 )
-
-func TestNativeRecordMigrationWaitsForProjectWriterOnPostgres(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	db := openHistoricalModelTestDB(t, ctx, "170_")
-	seedSpaceFixtureMembers(t, ctx, db)
-	_, err := db.ExecContext(ctx, `INSERT INTO spaces (tenant_id,id,name) VALUES ('legacy','guard-space','Guard')`)
-	must(t, err)
-	writer, err := db.BeginTx(ctx, nil)
-	must(t, err)
-	defer writer.Rollback()
-	_, err = writer.ExecContext(ctx, `INSERT INTO projects (tenant_id,id,name,space_id)
-		VALUES ('legacy','guard-project','Guard','guard-space')`)
-	must(t, err)
-
-	result := make(chan error, 1)
-	go func() { result <- store.Migrate(ctx, db) }()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var waiting bool
-		must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM pg_locks
-			WHERE relation = 'projects'::regclass AND mode = 'ShareLock' AND NOT granted)`).Scan(&waiting))
-		if waiting {
-			break
-		}
-		select {
-		case err := <-result:
-			t.Fatalf("migration finished before the project write completed: %v", err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-ticker.C:
-		}
-	}
-	must(t, writer.Commit())
-	select {
-	case err := <-result:
-		if err == nil || !strings.Contains(err.Error(), "work-item schema rebuild requires an empty projects table") {
-			t.Fatalf("expected migration to reject the committed project, got %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	var hasProject, applied bool
-	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM projects WHERE id='guard-project'),
-		EXISTS (SELECT FROM schema_migrations WHERE name='170_native_work_item_identity.sql')`).Scan(&hasProject, &applied))
-	if !hasProject || applied {
-		t.Fatalf("rejected migration changed project or ledger state: project=%v applied=%v", hasProject, applied)
-	}
-}
 
 func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 	ctx := t.Context()

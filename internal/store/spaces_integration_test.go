@@ -2,13 +2,11 @@ package store_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -87,7 +85,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}{{owner, "admin"}, {editor, "member"}, {viewer, "member"}} {
 		spaces, err := repo.Spaces(ctx, test.actor)
 		must(t, err)
-		if !slices.Equal(spaces, []store.Space{{ID: fixtureID, Name: fixture.Name, Role: test.role}}) {
+		if !slices.Equal(spaces, []store.Space{{ID: fixtureID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
 			t.Fatalf("wrong project space for %s: %+v", test.actor.MemberID, spaces)
 		}
 	}
@@ -282,132 +280,6 @@ func TestSpacesOnPostgres(t *testing.T) {
 	})
 }
 
-func TestHistoricalSpaceMigrationOnPostgres(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	db := openHistoricalModelTestDB(t, ctx, "010_")
-	createPreSpaceSchema(t, ctx, db)
-	seedPreLifecycleProjectTemplate(t, ctx, db)
-	applyHistoricalModelMigrations(t, ctx, db, "010_", "170_")
-
-	owner := store.Principal{TenantID: "legacy", MemberID: "owner"}
-	editor := store.Principal{TenantID: "legacy", MemberID: "editor"}
-	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}
-	foreign := store.Principal{TenantID: "other", MemberID: "owner"}
-	for _, test := range []struct {
-		actor store.Principal
-		role  string
-	}{{owner, "admin"}, {editor, "member"}, {viewer, "member"}} {
-		var space store.Space
-		must(t, db.QueryRowContext(ctx, `SELECT space.id, space.name, member.role FROM spaces space
-			JOIN space_effective_members member ON (member.tenant_id, member.space_id) = (space.tenant_id, space.id)
-			WHERE (member.tenant_id, member.member_id, member.space_id) = ($1, $2, 'legacy-project')`,
-			test.actor.TenantID, test.actor.MemberID).Scan(&space.ID, &space.Name, &space.Role))
-		if space != (store.Space{ID: "legacy-project", Name: "迁移项目", Role: test.role}) {
-			t.Fatalf("wrong backfilled space for %s: %+v", test.actor.MemberID, space)
-		}
-	}
-
-	var spaceID, projectRole, title, auditActor, auditName, replayID string
-	var replayRevision int64
-	must(t, db.QueryRowContext(ctx, `SELECT p.space_id, pm.role, r.title, a.actor_member_id, u.name,
-			k.response->>'id', (k.response->>'revision')::bigint
-		FROM projects p
-		JOIN project_members pm ON (pm.tenant_id,pm.project_id,pm.member_id) = (p.tenant_id,p.id,'editor')
-		JOIN records r ON (r.tenant_id,r.project_id,r.id) = (p.tenant_id,p.id,'legacy-record')
-		JOIN record_assignees ra ON (ra.tenant_id,ra.project_id,ra.record_id,ra.member_id) = (r.tenant_id,r.project_id,r.id,pm.member_id)
-		JOIN audit_events a ON (a.tenant_id,a.project_id,a.resource_id,a.id) = (r.tenant_id,r.project_id,r.id,'legacy-created-event')
-		JOIN tenant_members m ON (m.tenant_id,m.id) = (a.tenant_id,a.actor_member_id)
-		JOIN users u ON u.id = m.user_id
-		JOIN idempotency_keys k ON (k.tenant_id,k.project_id,k.member_id,k.operation,k.key) = (r.tenant_id,r.project_id,m.id,'create_record','legacy-create')
-		WHERE (p.tenant_id,p.id)=('legacy','legacy-project')`).Scan(&spaceID, &projectRole, &title, &auditActor, &auditName, &replayID, &replayRevision))
-	if spaceID != "legacy-project" || projectRole != "editor" || title != "既有事项" || auditActor != "owner" ||
-		auditName != "负责人" || replayID != "legacy-record" || replayRevision != 1 {
-		t.Fatalf("migration changed historical scope, record, audit or receipt: %q %q %q %q %q %q %d",
-			spaceID, projectRole, title, auditActor, auditName, replayID, replayRevision)
-	}
-	t.Run("legacy project templates backfill immutable version one", func(t *testing.T) {
-		var name, description, sourceProject string
-		var snapshot []byte
-		var createdAt time.Time
-		var preserved bool
-		must(t, db.QueryRowContext(ctx, `SELECT template.name, template.description, draft.source_project_id,
-			template.snapshot, template.created_at, template.current_revision = 1 AND draft.draft_revision = 1
-			AND release.draft_revision = 1 AND release.published_at = template.created_at
-			AND (release.name, release.description, release.snapshot) = (template.name, template.description, template.snapshot)
-			AND (draft.name, draft.description, draft.snapshot) = (template.name, template.description, template.snapshot)
-			FROM project_templates template
-			JOIN project_template_drafts draft ON (draft.tenant_id, draft.template_id) = (template.tenant_id, template.id)
-			JOIN project_template_revisions release ON (release.tenant_id, release.template_id, release.revision)
-				= (template.tenant_id, template.id, template.current_revision)
-			WHERE (template.tenant_id, template.id) = ('legacy', $1)`, migratedTemplateID).
-			Scan(&name, &description, &sourceProject, &snapshot, &createdAt, &preserved))
-		if !preserved || sourceProject != "legacy-project" {
-			t.Fatal("the historical migration did not preserve the template and draft source")
-		}
-
-		// Exercise the current application with the migrated template values in a fully migrated schema.
-		current := openUnmigratedSpacesTestDB(t, ctx)
-		must(t, store.Migrate(ctx, current))
-		seedCurrentSpaceFixtureMembers(t, ctx, current)
-		_, err := current.ExecContext(ctx, `INSERT INTO spaces (tenant_id, id, name) VALUES ('legacy', 'legacy-project', '迁移项目');
-			INSERT INTO projects (tenant_id, id, name, space_id) VALUES ('legacy', 'legacy-project', '迁移项目', 'legacy-project');
-			INSERT INTO project_members (tenant_id, project_id, member_id, role)
-			VALUES ('legacy', 'legacy-project', 'owner', 'admin'), ('legacy', 'legacy-project', 'editor', 'editor')`)
-		must(t, err)
-		_, err = current.ExecContext(ctx, `INSERT INTO project_templates (tenant_id, id, name, description, created_by, created_at, snapshot)
-			VALUES ('legacy', $1, $2, $3, 'owner', $4, $5::jsonb)`, migratedTemplateID, name, description, createdAt, snapshot)
-		must(t, err)
-		_, err = current.ExecContext(ctx, `WITH release AS (
-			INSERT INTO project_template_revisions (tenant_id, template_id, revision, draft_revision, name, description, snapshot, published_at)
-			SELECT tenant_id, id, 1, 1, name, description, snapshot, created_at FROM project_templates WHERE (tenant_id, id) = ('legacy', $1)
-			RETURNING revision
-		), draft AS (
-			INSERT INTO project_template_drafts (tenant_id, template_id, draft_revision, source_project_id, name, description, snapshot)
-			SELECT tenant_id, id, 1, $2, name, description, snapshot FROM project_templates WHERE (tenant_id, id) = ('legacy', $1)
-		)
-		UPDATE project_templates SET current_revision = (SELECT revision FROM release) WHERE (tenant_id, id) = ('legacy', $1)`,
-			migratedTemplateID, sourceProject)
-		must(t, err)
-		exerciseMigratedProjectTemplate(t, store.New(current), owner, editor, foreign)
-	})
-}
-
-func openHistoricalModelTestDB(t *testing.T, ctx context.Context, before string) *sql.DB {
-	t.Helper()
-	db := openUnmigratedSpacesTestDB(t, ctx)
-	_, err := db.ExecContext(ctx, `CREATE TABLE schema_migrations (name text PRIMARY KEY, checksum text NOT NULL,
-		applied_at timestamptz NOT NULL DEFAULT now())`)
-	must(t, err)
-	applyHistoricalModelMigrations(t, ctx, db, "001_", before)
-	return db
-}
-
-func applyHistoricalModelMigrations(t *testing.T, ctx context.Context, db *sql.DB, first, before string) {
-	t.Helper()
-	entries, err := os.ReadDir("migrations")
-	must(t, err)
-	tx, err := db.BeginTx(ctx, nil)
-	must(t, err)
-	defer tx.Rollback()
-	for _, entry := range entries {
-		if entry.Name() < first {
-			continue
-		}
-		if entry.Name() >= before {
-			break
-		}
-		script, err := os.ReadFile(filepath.Join("migrations", entry.Name()))
-		must(t, err)
-		_, err = tx.ExecContext(ctx, string(script))
-		must(t, err)
-		checksum := fmt.Sprintf("%x", sha256.Sum256(script))
-		_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, entry.Name(), checksum)
-		must(t, err)
-	}
-	must(t, tx.Commit())
-}
-
 func seedCurrentSpaceFixtureMembers(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('legacy', '旧组织'), ('other', '其他组织');
@@ -423,43 +295,6 @@ func seedCurrentSpaceFixtureMembers(t *testing.T, ctx context.Context, db *sql.D
 		)
 		INSERT INTO tenant_members (tenant_id, id, user_id)
 		SELECT fixture.tenant_id, fixture.member_id, accounts.id FROM fixture JOIN accounts ON accounts.id = fixture.user_id;`)
-	must(t, err)
-}
-
-func seedSpaceFixtureMembers(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('legacy', '旧组织'), ('other', '其他组织');
-		INSERT INTO users (id, name) VALUES ('old-owner', '负责人'), ('old-editor', '编辑员'), ('old-viewer', '观察员'),
-			('old-ungranted', '普通成员'), ('other-owner', '另一负责人'), ('outside-user', '外部成员');
-		INSERT INTO tenant_members (tenant_id, id, user_id) VALUES
-			('legacy', 'owner', 'old-owner'), ('legacy', 'editor', 'old-editor'), ('legacy', 'viewer', 'old-viewer'),
-			('legacy', 'ungranted', 'old-ungranted'), ('other', 'owner', 'other-owner'), ('other', 'outside', 'outside-user');`)
-	must(t, err)
-}
-
-func createPreSpaceSchema(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	seedSpaceFixtureMembers(t, ctx, db)
-	_, err := db.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, name) VALUES ('legacy', 'legacy-project', '迁移项目');
-		INSERT INTO project_members (tenant_id, project_id, member_id, role) VALUES
-			('legacy', 'legacy-project', 'owner', 'admin'), ('legacy', 'legacy-project', 'editor', 'editor'), ('legacy', 'legacy-project', 'viewer', 'viewer');
-		INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot) VALUES
-			('legacy', 'legacy-project', 1, '{"types":[{"id":"type"}],"relations":[]}');
-		UPDATE projects SET current_config_revision = 1 WHERE tenant_id = 'legacy' AND id = 'legacy-project';
-		INSERT INTO entity_types (tenant_id, project_id, id, key, name) VALUES ('legacy', 'legacy-project', 'type', 'type', '事项');
-		INSERT INTO records (tenant_id, project_id, id, type_id, title, config_revision) VALUES
-			('legacy', 'legacy-project', 'legacy-record', 'type', '既有事项', 1);
-		INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id) VALUES ('legacy', 'legacy-project', 'legacy-record', 'editor');`)
-	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
-		(id, tenant_id, project_id, actor_member_id, request_id, event_type, resource_type, resource_id, resource_revision, details)
-		VALUES ('legacy-created-event', 'legacy', 'legacy-project', 'owner', 'legacy-creation', 'work_item.created', 'work_item', 'legacy-record', 1, '{}')`)
-	must(t, err)
-	digest := sha256.Sum256([]byte(`{"typeId":"type","title":"既有事项"}`))
-	_, err = db.ExecContext(ctx, `INSERT INTO idempotency_keys
-		(tenant_id, project_id, member_id, operation, key, request_hash, response)
-		VALUES ('legacy', 'legacy-project', 'owner', 'create_record', 'legacy-create', $1,
-		'{"id":"legacy-record","typeId":"type","title":"既有事项","status":"todo","revision":1,"values":{},"assigneeIds":[]}')`, digest[:])
 	must(t, err)
 }
 

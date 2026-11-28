@@ -76,7 +76,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	}
 	listed, err := repo.Spaces(ctx, member)
 	must(t, err)
-	if !slices.Contains(listed, store.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member"}) {
+	if !slices.Contains(listed, store.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
 		t.Fatalf("space list did not carry the current name and icon: %+v", listed)
 	}
 	currentDraft, err := repo.SpaceDraft(ctx, admin, space.ID)

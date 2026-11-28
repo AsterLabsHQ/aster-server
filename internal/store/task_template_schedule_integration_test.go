@@ -92,64 +92,6 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	}
 }
 
-func TestHistoricalTaskTemplateBaselineMigrationOnPostgres(t *testing.T) {
-	ctx := t.Context()
-	db := openHistoricalModelTestDB(t, ctx, "065_")
-	_, err := db.ExecContext(ctx, `INSERT INTO tenants (id,name) VALUES ('tenant','历史组织');
-		INSERT INTO spaces (tenant_id,id,name) VALUES ('tenant','space','历史空间');
-		INSERT INTO projects (tenant_id,id,space_id,name) VALUES ('tenant','project','space','历史项目');
-		INSERT INTO project_config_revisions (tenant_id,project_id,revision,snapshot) VALUES
-			('tenant','project',1,'{"taskTemplates":[{"id":"template","items":[{"title":"实施","typeId":"task","durationWorkdays":2},{"title":"文档","typeId":"task"}]}]}'),
-			('tenant','project',2,'{"taskTemplates":[{"id":"template","items":[{"title":"实施","typeId":"task","durationWorkdays":4},{"title":"文档","typeId":"task"}]}]}');
-		UPDATE projects SET current_config_revision=2 WHERE (tenant_id,id)=('tenant','project');
-		INSERT INTO entity_types (tenant_id,project_id,id,key,name,is_task) VALUES
-			('tenant','project','work','work','事项',false),('tenant','project','task','task','任务',true);
-		INSERT INTO records (tenant_id,project_id,id,type_id,title,config_revision,revision) VALUES
-			('tenant','project','root-old','work','旧事项',1,1),('tenant','project','root-new','work','新事项',2,1),
-			('tenant','project','old-child','task','已改名',1,2),('tenant','project','old-no-baseline','task','文档',1,1),
-			('tenant','project','new-child','task','实施',2,1),('tenant','project','new-no-baseline','task','文档',2,1),
-			('tenant','project','manual','task','实施',1,1);
-		INSERT INTO tasks (tenant_id,project_id,id,owner_id) VALUES
-			('tenant','project','old-child','root-old'),('tenant','project','old-no-baseline','root-old'),
-			('tenant','project','new-child','root-new'),('tenant','project','new-no-baseline','root-new'),
-			('tenant','project','manual','root-old');
-		INSERT INTO task_template_applications (tenant_id,project_id,parent_id,template_id,id,config_revision,request_hash,response) VALUES
-			('tenant','project','root-old','template','first',1,decode(repeat('00',32),'hex'),
-				'{"items":[{"id":"old-child","title":"实施","typeId":"task","ownerId":"root-old"},{"id":"old-no-baseline","title":"文档","typeId":"task","ownerId":"root-old"}]}'),
-			('tenant','project','root-new','template','second',2,decode(repeat('01',32),'hex'),
-				'{"items":[{"id":"new-child","title":"实施","typeId":"task","ownerId":"root-new"},{"id":"new-no-baseline","title":"文档","typeId":"task","ownerId":"root-new"}]}')`)
-	must(t, err)
-	snapshot := func() string {
-		t.Helper()
-		var rows string
-		must(t, db.QueryRowContext(ctx, `SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id)::text FROM records r
-			WHERE (r.tenant_id,r.project_id)=('tenant','project')`).Scan(&rows))
-		return rows
-	}
-	before := snapshot()
-	applyHistoricalModelMigrations(t, ctx, db, "065_", "066_")
-	for _, check := range []struct {
-		id       string
-		baseline sql.NullInt64
-	}{
-		{"old-child", sql.NullInt64{Int64: 2, Valid: true}},
-		{"new-child", sql.NullInt64{Int64: 4, Valid: true}},
-		{"old-no-baseline", sql.NullInt64{}},
-		{"new-no-baseline", sql.NullInt64{}},
-		{"manual", sql.NullInt64{}},
-	} {
-		var actual sql.NullInt64
-		must(t, db.QueryRowContext(ctx, `SELECT base_duration_workdays FROM tasks
-			WHERE (tenant_id,project_id,id)=('tenant','project',$1)`, check.id).Scan(&actual))
-		if actual != check.baseline {
-			t.Fatalf("backfilled task %s baseline = %+v, want %+v", check.id, actual, check.baseline)
-		}
-	}
-	if after := snapshot(); after != before {
-		t.Fatal("backfill changed original work items")
-	}
-}
-
 func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)

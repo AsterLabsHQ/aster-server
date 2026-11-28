@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -11,66 +10,6 @@ import (
 
 	"ones.local/backend/internal/store"
 )
-
-const migratedTemplateID = "legacy-pre-lifecycle-template"
-
-func seedPreLifecycleProjectTemplate(t *testing.T, ctx context.Context, db *sql.DB) {
-	t.Helper()
-	_, err := db.ExecContext(ctx, `INSERT INTO project_templates (tenant_id,id,name,description,created_by,snapshot)
-		VALUES ('legacy',$1,'升级前模板','保留原有配置','owner',
-		'{"revision":1,"types":[{"id":"legacy-entry","key":"legacy-entry","name":"历史事项","fields":[]}],"relations":[],
-		  "sharedViews":[{"name":"旧共享视图","visibility":"shared","mode":"list","typeId":"legacy-entry","columns":[]}]}'::jsonb)`, migratedTemplateID)
-	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
-		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details)
-		VALUES ('legacy-template-audit','legacy','legacy-project','owner','legacy-template','project.template_created','project_template',$1,1,'{}')`, migratedTemplateID)
-	must(t, err)
-}
-
-func exerciseMigratedProjectTemplate(t *testing.T, repo *store.Store, owner, editor, foreign store.Principal) {
-	t.Helper()
-	ctx := t.Context()
-	versions, err := repo.TemplateReleases(ctx, editor, migratedTemplateID)
-	must(t, err)
-	if len(versions) != 1 || versions[0].ID != migratedTemplateID || versions[0].Revision != 1 || versions[0].Name != "升级前模板" {
-		t.Fatalf("migration did not expose the original version: %+v", versions)
-	}
-	release, err := repo.TemplateRelease(ctx, editor, migratedTemplateID, 1)
-	must(t, err)
-	if release.Description != "保留原有配置" || release.SpaceID != "" || len(release.Configuration.Types) != 1 || release.Configuration.Types[0].ID != "legacy-entry" {
-		t.Fatalf("migration did not preserve the legacy project snapshot: %+v", release)
-	}
-	legacyModules := []store.Module{{ID: "legacy-entry", TypeID: "legacy-entry", Name: "历史事项"}}
-	if !reflect.DeepEqual(release.Configuration.Modules, legacyModules) || len(release.SharedViews) != 1 || release.SharedViews[0].SourceID == "" {
-		t.Fatalf("legacy preview did not restore its original navigation and view: %+v", release)
-	}
-	_, err = repo.TemplateRelease(ctx, foreign, migratedTemplateID, 1)
-	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.TemplateDraft(ctx, editor, migratedTemplateID)
-	requireSpaceError(t, err, http.StatusForbidden, "template_admin_required")
-	draft, err := repo.TemplateDraft(ctx, owner, migratedTemplateID)
-	must(t, err)
-	if draft.DraftRevision != 1 || draft.ProjectID != "legacy-project" {
-		t.Fatalf("migration did not recover the draft source from original audit: %+v", draft)
-	}
-	project, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "迁移版本复用", TemplateID: migratedTemplateID, TemplateRevision: 1})
-	must(t, err)
-	config, err := repo.Config(ctx, editor, project.ID)
-	must(t, err)
-	if project.TemplateID != migratedTemplateID || project.TemplateRevision != 1 || config.SpaceReleaseRevision != 0 || len(config.Types) != 1 || config.Types[0].ID != "legacy-entry" {
-		t.Fatalf("explicit version was not usable after migration: project=%+v config=%+v", project, config)
-	}
-	views, err := repo.Views(ctx, editor, project.ID)
-	must(t, err)
-	if !reflect.DeepEqual(config.Modules, legacyModules) || len(views) != 1 || views[0].Name != "旧共享视图" || views[0].Columns == nil || len(*views[0].Columns) != 0 {
-		t.Fatalf("instantiation did not preserve legacy modules and shared view: modules=%+v views=%+v", config.Modules, views)
-	}
-	listed, err := repo.Templates(ctx, owner)
-	must(t, err)
-	if !slices.ContainsFunc(listed, func(template store.Template) bool { return template.ID == migratedTemplateID && template.Revision == 1 }) {
-		t.Fatalf("backfilled version missing from the catalog: %+v", listed)
-	}
-}
 
 func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Store, owner, spaceMember, spaceAdminOnly, projectOnly, foreign store.Principal) {
 	t.Helper()

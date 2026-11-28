@@ -56,11 +56,12 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 
 	t.Run("requires the latest migration even when privileges are ready", func(t *testing.T) {
 		ctx := t.Context()
-		var name, checksum string
-		var appliedAt time.Time
-		must(t, db.QueryRowContext(ctx, `DELETE FROM schema_migrations WHERE name = (
+		// The ledger keeps a row under another name so the status view can still locate its schema.
+		var name string
+		must(t, db.QueryRowContext(ctx, `WITH latest AS (
 			SELECT name FROM schema_migrations ORDER BY name COLLATE pg_catalog."C" DESC LIMIT 1
-		) RETURNING name, checksum, applied_at`).Scan(&name, &checksum, &appliedAt))
+		) UPDATE schema_migrations ledger SET name = '0000_superseded.sql' FROM latest
+		WHERE ledger.name = latest.name RETURNING latest.name`).Scan(&name))
 		var privilegesReady bool
 		must(t, db.QueryRowContext(ctx, `SELECT privileges_ready FROM runtime_schema_status`).Scan(&privilegesReady))
 		if !privilegesReady {
@@ -70,7 +71,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			t.Fatalf("expected the runtime schema to be behind without %s, got %v", name, err)
 		}
 
-		_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum, applied_at) VALUES ($1,$2,$3)`, name, checksum, appliedAt)
+		_, err := db.ExecContext(ctx, `UPDATE schema_migrations SET name = $1 WHERE name = '0000_superseded.sql'`, name)
 		must(t, err)
 		must(t, store.CheckRuntimeSchema(ctx, db))
 	})
