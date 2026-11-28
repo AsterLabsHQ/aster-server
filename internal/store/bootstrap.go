@@ -66,15 +66,12 @@ func createLocalBootstrapIdentity(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	client := entInTransaction(tx)
-	if err := client.Tenant.Create().SetID(tenantID).SetName("本地工作区").SetSlug("ones-local").Exec(ctx); err != nil {
-		return err
-	}
-	if err := client.User.Create().SetID(userID).SetDisplayName("本地管理员").Exec(ctx); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id) VALUES ($1, $2, $3)`,
-		tenantID, memberID, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `WITH tenant AS (
+			INSERT INTO tenants (id, name, slug) VALUES ($1, '本地工作区', 'ones-local')
+		), account AS (
+			INSERT INTO users (id, display_name) VALUES ($3, '本地管理员')
+		)
+		INSERT INTO tenant_members (tenant_id, id, user_id) VALUES ($1, $2, $3)`, tenantID, memberID, userID); err != nil {
 		return err
 	}
 	if err := ensureFixtureTenantAdmin(ctx, tx, tenantID, memberID, userID); err != nil {

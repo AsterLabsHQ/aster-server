@@ -3,7 +3,6 @@ module ones.local/backend
 go 1.25.0
 
 require (
-	entgo.io/ent v0.14.5
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-kratos/kratos/v3 v3.0.0
 	github.com/google/uuid v1.6.0
@@ -25,6 +24,7 @@ require (
 	github.com/klauspost/compress v1.18.7 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
+	github.com/stretchr/testify v1.8.4 // indirect
 	golang.org/x/crypto v0.51.0 // indirect
 	golang.org/x/net v0.54.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect

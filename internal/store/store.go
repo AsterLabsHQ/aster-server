@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-
-	entsql "entgo.io/ent/dialect/sql"
 )
 
 type Store struct {
@@ -73,21 +71,11 @@ func (s *Store) Projects(ctx context.Context, principal Principal) ([]Project, e
 	if principal.IsApplication() {
 		return s.applicationProjects(ctx, principal)
 	}
-	dialect := entsql.Dialect("postgres")
-	projects := dialect.Table("active_projects")
-	members := dialect.Table("project_members")
-	tenantMembers := dialect.Table("tenant_members")
-	query, args := dialect.Select(projects.C("id"), projects.C("name"), projects.C("space_id"),
-		projects.C("template_id"), projects.C("template_revision"), projects.C("lifecycle_revision")).
-		From(projects).Join(members).
-		OnP(entsql.And(entsql.ColumnsEQ(projects.C("tenant_id"), members.C("tenant_id")),
-			entsql.ColumnsEQ(projects.C("id"), members.C("project_id")))).
-		Join(tenantMembers).OnP(entsql.And(entsql.ColumnsEQ(members.C("tenant_id"), tenantMembers.C("tenant_id")),
-		entsql.ColumnsEQ(members.C("member_id"), tenantMembers.C("id")))).
-		Where(entsql.And(entsql.EQ(projects.C("tenant_id"), principal.TenantID),
-			entsql.EQ(members.C("member_id"), principal.MemberID), entsql.IsNull(tenantMembers.C("disabled_at")))).
-		OrderBy(projects.C("name"), projects.C("id")).Query()
-	return queryRows(ctx, s.db, scanProject, query, args...)
+	return queryRows(ctx, s.db, scanProject, `SELECT `+projectRowColumns+` FROM active_projects p
+		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
+		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (m.tenant_id, m.member_id)
+		WHERE p.tenant_id = $1 AND m.member_id = $2 AND tm.disabled_at IS NULL
+		ORDER BY p.name, p.id`, principal.TenantID, principal.MemberID)
 }
 
 type scanner interface {

@@ -132,51 +132,34 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if err != nil {
 		return err
 	}
-	client := entInTransaction(tx)
-	audit := client.AuditEvent.Create().
-		SetID(event.EventID).
-		SetTenantID(principal.TenantID).
-		SetProjectID(projectID).
-		SetNillableActorMemberID(eventActorID(event.Actor.MemberID)).
-		SetNillableActorApplicationID(eventActorID(event.Actor.AppID)).
-		SetNillableActorInstallationID(eventActorID(event.Actor.InstallationID)).
-		SetNillableActorAutomationRunID(eventActorID(event.Actor.AutomationRunID)).
-		SetNillableActorCrossSpaceSyncJobID(eventActorID(event.Actor.CrossSpaceSyncJobID)).
-		SetNillableCausedByAutomationProjectID(eventActorID(principal.automationCause.ProjectID)).
-		SetNillableCausedByAutomationRunID(eventActorID(principal.automationCause.RunID)).
-		SetRequestID(requestID).
-		SetEventType(eventType).
-		SetResourceType(resource.Type).
-		SetResourceID(resource.ID).
-		SetDetails(details).
-		SetOccurredAt(event.OccurredAt)
-	if resource.Revision != 0 {
-		audit.SetResourceRevision(resource.Revision)
-	}
+	var privateChanges, customerPayload any
 	if len(changes) > 0 {
 		encoded, err := json.Marshal(changes)
 		if err != nil {
 			return err
 		}
-		audit.SetPrivateChanges(encoded)
+		privateChanges = string(encoded)
 	}
-	if err := audit.Exec(ctx); err != nil {
+	if publicPayload != nil {
+		customerPayload = string(publicPayload)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
+		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
+		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
+		resource_id, resource_revision, details, occurred_at, private_changes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18)`,
+		event.EventID, principal.TenantID, projectID, eventActorID(event.Actor.MemberID), eventActorID(event.Actor.AppID),
+		eventActorID(event.Actor.InstallationID), eventActorID(event.Actor.AutomationRunID),
+		eventActorID(event.Actor.CrossSpaceSyncJobID), eventActorID(principal.automationCause.ProjectID),
+		eventActorID(principal.automationCause.RunID), requestID, eventType, resource.Type, resource.ID,
+		resource.Revision, string(details), event.OccurredAt, privateChanges); err != nil {
 		return err
 	}
 	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.
-	outbox := client.OutboxEvent.Create().
-		SetEventID(event.EventID).
-		SetTenantID(event.TenantID).
-		SetProjectID(event.ProjectID).
-		SetEventType(event.Type).
-		SetSchemaVersion(event.SchemaVersion).
-		SetPayload(payload).
-		SetOccurredAt(event.OccurredAt).
-		SetCustomerVisible(publicPayload != nil)
-	if publicPayload != nil {
-		outbox.SetCustomerPayload(publicPayload)
-	}
-	if err := outbox.Exec(ctx); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
+		schema_version, payload, occurred_at, customer_visible, customer_payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, event.EventID, event.TenantID, event.ProjectID, event.Type,
+		event.SchemaVersion, string(payload), event.OccurredAt, publicPayload != nil, customerPayload); err != nil {
 		return err
 	}
 	switch eventType {

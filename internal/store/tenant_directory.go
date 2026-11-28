@@ -7,9 +7,7 @@ import (
 	"strings"
 	"time"
 
-	entsql "entgo.io/ent/dialect/sql"
-	storeent "ones.local/backend/internal/store/ent"
-	"ones.local/backend/internal/store/ent/user"
+	"github.com/google/uuid"
 )
 
 type TenantMember struct {
@@ -124,18 +122,14 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 	if err := lockMemberOIDCIdentity(ctx, tx, input.Issuer, input.Subject); err != nil {
 		return TenantMember{}, err
 	}
-	client := entInTransaction(tx)
-	identityUser, err := client.User.Query().Where(func(selector *entsql.Selector) {
-		identities := entsql.Table("member_oidc_identities")
-		selector.Join(identities).On(selector.C(user.FieldID), identities.C("user_id"))
-		selector.Where(entsql.And(entsql.EQ(identities.C("issuer"), input.Issuer), entsql.EQ(identities.C("subject"), input.Subject)))
-	}).Only(ctx)
-	if storeent.IsNotFound(err) {
-		userID, idErr := newSystemUUID()
-		if idErr != nil {
-			return TenantMember{}, idErr
+	var userID uuid.UUID
+	err = tx.QueryRowContext(ctx, `SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2)`,
+		input.Issuer, input.Subject).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if userID, err = newSystemUUID(); err != nil {
+			return TenantMember{}, err
 		}
-		identityUser, err = client.User.Create().SetID(userID).SetDisplayName(input.Name).Save(ctx)
+		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, display_name) VALUES ($1, $2)`, userID, input.Name)
 	}
 	if err != nil {
 		return TenantMember{}, err
@@ -145,7 +139,7 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 		return TenantMember{}, err
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id) VALUES ($1, $2, $3)
-		ON CONFLICT (tenant_id, user_id) DO NOTHING RETURNING id`, actor.TenantID, memberID, identityUser.ID).Scan(&memberID)
+		ON CONFLICT (tenant_id, user_id) DO NOTHING RETURNING id`, actor.TenantID, memberID, userID).Scan(&memberID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TenantMember{}, conflict("tenant_member_already_exists", "此身份已有租户成员记录")
 	}
