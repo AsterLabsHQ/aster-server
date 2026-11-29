@@ -23,6 +23,7 @@ type CrossSpaceCandidateQueryInput struct {
 	ViewID     string
 	SourceID   string
 	Search     string
+	Adjustable bool
 	Limit      int
 	Cursor     string
 }
@@ -37,9 +38,10 @@ type CrossSpaceLinkPage struct {
 }
 
 type CrossSpaceCandidatePage struct {
-	Items      []CrossSpaceRecordEndpoint  `json:"items"`
-	NextCursor string                      `json:"nextCursor,omitempty"`
-	ViewGuard  *CrossSpaceRelatedViewGuard `json:"viewGuard,omitempty"`
+	Items                     []CrossSpaceRecordEndpoint  `json:"items"`
+	NextCursor                string                      `json:"nextCursor,omitempty"`
+	ViewGuard                 *CrossSpaceRelatedViewGuard `json:"viewGuard,omitempty"`
+	AdjustmentSearchAvailable bool                        `json:"adjustmentSearchAvailable"`
 }
 
 type crossSpaceLinkPosition struct {
@@ -204,13 +206,17 @@ type crossSpaceLinkSelection struct {
 }
 
 func crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord,
-	selection crossSpaceLinkSelection, afterID string, limit int, filter *CrossSpaceRelatedViewFilter) ([]CrossSpaceRecordLink, error) {
+	selection crossSpaceLinkSelection, afterID string, limit int, source *SpaceDetailRelatedViewSource) ([]CrossSpaceRecordLink, error) {
 	projects, identity, member := crossSpaceAccessibleProjects(actor)
 	args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, afterID, anchor.templateID, anchor.flowKey,
 		limit, anchor.definitionProjectID, selection.relationID, selection.direction}
-	clause, err := crossSpaceRelatedViewFilterClause(filter, member, &args)
-	if err != nil {
-		return nil, err
+	var clause string
+	if source != nil {
+		var err error
+		clause, err = crossSpaceRelatedViewReadClause(*source, member, &args)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return queryRows(ctx, tx, scanCrossSpaceLinkItem, `WITH `+projects+` SELECT
 		l.id, l.relation_id, l.source_project_id, l.source_record_id, l.target_project_id, l.target_record_id,
@@ -229,10 +235,19 @@ func crossSpaceLinkReadFrom(actor Principal) string {
 
 type crossSpaceLinkReadParameters struct {
 	tenant, project, anchor, template, workflow, definitionProject, relation, direction string
+	peerTable, linkTable                                                                string
 }
 
 func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkReadParameters) string {
-	return fmt.Sprintf(` FROM cross_space_record_links l
+	peerTable := params.peerTable
+	if peerTable == "" {
+		peerTable = "records"
+	}
+	linkTable := params.linkTable
+	if linkTable == "" {
+		linkTable = "cross_space_record_links"
+	}
+	return fmt.Sprintf(` FROM %[11]s l
 		JOIN cross_space_relations definition ON (definition.tenant_id, definition.id) = (l.tenant_id, l.relation_id)
 		CROSS JOIN LATERAL (SELECT l.source_project_id = %[2]s AS outbound) opposite
 		CROSS JOIN LATERAL (SELECT
@@ -241,7 +256,7 @@ func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkRea
 			CASE WHEN opposite.outbound THEN l.target_record_id ELSE l.source_record_id END AS id
 		) endpoint
 		JOIN accessible_projects project ON project.id = endpoint.project_id
-		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, project.id, endpoint.type_id, endpoint.id)
+		JOIN %[10]s r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, project.id, endpoint.type_id, endpoint.id)
 		JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision) =
 			(r.tenant_id, r.project_id, COALESCE(r.flow_config_revision, r.config_revision))
 		WHERE l.tenant_id = %[1]s AND definition.state = 'active'
@@ -262,7 +277,7 @@ func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkRea
 		AND (cardinality(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END) = 0
 			OR r.flow_key = ANY(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END))
 		AND %[9]s`, params.tenant, params.project, params.anchor, params.template, params.workflow, params.definitionProject,
-		params.relation, params.direction, recordVisibilitySQL("r", member, "project.admin"))
+		params.relation, params.direction, recordVisibilitySQL("r", member, "project.admin"), peerTable, linkTable)
 }
 
 func crossSpaceLinkOptions(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord) ([]CrossSpaceRelation, error) {
@@ -320,7 +335,13 @@ func (s *Store) ListCrossSpaceLinkCandidates(ctx context.Context, actor Principa
 	input.Search = strings.TrimSpace(input.Search)
 	if (input.RelationID == "") == (input.ViewID == "") ||
 		(input.RelationID != "" && !configIdentifier.MatchString(input.RelationID)) ||
-		!validRelatedViewSource(input.ViewID, input.SourceID) || !validCrossSpaceCandidateText(input.Search) {
+		!validRelatedViewSource(input.ViewID, input.SourceID) || (input.Adjustable && input.ViewID == "") {
+		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的跨空间关系和搜索条件")
+	}
+	if input.Adjustable && (input.Search == "" || !validCrossSpaceCandidateText(input.Search)) {
+		return CrossSpaceCandidatePage{}, invalid("invalid_search", "请输入有效的待调整工作项搜索词")
+	}
+	if !validCrossSpaceCandidateText(input.Search) {
 		return CrossSpaceCandidatePage{}, invalid("invalid_cross_space_link_query", "请选择有效的跨空间关系和搜索条件")
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})

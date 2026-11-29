@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -190,10 +191,10 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	detail, err := repo.RecordDetailForm(ctx, member, source.ID, anchor.ID)
 	must(t, err)
-	for _, runtime := range detail.DetailLayout.Tabs[0].RelatedViews[0].Sources {
-		if runtime.CrossSpaceFilter != nil {
-			t.Fatalf("member detail form leaked authored filter: %+v", runtime)
-		}
+	runtime, err := json.Marshal(detail.DetailLayout)
+	must(t, err)
+	if bytes.Contains(runtime, []byte(`"crossSpaceFilter"`)) {
+		t.Fatalf("member detail form leaked authored filter: %s", runtime)
 	}
 	unlinked := makePeer(south, "south", "允许添加", "rush", "固定", nil, "03")
 	blocked := makePeer(south, "south", "只在直接关系中出现", "hold", "", nil, "02")

@@ -104,7 +104,7 @@ func (plan panoramaMetricPlan) selectDrilldownObjects(ctx context.Context, tx *s
 	if len(objects) == 0 {
 		return nil, nil
 	}
-	relation, args, err := panoramaMetricObjectCandidates(objects, plan.columnIDs, plan.columns, plan.input.Filter)
+	relation, args, err := panoramaMetricObjectCandidates(objects, plan.columnIDs, plan.columns, plan.input.Filter, 0)
 	if err != nil {
 		return nil, err
 	}

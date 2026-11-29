@@ -175,6 +175,7 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 	case SpaceField:
 		value.ID, value.Key, value.Name = id, key, name
 		value.Options = slices.Clone(value.Options)
+		value.HelpLinks = slices.Clone(value.HelpLinks)
 		value.Children = cloneCompoundChildren(value.Children)
 		value.Formula = cloneFieldFormulaWithReferences(value.Formula,
 			func(id string) string { return rewrite(spaceDefinitionField, id) },
@@ -249,9 +250,36 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 				}
 				for j := range tab.RelatedViews {
 					view := &tab.RelatedViews[j]
+					for k := range view.NameTemplate {
+						part := &view.NameTemplate[k]
+						if part.FieldID != "" {
+							part.FieldID = rewrite(spaceDefinitionField, part.FieldID)
+						}
+					}
+					if collaborators := view.Collaborators; collaborators != nil {
+						collaborators.RoleIDs = roles(collaborators.RoleIDs)
+						slices.Sort(collaborators.RoleIDs)
+					}
+					view.DefaultOperations = cloneRelatedViewDefaultOperations(view.DefaultOperations, func(columnID string) string {
+						if slices.ContainsFunc(view.Columns, func(column SpaceRelatedViewColumn) bool {
+							return column.Kind == "aggregate" && column.AggregateFieldID == columnID
+						}) {
+							return rewrite(spaceDefinitionAggregateField, columnID)
+						}
+						return columnID
+					})
 					for k := range view.Sources {
 						source := &view.Sources[k]
+						if source.CrossSpaceFieldID != "" {
+							visitRelatedViewCrossAnchorOperands(source.CrossSpaceFilter, func(filter *CrossSpaceRelatedViewFilter) {
+								filter.AnchorFieldID = rewrite(spaceDefinitionField, filter.AnchorFieldID)
+							})
+							continue
+						}
+						source.TypeID = rewrite(spaceDefinitionType, source.TypeID)
 						source.RelationID = rewrite(spaceDefinitionRelation, source.RelationID)
+						source.WorkflowIDs = rewriteSpaceImportReferences(source.WorkflowIDs, spaceDefinitionWorkflow, rewrite)
+						slices.Sort(source.WorkflowIDs)
 						source.Filter = cloneRecordFilter(source.Filter, func(id string) string { return rewrite(spaceDefinitionField, id) })
 					}
 					for k := range view.Columns {

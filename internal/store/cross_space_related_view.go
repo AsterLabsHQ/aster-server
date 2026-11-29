@@ -37,6 +37,7 @@ type crossSpaceResolvedRelatedView struct {
 	bindingRevision int64
 	relation        CrossSpaceRelation
 	selection       crossSpaceLinkSelection
+	peer            CrossSpaceRelationEndpoint
 }
 
 func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, sourceID string) (crossSpaceResolvedRelatedView, error) {
@@ -58,6 +59,7 @@ func resolveCrossSpaceLinkWriteView(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return crossSpaceResolvedRelatedView{}, err
 	}
+	anchor.access.writing = true
 	view, err := resolveCrossSpaceRelatedView(ctx, anchor, guard.ViewID, guard.SourceID)
 	if err != nil {
 		return crossSpaceResolvedRelatedView{}, err
@@ -79,24 +81,37 @@ func resolveConfiguredCrossSpaceRelatedView(ctx context.Context, anchor crossSpa
 		switch {
 		case anchor.matches(relation.Source):
 			resolved.selection = crossSpaceLinkSelection{relationID: relation.ID, direction: recordLinkOutbound}
+			resolved.peer = relation.Target
 		case anchor.matches(relation.Target):
 			resolved.selection = crossSpaceLinkSelection{relationID: relation.ID, direction: recordLinkInbound}
+			resolved.peer = relation.Source
 		}
+	}
+	if resolved.selection.relationID != "" && len(source.WorkflowIDs) != 0 {
+		workflowIDs := source.WorkflowIDs
+		if len(resolved.peer.WorkflowIDs) != 0 {
+			workflowIDs = slices.DeleteFunc(slices.Clone(workflowIDs), func(id string) bool {
+				return !slices.Contains(resolved.peer.WorkflowIDs, id)
+			})
+		}
+		// An empty approval list means unrestricted. An empty intersection of
+		// two scopes, however, must never become an unrestricted endpoint.
+		if len(workflowIDs) == 0 {
+			resolved.selection = crossSpaceLinkSelection{}
+		}
+		resolved.peer.WorkflowIDs = workflowIDs
 	}
 	return resolved, nil
 }
 
-func (view crossSpaceResolvedRelatedView) target() CrossSpaceRelationEndpoint {
-	if view.selection.direction == recordLinkInbound {
-		return view.relation.Source
-	}
-	return view.relation.Target
-}
-
 func (view crossSpaceResolvedRelatedView) scope(anchor crossSpaceLinkReadAnchor, operation, search string) string {
-	return crossSpaceCursorScope(anchor.access.actor, anchor.ProjectID, anchor.ID, view.relation.ID, search,
+	scope := crossSpaceCursorScope(anchor.access.actor, anchor.ProjectID, anchor.ID, view.relation.ID, search,
 		operation, view.configured.formID, view.configured.definition.ID, view.source.ID, strconv.FormatInt(anchor.configRevision, 10),
 		strconv.FormatInt(anchor.Revision, 10), strconv.FormatInt(view.bindingRevision, 10), strconv.FormatInt(view.relation.Revision, 10))
+	if view.configured.anchorOperandState != "" {
+		scope = recordQueryChecksum([]byte(scope + "\x00" + view.configured.anchorOperandState))
+	}
+	return scope
 }
 
 func (view crossSpaceResolvedRelatedView) readScope(ctx context.Context, anchor crossSpaceLinkReadAnchor, operation, search string) (string, error) {
@@ -104,7 +119,7 @@ func (view crossSpaceResolvedRelatedView) readScope(ctx context.Context, anchor 
 	if view.source.CrossSpaceFilter == nil || view.selection.relationID == "" {
 		return scope, nil
 	}
-	stamp, err := detailRelatedPeerProjectStamp(ctx, anchor.access, view.target())
+	stamp, err := detailRelatedPeerProjectStamp(ctx, anchor.access, view.peer)
 	if err != nil {
 		return "", err
 	}
@@ -166,9 +181,21 @@ func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	scope, err := view.readScope(ctx, anchor, "detail_view_candidates", input.Search)
+	operation := "detail_view_candidates"
+	if input.Adjustable {
+		operation = "detail_view_adjustable_candidates"
+	}
+	scope, err := view.readScope(ctx, anchor, operation, input.Search)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
+	}
+	var saved relatedViewCandidateFilter
+	if view.selection.relationID != "" && !anchor.typeDisabled {
+		saved, err = loadRelatedViewCandidateFilter(ctx, anchor, view.configured, view.source.ID)
+		if err != nil {
+			return CrossSpaceCandidatePage{}, err
+		}
+		scope = saved.cursorScope(scope)
 	}
 	position, err := decodeCrossSpaceCursor(input.Cursor, scope, true)
 	if err != nil {
@@ -177,13 +204,23 @@ func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Princip
 	if view.selection.relationID == "" || anchor.typeDisabled {
 		return CrossSpaceCandidatePage{Items: []CrossSpaceRecordEndpoint{}}, nil
 	}
-	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, view.selection.relationID, view.target(),
-		input.Search, position, limit, scope, true, view.selection.direction, view.source.CrossSpaceFilter)
+	available := relatedViewAdjustmentSearchAvailable(nil, view.source.CrossSpaceFilter, nil)
+	if input.Adjustable && !available {
+		return CrossSpaceCandidatePage{}, unsupportedRelatedViewAdjustment()
+	}
+	var page CrossSpaceCandidatePage
+	if input.Adjustable || saved.active() {
+		page, err = listBoundedCrossSpaceViewCandidates(ctx, anchor, view, input, position, limit, scope, saved)
+	} else {
+		page, err = crossSpaceCandidateItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, view.selection.relationID, view.peer,
+			input.Search, position, limit, scope, true, view.selection.direction, view.source.CrossSpaceFilter)
+	}
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
 	guard := view.guard(anchor)
 	page.ViewGuard = &guard
+	page.AdjustmentSearchAvailable = available
 	return page, nil
 }
 
@@ -238,7 +275,7 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 		return page, nil
 	}
 	page.Items, err = crossSpaceLinkItems(ctx, access.tx, access.actor, anchor.crossSpaceLinkRecord,
-		view.selection, position.ID, limit+1, view.source.CrossSpaceFilter)
+		view.selection, position.ID, limit+1, &view.source)
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}

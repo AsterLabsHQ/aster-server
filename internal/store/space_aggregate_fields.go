@@ -124,7 +124,10 @@ func aggregateColumnMapping(source SpaceDetailRelatedViewSource, anchorTypeID st
 		}
 		return SpaceRelatedViewColumnMapping{}
 	}
-	_, counterpart := relatedViewEndpoint(source, relation)
+	counterpart := source.TypeID
+	if counterpart == "" {
+		_, counterpart = relatedViewEndpoint(source, relation)
+	}
 	for _, mapping := range mappings {
 		if mapping.TypeID == counterpart {
 			return SpaceRelatedViewColumnMapping{SourceID: source.ID, FieldID: mapping.FieldID}

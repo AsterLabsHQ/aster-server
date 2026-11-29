@@ -570,6 +570,10 @@ func finishRecordWithInitialLinks(ctx context.Context, access recordAccess, crea
 	if overCapacity {
 		return crossSpaceLinkLimit()
 	}
+	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+		targets := []RelatedViewAttachTarget{{ProjectID: projectID, RecordID: creation.ID}}
+		return requireCrossSpaceRelatedViewWriteFilter(ctx, tx, principal, attachment.link.TargetProjectID, attachment.link.TargetRecordID, attachment.viewID, targets)
+	}
 	return nil
 }
 
@@ -1020,12 +1024,16 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 			}
 		}
 		if dryRun {
-			if err := access.checkBatchRecordCandidate(ctx, result); err != nil {
+			if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 				return result, err
 			}
 		}
-	} else if dryRun {
+	} else if dryRun && principal.automation != nil {
 		if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
+			return Record{}, err
+		}
+	} else if dryRun {
+		if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 			return Record{}, err
 		}
 	}

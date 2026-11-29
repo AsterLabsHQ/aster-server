@@ -352,13 +352,17 @@ func visitSpacePublicationIssues(config SpaceConfiguration, visit spacePublicati
 			for _, tab := range form.DetailLayout.Tabs {
 				for _, view := range tab.RelatedViews {
 					viewLocation := spacePublicationItem(location, view.ID, view.Name)
-					if err := validateSpaceRelatedView(view, kind, relations, boundFields, fields); err != nil {
+					if err := validateSpaceRelatedView(view, kind, types, relations, boundFields, fields); err != nil {
 						if visit(err, viewLocation) {
 							return
 						}
 						continue
 					}
-					if _, err := resolveSpaceRelatedViewAggregateColumns(view, kind.ID, relations, aggregateFields); err != nil && visit(err, viewLocation) {
+					resolved, err := resolveSpaceRelatedViewAggregateColumns(view, kind.ID, relations, aggregateFields)
+					if err == nil {
+						err = validateSpaceRelatedViewDefaultOperations(resolved)
+					}
+					if err != nil && visit(err, viewLocation) {
 						return
 					}
 				}

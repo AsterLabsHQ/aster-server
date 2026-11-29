@@ -16,7 +16,7 @@ func normalizePanoramaWorkloadTimelineNodeFilters(filters []PanoramaWorkloadTime
 		return nil, nil
 	}
 	invalidFilter := invalid("invalid_panorama_workload_node_filters", "请选择不同的视图来源，每个来源选择 1 至 100 个有效的节点标识")
-	if len(filters) == 0 || len(filters) > maxPanoramaSources {
+	if len(filters) == 0 || len(filters) > MaxPanoramaSources {
 		return nil, invalidFilter
 	}
 	seen := make(map[[2]string]bool, len(filters))

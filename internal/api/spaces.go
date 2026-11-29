@@ -164,6 +164,12 @@ func validateDefinitionProperties(raw []byte) error {
 	if err := validateConfigurationFormulaRollups(raw); err != nil {
 		return err
 	}
+	if err := validateConfigurationFieldHelpLinks(raw); err != nil {
+		return err
+	}
+	if err := validateDefinitionRelatedViewsJSON(raw); err != nil {
+		return err
+	}
 	return validateDefinitionWorkPolicies(raw)
 }
 

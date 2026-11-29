@@ -55,7 +55,7 @@ func localAdjustmentLeaves(filter *RecordQueryFilter, leaves *[]relatedViewAdjus
 	if filter == nil {
 		return true
 	}
-	if filter.Any != nil {
+	if filter.Any != nil || filter.AnchorFieldID != "" {
 		return false
 	}
 	if filter.All == nil {
@@ -73,7 +73,7 @@ func portableAdjustmentLeaves(filter *CrossSpaceRelatedViewFilter, leaves *[]rel
 	if filter == nil {
 		return true
 	}
-	if filter.Any != nil {
+	if filter.Any != nil || filter.AnchorFieldID != "" {
 		return false
 	}
 	if filter.All == nil {

@@ -22,8 +22,10 @@ func (input CreateRecordCrossSpaceRelatedView) ValidateForProject(projectID stri
 
 type resolvedCrossSpaceViewAttachment struct {
 	link             CreateCrossSpaceRecordLinkInput
+	viewID           string
 	relationRevision int64
 	filter           *CrossSpaceRelatedViewFilter
+	workflowIDs      []string
 }
 
 func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, configRevision int64, typeID string,
@@ -36,6 +38,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 	if err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
+	anchor.access.writing = true
 	view, err := resolveCrossSpaceRelatedView(ctx, anchor, input.ViewID, input.SourceID)
 	if err != nil {
 		return nil, err
@@ -49,7 +52,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 	if _, err := writableCrossSpaceLinkRecord(ctx, tx, actor, anchor.ProjectID, anchor.ID, false); err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
-	peer := view.target()
+	peer := view.peer
 	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, access.projectID, configRevision)
 	if err != nil {
 		return nil, err
@@ -67,8 +70,10 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 	}
 	return &resolvedCrossSpaceViewAttachment{
 		link:             CreateCrossSpaceRecordLinkInput{RelationID: view.relation.ID, TargetProjectID: anchor.ProjectID, TargetRecordID: anchor.ID},
+		viewID:           input.ViewID,
 		relationRevision: input.ExpectedRelationRevision,
 		filter:           view.source.CrossSpaceFilter,
+		workflowIDs:      peer.WorkflowIDs,
 	}, nil
 }
 
@@ -161,7 +166,7 @@ func collectCrossSpaceViewCreateOptions(ctx context.Context, anchor crossSpaceLi
 	after string, count int, options *[]CrossSpaceRelatedViewCreateOption) error {
 	tx, actor := anchor.access.tx, anchor.access.actor
 	projects, identity, _ := crossSpaceAccessibleProjects(actor)
-	target := view.target()
+	target := view.peer
 	for len(*options) < count {
 		// Bound each candidate scan and accumulate authorized options before paging.
 		const batch = 100

@@ -193,3 +193,32 @@ func TestSpaceImportComponentDependenciesAndRewrite(t *testing.T) {
 		t.Fatal("rewriting and mutating new definitions altered component snapshots")
 	}
 }
+
+func TestSpaceImportRelatedViewNameTemplateFieldDependency(t *testing.T) {
+	nameTemplate := []SpaceRelatedViewNamePart{{Text: "Review "}, {RecordTitle: true}, {FieldID: "review-stage"}}
+	form := SpaceForm{ID: "detail", Key: "detail", Name: "Detail", TypeID: "work", Context: "detail",
+		DetailLayout: &SpaceDetailLayout{Tabs: []SpaceDetailTab{{ID: "work", Name: "Work",
+			RelatedViews: []SpaceDetailRelatedView{{ID: "related", Name: "Related", NameTemplate: nameTemplate}},
+		}}},
+	}
+	field := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "review-stage"}
+	targetField := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "imported-stage"}
+	config := SpaceConfiguration{Forms: []SpaceForm{form}}
+	component := spaceImportComponents(config)[0]
+	if !slices.Contains(component.Dependencies, field) {
+		t.Fatalf("a title-only field reference is missing from form dependencies: %+v", component.Dependencies)
+	}
+	imported := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{field: targetField.ID}, form.Key, form.Name)
+	if !slices.Contains(imported.Dependencies, targetField) || slices.Contains(imported.Dependencies, field) {
+		t.Fatalf("the title dependency was not remapped: %+v", imported.Dependencies)
+	}
+	rewritten := imported.Definition.(SpaceForm).DetailLayout.Tabs[0].RelatedViews[0].NameTemplate
+	want := []SpaceRelatedViewNamePart{{Text: "Review "}, {RecordTitle: true}, {FieldID: targetField.ID}}
+	if !slices.Equal(rewritten, want) {
+		t.Fatalf("the imported title was not remapped: %+v", rewritten)
+	}
+	rewritten[0].Text = "Changed "
+	if nameTemplate[0].Text != "Review " || nameTemplate[2].FieldID != field.ID {
+		t.Fatalf("editing the imported title changed the original: %+v", nameTemplate)
+	}
+}

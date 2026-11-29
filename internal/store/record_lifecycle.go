@@ -11,8 +11,8 @@ import (
 )
 
 type RecordPageQuery struct {
-	Limit  int
-	Cursor string
+	Limit  int    `json:"limit,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
 }
 
 type ArchivedRecordPage struct {

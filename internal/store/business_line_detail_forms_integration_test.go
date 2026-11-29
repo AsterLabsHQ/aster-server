@@ -147,7 +147,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		t.Fatalf("the editor's line-specific evidence field was not editable and required: %+v", lineForm.Fields[0])
 	}
 	appForm := assertForm(app, routed, "line-detail", "evidence", "summary")
-	wantPublic := &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{
+	wantPublic := &store.RecordDetailLayout{Tabs: []store.RecordDetailTab{
 		{ID: "overview", Name: "概况", Groups: []store.SpaceDetailGroup{{ID: "main", Name: "摘要", FieldIDs: []string{"summary"}}}},
 		{ID: "verification", Name: "复核", Groups: []store.SpaceDetailGroup{{ID: "main", Name: "材料", FieldIDs: []string{"evidence"}}}},
 	}}

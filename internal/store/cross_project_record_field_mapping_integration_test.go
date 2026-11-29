@@ -1,0 +1,178 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	choose := func(id, key, name string) store.SpaceField {
+		return store.SpaceField{ID: id, Key: key, Name: name, Kind: "select", Options: []store.Option{{ID: id + "-ready", Label: "发布就绪"}, {ID: id + "-later", Label: "未就绪"}}}
+	}
+	kind := func(id, key string, fields ...string) store.SpaceType {
+		result := store.SpaceType{ID: id, Key: key, Name: id}
+		for _, field := range fields {
+			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field})
+		}
+		return result
+	}
+	makeProject := func(name string, definition store.SpaceConfiguration) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, admin, name)
+		must(t, err)
+		definition.Revision = 1
+		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		must(t, err)
+		return project
+	}
+	first := makeProject("沿用共享字段键", store.SpaceConfiguration{
+		Types: []store.SpaceType{kind("ticket-a", "ticket-key", "same-a")}, Fields: []store.SpaceField{choose("same-a", "stage", "发布状态")},
+	})
+	const reviewer = "restricted-reviewer"
+	guarded := kind("guarded-b", "private-key", "same-b", "work-b", "protected-b")
+	guarded.RoleIDs = []string{reviewer}
+	guarded.FieldBindings[2].ReadRoleIDs = []string{reviewer}
+	second := makeProject("按项目和类型映射", store.SpaceConfiguration{
+		Types: []store.SpaceType{
+			kind("task-b", "task-key", "same-b", "work-b"),
+			kind("release-b", "release-key", "same-b", "work-b", "release-state-b"),
+			kind("absent-b", "missing-key", "same-b", "work-b"),
+			kind("numeric-b", "incompatible-key", "same-b", "work-b", "number-b"),
+			kind("unbound-b", "unbound-key", "same-b"),
+			guarded,
+		},
+		Fields: []store.SpaceField{
+			choose("same-b", "stage", "共享键字段"), choose("work-b", "work-stage", "任务阶段"),
+			choose("release-state-b", "release-stage", "发布阶段"), choose("protected-b", "restricted-stage", "受限阶段"),
+			{ID: "number-b", Key: "numeric-stage", Name: "数字阶段", Kind: "number"},
+		},
+		Roles: []store.SpaceRole{{ID: reviewer, Key: reviewer, Name: "审核员"}},
+	})
+	create := func(project store.Project, kind, title string, selections map[string]string) store.Record {
+		t.Helper()
+		values := make(map[string]json.RawMessage, len(selections))
+		for field, choice := range selections {
+			value, err := json.Marshal(field + "-" + choice)
+			must(t, err)
+			values[field] = value
+		}
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title, Values: values}, "")
+		must(t, err)
+		return record
+	}
+	fallbackA := create(first, "ticket-a", "mapping shared fallback", map[string]string{"same-a": "ready"})
+	defaultB := create(second, "task-b", "mapping project default", map[string]string{"same-b": "later", "work-b": "ready"})
+	fallbackB := create(second, "task-b", "mapping type fallback", map[string]string{"same-b": "ready", "work-b": "later"})
+	overrideB := create(second, "release-b", "mapping type override", map[string]string{"same-b": "later", "work-b": "later", "release-state-b": "ready"})
+	create(second, "release-b", "mapping authoritative override", map[string]string{"same-b": "ready", "work-b": "ready", "release-state-b": "later"})
+	create(second, "absent-b", "mapping missing field with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready"})
+	create(second, "numeric-b", "mapping wrong kind with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready"})
+	create(second, "unbound-b", "mapping unbound project default", map[string]string{"same-b": "ready"})
+	protected := create(second, "guarded-b", "mapping unreadable value with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready", "protected-b": "ready"})
+	protectedEmpty := create(second, "guarded-b", "mapping unreadable empty with ready fallbacks", map[string]string{"same-b": "ready", "work-b": "ready"})
+
+	stageEq := store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}
+	stageNe := store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "ne", Value: json.RawMessage(`"未就绪"`)}
+	base := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{
+		{ProjectID: first.ID},
+		{ProjectID: second.ID, FieldMappings: []store.CrossProjectRecordFieldMapping{
+			{FieldKey: "stage", TypeKey: "private-key", ProjectFieldKey: "restricted-stage"},
+			{FieldKey: "stage", TypeKey: "release-key", ProjectFieldKey: "release-stage"},
+			{FieldKey: "stage", ProjectFieldKey: "work-stage"},
+			{FieldKey: "stage", TypeKey: "missing-key", ProjectFieldKey: "unpublished-stage"},
+			{FieldKey: "stage", TypeKey: "incompatible-key", ProjectFieldKey: "numeric-stage"},
+		}},
+	}, Shared: &store.CrossProjectRecordSharedCriteria{Search: "mapping", Filter: &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{stageEq, stageNe}}}}
+	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+		t.Helper()
+		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		must(t, err)
+		return page
+	}
+	assertIDs := func(page store.CrossProjectRecordQueryPage, want ...string) {
+		t.Helper()
+		ids := make([]string, 0, len(page.Items))
+		for _, row := range page.Items {
+			ids = append(ids, row.ID)
+		}
+		slices.Sort(ids)
+		slices.Sort(want)
+		if !slices.Equal(ids, want) || page.NextCursor != "" {
+			t.Fatalf("unexpected mapped query IDs or continuation: got %v, want %v, cursor %q", ids, want, page.NextCursor)
+		}
+	}
+	firstPage := query(member, base)
+	if len(firstPage.Items) != 1 || firstPage.Items[0].ID != overrideB.ID || firstPage.NextCursor == "" ||
+		base.Projects[1].FieldMappings[0].TypeKey != "private-key" {
+		t.Fatalf("type override did not win or normalization mutated the input: %+v", firstPage)
+	}
+	continuation := base
+	continuation.Cursor, continuation.Limit = firstPage.NextCursor, 10
+	continuation.Projects = slices.Clone(base.Projects)
+	continuation.Projects[1].FieldMappings = slices.Clone(base.Projects[1].FieldMappings)
+	slices.Reverse(continuation.Projects[1].FieldMappings)
+	assertIDs(query(member, continuation), fallbackA.ID, defaultB.ID)
+	changed := continuation
+	changed.Projects = slices.Clone(continuation.Projects)
+	changed.Projects[1].FieldMappings = slices.Clone(continuation.Projects[1].FieldMappings)
+	changed.Projects[1].FieldMappings[0].ProjectFieldKey = "stage"
+	_, err := repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+
+	for _, bad := range [][]store.CrossProjectRecordFieldMapping{
+		{{FieldKey: "unused", ProjectFieldKey: "stage"}},
+		{{FieldKey: "stage", ProjectFieldKey: "stage"}, {FieldKey: "stage", ProjectFieldKey: "second-stage"}},
+		{{FieldKey: "stage", ProjectFieldKey: "stage", TypeKey: "bad type"}},
+		{{FieldKey: "stage", ProjectFieldKey: "bad key", TypeKey: "release-key"}},
+		make([]store.CrossProjectRecordFieldMapping, store.MaxCrossProjectRecordFieldMappings+1),
+	} {
+		invalid := base
+		invalid.Projects = slices.Clone(base.Projects)
+		invalid.Projects[1].FieldMappings = bad
+		_, err := repo.QueryRecordsAcrossProjects(ctx, member, invalid)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
+	}
+
+	whole := base
+	whole.Limit = 10
+	assertIDs(query(admin, whole), fallbackA.ID, defaultB.ID, overrideB.ID, protected.ID)
+	nonMatching := store.CrossProjectRecordQueryInput{Projects: base.Projects, Shared: &store.CrossProjectRecordSharedCriteria{
+		TypeKeys: []string{"missing-key", "incompatible-key", "private-key", "unbound-key"}, Filter: &stageNe,
+	}}
+	assertIDs(query(member, nonMatching))
+	nonMatching.Shared.Filter = &store.CrossSpaceRelatedViewFilter{FieldKey: "stage", FieldKind: "select", Operator: "is_empty"}
+	assertIDs(query(member, nonMatching))
+	assertIDs(query(admin, nonMatching), protectedEmpty.ID)
+
+	noDefault := store.CrossProjectRecordQueryInput{Projects: []store.CrossRecordProjectQuery{
+		{ProjectID: second.ID, FieldMappings: []store.CrossProjectRecordFieldMapping{{FieldKey: "stage", TypeKey: "release-key", ProjectFieldKey: "release-stage"}}},
+	}, Shared: &store.CrossProjectRecordSharedCriteria{TypeKeys: []string{"task-key"}, Filter: &stageEq}}
+	assertIDs(query(member, noDefault), fallbackB.ID)
+	noFilter := noDefault
+	noFilter.Shared = &store.CrossProjectRecordSharedCriteria{Search: "mapping"}
+	_, err = repo.QueryRecordsAcrossProjects(ctx, member, noFilter)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
+
+	installation := installLinkTestApplication(t, repo, admin, first, "带字段映射的读取应用", "viewer", []string{store.ApplicationScopeWorkItemsRead})
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID, "viewer")
+	must(t, err)
+	app := issueEventTestPrincipal(t, repo, installation, nil)
+	assertIDs(query(app, whole), fallbackA.ID, defaultB.ID, overrideB.ID)
+	appResume := base
+	appResume.Cursor = query(app, base).NextCursor
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, second.ID))
+	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+}

@@ -8,33 +8,38 @@ import (
 )
 
 type CrossSpaceRelatedViewFilter struct {
-	All       []CrossSpaceRelatedViewFilter `json:"all,omitempty"`
-	Any       []CrossSpaceRelatedViewFilter `json:"any,omitempty"`
-	FieldKey  string                        `json:"fieldKey,omitempty"`
-	FieldKind string                        `json:"fieldKind,omitempty"`
-	Operator  string                        `json:"operator,omitempty"`
-	Value     json.RawMessage               `json:"value,omitempty"`
+	All           []CrossSpaceRelatedViewFilter `json:"all,omitempty"`
+	Any           []CrossSpaceRelatedViewFilter `json:"any,omitempty"`
+	FieldKey      string                        `json:"fieldKey,omitempty"`
+	FieldKind     string                        `json:"fieldKind,omitempty"`
+	Operator      string                        `json:"operator,omitempty"`
+	Value         json.RawMessage               `json:"value,omitempty"`
+	AnchorFieldID string                        `json:"anchorFieldId,omitempty"`
 }
 
 func normalizeCrossSpaceRelatedViewFilter(filter *CrossSpaceRelatedViewFilter) (*CrossSpaceRelatedViewFilter, error) {
+	return normalizeCrossSpaceRelatedViewFilterWithAnchor(filter, false)
+}
+
+func normalizeCrossSpaceRelatedViewFilterWithAnchor(filter *CrossSpaceRelatedViewFilter, allowAnchor bool) (*CrossSpaceRelatedViewFilter, error) {
 	if filter == nil {
 		return nil, nil
 	}
 	nodes := 0
-	normalized, err := normalizeCrossSpaceRelatedFilterNode(*filter, 1, &nodes)
+	normalized, err := normalizeCrossSpaceRelatedFilterNode(*filter, 1, &nodes, allowAnchor)
 	if err != nil {
 		return nil, err
 	}
 	return &normalized, nil
 }
 
-func normalizeCrossSpaceRelatedFilterNode(node CrossSpaceRelatedViewFilter, depth int, nodes *int) (CrossSpaceRelatedViewFilter, error) {
+func normalizeCrossSpaceRelatedFilterNode(node CrossSpaceRelatedViewFilter, depth int, nodes *int, allowAnchor bool) (CrossSpaceRelatedViewFilter, error) {
 	(*nodes)++
 	if depth > 4 || *nodes > 32 {
 		return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("跨空间筛选条件最多 4 层、32 个节点")
 	}
 	if node.All != nil || node.Any != nil {
-		if (node.All != nil && node.Any != nil) || node.FieldKey != "" || node.FieldKind != "" || node.Operator != "" || node.Value != nil {
+		if (node.All != nil && node.Any != nil) || node.FieldKey != "" || node.FieldKind != "" || node.Operator != "" || node.Value != nil || node.AnchorFieldID != "" {
 			return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("每个跨空间筛选节点只能是一个条件组或字段条件")
 		}
 		children, target := node.All, &node.All
@@ -47,7 +52,7 @@ func normalizeCrossSpaceRelatedFilterNode(node CrossSpaceRelatedViewFilter, dept
 		group := make([]CrossSpaceRelatedViewFilter, len(children))
 		for i, child := range children {
 			var err error
-			group[i], err = normalizeCrossSpaceRelatedFilterNode(child, depth+1, nodes)
+			group[i], err = normalizeCrossSpaceRelatedFilterNode(child, depth+1, nodes, allowAnchor)
 			if err != nil {
 				return CrossSpaceRelatedViewFilter{}, err
 			}
@@ -57,6 +62,12 @@ func normalizeCrossSpaceRelatedFilterNode(node CrossSpaceRelatedViewFilter, dept
 	}
 	if !configIdentifier.MatchString(node.FieldKey) || !supportsRelatedViewField(node.FieldKind) {
 		return CrossSpaceRelatedViewFilter{}, invalidRecordFilter("跨空间筛选条件须使用有效字段标识符和摘要字段类型")
+	}
+	if node.AnchorFieldID != "" {
+		if !allowAnchor || !validRelatedViewAnchorOperand(node.AnchorFieldID, node.Operator, node.Value) || !supportsRelatedViewAnchorKind(node.FieldKind) {
+			return CrossSpaceRelatedViewFilter{}, invalidRelatedViewAnchorOperand()
+		}
+		return node, nil
 	}
 	switch node.Operator {
 	case "is_empty", "is_set":
@@ -132,6 +143,12 @@ func crossSpaceRelatedFilterOperand(filter CrossSpaceRelatedViewFilter) (string,
 // match, including when only one branch of OR needs to be true.
 func crossSpaceRelatedViewFilterPredicate(filter *CrossSpaceRelatedViewFilter, bind func(any) string,
 	memberExpression, adminExpression string) (string, error) {
+	return crossSpaceRelatedViewFilterPredicateWithFieldKey(filter, bind, memberExpression, adminExpression, nil, nil)
+}
+
+func crossSpaceRelatedViewFilterPredicateWithFieldKey(filter *CrossSpaceRelatedViewFilter, bind func(any) string,
+	memberExpression, adminExpression string, fieldKeySQL func(string) string,
+	choiceOperandSQL func(CrossSpaceRelatedViewFilter, string) string) (string, error) {
 	if filter == nil {
 		return "", nil
 	}
@@ -142,7 +159,7 @@ func crossSpaceRelatedViewFilterPredicate(filter *CrossSpaceRelatedViewFilter, b
 		}
 		predicates := make([]string, 0, len(children))
 		for i := range children {
-			predicate, err := crossSpaceRelatedViewFilterPredicate(&children[i], bind, memberExpression, adminExpression)
+			predicate, err := crossSpaceRelatedViewFilterPredicateWithFieldKey(&children[i], bind, memberExpression, adminExpression, fieldKeySQL, choiceOperandSQL)
 			if err != nil {
 				return "", err
 			}
@@ -150,18 +167,31 @@ func crossSpaceRelatedViewFilterPredicate(filter *CrossSpaceRelatedViewFilter, b
 		}
 		return "(" + strings.Join(predicates, operator) + ")", nil
 	}
+	if filter.AnchorFieldID != "" {
+		return "FALSE", nil
+	}
 	jsonKind, operand, err := crossSpaceRelatedFilterOperand(*filter)
 	if err != nil {
 		return "", err
 	}
-	key, kind := bind(filter.FieldKey)+"::text", bind(filter.FieldKind)+"::text"
+	var key string
+	if fieldKeySQL == nil {
+		key = bind(filter.FieldKey) + "::text"
+	} else {
+		key = fieldKeySQL(filter.FieldKey)
+	}
+	kind := bind(filter.FieldKind) + "::text"
 	const stored = "(r.attributes->portable_field.id)"
 	joins, dataCheck, value := "", "", stored
+	bindOperand := bind
 	if filter.Operator != "is_empty" && filter.Operator != "is_set" {
 		joins, dataCheck, value = crossSpaceRelatedChoiceSQL(filter.FieldKind, stored)
+		if choiceOperandSQL != nil && (filter.FieldKind == "select" || filter.FieldKind == "multi_select") {
+			bindOperand = func(any) string { return choiceOperandSQL(*filter, operand) }
+		}
 	}
 	test := recordFilterValuePredicate(filter.FieldKind, filter.Operator, jsonKind, value,
-		"(r.attributes->>portable_field.id)", operand, bind)
+		"(r.attributes->>portable_field.id)", operand, bindOperand)
 	return `EXISTS (SELECT 1 FROM field_defs portable_field` + joins + `
 		WHERE (portable_field.tenant_id, portable_field.project_id, portable_field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 		AND portable_field.key = ` + key + ` AND portable_field.kind = ` + kind + `
@@ -217,4 +247,23 @@ func crossSpaceRelatedViewFilterClause(filter *CrossSpaceRelatedViewFilter, memb
 		return "", err
 	}
 	return " AND " + predicate, nil
+}
+
+func crossSpaceRelatedViewReadScope(source SpaceDetailRelatedViewSource, member string, bind func(any) string) (string, error) {
+	filter, err := crossSpaceRelatedViewFilterPredicate(source.CrossSpaceFilter, bind, member, "project.admin")
+	if err != nil {
+		return "", err
+	}
+	clause := relatedViewSourceWorkflowSQL(source.WorkflowIDs, "r", bind)
+	if filter != "" {
+		clause += " AND " + filter
+	}
+	return clause, nil
+}
+
+func crossSpaceRelatedViewReadClause(source SpaceDetailRelatedViewSource, member string, args *[]any) (string, error) {
+	return crossSpaceRelatedViewReadScope(source, member, func(value any) string {
+		*args = append(*args, value)
+		return "$" + strconv.Itoa(len(*args))
+	})
 }

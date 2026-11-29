@@ -37,7 +37,14 @@ func (s *crossSpaceHTTPTestStore) ListCrossSpaceRecordLinks(_ context.Context, _
 
 func (s *crossSpaceHTTPTestStore) ListCrossSpaceLinkCandidates(_ context.Context, _ store.Principal, _, _ string, input store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error) {
 	s.candidates = input
-	return store.CrossSpaceCandidatePage{Items: []store.CrossSpaceRecordEndpoint{}, ViewGuard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID,
+	items := []store.CrossSpaceRecordEndpoint{}
+	if input.Adjustable {
+		items = append(items, store.CrossSpaceRecordEndpoint{
+			RecordLinkEndpoint: store.RecordLinkEndpoint{ID: httpTestPeerRecordID},
+			RequiresAdjustment: true,
+		})
+	}
+	return store.CrossSpaceCandidatePage{Items: items, AdjustmentSearchAvailable: input.Adjustable, ViewGuard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID,
 		Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 3, ExpectedCrossSpaceFieldBindingsRevision: 2, ExpectedRelationRevision: 1}}, nil
 }
 
@@ -63,6 +70,7 @@ func TestCrossSpaceRelationRequestValidation(t *testing.T) {
 		{http.MethodPost, relation + "/relation-a:revoke", `{"expectedRevision":1,"id":"relation-a"}`, "invalid_json"},
 		{http.MethodGet, record + "/cross-space-links?limit=101", "", "invalid_limit"},
 		{http.MethodGet, record + "/cross-space-links?search=unsupported", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-links?adjustable=true", "", "invalid_query"},
 		{http.MethodGet, record + "/cross-space-links?viewId=", "", "invalid_view_id"},
 		{http.MethodGet, record + "/cross-space-links?viewId=summary", "", "invalid_view_id"},
 		{http.MethodGet, record + "/cross-space-links?sourceId=primary", "", "invalid_view_id"},
@@ -75,6 +83,9 @@ func TestCrossSpaceRelationRequestValidation(t *testing.T) {
 		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&relationId=two", "", "invalid_query"},
 		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&viewId=two", "", "invalid_query"},
 		{http.MethodGet, record + "/cross-space-link-candidates?relationId=a&relationId=b", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-link-candidates?relationId=direct&search=a&adjustable=true", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&sourceId=primary&adjustable=true", "", "invalid_search"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&sourceId=primary&search=a&adjustable=", "", "invalid_query"},
 		{http.MethodPost, record + "/cross-space-links", `{"relationId":"x","projectId":"y"}`, "invalid_json"},
 		{http.MethodPost, record + "/cross-space-links", `{"relationId":"x","view":{}}`, "invalid_json"},
 		{http.MethodPost, record + "/cross-space-links", `{"view":{"viewId":"x"}}`, "invalid_json"},
@@ -103,6 +114,14 @@ func TestCrossSpaceRelatedViewAttachTransport(t *testing.T) {
 	if response.Code != http.StatusOK || data.candidates != (store.CrossSpaceCandidateQueryInput{ViewID: "project-summary", SourceID: "primary", Limit: 3, Cursor: "next", Search: "case"}) ||
 		!strings.Contains(response.Body.String(), `"viewGuard":{"viewId":"project-summary","sourceId":"primary","snapshot":"`) {
 		t.Fatalf("configured candidates returned %d %s, query=%+v", response.Code, response.Body, data.candidates)
+	}
+	response = httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
+		base+"/cross-space-link-candidates?viewId=project-summary&sourceId=primary&search=case&adjustable=true", nil))
+	if response.Code != http.StatusOK || !data.candidates.Adjustable || data.candidates.Search != "case" ||
+		!strings.Contains(response.Body.String(), `"requiresAdjustment":true`) ||
+		!strings.Contains(response.Body.String(), `"adjustmentSearchAvailable":true`) {
+		t.Fatalf("adjustable cross-space candidates returned %d %s, query=%+v", response.Code, response.Body, data.candidates)
 	}
 	response = httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, base+"/cross-space-links", strings.NewReader(`{

@@ -195,6 +195,9 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 	values map[string][]CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment) ([]CreateCrossSpaceRecordLinkInput, error) {
 	var links []CreateCrossSpaceRecordLinkInput
 	if attachment != nil {
+		if len(attachment.workflowIDs) != 0 && !slices.Contains(attachment.workflowIDs, workflowID) {
+			return nil, crossSpaceLinkUnavailable()
+		}
 		links = append(links, attachment.link)
 	}
 	if len(values) == 0 && expectedRevision == nil && !hasRequiredCrossSpaceField(kind, workflowID) {

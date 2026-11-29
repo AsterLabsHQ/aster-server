@@ -37,12 +37,16 @@ type RecordRelatedViewItem struct {
 }
 
 type RecordRelatedViewPage struct {
+	Name             string                    `json:"name"`
 	Items            []RecordRelatedViewItem   `json:"items"`
 	Columns          []RecordRelatedViewColumn `json:"columns"`
 	OperationColumns []RecordRelatedViewColumn `json:"operationColumns,omitempty"`
 	FormID           string                    `json:"formId"`
 	AnchorRevision   int64                     `json:"anchorRevision"`
 	ConfigRevision   int64                     `json:"configRevision"`
+	DefaultsApplied  bool                      `json:"defaultsApplied,omitempty"`
+	SettingsApplied  bool                      `json:"settingsApplied,omitempty"`
+	SettingsRevision int64                     `json:"settingsRevision,omitempty"`
 	NextCursor       string                    `json:"nextCursor,omitempty"`
 }
 
@@ -76,7 +80,7 @@ type detailRelatedRow struct {
 
 func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
 	input RecordPageQuery) (RecordRelatedViewPage, error) {
-	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input, nil)
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input, nil, false)
 }
 
 func (s *Store) QueryRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
@@ -85,11 +89,11 @@ func (s *Store) QueryRecordRelatedView(ctx context.Context, actor Principal, pro
 	if err != nil {
 		return RecordRelatedViewPage{}, err
 	}
-	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input.RecordPageQuery, &operations)
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input.RecordPageQuery, &operations, input.SkipViewDefaults)
 }
 
 func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, projectID, recordID, viewID string,
-	input RecordPageQuery, operations *recordRelatedViewOperations) (RecordRelatedViewPage, error) {
+	input RecordPageQuery, requested *RecordRelatedViewOperations, skipViewDefaults bool) (RecordRelatedViewPage, error) {
 	limit, err := recordPageLimit(input.Limit)
 	if err != nil {
 		return RecordRelatedViewPage{}, err
@@ -115,12 +119,41 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 		return RecordRelatedViewPage{}, err
 	}
 	scope := crossSpaceCursorScope(actor, projectID, recordID, "", "", "detail_related_view", viewID)
-	activeOperations := operations != nil && operations.active()
+	var operations RecordRelatedViewOperations
+	if requested != nil {
+		operations = *requested
+	}
+	implicit := !operations.active() && !skipViewDefaults
+	var settings RecordRelatedViewSettings
+	settingsScope := implicit && view.definition.Collaborators != nil
+	if settingsScope {
+		settings, err = readRecordRelatedViewSettings(ctx, anchor, view)
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+		scope = recordQueryChecksum([]byte(scope + "\x00instance-settings"))
+		graph = recordQueryChecksum([]byte(graph + "\x00" + strconv.FormatInt(settings.Revision, 10)))
+		if err := checkRelatedViewSettingsCursorGraph(input.Cursor, scope, graph); err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+	}
+	effective := settings.effectiveOperations(view.definition)
+	inherited := implicit && !settings.HasOverride && effective != nil && effective.active()
+	if implicit && effective != nil {
+		operations = *effective
+	}
+	activeOperations := operations.active()
 	var position detailRelatedPosition
 	var operationPosition relatedViewOperationCursor
 	var operationScope string
 	if activeOperations {
-		operationScope = operations.scope(scope)
+		if settingsScope {
+			operationScope = scope
+		} else if inherited {
+			operationScope = recordQueryChecksum([]byte(scope + "\x00configured-defaults"))
+		} else {
+			operationScope = operations.scope(scope)
+		}
 		operationPosition, err = decodeRelatedViewOperationCursor(input.Cursor, operationScope, graph)
 	} else {
 		position, err = decodeDetailRelatedPosition(input.Cursor, scope, graph)
@@ -128,22 +161,37 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 	if err != nil {
 		return RecordRelatedViewPage{}, err
 	}
-	page := RecordRelatedViewPage{FormID: view.formID, AnchorRevision: anchor.Revision,
-		ConfigRevision: anchor.configRevision}
+	name, err := readRelatedViewName(ctx, anchor, view)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	page := RecordRelatedViewPage{Name: name, FormID: view.formID, AnchorRevision: anchor.Revision,
+		ConfigRevision: anchor.configRevision, DefaultsApplied: inherited, SettingsApplied: settings.HasOverride}
+	if settings.HasOverride {
+		page.SettingsRevision = settings.Revision
+	}
 	var rows []detailRelatedRow
-	if operations != nil {
+	if requested != nil || activeOperations {
 		base := newRelatedViewSQL(anchor)
-		candidates, err := base.candidates(sources)
+		candidates, err := base.candidates(sources, nil)
 		if err != nil {
 			return RecordRelatedViewPage{}, err
 		}
-		page.OperationColumns, err = discoverRelatedViewOperationColumns(ctx, base, candidates, view.definition.Columns, len(sources) > 0)
-		if err != nil {
-			return RecordRelatedViewPage{}, err
+		if requested != nil {
+			page.OperationColumns, err = discoverRelatedViewOperationColumns(ctx, base, candidates, view.definition.Columns, len(sources) > 0)
+			if err != nil {
+				return RecordRelatedViewPage{}, err
+			}
 		}
 		if activeOperations {
-			rows, err = queryRecordRelatedViewOperations(ctx, base, candidates, view.definition.Columns, page.OperationColumns,
-				*operations, operationPosition, limit+1)
+			available := page.OperationColumns
+			if inherited || settings.HasOverride {
+				// Saved operations use published column types. Row-level field
+				// readability still applies even when the capability list is empty.
+				available = configuredRelatedViewColumns(view.definition.Columns)
+			}
+			rows, err = queryRecordRelatedViewOperations(ctx, base, candidates, view.definition.Columns, available,
+				operations, operationPosition, limit+1)
 			if err != nil {
 				return RecordRelatedViewPage{}, err
 			}
@@ -169,6 +217,29 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 		return RecordRelatedViewPage{}, err
 	}
 	return page, tx.Commit()
+}
+
+func checkRelatedViewSettingsCursorGraph(value, scope, graph string) error {
+	if value == "" || len(value) > 2048 {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return nil
+	}
+	// A save/reset can switch the cursor between plain and operation paging.
+	// Both cursor formats use these keys, so check the graph before decoding
+	// their version-specific fields.
+	var cursor struct {
+		Version  int    `json:"v"`
+		Scope    string `json:"scope"`
+		Revision string `json:"revision"`
+	}
+	if json.Unmarshal(raw, &cursor) == nil && (cursor.Version == 1 || cursor.Version == 2) &&
+		cursor.Scope == scope && cursor.Revision != "" && cursor.Revision != graph {
+		return conflict("stale_query_cursor", "关联视图的配置、关系或设置已更改，请重新加载")
+	}
+	return nil
 }
 
 func relatedViewContinuation(row detailRelatedRow, scope, operationScope, graph string) ([]byte, error) {
@@ -205,18 +276,28 @@ func decodeDetailRelatedPosition(value, scope, graph string) (detailRelatedPosit
 
 func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView) ([]detailRelatedSource, string, error) {
 	stamp := []string{view.formID, strconv.FormatInt(anchor.configRevision, 10), strconv.FormatInt(anchor.Revision, 10), strconv.FormatBool(anchor.access.admin)}
+	if view.anchorOperandState != "" {
+		stamp = append(stamp, view.anchorOperandState)
+	}
 	sources := make([]detailRelatedSource, 0, len(view.definition.Sources))
 	peerStamps := make(map[[4]string]string)
 	for _, source := range view.definition.Sources {
 		resolved := detailRelatedSource{id: source.ID}
 		stamp = append(stamp, source.ID)
-		if source.CrossSpaceFieldID == "" {
+		switch {
+		case source.TypeID != "":
+			local, err := projectLocalDetailReadScope(view, source, source.TypeID)
+			if err != nil {
+				return nil, "", err
+			}
+			resolved.local = local
+		case source.CrossSpaceFieldID == "":
 			local, err := projectConfiguredLocalLinkView(view, source)
 			if err != nil {
 				return nil, "", err
 			}
 			resolved.local = local
-		} else {
+		default:
 			cross, err := resolveConfiguredCrossSpaceRelatedView(ctx, anchor, view, source)
 			if err != nil {
 				return nil, "", err
@@ -226,7 +307,7 @@ func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadA
 			if cross.selection.relationID == "" {
 				continue
 			}
-			peer := cross.target()
+			peer := cross.peer
 			key := [4]string{peer.SpaceID, peer.TypeID, peer.ProjectID, peer.TemplateID}
 			if _, exists := peerStamps[key]; !exists {
 				fingerprint, err := detailRelatedPeerProjectStamp(ctx, anchor.access, peer)
@@ -300,7 +381,7 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 		projects, identity, member := crossSpaceAccessibleProjects(actor)
 		args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.templateID, anchor.flowKey, limit,
 			anchor.definitionProjectID, cross.selection.relationID, cross.selection.direction, position.ProjectID, at}
-		filter, err := crossSpaceRelatedViewFilterClause(cross.source.CrossSpaceFilter, member, &args)
+		filter, err := crossSpaceRelatedViewReadClause(cross.source, member, &args)
 		if err != nil {
 			return nil, err
 		}
@@ -308,23 +389,46 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 			AND ($13::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($13,$12::text COLLATE "C",$5::uuid))`+
 			filter+order+` LIMIT $8`, args...)
 	}
-	local := source.local
-	sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
-	if local.source.Direction == recordLinkOutbound {
-		sourceAlias, targetAlias, anchorColumn = "anchor", "r", "source_id"
-	}
-	args := []any{access.actor.TenantID, access.projectID, access.memberID(), access.admin, anchor.ID,
-		local.source.RelationID, limit, at, position.ProjectID, recordID}
-	filter, err := local.filterPredicate(func(value any) string {
+	args := []any{access.actor.TenantID, access.projectID, access.memberID(), access.admin}
+	bind := func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
-	})
+	}
+	from, err := source.local.detailReadFrom(recordLinkReadParameters{
+		tenant: "$1", project: "$2", member: "$3", admin: "$4",
+	}, anchor.ID, bind)
 	if err != nil {
 		return nil, err
 	}
-	return queryRows(ctx, access.tx, scanDetailRelatedRow, projection+recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn)+`
-		AND l.relation_id = $6
-		AND ($8::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($8,$9::text COLLATE "C",$10::uuid))`+filter+order+` LIMIT $7`, args...)
+	if at != nil {
+		from += ` AND (r.created_at,r.project_id COLLATE "C",r.id) < (` + bind(*at) + `::timestamptz,` +
+			bind(position.ProjectID) + `::text COLLATE "C",` + bind(*recordID) + `::uuid)`
+	}
+	limitParam := bind(limit)
+	return queryRows(ctx, access.tx, scanDetailRelatedRow, projection+from+order+` LIMIT `+limitParam, args...)
+}
+
+func (view *recordLinkView) detailReadFrom(params recordLinkReadParameters, anchorID string, bind func(any) string) (string, error) {
+	var from string
+	if view.source.TypeID != "" {
+		peerTable := params.peerTable
+		if peerTable == "" {
+			peerTable = "records"
+		}
+		from = ` FROM ` + peerTable + ` r WHERE r.tenant_id = ` + params.tenant + ` AND r.project_id = ` + params.project +
+			` AND r.type_id = ` + bind(view.source.TypeID) + ` AND r.archived_at IS NULL AND ` +
+			recordVisibilitySQL("r", params.member, params.admin)
+	} else {
+		sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
+		if view.source.Direction == recordLinkOutbound {
+			sourceAlias, targetAlias, anchorColumn = "anchor", "r", "source_id"
+		}
+		params.anchor = bind(anchorID)
+		from = parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn, params) +
+			" AND l.relation_id = " + bind(view.source.RelationID)
+	}
+	filter, err := view.filterPredicateWithReadAccess(bind, recordFieldReadableSQL("r", "filter_field", params.member, params.admin))
+	return from + filter, err
 }
 
 func scanDetailRelatedRow(row scanner) (detailRelatedRow, error) {

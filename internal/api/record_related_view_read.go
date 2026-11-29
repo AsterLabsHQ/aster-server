@@ -68,6 +68,11 @@ func validateRecordRelatedViewQueryJSON(raw []byte) error {
 			if json.Unmarshal(value, &cursor) != nil || len(cursor) > 2048 {
 				return errors.New("invalid related view cursor")
 			}
+		case "skipViewDefaults":
+			var skip *bool
+			if json.Unmarshal(value, &skip) != nil || skip == nil {
+				return errors.New("related view defaults override must be a boolean")
+			}
 		case "filter", "sortColumnId", "sortDirection", "groupColumnId":
 			sortColumn = sortColumn || name == "sortColumnId"
 			direction = direction || name == "sortDirection"

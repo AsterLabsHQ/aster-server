@@ -10,34 +10,39 @@ import (
 )
 
 type RecordQueryFilter struct {
-	All      []RecordQueryFilter `json:"all,omitempty"`
-	Any      []RecordQueryFilter `json:"any,omitempty"`
-	FieldID  string              `json:"fieldId,omitempty"`
-	Operator string              `json:"operator,omitempty"`
-	Value    json.RawMessage     `json:"value,omitempty"`
+	All           []RecordQueryFilter `json:"all,omitempty"`
+	Any           []RecordQueryFilter `json:"any,omitempty"`
+	FieldID       string              `json:"fieldId,omitempty"`
+	Operator      string              `json:"operator,omitempty"`
+	Value         json.RawMessage     `json:"value,omitempty"`
+	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
 }
 
 func invalidRecordFilter(message string) error { return invalid("invalid_record_filter", message) }
 
 func normalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, error) {
+	return normalizeRecordQueryFilterWithAnchor(input, false)
+}
+
+func normalizeRecordQueryFilterWithAnchor(input *RecordQueryFilter, allowAnchor bool) (*RecordQueryFilter, error) {
 	if input == nil {
 		return nil, nil
 	}
 	nodes := 0
-	result, err := normalizeRecordFilterNode(*input, 1, &nodes)
+	result, err := normalizeRecordFilterNode(*input, 1, &nodes, allowAnchor)
 	if err != nil {
 		return nil, err
 	}
 	return &result, nil
 }
 
-func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int) (RecordQueryFilter, error) {
+func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, allowAnchor bool) (RecordQueryFilter, error) {
 	(*nodes)++
 	if depth > 4 || *nodes > 32 {
 		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
 	}
 	if input.All != nil || input.Any != nil {
-		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil {
+		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" {
 			return RecordQueryFilter{}, invalidRecordFilter("每个筛选节点只能是一个条件组或字段条件")
 		}
 		children, target := input.All, &input.All
@@ -50,7 +55,7 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int) (
 		group := make([]RecordQueryFilter, len(children))
 		for i, child := range children {
 			var err error
-			group[i], err = normalizeRecordFilterNode(child, depth+1, nodes)
+			group[i], err = normalizeRecordFilterNode(child, depth+1, nodes, allowAnchor)
 			if err != nil {
 				return RecordQueryFilter{}, err
 			}
@@ -60,6 +65,12 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int) (
 	}
 	if !configIdentifier.MatchString(input.FieldID) {
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
+	}
+	if input.AnchorFieldID != "" {
+		if !allowAnchor || !validRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
+			return RecordQueryFilter{}, invalidRelatedViewAnchorOperand()
+		}
+		return input, nil
 	}
 	switch input.Operator {
 	case "is_empty", "is_set":
@@ -245,8 +256,13 @@ func cloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 		return nil
 	}
 	copy := *filter
-	if rewriteField != nil && copy.FieldID != "" {
-		copy.FieldID = rewriteField(copy.FieldID)
+	if rewriteField != nil {
+		if copy.FieldID != "" {
+			copy.FieldID = rewriteField(copy.FieldID)
+		}
+		if copy.AnchorFieldID != "" {
+			copy.AnchorFieldID = rewriteField(copy.AnchorFieldID)
+		}
 	}
 	copy.Value = slices.Clone(copy.Value)
 	copy.All = slices.Clone(copy.All)
@@ -289,6 +305,9 @@ func recordFilterPredicateInMode(filter RecordQueryFilter, fields map[string]rec
 	field, ok := fields[filter.FieldID]
 	if !ok {
 		return "", invalidRecordFilter("字段不属于当前工作项类型")
+	}
+	if filter.AnchorFieldID != "" {
+		return "FALSE", nil
 	}
 	if field.formula && mode == recordFilterNative {
 		return "", invalidRecordFilter("此筛选范围不支持公式字段")

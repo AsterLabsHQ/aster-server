@@ -12,23 +12,58 @@ import (
 
 type recordRelatedViewHTTPTestStore struct {
 	applicationHTTPTestStore
-	view  string
-	query store.RecordPageQuery
-	ops   *store.RecordRelatedViewQuery
+	view   string
+	source string
+	query  store.RecordPageQuery
+	ops    *store.RecordRelatedViewQuery
+}
+
+const resolvedRelatedViewTestName = "角色资产 · 交付清单"
+
+func (s *recordRelatedViewHTTPTestStore) LocalRelatedViewCreateOptions(_ context.Context, actor store.Principal,
+	project, record, view, source string) (store.RecordLinkViewCreateOptions, error) {
+	s.actor, s.project, s.record, s.view, s.source = actor, project, record, view, source
+	link := store.CreateRecordInitialLink{RelationID: "fixes", Direction: "reverse", RecordID: record,
+		ViewID: view, SourceID: source, ExpectedFormID: "details", ExpectedAnchorRevision: 4}
+	return store.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []store.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
+		ExpectedConfigRevision: 2, InitialLink: link}, nil
+}
+
+func TestLocalRelatedViewCreateOptionsRoute(t *testing.T) {
+	data := &recordRelatedViewHTTPTestStore{}
+	server := testServer(t, data)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/related-views/overview/sources/local/create-options"
+	request := httptest.NewRequest(http.MethodGet, path+"?workflowId=other", nil)
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || data.project != "" || !strings.Contains(response.Body.String(), "invalid_query") {
+		t.Fatalf("unexpected options query reached storage: %d %s", response.Code, response.Body)
+	}
+	request = httptest.NewRequest(http.MethodGet, path, nil)
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response = httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || data.actor.InstallationID != "installation" || data.project != "project" ||
+		data.record != httpTestRecordID || data.view != "overview" || data.source != "local" ||
+		!strings.Contains(response.Body.String(), `"workflows":[{"id":"triage"`) ||
+		!strings.Contains(response.Body.String(), `"expectedConfigRevision":2,"initialLink":{"relationId":"fixes","direction":"reverse","recordId":"`+httpTestRecordID+`","viewId":"overview","sourceId":"local"`) {
+		t.Fatalf("create options lost identity, workflow or initial link: %d %s", response.Code, response.Body)
+	}
 }
 
 func (s *recordRelatedViewHTTPTestStore) ReadRecordRelatedView(_ context.Context, actor store.Principal, project, record, view string,
 	input store.RecordPageQuery) (store.RecordRelatedViewPage, error) {
 	s.actor, s.project, s.record, s.view, s.query = actor, project, record, view, input
 	columns := []store.RecordRelatedViewColumn{{ID: "title", Kind: "title", Name: "工作项名称"}}
-	return store.RecordRelatedViewPage{Items: []store.RecordRelatedViewItem{}, Columns: columns,
+	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: columns,
 		FormID: "details", AnchorRevision: 4, ConfigRevision: 2}, nil
 }
 
 func (s *recordRelatedViewHTTPTestStore) QueryRecordRelatedView(_ context.Context, actor store.Principal, project, record, view string,
 	input store.RecordRelatedViewQuery) (store.RecordRelatedViewPage, error) {
 	s.actor, s.project, s.record, s.view, s.ops = actor, project, record, view, &input
-	return store.RecordRelatedViewPage{Items: []store.RecordRelatedViewItem{}, Columns: []store.RecordRelatedViewColumn{},
+	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: []store.RecordRelatedViewColumn{},
 		OperationColumns: []store.RecordRelatedViewColumn{{ID: "priority", Kind: "field", Name: "优先级", Position: 1, FieldKind: "number"}},
 		FormID:           "details", AnchorRevision: 4, ConfigRevision: 2}, nil
 }
@@ -56,6 +91,10 @@ func TestRecordRelatedViewReadRoute(t *testing.T) {
 		if test.status == 200 && strings.Contains(response.Body.String(), `"operationColumns"`) {
 			t.Fatalf("normal related view GET included optional query metadata: %s", response.Body)
 		}
+		if test.status == 200 && (!strings.Contains(response.Body.String(), `"name":"`+resolvedRelatedViewTestName+`"`) ||
+			strings.Contains(response.Body.String(), `"nameTemplate"`)) {
+			t.Fatalf("related view GET did not return only the resolved name: %s", response.Body)
+		}
 	}
 	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID ||
 		data.view != "overview" || data.query != (store.RecordPageQuery{Limit: 3, Cursor: "opaque"}) {
@@ -79,10 +118,13 @@ func TestRecordRelatedViewQueryRoute(t *testing.T) {
 		{"", `{"groupColumnId":"*"}`, "invalid_json", 400},
 		{"", `{"groupColumnId":"priority","groupColumnId":"status"}`, "invalid_json", 400},
 		{"", `{"groupColumnId":null}`, "invalid_json", 400},
+		{"", `{"skipViewDefaults":null}`, "invalid_json", 400},
+		{"", `{"skipViewDefaults":"true"}`, "invalid_json", 400},
+		{"", `{"skipViewDefaults":true,"skipViewDefaults":false}`, "invalid_json", 400},
 		{"", `{"filter":{"any":[]}}`, "invalid_json", 400},
 		{"", `{"filter":{"fieldKey":"priority","operator":"eq","value":5}}`, "invalid_json", 400},
 		{"", `{"sourceId":"outside"}`, "invalid_json", 400},
-		{"", `{"limit":3,"cursor":"query-page","sortColumnId":"priority","sortDirection":"desc","groupColumnId":"status",` +
+		{"", `{"limit":3,"cursor":"query-page","sortColumnId":"priority","sortDirection":"desc","groupColumnId":"status","skipViewDefaults":true,` +
 			`"filter":{"all":[{"fieldId":"priority","operator":"gt","value":9007199254740993}]}}`, `"operationColumns":[{"id":"priority"`, 200},
 	} {
 		request := httptest.NewRequest(http.MethodPost, path+test.query, strings.NewReader(test.body))
@@ -96,10 +138,14 @@ func TestRecordRelatedViewQueryRoute(t *testing.T) {
 		if test.status != 200 && data.ops != nil {
 			t.Fatalf("invalid query reached the store: %+v", data.ops)
 		}
+		if test.status == 200 && (!strings.Contains(response.Body.String(), `"name":"`+resolvedRelatedViewTestName+`"`) ||
+			strings.Contains(response.Body.String(), `"nameTemplate"`)) {
+			t.Fatalf("queried related view did not return only the resolved name: %s", response.Body)
+		}
 	}
 	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID || data.view != "overview" ||
 		data.ops == nil || data.ops.Limit != 3 || data.ops.Cursor != "query-page" || data.ops.SortColumnID != "priority" ||
-		data.ops.SortDirection != "desc" || data.ops.GroupColumnID != "status" || data.ops.Filter == nil || len(data.ops.Filter.All) != 1 ||
+		data.ops.SortDirection != "desc" || data.ops.GroupColumnID != "status" || !data.ops.SkipViewDefaults || data.ops.Filter == nil || len(data.ops.Filter.All) != 1 ||
 		string(data.ops.Filter.All[0].Value) != "9007199254740993" {
 		t.Fatalf("related view query lost authenticated or exact numeric arguments: %+v", data)
 	}

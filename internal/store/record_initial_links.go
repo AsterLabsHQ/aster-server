@@ -42,7 +42,15 @@ func createInitialRecordLinks(ctx context.Context, access recordAccess, revision
 		return nil, nil
 	}
 	links := make([]Link, 0, len(requested))
-	var views []*recordLinkView
+	type viewScope struct {
+		anchorID string
+		viewID   string
+	}
+	type guardedLink struct {
+		scope viewScope
+		view  *recordLinkView
+	}
+	var guarded []guardedLink
 	for _, item := range requested {
 		link := directedInitialLink(item.RelationID, item.Direction, recordID, item.RecordID)
 		links = append(links, link)
@@ -63,16 +71,27 @@ func createInitialRecordLinks(ctx context.Context, access recordAccess, revision
 			(view.source.Direction == recordLinkOutbound) != (item.Direction == "reverse") {
 			return nil, conflict("record_link_view_changed", "关联视图的关系或方向已更改，请重新打开视图")
 		}
-		views = append(views, view)
+		guarded = append(guarded, guardedLink{scope: viewScope{anchorID: item.RecordID, viewID: item.ViewID}, view: view})
 	}
 	inserted, err := insertInitialRecordLinks(ctx, access, links, map[string]struct{}{recordID: {}}, revision)
 	if err != nil {
 		return nil, err
 	}
-	for _, view := range views {
-		if err := requireRecordLinkViewMatch(ctx, access, view, recordID); err != nil {
+	for _, item := range guarded {
+		if err := requireRecordLinkViewMatch(ctx, access, item.view, recordID); err != nil {
 			return nil, err
 		}
+	}
+	checked := make(map[viewScope]bool, len(guarded))
+	for _, item := range guarded {
+		scope := item.scope
+		if checked[scope] {
+			continue
+		}
+		if err := requireLocalRelatedViewWriteFilter(ctx, access, scope.anchorID, revision, scope.viewID, []string{recordID}); err != nil {
+			return nil, err
+		}
+		checked[scope] = true
 	}
 	return inserted, nil
 }

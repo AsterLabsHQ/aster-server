@@ -242,7 +242,7 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 // the caller's field roles. Scoped schema and form readers project this metadata.
 func redactUnscopedFieldMetadata(fields []Field) []Field {
 	if !slices.ContainsFunc(fields, func(field Field) bool {
-		return field.Formula != nil || field.HelpText != "" || compoundChildrenHaveHelpText(field.Children)
+		return field.Formula != nil || field.HelpText != "" || len(field.HelpLinks) != 0 || compoundChildrenHaveHelp(field.Children)
 	}) {
 		return fields
 	}
@@ -250,7 +250,8 @@ func redactUnscopedFieldMetadata(fields []Field) []Field {
 	for i := range fields {
 		fields[i].Formula = nil
 		fields[i].HelpText = ""
-		fields[i].Children = redactCompoundChildHelpText(fields[i].Children)
+		fields[i].HelpLinks = nil
+		fields[i].Children = redactCompoundChildHelp(fields[i].Children)
 	}
 	return fields
 }
@@ -272,7 +273,8 @@ func redactRestrictedDefinitionData(release *SpaceRelease) {
 	for i := range release.Configuration.Fields {
 		release.Configuration.Fields[i].Formula = nil
 		release.Configuration.Fields[i].HelpText = ""
-		release.Configuration.Fields[i].Children = redactCompoundChildHelpText(release.Configuration.Fields[i].Children)
+		release.Configuration.Fields[i].HelpLinks = nil
+		release.Configuration.Fields[i].Children = redactCompoundChildHelp(release.Configuration.Fields[i].Children)
 	}
 	release.Configuration.Types = slices.Clone(release.Configuration.Types)
 	for i := range release.Configuration.Types {
@@ -301,10 +303,11 @@ func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID strin
 	return queryRows(ctx, tx, scanType, projectTypesQuery+` ORDER BY position, id`, tenantID, projectID)
 }
 
-const projectTypesQuery = `SELECT id, key, name, is_task, disabled, t.work_time_tracking, workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
-		action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
+const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_time_tracking, t.workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
+		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
-			'required', f.required, 'helpText', f.help_text, 'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
+			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
+			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
 			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
@@ -312,13 +315,19 @@ const projectTypesQuery = `SELECT id, key, name, is_task, disabled, t.work_time_
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)
 		FROM field_defs f WHERE (f.tenant_id, f.project_id, f.type_id) = (t.tenant_id, t.project_id, t.id)
-	), '[]'::jsonb)
-	FROM entity_types t WHERE t.tenant_id = $1 AND t.project_id = $2`
+	), '[]'::jsonb)`
+
+const projectTypesQuery = `SELECT ` + projectTypeColumns + ` FROM entity_types t WHERE t.tenant_id = $1 AND t.project_id = $2`
 
 func scanType(row scanner) (Type, error) {
+	return scanTypeWithPrefix(row)
+}
+
+func scanTypeWithPrefix(row scanner, prefix ...any) (Type, error) {
 	var result Type
 	var fields, workflow, policy, readGroups, visibilityRules, overallSchedule []byte
-	err := row.Scan(&result.ID, &result.Key, &result.Name, &result.IsTask, &result.Disabled, &result.WorkTimeTracking, &workflow, &result.Visibility, &policy, &readGroups, &visibilityRules, &overallSchedule, &fields)
+	err := row.Scan(append(prefix, &result.ID, &result.Key, &result.Name, &result.IsTask, &result.Disabled, &result.WorkTimeTracking,
+		&workflow, &result.Visibility, &policy, &readGroups, &visibilityRules, &overallSchedule, &fields)...)
 	if err == nil {
 		err = json.Unmarshal(fields, &result.Fields)
 	}

@@ -18,8 +18,8 @@ type recordLinkCandidatesHTTPTestStore struct {
 func (s *recordLinkCandidatesHTTPTestStore) ListRecordLinkCandidates(_ context.Context, actor store.Principal, project, record string,
 	input store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error) {
 	s.actor, s.project, s.record, s.input = actor, project, record, input
-	return store.RecordLinkCandidatePage{Items: []store.RecordLinkCandidate{{ID: httpTestPeerRecordID, Title: "可关联工作项"}},
-		ConfigRevision: 1, SourceID: input.SourceID, FormID: "ticket-detail", AnchorRevision: 3}, nil
+	return store.RecordLinkCandidatePage{Items: []store.RecordLinkCandidate{{ID: httpTestPeerRecordID, Title: "可关联工作项", RequiresAdjustment: input.Adjustable}},
+		ConfigRevision: 1, SourceID: input.SourceID, FormID: "ticket-detail", AnchorRevision: 3, AdjustmentSearchAvailable: true}, nil
 }
 
 func TestRecordLinkCandidateRoute(t *testing.T) {
@@ -35,6 +35,9 @@ func TestRecordLinkCandidateRoute(t *testing.T) {
 		{"?viewId=ordinary&relationId=supplied", "invalid_query", 400},
 		{"?viewId=ordinary&search=a&search=b", "invalid_query", 400},
 		{"?viewId=ordinary&sourceId=primary&limit=101", "invalid_limit", 400},
+		{"?viewId=ordinary&sourceId=primary&adjustable=true&search=+", "invalid_search", 400},
+		{"?viewId=ordinary&sourceId=primary&adjustable=1", "invalid_query", 400},
+		{"?viewId=ordinary&sourceId=primary&adjustable=false&adjustable=true", "invalid_query", 400},
 	} {
 		request := httptest.NewRequest(http.MethodGet, path+test.query, nil)
 		request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
@@ -47,5 +50,14 @@ func TestRecordLinkCandidateRoute(t *testing.T) {
 	if data.actor.InstallationID != "installation" || data.project != "project" || data.record != httpTestRecordID ||
 		data.input != (store.RecordLinkCandidateQuery{ViewID: "ordinary", SourceID: "primary", Search: "bug report", Limit: 2, Cursor: "opaque"}) {
 		t.Fatalf("link candidate route lost scoped inputs: %+v", data)
+	}
+	request := httptest.NewRequest(http.MethodGet, path+"?viewId=ordinary&sourceId=primary&search=bug&adjustable=true", nil)
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !data.input.Adjustable || data.input.Search != "bug" ||
+		!strings.Contains(response.Body.String(), `"requiresAdjustment":true`) ||
+		!strings.Contains(response.Body.String(), `"adjustmentSearchAvailable":true`) {
+		t.Fatalf("adjustable candidates returned %d %s, query=%+v", response.Code, response.Body, data.input)
 	}
 }

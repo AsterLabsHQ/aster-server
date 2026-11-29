@@ -1,0 +1,22 @@
+CREATE TABLE record_related_view_settings (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    config_revision bigint NOT NULL,
+    form_id text NOT NULL,
+    view_id text NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    operations jsonb CHECK (operations IS NULL OR jsonb_typeof(operations) = 'object'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    created_by_member_id text NOT NULL,
+    updated_by_member_id text NOT NULL,
+    PRIMARY KEY (tenant_id, project_id, record_id, config_revision, form_id, view_id),
+    FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, config_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision),
+    FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id),
+    FOREIGN KEY (tenant_id, updated_by_member_id) REFERENCES tenant_members(tenant_id, id),
+    CHECK (config_revision > 0 AND updated_at >= created_at),
+    CHECK (form_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    CHECK (view_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$')
+);

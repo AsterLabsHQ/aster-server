@@ -9,15 +9,15 @@ import (
 	"strings"
 )
 
-const maxPanoramaSources = 20
+const MaxPanoramaSources = 200
 const maxPanoramaColumns = 20
 
 func normalizePanoramaView(input PanoramaViewInput) (PanoramaViewInput, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if !configIdentifier.MatchString(input.SpaceID) || !configText(input.Name, 120) ||
 		(input.Visibility != "private" && input.Visibility != "shared") ||
-		len(input.Sources) == 0 || len(input.Sources) > maxPanoramaSources || len(input.Columns) > maxPanoramaColumns {
-		return PanoramaViewInput{}, invalid("invalid_panorama_view", "请提供有效的视图名称、空间、共享范围和 1 至 20 个来源，最多配置 20 个映射列")
+		len(input.Sources) == 0 || len(input.Sources) > MaxPanoramaSources || len(input.Columns) > maxPanoramaColumns {
+		return PanoramaViewInput{}, invalid("invalid_panorama_view", "请提供有效的视图名称、空间、共享范围和 1 至 200 个来源，最多配置 20 个映射列")
 	}
 	switch input.Sort {
 	case "":
@@ -76,35 +76,6 @@ func normalizePanoramaView(input PanoramaViewInput) (PanoramaViewInput, error) {
 	return input, nil
 }
 
-func panoramaViewSourceAccess(ctx context.Context, tx *sql.Tx, actor Principal, source PanoramaViewSource) (recordAccess, Type, int64, error) {
-	_, revision, _, err := projectRoleAccess(ctx, tx, actor, source.ProjectID, false)
-	if err != nil {
-		return recordAccess{}, Type{}, 0, err
-	}
-	if revision == 0 {
-		return recordAccess{}, Type{}, 0, unavailablePanoramaSource()
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, source.ProjectID)
-	if err != nil {
-		return recordAccess{}, Type{}, 0, err
-	}
-	kind, err := scanType(tx.QueryRowContext(ctx, projectTypesQuery+` AND t.id = $3`, actor.TenantID, source.ProjectID, source.TypeID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return recordAccess{}, Type{}, 0, unavailablePanoramaSource()
-	}
-	if err != nil {
-		return recordAccess{}, Type{}, 0, err
-	}
-	allowed, err := access.canReadTypeGroups(ctx, kind.ReadGroupIDs, false)
-	if err != nil {
-		return recordAccess{}, Type{}, 0, err
-	}
-	if !allowed || !validPanoramaFilter(source.Filter, kind.Fields) {
-		return recordAccess{}, Type{}, 0, unavailablePanoramaSource()
-	}
-	return access, kind, revision, nil
-}
-
 func unavailablePanoramaSource() error {
 	return missing("panorama_view_source_unavailable", "全景视图来源不存在、不可访问或筛选条件已失效")
 }
@@ -150,13 +121,16 @@ func panoramaAuthorFields(ctx context.Context, access recordAccess, kind Type) (
 	if access.admin {
 		return fields, nil
 	}
-	groups, err := activePermissionGroupIDs(ctx, access.tx, access.actor, permissionGroupScope{projectID: access.projectID})
-	if err != nil {
-		return nil, err
+	if !access.groupAccess.loaded && slices.ContainsFunc(kind.Fields, func(field Field) bool { return len(field.ReadGroupIDs) != 0 }) {
+		groups, err := activePermissionGroupIDs(ctx, access.tx, access.actor, permissionGroupScope{projectID: access.projectID})
+		if err != nil {
+			return nil, err
+		}
+		access.groupAccess.ids, access.groupAccess.loaded = groups, true
 	}
 	canRead := formulaReadability(fields, func(id string) bool {
 		field := fields[id]
-		return !field.hasReadRestrictions() || matchesGroupIDs(groups, field.ReadGroupIDs)
+		return !field.hasReadRestrictions() || matchesGroupIDs(access.groupAccess.ids, field.ReadGroupIDs)
 	})
 	visible := make(map[string]Field, len(fields))
 	for id, field := range fields {
@@ -232,18 +206,23 @@ func invalidPanoramaSource() error {
 }
 
 func validatePanoramaSourcesForWrite(ctx context.Context, tx *sql.Tx, actor Principal, input PanoramaViewInput) (map[string]string, error) {
+	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor, input.Sources, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(catalog) != len(input.Sources) {
+		return nil, invalidPanoramaSource()
+	}
 	fields := make(map[[2]string]map[string]Field, len(input.Sources))
-	for _, source := range input.Sources {
-		access, kind, _, err := panoramaViewSourceAccess(ctx, tx, actor, source)
-		if err == nil {
-			fields[[2]string{source.ProjectID, source.TypeID}], err = panoramaAuthorFields(ctx, access, kind)
-		}
+	for _, entry := range catalog {
+		visible, err := panoramaAuthorFields(ctx, entry.access, entry.kind)
 		if panoramaSourceUnavailable(err) {
 			return nil, invalidPanoramaSource()
 		}
 		if err != nil {
 			return nil, err
 		}
+		fields[[2]string{entry.source.ProjectID, entry.source.TypeID}] = visible
 	}
 	kinds := make(map[string]string, len(input.Columns))
 	for _, column := range input.Columns {
@@ -277,15 +256,15 @@ func projectPanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, view 
 	if !view.CanEdit {
 		return summarizePanoramaView(view), nil
 	}
+	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor, view.Sources, false)
+	if err != nil {
+		return PanoramaView{}, err
+	}
 	fieldsBySource := make(map[[2]string]map[string]Field, len(view.Sources))
-	for _, source := range view.Sources {
-		access, kind, _, err := panoramaViewSourceAccess(ctx, tx, actor, source)
+	for _, entry := range catalog {
+		fields, err := panoramaAuthorFields(ctx, entry.access, entry.kind)
 		if err == nil {
-			var fields map[string]Field
-			fields, err = panoramaAuthorFields(ctx, access, kind)
-			if err == nil {
-				fieldsBySource[[2]string{source.ProjectID, source.TypeID}] = fields
-			}
+			fieldsBySource[[2]string{entry.source.ProjectID, entry.source.TypeID}] = fields
 		}
 		if err != nil && !panoramaSourceUnavailable(err) {
 			return PanoramaView{}, err

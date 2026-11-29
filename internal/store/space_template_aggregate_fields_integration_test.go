@@ -21,6 +21,10 @@ func TestAggregateFieldTemplatePersistenceOnPostgres(t *testing.T) {
 		Mappings: []store.SpaceAggregateFieldMapping{{TypeID: "artifact", FieldID: "evidence"},
 			{AnchorTypeID: "delivery", CrossSpaceFieldID: "supplier-output", FieldKey: "verification"}},
 	}
+	defaults := store.RecordRelatedViewOperations{
+		Filter:       &store.RecordQueryFilter{FieldID: aggregate.ID, Operator: "is_set"},
+		SortColumnID: aggregate.ID, SortDirection: "asc", GroupColumnID: "title",
+	}
 	definitions := store.SpaceConfiguration{
 		Revision: 1,
 		Types: []store.SpaceType{
@@ -39,7 +43,8 @@ func TestAggregateFieldTemplatePersistenceOnPostgres(t *testing.T) {
 					ID: "outputs", Name: "关联交付物",
 					Sources: []store.SpaceDetailRelatedViewSource{{ID: "local", Name: "本项目", RelationID: "artifacts", Direction: "outbound"},
 						{ID: "remote", Name: "供应方项目", CrossSpaceFieldID: "supplier-output"}},
-					Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "aggregate", AggregateFieldID: aggregate.ID}},
+					Columns:           []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "aggregate", AggregateFieldID: aggregate.ID}},
+					DefaultOperations: &defaults,
 				}}}}},
 		}},
 	}
@@ -48,9 +53,12 @@ func TestAggregateFieldTemplatePersistenceOnPostgres(t *testing.T) {
 		if config == nil || !reflect.DeepEqual(config.AggregateFields, []store.SpaceAggregateField{expected}) || len(config.Forms) != 1 {
 			t.Fatalf("aggregate field configuration was lost or changed: %+v", config)
 		}
-		columns := config.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns
-		if !slices.ContainsFunc(columns, func(column store.SpaceRelatedViewColumn) bool { return column.AggregateFieldID == expected.ID }) {
-			t.Fatalf("form lost its aggregate field reference: %+v", columns)
+		view := config.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
+		if !slices.ContainsFunc(view.Columns, func(column store.SpaceRelatedViewColumn) bool { return column.AggregateFieldID == expected.ID }) {
+			t.Fatalf("form lost its aggregate field reference: %+v", view.Columns)
+		}
+		if !reflect.DeepEqual(view.DefaultOperations, &defaults) {
+			t.Fatalf("form lost or changed its default operations: %+v, want %+v", view.DefaultOperations, defaults)
 		}
 	}
 	sourceRelease := publishAccessPolicyRelease(t, repo, owner, source.ID, definitions)
@@ -98,12 +106,15 @@ func TestAggregateFieldTemplatePersistenceOnPostgres(t *testing.T) {
 	must(t, err)
 	aggregate.Name = "新版交付摘要"
 	draft.SpaceConfiguration.AggregateFields[0].Name = aggregate.Name
+	defaults.SortDirection = "desc"
+	draft.SpaceConfiguration.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.SortDirection = defaults.SortDirection
 	saved, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, SpaceConfiguration: draft.SpaceConfiguration,
 	})
 	must(t, err)
 	v2, err := repo.PublishTemplateDraft(ctx, owner, template.ID, saved.DraftRevision)
 	must(t, err)
+	assertConfig(v2.SpaceConfiguration, aggregate)
 	instantiated, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
 		Name: "聚合字段模板项目", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: v1.Revision,
 	})

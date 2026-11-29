@@ -100,7 +100,8 @@ func projectRecordSchema(revision int64, types []Type, relations []Relation, rel
 				continue
 			}
 			definition.Fields = append(definition.Fields, Field{ID: field.ID, Key: field.Key, Name: field.Name,
-				HelpText: field.HelpText, Kind: field.Kind, Required: field.Required, Options: field.Options, Children: field.Children, CompoundLayout: field.CompoundLayout,
+				HelpText: field.HelpText, HelpLinks: field.HelpLinks, Kind: field.Kind, Required: field.Required, Options: field.Options,
+				Children: field.Children, CompoundLayout: field.CompoundLayout,
 				Formula: field.Formula})
 			if !field.hasReadRestrictions() && field.Kind != formulaFieldKind {
 				definition.PublicFilterFieldIDs = append(definition.PublicFilterFieldIDs, field.ID)

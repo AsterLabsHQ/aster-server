@@ -44,12 +44,15 @@ func (s *Store) executeCrossSpaceRelatedViewAttach(ctx context.Context, actor Pr
 	links := make([]CrossSpaceRecordLink, 0, len(targets))
 	for _, target := range targets {
 		input := CreateCrossSpaceRecordLinkInput{RelationID: view.selection.relationID, TargetProjectID: target.ProjectID,
-			TargetRecordID: target.RecordID, View: &guard, viewFilter: view.source.CrossSpaceFilter}
+			TargetRecordID: target.RecordID, View: &guard, resolvedView: &view}
 		link, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, actor, anchorProjectID, anchorRecordID, input, nil)
 		if err != nil {
 			return nil, err
 		}
 		links = append(links, link)
+	}
+	if err := requireCrossSpaceRelatedViewWriteFilter(ctx, tx, actor, anchorProjectID, anchorRecordID, guard.ViewID, targets); err != nil {
+		return nil, err
 	}
 	if commit {
 		if err := tx.Commit(); err != nil {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -19,7 +20,15 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 			ID: "outputs", Name: "关联交付物",
 			Sources: []SpaceDetailRelatedViewSource{{ID: "local", Name: "本项目", RelationID: "delivers", Direction: "outbound"},
 				{ID: "remote", Name: "供应方项目", CrossSpaceFieldID: "supplier-output"}},
-			Columns: []SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "aggregate", AggregateFieldID: "all-evidence"}},
+			Columns: []SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "aggregate", AggregateFieldID: "all-evidence"},
+				{Kind: "field", ID: "evidence", Name: "单独证据", FieldKind: "text",
+					Mappings: []SpaceRelatedViewColumnMapping{{SourceID: "local", FieldID: "evidence"}}}},
+			DefaultOperations: &RecordRelatedViewOperations{SortColumnID: "all-evidence", GroupColumnID: "evidence",
+				Filter: &RecordQueryFilter{All: []RecordQueryFilter{
+					{FieldID: "all-evidence", Operator: "contains", Value: json.RawMessage(`"审核"`)},
+					{FieldID: "evidence", Operator: "is_set"},
+				}},
+			},
 		}}}}}
 	source.AggregateFields = []SpaceAggregateField{{ID: "all-evidence", Key: "all-evidence", Name: "项目证据", FieldKind: "text",
 		Mappings: []SpaceAggregateFieldMapping{{TypeID: "deliverable", FieldID: "evidence"},
@@ -27,6 +36,31 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 	}}
 	mustSpaceTemplateSyncPlan(t, normalizeSpaceConfiguration(&source))
 	mustSpaceTemplateSyncPlan(t, validateSpacePublication(source))
+
+	for _, test := range []struct {
+		name, code string
+		change     func(*RecordRelatedViewOperations)
+	}{
+		{"unknown referenced column", "invalid_related_view_column", func(defaults *RecordRelatedViewOperations) {
+			defaults.GroupColumnID = "missing"
+		}},
+		{"aggregate operand does not match its resolved kind", "invalid_record_filter", func(defaults *RecordRelatedViewOperations) {
+			defaults.Filter.All[0].Operator = "gte"
+			defaults.Filter.All[0].Value = json.RawMessage(`5`)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			invalid := source
+			invalid.Forms = slices.Clone(source.Forms)
+			invalid.Forms[0].DetailLayout = source.Forms[0].DetailLayout.clone()
+			test.change(invalid.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations)
+			mustSpaceTemplateSyncPlan(t, normalizeSpaceConfiguration(&invalid))
+			var domain *Error
+			if err := validateSpacePublication(invalid); !errors.As(err, &domain) || domain.Code != test.code {
+				t.Fatalf("expected %s at publication, got %v", test.code, err)
+			}
+		})
+	}
 
 	form := SpaceDefinitionRef{Kind: spaceDefinitionForm, ID: "verification"}
 	aggregate := SpaceDefinitionRef{Kind: spaceDefinitionAggregateField, ID: "all-evidence"}
@@ -61,14 +95,22 @@ func TestTemplateAggregateFieldPortability(t *testing.T) {
 			t.Fatalf("unexpected imported aggregate/form: %+v / %+v; wanted %+v", config.AggregateFields, config.Forms, want)
 		}
 		view := config.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
-		if view.Columns[1].AggregateFieldID != want.ID || view.Sources[1].CrossSpaceFieldID != "supplier-output" {
+		if view.Columns[1].AggregateFieldID != want.ID || view.Columns[2].ID != "evidence" ||
+			view.Columns[2].Mappings[0].FieldID != want.Mappings[0].FieldID || view.Sources[1].CrossSpaceFieldID != "supplier-output" {
 			t.Fatalf("aggregate field import changed form wiring: %+v", view)
+		}
+		defaults := view.DefaultOperations
+		if defaults == nil || defaults.SortColumnID != want.ID || defaults.SortDirection != "asc" || defaults.GroupColumnID != "evidence" ||
+			defaults.Filter == nil || len(defaults.Filter.All) != 2 || defaults.Filter.All[0].FieldID != want.ID ||
+			string(defaults.Filter.All[0].Value) != `"审核"` || defaults.Filter.All[1].FieldID != "evidence" {
+			t.Fatalf("view defaults did not preserve custom IDs and remap aggregate references: %+v", defaults)
 		}
 		mustSpaceTemplateSyncPlan(t, validateSpacePublication(config))
 	}
 	assertAggregate(imported, want)
-	if source.AggregateFields[0].Mappings[0].FieldID != "evidence" ||
-		source.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns[1].AggregateFieldID != aggregate.ID {
+	originalView := source.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
+	if source.AggregateFields[0].Mappings[0].FieldID != "evidence" || originalView.Columns[1].AggregateFieldID != aggregate.ID ||
+		originalView.DefaultOperations.SortColumnID != aggregate.ID || originalView.DefaultOperations.Filter.All[0].FieldID != aggregate.ID {
 		t.Fatal("import rewrote the source definition")
 	}
 

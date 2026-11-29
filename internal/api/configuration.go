@@ -176,7 +176,7 @@ func projectTypeAvailabilityProperties(raw json.RawMessage) (map[int]bool, error
 	}
 	specified := make(map[int]bool)
 	for i, kind := range types {
-		var trackingSpecified, actionPolicySpecified, strictActionSpecified, scheduleSpecified bool
+		var fieldsSpecified, trackingSpecified, actionPolicySpecified, strictActionSpecified, scheduleSpecified bool
 		decoder := json.NewDecoder(bytes.NewReader(kind))
 		start, err := decoder.Token()
 		if err != nil {
@@ -199,6 +199,18 @@ func projectTypeAvailabilityProperties(raw json.RawMessage) (map[int]bool, error
 				continue
 			}
 			if strings.EqualFold(name, "fields") {
+				if fieldsSpecified {
+					return nil, errors.New("duplicate project type fields")
+				}
+				fieldsSpecified = true
+				fieldDecoder := json.NewDecoder(bytes.NewReader(value))
+				fieldDecoder.UseNumber()
+				if err := readConfigurationValue(fieldDecoder, 0); err != nil {
+					return nil, err
+				}
+				if err := validateFieldDefinitionHelpLinks(value); err != nil {
+					return nil, err
+				}
 				if err := validateFieldFormulaRollups(value); err != nil {
 					return nil, err
 				}

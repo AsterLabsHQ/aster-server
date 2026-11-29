@@ -376,6 +376,11 @@ func normalizeFields(kind *Type) error {
 		if err := normalizeFieldHelpText(&field.HelpText); err != nil {
 			return err
 		}
+		helpLinks, err := normalizeFieldHelpLinks(field.HelpLinks)
+		if err != nil {
+			return err
+		}
+		field.HelpLinks = helpLinks
 		fieldIDs[field.ID], fieldKeys[field.Key] = true, true
 		if err := normalizeFieldKindOptions(field.Kind, field.Options); err != nil {
 			return err

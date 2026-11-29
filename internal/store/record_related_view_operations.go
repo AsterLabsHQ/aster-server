@@ -13,47 +13,48 @@ import (
 
 type RecordRelatedViewQuery struct {
 	RecordPageQuery
+	Filter           *RecordQueryFilter `json:"filter,omitempty"`
+	SortColumnID     string             `json:"sortColumnId,omitempty"`
+	SortDirection    string             `json:"sortDirection,omitempty"`
+	GroupColumnID    string             `json:"groupColumnId,omitempty"`
+	SkipViewDefaults bool               `json:"skipViewDefaults,omitempty"`
+}
+
+type RecordRelatedViewOperations struct {
 	Filter        *RecordQueryFilter `json:"filter,omitempty"`
 	SortColumnID  string             `json:"sortColumnId,omitempty"`
 	SortDirection string             `json:"sortDirection,omitempty"`
 	GroupColumnID string             `json:"groupColumnId,omitempty"`
 }
 
-type recordRelatedViewOperations struct {
-	Filter        *RecordQueryFilter `json:"filter,omitempty"`
-	SortColumnID  string             `json:"sortColumnId,omitempty"`
-	SortDirection string             `json:"sortDirection,omitempty"`
-	GroupColumnID string             `json:"groupColumnId,omitempty"`
-}
-
-func normalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (recordRelatedViewOperations, error) {
+func normalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
 	filter, err := normalizeRecordQueryFilter(input.Filter)
 	if err != nil {
-		return recordRelatedViewOperations{}, err
+		return RecordRelatedViewOperations{}, err
 	}
 	if (input.GroupColumnID != "" && !configIdentifier.MatchString(input.GroupColumnID)) ||
 		(input.SortColumnID != "" && !configIdentifier.MatchString(input.SortColumnID)) {
-		return recordRelatedViewOperations{}, invalidRelatedViewOperationColumn()
+		return RecordRelatedViewOperations{}, invalidRelatedViewOperationColumn()
 	}
 	direction := input.SortDirection
 	if input.SortColumnID != "" && direction == "" {
 		direction = "asc"
 	}
 	if (input.SortColumnID == "" && direction != "") || (direction != "" && direction != "asc" && direction != "desc") {
-		return recordRelatedViewOperations{}, invalid("invalid_related_view_sort", "请选择有效的关联视图排序方向")
+		return RecordRelatedViewOperations{}, invalid("invalid_related_view_sort", "请选择有效的关联视图排序方向")
 	}
-	return recordRelatedViewOperations{Filter: filter, SortColumnID: input.SortColumnID, SortDirection: direction, GroupColumnID: input.GroupColumnID}, nil
+	return RecordRelatedViewOperations{Filter: filter, SortColumnID: input.SortColumnID, SortDirection: direction, GroupColumnID: input.GroupColumnID}, nil
 }
 
 func invalidRelatedViewOperationColumn() error {
 	return invalid("invalid_related_view_column", "关联视图中没有可用于当前操作的列")
 }
 
-func (operations recordRelatedViewOperations) active() bool {
+func (operations RecordRelatedViewOperations) active() bool {
 	return operations.Filter != nil || operations.SortColumnID != "" || operations.GroupColumnID != ""
 }
 
-func (operations recordRelatedViewOperations) scope(base string) string {
+func (operations RecordRelatedViewOperations) scope(base string) string {
 	raw, _ := json.Marshal(operations)
 	return recordQueryChecksum(append(append([]byte(base), 0), raw...))
 }
@@ -67,7 +68,7 @@ func (column relatedViewOperationColumn) raw() string      { return column.alias
 func (column relatedViewOperationColumn) value() string    { return column.alias + "_value" }
 func (column relatedViewOperationColumn) readable() string { return column.alias + "_readable" }
 
-func (operations recordRelatedViewOperations) columns(available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
+func (operations RecordRelatedViewOperations) columns(available []RecordRelatedViewColumn) ([]relatedViewOperationColumn, error) {
 	var ids []string
 	if operations.Filter != nil {
 		ids = collectRecordFilterFields(*operations.Filter, nil)
@@ -196,7 +197,7 @@ func relatedViewOperationDigest(row detailRelatedRow) string {
 }
 
 func queryRecordRelatedViewOperations(ctx context.Context, query relatedViewSQL, candidates string, definitions []SpaceRelatedViewColumn,
-	available []RecordRelatedViewColumn, operations recordRelatedViewOperations, position relatedViewOperationCursor, limit int) ([]detailRelatedRow, error) {
+	available []RecordRelatedViewColumn, operations RecordRelatedViewOperations, position relatedViewOperationCursor, limit int) ([]detailRelatedRow, error) {
 	columns, err := operations.columns(available)
 	if err != nil {
 		if position.RecordID != "" {

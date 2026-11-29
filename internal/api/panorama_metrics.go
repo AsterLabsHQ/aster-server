@@ -221,7 +221,7 @@ func validatePanoramaMetricQueryJSON(raw []byte) error {
 		case "teamIds":
 			return validatePlanningIdentifierList(value, 1, 20, canonicalPlanningUUID)
 		case "dateRange", "actualDateRange":
-			return validatePanoramaMetricDateRangeJSON(value)
+			return validateFieldDateRangeJSON(value)
 		case "search":
 			var search string
 			if json.Unmarshal(value, &search) != nil || utf8.RuneCountInString(strings.TrimSpace(search)) > 200 || strings.ContainsRune(search, 0) {
@@ -254,7 +254,7 @@ func validatePanoramaMetricQueryJSON(raw []byte) error {
 	return nil
 }
 
-func validatePanoramaMetricDateRangeJSON(raw json.RawMessage) error {
+func validateFieldDateRangeJSON(raw json.RawMessage) error {
 	if err := validateObjectProperties(raw, "startDate", "endDate"); err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func validatePanoramaMetricDateRangeJSON(raw json.RawMessage) error {
 		EndDate   *string `json:"endDate"`
 	}
 	if json.Unmarshal(raw, &bounds) != nil || bounds.StartDate == nil || bounds.EndDate == nil {
-		return errors.New("metric date range requires startDate and endDate strings")
+		return errors.New("date range requires startDate and endDate strings")
 	}
 	return nil
 }

@@ -32,6 +32,7 @@ func crossSpaceRelatedViewFilterMatches(ctx context.Context, access recordAccess
 	var matches bool
 	err = access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id) = ($1,$2,$5::uuid)
+		AND $3::text IS NOT NULL AND $4::boolean IS NOT NULL
 		AND r.archived_at IS NULL AND r.deleted_at IS NULL AND (`+predicate+`))`, args...).Scan(&matches)
 	return matches, err
 }

@@ -121,19 +121,24 @@ func (scope configScope) saveField(ctx context.Context, typeID string, field Fie
 	if err != nil {
 		return err
 	}
+	helpLinks, err := json.Marshal(field.HelpLinks)
+	if err != nil {
+		return err
+	}
 	if err := scope.exec(ctx, `INSERT INTO field_defs (tenant_id, project_id, type_id, id, key, name, kind, position, required,
-		read_role_ids, write_role_ids, read_group_ids, write_group_ids, compound_children, compound_layout, formula, help_text)
+		read_role_ids, write_role_ids, read_group_ids, write_group_ids, compound_children, compound_layout, formula, help_text, help_links)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::text[], '{}'), COALESCE($11::text[], '{}'),
 			COALESCE($12::text[], '{}'), COALESCE($13::text[], '{}'),
-			CASE WHEN $7 = 'compound' THEN $14::jsonb END, NULLIF($15, ''), CASE WHEN $7 = 'formula' THEN $16::jsonb END, NULLIF($17, ''))
+			CASE WHEN $7 = 'compound' THEN $14::jsonb END, NULLIF($15, ''), CASE WHEN $7 = 'formula' THEN $16::jsonb END,
+			NULLIF($17, ''), NULLIF($18::jsonb, 'null'::jsonb))
 		ON CONFLICT (tenant_id, project_id, type_id, id) DO UPDATE
 		SET name = excluded.name, kind = excluded.kind, position = excluded.position, required = excluded.required,
 			read_role_ids = excluded.read_role_ids, write_role_ids = excluded.write_role_ids,
 			read_group_ids = excluded.read_group_ids, write_group_ids = excluded.write_group_ids,
 			compound_children = excluded.compound_children, compound_layout = excluded.compound_layout, formula = excluded.formula,
-			help_text = excluded.help_text`,
+			help_text = excluded.help_text, help_links = excluded.help_links`,
 		typeID, field.ID, field.Key, field.Name, field.Kind, position, field.Required,
-		field.ReadRoleIDs, field.WriteRoleIDs, field.ReadGroupIDs, field.WriteGroupIDs, string(children), field.CompoundLayout, string(formula), field.HelpText); err != nil {
+		field.ReadRoleIDs, field.WriteRoleIDs, field.ReadGroupIDs, field.WriteGroupIDs, string(children), field.CompoundLayout, string(formula), field.HelpText, string(helpLinks)); err != nil {
 		return err
 	}
 	for optionPosition, option := range field.Options {

@@ -1,0 +1,201 @@
+package store_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
+	must(t, err)
+	makeProject := func(name string, fields []store.SpaceField, types ...store.SpaceType) store.Project {
+		t.Helper()
+		space, err := repo.CreateSpace(ctx, admin, name)
+		must(t, err)
+		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: types, Fields: fields})
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		must(t, err)
+		return project
+	}
+	scalars := []store.SpaceField{
+		{ID: "sort-text", Key: "sort-text", Name: "名称", Kind: "text"},
+		{ID: "sort-day", Key: "sort-day", Name: "日期", Kind: "date"},
+		{ID: "sort-bool", Key: "sort-bool", Name: "开关", Kind: "boolean"},
+		{ID: "sort-url", Key: "sort-url", Name: "链接", Kind: "url"},
+		{ID: "sort-pct", Key: "sort-pct", Name: "比例", Kind: "percentage"},
+	}
+	kind := func(id, key string, fields ...string) store.SpaceType {
+		result := store.SpaceType{ID: id, Key: key, Name: id}
+		for _, field := range fields {
+			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field})
+		}
+		for _, field := range scalars {
+			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+		}
+		return result
+	}
+	protectedKind := kind("protected-local", "protected", "team-effort")
+	protectedKind.FieldBindings[0].ReadGroupIDs = []string{group.ID}
+	first := makeProject("排序映射与公式", append(slices.Clone(scalars),
+		store.SpaceField{ID: "effort-a", Key: "effort-local", Name: "投入", Kind: "number"},
+		store.SpaceField{ID: "team-effort", Key: "team-effort", Name: "组内投入", Kind: "number"},
+		store.SpaceField{ID: "points", Key: "points", Name: "筛选输入", Kind: "number"},
+		store.SpaceField{ID: "computed", Key: "computed", Name: "筛选公式", Kind: "formula", Formula: &store.FormulaDefinition{
+			ResultKind: "number", Expression: store.FormulaExpression{Op: "field", FieldID: "points"},
+		}},
+	), kind("issue-local", "issue", "effort-a", "points", "computed"), protectedKind)
+	second := makeProject("排序字段同名与不兼容", append(slices.Clone(scalars),
+		store.SpaceField{ID: "effort-b", Key: "effort", Name: "预算", Kind: "number"},
+		store.SpaceField{ID: "text-effort", Key: "text-effort", Name: "文字预算", Kind: "text"},
+	), kind("task-local", "task", "effort-b"), kind("text-local", "other", "text-effort"))
+	create := func(project store.Project, id, title string, values map[string]json.RawMessage) store.Record {
+		t.Helper()
+		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: id, Title: title, Values: values}, "")
+		must(t, err)
+		return row
+	}
+	measurement := create(first, "issue-local", "排序标量探针 A", map[string]json.RawMessage{
+		"effort-a": json.RawMessage(`9007199254740992.02`), "points": json.RawMessage(`7`),
+		"sort-text": json.RawMessage(`"z"`), "sort-day": json.RawMessage(`"2040-12-01"`), "sort-bool": json.RawMessage(`false`),
+		"sort-url": json.RawMessage(`"https://example.invalid/z"`), "sort-pct": json.RawMessage(`33.10000000000000001`),
+	})
+	tied := create(second, "task-local", "相同精确数值", map[string]json.RawMessage{"effort-b": json.RawMessage(`9007199254740992.020`)})
+	slightlyLess := create(second, "task-local", "略低的精确数值", map[string]json.RawMessage{"effort-b": json.RawMessage(`9007199254740992.01`)})
+	negative := create(second, "task-local", "排序标量探针 B", map[string]json.RawMessage{
+		"effort-b": json.RawMessage(`-2`), "sort-text": json.RawMessage(`"ä"`), "sort-day": json.RawMessage(`"2040-02-01"`),
+		"sort-bool": json.RawMessage(`true`), "sort-url": json.RawMessage(`"https://example.invalid/A"`), "sort-pct": json.RawMessage(`33.10000000000000002`),
+	})
+	create(first, "issue-local", "由公式排除", map[string]json.RawMessage{"effort-a": json.RawMessage(`99999999999999999`), "points": json.RawMessage(`3`)})
+	protected := create(first, "protected-local", "无组权限时按空值排序", map[string]json.RawMessage{"team-effort": json.RawMessage(`99999999999999998`)})
+	empty := create(second, "task-local", "未设置预算", nil)
+	incompatible := create(second, "text-local", "格式不符视为空值", map[string]json.RawMessage{"text-effort": json.RawMessage(`"number-looking text"`)})
+
+	firstQuery := store.CrossRecordProjectQuery{ProjectID: first.ID, TypeQueries: []store.CrossProjectRecordTypeQuery{
+		{TypeID: "issue-local", Query: store.RecordQueryInput{FieldIDs: &[]string{"computed"}, Filter: &store.RecordQueryFilter{
+			FieldID: "computed", Operator: "gte", Value: json.RawMessage(`5`),
+		}}},
+		{TypeID: "protected-local", Query: store.RecordQueryInput{FieldIDs: &[]string{}}},
+	}}
+	secondQuery := store.CrossRecordProjectQuery{ProjectID: second.ID, Query: store.RecordQueryInput{FieldIDs: &[]string{}}}
+	sortInput := store.CrossProjectRecordQueryInput{Limit: 2, Sort: &store.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "asc"},
+		Projects: []store.CrossRecordProjectQuery{firstQuery, secondQuery}}
+	sortInput.Projects[0].FieldMappings = []store.CrossProjectRecordFieldMapping{
+		{FieldKey: "effort", ProjectFieldKey: "effort-local"},
+		{FieldKey: "effort", TypeKey: "protected", ProjectFieldKey: "team-effort"},
+	}
+	sortInput.Projects[1].FieldMappings = []store.CrossProjectRecordFieldMapping{{FieldKey: "effort", TypeKey: "other", ProjectFieldKey: "text-effort"}}
+	query := func(actor store.Principal, input store.CrossProjectRecordQueryInput) store.CrossProjectRecordQueryPage {
+		t.Helper()
+		page, err := repo.QueryRecordsAcrossProjects(ctx, actor, input)
+		must(t, err)
+		return page
+	}
+	ids := func(rows []store.CrossProjectRecordQueryItem) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.ID)
+			size := 0
+			if row.ID == measurement.ID {
+				size = 1
+				if string(row.Values["computed"]) != `"7"` {
+					t.Fatalf("formula projection missing: %+v", row)
+				}
+			}
+			if len(row.Values) != size {
+				t.Fatalf("sort-only field leaked into response: %+v", row)
+			}
+		}
+		return out
+	}
+	var asc []store.CrossProjectRecordQueryItem
+	next := sortInput
+	for pageNumber := 0; pageNumber < 4; pageNumber++ {
+		page := query(member, next)
+		asc = append(asc, page.Items...)
+		next.Cursor = page.NextCursor
+		if (next.Cursor == "") != (pageNumber == 3) {
+			t.Fatalf("unexpected continuation on sorted page %d: %+v", pageNumber, page)
+		}
+	}
+	if got := ids(asc); !slices.Equal(got, []string{negative.ID, slightlyLess.ID, tied.ID, measurement.ID, incompatible.ID, empty.ID, protected.ID}) {
+		t.Fatalf("wrong sorted rows, null placement or exact ties: %v", got)
+	}
+
+	desc := sortInput
+	desc.Sort = &store.CrossProjectRecordSort{FieldKey: "effort", FieldKind: "number", Direction: "desc"}
+	desc.Limit = 1
+	head := query(member, desc)
+	if len(head.Items) != 1 || head.Items[0].ID != tied.ID || head.NextCursor == "" {
+		t.Fatalf("descending did not preserve tie order: %+v", head)
+	}
+	rawCursor, err := base64.RawURLEncoding.DecodeString(head.NextCursor)
+	must(t, err)
+	if strings.Contains(string(rawCursor), "900719925") || strings.Contains(string(rawCursor), "effort") {
+		t.Fatalf("cursor disclosed the sort field or its value: %s", rawCursor)
+	}
+	changed := desc
+	changed.Sort = sortInput.Sort
+	changed.Cursor = head.NextCursor
+	_, err = repo.QueryRecordsAcrossProjects(ctx, member, changed)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	desc.Cursor, desc.Limit = head.NextCursor, 10
+	if got := ids(query(member, desc).Items); !slices.Equal(got, []string{measurement.ID, slightlyLess.ID, negative.ID, incompatible.ID, empty.ID, protected.ID}) {
+		t.Fatalf("descending continuation lost rows or moved nulls: %v", got)
+	}
+	_, err = repo.UpdateRecord(ctx, admin, second.ID, tied.ID, store.UpdateRecordInput{Revision: tied.Revision,
+		Values: map[string]json.RawMessage{"effort-b": json.RawMessage(`12`)},
+	})
+	must(t, err)
+	_, err = repo.QueryRecordsAcrossProjects(ctx, member, desc)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+
+	memberGroup, err := repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{member.MemberID},
+	})
+	must(t, err)
+	desc.Cursor, desc.Limit = "", 1
+	authorized := query(member, desc)
+	if len(authorized.Items) != 1 || authorized.Items[0].ID != protected.ID || authorized.NextCursor == "" {
+		t.Fatalf("group ACL failed to expose the selected sort value: %+v", authorized)
+	}
+	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: memberGroup.Name, Revision: memberGroup.Revision, Active: true, MemberIDs: []string{},
+	})
+	must(t, err)
+	desc.Cursor = authorized.NextCursor
+	_, err = repo.QueryRecordsAcrossProjects(ctx, member, desc)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+
+	for _, scalar := range []struct {
+		key, kind     string
+		first, second string
+	}{
+		{"sort-text", "text", measurement.ID, negative.ID}, {"sort-day", "date", negative.ID, measurement.ID},
+		{"sort-bool", "boolean", measurement.ID, negative.ID}, {"sort-url", "url", negative.ID, measurement.ID},
+		{"sort-pct", "percentage", measurement.ID, negative.ID},
+	} {
+		request := store.CrossProjectRecordQueryInput{Limit: 1, Projects: []store.CrossRecordProjectQuery{firstQuery, secondQuery},
+			Shared: &store.CrossProjectRecordSharedCriteria{Search: "排序标量探针"},
+			Sort:   &store.CrossProjectRecordSort{FieldKey: scalar.key, FieldKind: scalar.kind, Direction: "asc"}}
+		firstPage := query(member, request)
+		request.Cursor = firstPage.NextCursor
+		lastPage := query(member, request)
+		if firstPage.NextCursor == "" || lastPage.NextCursor != "" ||
+			!slices.Equal(ids(append(firstPage.Items, lastPage.Items...)), []string{scalar.first, scalar.second}) {
+			t.Fatalf("scalar %s sorted or continued incorrectly: %+v / %+v", scalar.key, firstPage, lastPage)
+		}
+	}
+}

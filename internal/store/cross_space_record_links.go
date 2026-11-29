@@ -16,6 +16,7 @@ type CrossSpaceRecordEndpoint struct {
 	SpaceID               string   `json:"spaceId"`
 	TypeName              string   `json:"typeName,omitempty"`
 	PathSourceRelationIDs []string `json:"pathSourceRelationIds,omitempty"`
+	RequiresAdjustment    bool     `json:"requiresAdjustment,omitempty"`
 }
 
 type CrossSpaceRecordLink struct {
@@ -35,7 +36,7 @@ type CreateCrossSpaceRecordLinkInput struct {
 	TargetRecordID  string                      `json:"targetRecordId"`
 	Field           *CrossSpaceFieldLinkGuard   `json:"field,omitempty"`
 	View            *CrossSpaceRelatedViewGuard `json:"view,omitempty"`
-	viewFilter      *CrossSpaceRelatedViewFilter
+	resolvedView    *crossSpaceResolvedRelatedView
 }
 
 type crossSpaceLinkRecord struct {
@@ -127,11 +128,17 @@ func (s *Store) CreateCrossSpaceRecordLink(ctx context.Context, actor Principal,
 			return CrossSpaceRecordLink{}, err
 		}
 		input.RelationID = view.selection.relationID
-		input.viewFilter = view.source.CrossSpaceFilter
+		input.resolvedView = &view
 	}
 	link, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, actor, projectID, recordID, input, nil)
 	if err != nil {
 		return CrossSpaceRecordLink{}, err
+	}
+	if input.View != nil {
+		targets := []RelatedViewAttachTarget{{ProjectID: input.TargetProjectID, RecordID: input.TargetRecordID}}
+		if err := requireCrossSpaceRelatedViewWriteFilter(ctx, tx, actor, projectID, recordID, input.View.ViewID, targets); err != nil {
+			return CrossSpaceRecordLink{}, err
+		}
 	}
 	return link, tx.Commit()
 }
@@ -165,13 +172,18 @@ func createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, ac
 	if err != nil {
 		return CrossSpaceRecordLink{}, err
 	}
-	if input.viewFilter != nil {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, counterpart.ProjectID)
-		if err != nil {
-			return CrossSpaceRecordLink{}, err
+	if view := input.resolvedView; view != nil {
+		if !counterpart.matches(view.peer) {
+			return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
 		}
-		if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, input.viewFilter, counterpart.ID); err != nil {
-			return CrossSpaceRecordLink{}, err
+		if filter := view.source.CrossSpaceFilter; filter != nil {
+			access, err := loadRecordWriteAccess(ctx, tx, actor, counterpart.ProjectID)
+			if err != nil {
+				return CrossSpaceRecordLink{}, err
+			}
+			if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, filter, counterpart.ID); err != nil {
+				return CrossSpaceRecordLink{}, err
+			}
 		}
 	}
 	link := CrossSpaceRecordLink{
@@ -264,12 +276,26 @@ func crossSpaceLinkLimit() error {
 }
 
 func requireCrossSpaceCandidateScopes(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossSpaceLinkRecord, draftWitness bool) error {
+	allowed, err := crossSpaceCandidateScopesMatch(ctx, tx, tenantID, relationID, source, target, draftWitness, "", nil)
+	if err == nil && !allowed {
+		return crossSpaceLinkUnavailable()
+	}
+	return err
+}
+
+func crossSpaceCandidateScopesMatch(ctx context.Context, tx *sql.Tx, tenantID, relationID string, source, target crossSpaceLinkRecord,
+	draftWitness bool, prospectiveProject string, patch []byte) (bool, error) {
+	// Only the selected peer project's work item is changed in this prospective
+	// evaluation. Its attributes are inputs to the bindings on both endpoints.
+	attributes := relatedViewProspectiveAttributesSQL("attributes", "NULLIF($18, '')::jsonb")
 	var allowed bool
 	err := tx.QueryRowContext(ctx, `WITH source_record AS (
 		SELECT CASE WHEN $14::uuid IS NULL THEN NULLIF($15, '')::jsonb ELSE
-			(SELECT attributes FROM records WHERE (tenant_id, project_id, id) = ($1, $3, $14)) END AS attributes
+			(SELECT CASE WHEN $17::text = $3 THEN `+attributes+` ELSE attributes END
+			FROM records WHERE (tenant_id, project_id, id) = ($1, $3, $14)) END AS attributes
 	), target_record AS (
-		SELECT attributes FROM records WHERE (tenant_id, project_id, id) = ($1, $5, $13)
+		SELECT CASE WHEN $17::text = $5 THEN `+attributes+` ELSE attributes END AS attributes
+		FROM records WHERE (tenant_id, project_id, id) = ($1, $5, $13)
 	) SELECT NOT EXISTS (
 		SELECT 1 FROM project_cross_space_field_bindings b
 		WHERE b.tenant_id = $1 AND b.relation_id = $2 AND b.candidate_scope IS NOT NULL
@@ -281,14 +307,8 @@ func requireCrossSpaceCandidateScopes(ctx context.Context, tx *sql.Tx, tenantID,
 				(SELECT attributes FROM source_record), $5, $6, (SELECT attributes FROM target_record)) END))`,
 		tenantID, relationID, source.ProjectID, source.TypeID, target.ProjectID, target.TypeID,
 		source.businessLineID, target.Status, target.Title, target.businessLineID, source.Status, source.Title,
-		target.ID, sql.NullString{String: source.ID, Valid: source.ID != ""}, string(source.draftValues), draftWitness).Scan(&allowed)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return crossSpaceLinkUnavailable()
-	}
-	return nil
+		target.ID, sql.NullString{String: source.ID, Valid: source.ID != ""}, string(source.draftValues), draftWitness, prospectiveProject, string(patch)).Scan(&allowed)
+	return allowed, err
 }
 
 func (s *Store) DeleteCrossSpaceRecordLink(ctx context.Context, actor Principal, projectID, recordID, linkID string) error {

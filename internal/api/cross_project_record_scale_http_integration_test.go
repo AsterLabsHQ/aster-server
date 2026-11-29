@@ -1,0 +1,190 @@
+package api_test
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
+	const (
+		projectCount = 200
+		routeTimeout = 10 * time.Second
+		queryPath    = "/open/v1/records:query"
+		typeID       = "ticket-scale"
+		rankFieldID  = "rank-scale"
+		sharedRank   = "release-order"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+		Slug: "record-query-scale", Name: "查询容量验收", AdminLogin: "scale-admin", AdminName: "配置管理员",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{
+		Kind: "human", Name: "项目查询成员", Login: "scale-reader",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberActor := store.Principal{TenantID: admin.TenantID, MemberID: member.ID}
+	memberToken, err := repo.IssueMemberAccessToken(ctx, memberActor, member.ID, store.IssueMemberAccessTokenInput{Name: "HTTP scale acceptance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberAuth := "Bearer " + memberToken.Token
+
+	space, err := repo.CreateSpace(ctx, admin, "多项目发布管理")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, workItemDeliveryDefinition("scale", "交付事项", "选择交付状态。"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := []string{store.ApplicationScopeWorkItemsRead}
+	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "项目查询应用", Visibility: "private", Scopes: scopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	projects := make([]store.CrossRecordProjectQuery, 0, projectCount+1)
+	records := make([]string, 0, projectCount)
+	for i := range projectCount + 1 {
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+			Name: fmt.Sprintf("交付项目 %03d", i+1), SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
+		})
+		if err != nil {
+			t.Fatalf("create project %d: %v", i+1, err)
+		}
+		rank := i + 1
+		if i == projectCount {
+			rank = 0
+		}
+		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: typeID, Title: fmt.Sprintf("发布容量验收 %03d", rank), Values: map[string]json.RawMessage{
+				"state-scale": json.RawMessage(`"done-scale"`), rankFieldID: json.RawMessage(strconv.Itoa(rank)),
+			},
+		}, "")
+		if err != nil {
+			t.Fatalf("create work item for project %d: %v", i+1, err)
+		}
+		projects = append(projects, store.CrossRecordProjectQuery{ProjectID: project.ID,
+			Query:         store.RecordQueryInput{TypeIDs: []string{typeID}, FieldIDs: &[]string{rankFieldID}},
+			FieldMappings: []store.CrossProjectRecordFieldMapping{{FieldKey: sharedRank, ProjectFieldKey: "priority-scale"}},
+		})
+		if i == projectCount {
+			continue
+		}
+		records = append(records, item.ID)
+		if _, err := repo.SetProjectMember(ctx, admin, project.ID, member.ID, "viewer"); err != nil {
+			t.Fatalf("grant member project %d: %v", i+1, err)
+		}
+		if _, err := repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer"); err != nil {
+			t.Fatalf("grant OAuth application project %d: %v", i+1, err)
+		}
+	}
+
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeTimeout))
+	if err := api.Register(handler, repo, api.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	server.Client().Timeout = routeTimeout
+	h := configurationHTTP{t, ctx, server}
+	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
+	applicationToken := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basicAuth,
+		url.Values{"grant_type": {"client_credentials"}, "scope": {store.ApplicationScopeWorkItemsRead}}, http.StatusOK)
+	appAuth := "Bearer " + applicationToken.AccessToken
+
+	query := store.CrossProjectRecordQueryInput{
+		Projects: projects[:projectCount], Limit: 100,
+		Shared: &store.CrossProjectRecordSharedCriteria{
+			Search: "发布容量验收",
+			Filter: &store.CrossSpaceRelatedViewFilter{FieldKey: sharedRank, FieldKind: "number", Operator: "gte", Value: json.RawMessage(`0`)},
+		},
+		Sort: &store.CrossProjectRecordSort{FieldKey: sharedRank, FieldKind: "number", Direction: "asc"},
+	}
+	tooMany := query
+	tooMany.Projects = projects
+	h.expectProblem(http.MethodPost, queryPath, memberAuth, tooMany, http.StatusBadRequest, "invalid_json")
+
+	read := func(identity, auth string) store.CrossProjectRecordQueryInput {
+		t.Helper()
+		input := query
+		continuation := query
+		for pageIndex := range 2 {
+			start := time.Now()
+			page := configurationHTTPDecode[store.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
+			t.Logf("%s query across %d projects, page %d: %v", identity, projectCount, pageIndex+1, time.Since(start))
+			if len(page.Items) != query.Limit || (page.NextCursor != "") != (pageIndex == 0) ||
+				len(page.ProjectRevisions) != projectCount {
+				t.Fatalf("%s page %d has %d items, %d project revisions, continuation %v", identity, pageIndex+1,
+					len(page.Items), len(page.ProjectRevisions), page.NextCursor != "")
+			}
+			revisions := make(map[string]int64, projectCount)
+			for _, revision := range page.ProjectRevisions {
+				revisions[revision.ProjectID] = revision.ConfigRevision
+			}
+			for _, project := range query.Projects {
+				if revisions[project.ProjectID] < 1 {
+					t.Fatalf("%s page %d has no revision for selected project %s", identity, pageIndex+1, project.ProjectID)
+				}
+			}
+			for offset, item := range page.Items {
+				i := pageIndex*query.Limit + offset
+				if item.ID != records[i] || item.ProjectID != query.Projects[i].ProjectID || item.TypeID != typeID || item.CanEdit ||
+					len(item.Values) != 1 || string(item.Values[rankFieldID]) != strconv.Itoa(i+1) {
+					t.Fatalf("%s row %d did not match its expected project, rank, projection or permissions: %+v", identity, i+1, item)
+				}
+			}
+			input.Cursor = page.NextCursor
+			if pageIndex == 0 {
+				continuation.Cursor = page.NextCursor
+			}
+		}
+		return continuation
+	}
+	memberContinuation := read("member", memberAuth)
+	appContinuation := read("OAuth application", appAuth)
+
+	lastProjectID := query.Projects[projectCount-1].ProjectID
+	if err := repo.RemoveProjectMember(ctx, admin, lastProjectID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, lastProjectID); err != nil {
+		t.Fatal(err)
+	}
+	for _, identity := range []struct {
+		auth         string
+		continuation store.CrossProjectRecordQueryInput
+	}{{memberAuth, memberContinuation}, {appAuth, appContinuation}} {
+		h.expectProblem(http.MethodPost, queryPath, identity.auth, query, http.StatusNotFound, "project_not_found")
+		h.expectProblem(http.MethodPost, queryPath, identity.auth, identity.continuation, http.StatusNotFound, "project_not_found")
+	}
+}

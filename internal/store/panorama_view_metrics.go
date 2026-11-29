@@ -355,11 +355,6 @@ type panoramaMetricPlan struct {
 	teamRosterFingerprint string
 }
 
-type panoramaMetricCondition struct {
-	filter *RecordQueryFilter
-	alias  string
-}
-
 func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput,
 	includeProject bool,
 ) (panoramaMetricPlan, error) {
@@ -486,7 +481,6 @@ func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view
 
 func (plan panoramaMetricPlan) statement(ctx context.Context, objectRows []panoramaMetricObjectRow) (string, []any, error) {
 	var candidates, selects, aliases, ordering, keyLimits []string
-	var conditions []panoramaMetricCondition
 	var grouping string
 	for i, dimension := range metricDimensions(plan.input) {
 		key, kind := panoramaMetricDimensionExpression(dimension, plan.columns)
@@ -506,6 +500,7 @@ func (plan panoramaMetricPlan) statement(ctx context.Context, objectRows []panor
 			" LIMIT " + strconv.Itoa(maxPanoramaMetricBuckets+1)
 	}
 	selects = append(selects, anyKeyTooLong, "count(*)")
+	query := &recordQueryStatement{}
 	for i, measure := range plan.baseMeasures {
 		argument := "*"
 		if measure.Operation != "count" {
@@ -515,7 +510,13 @@ func (plan panoramaMetricPlan) statement(ctx context.Context, objectRows []panor
 		aggregate := measure.Operation + "(" + argument + ")"
 		if measure.Filter != nil {
 			alias := "measure_condition_" + strconv.Itoa(i)
-			conditions = append(conditions, panoramaMetricCondition{filter: measure.Filter, alias: alias})
+			// Every source exposes the same typed mapped columns. Reuse the
+			// measure arguments across branches to bound PostgreSQL bind slots.
+			predicate, err := panoramaMetricFilter(measure.Filter, plan.columns, query.bind)
+			if err != nil {
+				return "", nil, err
+			}
+			candidates = append(candidates, "("+predicate+") AS "+alias)
 			aggregate += " FILTER (WHERE " + alias + ")"
 		}
 		if measure.Operation == "count" {
@@ -524,55 +525,37 @@ func (plan panoramaMetricPlan) statement(ctx context.Context, objectRows []panor
 		}
 		selects = append(selects, panoramaScalarText(aggregate, "number"))
 	}
-	if len(candidates)+len(conditions) == 0 {
+	if len(candidates) == 0 {
 		candidates = []string{"1 AS candidate"}
 	}
+	projection := "SELECT " + strings.Join(candidates, ", ") + " "
 	var parts []string
-	var args []any
-	appendCandidate := func(relation string, params []any) error {
-		query := &recordQueryStatement{args: append(args, params...)}
-		sourceCandidates := slices.Clone(candidates)
-		// Compute each measure predicate inside the source where its mapped fields
-		// are available. The outer FILTER leaves the shared candidate set intact.
-		for _, condition := range conditions {
-			predicate, err := panoramaMetricFilter(condition.filter, plan.columns, query.bind)
-			if err != nil {
-				return err
-			}
-			sourceCandidates = append(sourceCandidates, "("+predicate+") AS "+condition.alias)
-		}
-		parts = append(parts, "SELECT "+strings.Join(sourceCandidates, ", ")+" "+relation)
-		args = query.args
-		return nil
-	}
 	if plan.input.Object != "" {
-		relation, params, err := panoramaMetricObjectCandidates(objectRows, plan.columnIDs, plan.columns, plan.input.Filter)
+		relation, params, err := panoramaMetricObjectCandidates(objectRows, plan.columnIDs, plan.columns, plan.input.Filter, len(query.args))
 		if err != nil {
 			return "", nil, err
 		}
-		if err := appendCandidate(relation, params); err != nil {
-			return "", nil, err
-		}
+		parts = append(parts, projection+relation)
+		query.args = append(query.args, params...)
 	} else {
 		for _, source := range plan.sources {
 			relation, params, err := panoramaMappedCandidates(ctx, source, RecordQueryInput{Search: plan.input.Search}, plan.input.Filter,
-				plan.columnIDs, plan.columns, len(args))
+				plan.columnIDs, plan.columns, len(query.args))
 			if err != nil {
 				return "", nil, err
 			}
-			if err := appendCandidate(relation, params); err != nil {
-				return "", nil, err
-			}
+			parts = append(parts, projection+relation)
+			query.args = append(query.args, params...)
 		}
 	}
 	return "WITH candidates AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ") SELECT " +
-		strings.Join(selects, ", ") + " FROM candidates" + grouping, args, nil
+		strings.Join(selects, ", ") + " FROM candidates" + grouping, query.args, nil
 }
 
 // Object rows come from the authorized parent/source expansion in the same
 // read snapshot. Map only object fields before applying metric-level predicates.
 func panoramaMetricObjectCandidates(rows []panoramaMetricObjectRow, ids []string, columns map[string]panoramaOperationColumn,
-	filter *RecordQueryFilter,
+	filter *RecordQueryFilter, argOffset int,
 ) (string, []any, error) {
 	if rows == nil {
 		rows = []panoramaMetricObjectRow{}
@@ -581,7 +564,7 @@ func panoramaMetricObjectCandidates(rows []panoramaMetricObjectRow, ids []string
 	if err != nil {
 		return "", nil, err
 	}
-	query := &recordQueryStatement{}
+	query := &recordQueryStatement{argOffset: argOffset}
 	relation := `FROM jsonb_to_recordset(` + query.bind(string(encoded)) + `::jsonb) AS r(
 		project_id text, record_id uuid, parent_record_id text, node_id text,
 		name text, status text, estimate_minutes bigint, allocated_minutes text, actual_minutes bigint,

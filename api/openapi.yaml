@@ -1451,8 +1451,8 @@ paths:
       summary: Save a panorama view with one or more work item sources
       description: |
         Personal views belong to their creator. Sharing a view requires administrator access to its home space. A new shared view defaults to space access. Provide access settings to create a restricted view or delegate editing in the same operation.
-        Each source requires project and work item type access. A fixed view may start empty or include active, readable work items from its configured project and work item type sources. Condition scope is the default.
-        Optionally save personnel scope and display preferences for the workload timeline. The timeline must still be queried with an explicit date window. Request bodies are limited to 512 KiB.
+        A view supports up to 200 distinct project and work item type sources. Each source requires project and work item type access. A fixed view may start empty or include active, readable work items from its configured sources. Condition scope is the default.
+        Optionally save personnel scope and display preferences for the workload timeline. The timeline must still be queried with an explicit date window. The 1 MiB request limit applies to the full payload. An oversized request returns body_too_large (413). Encoded view settings over 1 MiB return panorama_view_limit (400).
       requestBody:
         required: true
         content:
@@ -1491,7 +1491,7 @@ paths:
         An authorized collaborator can save settings within current source permissions. Omit defaultOperations to retain the saved defaults or send an empty object to clear them.
         Omit workloadTimelineDefaults to preserve the saved workload preferences. Send an empty object to clear them. Querying without the saved preferences does not modify the view.
         Removing a source from a fixed view also removes that source's work items from its membership. Adding the source again starts without those selections.
-        Use the access and fixed membership endpoints to update those settings. Request bodies are limited to 512 KiB.
+        Use the access and fixed membership endpoints to update those settings. The 1 MiB request limit applies to the full payload. An oversized request returns body_too_large (413). Encoded view settings over 1 MiB return panorama_view_limit (400).
       requestBody:
         required: true
         content:
@@ -1731,7 +1731,7 @@ paths:
         memberSort orders members by the requested total over the full filtered window before item pagination. When sorting by allocation, missing totals are last. Ties use memberId. Without memberSort, members are ordered by memberId.
         Each page summarizes the full filtered date window for members appearing on that page. Incorrect or mismatched cursor input returns invalid_cursor. Live changes to the view, calendar or authorized results can return stale_query_cursor.
         The existing object-mode candidate limits and a combined 5,000-row limit return panorama_metric_object_limit when exceeded. More than 20,000 retained segments or 5,000 qualifying node-task assignments returns panorama_workload_timeline_limit.
-        Request bodies are limited to 512 KiB.
+        The 512 KiB request limit applies to the full payload, including node selectors. An oversized request returns body_too_large (413).
       requestBody:
         required: true
         content:
@@ -2157,7 +2157,7 @@ paths:
         Requires current membership in the named space. Supply scope team and at least one teamIds or memberIds selection. When both are supplied, their effective members intersect per project. The query derives eligible project and work item sources from the caller's current access and selected roster. Eligible projects may belong to other spaces. Selected planning teams resolve per-project rosters through their space links.
         Send an explicit date window. Search, node filters, member sorting, and timeline display options are available. Native ordinary tasks are considered directly. includeDirectSubtasks and useViewDefaults may be omitted or set to false.
         Invalid team scope, missing selectors or incompatible options return invalid_panorama_workload_timeline (400). A node filter for an unavailable source returns invalid_panorama_workload_node_filters (400). An unavailable selected team returns planning_team_unavailable (404).
-        More than 200 eligible sources returns panorama_workload_source_limit (400). Other workload limits still apply. Request bodies are limited to 512 KiB. Cursors are scoped to this space query, and changes to authorized results can return stale_query_cursor (409).
+        More than 200 eligible sources returns panorama_workload_source_limit (400). Other workload limits still apply. The 512 KiB request limit applies to the full payload, including node selectors. An oversized request returns body_too_large (413). Cursors are scoped to this space query, and changes to authorized results can return stale_query_cursor (409).
       requestBody:
         required: true
         content:
@@ -6594,7 +6594,11 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       summary: Discover current work item definition metadata in the project
-      description: Requires project membership or an application project grant and work_items:read. Non-admin callers see project-visible types, fields with unrestricted reading, and relationships whose endpoint types and selector fields are visible. Consult the create or detail form to determine which values can be submitted in a particular operation.
+      description: |
+        Requires project membership or an application project grant and work_items:read.
+        Non-admin callers see types and fields readable at project scope, including access from applicable member permission groups.
+        Use the returned type and field keys and choice labels when building a cross-project work item query.
+        Consult the create or detail form to determine which values can be submitted in a particular operation.
       responses:
         '200':
           description: Readable type, field, workflow status, and relation metadata from one published project configuration revision.
@@ -6665,8 +6669,19 @@ paths:
         work_items:read and a project grant for every project. Project grants,
         record visibility and read permission on fields are checked on every page.
         An unavailable project fails the entire request with project_not_found.
-        The result uses descending creation time, work item ID and project ID.
+        The request body is limited to 256 KiB and can contain up to 200 sources.
+        The default order is descending creation time, work item ID and project ID.
+        An optional sort orders all sources by the same readable scalar field, with the default order for ties.
         Project-local criteria and projections apply within the declared project.
+        Each project can use one project-wide query or list native work item types with
+        separate criteria and projections. All sources use the same merged pagination.
+        Optional shared criteria use configured type and field keys and option labels across
+        the selected projects. They are ANDed with each project's local criteria before paging.
+        A project can map a shared type key to a local type key. The project's record-schema
+        endpoint returns the keys and option labels readable at project scope.
+        A project can map a shared field key to a different local field key, optionally for
+        a specific work item type. Choice labels can also be mapped to local option labels.
+        Mappings use the same type and field permissions as direct keys.
         When using a member session cookie, send its CSRF header.
       security:
         - bearerAuth: []
@@ -6677,6 +6692,43 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CrossProjectRecordQueryInput' }
+            example:
+              projects:
+                - projectId: 2099ab79-0391-7a12-a833-9a732b96833b
+                  typeQueries:
+                    - typeId: release-check
+                      query:
+                        statusIds: [ready]
+                        fieldIds: [delivery-state]
+                    - typeId: issue
+                      query:
+                        statusIds: [verified]
+                        fieldIds: []
+                - projectId: 2099ab79-0392-737c-aa72-0144810162bb
+                  typeMappings:
+                    - typeKey: release-check
+                      projectTypeKey: delivery-acceptance
+                  fieldMappings:
+                    - fieldKey: delivery-state
+                      projectFieldKey: acceptance-state
+                      typeKey: delivery-acceptance
+                      optionMappings:
+                        - label: 发布就绪
+                          projectLabel: 验收通过
+                    - fieldKey: target-date
+                      projectFieldKey: acceptance-date
+              shared:
+                typeKeys: [release-check, issue]
+                filter:
+                  fieldKey: delivery-state
+                  fieldKind: select
+                  operator: eq
+                  value: 发布就绪
+              sort:
+                fieldKey: target-date
+                fieldKind: date
+                direction: asc
+              limit: 20
       responses:
         '200':
           description: A page of visible work items across the selected projects.
@@ -6778,6 +6830,9 @@ paths:
         Explicit assignee and role assignments require a member identity. Explicit field values require field read and write permissions.
         Role appearance rules use effective fields and the selected business line. Members can submit permitted appearance overrides. Applications use automatic appearance.
         The adopted creation form's required fields and active roles are enforced after defaults are applied.
+        When creating through a related view, the new item must match the anchor's current shared view
+        filter after its links are staged. A mismatch returns 409 related_view_saved_filter_mismatch
+        and rolls back the item and its links. Applications need work_items:read to evaluate that filter.
         A configured business line policy is evaluated against the effective fields before workflow selection and role defaults. Creation returns 400 business_line_required for a missing required line, 403 business_line_create_field_hidden for an explicit choice on a hidden field, or 409 business_line_default_unavailable or business_line_default_ambiguous when a configured default cannot be resolved to one active local line.
         Suppressing the default requires a visible business line field with a default. A request to suppress a nonexistent default returns 400 invalid_business_line_default_choice.
         When workflowId is omitted, the first rule that matches the effective field values and any required business line routing key selects the workflow. If no rule matches, creation uses the default workflow. Supply expectedWorkflowId to guard the automatic selection.
@@ -8297,7 +8352,15 @@ paths:
       operationId: createCrossSpaceRecordLink
       tags: [Records]
       summary: Link two existing work items across spaces
-      description: Requires write access in both projects plus ordinary update permission and visibility for both work items. Direction is determined by the anchor work item. Provide a direct relationId or the view guard returned by cross-space-link-candidates. With a view guard, the server resolves the relation from the current detail form and project binding, requires the counterpart to match the source conditions and also requires work_items:read for applications. A shared-path scope requires current visibility of the intermediate work item and its project, including work_items:read for applications. A new edge rejected by either endpoint's adopted type availability or candidate scope returns 404 cross_space_link_not_found. Repeating an existing link returns the existing edge subject to current authorization.
+      description: |
+        Requires write access in both projects and ordinary update permission and visibility for both
+        work items. Direction follows the anchor. Provide a relationId or the guard returned by
+        cross-space-link-candidates. A guard uses the current detail form and project binding, applies
+        the source conditions and shared view filter, and requires work_items:read for applications.
+        A shared-path scope requires visibility of the intermediate work item and project. A new edge
+        rejected by type availability or candidate scope returns 404 cross_space_link_not_found.
+        A guarded attachment that fails the shared filter returns 409 related_view_saved_filter_mismatch.
+        A retry returns an existing edge when it meets the current guard and authorization.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8415,7 +8478,14 @@ paths:
       operationId: listCrossSpaceLinkCandidates
       tags: [Records]
       summary: Find eligible work items for a cross-space relation
-      description: Supply relationId alone or viewId and sourceId together. Returns accessible counterparts in qualifying projects and workflows after applying both endpoint candidate scopes. For a view source, the server also applies the source conditions before paging. The actor must be able to update both work items and have write access in both projects, with work_items:write in addition to work_items:read for applications. Already linked records are excluded before paging, and an active source returns a guard for the link command. A disabled anchor type returns an empty page and counterparts with disabled types are filtered by their own projects' adopted configuration. Each candidate exposes only basic record identity, title, status and revision.
+      description: |
+        Supply relationId alone or viewId and sourceId together. Both use the endpoint candidate scopes,
+        project access and workflow eligibility. View lookup also requires permission to update both items
+        and write in both projects. Applications need work_items:write for view lookup in addition to
+        work_items:read. The view mode excludes existing edges and checks the current shared view filter
+        against the merged result of the proposed edge. With an effective shared filter, a page may contain
+        no items and still return nextCursor. Restart at the first page after shared settings change.
+        A disabled anchor returns an empty page and disabled counterpart types are excluded.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8435,6 +8505,10 @@ paths:
         - name: search
           in: query
           schema: { type: string, maxLength: 200 }
+        - name: adjustable
+          in: query
+          description: Enable with viewId, sourceId and a nonblank search term. Include work items that can meet the source conditions through permitted field changes while remaining within both endpoint candidate scopes. The prospective values are used for the shared filter. This read never changes a work item. Use the same mode on subsequent requests.
+          schema: { type: boolean, default: false }
         - $ref: '#/components/parameters/RecordPageLimit'
         - $ref: '#/components/parameters/CrossSpacePageCursor'
       responses:
@@ -8497,7 +8571,7 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read', 'work_items:write']
       summary: Link an existing candidate from an ordinary related view
-      description: Requires the issued project configuration, effective detail form and anchor revision from candidate discovery. Resolves the current view and checks both work items, the relation and its data filter in the same transaction.
+      description: Requires the project configuration, effective detail form and anchor revision from candidate discovery. Checks permissions, the selected source conditions and the current shared filter in one transaction. Failure of the shared filter returns 409 related_view_saved_filter_mismatch.
       requestBody:
         required: true
         content:
@@ -8541,7 +8615,15 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       summary: Read authorized rows from all sources in a work item detail view
-      description: The adopted detail form specifies ordered sources and logical columns. Each source applies its own conditions to authorized rows before deduplication and pagination. Results are deduplicated by project and work item and contain their matching source IDs. The page is sorted by decreasing creation time, project ID and work item ID. Each readable custom cell comes from the first accessible mapped field in source order.
+      description: |
+        The adopted detail form specifies ordered sources, logical columns and optional default operations.
+        A local type source displays authorized active work items of its configured type in the anchor project,
+        including the anchor when it matches. Relation sources select through stored edges. Each source applies
+        its own conditions before deduplication. Results are deduplicated by project and work item and contain
+        their matching source IDs. Each readable mapped cell uses the first accessible field in source order.
+        Shared settings saved for the current work item take priority over configured default operations.
+        Presentation operations apply across authorized rows before pagination. Without presentation operations,
+        the page uses decreasing creation time, project ID and work item ID.
       parameters:
         - $ref: '#/components/parameters/RecordPageLimit'
         - name: cursor
@@ -8581,8 +8663,10 @@ paths:
         rows and resolves the first readable mapped value in source order before applying operations across all
         rows. Groups appear in ascending order, then any explicit sort within each group. Creation time,
         project ID and work item ID in decreasing order break ties. Empty or unavailable sort/group values
-        follow present values. These operations only affect the query response. Send no filter, sort or group
-        options and limit 1 to discover operation columns while reading a single row in the default order.
+        follow present values. Providing any filter, sort or group operation replaces the configured defaults
+        and saved settings for this response. Omit those properties to use saved settings or configured defaults. With no explicit operations,
+        set skipViewDefaults to true for creation-time order. Send skipViewDefaults and limit 1 to discover readable operation columns
+        while reading a single row in creation-time order.
       requestBody:
         required: true
         content:
@@ -8599,6 +8683,99 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      operationId: getRecordRelatedViewSettings
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      summary: Read shared presentation settings for this work item detail view
+      description: Returns the settings revision and the member's collaboration permission. Saved operations are returned only to collaborators who can read the referenced columns.
+      responses:
+        '200':
+          description: Settings state for the active work item and its effective detail form.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordRelatedViewSettings' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: putRecordRelatedViewSettings
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      summary: Replace or reset shared presentation settings for this detail view
+      description: |
+        Requires current collaboration access. The configuration revision, form ID and settings revision
+        must match the settings state. Changes apply to this work item, form and adopted configuration
+        revision. Use the session CSRF header with a member session cookie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordRelatedViewSettingsInput' }
+      responses:
+        '200':
+          description: Updated settings state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordRelatedViewSettings' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+      - name: viewSourceId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      operationId: localRelatedViewCreateOptions
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: Read creation options for a local related view source
+      description: |
+        Requires a visible active anchor, project write access and permission to create the source's
+        opposite type. Returns workflows allowed by the adopted type and this source. The default is
+        returned only when included. Pass initialLink as an entry in initialLinks and
+        expectedConfigRevision with the work item creation request. Creation checks the actual
+        resulting workflow, including automatic routing, and rolls back a work item outside the source.
+      responses:
+        '200':
+          description: Local type, eligible workflows and prepared initial link carrying the view guard.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordLinkViewCreateOptions' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach:
     parameters:
@@ -8623,7 +8800,9 @@ paths:
       description: |
         Attaches 1–20 distinct work items in one transaction. Use the guard from the candidate list for
         the selected source. Every target must meet the current visibility, write authorization, source
-        conditions and relation constraints. A batch with any rejected target commits no links or events.
+        conditions and relation constraints. The transaction also verifies each staged target against
+        the effective shared filter using the merged view and current field permissions. A mismatch
+        returns 409 related_view_saved_filter_mismatch. A rejected batch commits no links or events.
         A link-only retry can include already attached authorized targets without duplicate links or events.
         Submit a current previewHash to confirm the previewed field adjustments and attachments in the same
         transaction. A confirmation whose changes were already applied requires a new preview after the target
@@ -8669,7 +8848,8 @@ paths:
         Plans changes from deterministic conjunctions of source predicates. Rules can assign equality
         values, clear values required to be empty, or append a missing choice or tag for a contains
         condition. Current field read and write access, final source matches and relation constraints
-        are checked in a transaction that rolls back. A confirmation is bound to the caller, scope,
+        are checked in a transaction that rolls back. The current shared view filter is also evaluated
+        on the staged results. This filter does not generate field changes. A confirmation is bound to the caller, scope,
         exact target order, revisions and field changes. Use the returned hash with the original batch
         to confirm. Unsupported conditions can be handled by editing the target separately.
       requestBody:
@@ -8704,7 +8884,12 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read', 'work_items:write']
       summary: Find work items to add to a configured ordinary association view
-      description: Requires write access to the project and a visible active anchor. The adopted detail form selects the relation, direction, opposite type and filter. Current visibility, field access, relation classification and existing links are checked before pagination.
+      description: |
+        Requires project write access and a visible active anchor. Candidates meet source conditions and
+        relationship classification. The query evaluates the shared filter against the merged result of
+        the proposed edge, using the same source order and field permissions as the detail view. Existing
+        edges are excluded. When filtering removes all items from a scanned page, nextCursor can still
+        be present. Restart at the first page after shared settings change.
       parameters:
         - name: viewId
           in: query
@@ -8718,10 +8903,14 @@ paths:
           in: query
           description: Case-insensitive work item name search.
           schema: { type: string, maxLength: 200 }
+        - name: adjustable
+          in: query
+          description: With a nonblank search term, include work items that can meet the source conditions through permitted field changes. The prospective values are also used to evaluate the shared filter. This read never changes a work item.
+          schema: { type: boolean, default: false }
         - $ref: '#/components/parameters/RecordPageLimit'
         - name: cursor
           in: query
-          description: Opaque cursor bound to the actor, project configuration, effective detail form and source, anchor revision, and search term.
+          description: Opaque cursor bound to the actor, project configuration, effective detail form and source, anchor revision, shared settings, search term and adjustable mode.
           schema: { type: string, maxLength: 4096 }
       responses:
         '200':
@@ -9517,6 +9706,9 @@ components:
           uniqueItems: true
           description: Local prerequisite relations from the authorized sourceLinks used by this draft preview. Omitted on saved-record responses.
           items: { $ref: '#/components/schemas/Id' }
+        requiresAdjustment:
+          type: boolean
+          description: True for an adjustable view candidate that requires a field-change preview and confirmation before attaching.
     CrossSpaceRecordLink:
       type: object
       additionalProperties: false
@@ -9557,10 +9749,13 @@ components:
     CrossSpaceCandidatePage:
       type: object
       additionalProperties: false
-      required: [items]
+      required: [items, adjustmentSearchAvailable]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CrossSpaceRecordEndpoint' } }
         nextCursor: { type: string, maxLength: 1024 }
+        adjustmentSearchAvailable:
+          type: boolean
+          description: Whether a configured source supports searching for work items that can become eligible through field changes.
         viewGuard:
           $ref: '#/components/schemas/CrossSpaceRelatedViewGuard'
           description: Returned for an active configured view. Pass it unchanged to the guarded link command.
@@ -11984,6 +12179,8 @@ components:
           type: string
           maxLength: 500
           description: Plain-text guidance for filling in this field. Leading and trailing whitespace is trimmed.
+        helpLinks:
+          $ref: '#/components/schemas/FieldHelpLinks'
         kind: { $ref: '#/components/schemas/FieldKind' }
         options: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/FieldOption' } }
         children: { $ref: '#/components/schemas/CompoundFieldChildren' }
@@ -12414,12 +12611,19 @@ components:
       required: [id, name, sources, columns]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        name: { type: string, minLength: 1, maxLength: 120 }
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Static name used when a template is absent or cannot be rendered for the caller.
+        nameTemplate: { $ref: '#/components/schemas/SpaceRelatedViewNameTemplate' }
+        defaultOperations: { $ref: '#/components/schemas/RecordRelatedViewOperations' }
+        collaborators: { $ref: '#/components/schemas/SpaceRelatedViewCollaborators' }
         sources:
           type: array
           minItems: 1
           maxItems: 8
-          description: Ordered local and cross-space related sources. Source IDs are unique within the view.
+          description: Ordered local type, local relation and cross-space relation sources. Source IDs are unique within the view.
           items: { $ref: '#/components/schemas/SpaceDetailRelatedViewSource' }
         columns:
           type: array
@@ -12430,6 +12634,60 @@ components:
             required: [kind]
             properties: { kind: { const: title } }
           items: { $ref: '#/components/schemas/SpaceRelatedViewColumn' }
+    SpaceRelatedViewNameTemplate:
+      type: array
+      minItems: 1
+      maxItems: 12
+      description: |
+        Ordered literal and reference parts for a detail related view name. Field references are bound to the type that owns the detail form.
+        Supported kinds are text, number, percentage, boolean, date, url, select and multi_select. Choice values use option labels.
+        The static name is used if any reference is missing, blank, invalid or unreadable, or if the resolved name exceeds 120 Unicode code points.
+        Runtime responses contain the resolved name.
+      items: { $ref: '#/components/schemas/SpaceRelatedViewNamePart' }
+      contains:
+        anyOf:
+          - required: [recordTitle]
+          - required: [fieldId]
+    SpaceRelatedViewNamePart:
+      type: object
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [text]
+          properties:
+            text:
+              type: string
+              minLength: 1
+              maxLength: 120
+              description: Single-line literal text without control characters or Unicode line and paragraph separators. Leading and trailing spacing is preserved.
+        - type: object
+          additionalProperties: false
+          required: [recordTitle]
+          properties:
+            recordTitle: { type: boolean, const: true, description: Use the current detail work item's title. }
+        - type: object
+          additionalProperties: false
+          required: [fieldId]
+          properties:
+            fieldId:
+              $ref: '#/components/schemas/Id'
+              description: Use the current detail work item's readable field value.
+    SpaceRelatedViewCollaborators:
+      type: object
+      additionalProperties: false
+      description: |
+        Enables instance presentation settings. An empty policy permits project administrators.
+        Additional options grant collaboration to members who can read the anchor work item.
+        Omitting the policy leaves this view's presentation fixed by its published configuration.
+      properties:
+        anyMember: { type: boolean, description: Allow all active project members who can read the work item. }
+        creator: { type: boolean, description: Allow the work item's creator. }
+        roleIds:
+          type: array
+          maxItems: 80
+          uniqueItems: true
+          description: Allow current assignees of these roles on the work item. Roles must be bound to its type.
+          items: { $ref: '#/components/schemas/Id' }
     SpaceDetailRelatedViewSource:
       type: object
       additionalProperties: false
@@ -12438,33 +12696,110 @@ components:
         - required: [relationId, direction]
           not:
             anyOf:
+              - required: [typeId]
               - required: [crossSpaceFieldId]
               - required: [crossSpaceFilter]
         - required: [crossSpaceFieldId]
           not:
             anyOf:
+              - required: [typeId]
               - required: [relationId]
               - required: [direction]
               - required: [filter]
+        - required: [typeId]
+          not:
+            anyOf:
+              - required: [relationId]
+              - required: [direction]
+              - required: [crossSpaceFieldId]
+              - required: [crossSpaceFilter]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: Work item type defined by the same configuration. Selects active work items in the anchor project with optional field and workflow conditions. This source supports view reads and operations. Relation candidate, attach and guarded related creation routes require a relation source.
         relationId: { $ref: '#/components/schemas/Id' }
         direction: { type: string, enum: [outbound, inbound] }
         crossSpaceFieldId:
           $ref: '#/components/schemas/Id'
           description: Detail-enabled cross-space field on the form's type. Each project binds it to a relation and determines the direction at runtime.
+        workflowIds:
+          type: array
+          maxItems: 80
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+          description: Restrict this source to work items pinned to these workflow IDs. For a local source they must be bound to its selected type or the opposite relation type. For a cross-space source they narrow the approved opposite endpoint. An absent or empty list adds no workflow restriction. Work item detail form responses omit this authoring rule.
         filter:
-          $ref: '#/components/schemas/RecordQueryFilter'
-          description: Optional filter on this local source's opposite endpoint. The authored configuration retains the rule and work item detail form responses omit it.
+          $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter'
+          description: Optional filter on a local source's selected type or opposite relation type. The authored configuration retains the rule and work item detail form responses omit it.
         crossSpaceFilter:
-          $ref: '#/components/schemas/CrossSpaceRelatedViewFilter'
+          $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter'
           description: Optional condition on this cross-space source's opposite endpoint. Members and applications receive only filtered rows. Work item detail form responses omit the condition.
+    SpaceDetailRelatedViewRecordFilter:
+      type: object
+      description: |
+        One source condition or a nonempty logical group, with at most four levels and 32 nodes.
+        A condition can use a literal or compare an authorized source field for equality with a field on the current detail work item.
+        For a field comparison, both fields must have the same kind from text, number, percentage, boolean, date, and url.
+        A missing, incompatible or unreadable value on either work item does not satisfy the comparison.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [all]
+          properties:
+            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter' } }
+        - type: object
+          additionalProperties: false
+          required: [any]
+          properties:
+            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter' } }
+        - $ref: '#/components/schemas/RecordQueryFilter'
+          required: [fieldId, operator]
+        - type: object
+          additionalProperties: false
+          required: [fieldId, operator, anchorFieldId]
+          properties:
+            fieldId: { $ref: '#/components/schemas/Id' }
+            operator: { type: string, const: eq }
+            anchorFieldId:
+              $ref: '#/components/schemas/Id'
+              description: Field ID bound to the type that owns this detail form. Resolves against the current anchor work item.
+    SpaceDetailRelatedViewCrossSpaceFilter:
+      type: object
+      description: |
+        One condition on a cross-space source or a nonempty logical group, with at most four levels and 32 nodes.
+        Each peer project resolves the field key and kind in its current adopted definition.
+        A condition can use a literal or compare an authorized peer field for equality with a field on the current detail work item.
+        Both fields in a comparison must have the same supported kind. Missing, incompatible or unreadable values do not satisfy the comparison.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [all]
+          properties:
+            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter' } }
+        - type: object
+          additionalProperties: false
+          required: [any]
+          properties:
+            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter' } }
+        - $ref: '#/components/schemas/CrossSpaceRelatedViewFilter'
+          required: [fieldKey, fieldKind, operator]
+        - type: object
+          additionalProperties: false
+          required: [fieldKey, fieldKind, operator, anchorFieldId]
+          properties:
+            fieldKey: { $ref: '#/components/schemas/Id' }
+            fieldKind: { type: string, enum: [text, number, percentage, boolean, date, url] }
+            operator: { type: string, const: eq }
+            anchorFieldId:
+              $ref: '#/components/schemas/Id'
+              description: Local field ID bound to the type that owns this detail form. Resolves against the current anchor work item.
     CrossSpaceRelatedViewFilter:
       type: object
       additionalProperties: false
       description: |
-        One field condition or one logical group. A tree may have at most four levels and 32 nodes.
+        One literal field condition or one logical group. A tree may have at most four levels and 32 nodes.
         Each peer project resolves the field key and kind in its current adopted definition. A missing,
         incompatible or unreadable field never satisfies a condition, including is_empty and ne.
       properties:
@@ -13077,7 +13412,7 @@ components:
               name: { type: string }
               active: { type: boolean }
         detailLayout:
-          $ref: '#/components/schemas/SpaceDetailLayout'
+          $ref: '#/components/schemas/RecordDetailLayout'
           readOnly: true
           description: Projected detail layout containing only IDs in the caller's readable fields. Empty groups and tabs are omitted. The property is omitted when the form has no configured layout or no tabs remain. Read field definitions and editability from the flat fields array.
         fields:
@@ -13093,6 +13428,77 @@ components:
                     $ref: '#/components/schemas/FieldValue'
                     description: A readable default for a creation form field.
                   requiredWhen: { $ref: '#/components/schemas/SpaceFormCondition' }
+    RecordDetailLayout:
+      type: object
+      additionalProperties: false
+      required: [tabs]
+      properties:
+        tabs:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, groups]
+            anyOf:
+              - properties: { groups: { minItems: 1 } }
+              - required: [relatedViews]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              name: { type: string }
+              groups:
+                type: array
+                maxItems: 24
+                items: { $ref: '#/components/schemas/SpaceDetailLayoutGroup' }
+              relatedViews:
+                type: array
+                minItems: 1
+                maxItems: 8
+                items: { $ref: '#/components/schemas/RecordDetailRelatedView' }
+    RecordDetailRelatedView:
+      type: object
+      additionalProperties: false
+      required: [id, name, sources, columns]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 120, description: Name resolved for this work item and caller. }
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: '#/components/schemas/RecordDetailRelatedViewSource' }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind: { type: string, enum: [title, status, type, project] }
+    RecordDetailRelatedViewSource:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        relationId: { $ref: '#/components/schemas/Id' }
+        direction: { type: string, enum: [outbound, inbound] }
+        crossSpaceFieldId: { $ref: '#/components/schemas/Id' }
+        readOnly:
+          type: boolean
+          const: true
+          description: Present for a type source. Use the merged detail view read or query with the layout's view ID. Relation-specific actions are unavailable for this source. Its target type and filter are available in the authoring configuration.
+      oneOf:
+        - required: [relationId, direction]
+          not: { anyOf: [{ required: [crossSpaceFieldId] }, { required: [readOnly] }] }
+        - required: [crossSpaceFieldId]
+          not: { anyOf: [{ required: [relationId] }, { required: [direction] }, { required: [readOnly] }] }
+        - required: [readOnly]
+          not: { anyOf: [{ required: [relationId] }, { required: [direction] }, { required: [crossSpaceFieldId] }] }
     RecordBusinessLineCreateForm:
       type: object
       required: [createMode, directoryRevision, options]
@@ -15140,6 +15546,27 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         label: { type: string }
+    FieldHelpLinks:
+      type: array
+      maxItems: 8
+      uniqueItems: true
+      description: Ordered reference links that may accompany plain-text help. Each label and URL pair must be distinct after trimming leading and trailing whitespace. Links are returned with the field only when the caller may read it. Invalid link values return invalid_field_help_links when saving a configuration.
+      items: { $ref: '#/components/schemas/FieldHelpLink' }
+    FieldHelpLink:
+      type: object
+      additionalProperties: false
+      required: [label, url]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Plain-text link label with 1 to 100 Unicode code points after trimming and no control characters.
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Absolute HTTP or HTTPS URL with a nonempty host, no URI credentials or control characters, and at most 2048 UTF-8 bytes after trimming.
     Field:
       type: object
       required: [id, key, name, kind]
@@ -15151,6 +15578,8 @@ components:
           type: string
           maxLength: 500
           description: Plain-text guidance from the project's adopted field definition. Record forms and metadata expose it with the field's read authorization.
+        helpLinks:
+          $ref: '#/components/schemas/FieldHelpLinks'
         kind: { $ref: '#/components/schemas/FieldKind' }
         required: { type: boolean }
         readRoleIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
@@ -15211,6 +15640,9 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
+        helpText: { type: string, maxLength: 500, description: Plain-text guidance from the adopted readable field definition. }
+        helpLinks:
+          $ref: '#/components/schemas/FieldHelpLinks'
         kind: { $ref: '#/components/schemas/FieldKind' }
         required: { type: boolean }
         options: { type: array, items: { $ref: '#/components/schemas/FieldOption' } }
@@ -15365,10 +15797,55 @@ components:
       properties:
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
         cursor: { type: string, maxLength: 2048, description: Opaque cursor bound to these operations, the caller and the authorized related view state. }
+        skipViewDefaults: { type: boolean, default: false, description: Skip saved instance settings and configured default operations for this request. }
         filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
         sortColumnId: { $ref: '#/components/schemas/Id' }
         sortDirection: { type: string, enum: [asc, desc], description: Defaults to ascending when sortColumnId is supplied. }
         groupColumnId: { $ref: '#/components/schemas/Id' }
+    RecordRelatedViewOperations:
+      type: object
+      additionalProperties: false
+      dependentRequired: { sortDirection: [sortColumnId] }
+      description: |
+        Default filter, sort and grouping authored in the detail view. References use column IDs defined
+        on the view, including any aggregate field used as a column. Defaults take effect in projects that
+        adopt this configuration. Filters only match readable cells. Missing or unreadable values sort and
+        group with empty cells. Restart pagination when a project adopts changed default operations.
+        The raw default settings are configuration metadata and are omitted from runtime rows.
+      properties:
+        filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
+        sortColumnId: { $ref: '#/components/schemas/Id' }
+        sortDirection: { type: string, enum: [asc, desc], description: Defaults to ascending when sortColumnId is supplied. }
+        groupColumnId: { $ref: '#/components/schemas/Id' }
+    RecordRelatedViewSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [expectedConfigRevision, expectedFormId, expectedRevision]
+      oneOf:
+        - required: [operations]
+          properties: { resetToDefaults: { const: false } }
+        - required: [resetToDefaults]
+          properties: { resetToDefaults: { const: true } }
+          not: { required: [operations] }
+      properties:
+        expectedConfigRevision: { type: integer, format: int64, minimum: 1 }
+        expectedFormId: { $ref: '#/components/schemas/Id' }
+        expectedRevision: { type: integer, format: int64, minimum: 0 }
+        operations:
+          $ref: '#/components/schemas/RecordRelatedViewOperations'
+          description: An empty object saves an override with no filter, sort or group.
+        resetToDefaults: { type: boolean, description: Remove the override and resume the configured presentation. }
+    RecordRelatedViewSettings:
+      type: object
+      required: [viewId, formId, configRevision, revision, canEdit, hasOverride]
+      properties:
+        viewId: { $ref: '#/components/schemas/Id' }
+        formId: { $ref: '#/components/schemas/Id' }
+        configRevision: { type: integer, format: int64, minimum: 1 }
+        revision: { type: integer, format: int64, minimum: 0, description: Zero when no settings have been saved for this scope. }
+        canEdit: { type: boolean }
+        hasOverride: { type: boolean }
+        operations: { $ref: '#/components/schemas/RecordRelatedViewOperations' }
     RecordRelatedViewColumnFilter:
       type: object
       additionalProperties: false
@@ -15379,7 +15856,7 @@ components:
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
         any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
-        fieldId: { $ref: '#/components/schemas/Id', description: Logical column ID from operationColumns. }
+        fieldId: { $ref: '#/components/schemas/Id', description: Logical column ID of the related view. }
         operator: { type: string, enum: [eq, ne, lt, lte, gt, gte, contains, is_empty, is_set] }
         value: { $ref: '#/components/schemas/RelatedViewFilterValue' }
       oneOf:
@@ -15412,7 +15889,7 @@ components:
         fieldKind: { type: string, description: Configured field kind of a custom column. }
     RecordRelatedViewPage:
       type: object
-      required: [items, columns, formId, anchorRevision, configRevision]
+      required: [items, columns, name, formId, anchorRevision, configRevision]
       properties:
         items:
           type: array
@@ -15420,9 +15897,13 @@ components:
         columns:
           type: array
           items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
+        name: { type: string, minLength: 1, maxLength: 120, description: Name resolved for this work item and caller. }
         formId: { $ref: '#/components/schemas/Id' }
         anchorRevision: { type: integer, format: int64, minimum: 1 }
         configRevision: { type: integer, format: int64, minimum: 1 }
+        defaultsApplied: { type: boolean, description: True when this page used operations configured on the adopted view. }
+        settingsApplied: { type: boolean, description: True when this page used a saved override for the work item. }
+        settingsRevision: { type: integer, format: int64, minimum: 1, description: Revision of the saved presentation state used by this query. }
         nextCursor: { type: string }
     QueriedRecordRelatedViewPage:
       allOf:
@@ -15468,6 +15949,28 @@ components:
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
+    RecordLinkViewCreateOptions:
+      type: object
+      additionalProperties: false
+      required: [typeId, workflows, expectedConfigRevision, initialLink]
+      properties:
+        typeId: { $ref: '#/components/schemas/Id' }
+        workflows:
+          type: array
+          maxItems: 80
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              name: { type: string }
+        defaultWorkflowId: { $ref: '#/components/schemas/Id' }
+        expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
+        initialLink:
+          allOf:
+            - $ref: '#/components/schemas/CreateRecordInitialLink'
+            - required: [viewId, sourceId, expectedFormId, expectedAnchorRevision]
     RecordRelatedViewAttachInput:
       type: object
       additionalProperties: false
@@ -15561,7 +16064,7 @@ components:
                 description: Link ID when the selected relationship crosses spaces.
     RecordLinkCandidatePage:
       type: object
-      required: [items, configRevision, sourceId, formId, anchorRevision]
+      required: [items, configRevision, sourceId, formId, anchorRevision, adjustmentSearchAvailable]
       properties:
         items:
           type: array
@@ -15571,10 +16074,16 @@ components:
             properties:
               id: { $ref: '#/components/schemas/WorkItemId' }
               title: { type: string }
+              requiresAdjustment:
+                type: boolean
+                description: True for an adjustable view candidate that requires a field-change preview and confirmation before attaching.
         configRevision: { type: integer, format: int64, minimum: 1 }
         sourceId: { $ref: '#/components/schemas/Id' }
         formId: { $ref: '#/components/schemas/Id' }
         anchorRevision: { $ref: '#/components/schemas/Revision' }
+        adjustmentSearchAvailable:
+          type: boolean
+          description: Whether this source supports searching for work items that can become eligible through field changes.
         nextCursor: { type: string }
     RecordLinkPage:
       type: object
@@ -15757,6 +16266,9 @@ components:
           type: string
           maxLength: 500
           description: Plain-text guidance shown with the child field when its compound field is readable.
+        helpLinks:
+          $ref: '#/components/schemas/FieldHelpLinks'
+          description: Reference links shown with the child field when the caller may read the containing compound field.
         kind:
           type: string
           enum: [text, rich_text, number, select, boolean, multi_select, tags, percentage, date, date_range, url, member, multi_member]
@@ -15859,7 +16371,7 @@ components:
         mappings:
           type: array
           minItems: 1
-          maxItems: 20
+          maxItems: 200
           description: Map at most one field per data source. All mapped fields in a column use the same kind.
           items:
             type: object
@@ -15901,7 +16413,8 @@ components:
         sources:
           type: array
           minItems: 1
-          maxItems: 20
+          maxItems: 200
+          description: Distinct project and work item type pairs. A project may supply multiple types.
           items: { $ref: '#/components/schemas/PanoramaViewSource' }
         columns:
           type: array
@@ -15944,6 +16457,7 @@ components:
         sort: { $ref: '#/components/schemas/RecordQuerySort' }
         sources:
           type: array
+          maxItems: 200
           items: { $ref: '#/components/schemas/PanoramaViewSource' }
         columns:
           type: array
@@ -16294,7 +16808,7 @@ components:
     PanoramaWorkloadTimelineNodeFilters:
       type: array
       minItems: 1
-      maxItems: 20
+      maxItems: 200
       uniqueItems: true
       description: Filter specified sources to nodes with the listed pinned workflow node IDs. Each projectId and typeId pair must be distinct and currently eligible for the query. Saved panorama queries require each pair to be configured on the view. A filtered source contributes only matching node rows. Other sources are unaffected.
       items:
@@ -17276,28 +17790,174 @@ components:
         projects:
           type: array
           minItems: 1
-          maxItems: 10
-          description: Projects in the caller's tenant. Each project ID may appear once.
+          maxItems: 200
+          description: |
+            Projects in the caller's tenant. Each project ID may appear once. The request may
+            contain at most 200 sources across these projects. Each typeQueries entry counts
+            as one source. A project that omits typeQueries counts as one source.
           items: { $ref: '#/components/schemas/CrossRecordProjectQuery' }
+        shared: { $ref: '#/components/schemas/CrossProjectRecordSharedCriteria' }
+        sort: { $ref: '#/components/schemas/CrossProjectRecordSort' }
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
         cursor:
           type: string
           maxLength: 4096
-          description: Pass nextCursor from the same caller and project queries. A changed project configuration or applicable business line directory returns stale_query_cursor.
+          description: Pass nextCursor with the same caller, shared criteria, local criteria, mappings and sort. Changes to project configuration, the applicable business line directory or the anchor used for field sorting can return stale_query_cursor.
+    CrossProjectRecordSort:
+      type: object
+      additionalProperties: false
+      required: [fieldKey, fieldKind, direction]
+      description: |
+        Order all sources by this logical field. Applicable type-specific and project field mappings
+        replace the shared field key, including when the key is used only for sorting. An absent,
+        unset, incompatible or unreadable field sorts last in either direction, as does an empty
+        text value. The order uses exact
+        decimal comparison for numbers and percentages, calendar date order, false before true,
+        and case-sensitive byte order for text and URLs. Equal keys use descending creation time,
+        work item ID and project ID. Sorting leaves each source's field projection in effect.
+      properties:
+        fieldKey: { $ref: '#/components/schemas/Id' }
+        fieldKind: { type: string, enum: [text, number, percentage, date, boolean, url] }
+        direction: { type: string, enum: [asc, desc] }
+    CrossProjectRecordSharedCriteria:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [typeKeys]
+        - required: [search]
+        - required: [filter]
+      description: |
+        Shared criteria intersect with each project's local criteria. Type and field keys
+        are resolved in the project's adopted configuration after applying its type and field mappings.
+        Choice operands compare exact labels after applying any explicit option mappings,
+        even when projects use different option IDs. A missing, incompatible or unreadable field
+        does not satisfy a condition. Results use each project's native field and option IDs.
+      properties:
+        typeKeys:
+          type: array
+          minItems: 1
+          maxItems: 80
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+          description: Select any of these type keys after applying the current project's type mappings.
+        search:
+          type: string
+          maxLength: 200
+          pattern: '\S'
+          description: Case-insensitive literal title search, with surrounding whitespace trimmed.
+        filter: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' }
     CrossRecordProjectQuery:
       type: object
       required: [projectId]
       additionalProperties: false
+      not: { required: [query, typeQueries] }
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         query: { $ref: '#/components/schemas/CrossRecordProjectCriteria' }
+        typeQueries:
+          type: array
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/CrossProjectRecordTypeQuery' }
+          description: |
+            Select separate native work item types within this project. Each typeId may appear
+            once. Each source's criteria intersect with the shared criteria and work item access.
+            Type source order does not affect pagination. Changing a source or its criteria
+            requires a new first page.
+        typeMappings:
+          type: array
+          minItems: 1
+          maxItems: 80
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/CrossProjectRecordTypeMapping' }
+          description: |
+            Replaces shared type keys with local type keys before resolving this project's sources.
+            Each shared key may appear once. Unmapped keys retain their original value. A mapped
+            key missing in the local configuration contributes no matches and has no fallback.
+            Local typeIds and record visibility still apply independently.
+        fieldMappings:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: { $ref: '#/components/schemas/CrossProjectRecordFieldMapping' }
+          description: Mappings apply to shared field filter keys and the query's sort field key. A shared key and scope can appear once. The type-specific mapping takes precedence, followed by the project-wide mapping and then the original shared key.
+    CrossProjectRecordTypeQuery:
+      type: object
+      additionalProperties: false
+      required: [typeId]
+      properties:
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: The native type ID in this project's record schema.
+        query:
+          allOf:
+            - $ref: '#/components/schemas/CrossRecordProjectCriteria'
+            - not: { required: [typeIds] }
+          description: Criteria and field projection for this type. A field filter uses the typeId defined by this source.
+    CrossProjectRecordTypeMapping:
+      type: object
+      additionalProperties: false
+      required: [typeKey, projectTypeKey]
+      properties:
+        typeKey:
+          $ref: '#/components/schemas/Id'
+          description: Key declared in shared.typeKeys.
+        projectTypeKey:
+          $ref: '#/components/schemas/Id'
+          description: Work item type key in this project's current configuration.
+    CrossProjectRecordFieldMapping:
+      type: object
+      additionalProperties: false
+      required: [fieldKey, projectFieldKey]
+      properties:
+        fieldKey:
+          $ref: '#/components/schemas/Id'
+          description: Key used by at least one leaf in the shared filter or by the query sort.
+        projectFieldKey:
+          $ref: '#/components/schemas/Id'
+          description: Local field key used for comparison. If missing, of a different kind or unreadable, the condition cannot match and the value sorts last. An applicable mapping takes priority even in these cases.
+        typeKey:
+          $ref: '#/components/schemas/Id'
+          description: Optional local work item type key this mapping applies to. An omitted key applies project-wide.
+        optionMappings:
+          type: array
+          minItems: 1
+          maxItems: 80
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/CrossProjectRecordOptionMapping' }
+          description: |
+            The shared field key must be used by at least one select equality or inequality, or
+            multi_select equality, inequality or contains condition.
+            Each shared and local label may appear once in this list. An unmapped operand keeps its exact
+            name. A mapped target absent from the applicable field's configuration makes that condition
+            fail for the record, including inequality. The most specific field mapping supplies the
+            whole list, and multi_select equality and inequality preserve operand order.
+    CrossProjectRecordOptionMapping:
+      type: object
+      additionalProperties: false
+      required: [label, projectLabel]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^\S(?:[\s\S]*\S)?$'
+          description: Exact label used by the shared filter operand.
+        projectLabel:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^\S(?:[\s\S]*\S)?$'
+          description: Exact label configured on the local field.
     CrossRecordProjectCriteria:
       type: object
       additionalProperties: false
       description: |
         Field, type and status identifiers resolve in this specific project.
-        Formula predicates use the limits of a single-project query and require a
-        single work item type.
+        In a project-wide query, a field filter requires exactly one local typeIds entry.
+        For an individual type source the enclosing typeId provides that scope.
+        Formula predicates also use the limits of a single-project query.
       properties:
         typeIds: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
         statusIds: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }

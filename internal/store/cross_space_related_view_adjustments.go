@@ -37,7 +37,7 @@ func (s *Store) adjustCrossSpaceRelatedViewAttach(ctx context.Context, actor Pri
 			if err != nil {
 				return err
 			}
-			items, peers, err := planCrossSpaceViewAttachTargets(ctx, tx, actor, anchor, relation, view.source.CrossSpaceFilter, targets, revisions)
+			items, peers, err := planCrossSpaceViewAttachTargets(ctx, tx, actor, anchor, relation, view, targets, revisions)
 			if err != nil {
 				return err
 			}
@@ -63,13 +63,17 @@ type crossSpaceViewAttachPeer struct {
 }
 
 func planCrossSpaceViewAttachTargets(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord, relation CrossSpaceRelation,
-	filter *CrossSpaceRelatedViewFilter, targets []RelatedViewAttachTarget, revisions map[string]int64) ([]RelatedViewAttachPreviewItem, []crossSpaceViewAttachPeer, error) {
+	view crossSpaceResolvedRelatedView, targets []RelatedViewAttachTarget, revisions map[string]int64) ([]RelatedViewAttachPreviewItem, []crossSpaceViewAttachPeer, error) {
+	filter := view.source.CrossSpaceFilter
 	items := make([]RelatedViewAttachPreviewItem, 0, len(targets))
 	peers := make([]crossSpaceViewAttachPeer, 0, len(targets))
 	for _, target := range targets {
 		counterpart, err := writableCrossSpaceLinkRecord(ctx, tx, actor, target.ProjectID, target.RecordID, false)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !counterpart.matches(view.peer) {
+			return nil, nil, crossSpaceLinkUnavailable()
 		}
 		path, err := crossSpaceViewAttachTargetPath(anchor, counterpart, relation)
 		if err != nil {

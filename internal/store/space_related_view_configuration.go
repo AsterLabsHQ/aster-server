@@ -7,8 +7,11 @@ import (
 
 func normalizeSpaceRelatedView(view *SpaceDetailRelatedView, seen map[string]bool) error {
 	view.Name = strings.TrimSpace(view.Name)
-	if !configIdentifier.MatchString(view.ID) || seen[view.ID] || !configText(view.Name, 120) {
+	if !configIdentifier.MatchString(view.ID) || seen[view.ID] || !configText(view.Name, maxRelatedViewNameRunes) {
 		return invalid("invalid_space_related_view", "关联视图须包含有效且不重复的标识和名称")
+	}
+	if err := validateRelatedViewNameTemplate(view.NameTemplate); err != nil {
+		return err
 	}
 	if len(view.Sources) == 0 || len(view.Sources) > 8 {
 		return invalid("invalid_space_related_view_sources", "关联视图须包含 1 至 8 个来源")
@@ -24,7 +27,47 @@ func normalizeSpaceRelatedView(view *SpaceDetailRelatedView, seen map[string]boo
 		}
 		sources[source.ID] = *source
 	}
-	return normalizeSpaceRelatedViewColumns(view.Columns, sources)
+	if err := normalizeSpaceRelatedViewColumns(view.Columns, sources); err != nil {
+		return err
+	}
+	if collaborators := view.Collaborators; collaborators != nil {
+		if !validSpaceIDs(collaborators.RoleIDs, 80) {
+			return invalid("invalid_space_related_view_collaborators", "关联视图协作者角色须有效且不重复")
+		}
+		collaborators.RoleIDs = slices.Sorted(slices.Values(collaborators.RoleIDs))
+	}
+	if view.DefaultOperations == nil {
+		return nil
+	}
+	defaults := view.DefaultOperations
+	operations, err := normalizeRecordRelatedViewOperations(RecordRelatedViewQuery{
+		Filter: defaults.Filter, SortColumnID: defaults.SortColumnID, SortDirection: defaults.SortDirection, GroupColumnID: defaults.GroupColumnID,
+	})
+	if err != nil {
+		return err
+	}
+	view.DefaultOperations = nil
+	if operations.active() {
+		view.DefaultOperations = &operations
+	}
+	return nil
+}
+
+func cloneRelatedViewDefaultOperations(operations *RecordRelatedViewOperations, rewriteColumn func(string) string) *RecordRelatedViewOperations {
+	if operations == nil {
+		return nil
+	}
+	copy := *operations
+	copy.Filter = cloneRecordFilter(copy.Filter, rewriteColumn)
+	if rewriteColumn != nil {
+		if copy.SortColumnID != "" {
+			copy.SortColumnID = rewriteColumn(copy.SortColumnID)
+		}
+		if copy.GroupColumnID != "" {
+			copy.GroupColumnID = rewriteColumn(copy.GroupColumnID)
+		}
+	}
+	return &copy
 }
 
 func normalizeSpaceRelatedViewSource(source *SpaceDetailRelatedViewSource) error {
@@ -32,22 +75,30 @@ func normalizeSpaceRelatedViewSource(source *SpaceDetailRelatedViewSource) error
 	if !configIdentifier.MatchString(source.ID) || !configText(source.Name, 120) {
 		return invalid("invalid_space_related_view_sources", "关联来源须包含有效的标识和名称")
 	}
+	if !validSpaceIDs(source.WorkflowIDs, 80) {
+		return invalidSpaceRelatedViewWorkflows()
+	}
+	source.WorkflowIDs = slices.Sorted(slices.Values(source.WorkflowIDs))
 	if source.CrossSpaceFieldID != "" {
-		if !configIdentifier.MatchString(source.CrossSpaceFieldID) || source.RelationID != "" || source.Direction != "" || source.Filter != nil {
+		if !configIdentifier.MatchString(source.CrossSpaceFieldID) || source.TypeID != "" || source.RelationID != "" || source.Direction != "" || source.Filter != nil {
 			return invalid("invalid_space_related_view_sources", "跨空间关联来源须引用一个跨空间字段")
 		}
-		filter, err := normalizeCrossSpaceRelatedViewFilter(source.CrossSpaceFilter)
+		filter, err := normalizeCrossSpaceRelatedViewFilterWithAnchor(source.CrossSpaceFilter, true)
 		if err != nil {
 			return err
 		}
 		source.CrossSpaceFilter = filter
 		return nil
 	}
-	if source.CrossSpaceFilter != nil || !configIdentifier.MatchString(source.RelationID) ||
+	if source.TypeID != "" {
+		if !configIdentifier.MatchString(source.TypeID) || source.RelationID != "" || source.Direction != "" || source.CrossSpaceFilter != nil {
+			return invalid("invalid_space_related_view_sources", "项目内类型来源须仅指定一个工作项类型")
+		}
+	} else if source.CrossSpaceFilter != nil || !configIdentifier.MatchString(source.RelationID) ||
 		(source.Direction != recordLinkOutbound && source.Direction != recordLinkInbound) {
 		return invalid("invalid_space_related_view_sources", "项目内关联来源须指定有效的关系和方向")
 	}
-	filter, err := normalizeRecordQueryFilter(source.Filter)
+	filter, err := normalizeRecordQueryFilterWithAnchor(source.Filter, true)
 	if err != nil {
 		return err
 	}
@@ -141,23 +192,49 @@ func supportsRelatedViewField(kind string) bool {
 	}
 }
 
-func validateSpaceRelatedView(view SpaceDetailRelatedView, anchor SpaceType, relations map[string]Relation,
+func invalidSpaceRelatedViewWorkflows() error {
+	return invalid("invalid_space_related_view_workflows", "关联来源须指定有效且不重复的对端工作流")
+}
+
+func validateSpaceRelatedView(view SpaceDetailRelatedView, anchor SpaceType, types map[string]SpaceType, relations map[string]Relation,
 	bound map[string]map[string]bool, fields map[string]SpaceField) error {
+	for _, part := range view.NameTemplate {
+		if id := part.FieldID; id != "" && (!bound[anchor.ID][id] || !supportsRelatedViewNameField(fields[id].Kind)) {
+			return invalidRelatedViewNameTemplate("名称引用的字段须绑定到详情表单所属类型，且字段类型须支持名称显示")
+		}
+	}
 	if len(view.Sources) == 0 {
 		return invalid("invalid_space_related_view_sources", "关联视图须包含 1 至 8 个来源")
 	}
+	if collaborators := view.Collaborators; collaborators != nil && slices.ContainsFunc(collaborators.RoleIDs, func(id string) bool {
+		return !slices.Contains(anchor.RoleIDs, id)
+	}) {
+		return invalid("invalid_space_related_view_collaborators", "关联视图协作者角色须绑定到详情表单所属的工作项类型")
+	}
 	counterparts := make(map[string]string, len(view.Sources))
 	for _, source := range view.Sources {
+		if err := validateRelatedViewAnchorOperands(source, bound[anchor.ID], fields); err != nil {
+			return err
+		}
 		if source.CrossSpaceFieldID != "" {
 			if !hasRelatedViewCrossSpaceSlot(anchor, source.CrossSpaceFieldID) {
 				return invalid("invalid_space_related_view_cross_space_field", "跨空间关联来源须引用所属类型在详情表单中启用的跨空间字段")
 			}
 			continue
 		}
-		relation := relations[source.RelationID]
-		anchorID, counterpart := relatedViewEndpoint(source, relation)
-		if relation.ID == "" || anchorID != anchor.ID {
-			return invalid("invalid_space_related_view_relation", "关联来源的关系方向须与详情表单的工作项类型匹配")
+		counterpart := source.TypeID
+		if counterpart == "" {
+			relation := relations[source.RelationID]
+			var anchorID string
+			anchorID, counterpart = relatedViewEndpoint(source, relation)
+			if relation.ID == "" || anchorID != anchor.ID {
+				return invalid("invalid_space_related_view_relation", "关联来源的关系方向须与详情表单的工作项类型匹配")
+			}
+		} else if _, exists := types[counterpart]; !exists {
+			return invalid("invalid_space_related_view_type", "类型来源须引用同一配置中已定义的工作项类型")
+		}
+		if slices.ContainsFunc(source.WorkflowIDs, func(id string) bool { return !slices.Contains(types[counterpart].WorkflowIDs, id) }) {
+			return invalidSpaceRelatedViewWorkflows()
 		}
 		if err := validateSpaceRelatedViewFilter(source.Filter, bound[counterpart], fields); err != nil {
 			return err
@@ -191,27 +268,28 @@ func validateSpaceRelatedViewFilter(filter *RecordQueryFilter, bound map[string]
 	return err
 }
 
+// Aggregate references have already been resolved to the same column descriptors used by runtime reads.
+func validateSpaceRelatedViewDefaultOperations(view SpaceDetailRelatedView) error {
+	operations := view.DefaultOperations
+	if operations == nil {
+		return nil
+	}
+	columns, err := operations.columns(configuredRelatedViewColumns(view.Columns))
+	if err != nil || operations.Filter == nil {
+		return err
+	}
+	byID := make(map[string]relatedViewOperationColumn, len(columns))
+	for _, column := range columns {
+		byID[column.id] = column
+	}
+	_, err = relatedViewMappedFilter(*operations.Filter, byID, func(any) string { return "$1" })
+	return err
+}
+
 func relatedViewFilterField(kind string, options []Option) recordFilterField {
 	field := recordFilterField{kind: kind}
 	for _, option := range options {
 		field.options = append(field.options, option.ID)
 	}
 	return field
-}
-
-// The record form exposes the layout and source selectors. The paged view
-// supplies mapped columns after checking access to the returned rows.
-func projectDetailRelatedViews(views []SpaceDetailRelatedView) []SpaceDetailRelatedView {
-	result := slices.Clone(views)
-	for i := range result {
-		result[i].Sources = slices.Clone(result[i].Sources)
-		for j := range result[i].Sources {
-			result[i].Sources[j].Filter = nil
-			result[i].Sources[j].CrossSpaceFilter = nil
-		}
-		result[i].Columns = slices.DeleteFunc(slices.Clone(result[i].Columns), func(column SpaceRelatedViewColumn) bool {
-			return column.Kind == "field" || column.Kind == "aggregate"
-		})
-	}
-	return result
 }

@@ -106,7 +106,7 @@ func crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool) (url.Values,
 		if key == "limit" || key == "cursor" {
 			continue
 		}
-		if len(entries) == 1 && (key == "viewId" || key == "sourceId" || (candidates && (key == "relationId" || key == "search"))) {
+		if len(entries) == 1 && (key == "viewId" || key == "sourceId" || (candidates && (key == "relationId" || key == "search" || key == "adjustable"))) {
 			continue
 		}
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated cross-space link query parameter")
@@ -148,8 +148,12 @@ func (s service) listCrossSpaceLinkCandidates(ctx kratoshttp.Context, actor stor
 	} else if !validIdentifier(query.Get("relationId")) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_relation_id", "supply a valid relationId")
 	}
+	adjustable, ok := readAdjustableLinkCandidateQuery(ctx, query)
+	if !ok {
+		return nil
+	}
 	input := store.CrossSpaceCandidateQueryInput{RelationID: query.Get("relationId"), ViewID: paging.ViewID, SourceID: paging.SourceID, Search: query.Get("search"),
-		Limit: paging.Limit, Cursor: paging.Cursor}
+		Adjustable: adjustable, Limit: paging.Limit, Cursor: paging.Cursor}
 	vars := ctx.Vars()
 	result, err := s.storage.ListCrossSpaceLinkCandidates(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
 	if err != nil {

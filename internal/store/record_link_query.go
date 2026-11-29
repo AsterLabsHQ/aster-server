@@ -97,10 +97,12 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 		input.RelationID, input.Direction = view.source.RelationID, view.source.Direction
 	}
 	scope := recordLinkQueryScope(actor, projectID, recordID, input)
+	var anchorOperandState string
 	if view != nil {
 		scope = recordQueryChecksum([]byte(scope + "\x00" + view.formID))
+		anchorOperandState = view.anchorOperandState
 	}
-	position, err := decodeRecordLinkCursor(input, recordID, scope, revision)
+	position, err := decodeRecordLinkCursor(input, recordID, scope, revision, anchorOperandState)
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
@@ -121,7 +123,7 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 		}
 	}
 	if len(items) > limit {
-		page.NextCursor, err = encodeRecordLinkCursor(page.Items[limit-1].Link, scope, revision)
+		page.NextCursor, err = encodeRecordLinkCursor(page.Items[limit-1].Link, scope, revision, anchorOperandState)
 		if err != nil {
 			return RecordLinkPage{}, err
 		}
@@ -180,20 +182,34 @@ func recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string) string {
 
 type recordLinkReadParameters struct {
 	tenant, project, member, admin, anchor string
+	peerTable, linkTable                   string
 }
 
 func parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string, params recordLinkReadParameters) string {
-	return fmt.Sprintf(` FROM record_links l
+	sourceTable, targetTable := "records", "records"
+	if params.peerTable != "" {
+		if sourceAlias == "r" {
+			sourceTable = params.peerTable
+		} else {
+			targetTable = params.peerTable
+		}
+	}
+	linkTable := params.linkTable
+	if linkTable == "" {
+		linkTable = "record_links"
+	}
+	return fmt.Sprintf(` FROM %[12]s l
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
-		JOIN records %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
-		JOIN records %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
+		JOIN %[10]s %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
+		JOIN %[11]s %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
 		WHERE l.tenant_id = %[6]s AND l.project_id = %[7]s AND l.%[3]s = %[8]s AND anchor.archived_at IS NULL AND r.archived_at IS NULL
 		AND %[4]s
 		AND (definition.target_field_id IS NULL OR %[9]s::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 				(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, definition.target_field_id)
 			AND %[5]s))`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", params.member, params.admin),
-		recordFieldReadableSQL(targetAlias, "selector", params.member, params.admin), params.tenant, params.project, params.anchor, params.admin)
+		recordFieldReadableSQL(targetAlias, "selector", params.member, params.admin), params.tenant, params.project, params.anchor, params.admin,
+		sourceTable, targetTable, linkTable)
 }
 
 func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind func(any) string) string {
@@ -221,9 +237,10 @@ func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind fun
 }
 
 type recordLinkCursor struct {
-	Version        int    `json:"v"`
-	Scope          string `json:"scope"`
-	ConfigRevision int64  `json:"configRevision"`
+	Version            int    `json:"v"`
+	Scope              string `json:"scope"`
+	ConfigRevision     int64  `json:"configRevision"`
+	AnchorOperandState string `json:"anchorOperandState,omitempty"`
 	Link
 }
 
@@ -237,13 +254,13 @@ func recordLinkQueryScope(actor Principal, projectID, recordID string, input Rec
 	return recordQueryChecksum(raw)
 }
 
-func encodeRecordLinkCursor(position Link, scope string, revision int64) (string, error) {
+func encodeRecordLinkCursor(position Link, scope string, revision int64, anchorOperandState string) (string, error) {
 	raw, err := json.Marshal(recordLinkCursor{Version: 1, Scope: recordQueryRevisionFingerprint(scope, revision, 0),
-		ConfigRevision: revision, Link: position})
+		ConfigRevision: revision, AnchorOperandState: anchorOperandState, Link: position})
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
 
-func decodeRecordLinkCursor(input RecordLinkQueryInput, anchorID, scope string, revision int64) (Link, error) {
+func decodeRecordLinkCursor(input RecordLinkQueryInput, anchorID, scope string, revision int64, anchorOperandState string) (Link, error) {
 	if input.Cursor == "" {
 		return Link{}, nil
 	}
@@ -268,6 +285,9 @@ func decodeRecordLinkCursor(input RecordLinkQueryInput, anchorID, scope string, 
 	}
 	if position.ConfigRevision != revision {
 		return Link{}, conflict("stale_query_cursor", "项目配置已更新，从关联查询首屏重新加载")
+	}
+	if position.AnchorOperandState != anchorOperandState {
+		return Link{}, conflict("stale_query_cursor", "当前工作项的筛选条件已变化，从关联查询首屏重新加载")
 	}
 	return position.Link, nil
 }

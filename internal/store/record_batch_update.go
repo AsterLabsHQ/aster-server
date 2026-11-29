@@ -325,7 +325,7 @@ func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, reco
 
 // Check the proposed values and assignees against the current audience graph.
 // Apply subsequently checks every row against the graph after all writes.
-func (access recordAccess) checkBatchRecordCandidate(ctx context.Context, record Record) error {
+func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, record Record) error {
 	if access.admin {
 		return nil
 	}

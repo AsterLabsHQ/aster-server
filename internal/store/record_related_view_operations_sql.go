@@ -8,15 +8,18 @@ import (
 )
 
 type relatedViewSQL struct {
-	anchor crossSpaceLinkReadAnchor
-	cte    string
-	member string
-	args   []any
+	anchor         crossSpaceLinkReadAnchor
+	cte            string
+	member         string
+	args           []any
+	peerTable      string
+	localLinkTable string
+	crossLinkTable string
 }
 
 func newRelatedViewSQL(anchor crossSpaceLinkReadAnchor) relatedViewSQL {
 	projects, identity, member := crossSpaceAccessibleProjects(anchor.access.actor)
-	return relatedViewSQL{anchor: anchor, cte: "WITH " + projects, member: member, args: []any{anchor.access.actor.TenantID, identity}}
+	return relatedViewSQL{anchor: anchor, cte: "WITH " + projects, member: member, args: []any{anchor.access.actor.TenantID, identity}, peerTable: "records"}
 }
 
 func (query *relatedViewSQL) bind(value any) string {
@@ -24,7 +27,16 @@ func (query *relatedViewSQL) bind(value any) string {
 	return "$" + strconv.Itoa(len(query.args))
 }
 
-func (query *relatedViewSQL) candidates(sources []detailRelatedSource) (string, error) {
+func (query *relatedViewSQL) candidates(sources []detailRelatedSource, targets []RelatedViewAttachTarget) (string, error) {
+	var targetScope string
+	if len(sources) != 0 && len(targets) != 0 {
+		projects := make([]string, len(targets))
+		records := make([]string, len(targets))
+		for i, target := range targets {
+			projects[i], records[i] = target.ProjectID, target.RecordID
+		}
+		targetScope = " AND (r.project_id,r.id) IN (SELECT * FROM unnest(" + query.bind(projects) + "::text[]," + query.bind(records) + "::uuid[]))"
+	}
 	parts := make([]string, 0, len(sources))
 	for i, source := range sources {
 		sourceID := query.bind(source.id)
@@ -33,7 +45,7 @@ func (query *relatedViewSQL) candidates(sources []detailRelatedSource) (string, 
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, projection+from)
+		parts = append(parts, projection+from+targetScope)
 	}
 	if len(parts) == 0 {
 		parts = append(parts, `SELECT NULL::text AS project_id,NULL::uuid AS id,NULL::timestamptz AS created_at,
@@ -49,26 +61,15 @@ func (query *relatedViewSQL) sourceFrom(source detailRelatedSource) (string, err
 			tenant: "$1", project: query.bind(anchor.ProjectID), anchor: query.bind(anchor.ID),
 			template: query.bind(anchor.templateID), workflow: query.bind(anchor.flowKey),
 			definitionProject: query.bind(anchor.definitionProjectID), relation: query.bind(cross.selection.relationID),
-			direction: query.bind(cross.selection.direction),
+			direction: query.bind(cross.selection.direction), peerTable: query.peerTable, linkTable: query.crossLinkTable,
 		})
-		filter, err := crossSpaceRelatedViewFilterPredicate(cross.source.CrossSpaceFilter, query.bind, query.member, "project.admin")
-		if filter != "" {
-			from += " AND " + filter
-		}
-		return from, err
+		clause, err := crossSpaceRelatedViewReadScope(cross.source, query.member, query.bind)
+		return from + clause, err
 	}
-	local := source.local
-	sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
-	if local.source.Direction == recordLinkOutbound {
-		sourceAlias, targetAlias, anchorColumn = "anchor", "r", "source_id"
-	}
-	member, admin := query.bind(anchor.access.memberID()), query.bind(anchor.access.admin)
-	from := parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn, recordLinkReadParameters{
-		tenant: "$1", project: query.bind(anchor.ProjectID), member: member, admin: admin, anchor: query.bind(anchor.ID),
-	})
-	from += " AND l.relation_id = " + query.bind(local.source.RelationID)
-	filter, err := local.filterPredicateWithReadAccess(query.bind, recordFieldReadableSQL("r", "filter_field", member, admin))
-	return from + filter, err
+	return source.local.detailReadFrom(recordLinkReadParameters{
+		tenant: "$1", project: query.bind(anchor.ProjectID), member: query.bind(anchor.access.memberID()), admin: query.bind(anchor.access.admin),
+		peerTable: query.peerTable, linkTable: query.localLinkTable,
+	}, anchor.ID, query.bind)
 }
 
 type relatedViewMappingParams struct {
@@ -182,7 +183,7 @@ func (query *relatedViewSQL) mappedCandidates(candidates string, columns []relat
 	), mapped_values AS (
 		SELECT linked.*,` + strings.Join(projection, ",") + `
 		FROM linked
-		JOIN records r ON (r.tenant_id,r.project_id,r.id) = ($1,linked.project_id,linked.id)
+		JOIN ` + query.peerTable + ` r ON (r.tenant_id,r.project_id,r.id) = ($1,linked.project_id,linked.id)
 		JOIN accessible_projects project ON project.id = linked.project_id
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = (r.tenant_id,r.project_id,r.type_id)
 		JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision) = (r.tenant_id,r.project_id,r.config_revision)

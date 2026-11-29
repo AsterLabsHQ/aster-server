@@ -30,8 +30,10 @@ func (s service) panoramaView(ctx kratoshttp.Context, actor store.Principal) err
 	return ctx.JSON(http.StatusOK, item)
 }
 
+const maxPanoramaViewJSONBody = 1 << 20
+
 func (s service) createPanoramaView(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaViewInput](ctx, maxPanoramaWorkloadJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.PanoramaViewInput](ctx, maxPanoramaViewJSONBody, func(raw []byte) error {
 		return validatePanoramaViewJSON(raw, true)
 	})
 	if !ok {
@@ -45,7 +47,7 @@ func (s service) createPanoramaView(ctx kratoshttp.Context, actor store.Principa
 }
 
 func (s service) updatePanoramaView(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaViewInput](ctx, maxPanoramaWorkloadJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.PanoramaViewInput](ctx, maxPanoramaViewJSONBody, func(raw []byte) error {
 		return validatePanoramaViewJSON(raw, false)
 	})
 	if !ok {
@@ -141,7 +143,7 @@ func validatePanoramaViewJSON(raw []byte, create bool) error {
 			hasRecords = true
 			return validatePanoramaViewSeedJSON(value)
 		case "sources":
-			return visitPanoramaViewArray(value, 20, validatePanoramaViewSourceJSON)
+			return visitPanoramaViewArray(value, store.MaxPanoramaSources, validatePanoramaViewSourceJSON)
 		case "columns":
 			return visitPanoramaViewArray(value, 20, validatePanoramaViewColumnJSON)
 		case "defaultOperations":
@@ -188,7 +190,7 @@ func validatePanoramaViewColumnJSON(raw json.RawMessage) error {
 	}
 	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		if name == "mappings" {
-			return visitPanoramaViewArray(value, 20, func(mapping json.RawMessage) error {
+			return visitPanoramaViewArray(value, store.MaxPanoramaSources, func(mapping json.RawMessage) error {
 				return validateObjectProperties(mapping, "projectId", "typeId", "fieldId")
 			})
 		}

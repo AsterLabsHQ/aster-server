@@ -76,6 +76,9 @@ func (s *Store) runLocalRelatedViewAttach(ctx context.Context, actor Principal, 
 				return err
 			}
 		}
+		if err := requireLocalRelatedViewWriteFilter(ctx, access, anchorID, revision, guard.ViewID, recordIDs); err != nil {
+			return err
+		}
 		if previewHash == "" {
 			return errLocalRelatedViewAttachPreviewComplete
 		}

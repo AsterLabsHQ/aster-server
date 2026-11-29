@@ -92,9 +92,13 @@ type recordGroupAccess struct {
 	ids    []string
 }
 
-func loadRecordAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
-	access := recordAccess{tx: tx, actor: actor, projectID: projectID, fieldAccess: make(map[string]map[string]recordFieldAccess),
+func newRecordAccess(tx *sql.Tx, actor Principal, projectID string) recordAccess {
+	return recordAccess{tx: tx, actor: actor, projectID: projectID, fieldAccess: make(map[string]map[string]recordFieldAccess),
 		groupAccess: &recordGroupAccess{}, formulaAccess: &recordFormulaAccess{}, roleDefaults: &recordRoleDefaultsSnapshot{}}
+}
+
+func loadRecordAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
+	access := newRecordAccess(tx, actor, projectID)
 	if actor.IsApplication() {
 		_, err := applicationProjectRevision(ctx, tx, actor, projectID, "", false)
 		return access, err

@@ -80,8 +80,16 @@ func (layout *SpaceDetailLayout) clone() *SpaceDetailLayout {
 		tab.RelatedViews = slices.Clone(tab.RelatedViews)
 		for j := range tab.RelatedViews {
 			view := &tab.RelatedViews[j]
+			view.NameTemplate = slices.Clone(view.NameTemplate)
+			view.DefaultOperations = cloneRelatedViewDefaultOperations(view.DefaultOperations, nil)
+			if view.Collaborators != nil {
+				collaborators := *view.Collaborators
+				collaborators.RoleIDs = slices.Clone(collaborators.RoleIDs)
+				view.Collaborators = &collaborators
+			}
 			view.Sources = slices.Clone(view.Sources)
 			for k := range view.Sources {
+				view.Sources[k].WorkflowIDs = slices.Clone(view.Sources[k].WorkflowIDs)
 				view.Sources[k].Filter = cloneRecordFilter(view.Sources[k].Filter, nil)
 				view.Sources[k].CrossSpaceFilter = cloneCrossSpaceRelatedViewFilter(view.Sources[k].CrossSpaceFilter)
 			}

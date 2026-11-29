@@ -1,0 +1,137 @@
+package store_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.CreateSpace(ctx, admin, "候选使用已保存筛选")
+	must(t, err)
+	const viewID, formID, sourceID, primaryRelation, preferredRelation = "followups", "detail", "primary", "followup", "preferred-followup"
+	view := store.SpaceDetailRelatedView{
+		ID: viewID, Name: "跟踪", Collaborators: &store.SpaceRelatedViewCollaborators{AnyMember: true},
+		Sources: []store.SpaceDetailRelatedViewSource{
+			{ID: "preferred", Name: "优先来源", RelationID: preferredRelation, Direction: "outbound"},
+			{ID: sourceID, Name: "可挂接来源", RelationID: primaryRelation, Direction: "outbound",
+				Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}},
+		},
+		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
+			Mappings: []store.SpaceRelatedViewColumnMapping{
+				{SourceID: "preferred", FieldID: "alternate-review"}, {SourceID: sourceID, FieldID: "review"},
+			}}},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
+			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{{FieldID: "review"}, {FieldID: "alternate-review"}}},
+		},
+		Fields: []store.SpaceField{
+			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
+			{ID: "alternate-review", Key: "alternate-review", Name: "优先评审", Kind: "text"},
+		},
+		Relations: []store.Relation{
+			{ID: primaryRelation, Name: "跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
+			{ID: preferredRelation, Name: "优先跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
+		},
+		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
+			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "items", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view}}}}}},
+	})
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "候选评审", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "请求"}, "")
+	must(t, err)
+	issue := func(title, review, alternate string) store.Record {
+		t.Helper()
+		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
+			Values: map[string]json.RawMessage{
+				"review": json.RawMessage(`"` + review + `"`), "alternate-review": json.RawMessage(`"` + alternate + `"`),
+			},
+		}, "")
+		must(t, err)
+		return row
+	}
+	old := issue("pick oldest", "include", "exclude")
+	adjustable := issue("pick adjustable", "exclude", "exclude")
+	newest := issue("pick newest", "include", "exclude")
+	preferred := issue("pick rejected by prior edge", "include", "exclude")
+	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: preferred.ID})
+	must(t, err)
+	for i := range 50 {
+		issue(fmt.Sprintf("padding %d", i), "include", "include")
+	}
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	operations := &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
+		{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
+		{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"pick"`)},
+	}}}
+	settings, err := repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: operations,
+	})
+	must(t, err)
+	list := func(input store.RecordLinkCandidateQuery) store.RecordLinkCandidatePage {
+		t.Helper()
+		page, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, input)
+		must(t, err)
+		return page
+	}
+	counts := func() [2]int {
+		t.Helper()
+		var count [2]int
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM record_links WHERE (tenant_id,project_id)=($1,$2)),
+			(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2))`, editor.TenantID, project.ID).Scan(&count[0], &count[1]))
+		return count
+	}
+	before := counts()
+	request := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
+	empty := list(request)
+	if len(empty.Items) != 0 || empty.NextCursor == "" {
+		t.Fatalf("page of rejected raw candidates lost its continuation: %+v", empty)
+	}
+	request.Cursor = empty.NextCursor
+	first := list(request)
+	if len(first.Items) != 1 || first.Items[0].ID != newest.ID || first.NextCursor == "" {
+		t.Fatalf("first candidate was not from the prospective selected edge: %+v", first)
+	}
+	request.Cursor = first.NextCursor
+	last := list(request)
+	if len(last.Items) != 1 || last.Items[0].ID != old.ID || last.NextCursor != "" {
+		t.Fatalf("bounded window skipped a later candidate or failed to honor existing preferred source: %+v", last)
+	}
+	planned := list(store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 10, Search: "pick", Adjustable: true})
+	var ids []string
+	for _, candidate := range planned.Items {
+		ids = append(ids, candidate.ID)
+		if candidate.RequiresAdjustment != (candidate.ID == adjustable.ID) {
+			t.Fatalf("wrong prospective adjustment classification: %+v", candidate)
+		}
+	}
+	if !slices.Equal(ids, []string{newest.ID, adjustable.ID, old.ID}) || planned.NextCursor != "" || !planned.AdjustmentSearchAvailable {
+		t.Fatalf("saved filtering ignored the planned source patch or first readable column: %+v", planned)
+	}
+	after, err := repo.Record(ctx, editor, project.ID, adjustable.ID)
+	must(t, err)
+	if got := counts(); got != before || after.Revision != adjustable.Revision || string(after.Values["review"]) != `"exclude"` {
+		t.Fatalf("candidate selection changed persistent state: %+v, before=%v after=%v", after, before, got)
+	}
+	_, err = repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, ExpectedRevision: settings.Revision, ResetToDefaults: true,
+	})
+	must(t, err)
+	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, request)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+}

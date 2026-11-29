@@ -79,6 +79,7 @@ type Field struct {
 	Key            string               `json:"key"`
 	Name           string               `json:"name"`
 	HelpText       string               `json:"helpText,omitempty"`
+	HelpLinks      []FieldHelpLink      `json:"helpLinks,omitempty"`
 	Kind           string               `json:"kind"`
 	Required       bool                 `json:"required"`
 	Options        []Option             `json:"options,omitempty"`

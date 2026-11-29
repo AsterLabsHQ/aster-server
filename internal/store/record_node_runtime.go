@@ -283,7 +283,7 @@ func (access recordAccess) previewRecordNodeBatchAction(ctx context.Context, con
 			return err
 		}
 	}
-	if err := access.checkBatchRecordCandidate(ctx, mutation.record); err != nil {
+	if err := access.checkProspectiveRecordAudience(ctx, mutation.record); err != nil {
 		return err
 	}
 	fieldIDs := changedRecordFields(before.Values, mutation.record.Values)

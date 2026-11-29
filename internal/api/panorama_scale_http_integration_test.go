@@ -1,0 +1,235 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
+	const (
+		sourceCount = 200
+		routeLimit  = 10 * time.Second
+		typeID      = "ticket-panorama"
+		stateField  = "state-panorama"
+		rankField   = "rank-panorama"
+		rankColumn  = "release-order"
+		viewsPath   = "/open/v1/panorama-views"
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	repo := store.New(workItemConfigurationHTTPDB(t, ctx))
+	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+		Slug: "panorama-scope", Name: "全景视图容量验收", AdminLogin: "panorama-owner", AdminName: "视图管理员",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	member, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
+		Kind: "human", Name: "发布协调员", Login: "panorama-coordinator",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := func(memberID string) string {
+		t.Helper()
+		actor := store.Principal{TenantID: owner.TenantID, MemberID: memberID}
+		token, err := repo.IssueMemberAccessToken(ctx, actor, memberID, store.IssueMemberAccessTokenInput{Name: "saved Panorama acceptance"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "Bearer " + token.Token
+	}
+	adminAuth, editorAuth := auth(owner.MemberID), auth(member.ID)
+	home, err := repo.CreateSpace(ctx, owner, "发布协调空间")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetSpaceMember(ctx, owner, home.ID, member.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	delivery, err := repo.CreateSpace(ctx, owner, "交付项目空间")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := repo.SaveSpaceDraft(ctx, owner, delivery.ID, workItemDeliveryDefinition("panorama", "发布检查", "选择本项目的交付状态。"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := repo.PublishSpaceDraft(ctx, owner, delivery.ID, draft.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type expectedRecord struct {
+		projectID string
+		recordID  string
+		rank      string
+	}
+	sources := make([]store.PanoramaViewSource, 0, sourceCount+1)
+	mappings := make([]store.PanoramaViewColumnMapping, 0, sourceCount+1)
+	expected := make([]expectedRecord, 0, sourceCount*2)
+	filter := &store.RecordQueryFilter{FieldID: stateField, Operator: "eq", Value: json.RawMessage(`"done-panorama"`)}
+	seedRecord := func(projectID, rank, state string) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, owner, projectID, store.CreateRecordInput{
+			TypeID: typeID, Title: "容量发布 " + rank, Values: map[string]json.RawMessage{
+				stateField: json.RawMessage(`"` + state + `"`), rankField: json.RawMessage(rank),
+			},
+		}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	for i := range sourceCount + 1 {
+		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+			Name: fmt.Sprintf("发布项目 %03d", i+1), SpaceID: delivery.ID, SpaceReleaseRevision: release.Revision,
+		})
+		if err != nil {
+			t.Fatalf("create project %d: %v", i+1, err)
+		}
+		sources = append(sources, store.PanoramaViewSource{ProjectID: project.ID, TypeID: typeID, Filter: filter})
+		mappings = append(mappings, store.PanoramaViewColumnMapping{ProjectID: project.ID, TypeID: typeID, FieldID: rankField})
+		if i == sourceCount {
+			seedRecord(project.ID, "0", "done-panorama")
+			continue
+		}
+		if _, err := repo.SetProjectMember(ctx, owner, project.ID, member.ID, "viewer"); err != nil {
+			t.Fatalf("grant source project %d: %v", i+1, err)
+		}
+		for offset := range 2 {
+			rank := strconv.Itoa(i*2 + offset + 1)
+			record := seedRecord(project.ID, rank, "done-panorama")
+			expected = append(expected, expectedRecord{project.ID, record.ID, rank})
+		}
+		if i == 0 || i == sourceCount-1 {
+			seedRecord(project.ID, "-1", "later-panorama")
+		}
+	}
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
+	if err := api.Register(handler, repo, api.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	server.Client().Timeout = routeLimit
+	h := configurationHTTP{t, ctx, server}
+	input := store.PanoramaViewInput{
+		Name: "发布全景 200 个来源", SpaceID: home.ID, Visibility: "shared", Scope: "condition", Sort: "created_desc",
+		Sources:           sources[:sourceCount],
+		Columns:           []store.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings[:sourceCount]}},
+		DefaultOperations: &store.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "asc"},
+	}
+	overSources := input
+	overSources.Sources, overSources.Columns, overSources.DefaultOperations = sources, nil, nil
+	h.expectProblem(http.MethodPost, viewsPath, adminAuth, overSources, http.StatusBadRequest, "invalid_json")
+	overMappings := input
+	overMappings.Columns = []store.PanoramaViewColumn{{ID: rankColumn, Name: "发布顺序", Mappings: mappings}}
+	h.expectProblem(http.MethodPost, viewsPath, adminAuth, overMappings, http.StatusBadRequest, "invalid_json")
+	start := time.Now()
+	view := configurationHTTPDecode[store.PanoramaView](h, http.MethodPost, viewsPath, adminAuth, input, http.StatusCreated)
+	t.Logf("saved Panorama creation across %d sources: %v", sourceCount, time.Since(start))
+	viewPath := viewsPath + "/" + view.ID
+	queryPath := viewPath + "/records:query"
+	checkDefinition := func(action string, definition store.PanoramaView, count, unavailable int, direction string) {
+		t.Helper()
+		if definition.ID != view.ID || !definition.CanEdit || len(definition.Sources) != count || definition.UnavailableSources != unavailable ||
+			len(definition.Columns) != 1 || len(definition.Columns[0].Mappings) != count ||
+			definition.DefaultOperations == nil || definition.DefaultOperations.SortDirection != direction {
+			t.Fatalf("%s returned the wrong saved definition scope: sources=%d unavailable=%d columns=%d defaults=%+v",
+				action, len(definition.Sources), definition.UnavailableSources, len(definition.Columns), definition.DefaultOperations)
+		}
+		seen := make(map[string]bool, count)
+		for _, source := range definition.Sources {
+			if seen[source.ProjectID] || source.TypeID != typeID || source.Filter == nil || source.Filter.FieldID != stateField {
+				t.Fatalf("%s returned a duplicate or malformed source: %+v", action, source)
+			}
+			seen[source.ProjectID] = true
+		}
+		mapped := make(map[string]bool, count)
+		for _, mapping := range definition.Columns[0].Mappings {
+			if !seen[mapping.ProjectID] || mapped[mapping.ProjectID] || mapping.TypeID != typeID || mapping.FieldID != rankField {
+				t.Fatalf("%s returned an unexpected mapping: %+v", action, mapping)
+			}
+			mapped[mapping.ProjectID] = true
+		}
+	}
+	checkDefinition("create", view, sourceCount, 0, "asc")
+	start = time.Now()
+	reloaded := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	t.Logf("saved Panorama detail across %d sources: %v", sourceCount, time.Since(start))
+	checkDefinition("reload", reloaded, sourceCount, 0, "asc")
+	if view.Revision != 1 || reloaded.Revision != view.Revision || reloaded.Columns[0].OperationsKind != "number" {
+		t.Fatalf("unexpected initial saved view revisions %d and %d or column kind %q",
+			view.Revision, reloaded.Revision, reloaded.Columns[0].OperationsKind)
+	}
+
+	baseQuery := store.PanoramaViewQueryInput{Search: "容量发布", Limit: 100}
+	read := func(step string, revision int64, ordered []expectedRecord, pages int) store.PanoramaViewQueryInput {
+		t.Helper()
+		query, continuation := baseQuery, baseQuery
+		for pageIndex := range pages {
+			begin := pageIndex * baseQuery.Limit
+			end := min(begin+baseQuery.Limit, len(ordered))
+			start := time.Now()
+			page := configurationHTTPDecode[store.PanoramaViewPage](h, http.MethodPost, queryPath, editorAuth, query, http.StatusOK)
+			t.Logf("saved Panorama %s page %d (%d rows): %v", step, pageIndex+1, len(page.Items), time.Since(start))
+			if page.ViewRevision != revision || len(page.Items) != end-begin || (page.NextCursor != "") != (end < len(ordered)) {
+				t.Fatalf("%s page %d has wrong revision, count or continuation: viewRevision=%d items=%d continuation=%t",
+					step, pageIndex+1, page.ViewRevision, len(page.Items), page.NextCursor != "")
+			}
+			for offset, want := range ordered[begin:end] {
+				got := page.Items[offset]
+				if got.Project.ID != want.projectID || got.Record.ID != want.recordID || got.Record.TypeID != typeID ||
+					got.Record.CanEdit || got.DisplayValues[rankColumn] != want.rank || got.StatusName != "待处理" {
+					t.Fatalf("%s returned incorrect ordered/projected row %d: %+v", step, begin+offset+1, got)
+				}
+			}
+			query.Cursor = page.NextCursor
+			if pageIndex == 0 {
+				continuation.Cursor = page.NextCursor
+			}
+		}
+		return continuation
+	}
+	originalCursor := read("ascending", view.Revision, expected, 4)
+	input.Name, input.Revision = "发布全景降序", view.Revision
+	input.DefaultOperations = &store.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "desc"}
+	start = time.Now()
+	updated := configurationHTTPDecode[store.PanoramaView](h, http.MethodPut, viewPath, adminAuth, input, http.StatusOK)
+	t.Logf("saved Panorama update across %d sources: %v", sourceCount, time.Since(start))
+	reloaded = configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	checkDefinition("updated reload", reloaded, sourceCount, 0, "desc")
+	if updated.Revision != view.Revision+1 || reloaded.Revision != updated.Revision || reloaded.Name != input.Name {
+		t.Fatalf("saved update was not durably reloaded at its new revision: update=%d reload=%d name=%q", updated.Revision, reloaded.Revision, reloaded.Name)
+	}
+	h.expectProblem(http.MethodPost, queryPath, editorAuth, originalCursor, http.StatusConflict, "stale_query_cursor")
+	slices.Reverse(expected)
+	preRevoke := read("descending", updated.Revision, expected, 1)
+	revoked := sources[sourceCount-1].ProjectID
+	h.request(http.MethodDelete, "/open/v1/projects/"+revoked+"/members/"+member.ID, adminAuth, nil, http.StatusNoContent)
+	h.expectProblem(http.MethodPost, queryPath, editorAuth, preRevoke, http.StatusConflict, "stale_query_cursor")
+	lost := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
+	checkDefinition("after source authorization loss", lost, sourceCount-1, 1, "desc")
+	if lost.Revision != updated.Revision || slices.ContainsFunc(lost.Sources, func(source store.PanoramaViewSource) bool {
+		return source.ProjectID == revoked
+	}) {
+		t.Fatalf("source authorization loss leaked the project or mutated the saved view: revision=%d", lost.Revision)
+	}
+	full := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, adminAuth, nil, http.StatusOK)
+	checkDefinition("owner after reader authorization loss", full, sourceCount, 0, "desc")
+	read("after revocation", updated.Revision, expected[2:], 4)
+}

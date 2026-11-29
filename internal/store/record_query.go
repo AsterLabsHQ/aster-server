@@ -181,11 +181,17 @@ func loadRecordQueryView(ctx context.Context, access recordAccess, id string) (S
 	return view, err
 }
 
+func normalizeRecordQuerySearch(value string) (string, bool) {
+	search := strings.TrimSpace(value)
+	return search, utf8.ValidString(search) && utf8.RuneCountInString(search) <= 200 && !strings.ContainsRune(search, 0)
+}
+
 func normalizeRecordQuery(input *RecordQueryInput) error {
-	input.Search = strings.TrimSpace(input.Search)
-	if !utf8.ValidString(input.Search) || utf8.RuneCountInString(input.Search) > 200 || strings.ContainsRune(input.Search, 0) {
+	search, ok := normalizeRecordQuerySearch(input.Search)
+	if !ok {
 		return invalid("invalid_record_query", "搜索词最多 200 字")
 	}
+	input.Search = search
 	if input.DisplayCode != "" {
 		if _, _, ok := parseRecordDisplayCode(input.DisplayCode); !ok {
 			return invalid("invalid_record_query", "展示编号须为大写前缀加正整数，例如 REQ-1042")

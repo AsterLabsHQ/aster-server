@@ -11,7 +11,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-// View saves and timeline queries can each carry 20 sources with up to 100 node IDs per source.
 const maxPanoramaWorkloadJSONBody = 1 << 19
 
 var panoramaWorkloadPreferenceProperties = []string{
@@ -61,7 +60,7 @@ func validateWorkloadTimelineJSON(raw []byte, savedView bool) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if err := validatePanoramaMetricDateRangeJSON(fields["dateRange"]); err != nil {
+	if err := validateFieldDateRangeJSON(fields["dateRange"]); err != nil {
 		return err
 	}
 	if err := validatePanoramaWorkloadPreferences(fields, false); err != nil {
@@ -145,8 +144,8 @@ func validatePanoramaWorkloadNodeFiltersJSON(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &entries); err != nil {
 		return err
 	}
-	if len(entries) == 0 || len(entries) > 20 {
-		return errors.New("nodeFilters must contain 1 to 20 source pairs")
+	if len(entries) == 0 || len(entries) > store.MaxPanoramaSources {
+		return errors.New("nodeFilters must contain 1 to 200 source pairs")
 	}
 	seen := make(map[[2]string]bool, len(entries))
 	for _, entry := range entries {

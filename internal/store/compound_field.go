@@ -14,43 +14,48 @@ const (
 )
 
 type CompoundFieldChild struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	HelpText string   `json:"helpText,omitempty"`
-	Kind     string   `json:"kind"`
-	Required bool     `json:"required,omitempty"`
-	Options  []Option `json:"options,omitempty"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	HelpText  string          `json:"helpText,omitempty"`
+	HelpLinks []FieldHelpLink `json:"helpLinks,omitempty"`
+	Kind      string          `json:"kind"`
+	Required  bool            `json:"required,omitempty"`
+	Options   []Option        `json:"options,omitempty"`
 }
 
 func (child CompoundFieldChild) asField() Field {
-	return Field{ID: child.ID, Name: child.Name, HelpText: child.HelpText, Kind: child.Kind, Required: child.Required, Options: child.Options}
+	return Field{ID: child.ID, Name: child.Name, HelpText: child.HelpText, HelpLinks: child.HelpLinks,
+		Kind: child.Kind, Required: child.Required, Options: child.Options}
 }
 
 func cloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
 	cloned := slices.Clone(children)
 	for i := range cloned {
 		cloned[i].Options = slices.Clone(cloned[i].Options)
+		cloned[i].HelpLinks = slices.Clone(cloned[i].HelpLinks)
 	}
 	return cloned
 }
 
 func equalCompoundChildren(left, right []CompoundFieldChild) bool {
 	return slices.EqualFunc(left, right, func(a, b CompoundFieldChild) bool {
-		return a.ID == b.ID && a.Name == b.Name && a.HelpText == b.HelpText && a.Kind == b.Kind && a.Required == b.Required && slices.Equal(a.Options, b.Options)
+		return a.ID == b.ID && a.Name == b.Name && a.HelpText == b.HelpText && slices.Equal(a.HelpLinks, b.HelpLinks) &&
+			a.Kind == b.Kind && a.Required == b.Required && slices.Equal(a.Options, b.Options)
 	})
 }
 
-func compoundChildrenHaveHelpText(children []CompoundFieldChild) bool {
-	return slices.ContainsFunc(children, func(child CompoundFieldChild) bool { return child.HelpText != "" })
+func compoundChildrenHaveHelp(children []CompoundFieldChild) bool {
+	return slices.ContainsFunc(children, func(child CompoundFieldChild) bool { return child.HelpText != "" || len(child.HelpLinks) != 0 })
 }
 
-func redactCompoundChildHelpText(children []CompoundFieldChild) []CompoundFieldChild {
-	if !compoundChildrenHaveHelpText(children) {
+func redactCompoundChildHelp(children []CompoundFieldChild) []CompoundFieldChild {
+	if !compoundChildrenHaveHelp(children) {
 		return children
 	}
 	children = slices.Clone(children)
 	for i := range children {
 		children[i].HelpText = ""
+		children[i].HelpLinks = nil
 	}
 	return children
 }
@@ -81,6 +86,11 @@ func normalizeCompoundField(field *Field) error {
 		if err := normalizeFieldHelpText(&child.HelpText); err != nil {
 			return err
 		}
+		helpLinks, err := normalizeFieldHelpLinks(child.HelpLinks)
+		if err != nil {
+			return err
+		}
+		child.HelpLinks = helpLinks
 		seen[child.ID] = true
 		if child.Kind == compoundFieldKind || child.Kind == attachmentFieldKind || child.Kind == formulaFieldKind {
 			return invalid("invalid_compound_field", "复合字段的子字段暂不支持复合、附件或公式类型")

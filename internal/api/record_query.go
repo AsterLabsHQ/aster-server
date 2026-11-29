@@ -140,6 +140,10 @@ func validateBusinessLineFilterJSON(raw json.RawMessage) error {
 }
 
 func validateRecordFilterJSON(raw []byte, depth int, nodes *int) error {
+	return validateRecordFilterWithAnchorJSON(raw, depth, nodes, false)
+}
+
+func validateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allowAnchor bool) error {
 	if depth > 4 || *nodes == 0 {
 		return errors.New("record filter exceeds its complexity limit")
 	}
@@ -154,13 +158,20 @@ func validateRecordFilterJSON(raw []byte, depth int, nodes *int) error {
 	for key, value := range fields {
 		switch key {
 		case "fieldId", "operator", "value":
+		case "anchorFieldId":
+			var fieldID, anchorFieldID, operator string
+			if !allowAnchor || len(fields) != 3 || json.Unmarshal(value, &anchorFieldID) != nil ||
+				json.Unmarshal(fields["fieldId"], &fieldID) != nil || json.Unmarshal(fields["operator"], &operator) != nil ||
+				!validIdentifier(fieldID) || !validIdentifier(anchorFieldID) || operator != "eq" {
+				return errors.New("anchorFieldId requires fieldId and operator eq in a related view source")
+			}
 		case "all", "any":
 			var children []json.RawMessage
 			if len(fields) != 1 || json.Unmarshal(value, &children) != nil || len(children) == 0 || len(children) > *nodes {
 				return errors.New("invalid record filter group")
 			}
 			for _, child := range children {
-				if err := validateRecordFilterJSON(child, depth+1, nodes); err != nil {
+				if err := validateRecordFilterWithAnchorJSON(child, depth+1, nodes, allowAnchor); err != nil {
 					return err
 				}
 			}

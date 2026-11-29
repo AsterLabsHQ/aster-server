@@ -153,10 +153,16 @@ func validApplicationPrincipal(actor Principal) bool {
 const liveApplicationActorCondition = ` AND i.tenant_id = $2 AND i.id = $3 AND i.application_id = $4`
 
 func (s *Store) ApplicationIdentity(ctx context.Context, actor Principal) (ApplicationIdentity, error) {
+	return liveApplicationIdentityForActor(ctx, s.db, actor)
+}
+
+func liveApplicationIdentityForActor(ctx context.Context, queries interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, actor Principal) (ApplicationIdentity, error) {
 	if !validApplicationPrincipal(actor) {
 		return ApplicationIdentity{}, invalidApplicationToken()
 	}
-	return scanLiveApplicationIdentity(s.db.QueryRowContext(ctx, liveApplicationIdentityQuery+liveApplicationActorCondition,
+	return scanLiveApplicationIdentity(queries.QueryRowContext(ctx, liveApplicationIdentityQuery+liveApplicationActorCondition,
 		actor.AppTokenDigest[:], actor.TenantID, actor.InstallationID, actor.AppID))
 }
 
@@ -177,12 +183,15 @@ func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, req
 			return err
 		}
 	}
-	identity, err := scanLiveApplicationIdentity(tx.QueryRowContext(ctx, liveApplicationIdentityQuery+liveApplicationActorCondition,
-		actor.AppTokenDigest[:], actor.TenantID, actor.InstallationID, actor.AppID))
+	identity, err := liveApplicationIdentityForActor(ctx, tx, actor)
 	if err != nil {
 		return err
 	}
-	if requiredScope != "" && !slices.Contains(identity.Scopes, requiredScope) {
+	return requireApplicationScope(identity.Scopes, requiredScope)
+}
+
+func requireApplicationScope(scopes []string, requiredScope string) error {
+	if requiredScope != "" && !slices.Contains(scopes, requiredScope) {
 		return &Error{Code: "insufficient_scope", Message: "应用访问令牌未获得此权限", Status: 403}
 	}
 	return nil

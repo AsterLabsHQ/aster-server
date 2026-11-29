@@ -18,7 +18,7 @@ type RecordForm struct {
 	RecordRevision                  int64                            `json:"recordRevision,omitempty"`
 	SchedulePlanRootID              string                           `json:"schedulePlanRootId,omitempty"`
 	Fields                          []RecordFormField                `json:"fields"`
-	DetailLayout                    *SpaceDetailLayout               `json:"detailLayout,omitempty"`
+	DetailLayout                    *RecordDetailLayout              `json:"detailLayout,omitempty"`
 	ConditionValues                 map[string]json.RawMessage       `json:"conditionValues,omitempty"`
 	RequiredRoleIDs                 []string                         `json:"requiredRoleIds"`
 	CanAssignRoles                  bool                             `json:"canAssignRoles"`
@@ -424,36 +424,19 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 		}
 		result.Fields = append(result.Fields, projected)
 	}
-	result.DetailLayout = projectRecordDetailLayout(detailLayout, result.Fields)
+	nameValues := make(map[string]string)
+	result.DetailLayout = projectRecordDetailLayout(detailLayout, result.Fields, record.Title, func(id string) string {
+		if !fieldReadableByID(readable, id) {
+			return ""
+		}
+		value, exists := nameValues[id]
+		if !exists {
+			value = relatedViewNameFieldValue(fields[id], record.Values[id])
+			nameValues[id] = value
+		}
+		return value
+	})
 	return result, nil
-}
-
-func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormField) *SpaceDetailLayout {
-	if layout == nil {
-		return nil
-	}
-	visibleFields := make(map[string]bool, len(fields))
-	for _, field := range fields {
-		visibleFields[field.ID] = true
-	}
-	result := &SpaceDetailLayout{}
-	for _, tab := range layout.Tabs {
-		projectedTab := SpaceDetailTab{ID: tab.ID, Name: tab.Name, Groups: []SpaceDetailGroup{},
-			RelatedViews: projectDetailRelatedViews(tab.RelatedViews)}
-		for _, group := range tab.Groups {
-			group.FieldIDs = filterReleaseItems(group.FieldIDs, func(id string) bool { return visibleFields[id] })
-			if len(group.FieldIDs) != 0 {
-				projectedTab.Groups = append(projectedTab.Groups, group)
-			}
-		}
-		if len(projectedTab.Groups)+len(projectedTab.RelatedViews) != 0 {
-			result.Tabs = append(result.Tabs, projectedTab)
-		}
-	}
-	if len(result.Tabs) == 0 {
-		return nil
-	}
-	return result
 }
 
 func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, form *RecordForm, policy SpaceBusinessLineForm,

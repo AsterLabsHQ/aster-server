@@ -1,0 +1,180 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	const formID, viewID, sourceID, relationID = "detail", "followups", "primary", "followup"
+	space, err := repo.CreateSpace(ctx, admin, "已保存筛选的关联视图")
+	must(t, err)
+	view := store.SpaceDetailRelatedView{ID: viewID, Name: "跟踪",
+		Columns:       []store.SpaceRelatedViewColumn{{Kind: "title"}},
+		Collaborators: &store.SpaceRelatedViewCollaborators{AnyMember: true},
+		Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本地结果", RelationID: relationID, Direction: "outbound",
+			Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}}},
+	}
+	const mergedViewID, preferredRelation = "merged-followups", "preferred-followup"
+	merged := store.SpaceDetailRelatedView{ID: mergedViewID, Name: "汇总跟踪", Collaborators: &store.SpaceRelatedViewCollaborators{},
+		Sources: []store.SpaceDetailRelatedViewSource{
+			{ID: "preferred", Name: "优先来源", RelationID: preferredRelation, Direction: "outbound"},
+			view.Sources[0],
+		},
+		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
+			Mappings: []store.SpaceRelatedViewColumnMapping{
+				{SourceID: "preferred", FieldID: "protected-review"}, {SourceID: sourceID, FieldID: "review"},
+			}}},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
+			{ID: "issue", Key: "issue", Name: "缺陷", RoleIDs: []string{"reviewer"},
+				FieldBindings: []store.SpaceFieldBinding{{FieldID: "review"}, {FieldID: "protected-review", ReadRoleIDs: []string{"reviewer"}}}},
+		},
+		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
+		Fields: []store.SpaceField{
+			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
+			{ID: "protected-review", Key: "protected-review", Name: "内部评审", Kind: "text"},
+		},
+		Relations: []store.Relation{
+			{ID: relationID, Name: "跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
+			{ID: preferredRelation, Name: "优先跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
+		},
+		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
+			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "items", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view, merged}}}}}},
+	})
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "跟踪项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "发布跟踪"}, "")
+	must(t, err)
+	issue := func(title, review string) store.Record {
+		t.Helper()
+		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title,
+			Values: map[string]json.RawMessage{"review": json.RawMessage(`"` + review + `"`)},
+		}, "")
+		must(t, err)
+		return row
+	}
+	good := issue("include-title existing", "include")
+	blocked := issue("excluded despite fitting the source", "include")
+	adjustable := issue("source adjustment alone cannot match", "exclude")
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
+		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+	preview, err := repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
+	must(t, err)
+	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 {
+		t.Fatalf("source adjustment was not planned: %+v", preview)
+	}
+	_, err = repo.PutRecordRelatedViewSettings(ctx, editor, project.ID, anchor.ID, viewID, store.RecordRelatedViewSettingsInput{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
+			Filter: &store.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"include-title"`)},
+		},
+	})
+	must(t, err)
+	const createKey = "saved-filter-create-rollback"
+	counts := func() [4]int {
+		t.Helper()
+		var result [4]int
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM records WHERE (tenant_id,project_id) = ($1,$2)),
+			(SELECT count(*) FROM record_links WHERE (tenant_id,project_id) = ($1,$2)),
+			(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id) = ($1,$2)),
+			(SELECT count(*) FROM idempotency_keys WHERE (tenant_id,project_id,key) = ($1,$2,$3))`,
+			editor.TenantID, project.ID, createKey).Scan(&result[0], &result[1], &result[2], &result[3]))
+		return result
+	}
+	before := counts()
+	writeMismatch := func(err error) {
+		t.Helper()
+		requireDomainError(t, err, http.StatusConflict, "related_view_saved_filter_mismatch")
+		if got := counts(); got != before {
+			t.Fatalf("mismatch committed a record, link, event or receipt: before %v, after %v", before, got)
+		}
+	}
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{good.ID, blocked.ID})
+	writeMismatch(err)
+	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, store.CreateRecordLinkFromViewInput{
+		ViewID: viewID, SourceID: sourceID, RecordID: blocked.ID, ExpectedConfigRevision: config.Revision,
+		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision,
+	})
+	writeMismatch(err)
+	_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
+	writeMismatch(err)
+	_, err = repo.ConfirmLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID}, preview.PreviewHash)
+	writeMismatch(err)
+	updated, err := repo.Record(ctx, editor, project.ID, adjustable.ID)
+	must(t, err)
+	if updated.Revision != adjustable.Revision || string(updated.Values["review"]) != `"exclude"` {
+		t.Fatalf("rejected confirmation changed existing fields: %+v", updated)
+	}
+	newIssue := store.CreateRecordInput{TypeID: "issue", Title: "excluded guarded create", ExpectedConfigRevision: &config.Revision,
+		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`)}, InitialLinks: []store.CreateRecordInitialLink{
+			{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID,
+				ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision},
+		},
+	}
+	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
+	writeMismatch(err)
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, guard, []string{good.ID})
+	must(t, err)
+	newIssue.Title = "include-title guarded create"
+	created, err := repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
+	must(t, err)
+
+	_, err = repo.CreateLink(ctx, editor, project.ID, store.CreateLinkInput{RelationID: relationID, SourceID: anchor.ID, TargetID: blocked.ID})
+	must(t, err)
+	newIssue.Title = "excluded direct create"
+	newIssue.InitialLinks = []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID}}
+	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, "")
+	must(t, err)
+	page, err := repo.ReadRecordRelatedView(ctx, editor, project.ID, anchor.ID, viewID, store.RecordPageQuery{})
+	must(t, err)
+	if len(page.Items) != 2 || !slices.Equal([]string{page.Items[0].RecordID, page.Items[1].RecordID}, []string{created.ID, good.ID}) {
+		t.Fatalf("saved membership was not enforced by displayed rows: %+v", page)
+	}
+
+	conflicting, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "不同来源给出不同判定",
+		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "protected-review": json.RawMessage(`"exclude"`)},
+	}, "")
+	must(t, err)
+	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: preferredRelation, SourceID: anchor.ID, TargetID: conflicting.ID})
+	must(t, err)
+	_, err = repo.PutRecordRelatedViewSettings(ctx, admin, project.ID, anchor.ID, mergedViewID, store.RecordRelatedViewSettingsInput{
+		ExpectedConfigRevision: config.Revision, ExpectedFormID: formID, Operations: &store.RecordRelatedViewOperations{
+			Filter: &store.RecordQueryFilter{FieldID: "decision", Operator: "eq", Value: json.RawMessage(`"include"`)},
+		},
+	})
+	must(t, err)
+	mergedGuard := guard
+	mergedGuard.ViewID = mergedViewID
+	before = counts()
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, admin, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
+	writeMismatch(err)
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
+	must(t, err)
+	adminPage, err := repo.ReadRecordRelatedView(ctx, admin, project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
+	must(t, err)
+	viewerPage, err := repo.ReadRecordRelatedView(ctx, editor, project.ID, anchor.ID, mergedViewID, store.RecordPageQuery{})
+	must(t, err)
+	includes := func(page store.RecordRelatedViewPage) bool {
+		return slices.ContainsFunc(page.Items, func(row store.RecordRelatedViewItem) bool { return row.RecordID == conflicting.ID })
+	}
+	if includes(adminPage) || !includes(viewerPage) {
+		t.Fatalf("guarded attachment and merged view disagree on the first readable column: admin %+v, editor %+v", adminPage, viewerPage)
+	}
+}

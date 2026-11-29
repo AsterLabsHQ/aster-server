@@ -162,16 +162,22 @@ func (s *Store) QueryPanoramaView(ctx context.Context, actor Principal, viewID s
 }
 
 func loadPanoramaQuerySources(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, includeProject bool) ([]panoramaQuerySource, error) {
-	sources := make([]panoramaQuerySource, 0, len(view.Sources))
-	for _, source := range view.Sources {
-		access, kind, revision, err := panoramaViewSourceAccess(ctx, tx, actor, source)
-		if err != nil {
-			if panoramaSourceUnavailable(err) {
-				continue
-			}
-			return nil, err
+	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor, view.Sources, includeProject)
+	if err != nil {
+		return nil, err
+	}
+	type fieldMapping struct{ columnID, fieldID string }
+	mappingsBySource := make(map[[2]string][]fieldMapping, len(catalog))
+	for _, column := range view.Columns {
+		for _, mapping := range column.Mappings {
+			key := [2]string{mapping.ProjectID, mapping.TypeID}
+			mappingsBySource[key] = append(mappingsBySource[key], fieldMapping{columnID: column.ID, fieldID: mapping.FieldID})
 		}
-		entry := panoramaQuerySource{source: source, access: access, configRevision: revision, typeName: kind.Name,
+	}
+	sources := make([]panoramaQuerySource, 0, len(catalog))
+	for _, metadata := range catalog {
+		source, kind := metadata.source, metadata.kind
+		entry := panoramaQuerySource{source: source, access: metadata.access, configRevision: metadata.revision, typeName: kind.Name,
 			operationsDisallowed: kind.Visibility == participantsRecordVisibility || len(kind.ReadGroupIDs) != 0,
 			teamWorkloadEnabled:  kind.ActionPolicy != nil && kind.ActionPolicy.TeamWorkload != nil,
 			overallSchedule:      kind.OverallSchedule, isTask: kind.IsTask}
@@ -179,27 +185,13 @@ func loadPanoramaQuerySources(ctx context.Context, tx *sql.Tx, actor Principal, 
 			entry.fixedViewID = view.ID
 		}
 		if includeProject {
-			var project projectRow
-			if err := tx.QueryRowContext(ctx, `SELECT `+projectRowColumns+`, CASE WHEN EXISTS (
-				SELECT 1 FROM space_effective_members member WHERE (member.tenant_id, member.space_id, member.member_id) =
-				(p.tenant_id, p.space_id, $3)) THEN space.name ELSE '' END
-			FROM projects p JOIN spaces space ON (space.tenant_id, space.id) = (p.tenant_id, p.space_id)
-			WHERE p.tenant_id = $1 AND p.id = $2`, actor.TenantID, source.ProjectID, actor.MemberID).
-				Scan(append(project.targets(), &entry.spaceName)...); err != nil {
-				return nil, err
-			}
-			entry.project = project.value()
+			entry.project, entry.spaceName = metadata.project, metadata.spaceName
 		}
 		fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
-		for _, column := range view.Columns {
-			for _, mapping := range column.Mappings {
-				if mapping.ProjectID == source.ProjectID && mapping.TypeID == source.TypeID {
-					field, exists := fields[mapping.FieldID]
-					if exists && panoramaFieldKind(field) == view.columnKinds[column.ID] {
-						entry.mappings = append(entry.mappings, panoramaQueryColumn{id: column.ID, field: field})
-					}
-					break
-				}
+		for _, mapping := range mappingsBySource[[2]string{source.ProjectID, source.TypeID}] {
+			field, exists := fields[mapping.fieldID]
+			if exists && panoramaFieldKind(field) == view.columnKinds[mapping.columnID] {
+				entry.mappings = append(entry.mappings, panoramaQueryColumn{id: mapping.columnID, field: field})
 			}
 		}
 		sources = append(sources, entry)

@@ -34,6 +34,14 @@ func relatedViewColumnDescriptor(column SpaceRelatedViewColumn, position int) Re
 	return RecordRelatedViewColumn{ID: column.Kind, Kind: column.Kind, Name: name, Position: position}
 }
 
+func configuredRelatedViewColumns(definitions []SpaceRelatedViewColumn) []RecordRelatedViewColumn {
+	columns := make([]RecordRelatedViewColumn, len(definitions))
+	for i, column := range definitions {
+		columns[i] = relatedViewColumnDescriptor(column, i)
+	}
+	return columns
+}
+
 func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkReadAnchor, rows []detailRelatedRow) ([]RecordRelatedViewItem, error) {
 	items := make([]RecordRelatedViewItem, len(rows))
 	if len(rows) == 0 {

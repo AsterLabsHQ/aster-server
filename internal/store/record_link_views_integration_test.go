@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -81,9 +82,10 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 	}
 	form, err := repo.RecordDetailForm(ctx, viewer, project.ID, anchor.ID)
 	must(t, err)
+	runtime, err := json.Marshal(form.DetailLayout)
+	must(t, err)
 	if form.DetailLayout == nil || len(form.DetailLayout.Tabs) != 1 || len(form.DetailLayout.Tabs[0].RelatedViews) != 2 ||
-		len(form.DetailLayout.Tabs[0].RelatedViews[0].Columns) != 1 || form.DetailLayout.Tabs[0].RelatedViews[0].Sources[0].Filter != nil ||
-		form.DetailLayout.Tabs[0].RelatedViews[1].Sources[0].Filter != nil {
+		len(form.DetailLayout.Tabs[0].RelatedViews[0].Columns) != 1 || bytes.Contains(runtime, []byte(`"filter"`)) {
 		t.Fatalf("related-only tab was lost or raw column or filter references escaped the form: %+v", form.DetailLayout)
 	}
 	first, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Limit: 1})

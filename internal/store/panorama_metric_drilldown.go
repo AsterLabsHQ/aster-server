@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -274,20 +275,21 @@ func (item *PanoramaMetricDrilldownItem) setContribution(projected *string, form
 func (plan panoramaMetricPlan) queryDrilldownRows(ctx context.Context, tx *sql.Tx, order recordQueryOrder, keys []*string,
 	measures []PanoramaMetricMeasure, formula bool, position panoramaViewCursor, limit int,
 ) ([]panoramaQueryRow, error) {
-	parts, args, err := plan.drilldownCandidateParts(ctx, order, keys, measures)
+	var anchor panoramaQueryRow
+	if position.ID != "" {
+		var err error
+		anchor, err = plan.lookupRecordDrilldownAnchor(ctx, tx, order, keys, measures, formula, position)
+		if err != nil {
+			return nil, err
+		}
+	}
+	candidates, contribution, args, err := plan.recordDrilldownCandidates(ctx, order, keys, measures, formula)
 	if err != nil {
 		return nil, err
 	}
 	query := &recordQueryStatement{args: args}
-	eligible, contribution := panoramaMetricDrilldownProjection(measures, formula, query.bind)
-	candidates := "WITH projected AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") +
-		"), candidates AS NOT MATERIALIZED (SELECT * FROM projected WHERE " + eligible + ")"
 	predicate := ""
 	if position.ID != "" {
-		anchor, err := lookupPanoramaOperationAnchor(ctx, tx, candidates, query.args, position, "NULL::text", contribution)
-		if err != nil {
-			return nil, err
-		}
 		predicate = "WHERE " + panoramaAfterAnchor(query, order, PanoramaViewOperations{}, panoramaOperationColumn{},
 			panoramaOperationColumn{}, anchor, position.ProjectID)
 	}
@@ -303,6 +305,55 @@ func (plan panoramaMetricPlan) queryDrilldownRows(ctx context.Context, tx *sql.T
 		COALESCE(r.business_line_id, ''), r.source_index, NULL::text, ` + contribution + `
 	FROM selected r ORDER BY ` + orderBy
 	return queryRows(ctx, tx, scanPanoramaOperationRow, statement, query.args...)
+}
+
+func (plan panoramaMetricPlan) lookupRecordDrilldownAnchor(ctx context.Context, tx *sql.Tx, order recordQueryOrder, keys []*string,
+	measures []PanoramaMetricMeasure, formula bool, position panoramaViewCursor,
+) (panoramaQueryRow, error) {
+	stale := conflict("stale_query_cursor", "分页位置已变更，请从首屏重新加载")
+	project := slices.IndexFunc(plan.sources, func(source panoramaQuerySource) bool { return source.source.ProjectID == position.ProjectID })
+	if project < 0 {
+		return panoramaQueryRow{}, stale
+	}
+	access := plan.sources[project].access
+	var typeID string
+	err := tx.QueryRowContext(ctx, `SELECT r.type_id FROM records r
+		WHERE (r.tenant_id,r.project_id,r.id) = ($1,$2,$3) AND r.archived_at IS NULL AND `+
+		recordVisibilitySQL("r", "$4", "$5"), access.actor.TenantID, access.projectID, position.ID, access.memberID(), access.admin).Scan(&typeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return panoramaQueryRow{}, stale
+	}
+	if err != nil {
+		return panoramaQueryRow{}, err
+	}
+	source := slices.IndexFunc(plan.sources, func(source panoramaQuerySource) bool {
+		return source.source.ProjectID == position.ProjectID && source.source.TypeID == typeID
+	})
+	if source < 0 {
+		return panoramaQueryRow{}, stale
+	}
+	// Reapply the same view, bucket and measure predicates to the anchor's
+	// authorized source without planning the entire panorama again.
+	plan.sources = plan.sources[source : source+1]
+	candidates, contribution, args, err := plan.recordDrilldownCandidates(ctx, order, keys, measures, formula)
+	if err != nil {
+		return panoramaQueryRow{}, err
+	}
+	return lookupPanoramaOperationAnchor(ctx, tx, candidates, args, position, "NULL::text", contribution)
+}
+
+func (plan panoramaMetricPlan) recordDrilldownCandidates(ctx context.Context, order recordQueryOrder, keys []*string,
+	measures []PanoramaMetricMeasure, formula bool,
+) (string, string, []any, error) {
+	parts, args, err := plan.drilldownCandidateParts(ctx, order, keys, measures)
+	if err != nil {
+		return "", "", nil, err
+	}
+	query := &recordQueryStatement{args: args}
+	eligible, contribution := panoramaMetricDrilldownProjection(measures, formula, query.bind)
+	candidates := "WITH projected AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") +
+		"), candidates AS NOT MATERIALIZED (SELECT * FROM projected WHERE " + eligible + ")"
+	return candidates, contribution, query.args, nil
 }
 
 func panoramaMetricDrilldownProjection(measures []PanoramaMetricMeasure, formula bool, bind func(any) string) (string, string) {
@@ -342,37 +393,38 @@ func (plan panoramaMetricPlan) drilldownCandidateParts(ctx context.Context, orde
 	measures []PanoramaMetricMeasure,
 ) ([]string, []any, error) {
 	parts := make([]string, 0, len(plan.sources))
-	var args []any
-	dimensions := metricDimensions(plan.input)
+	query := &recordQueryStatement{}
+	contributions, err := plan.drilldownContributionColumns(measures, query.bind)
+	if err != nil {
+		return nil, nil, err
+	}
+	var bucketPredicates strings.Builder
+	for i, dimension := range metricDimensions(plan.input) {
+		expression, kind := panoramaMetricDimensionExpression(dimension, plan.columns)
+		operand := "NULL"
+		if keys[i] != nil {
+			operand = (panoramaOperationColumn{kind: kind}).operand(query.bind, *keys[i])
+		}
+		bucketPredicates.WriteString(" AND " + expression + " IS NOT DISTINCT FROM " + operand)
+	}
+	projection := strings.Join(contributions, ", ")
+	bucket := bucketPredicates.String()
 	titleKey := "''::text"
 	if order.title {
 		titleKey = order.key
 	}
 	for index, source := range plan.sources {
 		relation, params, err := panoramaMappedCandidates(ctx, source, RecordQueryInput{Search: plan.input.Search},
-			plan.input.Filter, plan.columnIDs, plan.columns, len(args))
+			plan.input.Filter, plan.columnIDs, plan.columns, len(query.args))
 		if err != nil {
 			return nil, nil, err
-		}
-		query := &recordQueryStatement{args: append(args, params...)}
-		contributions, err := plan.drilldownContributionColumns(measures, query.bind)
-		if err != nil {
-			return nil, nil, err
-		}
-		for i, dimension := range dimensions {
-			expression, kind := panoramaMetricDimensionExpression(dimension, plan.columns)
-			operand := "NULL"
-			if keys[i] != nil {
-				operand = (panoramaOperationColumn{kind: kind}).operand(query.bind, *keys[i])
-			}
-			relation += " AND " + expression + " IS NOT DISTINCT FROM " + operand
 		}
 		parts = append(parts, `SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.created_at,
 			r.business_line_id, `+titleKey+` AS title_key, `+order.key+` AS base_key, `+strconv.Itoa(index)+` AS source_index,
-			`+strings.Join(contributions, ", ")+" "+relation)
-		args = query.args
+			`+projection+" "+relation+bucket)
+		query.args = append(query.args, params...)
 	}
-	return parts, args, nil
+	return parts, query.args, nil
 }
 
 func (plan panoramaMetricPlan) drilldownContributionColumns(measures []PanoramaMetricMeasure, bind func(any) string) ([]string, error) {
