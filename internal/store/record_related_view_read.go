@@ -32,15 +32,18 @@ type RecordRelatedViewItem struct {
 	SourceIDs     []string                   `json:"sourceIds"`
 	Values        map[string]json.RawMessage `json:"values"`
 	DisplayValues map[string]string          `json:"displayValues,omitempty"`
+	GroupKey      *string                    `json:"groupKey,omitempty"`
+	GroupLabel    string                     `json:"groupLabel,omitempty"`
 }
 
 type RecordRelatedViewPage struct {
-	Items          []RecordRelatedViewItem   `json:"items"`
-	Columns        []RecordRelatedViewColumn `json:"columns"`
-	FormID         string                    `json:"formId"`
-	AnchorRevision int64                     `json:"anchorRevision"`
-	ConfigRevision int64                     `json:"configRevision"`
-	NextCursor     string                    `json:"nextCursor,omitempty"`
+	Items            []RecordRelatedViewItem   `json:"items"`
+	Columns          []RecordRelatedViewColumn `json:"columns"`
+	OperationColumns []RecordRelatedViewColumn `json:"operationColumns,omitempty"`
+	FormID           string                    `json:"formId"`
+	AnchorRevision   int64                     `json:"anchorRevision"`
+	ConfigRevision   int64                     `json:"configRevision"`
+	NextCursor       string                    `json:"nextCursor,omitempty"`
 }
 
 type detailRelatedSource struct {
@@ -64,12 +67,29 @@ type detailRelatedPosition struct {
 
 type detailRelatedRow struct {
 	detailRelatedRecordKey
-	at        time.Time
-	sourceIDs []string
+	at         time.Time
+	sourceIDs  []string
+	groupKey   *string
+	groupLabel string
+	sortKey    *string
 }
 
 func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
 	input RecordPageQuery) (RecordRelatedViewPage, error) {
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input, nil)
+}
+
+func (s *Store) QueryRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
+	input RecordRelatedViewQuery) (RecordRelatedViewPage, error) {
+	operations, err := normalizeRecordRelatedViewOperations(input)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input.RecordPageQuery, &operations)
+}
+
+func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, projectID, recordID, viewID string,
+	input RecordPageQuery, operations *recordRelatedViewOperations) (RecordRelatedViewPage, error) {
 	limit, err := recordPageLimit(input.Limit)
 	if err != nil {
 		return RecordRelatedViewPage{}, err
@@ -95,18 +115,49 @@ func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, proj
 		return RecordRelatedViewPage{}, err
 	}
 	scope := crossSpaceCursorScope(actor, projectID, recordID, "", "", "detail_related_view", viewID)
-	position, err := decodeDetailRelatedPosition(input.Cursor, scope, graph)
+	activeOperations := operations != nil && operations.active()
+	var position detailRelatedPosition
+	var operationPosition relatedViewOperationCursor
+	var operationScope string
+	if activeOperations {
+		operationScope = operations.scope(scope)
+		operationPosition, err = decodeRelatedViewOperationCursor(input.Cursor, operationScope, graph)
+	} else {
+		position, err = decodeDetailRelatedPosition(input.Cursor, scope, graph)
+	}
 	if err != nil {
 		return RecordRelatedViewPage{}, err
 	}
-	rows, err := readDetailRelatedCandidates(ctx, anchor, sources, position, limit+1)
-	if err != nil {
-		return RecordRelatedViewPage{}, err
+	page := RecordRelatedViewPage{FormID: view.formID, AnchorRevision: anchor.Revision,
+		ConfigRevision: anchor.configRevision}
+	var rows []detailRelatedRow
+	if operations != nil {
+		base := newRelatedViewSQL(anchor)
+		candidates, err := base.candidates(sources)
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+		page.OperationColumns, err = discoverRelatedViewOperationColumns(ctx, base, candidates, view.definition.Columns, len(sources) > 0)
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+		if activeOperations {
+			rows, err = queryRecordRelatedViewOperations(ctx, base, candidates, view.definition.Columns, page.OperationColumns,
+				*operations, operationPosition, limit+1)
+			if err != nil {
+				return RecordRelatedViewPage{}, err
+			}
+		}
 	}
-	page := RecordRelatedViewPage{FormID: view.formID, AnchorRevision: anchor.Revision, ConfigRevision: anchor.configRevision}
+	if !activeOperations {
+		rows, err = readDetailRelatedCandidates(ctx, anchor, sources, position, limit+1)
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+	}
 	if len(rows) > limit {
 		last := rows[limit-1]
-		raw, err := json.Marshal(detailRelatedPosition{Version: 1, Scope: scope, Revision: graph, At: last.at, detailRelatedRecordKey: last.detailRelatedRecordKey})
+		raw, err := relatedViewContinuation(last, scope, operationScope, graph)
 		if err != nil {
 			return RecordRelatedViewPage{}, err
 		}
@@ -118,6 +169,15 @@ func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, proj
 		return RecordRelatedViewPage{}, err
 	}
 	return page, tx.Commit()
+}
+
+func relatedViewContinuation(row detailRelatedRow, scope, operationScope, graph string) ([]byte, error) {
+	if operationScope != "" {
+		return json.Marshal(relatedViewOperationCursor{Version: 2, Scope: operationScope, Graph: graph,
+			Digest: relatedViewOperationDigest(row), detailRelatedRecordKey: row.detailRelatedRecordKey})
+	}
+	return json.Marshal(detailRelatedPosition{Version: 1, Scope: scope, Revision: graph, At: row.at,
+		detailRelatedRecordKey: row.detailRelatedRecordKey})
 }
 
 func decodeDetailRelatedPosition(value, scope, graph string) (detailRelatedPosition, error) {
@@ -237,11 +297,16 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 	const order = ` ORDER BY r.created_at DESC, r.project_id COLLATE "C" DESC, r.id DESC`
 	if cross := source.cross; cross != nil {
 		actor := access.actor
-		projects, identity, _ := crossSpaceAccessibleProjects(actor)
+		projects, identity, member := crossSpaceAccessibleProjects(actor)
+		args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.templateID, anchor.flowKey, limit,
+			anchor.definitionProjectID, cross.selection.relationID, cross.selection.direction, position.ProjectID, at}
+		filter, err := crossSpaceRelatedViewFilterClause(cross.source.CrossSpaceFilter, member, &args)
+		if err != nil {
+			return nil, err
+		}
 		return queryRows(ctx, access.tx, scanDetailRelatedRow, `WITH `+projects+` `+projection+crossSpaceLinkReadFrom(actor)+`
-			AND ($13::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($13,$12::text COLLATE "C",$5::uuid))`+order+` LIMIT $8`,
-			actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.templateID, anchor.flowKey, limit,
-			anchor.definitionProjectID, cross.selection.relationID, cross.selection.direction, position.ProjectID, at)
+			AND ($13::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($13,$12::text COLLATE "C",$5::uuid))`+
+			filter+order+` LIMIT $8`, args...)
 	}
 	local := source.local
 	sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"

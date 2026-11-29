@@ -11,16 +11,17 @@ import (
 )
 
 type SpaceConfiguration struct {
-	Revision      int64               `json:"revision"`
-	Types         []SpaceType         `json:"types"`
-	Fields        []SpaceField        `json:"fields"`
-	Roles         []SpaceRole         `json:"roles"`
-	Relations     []Relation          `json:"relations"`
-	Workflows     []SpaceWorkflow     `json:"workflows"`
-	Forms         []SpaceForm         `json:"forms"`
-	Rollups       []SpaceRollup       `json:"rollups,omitempty"`
-	NodeResources []SpaceNodeResource `json:"nodeResources,omitempty"`
-	TaskResources []SpaceTaskResource `json:"taskResources,omitempty"`
+	Revision        int64                 `json:"revision"`
+	Types           []SpaceType           `json:"types"`
+	Fields          []SpaceField          `json:"fields"`
+	Roles           []SpaceRole           `json:"roles"`
+	Relations       []Relation            `json:"relations"`
+	Workflows       []SpaceWorkflow       `json:"workflows"`
+	Forms           []SpaceForm           `json:"forms"`
+	Rollups         []SpaceRollup         `json:"rollups,omitempty"`
+	AggregateFields []SpaceAggregateField `json:"aggregateFields,omitempty"`
+	NodeResources   []SpaceNodeResource   `json:"nodeResources,omitempty"`
+	TaskResources   []SpaceTaskResource   `json:"taskResources,omitempty"`
 }
 
 type SpaceType struct {
@@ -137,26 +138,44 @@ type SpaceDetailRelatedView struct {
 }
 
 type SpaceDetailRelatedViewSource struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	RelationID        string             `json:"relationId,omitempty"`
-	Direction         string             `json:"direction,omitempty"`
-	CrossSpaceFieldID string             `json:"crossSpaceFieldId,omitempty"`
-	Filter            *RecordQueryFilter `json:"filter,omitempty"`
+	ID                string                       `json:"id"`
+	Name              string                       `json:"name"`
+	RelationID        string                       `json:"relationId,omitempty"`
+	Direction         string                       `json:"direction,omitempty"`
+	CrossSpaceFieldID string                       `json:"crossSpaceFieldId,omitempty"`
+	Filter            *RecordQueryFilter           `json:"filter,omitempty"`
+	CrossSpaceFilter  *CrossSpaceRelatedViewFilter `json:"crossSpaceFilter,omitempty"`
 }
 
 type SpaceRelatedViewColumn struct {
-	Kind      string                          `json:"kind"`
-	ID        string                          `json:"id,omitempty"`
-	Name      string                          `json:"name,omitempty"`
-	FieldKind string                          `json:"fieldKind,omitempty"`
-	Mappings  []SpaceRelatedViewColumnMapping `json:"mappings,omitempty"`
+	Kind             string                          `json:"kind"`
+	AggregateFieldID string                          `json:"aggregateFieldId,omitempty"`
+	ID               string                          `json:"id,omitempty"`
+	Name             string                          `json:"name,omitempty"`
+	FieldKind        string                          `json:"fieldKind,omitempty"`
+	Mappings         []SpaceRelatedViewColumnMapping `json:"mappings,omitempty"`
 }
 
 type SpaceRelatedViewColumnMapping struct {
 	SourceID string `json:"sourceId"`
 	FieldID  string `json:"fieldId,omitempty"`
 	FieldKey string `json:"fieldKey,omitempty"`
+}
+
+type SpaceAggregateField struct {
+	ID        string                       `json:"id"`
+	Key       string                       `json:"key"`
+	Name      string                       `json:"name"`
+	FieldKind string                       `json:"fieldKind"`
+	Mappings  []SpaceAggregateFieldMapping `json:"mappings"`
+}
+
+type SpaceAggregateFieldMapping struct {
+	TypeID            string `json:"typeId,omitempty"`
+	FieldID           string `json:"fieldId,omitempty"`
+	AnchorTypeID      string `json:"anchorTypeId,omitempty"`
+	CrossSpaceFieldID string `json:"crossSpaceFieldId,omitempty"`
+	FieldKey          string `json:"fieldKey,omitempty"`
 }
 
 type SpaceDetailGroup struct {
@@ -269,6 +288,12 @@ func normalizeSpaceConfiguration(config *SpaceConfiguration) error {
 	}
 	resolveSpaceNodeResources(config)
 	if err := normalizeSpaceFlowAndRelations(config); err != nil {
+		return err
+	}
+	if err := normalizeSpaceAggregateFields(config.AggregateFields); err != nil {
+		return err
+	}
+	if err := validateSpaceAggregateReferences(config.Forms, spaceAggregateFieldsByID(config.AggregateFields)); err != nil {
 		return err
 	}
 	return normalizeSpaceRollups(config.Rollups)

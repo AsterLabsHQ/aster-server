@@ -6786,7 +6786,7 @@ paths:
         Templates that inherit members from parent workflow roles require a member caller.
         Published deliverable bindings can generate separate work items for a task or pinned workflow node in the same transaction. The caller needs ordinary create permission for the generated work items. A failure rolls back the source and all generated items, and an idempotent replay does not generate them again.
         Project defaults for the selected workflow's cross-project date rule presets take effect in the same transaction after the caller's current access and the complete scheduling scope are validated. When defaults apply, an application also needs work_items:read and editor grants for the affected projects. An idempotent replay does not apply the rules again.
-        Supply crossSpaceRelatedView and Idempotency-Key to create the work item from a cross-space related view in another project. The relation is resolved from the guarded anchor form and binding. The caller needs write access in both projects and update permission on the anchor. The new work item follows ordinary creation authorization, and the link must satisfy the approved definition, workflow, candidate scope and capacity. Any failure rolls back creation and link events. A required create field mapped to the same relation is fulfilled by the anchor.
+        Supply crossSpaceRelatedView and Idempotency-Key to create the work item from a cross-space related view in another project. The relation is resolved from the guarded anchor form and binding. The caller needs write access in both projects and update permission on the anchor. The new work item follows ordinary creation authorization and must match the selected source filter. The link must satisfy the approved definition, workflow, candidate scope and capacity. Any failure rolls back creation and link events. A required create field mapped to the same relation is fulfilled by the anchor.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -8282,7 +8282,7 @@ paths:
           schema: { $ref: '#/components/schemas/Id' }
         - name: sourceId
           in: query
-          description: Required with viewId. Selects a configured cross-space source.
+          description: Required with viewId. Selects a configured cross-space source and applies its conditions to already linked rows before paging.
           schema: { $ref: '#/components/schemas/Id' }
       responses:
         '200':
@@ -8297,7 +8297,7 @@ paths:
       operationId: createCrossSpaceRecordLink
       tags: [Records]
       summary: Link two existing work items across spaces
-      description: Requires write access in both projects plus ordinary update permission and visibility for both work items. Direction is determined by the anchor work item. Provide a direct relationId or the view guard returned by cross-space-link-candidates. With a view guard, the server resolves the relation from the current detail form and project binding and also requires work_items:read for applications. A shared-path scope requires current visibility of the intermediate work item and its project, including work_items:read for applications. A new edge rejected by either endpoint's adopted type availability or candidate scope returns 404 cross_space_link_not_found. Repeating an existing link returns the existing edge subject to current authorization.
+      description: Requires write access in both projects plus ordinary update permission and visibility for both work items. Direction is determined by the anchor work item. Provide a direct relationId or the view guard returned by cross-space-link-candidates. With a view guard, the server resolves the relation from the current detail form and project binding, requires the counterpart to match the source conditions and also requires work_items:read for applications. A shared-path scope requires current visibility of the intermediate work item and its project, including work_items:read for applications. A new edge rejected by either endpoint's adopted type availability or candidate scope returns 404 cross_space_link_not_found. Repeating an existing link returns the existing edge subject to current authorization.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8415,7 +8415,7 @@ paths:
       operationId: listCrossSpaceLinkCandidates
       tags: [Records]
       summary: Find eligible work items for a cross-space relation
-      description: Supply relationId alone or viewId and sourceId together. Returns accessible counterparts in qualifying projects and workflows after applying both endpoint candidate scopes. For a view source, the actor must be able to update both work items and have write access in both projects, with work_items:write in addition to work_items:read for applications. Already linked records are excluded before paging, and an active source returns a guard for the link command. A disabled anchor type returns an empty page and counterparts with disabled types are filtered by their own projects' adopted configuration. Each candidate exposes only basic record identity, title, status and revision.
+      description: Supply relationId alone or viewId and sourceId together. Returns accessible counterparts in qualifying projects and workflows after applying both endpoint candidate scopes. For a view source, the server also applies the source conditions before paging. The actor must be able to update both work items and have write access in both projects, with work_items:write in addition to work_items:read for applications. Already linked records are excluded before paging, and an active source returns a guard for the link command. A disabled anchor type returns an empty page and counterparts with disabled types are filtered by their own projects' adopted configuration. Each candidate exposes only basic record identity, title, status and revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8541,7 +8541,7 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       summary: Read authorized rows from all sources in a work item detail view
-      description: The adopted detail form specifies ordered sources and logical columns. Visible results are deduplicated by project and work item and contain their matching source IDs. The page is sorted by decreasing creation time, project ID and work item ID. Each readable custom cell comes from the first accessible mapped field in source order.
+      description: The adopted detail form specifies ordered sources and logical columns. Each source applies its own conditions to authorized rows before deduplication and pagination. Results are deduplicated by project and work item and contain their matching source IDs. The page is sorted by decreasing creation time, project ID and work item ID. Each readable custom cell comes from the first accessible mapped field in source order.
       parameters:
         - $ref: '#/components/parameters/RecordPageLimit'
         - name: cursor
@@ -8554,6 +8554,138 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordRelatedViewPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: queryRecordRelatedView
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Filter, sort and group a work item detail view by logical columns
+      description: |
+        Applies source conditions and current project, work item and field permissions. The view deduplicates
+        rows and resolves the first readable mapped value in source order before applying operations across all
+        rows. Groups appear in ascending order, then any explicit sort within each group. Creation time,
+        project ID and work item ID in decreasing order break ties. Empty or unavailable sort/group values
+        follow present values. These operations only affect the query response. Send no filter, sort or group
+        options and limit 1 to discover operation columns while reading a single row in the default order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordRelatedViewQuery' }
+      responses:
+        '200':
+          description: Authorized related work items with grouping metadata when requested and accessible operation columns across the unfiltered base rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueriedRecordRelatedViewPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+      - name: viewSourceId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: attachRecordRelatedViewItems
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: Attach selected existing work items from one related view source
+      description: |
+        Attaches 1–20 distinct work items in one transaction. Use the guard from the candidate list for
+        the selected source. Every target must meet the current visibility, write authorization, source
+        conditions and relation constraints. A batch with any rejected target commits no links or events.
+        A link-only retry can include already attached authorized targets without duplicate links or events.
+        Submit a current previewHash to confirm the previewed field adjustments and attachments in the same
+        transaction. A confirmation whose changes were already applied requires a new preview after the target
+        revisions advance. A stale preview or failed validation commits neither field updates nor attachments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordRelatedViewAttachInput' }
+      responses:
+        '200':
+          description: Confirmed attachments in input order, including already attached authorized targets.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordRelatedViewAttachments' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+      - name: viewSourceId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: previewRecordRelatedViewAttach
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: Preview field adjustments needed to attach selected work items
+      description: |
+        Plans changes from deterministic conjunctions of source predicates. Rules can assign equality
+        values, clear values required to be empty, or append a missing choice or tag for a contains
+        condition. Current field read and write access, final source matches and relation constraints
+        are checked in a transaction that rolls back. A confirmation is bound to the caller, scope,
+        exact target order, revisions and field changes. Use the returned hash with the original batch
+        to confirm. Unsupported conditions can be handled by editing the target separately.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/RecordRelatedViewAttachInput'
+                - not: { required: [previewHash] }
+      responses:
+        '200':
+          description: Authorized prospective field changes and a confirmation hash.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordRelatedViewAttachPreview' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -10705,6 +10837,11 @@ components:
         workflows: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/SpaceWorkflow' } }
         forms: { type: array, maxItems: 240, items: { $ref: '#/components/schemas/SpaceForm' } }
         rollups: { type: array, maxItems: 40, items: { $ref: '#/components/schemas/SpaceRollup' } }
+        aggregateFields:
+          type: array
+          maxItems: 80
+          description: Reusable mappings for detail related views, published with and resolved from this definition revision. IDs and keys are unique within the catalog.
+          items: { $ref: '#/components/schemas/SpaceAggregateField' }
         nodeResources: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/SpaceNodeResource' } }
         taskResources: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/SpaceTaskResource' } }
     SpaceNodeResource:
@@ -12288,7 +12425,7 @@ components:
           type: array
           minItems: 1
           maxItems: 8
-          description: Shared presentation for all sources. The title column opens a related work item. Detail form outputs omit custom columns. Authorized data queries return projected columns.
+          description: Shared presentation for all sources. The title column opens a related work item. Detail form outputs omit custom columns and aggregate references. Authorized data queries return projected columns.
           contains:
             required: [kind]
             properties: { kind: { const: title } }
@@ -12299,7 +12436,10 @@ components:
       required: [id, name]
       oneOf:
         - required: [relationId, direction]
-          not: { required: [crossSpaceFieldId] }
+          not:
+            anyOf:
+              - required: [crossSpaceFieldId]
+              - required: [crossSpaceFilter]
         - required: [crossSpaceFieldId]
           not:
             anyOf:
@@ -12317,26 +12457,95 @@ components:
         filter:
           $ref: '#/components/schemas/RecordQueryFilter'
           description: Optional filter on this local source's opposite endpoint. The authored configuration retains the rule and work item detail form responses omit it.
+        crossSpaceFilter:
+          $ref: '#/components/schemas/CrossSpaceRelatedViewFilter'
+          description: Optional condition on this cross-space source's opposite endpoint. Members and applications receive only filtered rows. Work item detail form responses omit the condition.
+    CrossSpaceRelatedViewFilter:
+      type: object
+      additionalProperties: false
+      description: |
+        One field condition or one logical group. A tree may have at most four levels and 32 nodes.
+        Each peer project resolves the field key and kind in its current adopted definition. A missing,
+        incompatible or unreadable field never satisfies a condition, including is_empty and ne.
+      properties:
+        all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
+        any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
+        fieldKey: { $ref: '#/components/schemas/Id' }
+        fieldKind: { $ref: '#/components/schemas/RelatedViewFieldKind' }
+        operator:
+          type: string
+          enum: [eq, ne, lt, lte, gt, gte, contains, is_empty, is_set]
+          description: Ordering comparisons apply to numbers, percentages and calendar dates. Contains checks a case-insensitive literal substring in text or URLs, or an exact label in a multi-value field.
+        value:
+          $ref: '#/components/schemas/RelatedViewFilterValue'
+          description: Omit for is_empty and is_set. Use exact option names for select comparisons and multi_select contains. For equality or inequality of a multi_select value use an ordered array of option names.
+      oneOf:
+        - required: [all]
+          not: { anyOf: [{ required: [any] }, { required: [fieldKey] }, { required: [fieldKind] }, { required: [operator] }, { required: [value] }] }
+        - required: [any]
+          not: { anyOf: [{ required: [all] }, { required: [fieldKey] }, { required: [fieldKind] }, { required: [operator] }, { required: [value] }] }
+        - required: [fieldKey, fieldKind, operator]
+          not: { anyOf: [{ required: [all] }, { required: [any] }] }
+          if: { properties: { operator: { enum: [is_empty, is_set] } } }
+          then: { not: { required: [value] } }
+          else: { required: [value] }
+    RelatedViewFieldKind:
+      type: string
+      enum: [text, number, boolean, select, multi_select, date, date_range, percentage, url, tags]
+    SpaceAggregateField:
+      type: object
+      additionalProperties: false
+      required: [id, key, name, fieldKind, mappings]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          not: { enum: [title, status, type, project] }
+        key: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        fieldKind: { $ref: '#/components/schemas/RelatedViewFieldKind' }
+        mappings:
+          type: array
+          minItems: 1
+          maxItems: 80
+          description: At most one mapping per local counterpart type or cross-space anchor type and field pair.
+          items: { $ref: '#/components/schemas/SpaceAggregateFieldMapping' }
+    SpaceAggregateFieldMapping:
+      type: object
+      additionalProperties: false
+      oneOf:
+        - required: [typeId, fieldId]
+          not: { anyOf: [{ required: [anchorTypeId] }, { required: [crossSpaceFieldId] }, { required: [fieldKey] }] }
+        - required: [anchorTypeId, crossSpaceFieldId, fieldKey]
+          not: { anyOf: [{ required: [typeId] }, { required: [fieldId] }] }
+      properties:
+        typeId: { $ref: '#/components/schemas/Id', description: Local counterpart work item type. }
+        fieldId: { $ref: '#/components/schemas/Id', description: Field bound to the local counterpart type with the matching field kind. }
+        anchorTypeId: { $ref: '#/components/schemas/Id', description: Type of the work item that owns a cross-space related view. }
+        crossSpaceFieldId: { $ref: '#/components/schemas/Id', description: Detail-enabled cross-space field on the anchor type. }
+        fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key, resolved under current peer permissions at runtime. }
     SpaceRelatedViewColumn:
       type: object
       additionalProperties: false
       required: [kind]
-      if: { properties: { kind: { const: field } } }
-      then: { required: [id, name, fieldKind, mappings] }
-      else:
-        not:
-          anyOf:
-            - required: [id]
-            - required: [name]
-            - required: [fieldKind]
-            - required: [mappings]
+      oneOf:
+        - properties: { kind: { const: field } }
+          required: [id, name, fieldKind, mappings]
+          not: { required: [aggregateFieldId] }
+        - properties: { kind: { const: aggregate } }
+          required: [aggregateFieldId]
+          not: { anyOf: [{ required: [id] }, { required: [name] }, { required: [fieldKind] }, { required: [mappings] }] }
+        - properties: { kind: { enum: [title, status, type, project] } }
+          not: { anyOf: [{ required: [id] }, { required: [name] }, { required: [fieldKind] }, { required: [mappings] }, { required: [aggregateFieldId] }] }
       properties:
-        kind: { type: string, enum: [title, status, type, field, project] }
+        kind: { type: string, enum: [title, status, type, field, project, aggregate] }
+        aggregateFieldId:
+          $ref: '#/components/schemas/Id'
+          description: Reusable definition in the same configuration. It must match at least one view source. Results expose its ID as a logical field column after field authorization.
         id:
           $ref: '#/components/schemas/Id'
           not: { enum: [title, status, type, project] }
         name: { type: string, minLength: 1, maxLength: 120 }
-        fieldKind: { type: string, enum: [text, number, boolean, select, multi_select, date, date_range, percentage, url, tags] }
+        fieldKind: { $ref: '#/components/schemas/RelatedViewFieldKind' }
         mappings:
           type: array
           minItems: 1
@@ -13051,6 +13260,7 @@ components:
         fields: { type: integer, minimum: 0 }
         relationships: { type: integer, minimum: 0 }
         rollups: { type: integer, minimum: 0 }
+        aggregateFields: { type: integer, minimum: 0 }
         workflows: { type: integer, minimum: 0 }
         nodeResources: { type: integer, minimum: 0 }
         taskResources: { type: integer, minimum: 0 }
@@ -13380,7 +13590,7 @@ components:
       properties:
         section:
           type: string
-          enum: [types, fields, roles, workflows, forms, relations, rollups, nodeResources, taskResources, modules, taskTemplates, sharedViews, automationTemplates]
+          enum: [types, fields, roles, workflows, forms, relations, rollups, aggregateFields, nodeResources, taskResources, modules, taskTemplates, sharedViews, automationTemplates]
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         itemId:
@@ -13573,7 +13783,7 @@ components:
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
     ProjectTemplateImportComponentKind:
       type: string
-      enum: [type, field, role, workflow, form, relation, rollup, nodeResource, taskResource, module, sharedView, taskTemplate, automationTemplate]
+      enum: [type, field, role, workflow, form, relation, rollup, aggregateField, nodeResource, taskResource, module, sharedView, taskTemplate, automationTemplate]
     ProjectTemplateImportReference:
       type: object
       additionalProperties: false
@@ -13592,7 +13802,7 @@ components:
         targetKey: { $ref: '#/components/schemas/Id' }
       if:
         properties:
-          kind: { enum: [type, field, role, workflow, form, nodeResource, taskResource] }
+          kind: { enum: [type, field, role, workflow, form, aggregateField, nodeResource, taskResource] }
       then:
         required: [targetKey]
       else:
@@ -13607,12 +13817,12 @@ components:
         selections:
           type: array
           minItems: 1
-          maxItems: 1590
+          maxItems: 1670
           uniqueItems: true
           items: { $ref: '#/components/schemas/ProjectTemplateImportReference' }
         renames:
           type: array
-          maxItems: 1590
+          maxItems: 1670
           items: { $ref: '#/components/schemas/ProjectTemplateImportRename' }
           description: At most one decision per source component in the selected dependency closure.
     ProjectTemplateImportInput:
@@ -13671,7 +13881,7 @@ components:
           description: The first issue that blocks the import. Publication separately validates the complete target draft.
     SpaceTemplateImportDefinitionKind:
       type: string
-      enum: [type, field, role, workflow, form, relation, rollup, nodeResource, taskResource]
+      enum: [type, field, role, workflow, form, relation, rollup, aggregateField, nodeResource, taskResource]
     SpaceTemplateImportReference:
       type: object
       additionalProperties: false
@@ -13707,12 +13917,12 @@ components:
         selections:
           type: array
           minItems: 1
-          maxItems: 1150
+          maxItems: 1470
           uniqueItems: true
           items: { $ref: '#/components/schemas/SpaceTemplateImportReference' }
         renames:
           type: array
-          maxItems: 1150
+          maxItems: 1470
           items: { $ref: '#/components/schemas/SpaceTemplateImportRename' }
           description: At most one decision per source definition in the selected dependency closure.
         followSource:
@@ -13860,6 +14070,7 @@ components:
         workflows: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
         forms: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
         relations: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
+        aggregateFields: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
         modules: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
         taskTemplates: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
         sharedViews: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
@@ -14088,7 +14299,7 @@ components:
         action: { $ref: '#/components/schemas/ProjectDefinitionChangeAction' }
     ProjectDefinitionChangeKind:
       type: string
-      enum: [type, field, role, relation, workflow, form, rollup, node_resource, task_resource]
+      enum: [type, field, role, relation, workflow, form, rollup, aggregate_field, node_resource, task_resource]
     ProjectDefinitionChangeAction:
       type: string
       enum: [added, updated, removed]
@@ -15147,6 +15358,58 @@ components:
         expectedConfigRevision:
           $ref: '#/components/schemas/Revision'
           description: Use configRevision from the same project's link page or record schema. Reuse the original value on idempotent retries.
+    RecordRelatedViewQuery:
+      type: object
+      additionalProperties: false
+      dependentRequired: { sortDirection: [sortColumnId] }
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor: { type: string, maxLength: 2048, description: Opaque cursor bound to these operations, the caller and the authorized related view state. }
+        filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
+        sortColumnId: { $ref: '#/components/schemas/Id' }
+        sortDirection: { type: string, enum: [asc, desc], description: Defaults to ascending when sortColumnId is supplied. }
+        groupColumnId: { $ref: '#/components/schemas/Id' }
+    RecordRelatedViewColumnFilter:
+      type: object
+      additionalProperties: false
+      description: |
+        One logical column condition or one nonempty group, up to four levels and 32 nodes. A condition
+        can only match a readable mapped value. The is_empty operator also matches a readable but
+        empty mapped cell. Match single and multiple choice values by option name, including across projects.
+      properties:
+        all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
+        any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' } }
+        fieldId: { $ref: '#/components/schemas/Id', description: Logical column ID from operationColumns. }
+        operator: { type: string, enum: [eq, ne, lt, lte, gt, gte, contains, is_empty, is_set] }
+        value: { $ref: '#/components/schemas/RelatedViewFilterValue' }
+      oneOf:
+        - required: [all]
+          not: { anyOf: [{ required: [any] }, { required: [fieldId] }, { required: [operator] }, { required: [value] }] }
+        - required: [any]
+          not: { anyOf: [{ required: [all] }, { required: [fieldId] }, { required: [operator] }, { required: [value] }] }
+        - required: [fieldId, operator]
+          not: { anyOf: [{ required: [all] }, { required: [any] }] }
+          if: { properties: { operator: { enum: [is_empty, is_set] } } }
+          then: { not: { required: [value] } }
+          else: { required: [value] }
+    RelatedViewFilterValue:
+      oneOf:
+        - type: string
+        - type: boolean
+        - type: number
+        - type: array
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 120 }
+        - $ref: '#/components/schemas/FieldDateRange'
+    RecordRelatedViewColumn:
+      type: object
+      required: [id, kind, name, position]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [title, status, type, project, field] }
+        name: { type: string }
+        position: { type: integer, minimum: 0, maximum: 7, description: Zero-based position in the configured view. }
+        fieldKind: { type: string, description: Configured field kind of a custom column. }
     RecordRelatedViewPage:
       type: object
       required: [items, columns, formId, anchorRevision, configRevision]
@@ -15156,19 +15419,21 @@ components:
           items: { $ref: '#/components/schemas/RecordRelatedViewItem' }
         columns:
           type: array
-          items:
-            type: object
-            required: [id, kind, name, position]
-            properties:
-              id: { $ref: '#/components/schemas/Id' }
-              kind: { type: string, enum: [title, status, type, project, field] }
-              name: { type: string }
-              position: { type: integer, minimum: 0, maximum: 7, description: Zero-based position in the configured view. }
-              fieldKind: { type: string, description: Configured field kind of a custom column. }
+          items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
         formId: { $ref: '#/components/schemas/Id' }
         anchorRevision: { type: integer, format: int64, minimum: 1 }
         configRevision: { type: integer, format: int64, minimum: 1 }
         nextCursor: { type: string }
+    QueriedRecordRelatedViewPage:
+      allOf:
+        - $ref: '#/components/schemas/RecordRelatedViewPage'
+        - type: object
+          required: [operationColumns]
+          properties:
+            operationColumns:
+              type: array
+              description: Logical columns available for filtering, sorting and grouping across authorized base rows before query operations, independent of the current page.
+              items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
     RecordRelatedViewItem:
       type: object
       required: [projectId, projectName, recordId, typeId, typeName, title, status, revision, sourceIds, values]
@@ -15194,6 +15459,106 @@ components:
           type: object
           description: Readable display labels, where the field kind provides them.
           additionalProperties: { type: string }
+        groupKey: { type: string, description: Canonical group value as an opaque key. Omitted when grouping is disabled or the grouped value is unavailable. }
+        groupLabel: { type: string, description: Display text for the resolved group. Omitted when it has no key. }
+    RecordRelatedViewAttachTarget:
+      type: object
+      additionalProperties: false
+      required: [projectId, recordId]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+    RecordRelatedViewAttachInput:
+      type: object
+      additionalProperties: false
+      required: [items]
+      oneOf:
+        - required: [localGuard]
+        - required: [crossSpaceGuard]
+      properties:
+        previewHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Confirmation hash from preview-attach. Without it, targets must already match the source conditions.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          description: Targets in the anchor project for local sources, or authorized peer projects for cross-space sources.
+          items: { $ref: '#/components/schemas/RecordRelatedViewAttachTarget' }
+        localGuard:
+          type: object
+          additionalProperties: false
+          required: [expectedConfigRevision, expectedFormId, expectedAnchorRevision]
+          properties:
+            expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
+            expectedFormId: { $ref: '#/components/schemas/Id' }
+            expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
+        crossSpaceGuard:
+          type: object
+          additionalProperties: false
+          required: [snapshot, expectedConfigRevision, expectedCrossSpaceFieldBindingsRevision, expectedRelationRevision]
+          properties:
+            snapshot: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+            expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
+            expectedCrossSpaceFieldBindingsRevision: { $ref: '#/components/schemas/Revision' }
+            expectedRelationRevision: { $ref: '#/components/schemas/Revision' }
+    RecordRelatedViewAttachPreview:
+      type: object
+      additionalProperties: false
+      required: [previewHash, items]
+      properties:
+        previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, recordId, title, revision, configRevision, changes]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              recordId: { $ref: '#/components/schemas/WorkItemId' }
+              title: { type: string }
+              revision: { $ref: '#/components/schemas/Revision' }
+              configRevision: { $ref: '#/components/schemas/Revision' }
+              changes:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [fieldId, fieldName, before, after]
+                  properties:
+                    fieldId: { $ref: '#/components/schemas/Id' }
+                    fieldName: { type: string }
+                    before: { $ref: '#/components/schemas/NullableFieldValue' }
+                    after: { $ref: '#/components/schemas/NullableFieldValue' }
+                    beforeLabel: { type: string }
+                    afterLabel: { type: string }
+    RecordRelatedViewAttachments:
+      type: object
+      additionalProperties: false
+      required: [viewId, sourceId, items]
+      properties:
+        viewId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, recordId, relationId]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              recordId: { $ref: '#/components/schemas/WorkItemId' }
+              relationId: { $ref: '#/components/schemas/Id' }
+              linkId:
+                $ref: '#/components/schemas/Id'
+                description: Link ID when the selected relationship crosses spaces.
     RecordLinkCandidatePage:
       type: object
       required: [items, configRevision, sourceId, formId, anchorRevision]

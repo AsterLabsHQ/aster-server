@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 )
 
@@ -27,6 +28,10 @@ type recordLinkView struct {
 }
 
 func (view *recordLinkView) filterPredicate(bind func(any) string) (string, error) {
+	return view.filterPredicateWithReadAccess(bind, recordQueryFieldReadableSQL("filter_field"))
+}
+
+func (view *recordLinkView) filterPredicateWithReadAccess(bind func(any) string, readableSQL string) (string, error) {
 	if view == nil || view.source.Filter == nil {
 		return "", nil
 	}
@@ -36,7 +41,7 @@ func (view *recordLinkView) filterPredicate(bind func(any) string) (string, erro
 		field := view.fields[id]
 		fields[id] = relatedViewFilterField(field.Kind, field.Options)
 	}
-	statement, err := recordFilterPredicate(*filter, fields, bind)
+	statement, err := recordFilterPredicateWithReadAccess(*filter, fields, bind, readableSQL)
 	if err != nil {
 		return "", err
 	}
@@ -96,6 +101,13 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	for _, tab := range form.DetailLayout.Tabs {
 		for _, view := range tab.RelatedViews {
 			if view.ID == viewID {
+				if slices.ContainsFunc(view.Columns, isRelatedViewAggregateColumn) {
+					relations := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
+					view, err = resolveSpaceRelatedViewAggregateColumns(view, kind.ID, relations, spaceAggregateFieldsByID(config.AggregateFields))
+					if err != nil {
+						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
+					}
+				}
 				return configuredDetailLinkView{
 					formID: formID, anchorRevision: record.Revision, definition: view, config: config, anchorType: kind,
 				}, nil

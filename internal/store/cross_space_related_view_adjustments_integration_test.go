@@ -1,0 +1,169 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	main, err := repo.CreateSpace(ctx, admin, "需求空间")
+	must(t, err)
+	peer, err := repo.CreateSpace(ctx, admin, "交付空间")
+	must(t, err)
+	const viewID, sourceID, slotID = "linked-deliveries", "deliveries", "peer-deliveries"
+	mainRelease := publishAccessPolicyRelease(t, repo, admin, main.ID, store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{{ID: "bug", Key: "bug", Name: "需求", DetailFormID: "delivery-detail",
+			CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}}},
+		Forms: []store.SpaceForm{crossSpaceViewDetailForm("delivery-detail", store.SpaceDetailRelatedView{
+			ID: viewID, Name: "待交付", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "待交付", CrossSpaceFieldID: slotID,
+				CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{FieldKey: "progress", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}}},
+		})},
+	})
+	makeProject := func(spaceID, name string, revision int64) store.Project {
+		t.Helper()
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: revision})
+		must(t, err)
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+		must(t, err)
+		return project
+	}
+	mainProject := makeProject(main.ID, "客户需求", mainRelease.Revision)
+	makePeer := func(field, suffix string, draftRevision int64) (store.Project, int64) {
+		t.Helper()
+		release := publishAccessPolicyRelease(t, repo, admin, peer.ID, store.SpaceConfiguration{
+			Revision: draftRevision,
+			Types:    []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []store.SpaceFieldBinding{{FieldID: field}}}},
+			Fields: []store.SpaceField{{ID: field, Key: "progress", Name: "交付进度", Kind: "select",
+				Options: []store.Option{{ID: "waiting-" + suffix, Label: "待确认"}, {ID: "ready-" + suffix, Label: "可交付"}}}},
+		})
+		return makeProject(peer.ID, "交付-"+suffix, release.Revision), release.Configuration.Revision
+	}
+	left, peerDraft := makePeer("phase-a", "a", 1)
+	right, _ := makePeer("phase-b", "b", peerDraft)
+	max := 2
+	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, main.ID, store.CreateCrossSpaceRelationInput{
+		Name: "关联交付", ReverseName: "需求来源", SourceMax: &max,
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: main.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, TypeID: "delivery"},
+	})
+	must(t, err)
+	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peer.ID, invitation.ID, invitation.Revision)
+	must(t, err)
+	var bindingRevision int64
+	bind := func(scope *store.CrossSpaceCandidateScope) {
+		t.Helper()
+		result, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, mainProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+			ExpectedRevision: bindingRevision,
+			Bindings:         []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: scope}},
+		})
+		must(t, err)
+		bindingRevision = result.Revision
+	}
+	bind(nil)
+	create := func(project store.Project, kind, name string, values map[string]json.RawMessage) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: name, Values: values}, "")
+		must(t, err)
+		return record
+	}
+	anchor := create(mainProject, "bug", "需求", nil)
+	a := create(left, "delivery", "第一组结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
+	b := create(right, "delivery", "第二组结果", map[string]json.RawMessage{"phase-b": json.RawMessage(`"waiting-b"`)})
+	c := create(right, "delivery", "容量外结果", map[string]json.RawMessage{"phase-b": json.RawMessage(`"waiting-b"`)})
+	targets := []store.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: right.ID, RecordID: b.ID}}
+	guardFor := func() store.CrossSpaceRelatedViewGuard {
+		t.Helper()
+		page, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, mainProject.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
+		must(t, err)
+		if page.ViewGuard == nil {
+			t.Fatal("expected a view guard even when no candidate currently matches the view condition")
+		}
+		return *page.ViewGuard
+	}
+	guard := guardFor()
+	preview := func(guard store.CrossSpaceRelatedViewGuard, targets ...store.RelatedViewAttachTarget) (store.RelatedViewAttachPreview, error) {
+		return repo.PreviewCrossSpaceRelatedViewAttach(ctx, editor, mainProject.ID, anchor.ID, guard, targets)
+	}
+	confirm := func(hash string, targets ...store.RelatedViewAttachTarget) ([]store.CrossSpaceRecordLink, error) {
+		return repo.ConfirmCrossSpaceRelatedViewAttach(ctx, editor, mainProject.ID, anchor.ID, guard, targets, hash)
+	}
+	assertEffects := func(updated, links int) {
+		t.Helper()
+		var editEvents, linkEvents, edges int
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND event_type='work_item.updated' AND payload #>> '{resource,id}' = ANY($4::text[])),
+			(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND event_type='work_item.cross_space_linked' AND payload #>> '{data,sourceRecordId}'=$3),
+			(SELECT count(*) FROM cross_space_record_links WHERE tenant_id=$1 AND relation_id=$2 AND source_record_id=($3::text)::uuid)`,
+			admin.TenantID, relation.ID, anchor.ID, []string{a.ID, b.ID, c.ID}).Scan(&editEvents, &linkEvents, &edges))
+		if editEvents != updated || linkEvents != links*2 || edges != links {
+			t.Fatalf("wanted edited/linked %d/%d, got %d updates %d edge events %d edges", updated, links, editEvents, linkEvents, edges)
+		}
+	}
+	plan, err := preview(guard, targets...)
+	must(t, err)
+	if plan.PreviewHash == "" || len(plan.Items) != 2 {
+		t.Fatalf("expected a complete confirmation preview: %+v", plan)
+	}
+	for i, field := range []string{"phase-a", "phase-b"} {
+		item := plan.Items[i]
+		if item.RelatedViewAttachTarget != targets[i] || len(item.Changes) != 1 {
+			t.Fatalf("wrong planned target or change set: %+v", item)
+		}
+		change := item.Changes[0]
+		if change.FieldID != field || change.BeforeLabel != "待确认" || change.AfterLabel != "可交付" || string(change.After) != `"ready-`+field[len(field)-1:]+`"` {
+			t.Fatalf("portable filter did not map peer option labels to current IDs: %+v", change)
+		}
+	}
+	assertEffects(0, 0)
+	for i, target := range targets {
+		record, err := repo.Record(ctx, editor, target.ProjectID, target.RecordID)
+		must(t, err)
+		field := plan.Items[i].Changes[0].FieldID
+		if string(record.Values[field]) != string(plan.Items[i].Changes[0].Before) || record.Revision != plan.Items[i].Revision {
+			t.Fatalf("preview persisted a proposed change: %+v", record)
+		}
+	}
+	_, err = preview(guard, targets[0], targets[1], store.RelatedViewAttachTarget{ProjectID: right.ID, RecordID: c.ID})
+	requireDomainError(t, err, http.StatusConflict, "relation_limit")
+	_, err = confirm(plan.PreviewHash, targets[1], targets[0])
+	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
+	assertEffects(0, 0)
+
+	for _, value := range []string{"ready-b", "waiting-b"} {
+		bind(&store.CrossSpaceCandidateScope{FieldConditions: []store.CrossSpaceCandidateFieldCondition{{FieldID: "phase-b", Kind: "select", Operator: "eq", Value: value}}})
+		_, err = preview(guardFor(), targets[1])
+		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
+		assertEffects(0, 0)
+	}
+	bind(&store.CrossSpaceCandidateScope{})
+	guard = guardFor()
+	plan, err = preview(guard, targets...)
+	must(t, err)
+	title := "第二组更新结果"
+	_, err = repo.UpdateRecord(ctx, editor, right.ID, b.ID, store.UpdateRecordInput{Revision: b.Revision, Title: &title})
+	must(t, err)
+	_, err = confirm(plan.PreviewHash, targets...)
+	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
+	assertEffects(1, 0)
+	plan, err = preview(guard, targets...)
+	must(t, err)
+	linked, err := confirm(plan.PreviewHash, targets...)
+	must(t, err)
+	if len(linked) != 2 || linked[0].TargetRecordID != a.ID || linked[1].TargetRecordID != b.ID {
+		t.Fatalf("confirmed result did not preserve selected peer order: %+v", linked)
+	}
+	assertEffects(3, 2)
+	_, err = confirm(plan.PreviewHash, targets...)
+	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
+	assertEffects(3, 2)
+}

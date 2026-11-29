@@ -18,17 +18,20 @@ func projectDetailRelatedRows(ctx context.Context, anchor crossSpaceLinkReadAnch
 	}
 	columns := make([]RecordRelatedViewColumn, 0, len(definitions))
 	for position, column := range definitions {
-		if column.Kind == "field" {
-			if readable[column.ID] {
-				columns = append(columns, RecordRelatedViewColumn{ID: column.ID, Kind: column.Kind, Name: column.Name,
-					Position: position, FieldKind: column.FieldKind})
-			}
+		if column.Kind == "field" && !readable[column.ID] {
 			continue
 		}
-		name := map[string]string{"title": "工作项名称", "status": "状态", "type": "工作项类型", "project": "所属项目"}[column.Kind]
-		columns = append(columns, RecordRelatedViewColumn{ID: column.Kind, Kind: column.Kind, Name: name, Position: position})
+		columns = append(columns, relatedViewColumnDescriptor(column, position))
 	}
 	return items, columns, nil
+}
+
+func relatedViewColumnDescriptor(column SpaceRelatedViewColumn, position int) RecordRelatedViewColumn {
+	if column.Kind == "field" {
+		return RecordRelatedViewColumn{ID: column.ID, Kind: column.Kind, Name: column.Name, Position: position, FieldKind: column.FieldKind}
+	}
+	name := map[string]string{"title": "工作项名称", "status": "状态", "type": "工作项类型", "project": "所属项目"}[column.Kind]
+	return RecordRelatedViewColumn{ID: column.Kind, Kind: column.Kind, Name: name, Position: position}
 }
 
 func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkReadAnchor, rows []detailRelatedRow) ([]RecordRelatedViewItem, error) {
@@ -65,6 +68,7 @@ func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkRea
 			return nil, err
 		}
 		item.SourceIDs = rows[position-1].sourceIDs
+		item.GroupKey, item.GroupLabel = rows[position-1].groupKey, rows[position-1].groupLabel
 		item.Values = make(map[string]json.RawMessage)
 		items[position-1] = item
 	}

@@ -29,6 +29,7 @@ type TemplateSpaceCopyPreview struct {
 	Name                         string                   `json:"name"`
 	WorkItemTypes                int                      `json:"workItemTypes"`
 	Fields                       int                      `json:"fields"`
+	AggregateFields              int                      `json:"aggregateFields,omitempty"`
 	Roles                        int                      `json:"roles"`
 	Workflows                    int                      `json:"workflows"`
 	Forms                        int                      `json:"forms"`
@@ -64,7 +65,8 @@ func (s *Store) PreviewTemplateSpaceCopy(ctx context.Context, actor Principal, t
 		SourceTemplateID: source.ID, SourceTemplateRevision: source.Revision,
 		SourceIndependentDefinitions: source.IndependentDefinitions, Name: input.Name,
 		WorkItemTypes: len(definitions.Types), Fields: len(definitions.Fields), Roles: len(definitions.Roles),
-		Workflows: len(definitions.Workflows), Forms: len(definitions.Forms), Relations: len(definitions.Relations),
+		AggregateFields: len(definitions.AggregateFields),
+		Workflows:       len(definitions.Workflows), Forms: len(definitions.Forms), Relations: len(definitions.Relations),
 		Modules: len(contents.config.Modules), TaskTemplates: len(contents.config.TaskTemplates),
 		SharedViews: len(contents.views), AutomationTemplates: len(contents.config.AutomationTemplates), PermissionGroups: groups,
 	}, tx.Commit()

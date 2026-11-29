@@ -3,15 +3,16 @@ package store
 import "slices"
 
 const (
-	spaceDefinitionType         = "type"
-	spaceDefinitionField        = "field"
-	spaceDefinitionRole         = "role"
-	spaceDefinitionWorkflow     = "workflow"
-	spaceDefinitionForm         = "form"
-	spaceDefinitionRelation     = "relation"
-	spaceDefinitionRollup       = "rollup"
-	spaceDefinitionNodeResource = "nodeResource"
-	spaceDefinitionTaskResource = "taskResource"
+	spaceDefinitionType           = "type"
+	spaceDefinitionField          = "field"
+	spaceDefinitionRole           = "role"
+	spaceDefinitionWorkflow       = "workflow"
+	spaceDefinitionForm           = "form"
+	spaceDefinitionRelation       = "relation"
+	spaceDefinitionRollup         = "rollup"
+	spaceDefinitionAggregateField = "aggregateField"
+	spaceDefinitionNodeResource   = "nodeResource"
+	spaceDefinitionTaskResource   = "taskResource"
 )
 
 type SpaceDefinitionRef struct {
@@ -29,7 +30,8 @@ type spaceImportComponent struct {
 
 func spaceImportComponents(config SpaceConfiguration) []spaceImportComponent {
 	result := make([]spaceImportComponent, 0, len(config.Types)+len(config.Fields)+len(config.Roles)+
-		len(config.Workflows)+len(config.Forms)+len(config.Relations)+len(config.Rollups)+len(config.NodeResources)+len(config.TaskResources))
+		len(config.Workflows)+len(config.Forms)+len(config.Relations)+len(config.Rollups)+len(config.AggregateFields)+
+		len(config.NodeResources)+len(config.TaskResources))
 	record := func(kind, id, key, name string, definition any) {
 		component := spaceImportComponent{Ref: SpaceDefinitionRef{Kind: kind, ID: id}, Definition: definition}
 		result = append(result, rewriteSpaceImportComponent(component, nil, key, name))
@@ -54,6 +56,9 @@ func spaceImportComponents(config SpaceConfiguration) []spaceImportComponent {
 	}
 	for _, rollup := range config.Rollups {
 		record(spaceDefinitionRollup, rollup.ID, "", rollup.Name, rollup)
+	}
+	for _, field := range config.AggregateFields {
+		record(spaceDefinitionAggregateField, field.ID, field.Key, field.Name, field)
 	}
 	for _, resource := range config.NodeResources {
 		record(spaceDefinitionNodeResource, resource.ID, resource.Key, resource.Name, resource)
@@ -175,6 +180,16 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 			func(id string) string { return rewrite(spaceDefinitionField, id) },
 			func(id string) string { return rewrite(spaceDefinitionRollup, id) })
 		return value
+	case SpaceAggregateField:
+		value.ID, value.Key, value.Name = id, key, name
+		value.Mappings = slices.Clone(value.Mappings)
+		for i := range value.Mappings {
+			mapping := &value.Mappings[i]
+			mapping.TypeID = rewrite(spaceDefinitionType, mapping.TypeID)
+			mapping.FieldID = rewrite(spaceDefinitionField, mapping.FieldID)
+			mapping.AnchorTypeID = rewrite(spaceDefinitionType, mapping.AnchorTypeID)
+		}
+		return value
 	case SpaceRole:
 		value.ID, value.Key, value.Name = id, key, name
 		return value
@@ -240,8 +255,10 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 						source.Filter = cloneRecordFilter(source.Filter, func(id string) string { return rewrite(spaceDefinitionField, id) })
 					}
 					for k := range view.Columns {
-						for l := range view.Columns[k].Mappings {
-							mapping := &view.Columns[k].Mappings[l]
+						column := &view.Columns[k]
+						column.AggregateFieldID = rewrite(spaceDefinitionAggregateField, column.AggregateFieldID)
+						for l := range column.Mappings {
+							mapping := &column.Mappings[l]
 							mapping.FieldID = rewrite(spaceDefinitionField, mapping.FieldID)
 						}
 					}
@@ -347,6 +364,8 @@ func appendSpaceImportComponent(config *SpaceConfiguration, component spaceImpor
 		config.Relations = append(config.Relations, value)
 	case SpaceRollup:
 		config.Rollups = append(config.Rollups, value)
+	case SpaceAggregateField:
+		config.AggregateFields = append(config.AggregateFields, value)
 	case SpaceNodeResource:
 		config.NodeResources = append(config.NodeResources, value)
 	case SpaceTaskResource:

@@ -3,8 +3,17 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
 )
+
+type RecordLinkViewAttachGuard struct {
+	ViewID                 string `json:"viewId"`
+	SourceID               string `json:"sourceId"`
+	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
+	ExpectedFormID         string `json:"expectedFormId"`
+	ExpectedAnchorRevision int64  `json:"expectedAnchorRevision"`
+}
 
 type CreateRecordLinkFromViewInput struct {
 	ViewID                 string `json:"viewId"`
@@ -16,61 +25,104 @@ type CreateRecordLinkFromViewInput struct {
 }
 
 func (s *Store) CreateRecordLinkFromView(ctx context.Context, actor Principal, projectID, anchorID string, input CreateRecordLinkFromViewInput) (Link, error) {
-	if !ValidWorkItemID(anchorID) || !ValidWorkItemID(input.RecordID) || anchorID == input.RecordID || input.ViewID == "" ||
-		!validRelatedViewSource(input.ViewID, input.SourceID) || !validRecordLinkAnchorGuard(input.ExpectedFormID, input.ExpectedAnchorRevision) {
-		return Link{}, invalid("invalid_record_link_view", "请选择关联视图和另一条工作项")
-	}
-	if input.ExpectedConfigRevision < 1 {
-		return Link{}, invalid("invalid_revision", "预期配置修订号须为正整数")
-	}
-	var link Link
-	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
-		if actor.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-				return err
-			}
-		}
-		if input.ExpectedConfigRevision != revision {
-			return conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
-		}
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		if err := access.requireRecordVisibility(ctx, anchorID, true); err != nil {
-			return err
-		}
-		view, err := resolveRecordLinkView(ctx, access, anchorID, revision, input.ViewID, input.SourceID)
-		if err != nil {
-			return err
-		}
-		if err := view.checkAnchorGuard(input.ExpectedFormID, input.ExpectedAnchorRevision); err != nil {
-			return err
-		}
-		if err := access.requireRecordVisibility(ctx, input.RecordID, true); err != nil {
-			return err
-		}
-		direction := "forward"
-		if view.source.Direction == recordLinkInbound {
-			direction = "reverse"
-		}
-		link = directedInitialLink(view.source.RelationID, direction, anchorID, input.RecordID)
-		definition, err := validateLinkDefinition(ctx, access, link, true)
-		if err != nil {
-			return err
-		}
-		if err := requireRecordLinkViewMatch(ctx, access, view, input.RecordID); err != nil {
-			return err
-		}
-		if err := requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
-			return err
-		}
-		return insertRecordLinkWithEvent(ctx, access, link, definition)
-	})
+	guard := RecordLinkViewAttachGuard{ViewID: input.ViewID, SourceID: input.SourceID, ExpectedConfigRevision: input.ExpectedConfigRevision,
+		ExpectedFormID: input.ExpectedFormID, ExpectedAnchorRevision: input.ExpectedAnchorRevision}
+	links, err := s.BatchCreateRecordLinksFromView(ctx, actor, projectID, anchorID, guard, []string{input.RecordID})
 	if err != nil {
 		return Link{}, err
 	}
-	return link, nil
+	return links[0], nil
+}
+
+func (s *Store) BatchCreateRecordLinksFromView(ctx context.Context, actor Principal, projectID, anchorID string,
+	guard RecordLinkViewAttachGuard, recordIDs []string) ([]Link, error) {
+	if err := validateRecordLinkViewAttachRequest(anchorID, guard, recordIDs); err != nil {
+		return nil, err
+	}
+	links := make([]Link, len(recordIDs))
+	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
+		access, view, err := loadRecordLinkViewAttach(ctx, tx, actor, projectID, anchorID, revision, guard)
+		if err != nil {
+			return err
+		}
+		// All targets use the selected relation. Check permissions before any new
+		// link can change record visibility for another target in the selection.
+		var definition Relation
+		for i, recordID := range recordIDs {
+			if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+				return err
+			}
+			link := view.link(anchorID, recordID)
+			definition, err = validateLinkDefinition(ctx, access, link, true)
+			if err != nil {
+				return err
+			}
+			if err := requireRecordLinkViewMatch(ctx, access, view, recordID); err != nil {
+				return err
+			}
+			if err := requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
+				return err
+			}
+			links[i] = link
+		}
+		for _, link := range links {
+			if err := insertRecordLinkWithEvent(ctx, access, link, definition); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return links, nil
+}
+
+func validateRecordLinkViewAttachRequest(anchorID string, guard RecordLinkViewAttachGuard, recordIDs []string) error {
+	if !ValidWorkItemID(anchorID) || len(recordIDs) == 0 || !validRecordIDs(recordIDs, MaxRelatedViewAttachTargets) ||
+		slices.Contains(recordIDs, anchorID) || guard.ViewID == "" || !validRelatedViewSource(guard.ViewID, guard.SourceID) ||
+		!validRecordLinkAnchorGuard(guard.ExpectedFormID, guard.ExpectedAnchorRevision) {
+		return invalid("invalid_record_link_view", "请选择关联视图和另一条工作项")
+	}
+	if guard.ExpectedConfigRevision < 1 {
+		return invalid("invalid_revision", "预期配置修订号须为正整数")
+	}
+	return nil
+}
+
+func loadRecordLinkViewAttach(ctx context.Context, tx *sql.Tx, actor Principal, projectID, anchorID string,
+	revision int64, guard RecordLinkViewAttachGuard) (recordAccess, *recordLinkView, error) {
+	if actor.IsApplication() {
+		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+			return recordAccess{}, nil, err
+		}
+	}
+	if guard.ExpectedConfigRevision != revision {
+		return recordAccess{}, nil, conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
+	}
+	access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return recordAccess{}, nil, err
+	}
+	if err := access.requireRecordVisibility(ctx, anchorID, true); err != nil {
+		return recordAccess{}, nil, err
+	}
+	view, err := resolveRecordLinkView(ctx, access, anchorID, revision, guard.ViewID, guard.SourceID)
+	if err != nil {
+		return recordAccess{}, nil, err
+	}
+	if err := view.checkAnchorGuard(guard.ExpectedFormID, guard.ExpectedAnchorRevision); err != nil {
+		return recordAccess{}, nil, err
+	}
+	return access, view, nil
+}
+
+func (view *recordLinkView) link(anchorID, recordID string) Link {
+	direction := "forward"
+	if view.source.Direction == recordLinkInbound {
+		direction = "reverse"
+	}
+	return directedInitialLink(view.source.RelationID, direction, anchorID, recordID)
 }
 
 func validRecordLinkAnchorGuard(formID string, anchorRevision int64) bool {
@@ -85,8 +137,16 @@ func (view *recordLinkView) checkAnchorGuard(formID string, anchorRevision int64
 }
 
 func requireRecordLinkViewMatch(ctx context.Context, access recordAccess, view *recordLinkView, recordID string) error {
+	matches, err := recordLinkViewMatches(ctx, access, view, recordID)
+	if err == nil && !matches {
+		return conflict("record_link_view_filter_mismatch", "工作项不符合此关联视图的筛选条件，或当前身份无权读取筛选字段")
+	}
+	return err
+}
+
+func recordLinkViewMatches(ctx context.Context, access recordAccess, view *recordLinkView, recordID string) (bool, error) {
 	if view.source.Filter == nil {
-		return nil
+		return true, nil
 	}
 	args := []any{access.actor.TenantID, access.projectID, access.memberID(), access.admin, recordID}
 	condition, err := view.filterPredicate(func(value any) string {
@@ -94,13 +154,10 @@ func requireRecordLinkViewMatch(ctx context.Context, access recordAccess, view *
 		return "$" + strconv.Itoa(len(args))
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	var matches bool
 	err = access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $5::uuid)`+condition+`)`, args...).Scan(&matches)
-	if err == nil && !matches {
-		return conflict("record_link_view_filter_mismatch", "工作项不符合此关联视图的筛选条件，或当前身份无权读取筛选字段")
-	}
-	return err
+	return matches, err
 }

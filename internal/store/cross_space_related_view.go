@@ -52,6 +52,19 @@ func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkRead
 	return resolveConfiguredCrossSpaceRelatedView(ctx, anchor, view, source)
 }
 
+func resolveCrossSpaceLinkWriteView(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string,
+	guard CrossSpaceRelatedViewGuard) (crossSpaceResolvedRelatedView, error) {
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	if err != nil {
+		return crossSpaceResolvedRelatedView{}, err
+	}
+	view, err := resolveCrossSpaceRelatedView(ctx, anchor, guard.ViewID, guard.SourceID)
+	if err != nil {
+		return crossSpaceResolvedRelatedView{}, err
+	}
+	return view, view.checkGuard(anchor, guard)
+}
+
 func resolveConfiguredCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView,
 	source SpaceDetailRelatedViewSource) (crossSpaceResolvedRelatedView, error) {
 	if source.CrossSpaceFieldID == "" {
@@ -84,6 +97,18 @@ func (view crossSpaceResolvedRelatedView) scope(anchor crossSpaceLinkReadAnchor,
 	return crossSpaceCursorScope(anchor.access.actor, anchor.ProjectID, anchor.ID, view.relation.ID, search,
 		operation, view.configured.formID, view.configured.definition.ID, view.source.ID, strconv.FormatInt(anchor.configRevision, 10),
 		strconv.FormatInt(anchor.Revision, 10), strconv.FormatInt(view.bindingRevision, 10), strconv.FormatInt(view.relation.Revision, 10))
+}
+
+func (view crossSpaceResolvedRelatedView) readScope(ctx context.Context, anchor crossSpaceLinkReadAnchor, operation, search string) (string, error) {
+	scope := view.scope(anchor, operation, search)
+	if view.source.CrossSpaceFilter == nil || view.selection.relationID == "" {
+		return scope, nil
+	}
+	stamp, err := detailRelatedPeerProjectStamp(ctx, anchor.access, view.target())
+	if err != nil {
+		return "", err
+	}
+	return recordQueryChecksum([]byte(scope + "\x00" + stamp)), nil
 }
 
 func (view crossSpaceResolvedRelatedView) guard(anchor crossSpaceLinkReadAnchor) CrossSpaceRelatedViewGuard {
@@ -141,7 +166,10 @@ func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	scope := view.scope(anchor, "detail_view_candidates", input.Search)
+	scope, err := view.readScope(ctx, anchor, "detail_view_candidates", input.Search)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
 	position, err := decodeCrossSpaceCursor(input.Cursor, scope, true)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
@@ -150,7 +178,7 @@ func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Princip
 		return CrossSpaceCandidatePage{Items: []CrossSpaceRecordEndpoint{}}, nil
 	}
 	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, view.selection.relationID, view.target(),
-		input.Search, position, limit, scope, true, view.selection.direction)
+		input.Search, position, limit, scope, true, view.selection.direction, view.source.CrossSpaceFilter)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -187,7 +215,10 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}
-	scope := view.scope(anchor, "detail_view", "")
+	scope, err := view.readScope(ctx, anchor, "detail_view", "")
+	if err != nil {
+		return CrossSpaceLinkPage{}, err
+	}
 	position, err := decodeCrossSpaceCursor(cursor, scope, false)
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
@@ -206,7 +237,8 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 	if view.selection.relationID == "" {
 		return page, nil
 	}
-	page.Items, err = crossSpaceLinkItems(ctx, access.tx, access.actor, anchor.crossSpaceLinkRecord, view.selection, position.ID, limit+1)
+	page.Items, err = crossSpaceLinkItems(ctx, access.tx, access.actor, anchor.crossSpaceLinkRecord,
+		view.selection, position.ID, limit+1, view.source.CrossSpaceFilter)
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}

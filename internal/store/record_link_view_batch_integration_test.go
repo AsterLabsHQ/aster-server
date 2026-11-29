@@ -1,0 +1,223 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.CreateSpace(ctx, admin, "批量关联视图")
+	must(t, err)
+	const formID, viewID, sourceID, relationID = "request-detail", "issues", "primary", "followup"
+	sourceLimit := 2
+	filter := &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
+	definitions := store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
+			{ID: "issue", Key: "issue", Name: "缺陷", Visibility: "participants", RoleIDs: []string{"reviewer"},
+				FieldBindings: []store.SpaceFieldBinding{{FieldID: "review", ReadRoleIDs: []string{"reviewer"}}}},
+		},
+		Roles:  []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审者"}},
+		Fields: []store.SpaceField{{ID: "review", Key: "review", Name: "评审", Kind: "text"}},
+		Relations: []store.Relation{{ID: relationID, Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
+			SourceMax: &sourceLimit}},
+		Forms: []store.SpaceForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{{
+				ID: viewID, Name: "待跟踪", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
+			}}}}},
+		}},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "批量关联项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "评审需求"}, "")
+	must(t, err)
+	issue := func(title, decision string, visible, reviewer bool) string {
+		t.Helper()
+		input := store.CreateRecordInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
+			"review": json.RawMessage(`"` + decision + `"`),
+		}}
+		if visible {
+			input.AssigneeIDs = []string{editor.MemberID}
+		}
+		if reviewer {
+			input.RoleAssignments = map[string][]string{"reviewer": {editor.MemberID}}
+		}
+		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		must(t, err)
+		return record.ID
+	}
+	first := issue("候选甲", "include", true, true)
+	second := issue("候选乙", "include", true, true)
+	third := issue("候选丙", "include", true, true)
+	filtered := issue("筛选不符", "exclude", true, true)
+	unreadable := issue("筛选字段受限", "include", true, false)
+	hidden := issue("工作项不可见", "include", false, false)
+	config, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
+		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+	assertCounts := func(want int) {
+		t.Helper()
+		var links, events int
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM record_links WHERE (tenant_id, project_id) = ($1,$2)),
+			(SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id) = ($1,$2) AND event_type = 'work_item.linked')`,
+			admin.TenantID, project.ID).Scan(&links, &events))
+		if links != want || events != want {
+			t.Fatalf("expected %d links and events, got %d links and %d events", want, links, events)
+		}
+	}
+	writes := func(actor store.Principal, guard store.RecordLinkViewAttachGuard, ids ...string) ([]store.Link, error) {
+		return repo.BatchCreateRecordLinksFromView(ctx, actor, project.ID, anchor.ID, guard, ids)
+	}
+	for _, failure := range []struct {
+		name, code string
+		actor      store.Principal
+		ids        []string
+		status     int
+	}{
+		{"empty selection", "invalid_record_link_view", editor, nil, http.StatusBadRequest},
+		{"duplicate", "invalid_record_link_view", editor, []string{first, first}, http.StatusBadRequest},
+		{"anchor as target", "invalid_record_link_view", editor, []string{first, anchor.ID}, http.StatusBadRequest},
+		{"read-only role", "project_read_only", viewer, []string{first, second}, http.StatusForbidden},
+		{"unreadable record", "record_not_found", editor, []string{first, hidden}, http.StatusNotFound},
+		{"unreadable field", "record_link_view_filter_mismatch", editor, []string{first, unreadable}, http.StatusConflict},
+		{"mismatched filter", "record_link_view_filter_mismatch", editor, []string{first, filtered}, http.StatusConflict},
+		{"capacity overflow", "relation_limit", editor, []string{first, second, third}, http.StatusConflict},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			links, err := writes(failure.actor, guard, failure.ids...)
+			requireDomainError(t, err, failure.status, failure.code)
+			if len(links) != 0 {
+				t.Fatalf("failed batch returned partial results: %+v", links)
+			}
+			assertCounts(0)
+		})
+	}
+	stale := guard
+	stale.ExpectedAnchorRevision++
+	_, err = writes(editor, stale, first, second)
+	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
+	stale = guard
+	stale.ExpectedConfigRevision++
+	_, err = writes(editor, stale, first, second)
+	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
+	assertCounts(0)
+
+	want := []store.Link{
+		{RelationID: relationID, SourceID: anchor.ID, TargetID: second},
+		{RelationID: relationID, SourceID: anchor.ID, TargetID: first},
+	}
+	for range 2 {
+		links, err := writes(editor, guard, second, first)
+		must(t, err)
+		if !slices.Equal(links, want) {
+			t.Fatalf("expected ordered links %v, got %v", want, links)
+		}
+		assertCounts(2)
+	}
+
+	t.Run("explicit field adjustment preview and confirmation", func(t *testing.T) {
+		adjustedAnchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "明确确认字段调整"}, "")
+		must(t, err)
+		guard.ExpectedAnchorRevision = adjustedAnchor.Revision
+		selection := []string{filtered, third}
+		read := func(id string) store.Record {
+			t.Helper()
+			record, err := repo.Record(ctx, editor, project.ID, id)
+			must(t, err)
+			return record
+		}
+		updatedEvents := func(want int) {
+			t.Helper()
+			var count int
+			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id) = ($1,$2)
+				AND event_type = 'work_item.updated'`, admin.TenantID, project.ID).Scan(&count))
+			if count != want {
+				t.Fatalf("expected %d update events, got %d", want, count)
+			}
+		}
+		assertUnchanged := func(prior store.Record) {
+			t.Helper()
+			if got := read(prior.ID); got.Revision != prior.Revision || string(got.Values["review"]) != string(prior.Values["review"]) {
+				t.Fatalf("preview or stale confirmation changed a target: got %+v, prior %+v", got, prior)
+			}
+			assertCounts(2)
+		}
+		previewSelection := func(ids []string) (store.RelatedViewAttachPreview, error) {
+			return repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, guard, ids)
+		}
+		confirmSelection := func(ids []string, previewHash string) ([]store.Link, error) {
+			return repo.ConfirmLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, guard, ids, previewHash)
+		}
+		before, alreadyMatches := read(filtered), read(third)
+		_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, adjustedAnchor.ID, guard, selection)
+		requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
+		_, err = previewSelection([]string{filtered, unreadable})
+		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+		_, err = previewSelection([]string{filtered, third, second})
+		requireDomainError(t, err, http.StatusConflict, "relation_limit")
+		assertUnchanged(before)
+		updatedEvents(0)
+
+		preview, err := previewSelection(selection)
+		must(t, err)
+		if len(preview.PreviewHash) != 64 || len(preview.Items) != 2 || preview.Items[0].RecordID != filtered ||
+			preview.Items[0].Revision != before.Revision || len(preview.Items[0].Changes) != 1 || preview.Items[1].RecordID != third || len(preview.Items[1].Changes) != 0 {
+			t.Fatalf("unexpected attach adjustment plan: %+v", preview)
+		}
+		assertUnchanged(before)
+		updatedEvents(0)
+		change := preview.Items[0].Changes[0]
+		if change.FieldID != "review" || string(change.Before) != `"exclude"` || string(change.After) != `"include"` {
+			t.Fatalf("preview showed unexpected field values: %+v", change)
+		}
+		_, err = confirmSelection([]string{third, filtered}, preview.PreviewHash)
+		requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
+		assertUnchanged(before)
+		updatedEvents(0)
+		title := "预览后改名"
+		newer, err := repo.UpdateRecord(ctx, editor, project.ID, filtered, store.UpdateRecordInput{Revision: before.Revision, Title: &title})
+		must(t, err)
+		_, err = confirmSelection(selection, preview.PreviewHash)
+		requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
+		assertUnchanged(newer)
+		updatedEvents(1)
+
+		preview, err = previewSelection(selection)
+		must(t, err)
+		links, err := confirmSelection(selection, preview.PreviewHash)
+		must(t, err)
+		want := []store.Link{
+			{RelationID: relationID, SourceID: adjustedAnchor.ID, TargetID: filtered},
+			{RelationID: relationID, SourceID: adjustedAnchor.ID, TargetID: third},
+		}
+		if !slices.Equal(links, want) {
+			t.Fatalf("expected %v, got %v", want, links)
+		}
+		if got := read(filtered); got.Revision != newer.Revision+1 || string(got.Values["review"]) != `"include"` {
+			t.Fatalf("confirmed target did not get its planned filter value: %+v", got)
+		}
+		if got := read(third); got.Revision != alreadyMatches.Revision {
+			t.Fatalf("matching target was unnecessarily updated: %+v", got)
+		}
+		assertCounts(4)
+		updatedEvents(2)
+	})
+}

@@ -74,6 +74,8 @@ func diffProjectDefinitions(previous, proposed SpaceConfiguration, ambiguousFiel
 			kind = "node_resource"
 		case spaceDefinitionTaskResource:
 			kind = "task_resource"
+		case spaceDefinitionAggregateField:
+			kind = "aggregate_field"
 		}
 		changes = append(changes, ProjectDefinitionPublishChange{Kind: kind, ID: component.Ref.ID, Name: component.Name, Action: action})
 	}

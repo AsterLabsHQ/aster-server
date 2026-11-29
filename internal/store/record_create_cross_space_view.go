@@ -23,6 +23,7 @@ func (input CreateRecordCrossSpaceRelatedView) ValidateForProject(projectID stri
 type resolvedCrossSpaceViewAttachment struct {
 	link             CreateCrossSpaceRecordLinkInput
 	relationRevision int64
+	filter           *CrossSpaceRelatedViewFilter
 }
 
 func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, configRevision int64, typeID string,
@@ -67,6 +68,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 	return &resolvedCrossSpaceViewAttachment{
 		link:             CreateCrossSpaceRecordLinkInput{RelationID: view.relation.ID, TargetProjectID: anchor.ProjectID, TargetRecordID: anchor.ID},
 		relationRevision: input.ExpectedRelationRevision,
+		filter:           view.source.CrossSpaceFilter,
 	}, nil
 }
 

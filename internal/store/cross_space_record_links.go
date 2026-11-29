@@ -35,6 +35,7 @@ type CreateCrossSpaceRecordLinkInput struct {
 	TargetRecordID  string                      `json:"targetRecordId"`
 	Field           *CrossSpaceFieldLinkGuard   `json:"field,omitempty"`
 	View            *CrossSpaceRelatedViewGuard `json:"view,omitempty"`
+	viewFilter      *CrossSpaceRelatedViewFilter
 }
 
 type crossSpaceLinkRecord struct {
@@ -121,18 +122,12 @@ func (s *Store) CreateCrossSpaceRecordLink(ctx context.Context, actor Principal,
 		return CrossSpaceRecordLink{}, err
 	}
 	if input.View != nil {
-		anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+		view, err := resolveCrossSpaceLinkWriteView(ctx, tx, actor, projectID, recordID, *input.View)
 		if err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-		view, err := resolveCrossSpaceRelatedView(ctx, anchor, input.View.ViewID, input.View.SourceID)
-		if err != nil {
-			return CrossSpaceRecordLink{}, err
-		}
-		if err := view.checkGuard(anchor, *input.View); err != nil {
 			return CrossSpaceRecordLink{}, err
 		}
 		input.RelationID = view.selection.relationID
+		input.viewFilter = view.source.CrossSpaceFilter
 	}
 	link, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, actor, projectID, recordID, input, nil)
 	if err != nil {
@@ -166,16 +161,18 @@ func createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, ac
 	if relation.State != crossSpaceRelationActive {
 		return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
 	}
-	source, target, direction := anchor, counterpart, recordLinkOutbound
-	switch {
-	case anchor.matches(relation.Source):
-	case anchor.matches(relation.Target):
-		source, target, direction = counterpart, anchor, recordLinkInbound
-	default:
-		return CrossSpaceRecordLink{}, crossSpaceLinkUnavailable()
+	source, target, direction, err := resolveCrossSpaceLinkEndpoints(anchor, counterpart, relation)
+	if err != nil {
+		return CrossSpaceRecordLink{}, err
 	}
-	if !source.matches(relation.Source) || !target.matches(relation.Target) {
-		return CrossSpaceRecordLink{}, invalid("invalid_cross_space_link_endpoint", "工作项类型、定义来源或流程不符合跨空间关系")
+	if input.viewFilter != nil {
+		access, err := loadRecordWriteAccess(ctx, tx, actor, counterpart.ProjectID)
+		if err != nil {
+			return CrossSpaceRecordLink{}, err
+		}
+		if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, input.viewFilter, counterpart.ID); err != nil {
+			return CrossSpaceRecordLink{}, err
+		}
 	}
 	link := CrossSpaceRecordLink{
 		RelationID: relation.ID, SourceProjectID: source.ProjectID, SourceRecordID: source.ID,
@@ -245,6 +242,21 @@ func createCrossSpaceRecordLinkInTransaction(ctx context.Context, tx *sql.Tx, ac
 		return CrossSpaceRecordLink{}, err
 	}
 	return link, nil
+}
+
+func resolveCrossSpaceLinkEndpoints(anchor, counterpart crossSpaceLinkRecord, relation CrossSpaceRelation) (source, target crossSpaceLinkRecord, direction string, err error) {
+	switch {
+	case anchor.matches(relation.Source):
+		source, target, direction = anchor, counterpart, recordLinkOutbound
+	case anchor.matches(relation.Target):
+		source, target, direction = counterpart, anchor, recordLinkInbound
+	default:
+		return source, target, "", crossSpaceLinkUnavailable()
+	}
+	if !source.matches(relation.Source) || !target.matches(relation.Target) {
+		return source, target, "", invalid("invalid_cross_space_link_endpoint", "工作项类型、定义来源或流程不符合跨空间关系")
+	}
+	return source, target, direction, nil
 }
 
 func crossSpaceLinkLimit() error {
@@ -369,13 +381,18 @@ func (s *Store) deleteCrossSpaceRecordLink(ctx context.Context, actor Principal,
 	return tx.Commit()
 }
 
-func lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor Principal, a, b string) error {
-	_, err := lockCrossProjectWriteProjects(ctx, tx, actor, []string{a, b})
+func lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects ...string) error {
+	_, err := lockCrossSpaceLinkWriteProjects(ctx, tx, actor, projects)
+	return err
+}
+
+func lockCrossSpaceLinkWriteProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects []string) (map[string]int64, error) {
+	revisions, err := lockCrossProjectWriteProjects(ctx, tx, actor, projects)
 	var domain *Error
 	if actor.IsApplication() && errors.As(err, &domain) && domain.Code == "project_not_found" {
-		return crossSpaceLinkUnavailable()
+		return nil, crossSpaceLinkUnavailable()
 	}
-	return err
+	return revisions, err
 }
 
 func lockCrossProjectWriteProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects []string) (map[string]int64, error) {

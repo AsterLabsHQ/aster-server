@@ -3480,7 +3480,7 @@ CREATE TABLE space_template_sync_claims (
     link_id text NOT NULL,
     kind text NOT NULL,
     target_item_id text NOT NULL,
-    CONSTRAINT space_template_sync_claims_kind_check CHECK ((kind = ANY (ARRAY['type'::text, 'field'::text, 'role'::text, 'workflow'::text, 'form'::text, 'relation'::text, 'rollup'::text, 'nodeResource'::text, 'taskResource'::text]))),
+    CONSTRAINT space_template_sync_claims_kind_check CHECK ((kind = ANY (ARRAY['type'::text, 'field'::text, 'role'::text, 'workflow'::text, 'form'::text, 'relation'::text, 'rollup'::text, 'aggregateField'::text, 'nodeResource'::text, 'taskResource'::text]))),
     CONSTRAINT space_template_sync_claims_target_item_id_check CHECK ((target_item_id ~ '^[a-zA-Z0-9_.-]{1,128}$'::text))
 );
 

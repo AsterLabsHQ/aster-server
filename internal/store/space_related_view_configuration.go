@@ -36,9 +36,15 @@ func normalizeSpaceRelatedViewSource(source *SpaceDetailRelatedViewSource) error
 		if !configIdentifier.MatchString(source.CrossSpaceFieldID) || source.RelationID != "" || source.Direction != "" || source.Filter != nil {
 			return invalid("invalid_space_related_view_sources", "跨空间关联来源须引用一个跨空间字段")
 		}
+		filter, err := normalizeCrossSpaceRelatedViewFilter(source.CrossSpaceFilter)
+		if err != nil {
+			return err
+		}
+		source.CrossSpaceFilter = filter
 		return nil
 	}
-	if !configIdentifier.MatchString(source.RelationID) || (source.Direction != recordLinkOutbound && source.Direction != recordLinkInbound) {
+	if source.CrossSpaceFilter != nil || !configIdentifier.MatchString(source.RelationID) ||
+		(source.Direction != recordLinkOutbound && source.Direction != recordLinkInbound) {
 		return invalid("invalid_space_related_view_sources", "项目内关联来源须指定有效的关系和方向")
 	}
 	filter, err := normalizeRecordQueryFilter(source.Filter)
@@ -59,13 +65,13 @@ func normalizeSpaceRelatedViewColumns(columns []SpaceRelatedViewColumn, sources 
 		column := &columns[i]
 		switch column.Kind {
 		case "title", "status", "type", "project":
-			if standardKinds[column.Kind] || column.ID != "" || column.Name != "" || column.FieldKind != "" || len(column.Mappings) != 0 {
+			if standardKinds[column.Kind] || column.AggregateFieldID != "" || column.ID != "" || column.Name != "" || column.FieldKind != "" || len(column.Mappings) != 0 {
 				return invalid("invalid_space_related_view_columns", "关联视图的内置列不可包含自定义映射或重复出现")
 			}
 			standardKinds[column.Kind] = true
 		case "field":
 			column.Name = strings.TrimSpace(column.Name)
-			if !configIdentifier.MatchString(column.ID) || fieldColumnIDs[column.ID] || !configText(column.Name, 120) ||
+			if column.AggregateFieldID != "" || !configIdentifier.MatchString(column.ID) || fieldColumnIDs[column.ID] || !configText(column.Name, 120) ||
 				reservedSpaceRelatedViewColumnID(column.ID) || !supportsRelatedViewField(column.FieldKind) ||
 				len(column.Mappings) == 0 || len(column.Mappings) > len(sources) {
 				return invalid("invalid_space_related_view_columns", "自定义列须有唯一标识、名称、摘要字段类型和来源映射")
@@ -74,6 +80,13 @@ func normalizeSpaceRelatedViewColumns(columns []SpaceRelatedViewColumn, sources 
 				return err
 			}
 			fieldColumnIDs[column.ID] = true
+		case "aggregate":
+			id := column.AggregateFieldID
+			if !configIdentifier.MatchString(id) || reservedSpaceRelatedViewColumnID(id) || fieldColumnIDs[id] ||
+				column.ID != "" || column.Name != "" || column.FieldKind != "" || len(column.Mappings) != 0 {
+				return invalid("invalid_space_aggregate_field_reference", "聚合字段列须引用唯一的聚合字段标识")
+			}
+			fieldColumnIDs[id] = true
 		default:
 			return invalid("invalid_space_related_view_columns", "请选择有效的关联视图列类型")
 		}
@@ -136,9 +149,7 @@ func validateSpaceRelatedView(view SpaceDetailRelatedView, anchor SpaceType, rel
 	counterparts := make(map[string]string, len(view.Sources))
 	for _, source := range view.Sources {
 		if source.CrossSpaceFieldID != "" {
-			if !slices.ContainsFunc(anchor.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
-				return field.ID == source.CrossSpaceFieldID && slices.Contains(field.Contexts, crossSpaceFieldDetail)
-			}) {
+			if !hasRelatedViewCrossSpaceSlot(anchor, source.CrossSpaceFieldID) {
 				return invalid("invalid_space_related_view_cross_space_field", "跨空间关联来源须引用所属类型在详情表单中启用的跨空间字段")
 			}
 			continue
@@ -196,9 +207,10 @@ func projectDetailRelatedViews(views []SpaceDetailRelatedView) []SpaceDetailRela
 		result[i].Sources = slices.Clone(result[i].Sources)
 		for j := range result[i].Sources {
 			result[i].Sources[j].Filter = nil
+			result[i].Sources[j].CrossSpaceFilter = nil
 		}
 		result[i].Columns = slices.DeleteFunc(slices.Clone(result[i].Columns), func(column SpaceRelatedViewColumn) bool {
-			return column.Kind == "field"
+			return column.Kind == "field" || column.Kind == "aggregate"
 		})
 	}
 	return result

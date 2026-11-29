@@ -51,7 +51,8 @@ func (s *Store) ImportProjectSpaceDraft(ctx context.Context, actor Principal, sp
 	if current.Revision != expectedDraftRevision {
 		return SpaceConfiguration{}, staleSpaceDraft()
 	}
-	if len(current.Types)+len(current.Fields)+len(current.Roles)+len(current.Relations)+len(current.Workflows)+len(current.Forms)+len(current.Rollups) != 0 {
+	if len(current.Types)+len(current.Fields)+len(current.Roles)+len(current.Relations)+len(current.Workflows)+len(current.Forms)+
+		len(current.Rollups)+len(current.AggregateFields)+len(current.NodeResources)+len(current.TaskResources) != 0 {
 		return SpaceConfiguration{}, conflict("space_draft_not_empty", "空间草稿已有配置，请保留现有草稿并手动添加所需定义，或清空草稿后重新导入")
 	}
 	config, err := readConfig(ctx, tx, actor.TenantID, projectID, projectRevision)

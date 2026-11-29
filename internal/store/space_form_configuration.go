@@ -83,6 +83,7 @@ func (layout *SpaceDetailLayout) clone() *SpaceDetailLayout {
 			view.Sources = slices.Clone(view.Sources)
 			for k := range view.Sources {
 				view.Sources[k].Filter = cloneRecordFilter(view.Sources[k].Filter, nil)
+				view.Sources[k].CrossSpaceFilter = cloneCrossSpaceRelatedViewFilter(view.Sources[k].CrossSpaceFilter)
 			}
 			view.Columns = slices.Clone(view.Columns)
 			for k := range view.Columns {

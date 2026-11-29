@@ -174,17 +174,26 @@ func recordLinkPageSQL(anchorID string, input RecordLinkQueryInput, position Lin
 // Both endpoints must be active. The caller separately checks the anchor's
 // access in the same snapshot, and the counterpart uses alias r in either direction.
 func recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string) string {
+	return parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn,
+		recordLinkReadParameters{tenant: "$1", project: "$2", member: "$3", admin: "$4", anchor: "$5"})
+}
+
+type recordLinkReadParameters struct {
+	tenant, project, member, admin, anchor string
+}
+
+func parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string, params recordLinkReadParameters) string {
 	return fmt.Sprintf(` FROM record_links l
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.%[3]s = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		WHERE l.tenant_id = %[6]s AND l.project_id = %[7]s AND l.%[3]s = %[8]s AND anchor.archived_at IS NULL AND r.archived_at IS NULL
 		AND %[4]s
-		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
+		AND (definition.target_field_id IS NULL OR %[9]s::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 				(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, definition.target_field_id)
-			AND %[5]s))`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", "$3", "$4"),
-		recordFieldReadableSQL(targetAlias, "selector", "$3", "$4"))
+			AND %[5]s))`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", params.member, params.admin),
+		recordFieldReadableSQL(targetAlias, "selector", params.member, params.admin), params.tenant, params.project, params.anchor, params.admin)
 }
 
 func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind func(any) string) string {

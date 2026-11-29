@@ -309,6 +309,13 @@ func visitSpacePublicationIssues(config SpaceConfiguration, visit spacePublicati
 	if visitSpacePlanDeliverableGenerationIssues(config, types, workflows, visit) {
 		return
 	}
+	aggregateFields := spaceAggregateFieldsByID(config.AggregateFields)
+	for _, field := range config.AggregateFields {
+		location := TemplatePublicationLocation{Section: "aggregateFields", ID: field.ID, Name: field.Name}
+		if err := validateSpaceAggregateFieldMappings(field, types, boundFields, fields); err != nil && visit(err, location) {
+			return
+		}
+	}
 	for _, form := range config.Forms {
 		location := TemplatePublicationLocation{Section: "forms", ID: form.ID, Name: form.Name}
 		kind, exists := types[form.TypeID]
@@ -344,8 +351,14 @@ func visitSpacePublicationIssues(config SpaceConfiguration, visit spacePublicati
 		if form.DetailLayout != nil {
 			for _, tab := range form.DetailLayout.Tabs {
 				for _, view := range tab.RelatedViews {
-					if err := validateSpaceRelatedView(view, types[form.TypeID], relations, boundFields, fields); err != nil &&
-						visit(err, spacePublicationItem(location, view.ID, view.Name)) {
+					viewLocation := spacePublicationItem(location, view.ID, view.Name)
+					if err := validateSpaceRelatedView(view, kind, relations, boundFields, fields); err != nil {
+						if visit(err, viewLocation) {
+							return
+						}
+						continue
+					}
+					if _, err := resolveSpaceRelatedViewAggregateColumns(view, kind.ID, relations, aggregateFields); err != nil && visit(err, viewLocation) {
 						return
 					}
 				}

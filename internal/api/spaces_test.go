@@ -59,6 +59,59 @@ func (s *spaceTestStore) SpaceRelease(_ context.Context, actor store.Principal, 
 	return store.SpaceRelease{SpaceReleaseSummary: store.SpaceReleaseSummary{Revision: revision}}, nil
 }
 
+func TestAggregateFieldDraftTransport(t *testing.T) {
+	const config = `{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],` +
+		`"aggregateFields":[{"id":"effort","key":"planned-hours","name":"计划工时","fieldKind":"number","mappings":[` +
+		`{"typeId":"task","fieldId":"task-hours"},{"anchorTypeId":"asset","crossSpaceFieldId":"review-slot","fieldKey":"review-hours"}]}],` +
+		`"forms":[{"id":"detail","key":"detail","name":"详情","typeId":"asset","context":"detail","fields":[],` +
+		`"detailLayout":{"tabs":[{"id":"related","name":"关联","relatedViews":[{"id":"delivery","name":"交付","sources":[],` +
+		`"columns":[{"kind":"title"},{"kind":"aggregate","aggregateFieldId":"effort"}]}]}]}}]}`
+	space := &spaceTestStore{}
+	template := &projectTemplateTestStore{}
+	for _, test := range []struct {
+		name, path string
+		server     http.Handler
+		body       func(string) string
+		received   func() *store.SpaceConfiguration
+	}{
+		{"space", "/open/v1/spaces/sp/configuration/draft", signedInTestServer(t, space), func(value string) string { return value },
+			func() *store.SpaceConfiguration { return &space.draft }},
+		{"template", "/open/v1/templates/tpl/draft", signedInTestServer(t, template),
+			func(value string) string {
+				return `{"name":"制作","draftRevision":1,"spaceConfiguration":` + value + `}`
+			},
+			func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, malformed := range []string{
+				strings.Replace(config, `"fieldKey":"review-hours"`, `"fieldKey":null`, 1),
+				strings.Replace(config, `"aggregateFieldId":"effort"`, `"aggregateFieldId":"effort","AggregateFieldId":"other"`, 1),
+				strings.Replace(config, `"typeId":"task","fieldId"`, `"unknown":true,"typeId":"task","fieldId"`, 1),
+			} {
+				response := serveBusinessLineRequest(test.server, http.MethodPut, test.path, "", test.body(malformed))
+				if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid_json") {
+					t.Fatalf("invalid aggregate draft returned %d: %s", response.Code, response.Body)
+				}
+			}
+			response := serveBusinessLineRequest(test.server, http.MethodPut, test.path, "", test.body(config))
+			if response.Code != http.StatusOK {
+				t.Fatalf("valid aggregate draft returned %d: %s", response.Code, response.Body)
+			}
+			draft := test.received()
+			if draft == nil || len(draft.AggregateFields) != 1 || len(draft.Forms) != 1 {
+				t.Fatalf("aggregate definitions were not transported: %+v", draft)
+			}
+			definition := draft.AggregateFields[0]
+			columns := draft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns
+			if definition.ID != "effort" || definition.Key != "planned-hours" || definition.FieldKind != "number" ||
+				len(definition.Mappings) != 2 || definition.Mappings[0].FieldID != "task-hours" || definition.Mappings[1].FieldKey != "review-hours" ||
+				len(columns) != 2 || columns[1].Kind != "aggregate" || columns[1].AggregateFieldID != definition.ID {
+				t.Fatalf("aggregate definitions or typed references changed in transport: %+v %+v", definition, columns)
+			}
+		})
+	}
+}
+
 func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	data := &spaceTestStore{}
 	server := testServer(t, data)

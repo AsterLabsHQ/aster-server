@@ -533,6 +533,11 @@ func stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordA
 }
 
 func finishRecordWithInitialLinks(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []Link) error {
+	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
+		if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, attachment.filter, creation.ID); err != nil {
+			return err
+		}
+	}
 	if err := finishRecordCreation(ctx, access, creation, initialLinks); err != nil {
 		return err
 	}

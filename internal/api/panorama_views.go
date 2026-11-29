@@ -148,7 +148,7 @@ func validatePanoramaViewJSON(raw []byte, create bool) error {
 			if err := validateObjectProperties(value, "filter", "sortColumnId", "sortDirection", "groupColumnId"); err != nil {
 				return err
 			}
-			return validateObjectMembers(value, false, validatePanoramaOperationProperty)
+			return validateObjectMembers(value, false, validateMappedViewOperationProperty)
 		case "workloadTimelineDefaults":
 			return validatePanoramaWorkloadTimelineDefaultsJSON(value)
 		}
@@ -229,13 +229,13 @@ func validatePanoramaQueryJSON(raw []byte) error {
 				return errors.New("panorama defaults override must be a boolean")
 			}
 		default:
-			return validatePanoramaOperationProperty(name, value)
+			return validateMappedViewOperationProperty(name, value)
 		}
 		return nil
 	})
 }
 
-func validatePanoramaOperationProperty(name string, value json.RawMessage) error {
+func validateMappedViewOperationProperty(name string, value json.RawMessage) error {
 	switch name {
 	case "filter":
 		nodes := 32
@@ -243,12 +243,12 @@ func validatePanoramaOperationProperty(name string, value json.RawMessage) error
 	case "sortColumnId", "groupColumnId":
 		var id string
 		if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
-			return errors.New("invalid panorama column identifier")
+			return errors.New("invalid view column identifier")
 		}
 	case "sortDirection":
 		var direction string
 		if json.Unmarshal(value, &direction) != nil || (direction != "asc" && direction != "desc") {
-			return errors.New("invalid panorama column sort direction")
+			return errors.New("invalid view column sort direction")
 		}
 	}
 	return nil

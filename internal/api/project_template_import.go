@@ -53,7 +53,7 @@ func readProjectTemplateImport(ctx kratoshttp.Context, commit bool) (projectTemp
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the source release and current target draft revision")
 		return input, false
 	}
-	const componentLimit = 1590
+	const componentLimit = 1670
 	if len(input.Selections) == 0 || len(input.Selections) > componentLimit || len(input.Renames) > componentLimit {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_project_template_import", "select at least one component and stay within the configuration limits")
 		return input, false

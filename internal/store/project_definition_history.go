@@ -183,6 +183,8 @@ func compareProjectDefinitionHistory(previous, next SpaceConfiguration) ([]Proje
 			ref.Kind = spaceDefinitionNodeResource
 		case "task_resource":
 			ref.Kind = spaceDefinitionTaskResource
+		case "aggregate_field":
+			ref.Kind = spaceDefinitionAggregateField
 		}
 		item := ProjectDefinitionReleaseChange{ProjectDefinitionPublishChange: change}
 		var err error

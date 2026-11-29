@@ -39,6 +39,7 @@ func planSpaceTemplateImport(source, target SpaceConfiguration, selections []Spa
 		Types:    slices.Clone(target.Types[:0]), Fields: slices.Clone(target.Fields[:0]), Roles: slices.Clone(target.Roles[:0]),
 		Workflows: slices.Clone(target.Workflows[:0]), Forms: slices.Clone(target.Forms[:0]),
 		Relations: slices.Clone(target.Relations[:0]), Rollups: slices.Clone(target.Rollups[:0]),
+		AggregateFields: slices.Clone(target.AggregateFields[:0]),
 	}
 	for _, component := range targetComponents {
 		appendSpaceImportComponent(&merged, component)

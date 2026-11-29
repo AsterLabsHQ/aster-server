@@ -171,7 +171,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor, relation.ID, target, input.Search, position, limit, scope, true, "")
+	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor, relation.ID, target, input.Search, position, limit, scope, true, "", nil)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}

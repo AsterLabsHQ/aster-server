@@ -307,10 +307,26 @@ func recordFilterPredicateInMode(filter RecordQueryFilter, fields map[string]rec
 	}
 	raw := "(" + data + "->" + fieldParam + ")"
 	text := "(" + data + "->>" + fieldParam + ")"
+	test := recordFilterValuePredicate(field.kind, filter.Operator, jsonKind, raw, text, value, bind)
+	if field.formula {
+		// The map contains a key for an authorized empty value, and omits it
+		// for every unavailable result. Neither emptiness nor inequality
+		// may let an unavailable value satisfy a filter.
+		return `((computed.values ? ` + fieldParam + `) AND (` + test + `))`, nil
+	}
+	// Guard each leaf separately so OR cannot use an unreadable value as a match.
+	return `(EXISTS (SELECT 1 FROM field_defs filter_field
+		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
+			= (r.tenant_id, r.project_id, r.type_id, ` + fieldParam + `)
+		AND (` + readableSQL + `))
+		AND (` + test + `))`, nil
+}
+
+func recordFilterValuePredicate(fieldKind, operator, jsonKind, raw, text, value string, bind func(any) string) string {
 	typed := "jsonb_typeof(" + raw + ") = '" + jsonKind + "'"
 	set := typed
 	empty := ""
-	if field.kind == "text" || field.kind == "rich_text" {
+	if fieldKind == "text" || fieldKind == "rich_text" {
 		empty = `'""'::jsonb`
 	} else if jsonKind == "array" {
 		empty = `'[]'::jsonb`
@@ -319,7 +335,7 @@ func recordFilterPredicateInMode(filter RecordQueryFilter, fields map[string]rec
 		set += " AND " + raw + " <> " + empty
 	}
 	var test string
-	switch filter.Operator {
+	switch operator {
 	case "is_empty":
 		test = raw + " IS NULL OR " + raw + " = 'null'::jsonb"
 		if empty != "" {
@@ -338,25 +354,14 @@ func recordFilterPredicateInMode(filter RecordQueryFilter, fields map[string]rec
 			test = typed + " AND strpos(lower(" + text + "), lower(" + bind(value) + "::text)) > 0"
 		}
 	default:
-		operator := map[string]string{"lt": "<", "lte": "<=", "gt": ">", "gte": ">="}[filter.Operator]
-		if field.kind == "date" {
-			test = typed + " AND " + text + ` COLLATE "C" ` + operator + ` (` + bind(value) + `::text COLLATE "C")`
+		comparison := map[string]string{"lt": "<", "lte": "<=", "gt": ">", "gte": ">="}[operator]
+		if fieldKind == "date" {
+			test = typed + " AND " + text + ` COLLATE "C" ` + comparison + ` (` + bind(value) + `::text COLLATE "C")`
 		} else {
-			test = typed + " AND " + raw + " " + operator + " " + bind(value) + "::jsonb"
+			test = typed + " AND " + raw + " " + comparison + " " + bind(value) + "::jsonb"
 		}
 	}
-	if field.formula {
-		// The map contains a key for an authorized empty value, and omits it
-		// for every unavailable result. Neither emptiness nor inequality
-		// may let an unavailable value satisfy a filter.
-		return `((computed.values ? ` + fieldParam + `) AND (` + test + `))`, nil
-	}
-	// Guard each leaf separately so OR cannot use an unreadable value as a match.
-	return `(EXISTS (SELECT 1 FROM field_defs filter_field
-		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
-			= (r.tenant_id, r.project_id, r.type_id, ` + fieldParam + `)
-		AND (` + readableSQL + `))
-		AND (` + test + `))`, nil
+	return test
 }
 
 func recordFilterOperand(filter RecordQueryFilter, field recordFilterField) (kind, value string, err error) {

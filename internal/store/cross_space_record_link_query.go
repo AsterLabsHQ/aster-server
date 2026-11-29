@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,7 +179,7 @@ func (s *Store) ListCrossSpaceRecordLinks(ctx context.Context, actor Principal, 
 	if !anchor.hasDefinitionSource() {
 		return page, tx.Commit()
 	}
-	page.Items, err = crossSpaceLinkItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, crossSpaceLinkSelection{}, position.ID, limit+1)
+	page.Items, err = crossSpaceLinkItems(ctx, tx, actor, anchor.crossSpaceLinkRecord, crossSpaceLinkSelection{}, position.ID, limit+1, nil)
 	if err != nil {
 		return CrossSpaceLinkPage{}, err
 	}
@@ -203,22 +204,37 @@ type crossSpaceLinkSelection struct {
 }
 
 func crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord,
-	selection crossSpaceLinkSelection, afterID string, limit int) ([]CrossSpaceRecordLink, error) {
-	projects, identity, _ := crossSpaceAccessibleProjects(actor)
+	selection crossSpaceLinkSelection, afterID string, limit int, filter *CrossSpaceRelatedViewFilter) ([]CrossSpaceRecordLink, error) {
+	projects, identity, member := crossSpaceAccessibleProjects(actor)
+	args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, afterID, anchor.templateID, anchor.flowKey,
+		limit, anchor.definitionProjectID, selection.relationID, selection.direction}
+	clause, err := crossSpaceRelatedViewFilterClause(filter, member, &args)
+	if err != nil {
+		return nil, err
+	}
 	return queryRows(ctx, tx, scanCrossSpaceLinkItem, `WITH `+projects+` SELECT
 		l.id, l.relation_id, l.source_project_id, l.source_record_id, l.target_project_id, l.target_record_id,
 		CASE WHEN opposite.outbound THEN 'outbound' ELSE 'inbound' END,
 		r.id, r.type_id, r.title, r.status, r.revision, project.id, project.name, project.space_id`+
-		crossSpaceLinkReadFrom(actor)+` AND l.id COLLATE "C" > $5
-		ORDER BY l.id COLLATE "C" LIMIT $8`, actor.TenantID, identity, anchor.ProjectID, anchor.ID, afterID,
-		anchor.templateID, anchor.flowKey, limit, anchor.definitionProjectID, selection.relationID, selection.direction)
+		crossSpaceLinkReadFrom(actor)+` AND l.id COLLATE "C" > $5`+clause+`
+		ORDER BY l.id COLLATE "C" LIMIT $8`, args...)
 }
 
 func crossSpaceLinkReadFrom(actor Principal) string {
 	_, _, member := crossSpaceAccessibleProjects(actor)
-	return ` FROM cross_space_record_links l
+	return parameterizedCrossSpaceLinkReadFrom(member, crossSpaceLinkReadParameters{
+		tenant: "$1", project: "$3", anchor: "$4", template: "$6", workflow: "$7", definitionProject: "$9", relation: "$10", direction: "$11",
+	})
+}
+
+type crossSpaceLinkReadParameters struct {
+	tenant, project, anchor, template, workflow, definitionProject, relation, direction string
+}
+
+func parameterizedCrossSpaceLinkReadFrom(member string, params crossSpaceLinkReadParameters) string {
+	return fmt.Sprintf(` FROM cross_space_record_links l
 		JOIN cross_space_relations definition ON (definition.tenant_id, definition.id) = (l.tenant_id, l.relation_id)
-		CROSS JOIN LATERAL (SELECT l.source_project_id = $3 AS outbound) opposite
+		CROSS JOIN LATERAL (SELECT l.source_project_id = %[2]s AS outbound) opposite
 		CROSS JOIN LATERAL (SELECT
 			CASE WHEN opposite.outbound THEN l.target_project_id ELSE l.source_project_id END AS project_id,
 			CASE WHEN opposite.outbound THEN l.target_type_id ELSE l.source_type_id END AS type_id,
@@ -228,15 +244,15 @@ func crossSpaceLinkReadFrom(actor Principal) string {
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, project.id, endpoint.type_id, endpoint.id)
 		JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision) =
 			(r.tenant_id, r.project_id, COALESCE(r.flow_config_revision, r.config_revision))
-		WHERE l.tenant_id = $1 AND definition.state = 'active'
-		AND ((l.source_project_id,l.source_record_id) = ($3,$4) OR (l.target_project_id,l.target_record_id) = ($3,$4))
-		AND ($10 = '' OR l.relation_id = $10)
-		AND ($11 = '' OR opposite.outbound = ($11 = 'outbound'))
+		WHERE l.tenant_id = %[1]s AND definition.state = 'active'
+		AND ((l.source_project_id,l.source_record_id) = (%[2]s,%[3]s) OR (l.target_project_id,l.target_record_id) = (%[2]s,%[3]s))
+		AND (%[7]s = '' OR l.relation_id = %[7]s)
+		AND (%[8]s = '' OR opposite.outbound = (%[8]s = 'outbound'))
 		AND r.archived_at IS NULL
-		AND (CASE WHEN opposite.outbound THEN definition.source_template_id ELSE definition.target_template_id END) IS NOT DISTINCT FROM NULLIF($6, '')
-		AND (CASE WHEN opposite.outbound THEN definition.source_project_id ELSE definition.target_project_id END) IS NOT DISTINCT FROM NULLIF($9, '')
+		AND (CASE WHEN opposite.outbound THEN definition.source_template_id ELSE definition.target_template_id END) IS NOT DISTINCT FROM NULLIF(%[4]s, '')
+		AND (CASE WHEN opposite.outbound THEN definition.source_project_id ELSE definition.target_project_id END) IS NOT DISTINCT FROM NULLIF(%[6]s, '')
 		AND (cardinality(CASE WHEN opposite.outbound THEN definition.source_workflow_ids ELSE definition.target_workflow_ids END) = 0
-			OR $7 = ANY(CASE WHEN opposite.outbound THEN definition.source_workflow_ids ELSE definition.target_workflow_ids END))
+			OR %[5]s = ANY(CASE WHEN opposite.outbound THEN definition.source_workflow_ids ELSE definition.target_workflow_ids END))
 		AND cross_space_definition_matches_pin(
 			CASE WHEN opposite.outbound THEN definition.target_project_id ELSE definition.source_project_id END,
 			CASE WHEN opposite.outbound THEN definition.target_template_id ELSE definition.source_template_id END,
@@ -245,7 +261,8 @@ func crossSpaceLinkReadFrom(actor Principal) string {
 			cross_space_project_definition_revision(l.tenant_id, project.space_id, project.id) IS NOT NULL)
 		AND (cardinality(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END) = 0
 			OR r.flow_key = ANY(CASE WHEN opposite.outbound THEN definition.target_workflow_ids ELSE definition.source_workflow_ids END))
-		AND ` + recordVisibilitySQL("r", member, "project.admin")
+		AND %[9]s`, params.tenant, params.project, params.anchor, params.template, params.workflow, params.definitionProject,
+		params.relation, params.direction, recordVisibilitySQL("r", member, "project.admin"))
 }
 
 func crossSpaceLinkOptions(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord) ([]CrossSpaceRelation, error) {
@@ -354,7 +371,7 @@ func (s *Store) ListCrossSpaceLinkCandidates(ctx context.Context, actor Principa
 	if anchor.typeDisabled {
 		return CrossSpaceCandidatePage{Items: []CrossSpaceRecordEndpoint{}}, tx.Commit()
 	}
-	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor, relation.ID, target, input.Search, position, limit, scope, false, "")
+	page, err := crossSpaceCandidateItems(ctx, tx, actor, anchor, relation.ID, target, input.Search, position, limit, scope, false, "", nil)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -363,12 +380,21 @@ func (s *Store) ListCrossSpaceLinkCandidates(ctx context.Context, actor Principa
 
 func crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord, relationID string,
 	target CrossSpaceRelationEndpoint, search string, position crossSpaceLinkPosition, limit int, scope string, requireEditor bool,
-	excludeLinkedDirection string) (CrossSpaceCandidatePage, error) {
+	excludeLinkedDirection string, filter *CrossSpaceRelatedViewFilter) (CrossSpaceCandidatePage, error) {
 	workflowIDs := target.WorkflowIDs
 	if workflowIDs == nil {
 		workflowIDs = []string{}
 	}
 	projects, identity, member := crossSpaceAccessibleProjects(actor)
+	args := []any{actor.TenantID, identity, target.SpaceID, target.TypeID, target.TemplateID, workflowIDs, search, position.ProjectID,
+		sql.NullString{String: position.ID, Valid: position.ID != ""}, limit + 1, requireEditor,
+		anchor.ProjectID, anchor.TypeID, relationID, anchor.businessLineID, anchor.Status, anchor.Title,
+		sql.NullString{String: anchor.ID, Valid: anchor.ID != ""}, string(anchor.draftValues), anchor.SpaceID, anchor.templateID,
+		anchor.flowKey, string(anchor.draftPathLinks), anchor.definitionProjectID, target.ProjectID, excludeLinkedDirection}
+	clause, err := crossSpaceRelatedViewFilterClause(filter, member, &args)
+	if err != nil {
+		return CrossSpaceCandidatePage{}, err
+	}
 	anchorPath := crossSpacePathEndpointSQL{
 		project: "$12", record: "$18", space: "$20", kind: "$13", template: "$21", definitionProject: "$24",
 		workflow: "$22", draft: "NULLIF($23, '')::jsonb", fresh: "$18::uuid IS NULL",
@@ -420,13 +446,8 @@ func crossSpaceCandidateItems(ctx context.Context, tx *sql.Tx, actor Principal, 
 			$1, $12, $13, anchor_record.attributes, r.project_id, r.type_id, r.attributes)
 		AND `+crossSpaceSharedPathSQL("anchor_binding.candidate_scope", "$14", "$1", member, "true", anchorPath, candidatePath)+`
 		AND `+crossSpaceSharedPathSQL("peer_binding.candidate_scope", "$14", "$1", member, "true", candidatePath, anchorPath)+`
-		AND `+recordVisibilitySQL("r", member, "project.admin")+`
-		ORDER BY project.id COLLATE "C",r.id LIMIT $10`, actor.TenantID, identity, target.SpaceID,
-		target.TypeID, target.TemplateID, workflowIDs, search, position.ProjectID,
-		sql.NullString{String: position.ID, Valid: position.ID != ""}, limit+1, requireEditor,
-		anchor.ProjectID, anchor.TypeID, relationID, anchor.businessLineID, anchor.Status, anchor.Title,
-		sql.NullString{String: anchor.ID, Valid: anchor.ID != ""}, string(anchor.draftValues), anchor.SpaceID, anchor.templateID, anchor.flowKey, string(anchor.draftPathLinks),
-		anchor.definitionProjectID, target.ProjectID, excludeLinkedDirection)
+		AND `+recordVisibilitySQL("r", member, "project.admin")+clause+`
+		ORDER BY project.id COLLATE "C",r.id LIMIT $10`, args...)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}

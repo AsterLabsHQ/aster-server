@@ -258,6 +258,7 @@ func redactUnscopedFieldMetadata(fields []Field) []Field {
 func redactRestrictedDefinitionData(release *SpaceRelease) {
 	redactSpaceNodeResources(&release.Configuration)
 	release.Configuration.TaskResources = nil
+	release.Configuration.AggregateFields = nil
 	release.Configuration.Workflows = slices.Clone(release.Configuration.Workflows)
 	for i := range release.Configuration.Workflows {
 		workflow := &release.Configuration.Workflows[i]

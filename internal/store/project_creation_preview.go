@@ -14,6 +14,7 @@ import (
 type TemplateConfigurationSummary struct {
 	WorkItemTypes       int `json:"workItemTypes"`
 	Fields              int `json:"fields"`
+	AggregateFields     int `json:"aggregateFields,omitempty"`
 	Relationships       int `json:"relationships"`
 	Rollups             int `json:"rollups,omitempty"`
 	Workflows           int `json:"workflows"`
@@ -370,6 +371,7 @@ func summarizeTemplateConfiguration(config ProjectConfig, definition *SpaceConfi
 	if definition != nil {
 		summary.WorkItemTypes, summary.Relationships = len(definition.Types), len(definition.Relations)
 		summary.Rollups = len(definition.Rollups)
+		summary.AggregateFields = len(definition.AggregateFields)
 		summary.Fields, summary.Workflows = len(definition.Fields), len(definition.Workflows)
 		summary.NodeResources, summary.TaskResources = len(definition.NodeResources), len(definition.TaskResources)
 		summary.Forms, summary.Roles = len(definition.Forms), len(definition.Roles)

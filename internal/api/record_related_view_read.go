@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 
@@ -31,4 +33,52 @@ func (s service) readRecordRelatedView(ctx kratoshttp.Context, actor store.Princ
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+func (s service) queryRecordRelatedView(ctx kratoshttp.Context, actor store.Principal) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply related view query options in the request body")
+	}
+	vars := ctx.Vars()
+	if !validIdentifier(vars.Get("viewId")) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_view_id", "supply a valid viewId")
+	}
+	input, ok := readJSONWithValidator[store.RecordRelatedViewQuery](ctx, maxRecordValueJSONBody, validateRecordRelatedViewQueryJSON)
+	if !ok {
+		return nil
+	}
+	page, err := s.storage.QueryRecordRelatedView(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), vars.Get("viewId"), input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func validateRecordRelatedViewQueryJSON(raw []byte) error {
+	var sortColumn, direction bool
+	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "limit":
+			var limit int
+			if json.Unmarshal(value, &limit) != nil || limit < 1 || limit > 100 {
+				return errors.New("invalid related view page size")
+			}
+		case "cursor":
+			var cursor string
+			if json.Unmarshal(value, &cursor) != nil || len(cursor) > 2048 {
+				return errors.New("invalid related view cursor")
+			}
+		case "filter", "sortColumnId", "sortDirection", "groupColumnId":
+			sortColumn = sortColumn || name == "sortColumnId"
+			direction = direction || name == "sortDirection"
+			return validateMappedViewOperationProperty(name, value)
+		default:
+			return errors.New("unknown related view query property")
+		}
+		return nil
+	})
+	if err == nil && direction && !sortColumn {
+		return errors.New("sortDirection requires sortColumnId")
+	}
+	return err
 }
