@@ -315,6 +315,7 @@ func rewriteSpaceImportNodeFlow(flow SpaceNodeFlow, rewrite func(kind, id string
 	}
 	for i := range flow.Edges {
 		edge := &flow.Edges[i]
+		edge.ConclusionIDs = slices.Clone(edge.ConclusionIDs)
 		if edge.Condition != nil {
 			condition := *edge.Condition
 			condition.FieldID = rewrite(spaceDefinitionField, condition.FieldID)

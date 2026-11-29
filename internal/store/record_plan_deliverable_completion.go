@@ -12,6 +12,26 @@ func planDeliverableIncomplete() error {
 	return conflict("plan_deliverable_incomplete", "请先完成要求的交付物")
 }
 
+const planDeliverableConclusionUnmetCode = "plan_deliverable_conclusion_unmet"
+
+func planDeliverableConclusionUnmet() error {
+	return conflict(planDeliverableConclusionUnmetCode, "要求的交付物尚未给出符合要求的结论")
+}
+
+// planDeliverableConclusionIDs lists required bindings by the conclusion their deliverable must reach.
+func planDeliverableConclusionIDs(plan *SpacePlanDeliverables, requirement string) []string {
+	ids := []string{}
+	if plan == nil {
+		return ids
+	}
+	for _, definition := range plan.Generate {
+		if definition.RequireCompletion && definition.RequireConclusion == requirement {
+			ids = append(ids, definition.ID)
+		}
+	}
+	return ids
+}
+
 func requiredPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
 	if plan == nil {
 		return nil
@@ -100,7 +120,7 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 	if err != nil {
 		return automationCause{}, err
 	}
-	var complete bool
+	var complete, concluded bool
 	var cause automationCause
 	// A generated row exists for a conditional binding only when its conditions matched. Deleted or
 	// archived deliverables keep their row, so they still block like any unfinished requirement.
@@ -116,12 +136,21 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 					($4<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
 						=(source.flow_config_revision,source.flow_key,source.workflow_epoch)))
 	), fulfilled AS MATERIALIZED (
-			SELECT g.binding_id, origin.project_id, origin.run_id FROM generated g
+			SELECT g.binding_id, origin.project_id, origin.run_id, CASE
+				WHEN g.binding_id=ANY($10::text[]) THEN COALESCE(element.outcome IN ('passed','neutral'), false)
+				WHEN g.binding_id=ANY($11::text[]) THEN COALESCE(element.outcome='passed', false)
+				ELSE true END AS conclusion_met FROM generated g
 			JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,g.deliverable_id)
 			JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=(r.tenant_id,r.project_id,r.config_revision)
 			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 			LEFT JOIN LATERAL (`+automationStatusOriginSelectSQL("r", "$8::boolean")+`) origin ON true
+			LEFT JOIN LATERAL (
+				SELECT attempt.snapshot->'conclusion'->>'outcome' AS outcome FROM record_node_attempts attempt
+				WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id)=(r.tenant_id,r.project_id,r.id)
+					AND attempt.current_node_id IS NOT NULL AND jsonb_typeof(attempt.snapshot->'conclusion')='object'
+				ORDER BY attempt.position DESC LIMIT 1
+			) element ON true
 			WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
 				AND COALESCE($7::jsonb->>r.id::text, (SELECT status_definition->>'category'
 					FROM jsonb_array_elements(`+pinnedRecordStatusesSQL("$6")+`) AS status_definition
@@ -133,12 +162,17 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 	SELECT NOT EXISTS (SELECT 1 FROM unnest($5::text[]) required(binding_id)
 		WHERE NOT EXISTS (SELECT 1 FROM fulfilled WHERE fulfilled.binding_id=required.binding_id)
 			AND (required.binding_id <> ALL($9::text[]) OR EXISTS (SELECT 1 FROM generated WHERE generated.binding_id=required.binding_id))),
+		NOT EXISTS (SELECT 1 FROM fulfilled WHERE NOT fulfilled.conclusion_met),
 		COALESCE(first_origin.project_id,''), COALESCE(first_origin.run_id,'')
 	FROM (SELECT 1) base LEFT JOIN first_origin ON true`, tenantID, projectID, source.ID, nodeID, required, string(defaults), string(planned),
-		collectCause, conditionalPlanDeliverableIDs(plan)).
-		Scan(&complete, &cause.ProjectID, &cause.RunID)
+		collectCause, conditionalPlanDeliverableIDs(plan), planDeliverableConclusionIDs(plan, PlanDeliverableConclusionNotFailed),
+		planDeliverableConclusionIDs(plan, PlanDeliverableConclusionPassed)).
+		Scan(&complete, &concluded, &cause.ProjectID, &cause.RunID)
 	if err == nil && !complete {
 		return automationCause{}, planDeliverableIncomplete()
+	}
+	if err == nil && !concluded {
+		return automationCause{}, planDeliverableConclusionUnmet()
 	}
 	return cause, err
 }

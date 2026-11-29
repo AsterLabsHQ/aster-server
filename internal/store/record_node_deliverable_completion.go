@@ -219,7 +219,7 @@ func blockedDeliverableAutomaticCompletion(err error) bool {
 		return false
 	}
 	switch domain.Code {
-	case "plan_deliverable_incomplete", "task_predecessors_incomplete", "task_predecessors_incomplete_for_finish",
+	case "plan_deliverable_incomplete", planDeliverableConclusionUnmetCode, "task_predecessors_incomplete", "task_predecessors_incomplete_for_finish",
 		"plan_activity_predecessors_incomplete_for_start", "plan_activity_predecessors_incomplete_for_finish", crossSpaceFlowPrerequisiteUnmetCode:
 		return true
 	default:

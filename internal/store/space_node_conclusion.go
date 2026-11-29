@@ -327,3 +327,35 @@ func previewRecordNodeConclusion(node SpaceWorkflowNode, attempt RecordNodeAttem
 	}
 	return completing, false
 }
+
+// normalizeSpaceNodeEdgeConclusions checks the shape of a conclusion branch. The options are
+// checked against the source node once node resources are resolved.
+func normalizeSpaceNodeEdgeConclusions(edge *SpaceNodeEdge) error {
+	if len(edge.ConclusionIDs) == 0 {
+		edge.ConclusionIDs = nil
+		return nil
+	}
+	if edge.Condition != nil || edge.Otherwise || len(edge.ConclusionIDs) > 10 {
+		return invalid("invalid_space_node_edge_conclusion", "按结论分支的连线不能同时配置字段条件或兜底，最多选择 10 个结论")
+	}
+	seen := make(map[string]bool, len(edge.ConclusionIDs))
+	for _, id := range edge.ConclusionIDs {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return invalid("invalid_space_node_edge_conclusion", "分支结论须为不重复的结论选项标识")
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func validateSpaceNodeEdgeConclusions(edge SpaceNodeEdge, source SpaceWorkflowNode) error {
+	if source.Conclusion == nil {
+		return invalid("invalid_space_node_edge_conclusion", "按结论分支的连线须从配置了完成结论的节点出发")
+	}
+	for _, id := range edge.ConclusionIDs {
+		if _, ok := source.Conclusion.option(id); !ok {
+			return invalid("invalid_space_node_edge_conclusion", "分支结论须是来源节点的结论选项")
+		}
+	}
+	return nil
+}

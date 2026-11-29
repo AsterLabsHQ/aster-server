@@ -183,7 +183,7 @@ func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, com
 func (attempt *RecordNodeAttempt) finish(edges []SpaceNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	attempt.State = nodeCompleted
 	attempt.ClosedAt = &now
-	attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(edges, values)
+	attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(edges, values, attempt.Conclusion)
 }
 
 func invalidateRecordNodeAttemptVotes(attempt *RecordNodeAttempt, memberID string) bool {
@@ -259,7 +259,7 @@ func nodeConditionMatches(condition SpaceNodeCondition, values map[string]json.R
 	}
 }
 
-func selectRecordNodeSuccessors(edges []SpaceNodeEdge, values map[string]json.RawMessage) []string {
+func selectRecordNodeSuccessors(edges []SpaceNodeEdge, values map[string]json.RawMessage, conclusion *RecordNodeConclusion) []string {
 	selected := make([]string, 0, len(edges))
 	var fallback string
 	matched := false
@@ -267,6 +267,11 @@ func selectRecordNodeSuccessors(edges []SpaceNodeEdge, values map[string]json.Ra
 		switch {
 		case edge.Otherwise:
 			fallback = edge.To
+		case len(edge.ConclusionIDs) > 0:
+			if conclusion != nil && slices.Contains(edge.ConclusionIDs, conclusion.OptionID) {
+				matched = true
+				selected = append(selected, edge.To)
+			}
 		case edge.Condition == nil:
 			selected = append(selected, edge.To)
 		case nodeConditionMatches(*edge.Condition, values):

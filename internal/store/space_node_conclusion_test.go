@@ -250,3 +250,105 @@ func TestTemplateSimulationReplaysReviewConclusions(t *testing.T) {
 		t.Fatalf("simulated revised review = status %s attempt %+v", record.Status, state.Attempts[0])
 	}
 }
+
+func TestSelectRecordNodeSuccessorsByConclusion(t *testing.T) {
+	edges := []SpaceNodeEdge{
+		{From: "review", To: "rework", ConclusionIDs: []string{"nogo"}},
+		{From: "review", To: "record", ConclusionIDs: []string{"risk", "nogo"}},
+		{From: "review", To: "ship", Otherwise: true},
+	}
+	for _, test := range []struct {
+		conclusion *RecordNodeConclusion
+		want       []string
+	}{
+		{&RecordNodeConclusion{OptionID: "nogo"}, []string{"rework", "record"}},
+		{&RecordNodeConclusion{OptionID: "risk"}, []string{"record"}},
+		{&RecordNodeConclusion{OptionID: "go"}, []string{"ship"}},
+		{nil, []string{"ship"}},
+	} {
+		if got := selectRecordNodeSuccessors(edges, nil, test.conclusion); !slices.Equal(got, test.want) {
+			t.Errorf("conclusion %+v selected %v, want %v", test.conclusion, got, test.want)
+		}
+	}
+	attempt := RecordNodeAttempt{State: nodeActive, Conclusion: &RecordNodeConclusion{OptionID: "nogo"}}
+	attempt.finish(edges, nil, time.Now())
+	if !slices.Equal(attempt.SelectedSuccessorIDs, []string{"rework", "record"}) {
+		t.Fatalf("finish ignored the attempt conclusion: %v", attempt.SelectedSuccessorIDs)
+	}
+}
+
+func TestSpaceNodeEdgeConclusions(t *testing.T) {
+	for name, edge := range map[string]SpaceNodeEdge{
+		"with otherwise": {From: "a", To: "b", ConclusionIDs: []string{"go"}, Otherwise: true},
+		"with condition": {From: "a", To: "b", ConclusionIDs: []string{"go"}, Condition: &SpaceNodeCondition{FieldID: "f", Equals: json.RawMessage("true")}},
+		"duplicate":      {From: "a", To: "b", ConclusionIDs: []string{"go", "go"}},
+		"invalid id":     {From: "a", To: "b", ConclusionIDs: []string{"not valid"}},
+	} {
+		if err := normalizeSpaceNodeEdgeConclusions(&edge); err == nil {
+			t.Errorf("%s: accepted %+v", name, edge)
+		}
+	}
+	empty := SpaceNodeEdge{From: "a", To: "b", ConclusionIDs: []string{}}
+	if err := normalizeSpaceNodeEdgeConclusions(&empty); err != nil || empty.ConclusionIDs != nil {
+		t.Fatalf("empty conclusions = %v, %v", empty.ConclusionIDs, err)
+	}
+	edge := SpaceNodeEdge{From: "review", To: "rework", ConclusionIDs: []string{"nogo"}}
+	if err := validateSpaceNodeEdgeConclusions(edge, SpaceWorkflowNode{ID: "review"}); err == nil {
+		t.Fatal("accepted a conclusion branch from a node without conclusion")
+	}
+	if err := validateSpaceNodeEdgeConclusions(edge, SpaceWorkflowNode{ID: "review", Conclusion: reviewConclusion()}); err != nil {
+		t.Fatal(err)
+	}
+	edge.ConclusionIDs = []string{"maybe"}
+	if err := validateSpaceNodeEdgeConclusions(edge, SpaceWorkflowNode{ID: "review", Conclusion: reviewConclusion()}); err == nil {
+		t.Fatal("accepted an unknown conclusion option")
+	}
+}
+
+func TestPlanDeliverableConclusionRequirement(t *testing.T) {
+	for _, test := range []struct {
+		requirement, outcome string
+		accepted             bool
+	}{
+		{PlanDeliverableConclusionPassed, NodeConclusionPassed, true},
+		{PlanDeliverableConclusionPassed, NodeConclusionNeutral, false},
+		{PlanDeliverableConclusionNotFailed, NodeConclusionNeutral, true},
+		{PlanDeliverableConclusionNotFailed, NodeConclusionFailed, false},
+	} {
+		if got := planDeliverableConclusionAccepts(test.requirement, test.outcome); got != test.accepted {
+			t.Errorf("%s accepts %s = %v", test.requirement, test.outcome, got)
+		}
+	}
+	plan := &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{
+		{ID: "api", TargetTypeID: "element", WorkflowID: "element-flow", Title: "接口", RequireCompletion: true, RequireConclusion: "maybe"},
+	}}
+	if err := normalizeSpacePlanDeliverables(&plan); err == nil {
+		t.Fatal("accepted an unknown conclusion requirement")
+	}
+	plan.Generate[0].RequireConclusion, plan.Generate[0].WorkflowID = PlanDeliverableConclusionPassed, ""
+	if err := normalizeSpacePlanDeliverables(&plan); err == nil {
+		t.Fatal("accepted a conclusion requirement without a workflow")
+	}
+	plan.Generate[0].WorkflowID = "element-flow"
+	if err := normalizeSpacePlanDeliverables(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := planDeliverableConclusionIDs(plan, PlanDeliverableConclusionPassed); !slices.Equal(got, []string{"api"}) {
+		t.Fatalf("passed bindings = %v", got)
+	}
+}
+
+func TestWorkflowMigrationKeepsConclusionsConsistent(t *testing.T) {
+	review := SpaceWorkflowNode{ID: "review", Name: "评审", Completion: "any", Conclusion: reviewConclusion()}
+	changed := review
+	changed.Conclusion = cloneSpaceNodeConclusion(review.Conclusion)
+	changed.Conclusion.Options = changed.Conclusion.Options[:2]
+	if compatibleRecordWorkflowMigrationApproval(recordFlowSnapshot{}, recordFlowSnapshot{}, review, changed, RecordNodeAttempt{}) {
+		t.Fatal("carried an approval across different conclusion options")
+	}
+	err := validateRecordWorkflowMigrationCompletion(recordFlowSnapshot{}, review, nil)
+	var domain *Error
+	if !errors.As(err, &domain) || domain.Code != "workflow_migration_node_conclusion_required" {
+		t.Fatalf("migration completed a conclusion node: %v", err)
+	}
+}

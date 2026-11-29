@@ -36,7 +36,15 @@ type SpacePlanDeliverableGeneration struct {
 	// Conditions on the source work item's values decide, when it is created, whether this
 	// deliverable is generated. Every condition must match.
 	Conditions []SpaceNodeCondition `json:"conditions,omitempty"`
+	// RequireConclusion also gates completion on the deliverable's latest overall conclusion:
+	// not_failed accepts passed or neutral, passed accepts only passed.
+	RequireConclusion string `json:"requireConclusion,omitempty"`
 }
+
+const (
+	PlanDeliverableConclusionNotFailed = "not_failed"
+	PlanDeliverableConclusionPassed    = "passed"
+)
 
 func (entry SpacePlanDeliverableGeneration) appliesTo(values map[string]json.RawMessage) bool {
 	for _, condition := range entry.Conditions {
@@ -95,6 +103,38 @@ func checkPlanDeliverableGenerationConditions(config SpaceConfiguration, source 
 	return nil
 }
 
+// checkPlanDeliverableConclusionWorkflow requires the deliverable's workflow to be able to reach
+// the required conclusion, so the gate cannot block the source node forever.
+func checkPlanDeliverableConclusionWorkflow(workflow SpaceWorkflow, entry SpacePlanDeliverableGeneration) error {
+	if entry.RequireConclusion == "" {
+		return nil
+	}
+	if workflow.NodeFlow != nil {
+		for _, node := range workflow.NodeFlow.Nodes {
+			if node.Conclusion == nil {
+				continue
+			}
+			for _, option := range node.Conclusion.Options {
+				if planDeliverableConclusionAccepts(entry.RequireConclusion, option.Outcome) {
+					return nil
+				}
+			}
+		}
+	}
+	return invalid("invalid_space_plan_deliverable_conclusion",
+		fmt.Sprintf("交付物「%s」要求结论，其流程须包含能给出该结论的节点完成结论", entry.Title))
+}
+
+func planDeliverableConclusionAccepts(requirement, outcome string) bool {
+	switch requirement {
+	case PlanDeliverableConclusionPassed:
+		return outcome == NodeConclusionPassed
+	case PlanDeliverableConclusionNotFailed:
+		return outcome == NodeConclusionPassed || outcome == NodeConclusionNeutral
+	}
+	return true
+}
+
 func invalidSpacePlanDeliverables() error {
 	return invalid("invalid_space_plan_deliverables", "交付物须引用当前类型已绑定的可编辑字段及当前类型可用的关系方向")
 }
@@ -137,6 +177,15 @@ func normalizeSpacePlanDeliverables(config **SpacePlanDeliverables) error {
 		entry.Title = title
 		if err := normalizePlanDeliverableGenerationInputs(entry); err != nil {
 			return err
+		}
+		switch entry.RequireConclusion {
+		case "":
+		case PlanDeliverableConclusionNotFailed, PlanDeliverableConclusionPassed:
+			if !entry.RequireCompletion || entry.WorkflowID == "" {
+				return invalid("invalid_space_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程")
+			}
+		default:
+			return invalid("invalid_space_plan_deliverable_conclusion", "交付物结论要求须为未失败或已通过")
 		}
 		generated[entry.ID] = true
 	}
@@ -188,6 +237,12 @@ func visitSpacePlanDeliverableGenerationIssues(config SpaceConfiguration, types 
 			}
 			if entry.WorkflowID != "" && (workflows[entry.WorkflowID].ID == "" || !slices.Contains(target.WorkflowIDs, entry.WorkflowID)) {
 				if visit(invalid("invalid_space_plan_deliverable_workflow", "自动交付物的流程须已绑定到目标工作项类型"), location) {
+					return true
+				}
+				continue
+			}
+			if err := checkPlanDeliverableConclusionWorkflow(workflows[entry.WorkflowID], entry); err != nil {
+				if visit(err, spacePublicationItem(location, entry.ID, entry.Title)) {
 					return true
 				}
 				continue

@@ -207,7 +207,12 @@ func (nodes recordWorkflowMigrationNodes) rebuild(previous *recordFlowSnapshot, 
 			continue
 		}
 		attempt.State, attempt.ClosedAt = nodeCompleted, &now
-		attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(graph.outgoing[id], values)
+		if attempt.MigrationDisposition == migratedNodeCarried && origin.Conclusion != nil {
+			// The carried approval keeps its overall conclusion; both nodes define the same options.
+			carried := *origin.Conclusion
+			attempt.Conclusion = &carried
+		}
+		attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(graph.outgoing[id], values, attempt.Conclusion)
 		if attempt.MigrationDisposition == migratedNodeCarried {
 			if selected, ok := carryRecordWorkflowMigrationBranch(origin, previousGraph.outgoing[sourceID], graph.outgoing[id], nodes.toTarget); ok {
 				attempt.SelectedSuccessorIDs = selected
@@ -236,7 +241,8 @@ func recordWorkflowMigratedNodeState(id, start string, graph recordNodeGraph, st
 }
 
 func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapshot, from, to SpaceWorkflowNode, origin RecordNodeAttempt) bool {
-	if hasRequiredMigrationNodeDeliverables(to) || (to.RequireActualWorkTime && !from.RequireActualWorkTime) {
+	if hasRequiredMigrationNodeDeliverables(to) || (to.RequireActualWorkTime && !from.RequireActualWorkTime) ||
+		!sameDefinition(from.Conclusion, to.Conclusion) {
 		return false
 	}
 	if from.Completion == automaticNodeCompletion || to.Completion == automaticNodeCompletion {
@@ -320,6 +326,10 @@ func equalWorkflowMigrationCompoundChildren(first, second []CompoundFieldChild) 
 }
 
 func validateRecordWorkflowMigrationCompletion(flow recordFlowSnapshot, node SpaceWorkflowNode, values map[string]json.RawMessage) error {
+	if node.Conclusion != nil {
+		// Migration cannot record the owners' conclusions; the node is confirmed in the new flow.
+		return conflict("workflow_migration_node_conclusion_required", "节点「"+node.Name+"」须由负责人填写完成结论，不能在迁移时直接完成")
+	}
 	if node.FormID == "" {
 		return nil
 	}
@@ -342,7 +352,8 @@ func carryRecordWorkflowMigrationBranch(attempt RecordNodeAttempt, previous, tar
 	targetEdges := indexBy(target, func(edge SpaceNodeEdge) string { return edge.To })
 	for _, edge := range previous {
 		current, ok := targetEdges[toTarget[edge.To]]
-		if !ok || current.Otherwise != edge.Otherwise || !sameDefinition(current.Condition, edge.Condition) {
+		if !ok || current.Otherwise != edge.Otherwise || !sameDefinition(current.Condition, edge.Condition) ||
+			!slices.Equal(current.ConclusionIDs, edge.ConclusionIDs) {
 			return nil, false
 		}
 	}
