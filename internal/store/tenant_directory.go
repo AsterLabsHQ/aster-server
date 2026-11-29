@@ -11,39 +11,54 @@ import (
 )
 
 type TenantMember struct {
-	ID          string               `json:"id"`
-	TenantID    string               `json:"tenantId"`
-	Name        string               `json:"name"`
-	Active      bool                 `json:"active"`
-	Status      string               `json:"status"`
-	Revision    int64                `json:"revision"`
-	TenantAdmin bool                 `json:"tenantAdmin"`
-	CreatedAt   *time.Time           `json:"createdAt"`
-	UpdatedAt   *time.Time           `json:"updatedAt"`
-	JoinedAt    *time.Time           `json:"joinedAt"`
-	DisabledAt  *time.Time           `json:"disabledAt"`
-	LeftAt      *time.Time           `json:"leftAt"`
-	LastLoginAt *time.Time           `json:"lastLoginAt"`
-	Profile     *TenantMemberProfile `json:"profile,omitempty"`
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenantId"`
+	Kind        string     `json:"kind"`
+	Name        string     `json:"name"`
+	Active      bool       `json:"active"`
+	Status      string     `json:"status"`
+	Revision    int64      `json:"revision"`
+	TenantAdmin bool       `json:"tenantAdmin"`
+	CreatedAt   *time.Time `json:"createdAt"`
+	UpdatedAt   *time.Time `json:"updatedAt"`
+	JoinedAt    *time.Time `json:"joinedAt"`
+	DisabledAt  *time.Time `json:"disabledAt"`
+	LeftAt      *time.Time `json:"leftAt"`
+	LastLoginAt *time.Time `json:"lastLoginAt"`
+	// Login is the local sign-in name; LoginActivated reports whether its password has been set.
+	Login          *string              `json:"login"`
+	LoginActivated bool                 `json:"loginActivated"`
+	Profile        *TenantMemberProfile `json:"profile,omitempty"`
 }
 
+const (
+	MemberKindHuman = "human"
+	MemberKindAgent = "agent"
+)
+
+// CreateTenantMemberInput describes a person, who signs in with a local login, an OIDC subject or both,
+// or an agent, which has no account and acts only through member access tokens.
 type CreateTenantMemberInput struct {
+	Kind    string `json:"kind"`
 	Name    string `json:"name"`
-	Issuer  string `json:"issuer"`
+	Login   string `json:"login"`
+	Issuer  string `json:"-"`
 	Subject string `json:"subject"`
 }
 
-const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, COALESCE(m.display_name, u.display_name), m.disabled_at IS NULL, a.member_id IS NOT NULL,
-	m.status, m.revision, m.created_at, m.updated_at, m.joined_at, m.disabled_at, m.left_at, m.last_login_at
-	FROM tenant_members m JOIN users u ON u.id = m.user_id
+const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, m.kind, COALESCE(m.display_name, u.display_name), m.disabled_at IS NULL, a.member_id IS NOT NULL,
+	m.status, m.revision, m.created_at, m.updated_at, m.joined_at, m.disabled_at, m.left_at, m.last_login_at,
+	login.login, login.password_hash IS NOT NULL
+	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+	LEFT JOIN user_password_logins login ON login.user_id = m.user_id
 	LEFT JOIN tenant_admins a ON (a.tenant_id, a.member_id) = (m.tenant_id, m.id)
 	WHERE m.tenant_id = $1`
 
 func scanTenantDirectoryMember(row scanner) (TenantMember, error) {
 	var member TenantMember
-	if err := row.Scan(&member.ID, &member.TenantID, &member.Name, &member.Active, &member.TenantAdmin,
+	if err := row.Scan(&member.ID, &member.TenantID, &member.Kind, &member.Name, &member.Active, &member.TenantAdmin,
 		&member.Status, &member.Revision, &member.CreatedAt, &member.UpdatedAt, &member.JoinedAt,
-		&member.DisabledAt, &member.LeftAt, &member.LastLoginAt); err != nil {
+		&member.DisabledAt, &member.LeftAt, &member.LastLoginAt, &member.Login, &member.LoginActivated); err != nil {
 		return TenantMember{}, err
 	}
 	for _, value := range []**time.Time{&member.CreatedAt, &member.UpdatedAt, &member.JoinedAt,
@@ -104,8 +119,29 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 	if !configText(input.Name, 120) {
 		return TenantMember{}, invalid("invalid_tenant_member_name", "成员名称须为 1 至 120 字")
 	}
-	if err := validateMemberOIDCIdentity(input.Issuer, input.Subject); err != nil {
-		return TenantMember{}, err
+	switch input.Kind {
+	case MemberKindAgent:
+		if input.Login != "" || input.Subject != "" {
+			return TenantMember{}, invalid("invalid_tenant_member_sign_in", "智能体成员没有登录身份，只能使用成员访问令牌")
+		}
+	case MemberKindHuman:
+		if input.Login == "" && input.Subject == "" {
+			return TenantMember{}, invalid("invalid_tenant_member_sign_in", "请为成员指定登录名或企业身份")
+		}
+		if input.Login != "" {
+			login, ok := normalizeLogin(input.Login)
+			if !ok {
+				return TenantMember{}, invalidLogin()
+			}
+			input.Login = login
+		}
+		if input.Subject != "" {
+			if err := validateMemberOIDCIdentity(input.Issuer, input.Subject); err != nil {
+				return TenantMember{}, err
+			}
+		}
+	default:
+		return TenantMember{}, invalid("invalid_tenant_member_kind", "成员类型须为 human 或 agent")
 	}
 	// The account lookup needs a fresh snapshot after waiting for the identity lock.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -119,34 +155,17 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
-	if err := lockMemberOIDCIdentity(ctx, tx, input.Issuer, input.Subject); err != nil {
-		return TenantMember{}, err
-	}
-	var userID uuid.UUID
-	err = tx.QueryRowContext(ctx, `SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2)`,
-		input.Issuer, input.Subject).Scan(&userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		if userID, err = newSystemUUID(); err != nil {
-			return TenantMember{}, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, display_name) VALUES ($1, $2)`, userID, input.Name)
-	}
-	if err != nil {
-		return TenantMember{}, err
-	}
 	memberID, err := newSystemID()
 	if err != nil {
 		return TenantMember{}, err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id) VALUES ($1, $2, $3)
-		ON CONFLICT (tenant_id, user_id) DO NOTHING RETURNING id`, actor.TenantID, memberID, userID).Scan(&memberID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return TenantMember{}, conflict("tenant_member_already_exists", "此身份已有租户成员记录")
+	if input.Kind == MemberKindAgent {
+		_, err = tx.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, kind, display_name) VALUES ($1, $2, 'agent', $3)`,
+			actor.TenantID, memberID, input.Name)
+	} else {
+		err = createHumanTenantMember(ctx, tx, actor.TenantID, memberID, input)
 	}
 	if err != nil {
-		return TenantMember{}, err
-	}
-	if err := bindMemberOIDC(ctx, tx, actor.TenantID, memberID, input.Issuer, input.Subject); err != nil {
 		return TenantMember{}, err
 	}
 	member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID, memberID)
@@ -157,6 +176,55 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 		return TenantMember{}, err
 	}
 	return member, tx.Commit()
+}
+
+// A person joining through an OIDC identity that already has an account reuses that account. A local
+// login always opens a new account, so naming someone else's login can never attach or take over theirs.
+func createHumanTenantMember(ctx context.Context, tx *sql.Tx, tenantID, memberID string, input CreateTenantMemberInput) error {
+	var userID uuid.UUID
+	existingAccount := false
+	if input.Subject != "" {
+		if err := lockMemberOIDCIdentity(ctx, tx, input.Issuer, input.Subject); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2)`,
+			input.Issuer, input.Subject).Scan(&userID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		existingAccount = err == nil
+	}
+	if existingAccount && input.Login != "" {
+		return conflict("member_account_exists", "该企业身份已有账号，不能再为其指定登录名")
+	}
+	if !existingAccount {
+		var err error
+		if userID, err = newSystemUUID(); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, display_name) VALUES ($1, $2)`, userID, input.Name); err != nil {
+			return err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, user_id) VALUES ($1, $2, $3)
+		ON CONFLICT (tenant_id, user_id) DO NOTHING`, tenantID, memberID, userID)
+	if err != nil {
+		return err
+	}
+	if created, err := result.RowsAffected(); err != nil {
+		return err
+	} else if created == 0 {
+		return conflict("tenant_member_already_exists", "此身份已有租户成员记录")
+	}
+	if input.Subject != "" {
+		if err := bindMemberOIDC(ctx, tx, tenantID, memberID, input.Issuer, input.Subject); err != nil {
+			return err
+		}
+	}
+	if input.Login != "" {
+		return setPasswordLogin(ctx, tx, userID, input.Login)
+	}
+	return nil
 }
 
 func (s *Store) SetTenantMemberActive(ctx context.Context, actor Principal, memberID string, active bool) (TenantMember, error) {
@@ -254,8 +322,8 @@ type tenantMemberLookup interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m JOIN users u ON u.id = m.user_id
-	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND u.status = 'active')`
+const tenantMemberActiveSQL = `EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`
 
 func tenantMemberActive(ctx context.Context, db tenantMemberLookup, tenantID, memberID string) (bool, error) {
 	var active bool

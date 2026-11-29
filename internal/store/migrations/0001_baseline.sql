@@ -1054,8 +1054,8 @@ CREATE FUNCTION revoke_sessions_for_disabled_account() RETURNS trigger
     AS $$
 BEGIN
     UPDATE member_sessions session SET revoked_at = GREATEST(statement_timestamp(), session.created_at)
-    FROM member_oidc_identities identity
-    WHERE identity.user_id = NEW.id AND (session.issuer, session.subject) = (identity.issuer, identity.subject)
+    FROM tenant_members member
+    WHERE member.user_id = NEW.id AND (session.tenant_id, session.member_id) = (member.tenant_id, member.id)
         AND session.revoked_at IS NULL;
     RETURN NEW;
 END;
@@ -2242,6 +2242,22 @@ CREATE TABLE local_bootstrap_identity (
     CONSTRAINT local_bootstrap_identity_singleton_check CHECK (singleton)
 );
 
+CREATE TABLE member_access_tokens (
+    id uuid NOT NULL,
+    tenant_id text NOT NULL,
+    member_id text NOT NULL,
+    name text NOT NULL,
+    digest bytea NOT NULL,
+    issued_by_member_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT member_access_tokens_digest_check CHECK ((octet_length(digest) = 32)),
+    CONSTRAINT member_access_tokens_name_check CHECK (((name = btrim(name)) AND (char_length(name) >= 1) AND (char_length(name) <= 80))),
+    CONSTRAINT member_access_tokens_time_order CHECK ((((expires_at IS NULL) OR (expires_at > created_at)) AND ((revoked_at IS NULL) OR (revoked_at >= created_at))))
+);
+
 CREATE TABLE member_automation_notifications (
     tenant_id text NOT NULL,
     notification_id text NOT NULL,
@@ -2304,14 +2320,15 @@ CREATE TABLE member_sessions (
     digest bytea NOT NULL,
     tenant_id text NOT NULL,
     member_id text NOT NULL,
-    issuer text NOT NULL,
-    subject text NOT NULL,
+    issuer text,
+    subject text,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
     provider_client_id text,
     provider_session_scope bytea,
     CONSTRAINT member_sessions_digest_check CHECK ((octet_length(digest) = 32)),
+    CONSTRAINT member_sessions_oidc_binding_complete CHECK ((((issuer IS NULL) = (subject IS NULL)) AND ((issuer IS NOT NULL) OR (provider_client_id IS NULL)))),
     CONSTRAINT member_sessions_provider_scope_complete CHECK ((((provider_client_id IS NULL) AND (provider_session_scope IS NULL)) OR ((provider_client_id IS NOT NULL) AND (provider_session_scope IS NOT NULL) AND ((octet_length(provider_client_id) >= 1) AND (octet_length(provider_client_id) <= 512)) AND (octet_length(provider_session_scope) = 32))))
 );
 
@@ -3348,7 +3365,8 @@ CREATE TABLE tenant_department_members (
 CREATE TABLE tenant_members (
     tenant_id text NOT NULL,
     id text NOT NULL,
-    user_id uuid NOT NULL,
+    kind text DEFAULT 'human'::text NOT NULL,
+    user_id uuid,
     disabled_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT clock_timestamp(),
     updated_at timestamp with time zone,
@@ -3368,6 +3386,9 @@ CASE
     WHEN (disabled_at IS NOT NULL) THEN 'suspended'::text
     ELSE 'active'::text
 END) STORED,
+    CONSTRAINT tenant_members_account_matches_kind CHECK (((kind = 'human'::text) = (user_id IS NOT NULL))),
+    CONSTRAINT tenant_members_agent_name CHECK (((kind = 'human'::text) OR (display_name IS NOT NULL))),
+    CONSTRAINT tenant_members_kind_check CHECK ((kind = ANY (ARRAY['human'::text, 'agent'::text]))),
     CONSTRAINT tenant_members_departure_order CHECK (((left_at IS NULL) OR ((disabled_at IS NOT NULL) AND (left_at >= disabled_at) AND ((joined_at IS NULL) OR (left_at >= joined_at))))),
     CONSTRAINT tenant_members_profile_text CHECK (((display_name = btrim(display_name)) AND ((char_length(display_name) >= 1) AND (char_length(display_name) <= 120)) AND (employee_no = btrim(employee_no)) AND ((char_length(employee_no) >= 1) AND (char_length(employee_no) <= 80)) AND (job_title = btrim(job_title)) AND ((char_length(job_title) >= 1) AND (char_length(job_title) <= 120)) AND (employment_type = btrim(employment_type)) AND ((char_length(employment_type) >= 1) AND (char_length(employment_type) <= 80)) AND (work_email = btrim(work_email)) AND ((char_length(work_email) >= 1) AND (char_length(work_email) <= 254)) AND (work_phone = btrim(work_phone)) AND ((char_length(work_phone) >= 1) AND (char_length(work_phone) <= 40)))),
     CONSTRAINT tenant_members_revision_check CHECK ((revision > 0)),
@@ -3725,6 +3746,34 @@ CREATE TABLE user_contacts (
     CONSTRAINT user_contacts_value_check CHECK (((char_length(value) >= 1) AND (char_length(value) <= 254) AND (value = btrim(value))))
 );
 
+CREATE TABLE user_password_logins (
+    user_id uuid NOT NULL,
+    login text NOT NULL,
+    password_hash text,
+    password_set_at timestamp with time zone,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    locked_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT user_password_logins_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT user_password_logins_login_check CHECK (((login COLLATE "C") ~ '^[a-z0-9][a-z0-9._@+-]{2,253}$'::text)),
+    CONSTRAINT user_password_logins_password_check CHECK ((((password_hash IS NULL) = (password_set_at IS NULL)) AND ((password_hash COLLATE "C") ~ '^\$argon2id\$'::text)))
+);
+
+CREATE TABLE user_password_setups (
+    digest bytea NOT NULL,
+    user_id uuid NOT NULL,
+    tenant_id text NOT NULL,
+    member_id text NOT NULL,
+    issued_by_member_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT user_password_setups_digest_check CHECK ((octet_length(digest) = 32)),
+    CONSTRAINT user_password_setups_outcome_check CHECK (((consumed_at IS NULL) OR (revoked_at IS NULL))),
+    CONSTRAINT user_password_setups_time_order CHECK (((expires_at > created_at) AND ((consumed_at IS NULL) OR (consumed_at >= created_at)) AND ((revoked_at IS NULL) OR (revoked_at >= created_at))))
+);
+
 CREATE TABLE users (
     id uuid NOT NULL,
     display_name text NOT NULL,
@@ -3976,6 +4025,12 @@ ALTER TABLE ONLY member_automation_notifications
 
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notifications_pkey PRIMARY KEY (tenant_id, notification_id);
+
+ALTER TABLE ONLY member_access_tokens
+    ADD CONSTRAINT member_access_tokens_digest_key UNIQUE (digest);
+
+ALTER TABLE ONLY member_access_tokens
+    ADD CONSTRAINT member_access_tokens_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY member_login_attempts
     ADD CONSTRAINT member_login_attempts_pkey PRIMARY KEY (state_digest);
@@ -4376,6 +4431,15 @@ ALTER TABLE ONLY user_contacts
 ALTER TABLE ONLY user_contacts
     ADD CONSTRAINT user_contacts_user_id_kind_normalized_value_key UNIQUE (user_id, kind, normalized_value);
 
+ALTER TABLE ONLY user_password_logins
+    ADD CONSTRAINT user_password_logins_login_key UNIQUE (login);
+
+ALTER TABLE ONLY user_password_logins
+    ADD CONSTRAINT user_password_logins_pkey PRIMARY KEY (user_id);
+
+ALTER TABLE ONLY user_password_setups
+    ADD CONSTRAINT user_password_setups_pkey PRIMARY KEY (digest);
+
 ALTER TABLE ONLY users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 
@@ -4491,6 +4555,8 @@ CREATE INDEX event_webhook_due ON event_webhook_deliveries USING btree (COALESCE
 CREATE UNIQUE INDEX idempotency_keys_installations ON idempotency_keys USING btree (tenant_id, project_id, installation_id, operation, key) WHERE (installation_id IS NOT NULL);
 
 CREATE UNIQUE INDEX idempotency_keys_members ON idempotency_keys USING btree (tenant_id, project_id, member_id, operation, key) WHERE (member_id IS NOT NULL);
+
+CREATE INDEX member_access_tokens_by_member ON member_access_tokens USING btree (tenant_id, member_id, created_at);
 
 CREATE INDEX member_login_attempts_by_expiry ON member_login_attempts USING btree (expires_at);
 
@@ -4689,6 +4755,8 @@ CREATE INDEX tenant_planning_team_departments_by_department ON tenant_planning_t
 CREATE INDEX tenant_planning_team_spaces_by_space ON tenant_planning_team_spaces USING btree (tenant_id, space_id, team_id);
 
 CREATE UNIQUE INDEX user_contacts_one_primary ON user_contacts USING btree (user_id, kind) WHERE is_primary;
+
+CREATE UNIQUE INDEX user_password_setups_one_open ON user_password_setups USING btree (user_id) WHERE ((consumed_at IS NULL) AND (revoked_at IS NULL));
 
 CREATE INDEX work_time_entries_active_author_record ON work_time_entries USING btree (tenant_id, project_id, record_id, member_id, work_date DESC, id DESC) WHERE (voided_at IS NULL);
 
@@ -5039,6 +5107,12 @@ ALTER TABLE ONLY member_automation_notifications
 
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notification_tenant_id_project_id_run_id_fkey FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES automation_runs(tenant_id, project_id, id);
+
+ALTER TABLE ONLY member_access_tokens
+    ADD CONSTRAINT member_access_tokens_tenant_id_issued_by_member_id_fkey FOREIGN KEY (tenant_id, issued_by_member_id) REFERENCES tenant_members(tenant_id, id);
+
+ALTER TABLE ONLY member_access_tokens
+    ADD CONSTRAINT member_access_tokens_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY member_login_attempts
     ADD CONSTRAINT member_login_attempts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
@@ -5723,6 +5797,18 @@ ALTER TABLE ONLY tenant_work_calendar_revisions
 
 ALTER TABLE ONLY user_contacts
     ADD CONSTRAINT user_contacts_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY user_password_logins
+    ADD CONSTRAINT user_password_logins_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY user_password_setups
+    ADD CONSTRAINT user_password_setups_tenant_id_issued_by_member_id_fkey FOREIGN KEY (tenant_id, issued_by_member_id) REFERENCES tenant_members(tenant_id, id);
+
+ALTER TABLE ONLY user_password_setups
+    ADD CONSTRAINT user_password_setups_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
+
+ALTER TABLE ONLY user_password_setups
+    ADD CONSTRAINT user_password_setups_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_password_logins(user_id);
 
 ALTER TABLE ONLY work_time_entries
     ADD CONSTRAINT work_time_entries_record_fk FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id);

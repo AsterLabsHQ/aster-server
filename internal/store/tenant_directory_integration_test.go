@@ -14,7 +14,7 @@ import (
 func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	input := store.CreateTenantMemberInput{Name: "  租户目录成员  ", Issuer: "https://identity.example.test/ones", Subject: "directory-subject"}
+	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "  租户目录成员  ", Issuer: "https://identity.example.test/ones", Subject: "directory-subject"}
 	created, err := repo.CreateTenantMember(ctx, admin, input)
 	must(t, err)
 	createdID, err := uuid.Parse(created.ID)

@@ -47,7 +47,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 		go func() {
 			requestCtx := context.WithValue(raceCtx, tenantOnboardingPIDKey{}, pids)
 			member, err := repo.CreateTenantMember(requestCtx, actor, store.CreateTenantMemberInput{
-				Name: name, Issuer: issuer, Subject: subject,
+				Kind: store.MemberKindHuman, Name: name, Issuer: issuer, Subject: subject,
 			})
 			results <- outcome{member, err}
 		}()
@@ -106,7 +106,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 		firstMember.Name != leaderName || secondMember.Name != leaderName {
 		t.Fatalf("onboarding did not create independent memberships with the original profile: %+v and %+v", firstMember, secondMember)
 	}
-	_, err = repo.CreateTenantMember(ctx, follower, store.CreateTenantMemberInput{Name: followerName, Issuer: issuer, Subject: subject})
+	_, err = repo.CreateTenantMember(ctx, follower, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: followerName, Issuer: issuer, Subject: subject})
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_already_exists")
 
 	var accounts, bindings, memberships, matchingMemberships int

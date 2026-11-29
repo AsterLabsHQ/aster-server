@@ -16,7 +16,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	ctx := t.Context()
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	viewer, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
-		Name: "权限预览观察者", Issuer: "https://identity.example.test/ones", Subject: "permission-preview-viewer",
+		Kind: store.MemberKindHuman, Name: "权限预览观察者", Issuer: "https://identity.example.test/ones", Subject: "permission-preview-viewer",
 	})
 	must(t, err)
 	team, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{

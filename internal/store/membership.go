@@ -15,7 +15,7 @@ type ProjectMember struct {
 }
 
 const tenantMemberQuery = `SELECT m.id, COALESCE(m.display_name, u.display_name)
-	FROM tenant_members m JOIN users u ON u.id = m.user_id
+	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL`
 
 func (s *Store) Me(ctx context.Context, principal Principal) (Member, error) {
@@ -45,7 +45,7 @@ func (s *Store) ProjectMembers(ctx context.Context, principal Principal, project
 	}, `SELECT pm.member_id, COALESCE(m.display_name, u.display_name), pm.role
 		FROM project_members pm
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
-		JOIN users u ON u.id = m.user_id
+		LEFT JOIN users u ON u.id = m.user_id
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2
 		ORDER BY COALESCE(m.display_name, u.display_name), pm.member_id`, principal.TenantID, projectID)
 	if err != nil {
@@ -64,7 +64,7 @@ func (s *Store) MemberCandidates(ctx context.Context, principal Principal, proje
 		return nil, err
 	}
 	items, err := queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.display_name, u.display_name)
-		FROM tenant_members m JOIN users u ON u.id = m.user_id
+		FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 		WHERE m.tenant_id = $1 AND m.disabled_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM project_members pm
 			WHERE (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
@@ -95,7 +95,7 @@ func (s *Store) SetProjectMember(ctx context.Context, principal Principal, proje
 	var member ProjectMember
 	var previousRole sql.NullString
 	err = tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.display_name, u.display_name), pm.role
-		FROM tenant_members m JOIN users u ON u.id = m.user_id
+		FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 		LEFT JOIN project_members pm
 			ON (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
 		WHERE m.tenant_id = $1 AND m.id = $3 AND m.disabled_at IS NULL`, principal.TenantID, projectID, memberID).

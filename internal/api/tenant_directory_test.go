@@ -24,7 +24,7 @@ type tenantDirectoryResponseStore struct {
 }
 
 func (s *tenantDirectoryResponseStore) TenantMembers(_ context.Context, actor store.Principal) ([]store.TenantMember, error) {
-	return []store.TenantMember{{ID: "old-member", TenantID: actor.TenantID, Name: "Legacy", Active: true, Status: "active", Revision: 1}}, nil
+	return []store.TenantMember{{ID: "old-member", TenantID: actor.TenantID, Kind: store.MemberKindAgent, Name: "Legacy", Active: true, Status: "active", Revision: 1}}, nil
 }
 
 func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor store.Principal, memberID string) (store.TenantMember, error) {
@@ -33,7 +33,7 @@ func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor sto
 		return store.TenantMember{}, &store.Error{Code: "tenant_member_not_found", Status: http.StatusNotFound}
 	}
 	return store.TenantMember{
-		ID: memberID, TenantID: actor.TenantID, Name: "New", Active: true, Status: "active", Revision: 1,
+		ID: memberID, TenantID: actor.TenantID, Kind: store.MemberKindHuman, Name: "New", Active: true, Status: "active", Revision: 1,
 		CreatedAt: &s.createdAt, UpdatedAt: &s.createdAt, JoinedAt: &s.createdAt, Profile: &store.TenantMemberProfile{},
 	}, nil
 }
@@ -95,20 +95,20 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed.Items) != 1 || !reflect.DeepEqual(listed.Items[0], map[string]any{
-		"id": "old-member", "tenantId": "tenant", "name": "Legacy", "active": true, "tenantAdmin": false,
-		"status": "active", "revision": float64(1),
+		"id": "old-member", "tenantId": "tenant", "kind": "agent", "name": "Legacy", "active": true, "tenantAdmin": false,
+		"status": "active", "revision": float64(1), "login": nil, "loginActivated": false,
 		"createdAt": nil, "updatedAt": nil, "joinedAt": nil, "disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
 	}) {
 		t.Fatalf("unexpected legacy member JSON: %#v", listed.Items)
 	}
 	const detailPath = directory + "/new-member"
-	created := send(http.MethodPost, directory, `{"name":"New","subject":"private-subject"}`, true, http.StatusCreated)
+	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","subject":"private-subject"}`, true, http.StatusCreated)
 	if created.Header().Get("Location") != detailPath || data.input.Subject != "private-subject" || data.input.Issuer != "https://login.example.test" {
 		t.Fatal("member creation did not forward the configured provider identity or return its member location")
 	}
 	expected := map[string]any{
-		"id": "new-member", "tenantId": "tenant", "name": "New", "active": true, "tenantAdmin": false,
-		"status": "active", "revision": float64(1),
+		"id": "new-member", "tenantId": "tenant", "kind": "human", "name": "New", "active": true, "tenantAdmin": false,
+		"status": "active", "revision": float64(1), "login": nil, "loginActivated": false,
 		"createdAt": "2026-11-28T01:02:03Z", "updatedAt": "2026-11-28T01:02:03Z", "joinedAt": "2026-11-28T01:02:03Z",
 		"disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
 	}

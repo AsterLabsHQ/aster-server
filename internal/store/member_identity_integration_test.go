@@ -1,0 +1,333 @@
+package store_test
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestMemberIdentityOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "identity-admin"}
+	otherAdmin := bootstrapLocalTestPrincipal(t, db)
+	otherAdmin.RequestID = "identity-other-admin"
+	principal := func(member store.TenantMember) store.Principal {
+		return store.Principal{TenantID: member.TenantID, MemberID: member.ID, RequestID: "identity-" + member.ID}
+	}
+	rejectSession := func(token string) {
+		t.Helper()
+		_, err := repo.ResolveMemberSession(ctx, token)
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	}
+	rejectToken := func(token string) {
+		t.Helper()
+		_, err := repo.ResolveMemberAccessToken(ctx, token)
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_member_access_token")
+	}
+
+	// An agent is a member without an account.
+	_, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindAgent, Name: "分镜智能体", Login: "storyboard"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_tenant_member_sign_in")
+	_, err = repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Name: "未声明类型"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_tenant_member_kind")
+	_, err = repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "无登录方式"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_tenant_member_sign_in")
+	agent, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindAgent, Name: "  分镜智能体  "})
+	must(t, err)
+	if agent.Kind != store.MemberKindAgent || agent.Name != "分镜智能体" || !agent.Active || agent.Login != nil || agent.LoginActivated {
+		t.Fatalf("invalid agent member: %+v", agent)
+	}
+	var hasAccount bool
+	must(t, db.QueryRowContext(ctx, `SELECT user_id IS NOT NULL FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
+		agent.TenantID, agent.ID).Scan(&hasAccount))
+	if hasAccount {
+		t.Fatal("an agent member received a sign-in account")
+	}
+	directory, err := repo.TenantMembers(ctx, admin)
+	must(t, err)
+	if !slices.ContainsFunc(directory, func(member store.TenantMember) bool {
+		return member.ID == agent.ID && member.Kind == store.MemberKindAgent && member.Name == agent.Name
+	}) {
+		t.Fatalf("the tenant directory omits the agent: %+v", directory)
+	}
+	if active, err := repo.ActiveTenantMember(ctx, principal(agent)); err != nil || !active {
+		t.Fatalf("the agent is not an active member: %v %v", active, err)
+	}
+	_, err = repo.SetProjectMember(ctx, admin, store.DemoProjectID, agent.ID, "editor")
+	must(t, err)
+	projectMembers, err := repo.ProjectMembers(ctx, admin, store.DemoProjectID)
+	must(t, err)
+	if !slices.Contains(projectMembers, store.ProjectMember{ID: agent.ID, Name: agent.Name, Role: "editor"}) {
+		t.Fatalf("the agent did not join the project like any other member: %+v", projectMembers)
+	}
+	if visible, err := repo.ProjectMembers(ctx, principal(agent), store.DemoProjectID); err != nil || len(visible) != len(projectMembers) {
+		t.Fatalf("the agent cannot read its own project: %v %v", visible, err)
+	}
+	_, err = repo.IssuePasswordSetup(ctx, admin, agent.ID)
+	requireDomainError(t, err, http.StatusConflict, "member_has_no_account")
+	_, err = repo.SetTenantMemberLogin(ctx, admin, agent.ID, "storyboard")
+	requireDomainError(t, err, http.StatusConflict, "member_has_no_account")
+	err = repo.BindMemberOIDC(ctx, agent.TenantID, agent.ID, "https://identity.example.test/ones", "agent-subject")
+	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+
+	// A person signs in with a local login once they have chosen a password through a setup link.
+	_, err = repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "林晨", Login: "ab"})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_login")
+	person, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "林晨", Login: " Lin.Chen@Studio.Example "})
+	must(t, err)
+	if person.Kind != store.MemberKindHuman || person.Login == nil || *person.Login != "lin.chen@studio.example" || person.LoginActivated {
+		t.Fatalf("invalid local-login member: %+v", person)
+	}
+	_, err = repo.CreateTenantMember(ctx, otherAdmin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "冒名者", Login: "LIN.CHEN@studio.example"})
+	requireDomainError(t, err, http.StatusConflict, "login_taken")
+	const password, replacement = "correct horse battery", "another staple entirely"
+	login := func(login, password, tenantID string) (store.MemberSessionCredential, error) {
+		return repo.PasswordLogin(ctx, store.PasswordLoginInput{Login: login, Password: password, TenantID: tenantID})
+	}
+	_, err = login(*person.Login, password, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	_, err = login("nobody@studio.example", password, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+
+	_, err = repo.IssuePasswordSetup(ctx, principal(person), person.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.IssuePasswordSetup(ctx, otherAdmin, person.ID)
+	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+	superseded, err := repo.IssuePasswordSetup(ctx, admin, person.ID)
+	must(t, err)
+	setup, err := repo.IssuePasswordSetup(ctx, admin, person.ID)
+	must(t, err)
+	if !strings.HasPrefix(setup.Token, store.PasswordSetupTokenPrefix) || setup.Token == superseded.Token ||
+		setup.MemberID != person.ID || setup.Login != *person.Login || !setup.ExpiresAt.After(time.Now().Add(71*time.Hour)) {
+		t.Fatalf("invalid password setup link: %+v", setup)
+	}
+	_, err = repo.PasswordSetupInvitation(ctx, superseded.Token)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = repo.CompletePasswordSetup(ctx, superseded.Token, password)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	invitation, err := repo.PasswordSetupInvitation(ctx, setup.Token)
+	must(t, err)
+	if invitation.Login != *person.Login || invitation.MemberName != "林晨" || invitation.TenantName == "" || !invitation.ExpiresAt.Equal(setup.ExpiresAt) {
+		t.Fatalf("invalid password setup invitation: %+v", invitation)
+	}
+	_, err = repo.CompletePasswordSetup(ctx, setup.Token, "too short")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_password")
+	first, err := repo.CompletePasswordSetup(ctx, setup.Token, password)
+	must(t, err)
+	session, err := repo.ResolveMemberSession(ctx, first.Token)
+	must(t, err)
+	if session.TenantID != person.TenantID || session.MemberID != person.ID || session.Name != "林晨" {
+		t.Fatalf("the setup link signed in the wrong member: %+v", session)
+	}
+	_, err = repo.CompletePasswordSetup(ctx, setup.Token, replacement)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	var storedSecrets int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM user_password_logins WHERE password_hash LIKE '%' || $1 || '%'`, password).Scan(&storedSecrets))
+	if storedSecrets != 0 {
+		t.Fatal("the password was stored in clear text")
+	}
+	if detail, err := repo.TenantMember(ctx, admin, person.ID); err != nil || !detail.LoginActivated || detail.LastLoginAt == nil {
+		t.Fatalf("the directory does not show the activated login: %+v %v", detail, err)
+	}
+
+	// Five consecutive failures lock the login, even against the right password.
+	for range 5 {
+		_, err = login(*person.Login, "not the password", "")
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	}
+	_, err = login(*person.Login, password, "")
+	requireDomainError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
+	_, err = db.ExecContext(ctx, `UPDATE user_password_logins SET locked_until = clock_timestamp() - interval '1 second' WHERE login = $1`, *person.Login)
+	must(t, err)
+	second, err := login(" LIN.CHEN@studio.example ", password, "")
+	must(t, err)
+	var failures int
+	must(t, db.QueryRowContext(ctx, `SELECT failed_attempts FROM user_password_logins WHERE login = $1`, *person.Login).Scan(&failures))
+	if failures != 0 || second.MemberID != person.ID {
+		t.Fatalf("a successful login did not clear the failure count: %d %+v", failures, second)
+	}
+	_, err = login(*person.Login, password, otherAdmin.TenantID)
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+
+	// Changing the password keeps the session that asked for it and ends the others.
+	err = repo.ChangePassword(ctx, principal(person), second.Token, "not the password", replacement)
+	requireDomainError(t, err, http.StatusForbidden, "invalid_current_password")
+	err = repo.ChangePassword(ctx, principal(agent), "", password, replacement)
+	requireDomainError(t, err, http.StatusConflict, "password_login_not_configured")
+	must(t, repo.ChangePassword(ctx, principal(person), second.Token, password, replacement))
+	rejectSession(first.Token)
+	if _, err := repo.ResolveMemberSession(ctx, second.Token); err != nil {
+		t.Fatalf("changing the password ended the session that changed it: %v", err)
+	}
+	_, err = login(*person.Login, password, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	third, err := login(*person.Login, replacement, "")
+	must(t, err)
+
+	// A reset link is the administrator's recovery path and signs every device out.
+	reset, err := repo.IssuePasswordSetup(ctx, admin, person.ID)
+	must(t, err)
+	recovered, err := repo.CompletePasswordSetup(ctx, reset.Token, password)
+	must(t, err)
+	rejectSession(second.Token)
+	rejectSession(third.Token)
+	renamed, err := repo.SetTenantMemberLogin(ctx, admin, person.ID, "lin.chen")
+	must(t, err)
+	if renamed.Login == nil || *renamed.Login != "lin.chen" || !renamed.LoginActivated {
+		t.Fatalf("renaming the login lost the password: %+v", renamed)
+	}
+	_, err = login("lin.chen@studio.example", password, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+	if _, err := login("lin.chen", password, ""); err != nil {
+		t.Fatalf("the renamed login cannot sign in: %v", err)
+	}
+
+	// Access tokens: an administrator issues an agent's, a person issues their own.
+	_, err = repo.IssueMemberAccessToken(ctx, principal(agent), agent.ID, store.IssueMemberAccessTokenInput{Name: "自签"})
+	requireDomainError(t, err, http.StatusForbidden, "agent_token_admin_only")
+	_, err = repo.IssueMemberAccessToken(ctx, principal(person), agent.ID, store.IssueMemberAccessTokenInput{Name: "越权"})
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.IssueMemberAccessToken(ctx, admin, person.ID, store.IssueMemberAccessTokenInput{Name: "代签"})
+	requireDomainError(t, err, http.StatusForbidden, "member_token_self_service_only")
+	_, err = repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: " "})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_access_token_name")
+	days := 0
+	_, err = repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: "渲染节点", ExpiresInDays: &days})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_access_token_expiry")
+	days = 30
+	agentToken, err := repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: "  渲染节点  ", ExpiresInDays: &days})
+	must(t, err)
+	if !strings.HasPrefix(agentToken.Token, store.MemberAccessTokenPrefix) || agentToken.Name != "渲染节点" || agentToken.MemberID != agent.ID ||
+		agentToken.IssuedBy != admin.MemberID || agentToken.ExpiresAt == nil || !agentToken.ExpiresAt.After(time.Now().Add(29*24*time.Hour)) ||
+		agentToken.LastUsedAt != nil || agentToken.RevokedAt != nil {
+		t.Fatalf("invalid agent access token: %+v", agentToken.MemberAccessToken)
+	}
+	resolved, err := repo.ResolveMemberAccessToken(ctx, agentToken.Token)
+	must(t, err)
+	if resolved.TenantID != agent.TenantID || resolved.MemberID != agent.ID || resolved.IsApplication() {
+		t.Fatalf("the access token resolved to the wrong member: %+v", resolved)
+	}
+	listed, err := repo.MemberAccessTokens(ctx, principal(agent), agent.ID)
+	must(t, err)
+	if len(listed) != 1 || listed[0].ID != agentToken.ID || listed[0].LastUsedAt == nil {
+		t.Fatalf("the token list does not show the token in use: %+v", listed)
+	}
+	_, err = repo.MemberAccessTokens(ctx, principal(person), agent.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.MemberAccessTokens(ctx, otherAdmin, agent.ID)
+	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+	personToken, err := repo.IssueMemberAccessToken(ctx, principal(person), person.ID, store.IssueMemberAccessTokenInput{Name: "命令行"})
+	must(t, err)
+	if personToken.ExpiresAt != nil {
+		t.Fatalf("a token issued without an expiry expires: %+v", personToken.MemberAccessToken)
+	}
+	if resolved, err := repo.ResolveMemberAccessToken(ctx, personToken.Token); err != nil || resolved.MemberID != person.ID {
+		t.Fatalf("a personal access token did not resolve: %+v %v", resolved, err)
+	}
+	rejectToken(strings.Replace(personToken.Token, store.MemberAccessTokenPrefix, store.MemberSessionTokenPrefix, 1))
+	rejectToken(personToken.Token[:len(personToken.Token)-1] + "!")
+
+	// Suspending a member silences sessions and tokens; only tokens return when the member resumes.
+	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, false)
+	must(t, err)
+	rejectToken(agentToken.Token)
+	_, err = repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: "停用后"})
+	requireDomainError(t, err, http.StatusConflict, "tenant_member_inactive")
+	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, true)
+	must(t, err)
+	if _, err := repo.ResolveMemberAccessToken(ctx, agentToken.Token); err != nil {
+		t.Fatalf("resuming the agent did not restore its token: %v", err)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'suspended', suspended_at = clock_timestamp()
+		WHERE id = (SELECT user_id FROM user_password_logins WHERE login = 'lin.chen')`)
+	must(t, err)
+	rejectSession(recovered.Token)
+	rejectToken(personToken.Token)
+	_, err = login("lin.chen", password, "")
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', suspended_at = NULL
+		WHERE id = (SELECT user_id FROM user_password_logins WHERE login = 'lin.chen')`)
+	must(t, err)
+	rejectSession(recovered.Token)
+	if _, err := repo.ResolveMemberAccessToken(ctx, personToken.Token); err != nil {
+		t.Fatalf("reactivating the account did not restore its token: %v", err)
+	}
+	_, err = repo.SetTenantMemberActive(ctx, admin, person.ID, false)
+	must(t, err)
+	_, err = login("lin.chen", password, "")
+	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
+	_, err = repo.IssuePasswordSetup(ctx, admin, person.ID)
+	requireDomainError(t, err, http.StatusConflict, "tenant_member_inactive")
+	rejectToken(personToken.Token)
+
+	// Revocation is final and idempotent; expiry needs no action.
+	must(t, repo.RevokeMemberAccessToken(ctx, principal(agent), agent.ID, agentToken.ID))
+	must(t, repo.RevokeMemberAccessToken(ctx, admin, agent.ID, agentToken.ID))
+	rejectToken(agentToken.Token)
+	err = repo.RevokeMemberAccessToken(ctx, admin, agent.ID, personToken.ID)
+	requireDomainError(t, err, http.StatusNotFound, "member_access_token_not_found")
+	err = repo.RevokeMemberAccessToken(ctx, admin, agent.ID, "not-a-token-id")
+	requireDomainError(t, err, http.StatusNotFound, "member_access_token_not_found")
+	expiring, err := repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: "短期", ExpiresInDays: &days})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE member_access_tokens SET created_at = created_at - interval '2 days',
+		expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, expiring.ID)
+	must(t, err)
+	rejectToken(expiring.Token)
+	listed, err = repo.MemberAccessTokens(ctx, admin, agent.ID)
+	must(t, err)
+	if len(listed) != 2 || listed[0].ID != expiring.ID && listed[1].ID != expiring.ID ||
+		!slices.ContainsFunc(listed, func(token store.MemberAccessToken) bool { return token.ID == agentToken.ID && token.RevokedAt != nil }) {
+		t.Fatalf("revoked and expired tokens left the record: %+v", listed)
+	}
+
+	// An account shared with another organization is out of a tenant administrator's reach.
+	shared := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "周远", Login: "zhou.yuan",
+		Issuer: "https://identity.example.test/ones", Subject: "identity-shared"}
+	local, err := repo.CreateTenantMember(ctx, admin, shared)
+	must(t, err)
+	sharedSetup, err := repo.IssuePasswordSetup(ctx, admin, local.ID)
+	must(t, err)
+	_, err = repo.CreateTenantMember(ctx, otherAdmin, shared)
+	requireDomainError(t, err, http.StatusConflict, "member_account_exists")
+	shared.Login = ""
+	foreign, err := repo.CreateTenantMember(ctx, otherAdmin, shared)
+	must(t, err)
+	if foreign.Login == nil || *foreign.Login != "zhou.yuan" {
+		t.Fatalf("the second membership does not show the account's login: %+v", foreign)
+	}
+	for _, actor := range []store.Principal{admin, otherAdmin} {
+		memberID := local.ID
+		if actor.TenantID == foreign.TenantID {
+			memberID = foreign.ID
+		}
+		_, err = repo.IssuePasswordSetup(ctx, actor, memberID)
+		requireDomainError(t, err, http.StatusConflict, "account_spans_tenants")
+		_, err = repo.SetTenantMemberLogin(ctx, actor, memberID, "taken.over")
+		requireDomainError(t, err, http.StatusConflict, "account_spans_tenants")
+	}
+	// The link issued while the account was still local stays the holder's own to use.
+	if _, err := repo.CompletePasswordSetup(ctx, sharedSetup.Token, password); err != nil {
+		t.Fatalf("the invited person could not finish their own setup: %v", err)
+	}
+	_, err = login("zhou.yuan", password, "")
+	requireDomainError(t, err, http.StatusConflict, "tenant_selection_required")
+	chosen, err := login("zhou.yuan", password, foreign.TenantID)
+	must(t, err)
+	if chosen.TenantID != foreign.TenantID || chosen.MemberID != foreign.ID {
+		t.Fatalf("the login entered the wrong organization: %+v", chosen)
+	}
+	var passwordSessions int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_sessions WHERE issuer IS NULL AND subject IS NULL`).Scan(&passwordSessions))
+	if passwordSessions < 6 {
+		t.Fatalf("password sessions carry an OIDC binding: %d", passwordSessions)
+	}
+}

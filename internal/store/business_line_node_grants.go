@@ -46,7 +46,7 @@ func (s *Store) SpaceBusinessLineNodeGrants(ctx context.Context, actor Principal
 		return BusinessLineNodeGrants{}, err
 	}
 	result.Candidates, err = queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.display_name, u.display_name) FROM tenant_members m
-		JOIN users u ON u.id = m.user_id
+		LEFT JOIN users u ON u.id = m.user_id
 		WHERE m.tenant_id = $1 AND m.disabled_at IS NULL
 		ORDER BY COALESCE(m.display_name, u.display_name), m.id`, actor.TenantID)
 	if err != nil {

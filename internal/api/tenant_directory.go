@@ -29,19 +29,17 @@ func (s service) tenantMember(ctx kratoshttp.Context, actor store.Principal) err
 }
 
 func (s service) createTenantMember(ctx kratoshttp.Context, actor store.Principal) error {
-	if s.memberOIDC == nil {
-		return writeError(ctx, http.StatusServiceUnavailable, "member_login_unavailable", "member login is not configured")
-	}
-	input, ok := readJSON[struct {
-		Name    string `json:"name"`
-		Subject string `json:"subject"`
-	}](ctx)
+	input, ok := readJSON[store.CreateTenantMemberInput](ctx)
 	if !ok {
 		return nil
 	}
-	member, err := s.storage.CreateTenantMember(ctx, actor, store.CreateTenantMemberInput{
-		Name: input.Name, Subject: input.Subject, Issuer: s.memberOIDC.Issuer(),
-	})
+	if input.Subject != "" {
+		if s.memberOIDC == nil {
+			return writeError(ctx, http.StatusConflict, "member_oidc_unavailable", "enterprise sign-in is not configured")
+		}
+		input.Issuer = s.memberOIDC.Issuer()
+	}
+	member, err := s.storage.CreateTenantMember(ctx, actor, input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

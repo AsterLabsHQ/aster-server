@@ -212,7 +212,7 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 	}
 	result.Members, err = queryRows(ctx, tx, scanMember, `SELECT pm.member_id, COALESCE(tm.display_name, u.display_name)
 		FROM project_members pm JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
-		JOIN users u ON u.id = tm.user_id
+		LEFT JOIN users u ON u.id = tm.user_id
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2 ORDER BY COALESCE(tm.display_name, u.display_name), pm.member_id`, scope...)
 	if err != nil {
 		return Workspace{}, err

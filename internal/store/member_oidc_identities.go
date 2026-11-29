@@ -66,7 +66,7 @@ func lockMemberOIDCIdentity(ctx context.Context, tx *sql.Tx, issuer, subject str
 func bindMemberOIDC(ctx context.Context, tx *sql.Tx, tenantID, memberID, issuer, subject string) error {
 	var userID uuid.UUID
 	err := tx.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE tenant_id = $1 AND id = $2
-		AND disabled_at IS NULL FOR UPDATE`, tenantID, memberID).Scan(&userID)
+		AND kind = 'human' AND disabled_at IS NULL FOR UPDATE`, tenantID, memberID).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return missing("tenant_member_not_found", "启用的租户成员不存在")
 	}

@@ -166,7 +166,7 @@ func (s *Store) SpaceMembers(ctx context.Context, actor Principal, spaceID strin
 			JOIN tenant_members disabled ON (disabled.tenant_id,disabled.id)=(direct.tenant_id,direct.member_id)
 			WHERE (direct.tenant_id,direct.space_id)=($1,$2) AND disabled.disabled_at IS NOT NULL
 		) roster JOIN tenant_members tm ON (tm.tenant_id,tm.id)=($1,roster.member_id)
-		JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.display_name, u.display_name), roster.member_id`, actor.TenantID, spaceID)
+		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.display_name, u.display_name), roster.member_id`, actor.TenantID, spaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func (s *Store) SpaceMemberCandidates(ctx context.Context, actor Principal, spac
 		return nil, err
 	}
 	members, err := queryRows(ctx, tx, scanMember, `SELECT tm.id, COALESCE(tm.display_name, u.display_name) FROM tenant_members tm
-		JOIN users u ON u.id = tm.user_id
+		LEFT JOIN users u ON u.id = tm.user_id
 		WHERE tm.tenant_id = $1 AND tm.disabled_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM space_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
 		) ORDER BY COALESCE(tm.display_name, u.display_name), tm.id`, actor.TenantID, spaceID)
@@ -210,7 +210,7 @@ func (s *Store) SetSpaceMember(ctx context.Context, actor Principal, spaceID, me
 	}
 	var member SpaceMember
 	var previousRole sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.display_name, u.display_name), m.role FROM tenant_members tm JOIN users u ON u.id = tm.user_id
+	err = tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.display_name, u.display_name), m.role FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
 		LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
 		WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID, spaceID, memberID).Scan(&member.ID, &member.Name, &previousRole)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -22,7 +22,7 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const issuer, subject = "https://identity.example.test/users", "profile-lifecycle"
-	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
+	member, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Profile lifecycle", Issuer: issuer, Subject: subject})
 	must(t, err)
 	var userID string
 	must(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, member.ID).Scan(&userID))
@@ -119,7 +119,7 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	other := bootstrapLocalTestPrincipal(t, db)
 	const issuer, primary, extra = "https://identity.example.test/account-lifecycle", "primary-subject", "extra-subject"
-	input := store.CreateTenantMemberInput{Name: "Account lifecycle", Issuer: issuer, Subject: primary}
+	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Account lifecycle", Issuer: issuer, Subject: primary}
 	member, err := repo.CreateTenantMember(ctx, admin, input)
 	must(t, err)
 	_, err = repo.CreateTenantMember(ctx, other, input)

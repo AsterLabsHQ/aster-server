@@ -117,18 +117,52 @@ func (s *Store) CreateMemberSession(ctx context.Context, tenantID, issuer, subje
 	return credential, nil
 }
 
+// issuePasswordSession signs in a person who proved their identity with the account password,
+// so the session carries no OIDC binding.
+func issuePasswordSession(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (MemberSessionCredential, error) {
+	credential := MemberSessionCredential{Token: newOpaqueCredential(MemberSessionTokenPrefix)}
+	digest := sha256.Sum256([]byte(credential.Token))
+	err := tx.QueryRowContext(ctx, `WITH member AS MATERIALIZED (
+		SELECT m.tenant_id, m.id, m.user_id, m.display_name FROM tenant_members m
+		WHERE (m.tenant_id, m.id) = ($1, $2) AND m.disabled_at IS NULL FOR NO KEY UPDATE OF m
+	), account AS MATERIALIZED (
+		SELECT u.id, u.display_name FROM member JOIN users u ON u.id = member.user_id
+		WHERE u.status = 'active' FOR NO KEY UPDATE OF u
+	), created AS (
+		INSERT INTO member_sessions (digest, tenant_id, member_id, expires_at)
+		SELECT $3, member.tenant_id, member.id, clock_timestamp() + interval '8 hours' FROM member CROSS JOIN account
+		RETURNING created_at, expires_at
+	), account_login AS (
+		UPDATE users u SET last_login_at = GREATEST(u.last_login_at, created.created_at)
+		FROM account, created WHERE u.id = account.id
+	), member_login AS (
+		UPDATE tenant_members m SET last_login_at = GREATEST(m.last_login_at, created.created_at)
+		FROM member, created WHERE (m.tenant_id, m.id) = (member.tenant_id, member.id)
+	)
+	SELECT member.tenant_id, member.id, COALESCE(member.display_name, account.display_name), created.expires_at
+	FROM member CROSS JOIN account CROSS JOIN created`, tenantID, memberID, digest[:]).
+		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSessionCredential{}, memberIdentityNotBound()
+	}
+	credential.ExpiresAt = credential.ExpiresAt.UTC()
+	return credential, err
+}
+
 func (s *Store) ResolveMemberSession(ctx context.Context, raw string) (MemberSession, error) {
 	if !validOpaqueCredential(raw, MemberSessionTokenPrefix) {
 		return MemberSession{}, invalidMemberSession()
 	}
 	digest := sha256.Sum256([]byte(raw))
 	var session MemberSession
+	// A session opened through OIDC lives only as long as the binding it was opened with.
 	err := s.db.QueryRowContext(ctx, `SELECT s.tenant_id, s.member_id, COALESCE(m.display_name, u.display_name), s.expires_at FROM member_sessions s
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (s.tenant_id, s.member_id)
-		JOIN member_oidc_identities identity ON (identity.issuer, identity.subject, identity.user_id) = (s.issuer, s.subject, m.user_id)
 		JOIN users u ON u.id = m.user_id
+		LEFT JOIN member_oidc_identities identity ON (identity.issuer, identity.subject, identity.user_id) = (s.issuer, s.subject, m.user_id)
 		WHERE s.digest = $1 AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp()
-		AND m.disabled_at IS NULL AND u.status = 'active' AND identity.revoked_at IS NULL`, digest[:]).Scan(&session.TenantID, &session.MemberID, &session.Name, &session.ExpiresAt)
+		AND m.disabled_at IS NULL AND u.status = 'active'
+		AND (s.issuer IS NULL OR (identity.user_id IS NOT NULL AND identity.revoked_at IS NULL))`, digest[:]).Scan(&session.TenantID, &session.MemberID, &session.Name, &session.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSession{}, invalidMemberSession()
 	}

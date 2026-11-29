@@ -19,7 +19,7 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "profile-first-tenant"}
 	otherAdmin := bootstrapLocalTestPrincipal(t, db)
 	otherAdmin.RequestID = "profile-second-tenant"
-	identity := store.CreateTenantMemberInput{Name: "Global Account", Issuer: "https://profiles.example.test", Subject: "shared-account"}
+	identity := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Global Account", Issuer: "https://profiles.example.test", Subject: "shared-account"}
 	local, err := repo.CreateTenantMember(ctx, admin, identity)
 	must(t, err)
 	foreign, err := repo.CreateTenantMember(ctx, otherAdmin, identity)
