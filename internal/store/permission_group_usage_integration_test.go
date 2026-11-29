@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -234,11 +232,8 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	server := kratoshttp.NewServer()
-	const token = "permission-usage-http-fixture-token"
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: spaceAdmin.TenantID, MemberID: spaceAdmin.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, spaceAdmin)
 	req := httptest.NewRequest(http.MethodGet, "/open/v1/spaces/"+space.ID+"/permission-groups/"+group.ID+"/usage?sourceKind=project", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, req)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {

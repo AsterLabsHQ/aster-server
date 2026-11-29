@@ -188,7 +188,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO projects (tenant_id,id,name,space_id) VALUES ('modules-other', $1, '同 ID 项目', $1)`, project.ID)
 	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by,visibility,revision,settings)
+	_, err = db.ExecContext(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by_member_id,visibility,revision,settings)
 		VALUES ('modules-other',$1,'other-tenant-view',$2,'shared',1,'{"name":"跨租户视图","visibility":"shared","typeId":"ticket","mode":"list"}')`,
 		project.ID, actor.MemberID)
 	must(t, err)

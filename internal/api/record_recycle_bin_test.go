@@ -59,7 +59,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		body    = `{"revision":7}`
 	)
 	data := &recordRecycleBinHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodDelete, record + "?revision=7", ""},
 		{http.MethodGet, list, ""},

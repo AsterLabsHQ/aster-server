@@ -159,14 +159,14 @@ func (s *Store) SpaceMembers(ctx context.Context, actor Principal, spaceID strin
 		var member SpaceMember
 		err := row.Scan(&member.ID, &member.Name, &member.Role)
 		return member, err
-	}, `SELECT roster.member_id, COALESCE(tm.display_name, u.display_name), roster.role FROM (
+	}, `SELECT roster.member_id, COALESCE(tm.name, u.nickname, u.name), roster.role FROM (
 			SELECT member_id, role FROM space_effective_members WHERE (tenant_id,space_id)=($1,$2)
 			UNION ALL
 			SELECT direct.member_id, direct.role FROM space_members direct
 			JOIN tenant_members disabled ON (disabled.tenant_id,disabled.id)=(direct.tenant_id,direct.member_id)
 			WHERE (direct.tenant_id,direct.space_id)=($1,$2) AND disabled.disabled_at IS NOT NULL
 		) roster JOIN tenant_members tm ON (tm.tenant_id,tm.id)=($1,roster.member_id)
-		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.display_name, u.display_name), roster.member_id`, actor.TenantID, spaceID)
+		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.name, u.nickname, u.name), roster.member_id`, actor.TenantID, spaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -182,11 +182,11 @@ func (s *Store) SpaceMemberCandidates(ctx context.Context, actor Principal, spac
 	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
 		return nil, err
 	}
-	members, err := queryRows(ctx, tx, scanMember, `SELECT tm.id, COALESCE(tm.display_name, u.display_name) FROM tenant_members tm
+	members, err := queryRows(ctx, tx, scanMember, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name) FROM tenant_members tm
 		LEFT JOIN users u ON u.id = tm.user_id
 		WHERE tm.tenant_id = $1 AND tm.disabled_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM space_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
-		) ORDER BY COALESCE(tm.display_name, u.display_name), tm.id`, actor.TenantID, spaceID)
+		) ORDER BY COALESCE(tm.name, u.nickname, u.name), tm.id`, actor.TenantID, spaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (s *Store) SetSpaceMember(ctx context.Context, actor Principal, spaceID, me
 	}
 	var member SpaceMember
 	var previousRole sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.display_name, u.display_name), m.role FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
+	err = tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name), m.role FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
 		LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
 		WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID, spaceID, memberID).Scan(&member.ID, &member.Name, &previousRole)
 	if errors.Is(err, sql.ErrNoRows) {

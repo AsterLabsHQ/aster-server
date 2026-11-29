@@ -61,7 +61,7 @@ func (s *spaceTestStore) SpaceRelease(_ context.Context, actor store.Principal, 
 
 func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	data := &spaceTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const route = "/open/v1/spaces"
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, route, nil))
@@ -89,7 +89,7 @@ func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 
 func TestCreateSpaceCopyContract(t *testing.T) {
 	data := &spaceTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const valid = `{"name":"制作空间","sourceSpaceId":"source","sourceReleaseRevision":3}`
 	for _, tc := range []struct {
 		body   string
@@ -127,7 +127,7 @@ func TestCreateSpaceCopyContract(t *testing.T) {
 
 func TestSpaceConfigurationAndMemberInputs(t *testing.T) {
 	data := &spaceTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const space = "/open/v1/spaces/example"
 	const config = space + "/configuration"
 	const draft = `{"revision":1,"types":[{"id":"requirement","key":"requirement","name":"需求","fieldBindings":[{"fieldId":"priority","required":true,"defaultValue":"high"}],"roleIds":[],"workflowIds":[]}],

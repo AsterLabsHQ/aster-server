@@ -57,7 +57,7 @@ func TestBusinessLineNodeGrantIdentity(t *testing.T) {
 		{http.MethodGet, "/open/v1/spaces/space-a/business-lines/missing/node-grants", testToken, "business_line_not_found", http.StatusNotFound, true},
 	} {
 		repo := &nodeGrantsHTTPStore{}
-		res := serveBusinessLineRequest(testServer(t, repo, false), tc.method, tc.path, tc.token, "")
+		res := serveBusinessLineRequest(testServer(t, repo), tc.method, tc.path, tc.token, "")
 		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.responsePart) ||
 			(repo.space != "") != tc.reachesStore || repo.actor.IsApplication() {
 			t.Fatalf("%s %s returned %d: %s; store scope %s/%s and caller %+v", tc.method, tc.path, res.Code, res.Body, repo.space, repo.line, repo.actor)
@@ -86,14 +86,14 @@ func TestBusinessLineNodeGrantReplacement(t *testing.T) {
 		`{"revision":0,"grants":[` + strings.Repeat(memberGrant+",", 200) + memberGrant + `]}`,
 	} {
 		repo := &nodeGrantsHTTPStore{}
-		res := serveBusinessLineRequest(testServer(t, repo, false), http.MethodPut, path, testToken, body)
+		res := serveBusinessLineRequest(testServer(t, repo), http.MethodPut, path, testToken, body)
 		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_json") || repo.input != nil {
 			t.Fatalf("invalid grant input returned %d: %s, request length %d", res.Code, res.Body, len(body))
 		}
 	}
 
 	repo := &nodeGrantsHTTPStore{}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	body := `{"revision":0,"grants":[` + memberGrant + `,{"memberId":"member-b","role":"super_admin","includeDescendants":true}]}`
 	res := serveBusinessLineRequest(server, http.MethodPut, path, testToken, body)
 	if res.Code != http.StatusOK || repo.input == nil || repo.space != "space-a" || repo.line != "root" ||

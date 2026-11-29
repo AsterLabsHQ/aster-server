@@ -37,7 +37,7 @@ func TestProjectTemplateUpgradeRoutes(t *testing.T) {
 	const resolutions = `,"resolutions":[{"section":"modules","id":"entry","choice":"local"}]`
 	hash := strings.Repeat("a", 64)
 	data := &templateUpgradeTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, row := range []struct {
 		action, body, contains string
 		status                 int

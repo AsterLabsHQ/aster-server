@@ -1,0 +1,147 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.CreateSpace(ctx, admin, "关联视图候选空间")
+	must(t, err)
+	const sourceID = "primary"
+	makeForm := func(id, kind, direction string, filter *store.RecordQueryFilter) store.SpaceForm {
+		return store.SpaceForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: kind,
+			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "association", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{{
+				ID: "association", Name: "待跟踪", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本项目事项", RelationID: "followup", Direction: direction, Filter: filter}},
+			}}}}},
+		}
+	}
+	filter := &store.RecordQueryFilter{Any: []store.RecordQueryFilter{
+		{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)},
+		{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"include"`)},
+	}}
+	config := store.SpaceConfiguration{Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: "request-detail"},
+			{ID: "issue", Key: "issue", Name: "缺陷", DetailFormID: "issue-detail", Visibility: "participants", RoleIDs: []string{"reviewer"},
+				FieldBindings: []store.SpaceFieldBinding{{FieldID: "category"}, {FieldID: "review"}, {FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}}}},
+		},
+		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
+		Fields: []store.SpaceField{
+			{ID: "category", Key: "category", Name: "分类", Kind: "select", Options: []store.Option{{ID: "open", Label: "待跟踪"}, {ID: "closed", Label: "已结束"}}},
+			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
+			{ID: "private-note", Key: "private-note", Name: "评审人备注", Kind: "text"},
+		},
+		Relations: []store.Relation{{ID: "followup", Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
+			TargetFieldID: "category", TargetOptionID: "open"}},
+		Forms: []store.SpaceForm{makeForm("request-detail", "request", "outbound", filter), makeForm("issue-detail", "issue", "inbound", nil)},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "关联候选", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	create := func(input store.CreateRecordInput) store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		must(t, err)
+		return record
+	}
+	anchor := create(store.CreateRecordInput{TypeID: "request", Title: "需求 A"})
+	secondAnchor := create(store.CreateRecordInput{TypeID: "request", Title: "需求 B"})
+	issue := func(title, category, review, private string, visible bool) store.Record {
+		t.Helper()
+		input := store.CreateRecordInput{TypeID: "issue", Title: title, Values: map[string]json.RawMessage{
+			"category": json.RawMessage(`"` + category + `"`), "review": json.RawMessage(`"` + review + `"`), "private-note": json.RawMessage(`"` + private + `"`),
+		}}
+		if visible {
+			input.AssigneeIDs = []string{editor.MemberID}
+		}
+		return create(input)
+	}
+	first := issue("候选 A", "open", "include", "ok", true)
+	second := issue("候选 B", "open", "include", "ok", true)
+	privateOnly := issue("私密规则候选", "open", "exclude", "include", true)
+	wrongCategory := issue("分类不符候选", "closed", "include", "ok", true)
+	issue("公开规则不符候选", "open", "exclude", "exclude", true)
+	issue("工作项不可见候选", "open", "include", "ok", false)
+	alreadyLinked := issue("已关联候选", "open", "include", "ok", true)
+	_, err = repo.CreateLink(ctx, admin, project.ID, store.CreateLinkInput{RelationID: "followup", SourceID: anchor.ID, TargetID: alreadyLinked.ID})
+	must(t, err)
+	list := func(actor store.Principal, recordID string, input store.RecordLinkCandidateQuery) store.RecordLinkCandidatePage {
+		t.Helper()
+		page, err := repo.ListRecordLinkCandidates(ctx, actor, project.ID, recordID, input)
+		must(t, err)
+		return page
+	}
+	query := store.RecordLinkCandidateQuery{ViewID: "association", SourceID: sourceID, Search: "候选", Limit: 1}
+	page := list(editor, anchor.ID, query)
+	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.NextCursor == "" {
+		t.Fatalf("unexpected first candidate page: %+v", page)
+	}
+	query.Cursor = page.NextCursor
+	next := list(editor, anchor.ID, query)
+	if len(next.Items) != 1 || next.Items[0].ID != first.ID || next.NextCursor != "" {
+		t.Fatalf("filter, classification, row visibility or existing link changed paging: %+v", next)
+	}
+	_, err = repo.ListRecordLinkCandidates(ctx, admin, project.ID, anchor.ID, query)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	changedSearch := query
+	changedSearch.Search = "私密"
+	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, changedSearch)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	changedSearch.Cursor = ""
+	if result := list(admin, anchor.ID, changedSearch); len(result.Items) != 1 || result.Items[0].ID != privateOnly.ID {
+		t.Fatalf("the readable private field did not match: %+v", result)
+	}
+	if result := list(editor, anchor.ID, changedSearch); len(result.Items) != 0 {
+		t.Fatalf("an unreadable field leaked via candidates: %+v", result)
+	}
+	inbound := list(editor, alreadyLinked.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	if len(inbound.Items) != 1 || inbound.Items[0].ID != secondAnchor.ID {
+		t.Fatalf("reverse view did not exclude the already linked source: %+v", inbound)
+	}
+	if result := list(editor, wrongCategory.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+		t.Fatalf("reverse view accepted an invalid anchor classification: %+v", result)
+	}
+	_, err = repo.ListRecordLinkCandidates(ctx, viewer, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	credential := installLinkTestApplication(t, repo, admin, project, "关联候选应用", "editor", scopes)
+	app := issueEventTestPrincipal(t, repo, credential, scopes)
+	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
+	if result := list(app, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID}); len(result.Items) != 0 {
+		t.Fatalf("app editor accessing candidates obtained rows restricted to participants: %+v", result)
+	}
+	_, err = repo.ListRecordLinkCandidates(ctx, writeOnly, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	readOnlyApp := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
+	_, err = repo.ListRecordLinkCandidates(ctx, readOnlyApp, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	_, err = repo.ListRecordLinkCandidates(ctx, app, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	changedDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	must(t, err)
+	changedDraft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Name = "待跟踪新版本"
+	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, changedDraft)
+	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
+	must(t, err)
+	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "viewer")
+	must(t, err)
+	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+}

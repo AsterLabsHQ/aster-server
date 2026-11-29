@@ -28,7 +28,7 @@ func (s *myWorkTimeHTTPStore) MyWorkTime(_ context.Context, actor store.Principa
 
 func TestMyWorkTimeTransport(t *testing.T) {
 	data := &myWorkTimeHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/my-work/time-entries"
 	const dateRange = "?startDate=2026-01-04&endDate=2026-01-05"
 	send := func(query, token string, status int, code string) *httptest.ResponseRecorder {

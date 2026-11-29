@@ -10,7 +10,7 @@ const projectViewRecycleBinColumns = `project_views.id,project_views.settings->>
 	project_views.revision,project_views.deleted_at,COALESCE(project_views.deleted_by_member_id,'')`
 
 const projectViewRecycleBinAccessible = `project_views.deleted_at IS NOT NULL
-	AND ((project_views.visibility='private' AND project_views.created_by=$3)
+	AND ((project_views.visibility='private' AND project_views.created_by_member_id=$3)
 		OR (project_views.visibility='shared' AND $4::boolean))`
 
 func (s *Store) ViewRecycleBin(ctx context.Context, actor Principal, projectID string, input RecordPageQuery) (ViewRecycleBinPage, error) {

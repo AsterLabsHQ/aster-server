@@ -71,7 +71,7 @@ func TestProjectCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 			Unavailable: []store.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/cross-project-date-rule-bindings"
 	request := func(method, token, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -145,7 +145,7 @@ func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 			Slots: []store.ProjectCrossProjectDateRuleSlot{{WorkflowID: "work", Key: "upstream"}},
 		},
 	}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

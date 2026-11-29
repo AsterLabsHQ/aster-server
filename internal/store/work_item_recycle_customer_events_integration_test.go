@@ -63,7 +63,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.ActivateVerifiedWebhook(ctx, app, prepared)
 	must(t, err)
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	foreignProject, err := repo.CreateProject(ctx, foreign, store.CreateProjectInput{Name: "外部租户事件项目", TemplateID: "content"})
 	must(t, err)
 	foreignCredential := installLinkTestApplication(t, repo, foreign, foreignProject, "外部租户应用", "viewer", scopes)

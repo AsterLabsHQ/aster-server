@@ -17,7 +17,7 @@ func permissionGroupFixture(t *testing.T, db *sql.DB, repo *store.Store, admin s
 	t.Helper()
 	ctx := t.Context()
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	return bootstrapLocalTestPrincipal(t, db)
+	return otherTenantAdmin(t, db)
 }
 
 func exerciseTenantPermissionGroupManagement(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {

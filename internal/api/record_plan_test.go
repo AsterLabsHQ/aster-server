@@ -13,7 +13,7 @@ import (
 )
 
 func TestRecordPlanHTTPValidation(t *testing.T) {
-	server := testServer(t, &testStore{}, true)
+	server := signedInTestServer(t, &testStore{})
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan"
 	for _, body := range []string{
 		`{"recordRevision":1,"nodeSchedules":[],"milestones":[]}`,
@@ -58,7 +58,7 @@ func (s *recordPlanTestStore) UpdateRecordPlanActivityDependencies(_ context.Con
 
 func TestActivityDependencyPatchHTTP(t *testing.T) {
 	data := &recordPlanTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/activity-dependencies"
 	for _, body := range []string{
 		`{"revision":5,"set":[]}`,
@@ -93,7 +93,7 @@ func TestActivityDependencyPatchHTTP(t *testing.T) {
 
 func TestTaskDependencyPatchHTTP(t *testing.T) {
 	data := &recordPlanTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/task-dependencies/" + httpTestPeerRecordID
 	cases := []struct {
 		body   string
@@ -130,7 +130,7 @@ func TestTaskDependencyPatchHTTP(t *testing.T) {
 
 func TestRecordPlanHTTPPassesIndependentRevisions(t *testing.T) {
 	data := &recordPlanTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	request := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan", strings.NewReader(
 		`{"recordRevision":17,"revision":0,"nodeSchedules":[{"nodeId":"a","schedule":{"dueDate":"2026-12-08"}}],"milestones":[]}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -145,7 +145,7 @@ func TestRecordPlanHTTPPassesIndependentRevisions(t *testing.T) {
 
 func TestRecordPlanHTTPAllowsMaximumUnicodeMilestoneTitles(t *testing.T) {
 	data := &recordPlanTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	input := store.UpdateRecordPlanInput{
 		RecordRevision: 1,
 		RecordPlanSettings: store.RecordPlanSettings{

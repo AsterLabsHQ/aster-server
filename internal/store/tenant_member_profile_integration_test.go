@@ -17,32 +17,37 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "profile-first-tenant"}
-	otherAdmin := bootstrapLocalTestPrincipal(t, db)
+	otherAdmin := otherTenantAdmin(t, db)
 	otherAdmin.RequestID = "profile-second-tenant"
-	identity := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Global Account", Issuer: "https://profiles.example.test", Subject: "shared-account"}
+	identity := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Global Account", Nickname: " Global Nickname ", Issuer: "https://profiles.example.test", Subject: "shared-account"}
 	local, err := repo.CreateTenantMember(ctx, admin, identity)
 	must(t, err)
-	foreign, err := repo.CreateTenantMember(ctx, otherAdmin, identity)
+	_, err = repo.CreateTenantMember(ctx, otherAdmin, identity)
+	requireDomainError(t, err, http.StatusConflict, "existing_account_profile")
+	joining := identity
+	joining.Nickname = ""
+	foreign, err := repo.CreateTenantMember(ctx, otherAdmin, joining)
 	must(t, err)
 	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt == nil || local.LastLoginAt != nil {
 		t.Fatalf("invalid newly provisioned memberships: local=%+v foreign=%+v", local, foreign)
 	}
-	var localAccount, foreignAccount, accountName string
-	must(t, db.QueryRowContext(ctx, `SELECT a.user_id, b.user_id, u.display_name
+	var localAccount, foreignAccount, accountName, nickname string
+	must(t, db.QueryRowContext(ctx, `SELECT a.user_id, b.user_id, u.name, u.nickname
 		FROM tenant_members a JOIN users u ON u.id = a.user_id,
 		     tenant_members b WHERE (a.tenant_id, a.id) = ($1, $2) AND (b.tenant_id, b.id) = ($3, $4)`,
-		local.TenantID, local.ID, foreign.TenantID, foreign.ID).Scan(&localAccount, &foreignAccount, &accountName))
-	if localAccount != foreignAccount || accountName != identity.Name {
-		t.Fatalf("members do not share the expected global account: %q %q %q", localAccount, foreignAccount, accountName)
+		local.TenantID, local.ID, foreign.TenantID, foreign.ID).Scan(&localAccount, &foreignAccount, &accountName, &nickname))
+	if localAccount != foreignAccount || accountName != identity.Name || nickname != "Global Nickname" ||
+		local.Name != nickname || foreign.Name != nickname {
+		t.Fatalf("members do not share the expected name and nickname: %q %q %q %q", localAccount, foreignAccount, accountName, nickname)
 	}
 
 	value := func(value string) *string { return &value }
 	firstProfile := store.TenantMemberProfile{
-		DisplayName: value(" Studio Member "), EmployeeNo: value("E-101"), JobTitle: value("Supervisor"),
+		Name: value(" Studio Member "), EmployeeNo: value("E-101"), JobTitle: value("Supervisor"),
 		EmploymentType: value("employee"), WorkEmail: value("studio-private@example.test"), WorkPhone: value("+852 5555 0101"),
 	}
 	secondProfile := store.TenantMemberProfile{
-		DisplayName: value("Vendor Member"), EmployeeNo: value("E-101"),
+		Name: value("Vendor Member"), EmployeeNo: value("E-101"),
 		WorkEmail: value("vendor-private@example.test"), WorkPhone: value("+852 5555 0102"),
 	}
 	update := func(actor store.Principal, member store.TenantMember, profile store.TenantMemberProfile) (store.TenantMember, error) {
@@ -122,10 +127,10 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	var columns []string
 	must(t, json.Unmarshal([]byte(columnsJSON), &columns))
 	if actorID != admin.MemberID || requestID != admin.RequestID || action != "profile_updated" || auditCount != 2 ||
-		!slices.Equal(columns, []string{"displayName", "employeeNo", "jobTitle", "employmentType", "workEmail", "workPhone"}) {
+		!slices.Equal(columns, []string{"name", "employeeNo", "jobTitle", "employmentType", "workEmail", "workPhone"}) {
 		t.Fatalf("invalid member audit: actor=%q request=%q action=%q count=%d changed fields=%s", actorID, requestID, action, auditCount, columnsJSON)
 	}
-	must(t, db.QueryRowContext(ctx, `SELECT display_name FROM users WHERE id = $1`, localAccount).Scan(&accountName))
+	must(t, db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, localAccount).Scan(&accountName))
 	if accountName != identity.Name {
 		t.Fatalf("tenant profile modified the global display name: %q", accountName)
 	}

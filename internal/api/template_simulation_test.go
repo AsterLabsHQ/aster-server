@@ -24,7 +24,7 @@ func (s *templateSimulationTestStore) SimulateTemplateDraft(_ context.Context, _
 
 func TestTemplateSimulationRoute(t *testing.T) {
 	repo := &templateSimulationTestStore{}
-	server := testServer(t, repo, true)
+	server := signedInTestServer(t, repo)
 	path := "/open/v1/templates/test-template/draft:simulate"
 	for _, body := range []string{
 		`{"draftRevision":2,"typeId":"issue","baseProjectRevision":4}`,
@@ -84,7 +84,7 @@ func TestSimulationWorkTimeRegisteredTransport(t *testing.T) {
 			func() []store.TemplateSimulationStep { return project.input.Steps }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := testServer(t, tc.repo, false)
+			server := testServer(t, tc.repo)
 			const step = `{"actorId":"sample","action":"confirm","nodeId":"review"`
 			prefix := `{"draftRevision":2,"typeId":"issue"` + tc.projectFields + `,"steps":[` + step
 			for _, invalid := range []string{

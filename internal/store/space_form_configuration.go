@@ -77,6 +77,18 @@ func (layout *SpaceDetailLayout) clone() *SpaceDetailLayout {
 		for j := range tab.Groups {
 			tab.Groups[j].FieldIDs = slices.Clone(tab.Groups[j].FieldIDs)
 		}
+		tab.RelatedViews = slices.Clone(tab.RelatedViews)
+		for j := range tab.RelatedViews {
+			view := &tab.RelatedViews[j]
+			view.Sources = slices.Clone(view.Sources)
+			for k := range view.Sources {
+				view.Sources[k].Filter = cloneRecordFilter(view.Sources[k].Filter, nil)
+			}
+			view.Columns = slices.Clone(view.Columns)
+			for k := range view.Columns {
+				view.Columns[k].Mappings = slices.Clone(view.Columns[k].Mappings)
+			}
+		}
 	}
 	return &result
 }
@@ -94,14 +106,23 @@ func normalizeSpaceDetailLayout(form *SpaceForm) error {
 		remaining[field.FieldID] = true
 	}
 	tabIDs := make(map[string]bool, len(layout.Tabs))
+	viewIDs := make(map[string]bool)
 	for i := range layout.Tabs {
 		tab := &layout.Tabs[i]
 		tab.Name = strings.TrimSpace(tab.Name)
 		if !configIdentifier.MatchString(tab.ID) || tabIDs[tab.ID] || !configText(tab.Name, 120) ||
-			len(tab.Groups) < 1 || len(tab.Groups) > 24 {
-			return invalid("invalid_space_detail_layout", "详情布局的标签页标识或名称无效、标识重复，或分组数量不在 1 至 24 个之间")
+			len(tab.Groups) > 24 || len(tab.Groups)+len(tab.RelatedViews) == 0 || len(tab.RelatedViews) > 8 {
+			return invalid("invalid_space_detail_layout", "详情布局标签页须包含分组或关联视图，最多 24 个分组和 8 个关联视图")
 		}
 		tabIDs[tab.ID] = true
+		tab.Groups = spaceList(tab.Groups)
+		for j := range tab.RelatedViews {
+			view := &tab.RelatedViews[j]
+			if err := normalizeSpaceRelatedView(view, viewIDs); err != nil {
+				return err
+			}
+			viewIDs[view.ID] = true
+		}
 		groupIDs := make(map[string]bool, len(tab.Groups))
 		for j := range tab.Groups {
 			group := &tab.Groups[j]

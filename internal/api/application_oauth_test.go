@@ -54,7 +54,7 @@ func (s *applicationHTTPTestStore) ProjectRecordSchema(_ context.Context, actor 
 
 func TestApplicationTokenExchange(t *testing.T) {
 	data := &applicationHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, tc := range []struct {
 		form, secret string
 		status       int
@@ -82,7 +82,7 @@ func TestApplicationTokenExchange(t *testing.T) {
 
 func TestApplicationBearerOnlyReachesAllowedRoutes(t *testing.T) {
 	data := &applicationHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, tc := range []struct {
 		path, token string
 		status      int

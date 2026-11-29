@@ -50,7 +50,7 @@ func TestRecordQueryTransport(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data := &recordQueryTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			request := httptest.NewRequest(test.method, "/open/v1/projects/p/"+test.path, strings.NewReader(test.body))
 			if test.method == http.MethodPost {
 				request.Header.Set("Content-Type", "application/json")

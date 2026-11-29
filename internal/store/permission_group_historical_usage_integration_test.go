@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -208,7 +206,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "permission_group_not_found")
 	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, owner, otherSpace.ID, otherGroup.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	_, err = repo.SpacePermissionGroupHistoricalUsage(ctx, foreign, space.ID, group.ID, store.PermissionGroupHistoricalUsageQuery{ProjectID: project.ID})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = repo.UpdateSpaceUserGroup(ctx, owner, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -221,12 +219,9 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 		t.Fatal("runtime access did not distinguish the retained private and public fields")
 	}
 
-	server := kratoshttp.NewServer()
-	const token = "group-history-http-fixture-token"
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: owner.TenantID, MemberID: owner.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, owner)
 	path := "/open/v1/spaces/" + space.ID + "/permission-groups/" + group.ID + "/historical-usage?projectId=" + project.ID
 	request := httptest.NewRequest(http.MethodGet, path, nil)
-	request.Header.Set("Authorization", "Bearer "+token)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {

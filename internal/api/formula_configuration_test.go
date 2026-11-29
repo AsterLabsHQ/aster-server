@@ -82,7 +82,7 @@ func TestFormulaRollupLeafStrictJSON(t *testing.T) {
 
 func TestProjectDefinitionDraftFormulaRollupTransport(t *testing.T) {
 	data := &projectDefinitionDraftHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const body = `{"revision":0,"baseProjectRevision":4,"configuration":{
 		"types":[],"fields":[{"id":"total","key":"total","name":"Total","kind":"formula","formula":{"resultKind":"number",
 		"expression":{"op":"rollup","rollupId":"visible-status","statusCategory":"done"}}}],

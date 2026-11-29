@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -33,11 +31,9 @@ func TestSharedProjectCaptureAsEditableTemplateOverHTTPOnPostgres(t *testing.T) 
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, templateAdmin.MemberID, "admin")
 	must(t, err)
 
-	const token = "independent-project-capture-fixture-token"
-	serverFor := func(actor store.Principal) *kratoshttp.Server {
+	serverFor := func(actor store.Principal) http.Handler {
 		t.Helper()
-		server := kratoshttp.NewServer()
-		must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: actor.TenantID, MemberID: actor.MemberID, BearerToken: token}))
+		server := memberAPI(t, repo, actor)
 		return server
 	}
 	ownerServer := serverFor(owner)
@@ -51,7 +47,6 @@ func TestSharedProjectCaptureAsEditableTemplateOverHTTPOnPostgres(t *testing.T) 
 			must(t, err)
 		}
 		request := httptest.NewRequest(method, "/open/v1"+path, bytes.NewReader(raw))
-		request.Header.Set("Authorization", "Bearer "+token)
 		if input != nil {
 			request.Header.Set("Content-Type", "application/json")
 		}

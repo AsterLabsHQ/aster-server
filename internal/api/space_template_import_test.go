@@ -40,7 +40,7 @@ func TestSpaceTemplateImportRoutes(t *testing.T) {
 	const rename = `,"renames":[{"kind":"field","id":"text","targetKey":"note","targetName":"Note"}]`
 	hash := strings.Repeat("a", 64)
 	data := &spaceTemplateImportTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		path, body, contains string
 		status               int

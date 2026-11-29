@@ -58,7 +58,7 @@ func TestSpaceDepartmentGrantsTransport(t *testing.T) {
 	const department = "019b76da-a800-7afb-8cc7-19e3a0ae7724"
 	const empty = `{"revision":0,"adminDepartmentIds":[],"memberDepartmentIds":[]}`
 	data := &spaceDepartmentGrantsHTTPStore{response: store.SpaceDepartmentGrants{AdminDepartmentIDs: []string{}, MemberDepartmentIDs: []string{}}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(method, path, token, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

@@ -225,7 +225,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		exerciseProjectMembership(t, db, repo, actor)
 	})
 	t.Run("tenant directory deactivation preserves history and enforces active administrators", func(t *testing.T) {
-		otherAdmin := bootstrapLocalTestPrincipal(t, db)
+		otherAdmin := otherTenantAdmin(t, db)
 		exerciseTenantDirectory(t, repo, actor, otherAdmin)
 	})
 	t.Run("private and shared saved views", func(t *testing.T) {
@@ -271,7 +271,6 @@ func TestProjectModelOnPostgres(t *testing.T) {
 		exerciseGroupDataAccess(t, repo, actor)
 	})
 	t.Run("project permission preview follows live grants without writes", func(t *testing.T) {
-		must(t, store.BootstrapLocal(t.Context(), db))
 		exerciseProjectPermissionPreview(t, db, repo, actor)
 	})
 	t.Run("record links paginate only visible endpoints and bind cursor to scope", func(t *testing.T) {

@@ -33,7 +33,7 @@ func TestSpaceUserGroupTransport(t *testing.T) {
 	const root = "/open/v1/spaces/space-a/user-groups"
 	const update = `{"name":"审核组","active":false,"memberIds":[],"revision":2}`
 	data := &spaceUserGroupHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(method, path, token, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if token != "" {

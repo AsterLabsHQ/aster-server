@@ -35,7 +35,7 @@ func TestPanoramaWorkloadSourceOptionsTransport(t *testing.T) {
 	data := &panoramaWorkloadSourceOptionsHTTPStore{result: store.PanoramaWorkloadSourceOptions{
 		ProjectID: "delivery", ProjectName: "Release delivery",
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	sendPanoramaMetricRequest(t, server, http.MethodGet, path, "", "", http.StatusUnauthorized)
 	sendPanoramaMetricRequest(t, server, http.MethodGet, path, "", oauthTestAccessToken, http.StatusForbidden)
 	response := sendPanoramaMetricRequest(t, server, http.MethodGet,

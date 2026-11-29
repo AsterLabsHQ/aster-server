@@ -39,7 +39,7 @@ func TestProjectTemplateImportRoutes(t *testing.T) {
 	const rename = `,"renames":[{"kind":"module","id":"worklist","targetName":"Delivery"}]`
 	hash := strings.Repeat("a", 64)
 	data := &projectTemplateImportTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		path, body, contains string
 		status               int

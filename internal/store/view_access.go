@@ -114,7 +114,7 @@ func savedViewAccessibleSQL(memberExpression, adminExpression string) string {
 	// All callers have a current project member and run this check in the
 	// same transaction as their project access and type-visibility checks.
 	return fmt.Sprintf(`(project_views.deleted_at IS NULL AND (
-		(project_views.visibility = 'private' AND project_views.created_by = %s)
+		(project_views.visibility = 'private' AND project_views.created_by_member_id = %s)
 		OR (project_views.visibility = 'shared' AND (%s::boolean OR project_views.access_mode = 'project' OR view_grant.member_id IS NOT NULL))))`,
 		memberExpression, adminExpression)
 }

@@ -100,7 +100,7 @@ func TestProjectDefinitionDraftRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectDefinitionDraftHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			if tc.token != "" {
 				request.Header.Set("Authorization", "Bearer "+tc.token)
@@ -133,7 +133,7 @@ func TestProjectDefinitionDraftManagerVisibilityTransport(t *testing.T) {
 	const path = "/open/v1/projects/allowed/definition-draft"
 	const valid = `[{"source":"creator","scope":"direct"},{"source":"role","roleId":"reviewer","scope":"chain"}]`
 	data := &projectDefinitionDraftHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	save := func(selectors string) *httptest.ResponseRecorder {
 		t.Helper()
 		body := `{"revision":0,"baseProjectRevision":4,"configuration":{"types":[{"id":"issue","key":"issue","name":"Issue","roleIds":["reviewer"],"visibilityRules":[{"id":"manager-audience","name":"Manager audience","match":"always","conditions":[],"managersOf":` + selectors + `}]}],"fields":[],"roles":[{"id":"reviewer","key":"reviewer","name":"Reviewer"}],"relations":[],"workflows":[],"forms":[]}}`
@@ -190,7 +190,7 @@ func TestProjectDefinitionDraftPreviewRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectDefinitionDraftHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(http.MethodPost, path+tc.operation, strings.NewReader(tc.body))
 			request.Header.Set("Authorization", "Bearer "+tc.token)
 			request.Header.Set("Content-Type", "application/json")

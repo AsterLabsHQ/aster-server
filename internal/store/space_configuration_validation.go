@@ -341,6 +341,16 @@ func visitSpacePublicationIssues(config SpaceConfiguration, visit spacePublicati
 				return
 			}
 		}
+		if form.DetailLayout != nil {
+			for _, tab := range form.DetailLayout.Tabs {
+				for _, view := range tab.RelatedViews {
+					if err := validateSpaceRelatedView(view, types[form.TypeID], relations, boundFields, fields); err != nil &&
+						visit(err, spacePublicationItem(location, view.ID, view.Name)) {
+						return
+					}
+				}
+			}
+		}
 	}
 	for _, workflow := range config.Workflows {
 		location := TemplatePublicationLocation{Section: "workflows", ID: workflow.ID, Name: workflow.Name}

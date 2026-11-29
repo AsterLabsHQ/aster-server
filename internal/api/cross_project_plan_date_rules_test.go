@@ -50,7 +50,7 @@ func (s *crossProjectPlanDateRuleTestStore) ResolveApplicationToken(ctx context.
 func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 	t.Parallel()
 	data := &crossProjectPlanDateRuleTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-date-rules:apply-presets"
 	const binding = `{"key":"upstream","revision":7,"projectId":"peer","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:review"}`
 	const plans = `[ {"projectId":"project","recordId":"` + httpTestRecordID + `"}, {"projectId":"peer","recordId":"` + httpTestPeerRecordID + `"} ]`
@@ -122,7 +122,7 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 		}},
 		NextCursor: "later",
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-date-rules"
 	request := func(method, query, token, body string) *httptest.ResponseRecorder {
 		t.Helper()

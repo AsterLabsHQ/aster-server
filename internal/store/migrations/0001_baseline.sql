@@ -1049,7 +1049,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION revoke_sessions_for_disabled_account() RETURNS trigger
+CREATE FUNCTION revoke_credentials_for_disabled_account() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -1057,6 +1057,12 @@ BEGIN
     FROM tenant_members member
     WHERE member.user_id = NEW.id AND (session.tenant_id, session.member_id) = (member.tenant_id, member.id)
         AND session.revoked_at IS NULL;
+    UPDATE member_access_tokens token SET revoked_at = GREATEST(statement_timestamp(), token.created_at)
+    FROM tenant_members member
+    WHERE member.user_id = NEW.id AND (token.tenant_id, token.member_id) = (member.tenant_id, member.id)
+        AND token.revoked_at IS NULL;
+    UPDATE user_password_setups setup SET revoked_at = GREATEST(statement_timestamp(), setup.created_at)
+    WHERE setup.user_id = NEW.id AND setup.consumed_at IS NULL AND setup.revoked_at IS NULL;
     RETURN NEW;
 END;
 $$;
@@ -1096,9 +1102,9 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         NEW.joined_at := COALESCE(NEW.joined_at, NEW.created_at);
         NEW.updated_at := COALESCE(NEW.updated_at, GREATEST(NEW.created_at, NEW.disabled_at));
-    ELSIF (NEW.display_name, NEW.employee_no, NEW.job_title, NEW.employment_type,
+    ELSIF (NEW.name, NEW.employee_no, NEW.job_title, NEW.employment_type,
         NEW.work_email, NEW.work_phone, NEW.disabled_at, NEW.left_at)
-        IS DISTINCT FROM (OLD.display_name, OLD.employee_no, OLD.job_title, OLD.employment_type,
+        IS DISTINCT FROM (OLD.name, OLD.employee_no, OLD.job_title, OLD.employment_type,
         OLD.work_email, OLD.work_phone, OLD.disabled_at, OLD.left_at) THEN
         NEW.updated_at := GREATEST(statement_timestamp(), OLD.updated_at, NEW.created_at, NEW.disabled_at, NEW.left_at);
         NEW.revision := OLD.revision + 1;
@@ -1120,19 +1126,47 @@ CREATE FUNCTION set_user_profile_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+    IF (NEW.id, NEW.created_at, NEW.creation_source, NEW.created_by_user_id, NEW.created_by_tenant_id, NEW.created_by_member_id)
+        IS DISTINCT FROM (OLD.id, OLD.created_at, OLD.creation_source, OLD.created_by_user_id, OLD.created_by_tenant_id, OLD.created_by_member_id) THEN
+        RAISE EXCEPTION 'account creation provenance is immutable' USING ERRCODE = '23514';
+    END IF;
+
     IF OLD.status = 'closed' AND (NEW.status, NEW.closed_at) IS DISTINCT FROM (OLD.status, OLD.closed_at) THEN
         RAISE EXCEPTION 'a closed account cannot be reopened' USING ERRCODE = '23514';
     END IF;
 
-    IF (NEW.display_name, NEW.given_name, NEW.family_name, NEW.avatar_url, NEW.locale, NEW.time_zone,
+    IF (NEW.name, NEW.nickname, NEW.given_name, NEW.family_name, NEW.avatar_url, NEW.locale, NEW.time_zone,
             NEW.status, NEW.suspended_at, NEW.closed_at)
-        IS DISTINCT FROM (OLD.display_name, OLD.given_name, OLD.family_name, OLD.avatar_url, OLD.locale,
-            OLD.time_zone, OLD.status, OLD.suspended_at, OLD.closed_at) THEN
+        IS DISTINCT FROM (OLD.name, OLD.nickname, OLD.given_name, OLD.family_name, OLD.avatar_url,
+            OLD.locale, OLD.time_zone, OLD.status, OLD.suspended_at, OLD.closed_at) THEN
         NEW.updated_at := GREATEST(statement_timestamp(), OLD.updated_at, OLD.created_at, NEW.suspended_at, NEW.closed_at);
         NEW.revision := OLD.revision + 1;
     ELSE
         NEW.updated_at := OLD.updated_at;
         NEW.revision := OLD.revision;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION audit_user_account_lifecycle() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.creation_source = 'tenant_admin' AND NOT EXISTS (
+            SELECT 1 FROM tenant_members member
+            WHERE (member.tenant_id, member.id) = (NEW.created_by_tenant_id, NEW.created_by_member_id)
+                AND member.user_id IS NOT DISTINCT FROM NEW.created_by_user_id
+        ) THEN
+            RAISE EXCEPTION 'account creator must match a tenant member' USING ERRCODE = '23514';
+        END IF;
+        INSERT INTO user_account_audit_events (user_id, revision, action, new_status, occurred_at, actor_user_id, actor_tenant_id, actor_member_id)
+        VALUES (NEW.id, NEW.revision, 'created', NEW.status, NEW.created_at, NEW.created_by_user_id, NEW.created_by_tenant_id, NEW.created_by_member_id);
+    ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
+        INSERT INTO user_account_audit_events (user_id, revision, action, previous_status, new_status, occurred_at)
+        VALUES (NEW.id, NEW.revision, CASE NEW.status WHEN 'active' THEN 'reactivated' ELSE NEW.status END,
+            OLD.status, NEW.status, NEW.updated_at);
     END IF;
     RETURN NEW;
 END;
@@ -1310,6 +1344,7 @@ CREATE TABLE spaces (
     deleted_by_member_id text,
     CONSTRAINT spaces_base_time_zone_check CHECK (((char_length(base_time_zone) >= 1) AND (char_length(base_time_zone) <= 128))),
     CONSTRAINT spaces_icon_key_check CHECK ((icon_key = ANY (ARRAY[''::text, 'building'::text, 'code'::text, 'film'::text, 'layers'::text, 'rocket'::text, 'shapes'::text]))),
+    CONSTRAINT spaces_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
     CONSTRAINT spaces_lifecycle_revision_check CHECK ((lifecycle_revision > 0)),
     CONSTRAINT spaces_settings_revision_check CHECK ((settings_revision > 0)),
     CONSTRAINT spaces_timestamp_order CHECK ((updated_at >= created_at)),
@@ -1345,6 +1380,7 @@ CREATE TABLE projects (
     deleted_by_member_id text,
     CONSTRAINT project_template_revision_pair CHECK (((template_id IS NULL) = (template_revision IS NULL))),
     CONSTRAINT projects_current_config_revision_check CHECK ((current_config_revision > 0)),
+    CONSTRAINT projects_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
     CONSTRAINT projects_lifecycle_revision_check CHECK ((lifecycle_revision > 0)),
     CONSTRAINT projects_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT projects_tombstone_complete CHECK ((((deleted_at IS NULL) AND (deleted_by_member_id IS NULL)) OR ((deleted_at IS NOT NULL) AND (deleted_by_member_id IS NOT NULL) AND (lifecycle_revision > 1))))
@@ -2183,6 +2219,7 @@ CREATE TABLE field_defs (
     id text NOT NULL,
     key text NOT NULL,
     name text NOT NULL,
+    help_text text,
     kind text NOT NULL,
     "position" integer DEFAULT 0 NOT NULL,
     required boolean DEFAULT false NOT NULL,
@@ -2193,6 +2230,7 @@ CREATE TABLE field_defs (
     compound_children jsonb,
     compound_layout text,
     formula jsonb,
+    CONSTRAINT field_defs_help_text_check CHECK (help_text = btrim(help_text) AND char_length(help_text) BETWEEN 1 AND 500),
     CONSTRAINT field_defs_compound_shape_check CHECK (
 CASE
     WHEN (kind <> 'compound'::text) THEN ((compound_children IS NULL) AND (compound_layout IS NULL))
@@ -2233,13 +2271,6 @@ CREATE TABLE idempotency_keys (
     installation_id text,
     CONSTRAINT idempotency_keys_actor_identity CHECK (((member_id IS NULL) <> (installation_id IS NULL))),
     CONSTRAINT idempotency_keys_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
-);
-
-CREATE TABLE local_bootstrap_identity (
-    singleton boolean DEFAULT true NOT NULL,
-    tenant_id text NOT NULL,
-    member_id text NOT NULL,
-    CONSTRAINT local_bootstrap_identity_singleton_check CHECK (singleton)
 );
 
 CREATE TABLE member_access_tokens (
@@ -2412,7 +2443,7 @@ CREATE TABLE panorama_views (
     tenant_id text NOT NULL,
     space_id text NOT NULL,
     id text NOT NULL,
-    created_by text NOT NULL,
+    created_by_member_id text NOT NULL,
     visibility text NOT NULL,
     revision bigint NOT NULL,
     settings jsonb NOT NULL,
@@ -2681,7 +2712,7 @@ CREATE TABLE project_templates (
     id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
-    created_by text NOT NULL,
+    created_by_member_id text NOT NULL,
     snapshot jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     space_id text,
@@ -2733,7 +2764,7 @@ CREATE TABLE project_views (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id text NOT NULL,
-    created_by text NOT NULL,
+    created_by_member_id text NOT NULL,
     visibility text NOT NULL,
     revision bigint NOT NULL,
     settings jsonb NOT NULL,
@@ -3124,7 +3155,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_definition_releases'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('space_config_audit_events'::name,NULL::name), ('space_config_outbox'::name,NULL::name), ('space_config_releases'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_definition_releases'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('space_config_audit_events'::name,NULL::name), ('space_config_outbox'::name,NULL::name), ('space_config_releases'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -3370,7 +3401,7 @@ CREATE TABLE tenant_members (
     disabled_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT clock_timestamp(),
     updated_at timestamp with time zone,
-    display_name text,
+    name text,
     employee_no text,
     job_title text,
     employment_type text,
@@ -3387,13 +3418,16 @@ CASE
     ELSE 'active'::text
 END) STORED,
     CONSTRAINT tenant_members_account_matches_kind CHECK (((kind = 'human'::text) = (user_id IS NOT NULL))),
-    CONSTRAINT tenant_members_agent_name CHECK (((kind = 'human'::text) OR (display_name IS NOT NULL))),
+    CONSTRAINT tenant_members_agent_name CHECK (((kind = 'human'::text) OR (name IS NOT NULL))),
     CONSTRAINT tenant_members_kind_check CHECK ((kind = ANY (ARRAY['human'::text, 'agent'::text]))),
     CONSTRAINT tenant_members_departure_order CHECK (((left_at IS NULL) OR ((disabled_at IS NOT NULL) AND (left_at >= disabled_at) AND ((joined_at IS NULL) OR (left_at >= joined_at))))),
-    CONSTRAINT tenant_members_profile_text CHECK (((display_name = btrim(display_name)) AND ((char_length(display_name) >= 1) AND (char_length(display_name) <= 120)) AND (employee_no = btrim(employee_no)) AND ((char_length(employee_no) >= 1) AND (char_length(employee_no) <= 80)) AND (job_title = btrim(job_title)) AND ((char_length(job_title) >= 1) AND (char_length(job_title) <= 120)) AND (employment_type = btrim(employment_type)) AND ((char_length(employment_type) >= 1) AND (char_length(employment_type) <= 80)) AND (work_email = btrim(work_email)) AND ((char_length(work_email) >= 1) AND (char_length(work_email) <= 254)) AND (work_phone = btrim(work_phone)) AND ((char_length(work_phone) >= 1) AND (char_length(work_phone) <= 40)))),
+    CONSTRAINT tenant_members_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
+    CONSTRAINT tenant_members_profile_text CHECK (((employee_no = btrim(employee_no)) AND ((char_length(employee_no) >= 1) AND (char_length(employee_no) <= 80)) AND (job_title = btrim(job_title)) AND ((char_length(job_title) >= 1) AND (char_length(job_title) <= 120)) AND (employment_type = btrim(employment_type)) AND ((char_length(employment_type) >= 1) AND (char_length(employment_type) <= 80)) AND (work_email = btrim(work_email)) AND ((char_length(work_email) >= 1) AND (char_length(work_email) <= 254)) AND (work_phone = btrim(work_phone)) AND ((char_length(work_phone) >= 1) AND (char_length(work_phone) <= 40)))),
     CONSTRAINT tenant_members_revision_check CHECK ((revision > 0)),
     CONSTRAINT tenant_members_timestamp_order CHECK ((updated_at >= created_at))
 );
+
+COMMENT ON COLUMN tenant_members.name IS 'Name within this tenant. Optional for human members and required for agents.';
 
 CREATE VIEW space_effective_members AS
  SELECT membership.tenant_id,
@@ -3547,7 +3581,7 @@ CREATE TABLE tenant_member_audit_events (
     changed_fields text[] NOT NULL,
     occurred_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT tenant_member_audit_events_action_check CHECK ((action = ANY (ARRAY['provisioned'::text, 'profile_updated'::text, 'suspended'::text, 'resumed'::text]))),
-    CONSTRAINT tenant_member_audit_events_changed_fields_check CHECK (((cardinality(changed_fields) > 0) AND (array_position(changed_fields, NULL::text) IS NULL) AND (changed_fields <@ ARRAY['status'::text, 'displayName'::text, 'employeeNo'::text, 'jobTitle'::text, 'employmentType'::text, 'workEmail'::text, 'workPhone'::text]))),
+    CONSTRAINT tenant_member_audit_events_changed_fields_check CHECK (((cardinality(changed_fields) > 0) AND (array_position(changed_fields, NULL::text) IS NULL) AND (changed_fields <@ ARRAY['status'::text, 'name'::text, 'employeeNo'::text, 'jobTitle'::text, 'employmentType'::text, 'workEmail'::text, 'workPhone'::text]))),
     CONSTRAINT tenant_member_audit_events_revision_check CHECK ((revision > 0))
 );
 
@@ -3764,7 +3798,7 @@ CREATE TABLE user_password_setups (
     user_id uuid NOT NULL,
     tenant_id text NOT NULL,
     member_id text NOT NULL,
-    issued_by_member_id text NOT NULL,
+    issued_by_member_id text,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     consumed_at timestamp with time zone,
@@ -3776,9 +3810,14 @@ CREATE TABLE user_password_setups (
 
 CREATE TABLE users (
     id uuid NOT NULL,
-    display_name text NOT NULL,
-    created_at timestamp with time zone DEFAULT statement_timestamp(),
-    updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    name text NOT NULL,
+    nickname text,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    creation_source text DEFAULT 'database' NOT NULL,
+    created_by_user_id uuid,
+    created_by_tenant_id text,
+    created_by_member_id text,
     last_login_at timestamp with time zone,
     avatar_url text,
     locale text,
@@ -3790,14 +3829,50 @@ CREATE TABLE users (
     suspended_at timestamp with time zone,
     closed_at timestamp with time zone,
     CONSTRAINT users_avatar_url_check CHECK (((octet_length(avatar_url) >= 1) AND (octet_length(avatar_url) <= 2048))),
-    CONSTRAINT users_display_name_valid CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 120) AND (display_name = btrim(display_name)))),
+    CONSTRAINT users_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
+    CONSTRAINT users_nickname_check CHECK (nickname = btrim(nickname) AND char_length(nickname) BETWEEN 1 AND 120),
     CONSTRAINT users_family_name_check CHECK (((char_length(family_name) >= 1) AND (char_length(family_name) <= 120) AND (family_name = btrim(family_name)))),
     CONSTRAINT users_given_name_check CHECK (((char_length(given_name) >= 1) AND (char_length(given_name) <= 120) AND (given_name = btrim(given_name)))),
+    CONSTRAINT users_id_uuid_version CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT users_locale_check CHECK (((octet_length(locale) >= 1) AND (octet_length(locale) <= 35))),
     CONSTRAINT users_revision_check CHECK ((revision > 0)),
-    CONSTRAINT users_status_timestamps CHECK ((((status = 'active'::text) AND (suspended_at IS NULL) AND (closed_at IS NULL)) OR ((status = 'suspended'::text) AND (suspended_at IS NOT NULL) AND (closed_at IS NULL) AND ((created_at IS NULL) OR (suspended_at >= created_at))) OR ((status = 'closed'::text) AND (suspended_at IS NULL) AND (closed_at IS NOT NULL) AND ((created_at IS NULL) OR (closed_at >= created_at))))),
+    CONSTRAINT users_status_timestamps CHECK (
+        (status = 'active' AND suspended_at IS NULL AND closed_at IS NULL)
+        OR (status = 'suspended' AND suspended_at IS NOT NULL AND suspended_at >= created_at AND closed_at IS NULL)
+        OR (status = 'closed' AND suspended_at IS NULL AND closed_at IS NOT NULL AND closed_at >= created_at)),
     CONSTRAINT users_time_zone_check CHECK (((octet_length(time_zone) >= 1) AND (octet_length(time_zone) <= 128))),
-    CONSTRAINT users_timestamp_order CHECK ((updated_at >= created_at))
+    CONSTRAINT users_timestamp_order CHECK ((updated_at >= created_at)),
+    CONSTRAINT users_creation_provenance CHECK (
+        (creation_source = 'tenant_admin' AND created_by_tenant_id IS NOT NULL AND created_by_member_id IS NOT NULL)
+        OR (creation_source IN ('operator', 'database') AND created_by_user_id IS NULL AND created_by_tenant_id IS NULL AND created_by_member_id IS NULL))
+);
+
+COMMENT ON COLUMN users.name IS 'Full account name.';
+COMMENT ON COLUMN users.nickname IS 'Optional nickname chosen separately from the full account name.';
+
+CREATE TABLE user_account_audit_events (
+    user_id uuid NOT NULL,
+    revision bigint NOT NULL CHECK (revision > 0),
+    action text NOT NULL,
+    previous_status text,
+    new_status text NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    actor_user_id uuid,
+    actor_tenant_id text,
+    actor_member_id text,
+    actor_database_login name DEFAULT SESSION_USER NOT NULL,
+    actor_database_role name DEFAULT CURRENT_USER NOT NULL,
+    PRIMARY KEY (user_id, revision),
+    CONSTRAINT user_account_audit_action CHECK (
+        CASE action
+            WHEN 'created' THEN previous_status IS NULL AND new_status IN ('active','suspended','closed')
+            WHEN 'suspended' THEN previous_status IS NOT DISTINCT FROM 'active' AND new_status = 'suspended'
+            WHEN 'reactivated' THEN previous_status IS NOT DISTINCT FROM 'suspended' AND new_status = 'active'
+            WHEN 'closed' THEN COALESCE(previous_status IN ('active','suspended'), false) AND new_status = 'closed'
+            ELSE false
+        END),
+    CONSTRAINT user_account_audit_actor CHECK ((actor_tenant_id IS NULL) = (actor_member_id IS NULL)
+        AND (actor_user_id IS NULL OR actor_member_id IS NOT NULL))
 );
 
 CREATE TABLE work_time_entries (
@@ -4016,9 +4091,6 @@ ALTER TABLE ONLY field_defs
 
 ALTER TABLE ONLY field_options
     ADD CONSTRAINT field_options_pkey PRIMARY KEY (tenant_id, project_id, type_id, field_id, id);
-
-ALTER TABLE ONLY local_bootstrap_identity
-    ADD CONSTRAINT local_bootstrap_identity_pkey PRIMARY KEY (singleton);
 
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notificatio_tenant_id_project_id_run_id_r_key UNIQUE (tenant_id, project_id, run_id, recipient_member_id);
@@ -4443,10 +4515,18 @@ ALTER TABLE ONLY user_password_setups
 ALTER TABLE ONLY users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY users
+    ADD CONSTRAINT users_created_by_user_fkey FOREIGN KEY (created_by_user_id) REFERENCES users(id);
+
+ALTER TABLE ONLY user_account_audit_events
+    ADD CONSTRAINT user_account_audit_events_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id);
+
 ALTER TABLE ONLY work_time_entries
     ADD CONSTRAINT work_time_entries_pkey PRIMARY KEY (tenant_id, id);
 
 CREATE INDEX application_installations_by_tenant ON application_installations USING btree (tenant_id, created_at, id);
+
+CREATE INDEX users_by_creator ON users USING btree (created_by_user_id) WHERE created_by_user_id IS NOT NULL;
 
 CREATE INDEX application_project_grants_by_project ON application_project_grants USING btree (tenant_id, project_id, installation_id);
 
@@ -4590,7 +4670,7 @@ CREATE INDEX panorama_view_records_by_record ON panorama_view_records USING btre
 
 CREATE INDEX panorama_views_by_deletion ON panorama_views USING btree (tenant_id, space_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
 
-CREATE INDEX panorama_views_by_owner ON panorama_views USING btree (tenant_id, created_by) WHERE (visibility = 'private'::text);
+CREATE INDEX panorama_views_by_owner ON panorama_views USING btree (tenant_id, created_by_member_id) WHERE (visibility = 'private'::text);
 
 CREATE INDEX panorama_views_by_space ON panorama_views USING btree (tenant_id, space_id) WHERE (visibility = 'shared'::text);
 
@@ -4630,7 +4710,7 @@ CREATE INDEX project_view_records_by_record ON project_view_records USING btree 
 
 CREATE INDEX project_views_by_deletion ON project_views USING btree (tenant_id, project_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
 
-CREATE INDEX project_views_by_owner ON project_views USING btree (tenant_id, project_id, created_by) WHERE (visibility = 'private'::text);
+CREATE INDEX project_views_by_owner ON project_views USING btree (tenant_id, project_id, created_by_member_id) WHERE (visibility = 'private'::text);
 
 CREATE INDEX project_views_shared ON project_views USING btree (tenant_id, project_id) WHERE (visibility = 'shared'::text);
 
@@ -4820,7 +4900,7 @@ CREATE TRIGGER spaces_touch_updated_at BEFORE UPDATE OF name, icon_key, base_tim
 
 CREATE TRIGGER tenant_departments_touch_updated_at BEFORE UPDATE OF name, department_key, parent_id, active ON tenant_departments FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.department_key IS DISTINCT FROM new.department_key) OR (old.parent_id IS DISTINCT FROM new.parent_id) OR (old.active IS DISTINCT FROM new.active))) EXECUTE FUNCTION set_core_entity_updated_at();
 
-CREATE TRIGGER tenant_members_touch_updated_at BEFORE INSERT OR UPDATE OF display_name, employee_no, job_title, employment_type, work_email, work_phone, disabled_at, left_at ON tenant_members FOR EACH ROW EXECUTE FUNCTION set_tenant_member_updated_at();
+CREATE TRIGGER tenant_members_touch_updated_at BEFORE INSERT OR UPDATE OF name, employee_no, job_title, employment_type, work_email, work_phone, disabled_at, left_at ON tenant_members FOR EACH ROW EXECUTE FUNCTION set_tenant_member_updated_at();
 
 CREATE TRIGGER tenant_permission_groups_touch_updated_at BEFORE UPDATE OF name, revision, active, space_id ON tenant_permission_groups FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.revision IS DISTINCT FROM new.revision) OR (old.active IS DISTINCT FROM new.active) OR (old.space_id IS DISTINCT FROM new.space_id))) EXECUTE FUNCTION set_core_entity_updated_at();
 
@@ -4828,7 +4908,9 @@ CREATE TRIGGER tenants_update_profile_timestamp BEFORE UPDATE OF name, slug ON t
 
 CREATE TRIGGER user_contacts_touch BEFORE UPDATE ON user_contacts FOR EACH ROW EXECUTE FUNCTION touch_user_contact();
 
-CREATE TRIGGER users_revoke_sessions_on_disable AFTER UPDATE OF status ON users FOR EACH ROW WHEN (((old.status = 'active'::text) AND (new.status <> 'active'::text))) EXECUTE FUNCTION revoke_sessions_for_disabled_account();
+CREATE TRIGGER users_revoke_credentials_on_disable AFTER UPDATE OF status ON users FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status) AND (new.status <> 'active')) EXECUTE FUNCTION revoke_credentials_for_disabled_account();
+
+CREATE TRIGGER users_audit_lifecycle AFTER INSERT OR UPDATE OF status ON users FOR EACH ROW EXECUTE FUNCTION audit_user_account_lifecycle();
 
 CREATE TRIGGER users_update_profile_timestamp BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION set_user_profile_updated_at();
 
@@ -5099,9 +5181,6 @@ ALTER TABLE ONLY idempotency_keys
 ALTER TABLE ONLY idempotency_keys
     ADD CONSTRAINT idempotency_keys_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
 
-ALTER TABLE ONLY local_bootstrap_identity
-    ADD CONSTRAINT local_bootstrap_identity_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
-
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notificatio_tenant_id_notification_id_re_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind) REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind);
 
@@ -5172,7 +5251,7 @@ ALTER TABLE ONLY panorama_view_records
     ADD CONSTRAINT panorama_view_records_tenant_id_view_id_fkey FOREIGN KEY (tenant_id, view_id) REFERENCES panorama_views(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY panorama_views
-    ADD CONSTRAINT panorama_views_tenant_id_created_by_fkey FOREIGN KEY (tenant_id, created_by) REFERENCES tenant_members(tenant_id, id);
+    ADD CONSTRAINT panorama_views_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY panorama_views
     ADD CONSTRAINT panorama_views_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id) ON DELETE CASCADE;
@@ -5334,7 +5413,7 @@ ALTER TABLE ONLY project_template_upgrade_state
     ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_task_t_fkey FOREIGN KEY (tenant_id, template_id, task_templates_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
 
 ALTER TABLE ONLY project_templates
-    ADD CONSTRAINT project_templates_tenant_id_created_by_fkey FOREIGN KEY (tenant_id, created_by) REFERENCES tenant_members(tenant_id, id);
+    ADD CONSTRAINT project_templates_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY project_templates
     ADD CONSTRAINT project_templates_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);
@@ -5361,7 +5440,7 @@ ALTER TABLE ONLY project_view_records
     ADD CONSTRAINT project_view_records_tenant_id_project_id_view_id_fkey FOREIGN KEY (tenant_id, project_id, view_id) REFERENCES project_views(tenant_id, project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_views
-    ADD CONSTRAINT project_views_tenant_id_created_by_fkey FOREIGN KEY (tenant_id, created_by) REFERENCES tenant_members(tenant_id, id);
+    ADD CONSTRAINT project_views_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY project_views
     ADD CONSTRAINT project_views_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);

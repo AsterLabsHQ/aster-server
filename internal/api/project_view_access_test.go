@@ -51,7 +51,7 @@ func TestProjectViewAccessTransport(t *testing.T) {
 	const create = `{"name":"Release review","visibility":"shared","mode":"list"`
 	const projectSettings = `{"mode":"project","grants":[{"memberId":"one","role":"collaborator"},{"memberId":"two","role":"viewer"}],"groupGrants":[{"groupId":"one","role":"collaborator"},{"groupId":"reviewers","role":"viewer"}]}`
 	data := &projectViewAccessHTTPStore{accessRevision: 1}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	send := func(method, path, payload, token string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(method, path, strings.NewReader(payload))

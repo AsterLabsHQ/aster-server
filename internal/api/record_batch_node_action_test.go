@@ -44,7 +44,7 @@ func (s *batchNodeActionHTTPTestStore) ApplyRecordBatchNodeAction(_ context.Cont
 
 func TestBatchNodeActionMemberRoutes(t *testing.T) {
 	data := &batchNodeActionHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const body = `{"expectedConfigRevision":2,"items":[{"id":"issue","nodeId":"verify","revision":3,"attempt":2,"action":"confirm","values":{"answer":"private answer","amount":9007199254740993,"optional":null}},{"id":"task","nodeId":"review","revision":7,"attempt":1,"action":"return","targetNodeId":"prepare","reason":"private return reason"}]`
 	preview := body + `}`
 	apply := body + `,"previewHash":"` + batchTransitionHash + `"}`
@@ -81,7 +81,7 @@ func TestBatchNodeActionMemberRoutes(t *testing.T) {
 
 func TestBatchNodeActionRejectsInvalidRequests(t *testing.T) {
 	data := &batchNodeActionHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	fields := make(map[string]bool, 81)
 	for i := range 81 {
 		fields[fmt.Sprintf("field-%d", i)] = true

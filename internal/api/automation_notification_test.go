@@ -115,7 +115,7 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					data := &deadlineAutomationTestStore{}
-					server := testServer(t, data, false)
+					server := testServer(t, data)
 					req := httptest.NewRequest(http.MethodPut, route.path, strings.NewReader(route.body(test.trigger, test.action)))
 					req.Header.Set("Authorization", "Bearer "+testToken)
 					req.Header.Set("Content-Type", "application/json")
@@ -149,7 +149,7 @@ func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
 		RuleID: "rule", RuleRevision: 2, EventID: "node-event", SourceRecordID: "record",
 		SourceNodeID: "review", SourceNodeAttempt: 3, ActionKind: "send_notification", Status: "would_apply",
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/automation-rules/rule:preview",
 		strings.NewReader(`{"eventId":"node-event","expectedRevision":2}`))
 	req.Header.Set("Authorization", "Bearer "+testToken)

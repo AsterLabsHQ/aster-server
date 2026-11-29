@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -39,9 +37,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	call := func(actor store.Principal, method, path string, body, output any) {
 		t.Helper()
-		const token = "node-automation-fixture-token-example"
-		server := kratoshttp.NewServer()
-		must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: actor.TenantID, MemberID: actor.MemberID, BearerToken: token}))
+		server := memberAPI(t, repo, actor)
 		var content []byte
 		if body != nil {
 			var err error
@@ -49,7 +45,6 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 			must(t, err)
 		}
 		req := httptest.NewRequest(method, path, bytes.NewReader(content))
-		req.Header.Set("Authorization", "Bearer "+token)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

@@ -129,31 +129,13 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 		}
 		view.Columns = &columns
 	}
-	if view.Filter != nil {
-		filter := rewriteImportedTemplateViewFilter(*view.Filter, rewrite)
-		view.Filter = &filter
-	}
+	view.Filter = cloneRecordFilter(view.Filter, func(id string) string { return rewrite(spaceDefinitionField, id) })
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort
 		sort.FieldID = rewrite(spaceDefinitionField, sort.FieldID)
 		view.FormulaSort = &sort
 	}
 	return view
-}
-
-func rewriteImportedTemplateViewFilter(filter RecordQueryFilter, rewrite func(kind, id string) string) RecordQueryFilter {
-	filter.FieldID = rewrite(spaceDefinitionField, filter.FieldID)
-	// Select option IDs remain scoped to the imported field definition.
-	filter.Value = slices.Clone(filter.Value)
-	filter.All = slices.Clone(filter.All)
-	for i := range filter.All {
-		filter.All[i] = rewriteImportedTemplateViewFilter(filter.All[i], rewrite)
-	}
-	filter.Any = slices.Clone(filter.Any)
-	for i := range filter.Any {
-		filter.Any[i] = rewriteImportedTemplateViewFilter(filter.Any[i], rewrite)
-	}
-	return filter
 }
 
 func rewriteImportedTemplateTasks(task TaskTemplate, id, name string, rewrite func(kind, id string) string) TaskTemplate {

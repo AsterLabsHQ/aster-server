@@ -16,13 +16,14 @@ const (
 type CompoundFieldChild struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
+	HelpText string   `json:"helpText,omitempty"`
 	Kind     string   `json:"kind"`
 	Required bool     `json:"required,omitempty"`
 	Options  []Option `json:"options,omitempty"`
 }
 
 func (child CompoundFieldChild) asField() Field {
-	return Field{ID: child.ID, Name: child.Name, Kind: child.Kind, Required: child.Required, Options: child.Options}
+	return Field{ID: child.ID, Name: child.Name, HelpText: child.HelpText, Kind: child.Kind, Required: child.Required, Options: child.Options}
 }
 
 func cloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
@@ -35,8 +36,23 @@ func cloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
 
 func equalCompoundChildren(left, right []CompoundFieldChild) bool {
 	return slices.EqualFunc(left, right, func(a, b CompoundFieldChild) bool {
-		return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind && a.Required == b.Required && slices.Equal(a.Options, b.Options)
+		return a.ID == b.ID && a.Name == b.Name && a.HelpText == b.HelpText && a.Kind == b.Kind && a.Required == b.Required && slices.Equal(a.Options, b.Options)
 	})
+}
+
+func compoundChildrenHaveHelpText(children []CompoundFieldChild) bool {
+	return slices.ContainsFunc(children, func(child CompoundFieldChild) bool { return child.HelpText != "" })
+}
+
+func redactCompoundChildHelpText(children []CompoundFieldChild) []CompoundFieldChild {
+	if !compoundChildrenHaveHelpText(children) {
+		return children
+	}
+	children = slices.Clone(children)
+	for i := range children {
+		children[i].HelpText = ""
+	}
+	return children
 }
 
 func normalizeCompoundField(field *Field) error {
@@ -61,6 +77,9 @@ func normalizeCompoundField(field *Field) error {
 		child.Name = strings.TrimSpace(child.Name)
 		if !configIdentifier.MatchString(child.ID) || seen[child.ID] || !configText(child.Name, 120) {
 			return invalid("invalid_compound_field", "复合字段的子字段标识和名称必须有效，且标识不能重复")
+		}
+		if err := normalizeFieldHelpText(&child.HelpText); err != nil {
+			return err
 		}
 		seen[child.ID] = true
 		if child.Kind == compoundFieldKind || child.Kind == attachmentFieldKind || child.Kind == formulaFieldKind {

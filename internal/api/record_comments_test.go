@@ -84,7 +84,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 		remove = recordCommentItemPath + "?revision=4"
 	)
 	data := &recordCommentHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodGet, recordCommentListPath, ""}, {http.MethodPost, recordCommentListPath, create},
 		{http.MethodGet, recordCommentItemPath, ""}, {http.MethodPatch, recordCommentItemPath, edit},
@@ -146,7 +146,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 
 func TestRecordCommentValidationAndErrors(t *testing.T) {
 	data := &recordCommentHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, request := range []struct{ method, path, body, code string }{
 		{http.MethodGet, recordCommentListPath + "?limit=0", "", "invalid_limit"},
 		{http.MethodGet, recordCommentListPath + "?cursor=a&cursor=b", "", "invalid_query"},

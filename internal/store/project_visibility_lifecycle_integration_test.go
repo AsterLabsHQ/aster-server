@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -24,13 +22,10 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "project-visibility"}
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Lifecycle project", TemplateID: "software"})
 	must(t, err)
-	const token = "project-lifecycle-fixture-token"
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: owner.TenantID, MemberID: owner.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, owner)
 	send := func(method, path, body string, status int, output any) {
 		t.Helper()
 		request := httptest.NewRequest(method, "/open/v1"+path, strings.NewReader(body))
-		request.Header.Set("Authorization", "Bearer "+token)
 		if body != "" {
 			request.Header.Set("Content-Type", "application/json")
 		}

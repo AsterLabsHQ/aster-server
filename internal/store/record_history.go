@@ -166,7 +166,7 @@ var recordHistoryQuery = `WITH candidates AS (
 SELECT event.id, event.event_type, event.occurred_at, COALESCE(event.actor_member_id, event.actor_installation_id,
 	CASE WHEN event.actor_cross_space_sync_job_id IS NOT NULL THEN 'cross-space-sync'
 		WHEN event.request_id = '` + deliverableAutomaticNodeActorID + `' THEN '` + deliverableAutomaticNodeActorID + `' ELSE '' END),
-	COALESCE(member.display_name, actor.display_name, app.name, ''), CASE
+	COALESCE(member.name, actor.nickname, actor.name, app.name, ''), CASE
 		WHEN event.actor_installation_id IS NOT NULL THEN 'application'
 		WHEN event.actor_cross_space_sync_job_id IS NOT NULL THEN 'system'
 		WHEN event.actor_member_id IS NULL AND event.event_type = 'work_item.node_activated'

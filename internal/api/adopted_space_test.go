@@ -54,7 +54,7 @@ func (s *adoptedSpaceTestStore) UpdateRecord(_ context.Context, actor store.Prin
 
 func TestAdoptionAndLegacyImportCommandInputs(t *testing.T) {
 	data := &adoptedSpaceTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const projects = "/open/v1/projects"
 	const config = projects + "/project/configuration"
 	const importDraft = "/open/v1/spaces/space/configuration/draft:import-project"
@@ -90,7 +90,7 @@ func TestAdoptionAndLegacyImportCommandInputs(t *testing.T) {
 
 func TestWorkItemFlowCommandInputs(t *testing.T) {
 	data := &adoptedSpaceTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const records = "/open/v1/projects/project/records"
 	for _, tc := range []struct {
 		method, path, body string

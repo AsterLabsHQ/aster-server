@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -60,9 +58,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		Conditions: []store.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
 		Action:     store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: message},
 	}
-	server := kratoshttp.NewServer()
-	const token = "collection-notification-test-token-example"
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: owner.TenantID, MemberID: owner.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, owner)
 	path := "/open/v1/projects/" + project.ID + "/automation-rules/" + ruleID
 	request := func(method, suffix string, payload any) []byte {
 		t.Helper()
@@ -73,7 +69,6 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 			must(t, err)
 		}
 		req := httptest.NewRequest(method, path+suffix, bytes.NewReader(content))
-		req.Header.Set("Authorization", "Bearer "+token)
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

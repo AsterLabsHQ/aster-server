@@ -40,7 +40,7 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1},
 		},
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/schedule-scope"
 	request := func(target, token string) *httptest.ResponseRecorder {
 		t.Helper()

@@ -13,13 +13,13 @@ import (
 	"ones.local/backend/internal/memberoidc"
 )
 
-func loadMemberOIDC(demo bool) (api.MemberOIDC, error) {
+func loadMemberOIDC(plainHTTP bool) (api.MemberOIDC, error) {
 	config := memberoidc.Config{
 		Issuer:            os.Getenv("ONES_OIDC_ISSUER"),
 		ClientID:          os.Getenv("ONES_OIDC_CLIENT_ID"),
 		ClientSecret:      os.Getenv("ONES_OIDC_CLIENT_SECRET"),
 		RedirectURL:       os.Getenv("ONES_OIDC_REDIRECT_URL"),
-		AllowLoopbackHTTP: demo,
+		AllowLoopbackHTTP: plainHTTP,
 	}
 	caFile := os.Getenv("ONES_OIDC_CA_FILE")
 	if caFile != "" && (config.Issuer == "" || config.ClientID == "" || config.ClientSecret == "" || config.RedirectURL == "") {

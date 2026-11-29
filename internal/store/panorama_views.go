@@ -76,7 +76,7 @@ const panoramaViewSelect = `SELECT v.id, v.space_id, v.visibility, v.revision, v
 	FROM panorama_views v
 	JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
 	JOIN space_effective_members m ON (m.tenant_id, m.space_id, m.member_id) = (v.tenant_id, v.space_id, $2)` + panoramaViewGrantJoinSQL + `
-	WHERE v.tenant_id = $1 AND v.deleted_at IS NULL AND ((v.visibility = 'private' AND v.created_by = $2)
+	WHERE v.tenant_id = $1 AND v.deleted_at IS NULL AND ((v.visibility = 'private' AND v.created_by_member_id = $2)
 		OR (v.visibility = 'shared' AND (m.role = 'admin' OR v.access_mode = 'space' OR view_grant.role IS NOT NULL)))`
 
 func scanPanoramaView(row scanner) (PanoramaView, error) {
@@ -359,7 +359,7 @@ func (s *Store) savePanoramaView(ctx context.Context, actor Principal, viewID st
 		if view.Visibility == "shared" {
 			view.AccessMode, view.CanManageAccess = access.Mode, true
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO panorama_views (tenant_id, space_id, id, created_by, visibility, revision, settings, access_mode)
+		_, err = tx.ExecContext(ctx, `INSERT INTO panorama_views (tenant_id, space_id, id, created_by_member_id, visibility, revision, settings, access_mode)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, actor.TenantID, view.SpaceID, view.ID, actor.MemberID, view.Visibility, view.Revision, string(data), access.Mode)
 		if err == nil {
 			err = replacePanoramaViewGrants(ctx, tx, actor.TenantID, view, ViewAccessSettings{}, access)

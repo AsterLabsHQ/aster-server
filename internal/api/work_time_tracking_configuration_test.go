@@ -38,7 +38,7 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 			func() *store.SpaceConfiguration { return &project.save.Configuration }},
 	} {
 		t.Run(writer.name, func(t *testing.T) {
-			server := testServer(t, writer.data, false)
+			server := testServer(t, writer.data)
 			const validMode = `,"workTimeTracking":"node"`
 			const validFlag = `,"timeTrackingDisabled":true`
 			const requiredFlag = `,"requireActualWorkTime":true`
@@ -148,7 +148,7 @@ func assertTransportOverallSchedule(t *testing.T, binding *store.WorkItemOverall
 
 func TestOverallScheduleProjectConfigTransport(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/allowed/configuration"
 	const prefix = `{"revision":2,"types":[{"id":"story",`
 	const suffix = `}],"relations":[]}`
@@ -184,7 +184,7 @@ func (s *overallScheduleSchemaHTTPStore) ProjectRecordSchema(context.Context, st
 }
 
 func TestOverallScheduleRecordSchemaTransport(t *testing.T) {
-	server := testServer(t, &overallScheduleSchemaHTTPStore{}, false)
+	server := testServer(t, &overallScheduleSchemaHTTPStore{})
 	response := serveBusinessLineRequest(server, http.MethodGet, "/open/v1/projects/allowed/record-schema", testToken, "")
 	var schema store.ProjectRecordSchema
 	if err := json.Unmarshal(response.Body.Bytes(), &schema); err != nil || response.Code != http.StatusOK || len(schema.Types) != 2 {
@@ -219,7 +219,7 @@ func assertTransportTeamWorkloadRule(t *testing.T, policy *store.WorkItemActionP
 func TestProjectConfigTeamWorkloadTransport(t *testing.T) {
 	const path = "/open/v1/projects/allowed/configuration"
 	repo := &configurationTestStore{}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	send := func(policy string) *httptest.ResponseRecorder {
 		return serveWorkTimeTrackingConfiguration(server, path, `{"revision":2,"types":[{"id":"story","actionPolicy":`+policy+`}],"relations":[]}`)
 	}
@@ -257,7 +257,7 @@ func TestProjectConfigTeamWorkloadTransport(t *testing.T) {
 func TestProjectConfigRecordRecyclePolicyTransport(t *testing.T) {
 	const path = "/open/v1/projects/allowed/configuration"
 	repo := &configurationTestStore{}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	send := func(policy string) *httptest.ResponseRecorder {
 		return serveWorkTimeTrackingConfiguration(server, path, `{"revision":2,"types":[{"id":"story","actionPolicy":`+policy+`}],"relations":[]}`)
 	}
@@ -291,7 +291,7 @@ func TestProjectConfigRecordRecyclePolicyTransport(t *testing.T) {
 func TestProjectConfigWorkTimeTrackingTransport(t *testing.T) {
 	const path = "/open/v1/projects/allowed/configuration"
 	data := &configurationTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, mode := range []string{"disabled", "work_item", "node", "all"} {
 		body := `{"revision":2,"types":[{"id":"story","workTimeTracking":"` + mode + `"}],"relations":[]}`
 		response := serveWorkTimeTrackingConfiguration(server, path, body)

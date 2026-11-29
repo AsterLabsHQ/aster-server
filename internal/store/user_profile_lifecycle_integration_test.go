@@ -39,13 +39,33 @@ func TestGlobalUserProfileLifecycleOnPostgres(t *testing.T) {
 	if createdAt.IsZero() || !createdAt.Equal(initialUpdate) || lastLogin.Valid {
 		t.Fatalf("new account times did not match their database defaults: %v %v %+v", createdAt, initialUpdate, lastLogin)
 	}
+	var audited bool
+	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM users account JOIN user_account_audit_events audit ON audit.user_id = account.id
+		JOIN tenant_members creator ON (creator.tenant_id, creator.id) = (account.created_by_tenant_id, account.created_by_member_id)
+		WHERE account.id = $1 AND account.creation_source = 'tenant_admin'
+		AND (creator.tenant_id, creator.id) = ($2, $3) AND account.created_by_user_id = creator.user_id
+		AND (audit.actor_user_id, audit.actor_tenant_id, audit.actor_member_id) = (creator.user_id, creator.tenant_id, creator.id)
+		AND audit.action = 'created' AND audit.previous_status IS NULL AND audit.new_status = 'active'
+		AND audit.revision = 1 AND audit.occurred_at = account.created_at
+		AND audit.actor_database_login = SESSION_USER AND audit.actor_database_role = CURRENT_USER)`,
+		userID, admin.TenantID, admin.MemberID).Scan(&audited))
+	if !audited {
+		t.Fatal("new account did not preserve its tenant creator and creation event")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE users SET creation_source = 'operator', created_by_user_id = NULL,
+		created_by_tenant_id = NULL, created_by_member_id = NULL WHERE id = $1`, userID)
+	var invalidProvenance *pgconn.PgError
+	if !errors.As(err, &invalidProvenance) || invalidProvenance.Code != "23514" {
+		t.Fatalf("updating account creation provenance did not fail: %v", err)
+	}
 	var hasInitialProfile bool
 	must(t, db.QueryRowContext(ctx, `SELECT avatar_url IS NOT NULL OR locale IS NOT NULL OR time_zone IS NOT NULL FROM users WHERE id=$1`, userID).
 		Scan(&hasInitialProfile))
 	if hasInitialProfile {
 		t.Fatal("new account contained profile values that were not provided")
 	}
-	_, err = db.ExecContext(ctx, `UPDATE users SET display_name=display_name WHERE id=$1`, userID)
+	_, err = db.ExecContext(ctx, `UPDATE users SET name=name WHERE id=$1`, userID)
 	must(t, err)
 	_, noOpUpdate, _ := readTimestamps()
 	if !noOpUpdate.Equal(initialUpdate) {
@@ -117,7 +137,7 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	other := bootstrapLocalTestPrincipal(t, db)
+	other := otherTenantAdmin(t, db)
 	const issuer, primary, extra = "https://identity.example.test/account-lifecycle", "primary-subject", "extra-subject"
 	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Account lifecycle", Issuer: issuer, Subject: primary}
 	member, err := repo.CreateTenantMember(ctx, admin, input)
@@ -169,7 +189,23 @@ func TestAccountAndBindingSessionRevocationOnPostgres(t *testing.T) {
 	assertRejected(first)
 	assertRejected(second)
 	assertRejected(unrelated)
-	login(other.TenantID, primary)
+	activeAgain := login(other.TenantID, primary)
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'closed', closed_at = clock_timestamp()
+		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
+	must(t, err)
+	assertRejected(activeAgain)
+	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', closed_at = NULL
+		WHERE id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary)
+	var closedAccount *pgconn.PgError
+	if !errors.As(err, &closedAccount) || closedAccount.Code != "23514" {
+		t.Fatalf("closing an account was reversible: %v", err)
+	}
+	var actions string
+	must(t, db.QueryRowContext(ctx, `SELECT string_agg(action, ',' ORDER BY revision) FROM user_account_audit_events
+		WHERE user_id = (SELECT user_id FROM member_oidc_identities WHERE (issuer, subject) = ($1, $2))`, issuer, primary).Scan(&actions))
+	if actions != "created,suspended,reactivated,closed" {
+		t.Fatalf("incomplete account lifecycle audit: %s", actions)
+	}
 }
 
 func TestUserContactConstraintsOnPostgres(t *testing.T) {

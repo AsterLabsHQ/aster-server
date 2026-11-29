@@ -64,7 +64,7 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 	const refOne = `{"projectId":"one","recordId":"` + httpTestRecordID + `"}`
 	const refTwo = `{"projectId":"two","recordId":"` + httpTestRecordID + `"}`
 	data := &panoramaMembershipHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	send := func(method, path, body, token string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(method, path, strings.NewReader(body))

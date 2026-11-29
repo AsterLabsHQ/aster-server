@@ -116,7 +116,7 @@ func exerciseAttachmentClaimAtomicity(t *testing.T, db *sql.DB, repo *store.Stor
 	ctx := t.Context()
 	project := makeLegacyAttachmentProject(t, repo, admin, "测试附件上传和绑定")
 	other := makeLegacyAttachmentProject(t, repo, admin, "隔离项目附件")
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	foreignProject := makeLegacyAttachmentProject(t, repo, foreign, "隔离租户附件")
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}

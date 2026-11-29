@@ -216,7 +216,7 @@ func (scope projectReleaseScope) writeTemplateUpgradeViews(ctx context.Context, 
 		eventType := "project.view_updated"
 		if old.ID == "" {
 			eventType = "project.view_created"
-			err = scope.exec(ctx, `INSERT INTO project_views (tenant_id, project_id, id, created_by, visibility, revision, settings)
+			err = scope.exec(ctx, `INSERT INTO project_views (tenant_id, project_id, id, created_by_member_id, visibility, revision, settings)
 				VALUES ($1,$2,$3,$4,'shared',1,$5)`, next.SourceID, actor.MemberID, string(body))
 		} else {
 			err = scope.exec(ctx, `UPDATE project_views SET settings = $4, revision = $5

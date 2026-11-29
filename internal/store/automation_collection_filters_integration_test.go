@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -47,8 +45,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "流程筛选执行者", "editor", scopes)
-	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	location, err := time.LoadLocation("Asia/Shanghai")
 	must(t, err)
 	wallDay := time.Now().In(location).AddDate(0, 0, 5)

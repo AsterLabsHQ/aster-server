@@ -35,7 +35,7 @@ func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor sto
 
 func TestRecordNodeTaskHTTP(t *testing.T) {
 	data := &recordNodeTaskHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const root = "/open/v1/projects/project/records/" + httpTestRecordID
 	const set = root + "/tasks/" + httpTestPeerRecordID + "/node"
 	request := func(method, path, token, body string, want int) *httptest.ResponseRecorder {

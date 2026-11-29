@@ -8,7 +8,7 @@ import (
 
 const panoramaViewRecycleSelect = `SELECT v.id,v.settings->>'name',v.visibility,v.revision,v.deleted_at,COALESCE(v.deleted_by_member_id,'')
 	FROM panorama_views v WHERE (v.tenant_id,v.space_id)=($1,$2) AND v.deleted_at IS NOT NULL
-	AND ((v.visibility='private' AND v.created_by=$3) OR (v.visibility='shared' AND $4::boolean))`
+	AND ((v.visibility='private' AND v.created_by_member_id=$3) OR (v.visibility='shared' AND $4::boolean))`
 
 func (s *Store) PanoramaViewRecycleBin(ctx context.Context, actor Principal, spaceID string, input RecordPageQuery) (ViewRecycleBinPage, error) {
 	if actor.IsApplication() {

@@ -23,7 +23,7 @@ func (s *projectRoleDefaultsHTTPStore) ReplaceProjectRoleDefaultBindings(_ conte
 
 func TestReplaceProjectRoleDefaultBindingsRequest(t *testing.T) {
 	data := &projectRoleDefaultsHTTPStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project-a/role-default-bindings"
 	cases := []struct {
 		body string

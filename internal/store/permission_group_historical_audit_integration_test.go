@@ -10,9 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/jackc/pgx/v5"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -257,12 +255,9 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	}
 
-	server := kratoshttp.NewServer()
-	const token = "group-audit-history-http-fixture-token"
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: owner.TenantID, MemberID: owner.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, owner)
 	path := "/open/v1/spaces/" + space.ID + "/permission-groups/" + group.ID + "/historical-usage?includeAudit=true&projectId=" + project.ID
 	request := httptest.NewRequest(http.MethodGet, path, nil)
-	request.Header.Set("Authorization", "Bearer "+token)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {

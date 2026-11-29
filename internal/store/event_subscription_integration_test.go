@@ -26,7 +26,7 @@ type eventTestInstallation struct {
 func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, owner store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	otherOwner := bootstrapLocalTestPrincipal(t, db)
+	otherOwner := otherTenantAdmin(t, db)
 	otherOwner.RequestID = "foreign-event-tenant"
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
 	must(t, repo.GrantTenantAdmin(ctx, otherOwner.TenantID, otherOwner.MemberID))

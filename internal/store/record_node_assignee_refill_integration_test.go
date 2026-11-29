@@ -298,7 +298,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 			SELECT 'refill-member-' || i AS member_id, ('019b76da-a803-7a87-858d-' || lpad(i::text,12,'0'))::uuid AS user_id,
 				'Refill member ' || i AS name FROM generate_series(1,52) i
 		), accounts AS (
-			INSERT INTO users (id,display_name) SELECT user_id,name FROM fixture RETURNING id
+			INSERT INTO users (id,name) SELECT user_id,name FROM fixture RETURNING id
 		)
 		INSERT INTO tenant_members (tenant_id,id,user_id)
 		SELECT $1,fixture.member_id,accounts.id FROM fixture JOIN accounts ON accounts.id=fixture.user_id`, owner.TenantID)

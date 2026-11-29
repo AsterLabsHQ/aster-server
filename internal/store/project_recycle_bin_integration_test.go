@@ -18,7 +18,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	projectAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen", RequestID: "project-delete-audit"}
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: "project-restore-audit"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "项目回收待验证", TemplateID: "software"})
 	must(t, err)
 	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "另一个回收项目"})

@@ -24,7 +24,7 @@ func (s *tenantProfileTestStore) TenantProfile(_ context.Context, actor store.Pr
 
 func TestCurrentTenantProfileTransport(t *testing.T) {
 	data := &tenantProfileTestStore{profile: store.TenantProfile{ID: "tenant", Name: "工作区"}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/tenant"
 	for _, denied := range []struct {
 		token string

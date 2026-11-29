@@ -33,7 +33,7 @@ func (s *workTimeSummaryHTTPStore) WorkTimeSummary(_ context.Context, actor stor
 func TestWorkTimeSummaryTransport(t *testing.T) {
 	const path = "/open/v1/projects/project-a/records/" + httpTestRecordID + "/time-entries/summary"
 	data := &workTimeSummaryHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	send := func(query, token string, status int, code string) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, path+query, nil)

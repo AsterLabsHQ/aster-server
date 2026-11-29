@@ -14,7 +14,7 @@ type ProjectMember struct {
 	Role string `json:"role"`
 }
 
-const tenantMemberQuery = `SELECT m.id, COALESCE(m.display_name, u.display_name)
+const tenantMemberQuery = `SELECT m.id, COALESCE(m.name, u.nickname, u.name)
 	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 	WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL`
 
@@ -42,12 +42,12 @@ func (s *Store) ProjectMembers(ctx context.Context, principal Principal, project
 		var item ProjectMember
 		err := row.Scan(&item.ID, &item.Name, &item.Role)
 		return item, err
-	}, `SELECT pm.member_id, COALESCE(m.display_name, u.display_name), pm.role
+	}, `SELECT pm.member_id, COALESCE(m.name, u.nickname, u.name), pm.role
 		FROM project_members pm
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
 		LEFT JOIN users u ON u.id = m.user_id
 		WHERE pm.tenant_id = $1 AND pm.project_id = $2
-		ORDER BY COALESCE(m.display_name, u.display_name), pm.member_id`, principal.TenantID, projectID)
+		ORDER BY COALESCE(m.name, u.nickname, u.name), pm.member_id`, principal.TenantID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -63,12 +63,12 @@ func (s *Store) MemberCandidates(ctx context.Context, principal Principal, proje
 	if _, err := requireConfigAdmin(ctx, tx, principal, projectID, false); err != nil {
 		return nil, err
 	}
-	items, err := queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.display_name, u.display_name)
+	items, err := queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.name, u.nickname, u.name)
 		FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 		WHERE m.tenant_id = $1 AND m.disabled_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM project_members pm
 			WHERE (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
-		) ORDER BY COALESCE(m.display_name, u.display_name), m.id`, principal.TenantID, projectID)
+		) ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, principal.TenantID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (s *Store) SetProjectMember(ctx context.Context, principal Principal, proje
 	}
 	var member ProjectMember
 	var previousRole sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.display_name, u.display_name), pm.role
+	err = tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role
 		FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 		LEFT JOIN project_members pm
 			ON (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)

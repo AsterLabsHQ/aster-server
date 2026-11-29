@@ -118,7 +118,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		_, err = repo.SetSpaceMember(ctx, owner, id, editor.MemberID, "admin")
 		must(t, err)
 	}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	_, err = repo.PreviewProjectTemplateImport(ctx, foreign, target.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	foreignSpace, err := repo.CreateSpace(ctx, foreign, "其他租户空间")

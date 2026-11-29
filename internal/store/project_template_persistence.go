@@ -86,7 +86,7 @@ func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, t
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return projectTemplateRoot{}, err
 	}
-	query := `SELECT t.id, COALESCE(t.space_id, ''), COALESCE(t.current_revision, 0), t.created_by, t.space_authored,
+	query := `SELECT t.id, COALESCE(t.space_id, ''), COALESCE(t.current_revision, 0), t.created_by_member_id, t.space_authored,
 		t.snapshot ? 'definition', t.lifecycle_revision
 		FROM project_templates t WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND ` + templateHomeActiveSQL + `
 		AND (` + templateVisibleToMember + `) AND t.id = $3`
@@ -136,7 +136,7 @@ func insertProjectTemplateDraft(ctx context.Context, tx *sql.Tx, actor Principal
 		return projectTemplateDraftState{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_templates
-		(tenant_id, id, name, description, created_by, snapshot, space_id, space_release_revision, space_authored)
+		(tenant_id, id, name, description, created_by_member_id, snapshot, space_id, space_release_revision, space_authored)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8::bigint, 0), $9)`,
 		actor.TenantID, template.ID, template.Name, template.Description, actor.MemberID, string(snapshot), template.SpaceID, template.SpaceReleaseRevision, spaceAuthored); err != nil {
 		return projectTemplateDraftState{}, err
@@ -266,7 +266,7 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 		}
 		includeRestricted = space.Role == "admin"
 		canManageModules = includeRestricted
-	} else if err := tx.QueryRowContext(ctx, `SELECT created_by = $3 FROM project_templates WHERE tenant_id = $1 AND id = $2`,
+	} else if err := tx.QueryRowContext(ctx, `SELECT created_by_member_id = $3 FROM project_templates WHERE tenant_id = $1 AND id = $2`,
 		actor.TenantID, root.ID, actor.MemberID).Scan(&canManageModules); err != nil {
 		return ProjectTemplateRelease{}, err
 	}

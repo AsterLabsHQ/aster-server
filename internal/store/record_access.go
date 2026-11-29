@@ -226,9 +226,9 @@ const effectiveRecordFieldAccessQuery = `WITH active AS MATERIALIZED (
 	FROM project_config_revisions config
 	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
 		THEN config.snapshot->'types' ELSE '[]'::jsonb END) kind
-	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind->'fields') = 'array'
-		THEN kind->'fields' ELSE '[]'::jsonb END) field
-	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind->>'id' = $3 AND field->>'id' IS NOT NULL
+	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind.value->'fields') = 'array'
+		THEN kind.value->'fields' ELSE '[]'::jsonb END) field
+	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = $3 AND field->>'id' IS NOT NULL
 	AND NOT EXISTS (SELECT 1 FROM active WHERE id = field->>'id')
 	ORDER BY field->>'id', config.revision DESC
 )

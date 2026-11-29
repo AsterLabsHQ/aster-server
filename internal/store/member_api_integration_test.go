@@ -1,0 +1,27 @@
+package store_test
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+)
+
+// memberAPI serves the API to actor: requests without a credential carry an access token issued to that member.
+func memberAPI(t *testing.T, repo *store.Store, actor store.Principal) http.Handler {
+	t.Helper()
+	server := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	must(t, api.Register(server, repo, api.Config{}))
+	issued, err := repo.IssueMemberAccessToken(t.Context(), actor, actor.MemberID, store.IssueMemberAccessTokenInput{Name: "integration test"})
+	must(t, err)
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") == "" {
+			request.Header.Set("Authorization", "Bearer "+issued.Token)
+		}
+		server.ServeHTTP(response, request)
+	})
+}

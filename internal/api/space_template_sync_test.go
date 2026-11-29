@@ -29,7 +29,7 @@ func (s *spaceTemplateSyncTestStore) DetachSpaceTemplateSyncLink(_ context.Conte
 
 func TestSpaceTemplateSyncRoutes(t *testing.T) {
 	data := &spaceTemplateSyncTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const links = "/open/v1/spaces/space/template-sync-links"
 	for _, row := range []struct {
 		method, path, contains string

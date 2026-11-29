@@ -38,7 +38,7 @@ func (s *nodeFlowTestStore) SetRecordNodeAssignees(_ context.Context, actor stor
 func TestNodeFlowAssigneeReplacementContract(t *testing.T) {
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/node-flow/nodes/review/assignees"
 	repo := &nodeFlowTestStore{}
-	s := testServer(t, repo, false)
+	s := testServer(t, repo)
 	for _, body := range []string{
 		`{"revision":4}`, `{"revision":4,"memberIds":null}`, `{"revision":0,"memberIds":[]}`,
 		`{"revision":4,"memberIds":["invalid/id"]}`, `{"revision":4,"memberIds":[],"memberIds":["extra"]}`,
@@ -64,7 +64,7 @@ func TestNodeFlowAssigneeReplacementContract(t *testing.T) {
 
 func TestNodeFlowRoutesPreserveScopeAndAttempt(t *testing.T) {
 	data := &nodeFlowTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/node-flow"
 	tests := []struct {
 		method string
@@ -107,14 +107,14 @@ func TestNodeFlowOverrideConfirmationContract(t *testing.T) {
 		override + `,"reason":"Exceptional completion","targetNodeId":""}`,
 	} {
 		repo := &nodeFlowTestStore{}
-		res := serveBusinessLineRequest(testServer(t, repo, false), http.MethodPost, path, testToken, body)
+		res := serveBusinessLineRequest(testServer(t, repo), http.MethodPost, path, testToken, body)
 		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_node_action") || repo.input.Action != "" {
 			t.Fatalf("invalid confirmation override returned %d: %s, input %+v", res.Code, res.Body, repo.input)
 		}
 	}
 
 	repo := &nodeFlowTestStore{}
-	res := serveBusinessLineRequest(testServer(t, repo, false), http.MethodPost, path, testToken,
+	res := serveBusinessLineRequest(testServer(t, repo), http.MethodPost, path, testToken,
 		override+`,"reason":"Exceptional completion","values":{"review-notes":"Approved","resolved-note":null}}`)
 	if res.Code != http.StatusOK || repo.input.Action != "override_confirm" || repo.input.Attempt != 2 ||
 		repo.input.Reason != "Exceptional completion" || string(repo.input.Values["resolved-note"]) != "null" ||

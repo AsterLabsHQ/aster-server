@@ -22,7 +22,7 @@ func (s *recordPlanDateRuleTestStore) UpdateRecordPlanDateRules(_ context.Contex
 
 func TestRecordPlanDateRulesHTTP(t *testing.T) {
 	data := &recordPlanDateRuleTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	request := func(body string, status int) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan/date-rules", strings.NewReader(body))

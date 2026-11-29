@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -34,8 +32,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "停留时长执行者", "editor", scopes)
 
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	request := func(method, route string, input any, status int) []byte {
 		t.Helper()
 		var body []byte

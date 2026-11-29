@@ -39,14 +39,15 @@ const (
 // CreateTenantMemberInput describes a person, who signs in with a local login, an OIDC subject or both,
 // or an agent, which has no account and acts only through member access tokens.
 type CreateTenantMemberInput struct {
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Login   string `json:"login"`
-	Issuer  string `json:"-"`
-	Subject string `json:"subject"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Nickname string `json:"nickname"`
+	Login    string `json:"login"`
+	Issuer   string `json:"-"`
+	Subject  string `json:"subject"`
 }
 
-const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, m.kind, COALESCE(m.display_name, u.display_name), m.disabled_at IS NULL, a.member_id IS NOT NULL,
+const tenantDirectoryQuery = `SELECT m.id, m.tenant_id, m.kind, COALESCE(m.name, u.nickname, u.name), m.disabled_at IS NULL, a.member_id IS NOT NULL,
 	m.status, m.revision, m.created_at, m.updated_at, m.joined_at, m.disabled_at, m.left_at, m.last_login_at,
 	login.login, login.password_hash IS NOT NULL
 	FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
@@ -88,7 +89,7 @@ func (s *Store) TenantMembers(ctx context.Context, actor Principal) ([]TenantMem
 	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	members, err := queryRows(ctx, tx, scanTenantDirectoryMember, tenantDirectoryQuery+` ORDER BY COALESCE(m.display_name, u.display_name), m.id`, actor.TenantID)
+	members, err := queryRows(ctx, tx, scanTenantDirectoryMember, tenantDirectoryQuery+` ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, actor.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +119,10 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 	input.Name = strings.TrimSpace(input.Name)
 	if !configText(input.Name, 120) {
 		return TenantMember{}, invalid("invalid_tenant_member_name", "成员名称须为 1 至 120 字")
+	}
+	input.Nickname = strings.TrimSpace(input.Nickname)
+	if input.Nickname != "" && (input.Kind != MemberKindHuman || !configText(input.Nickname, 120)) {
+		return TenantMember{}, invalid("invalid_member_nickname", "人员账号的昵称最多 120 字")
 	}
 	switch input.Kind {
 	case MemberKindAgent:
@@ -160,10 +165,10 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 		return TenantMember{}, err
 	}
 	if input.Kind == MemberKindAgent {
-		_, err = tx.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, kind, display_name) VALUES ($1, $2, 'agent', $3)`,
+		_, err = tx.ExecContext(ctx, `INSERT INTO tenant_members (tenant_id, id, kind, name) VALUES ($1, $2, 'agent', $3)`,
 			actor.TenantID, memberID, input.Name)
 	} else {
-		err = createHumanTenantMember(ctx, tx, actor.TenantID, memberID, input)
+		err = createHumanTenantMember(ctx, tx, actor, memberID, input)
 	}
 	if err != nil {
 		return TenantMember{}, err
@@ -180,7 +185,8 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 
 // A person joining through an OIDC identity that already has an account reuses that account. A local
 // login always opens a new account, so naming someone else's login can never attach or take over theirs.
-func createHumanTenantMember(ctx context.Context, tx *sql.Tx, tenantID, memberID string, input CreateTenantMemberInput) error {
+func createHumanTenantMember(ctx context.Context, tx *sql.Tx, actor Principal, memberID string, input CreateTenantMemberInput) error {
+	tenantID := actor.TenantID
 	var userID uuid.UUID
 	existingAccount := false
 	if input.Subject != "" {
@@ -197,12 +203,28 @@ func createHumanTenantMember(ctx context.Context, tx *sql.Tx, tenantID, memberID
 	if existingAccount && input.Login != "" {
 		return conflict("member_account_exists", "该企业身份已有账号，不能再为其指定登录名")
 	}
-	if !existingAccount {
+	if existingAccount && input.Nickname != "" {
+		return conflict("existing_account_profile", "该企业身份已有账号，不能为其重新指定全局昵称")
+	}
+	if existingAccount {
+		// Serialize membership changes against administrator-managed account credentials.
+		active, err := lockUserAccount(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return conflict("member_account_inactive", "该成员的全局账号未启用")
+		}
+	} else {
 		var err error
 		if userID, err = newSystemUUID(); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, display_name) VALUES ($1, $2)`, userID, input.Name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users
+			(id, name, nickname, creation_source, created_by_user_id, created_by_tenant_id, created_by_member_id)
+			VALUES ($1, $2, NULLIF($3, ''), 'tenant_admin',
+				(SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($4, $5)), $4, $5)`,
+			userID, input.Name, input.Nickname, tenantID, actor.MemberID); err != nil {
 			return err
 		}
 	}

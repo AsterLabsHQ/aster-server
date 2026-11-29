@@ -57,7 +57,7 @@ func TestRuntimeSchemaCommandScope(t *testing.T) {
 			t.Errorf("%s should check the runtime schema before starting", command)
 		}
 	}
-	for _, command := range []string{"migrate", "bootstrap-local", "seed-demo", "grant-tenant-admin", "bind-member-oidc", "inspect-event-pipeline"} {
+	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "grant-tenant-admin", "bind-member-oidc", "inspect-event-pipeline"} {
 		if requiresRuntimeSchema(command) {
 			t.Errorf("%s should remain available to prepare or diagnose the database", command)
 		}
@@ -86,7 +86,7 @@ func TestRuntimeSchemaProcessLog(t *testing.T) {
 
 func TestRetiredRecordIdentityCommands(t *testing.T) {
 	t.Setenv("ONES_DATABASE_URL", "")
-	for _, command := range []string{"inspect-record-ids", "backfill-record-ids", "backfill-record-refs"} {
+	for _, command := range []string{"inspect-record-ids", "backfill-record-ids", "backfill-record-refs", "bootstrap-local"} {
 		if err := run([]string{command}); err == nil || !strings.HasPrefix(err.Error(), "usage: ones") {
 			t.Errorf("retired command %s should be rejected before database configuration, got %v", command, err)
 		}

@@ -137,7 +137,7 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 		return SavedView{}, err
 	}
 	view.Revision = 1
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_views (tenant_id, project_id, id, created_by, visibility, revision, settings, access_mode)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_views (tenant_id, project_id, id, created_by_member_id, visibility, revision, settings, access_mode)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		actor.TenantID, projectID, view.ID, actor.MemberID, view.Visibility, view.Revision, string(data), access.Mode); err != nil {
 		return SavedView{}, err

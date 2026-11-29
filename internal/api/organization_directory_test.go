@@ -82,7 +82,7 @@ func doOrganizationDirectoryRequest(server http.Handler, method, path, token, bo
 
 func TestOrganizationDirectoryTransport(t *testing.T) {
 	data := &organizationDirectoryHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const replace = `{"revision":0,"departments":[{"key":"production","name":"制作","active":true,"memberIds":["member"]},{"key":"review","name":"审核","parentKey":"production","active":false,"memberIds":[]}]}`
 	search := organizationDepartmentSearchPath + "?name=" + url.QueryEscape(" 审核 ")
 	for _, target := range []struct{ method, path, body string }{
@@ -129,7 +129,7 @@ func TestOrganizationDirectoryTransport(t *testing.T) {
 
 func TestOrganizationDirectoryReportingLinesTransport(t *testing.T) {
 	data := &organizationDirectoryHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const pair = `[{"memberId":"member-a","managerId":"manager-a"}]`
 	empty := []store.OrganizationReportingLine{}
 	clearBody, err := json.Marshal(store.OrganizationDirectoryInput{
@@ -163,7 +163,7 @@ func TestOrganizationDirectoryReportingLinesTransport(t *testing.T) {
 
 func TestOrganizationDirectoryRejectsInvalidShape(t *testing.T) {
 	data := &organizationDirectoryHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, body := range []string{
 		`{"departments":[]}`,
 		`{"revision":null,"departments":[]}`,
@@ -234,7 +234,7 @@ func (s *organizationGroupHTTPStore) UpdateSpaceUserGroup(_ context.Context, _ s
 
 func TestPermissionGroupDepartmentAssignmentsTransport(t *testing.T) {
 	data := &organizationGroupHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const update = `{"revision":1,"name":"review","active":true,"memberIds":[]`
 	const department = `,"departmentIds":["` + testOrganizationDepartmentID + `"]`
 	for _, group := range []struct{ path, spaceID string }{

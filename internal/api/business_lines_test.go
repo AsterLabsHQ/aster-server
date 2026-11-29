@@ -91,7 +91,7 @@ func serveBusinessLineRequest(server http.Handler, method, path, token, body str
 func TestUpdateRecordRoleAppearanceTransport(t *testing.T) {
 	const path = "/open/v1/projects/project-a/records/" + httpTestRecordID
 	data := &businessLineHTTPStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, overrides := range []string{`null`, `{}`, `{"qa":"false"}`, `{"qa":null}`, `{"qa":false,"qa":true}`, `{"bad key":false}`} {
 		body := `{"revision":1,"roleAppearanceOverrides":` + overrides + `}`
 		res := serveBusinessLineRequest(server, http.MethodPatch, path, "", body)
@@ -127,7 +127,7 @@ func TestBusinessLineDirectoryIdentity(t *testing.T) {
 		{http.MethodGet, projectPath, oauthTestAccessToken, "project-a", `"items":[]`, http.StatusOK, true},
 	} {
 		data := &businessLineHTTPStore{}
-		response := serveBusinessLineRequest(testServer(t, data, false), tc.method, tc.path, tc.token, "")
+		response := serveBusinessLineRequest(testServer(t, data), tc.method, tc.path, tc.token, "")
 		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.bodyPart) ||
 			data.resource != tc.resource || data.actor.IsApplication() != tc.application {
 			t.Errorf("%s %s returned %d: %s; store recorded %q, %+v", tc.method, tc.path, response.Code, response.Body, data.resource, data.actor)
@@ -139,7 +139,7 @@ func TestBusinessLineDirectoryReplacement(t *testing.T) {
 	const path = "/open/v1/spaces/space-a/business-lines"
 	const item = `{"id":"root","name":"Root","position":0,"active":false,"routingKey":"deliverable-v1"}`
 	data := &businessLineHTTPStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	put := func(body string) *httptest.ResponseRecorder {
 		return serveBusinessLineRequest(server, http.MethodPut, path, "", body)
 	}
@@ -200,7 +200,7 @@ func TestCreateRecordBusinessLineDirectoryRevision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{}
 			body := `{"typeId":"issue","title":"X"` + tc.suffix + "}"
-			response := serveBusinessLineRequest(testServer(t, data, true), http.MethodPost, path, "", body)
+			response := serveBusinessLineRequest(signedInTestServer(t, data), http.MethodPost, path, "", body)
 			if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.code) {
 				t.Fatalf("returned %d: %s", response.Code, response.Body)
 			}
@@ -239,7 +239,7 @@ func TestCreateRecordBusinessLineDefaultTransport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{}
 			body := `{"typeId":"issue","title":"X",` + tc.fields + `}`
-			response := serveBusinessLineRequest(testServer(t, data, true), http.MethodPost, path, "", body)
+			response := serveBusinessLineRequest(signedInTestServer(t, data), http.MethodPost, path, "", body)
 			if response.Code != tc.status {
 				t.Fatalf("returned %d: %s", response.Code, response.Body)
 			}
@@ -272,7 +272,7 @@ func TestBusinessLineCreateFormTransport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{createForm: tc.policy}
-			response := serveBusinessLineRequest(testServer(t, data, false), http.MethodGet, path, oauthTestAccessToken, "")
+			response := serveBusinessLineRequest(testServer(t, data), http.MethodGet, path, oauthTestAccessToken, "")
 			if response.Code != http.StatusOK || data.resource != "project-a/item-a" || !data.actor.IsApplication() ||
 				(tc.want != "" && !strings.Contains(response.Body.String(), tc.want)) ||
 				(tc.want == "" && strings.Contains(response.Body.String(), `"businessLine":`)) {
@@ -304,7 +304,7 @@ func TestBusinessLineRecordTransport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &businessLineHTTPStore{}
-			response := serveBusinessLineRequest(testServer(t, data, true), tc.method, tc.path, "", tc.body)
+			response := serveBusinessLineRequest(signedInTestServer(t, data), tc.method, tc.path, "", tc.body)
 			if response.Code != tc.status || data.resource != tc.resource || (data.assignment == nil) != tc.omitted {
 				t.Fatalf("returned %d: %s; store recorded %+v", response.Code, response.Body, data)
 			}

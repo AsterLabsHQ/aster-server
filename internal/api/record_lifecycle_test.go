@@ -38,7 +38,7 @@ func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor store.Princi
 
 func TestWorkItemArchiveCommands(t *testing.T) {
 	data := &lifecycleTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const record = "/open/v1/projects/project/records/" + httpTestRecordID
 	for _, body := range []string{`{}`, `{"revision":0}`, `{"revision":1,"archived":true}`, `{"revision":null}`} {
 		req := httptest.NewRequest(http.MethodPost, record+":archive", strings.NewReader(body))
@@ -64,7 +64,7 @@ func TestWorkItemArchiveCommands(t *testing.T) {
 
 func TestWorkItemArchiveAndHistoryPagination(t *testing.T) {
 	data := &lifecycleTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const records = "/open/v1/projects/project/records"
 	for _, suffix := range []string{"?limit=0", "?limit=101", "?cursor=x&cursor=y", "?cursor=%ZZ"} {
 		res := httptest.NewRecorder()

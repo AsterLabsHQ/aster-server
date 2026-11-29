@@ -94,7 +94,9 @@ func requireApplicationTenantAdmin(ctx context.Context, tx *sql.Tx, actor Princi
 	var allowed bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_admins a
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (a.tenant_id, a.member_id)
-		WHERE a.tenant_id = $1 AND a.member_id = $2 AND m.disabled_at IS NULL)`,
+		LEFT JOIN users u ON u.id = m.user_id
+		WHERE a.tenant_id = $1 AND a.member_id = $2 AND m.disabled_at IS NULL
+		AND (m.user_id IS NULL OR u.status = 'active'))`,
 		actor.TenantID, actor.MemberID).Scan(&allowed)
 	if err == nil && !allowed {
 		return denied

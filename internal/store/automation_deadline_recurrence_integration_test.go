@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -38,8 +36,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "循环日期执行者", "editor", scopes)
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	request := func(method, route string, body any, want int) []byte {
 		t.Helper()
 		var content []byte

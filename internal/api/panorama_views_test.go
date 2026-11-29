@@ -11,7 +11,7 @@ import (
 )
 
 func TestPanoramaViewHTTPValidation(t *testing.T) {
-	server := testServer(t, &testStore{}, true)
+	server := signedInTestServer(t, &testStore{})
 	const views = "/open/v1/panorama-views"
 	const query = views + "/panorama/records:query"
 	cases := []struct {
@@ -85,7 +85,7 @@ func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ store.P
 
 func TestPanoramaQueryPassesExactOperandsToStore(t *testing.T) {
 	data := &panoramaQueryTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	request := httptest.NewRequest(http.MethodPost, "/open/v1/panorama-views/panorama/records:query", strings.NewReader(
 		`{"filter":{"all":[{"fieldId":"estimate","operator":"gte","value":9007199254740993.01}]},"groupColumnId":"delivery","sortColumnId":"estimate","sortDirection":"desc","skipViewDefaults":true}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -117,7 +117,7 @@ func TestPanoramaViewDefaultOperationsInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &panoramaQueryTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			request := httptest.NewRequest(http.MethodPut, "/open/v1/panorama-views/panorama", strings.NewReader(tc.body))
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestPanoramaViewWorkloadTimelineDefaultsInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &panoramaQueryTestStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			response := sendPanoramaMetricRequest(t, server, tc.method, tc.path, tc.body, testToken, tc.status)
 			if !tc.check(data.viewInput) {
 				t.Fatalf("request returned %d: %s, captured %+v", response.Code, response.Body, data.viewInput)

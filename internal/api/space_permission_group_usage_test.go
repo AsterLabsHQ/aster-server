@@ -33,7 +33,7 @@ func (s *spacePermissionGroupUsageHTTPStore) SpacePermissionGroupUsage(_ context
 func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 	const path = "/open/v1/spaces/space-a/permission-groups/group-a/usage"
 	data := &spacePermissionGroupUsageHTTPStore{page: store.PermissionGroupUsagePage{GroupID: "group-a", NextCursor: "next-a"}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

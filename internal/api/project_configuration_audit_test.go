@@ -44,7 +44,7 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 	const listPath = "/open/v1/projects/project-a/configuration-audit"
 	const detailPath = listPath + "/audit-event-a"
 	data := &projectConfigurationAuditHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

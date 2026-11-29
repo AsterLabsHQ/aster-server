@@ -15,7 +15,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	otherAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	spaceMember := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	space, err := repo.CreateSpace(ctx, owner, "保存项目模板的来源空间")
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, otherAdmin.MemberID, "admin")

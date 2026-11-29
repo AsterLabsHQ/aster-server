@@ -72,9 +72,18 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	defer cancel()
 	db, suffix := openWebhookArchiveDatabase(t, ctx, mode)
 	archiveMust(t, store.CheckRuntimeSchema(ctx, db))
-	owner, err := store.LocalBootstrapPrincipal(ctx, db)
-	archiveMust(t, err)
 	repo := store.New(db)
+	var owner store.Principal
+	archiveMust(t, db.QueryRowContext(ctx, `
+		SELECT administrator.tenant_id, administrator.member_id
+		FROM tenants
+		JOIN tenant_admins administrator ON administrator.tenant_id = tenants.id
+		WHERE tenants.slug = $1`, "recovery-"+suffix).Scan(&owner.TenantID, &owner.MemberID))
+	active, err := repo.ActiveTenantMember(ctx, owner)
+	archiveMust(t, err)
+	if !active {
+		t.Fatal("the archive fixture requires its active recovery administrator")
+	}
 	key, err := readWebhookSigningKey()
 	if err != nil || len(key) != 32 {
 		t.Fatal("the archive fixture requires its dedicated signing key")

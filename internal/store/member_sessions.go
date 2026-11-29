@@ -11,10 +11,11 @@ import (
 const MemberSessionTokenPrefix = "ones_member_"
 
 type MemberSession struct {
-	TenantID  string    `json:"tenantId"`
-	MemberID  string    `json:"memberId"`
-	Name      string    `json:"name"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	TenantID    string    `json:"tenantId"`
+	MemberID    string    `json:"memberId"`
+	Name        string    `json:"name"`
+	TenantAdmin bool      `json:"tenantAdmin"`
+	ExpiresAt   time.Time `json:"expiresAt"`
 }
 
 type MemberSessionCredential struct {
@@ -72,12 +73,12 @@ func (s *Store) CreateMemberSession(ctx context.Context, tenantID, issuer, subje
 	digest := sha256.Sum256([]byte(credential.Token))
 	// Lock the member, account and binding in that order before issuing a session.
 	err := target(ctx, `WITH member AS MATERIALIZED (
-		SELECT m.tenant_id, m.id, m.user_id, m.display_name FROM member_oidc_identities identity
+		SELECT m.tenant_id, m.id, m.user_id, m.name FROM member_oidc_identities identity
 		JOIN tenant_members m ON m.user_id = identity.user_id
 		WHERE identity.issuer = $2 AND identity.subject = $3 AND m.tenant_id = $1 AND m.disabled_at IS NULL
 		FOR NO KEY UPDATE OF m
 	), account AS MATERIALIZED (
-		SELECT u.id, u.display_name FROM member JOIN users u ON u.id = member.user_id
+		SELECT u.id, u.name, u.nickname FROM member JOIN users u ON u.id = member.user_id
 		WHERE u.status = 'active' FOR NO KEY UPDATE OF u
 	), binding AS MATERIALIZED (
 		SELECT identity.issuer, identity.subject FROM account
@@ -99,9 +100,10 @@ func (s *Store) CreateMemberSession(ctx context.Context, tenantID, issuer, subje
 		UPDATE member_oidc_identities identity SET last_used_at = GREATEST(identity.last_used_at, created.created_at)
 		FROM binding, created WHERE (identity.issuer, identity.subject) = (binding.issuer, binding.subject)
 	)
-	SELECT member.tenant_id, member.id, COALESCE(member.display_name, account.display_name), created.expires_at
+	SELECT member.tenant_id, member.id, COALESCE(member.name, account.nickname, account.name),
+		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id, a.member_id) = (member.tenant_id, member.id)), created.expires_at
 	FROM member CROSS JOIN account CROSS JOIN created`,
-		tenantID, issuer, subject, digest[:], clientID, providerScope).Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.ExpiresAt)
+		tenantID, issuer, subject, digest[:], clientID, providerScope).Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.TenantAdmin, &credential.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, memberIdentityNotBound()
 	}
@@ -123,10 +125,10 @@ func issuePasswordSession(ctx context.Context, tx *sql.Tx, tenantID, memberID st
 	credential := MemberSessionCredential{Token: newOpaqueCredential(MemberSessionTokenPrefix)}
 	digest := sha256.Sum256([]byte(credential.Token))
 	err := tx.QueryRowContext(ctx, `WITH member AS MATERIALIZED (
-		SELECT m.tenant_id, m.id, m.user_id, m.display_name FROM tenant_members m
+		SELECT m.tenant_id, m.id, m.user_id, m.name FROM tenant_members m
 		WHERE (m.tenant_id, m.id) = ($1, $2) AND m.disabled_at IS NULL FOR NO KEY UPDATE OF m
 	), account AS MATERIALIZED (
-		SELECT u.id, u.display_name FROM member JOIN users u ON u.id = member.user_id
+		SELECT u.id, u.name, u.nickname FROM member JOIN users u ON u.id = member.user_id
 		WHERE u.status = 'active' FOR NO KEY UPDATE OF u
 	), created AS (
 		INSERT INTO member_sessions (digest, tenant_id, member_id, expires_at)
@@ -139,9 +141,10 @@ func issuePasswordSession(ctx context.Context, tx *sql.Tx, tenantID, memberID st
 		UPDATE tenant_members m SET last_login_at = GREATEST(m.last_login_at, created.created_at)
 		FROM member, created WHERE (m.tenant_id, m.id) = (member.tenant_id, member.id)
 	)
-	SELECT member.tenant_id, member.id, COALESCE(member.display_name, account.display_name), created.expires_at
+	SELECT member.tenant_id, member.id, COALESCE(member.name, account.nickname, account.name),
+		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id, a.member_id) = (member.tenant_id, member.id)), created.expires_at
 	FROM member CROSS JOIN account CROSS JOIN created`, tenantID, memberID, digest[:]).
-		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.ExpiresAt)
+		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.TenantAdmin, &credential.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, memberIdentityNotBound()
 	}
@@ -156,13 +159,14 @@ func (s *Store) ResolveMemberSession(ctx context.Context, raw string) (MemberSes
 	digest := sha256.Sum256([]byte(raw))
 	var session MemberSession
 	// A session opened through OIDC lives only as long as the binding it was opened with.
-	err := s.db.QueryRowContext(ctx, `SELECT s.tenant_id, s.member_id, COALESCE(m.display_name, u.display_name), s.expires_at FROM member_sessions s
+	err := s.db.QueryRowContext(ctx, `SELECT s.tenant_id, s.member_id, COALESCE(m.name, u.nickname, u.name),
+		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id, a.member_id) = (m.tenant_id, m.id)), s.expires_at FROM member_sessions s
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (s.tenant_id, s.member_id)
 		JOIN users u ON u.id = m.user_id
 		LEFT JOIN member_oidc_identities identity ON (identity.issuer, identity.subject, identity.user_id) = (s.issuer, s.subject, m.user_id)
 		WHERE s.digest = $1 AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp()
 		AND m.disabled_at IS NULL AND u.status = 'active'
-		AND (s.issuer IS NULL OR (identity.user_id IS NOT NULL AND identity.revoked_at IS NULL))`, digest[:]).Scan(&session.TenantID, &session.MemberID, &session.Name, &session.ExpiresAt)
+		AND (s.issuer IS NULL OR (identity.user_id IS NOT NULL AND identity.revoked_at IS NULL))`, digest[:]).Scan(&session.TenantID, &session.MemberID, &session.Name, &session.TenantAdmin, &session.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSession{}, invalidMemberSession()
 	}

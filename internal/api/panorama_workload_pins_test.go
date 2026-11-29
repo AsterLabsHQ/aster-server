@@ -51,7 +51,7 @@ func TestPanoramaWorkloadViewPinTransport(t *testing.T) {
 	pinnedAt := time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)
 	pin := store.PanoramaWorkloadViewPin{ViewID: "portfolio", SpaceID: "production", Name: "Personnel schedule", PinnedAt: pinnedAt}
 	data := &panoramaWorkloadPinsHTTPStore{pin: pin}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, listPath}, {http.MethodPut, pinPath}, {http.MethodDelete, pinPath},
 	} {

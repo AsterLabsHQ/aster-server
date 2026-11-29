@@ -22,7 +22,7 @@ type TemplateRecycleBinPage struct {
 	NextCursor string                    `json:"nextCursor,omitempty"`
 }
 
-const templateManageableToMember = `(t.space_id IS NULL AND t.created_by = $2) OR EXISTS (
+const templateManageableToMember = `(t.space_id IS NULL AND t.created_by_member_id = $2) OR EXISTS (
 	SELECT 1 FROM space_effective_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (t.tenant_id, t.space_id, $2)
 	AND m.role = 'admin')`
 

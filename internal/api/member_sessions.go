@@ -7,9 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"mime"
-	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -65,23 +63,6 @@ func validSessionCSRF(request *http.Request, sessionToken string) bool {
 
 func isReadMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
-}
-
-func anonymousDemoMutationAllowed(request *http.Request) bool {
-	origins := request.Header.Values("Origin")
-	if len(origins) == 0 {
-		return request.Header.Get("Sec-Fetch-Site") != "cross-site"
-	}
-	if len(origins) != 1 {
-		return false
-	}
-	origin, err := url.Parse(origins[0])
-	if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.User != nil ||
-		origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
-		return false
-	}
-	host := origin.Hostname()
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 }
 
 func authResponseHeaders(ctx kratoshttp.Context) (string, error) {

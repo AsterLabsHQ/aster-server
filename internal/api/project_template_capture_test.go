@@ -89,7 +89,7 @@ func TestProjectTemplateCapturePreviewRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectTemplateCaptureHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(http.MethodGet, projects+tc.projectID+"/template-capture-preview"+tc.query, nil)
 			if tc.token != "" {
 				request.Header.Set("Authorization", "Bearer "+tc.token)
@@ -141,7 +141,7 @@ func TestProjectTemplateCaptureConfirmationRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectTemplateCaptureHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Authorization", "Bearer "+testToken)

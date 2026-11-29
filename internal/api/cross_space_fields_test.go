@@ -24,7 +24,7 @@ func (s *crossSpaceCandidatePreviewTestStore) CrossSpaceFieldCandidates(_ contex
 
 func TestCrossSpaceFieldCandidatePreviewTransport(t *testing.T) {
 	storage := &crossSpaceCandidatePreviewTestStore{}
-	server := testServer(t, storage, true)
+	server := signedInTestServer(t, storage)
 	request := httptest.NewRequest(http.MethodPost,
 		"/open/v1/projects/project-a/record-types/issue/cross-space-fields/batch/candidates",
 		strings.NewReader(`{"sourceValues":{"channel":["web"],"release":null},"sourceLinks":{"roadmap":[{"projectId":"roadmap-project","recordId":"roadmap-a"}]},"workflowId":"deliver","businessLineId":"mobile","sourceTitle":"Draft","limit":2}`))
@@ -45,7 +45,7 @@ func TestCrossSpaceFieldCandidatePreviewTransport(t *testing.T) {
 }
 
 func TestCrossSpaceFieldHTTPValidation(t *testing.T) {
-	server := testServer(t, &crossSpaceHTTPTestStore{}, true)
+	server := signedInTestServer(t, &crossSpaceHTTPTestStore{})
 	const project = "/open/v1/projects/project-a"
 	const candidates = project + "/record-types/issue/cross-space-fields/batch/candidates"
 	const bindings = project + "/cross-space-field-bindings"

@@ -103,20 +103,27 @@ func crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool) (url.Values,
 		return nil, store.CrossSpaceLinkQueryInput{}, false
 	}
 	for key, entries := range values {
-		if key == "limit" || key == "cursor" || (candidates && (key == "relationId" || key == "search") && len(entries) == 1) {
+		if key == "limit" || key == "cursor" {
+			continue
+		}
+		if len(entries) == 1 && (key == "viewId" || key == "sourceId" || (candidates && (key == "relationId" || key == "search"))) {
 			continue
 		}
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated cross-space link query parameter")
 		return nil, store.CrossSpaceLinkQueryInput{}, false
 	}
 	pagination, ok := readRecordPageValues(ctx, values, 1024)
-	return values, store.CrossSpaceLinkQueryInput{Limit: pagination.Limit, Cursor: pagination.Cursor}, ok
+	return values, store.CrossSpaceLinkQueryInput{Limit: pagination.Limit, Cursor: pagination.Cursor,
+		ViewID: values.Get("viewId"), SourceID: values.Get("sourceId")}, ok
 }
 
 func (s service) listCrossSpaceRecordLinks(ctx kratoshttp.Context, actor store.Principal) error {
-	_, input, ok := crossSpaceRecordQuery(ctx, false)
+	query, input, ok := crossSpaceRecordQuery(ctx, false)
 	if !ok {
 		return nil
+	}
+	if !validViewSourceQuery(query) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_view_id", "supply a valid viewId and sourceId")
 	}
 	vars := ctx.Vars()
 	result, err := s.storage.ListCrossSpaceRecordLinks(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
@@ -131,10 +138,18 @@ func (s service) listCrossSpaceLinkCandidates(ctx kratoshttp.Context, actor stor
 	if !ok {
 		return nil
 	}
-	if !validIdentifier(query.Get("relationId")) {
+	if query.Has("viewId") || query.Has("sourceId") {
+		if query.Has("relationId") {
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply either viewId or relationId")
+		}
+		if !validViewSourceQuery(query) {
+			return writeError(ctx, http.StatusBadRequest, "invalid_view_id", "supply a valid viewId and sourceId")
+		}
+	} else if !validIdentifier(query.Get("relationId")) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_relation_id", "supply a valid relationId")
 	}
-	input := store.CrossSpaceCandidateQueryInput{RelationID: query.Get("relationId"), Search: query.Get("search"), Limit: paging.Limit, Cursor: paging.Cursor}
+	input := store.CrossSpaceCandidateQueryInput{RelationID: query.Get("relationId"), ViewID: paging.ViewID, SourceID: paging.SourceID, Search: query.Get("search"),
+		Limit: paging.Limit, Cursor: paging.Cursor}
 	vars := ctx.Vars()
 	result, err := s.storage.ListCrossSpaceLinkCandidates(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
 	if err != nil {
@@ -151,6 +166,11 @@ func (s service) createCrossSpaceRecordLink(ctx kratoshttp.Context, actor store.
 	if input.Field != nil && !validCrossSpaceFieldLinkGuard(*input.Field) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_cross_space_field_guard", "supply a valid fieldId and project revisions")
 	}
+	if input.View != nil {
+		if err := input.View.Validate(); err != nil {
+			return s.storeError(ctx, actor.RequestID, err)
+		}
+	}
 	vars := ctx.Vars()
 	result, err := s.storage.CreateCrossSpaceRecordLink(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
 	if err != nil {
@@ -160,11 +180,21 @@ func (s service) createCrossSpaceRecordLink(ctx kratoshttp.Context, actor store.
 }
 
 func validateCreateCrossSpaceRecordLinkJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "relationId", "targetProjectId", "targetRecordId", "field"); err != nil {
+	if err := validateObjectProperties(raw, "relationId", "targetProjectId", "targetRecordId", "field", "view"); err != nil {
 		return err
 	}
+	var properties map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &properties); err != nil {
+		return err
+	}
+	if properties["view"] != nil && (properties["relationId"] != nil || properties["field"] != nil) {
+		return errors.New("view guard is exclusive with a direct relation and field guard")
+	}
 	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
-		if name == "field" {
+		switch name {
+		case "view":
+			return validateCrossSpaceRelatedViewGuardJSON(value)
+		case "field":
 			if err := validateObjectProperties(value, "fieldId", "expectedConfigRevision", "expectedCrossSpaceFieldBindingsRevision"); err != nil {
 				return err
 			}
@@ -178,6 +208,21 @@ func validateCreateCrossSpaceRecordLinkJSON(raw []byte) error {
 		}
 		return nil
 	})
+}
+
+func validateCrossSpaceRelatedViewGuardJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "viewId", "sourceId", "snapshot", "expectedConfigRevision",
+		"expectedCrossSpaceFieldBindingsRevision", "expectedRelationRevision"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if len(fields) != 6 {
+		return errors.New("view guard requires a view ID, source ID, snapshot and all three revisions")
+	}
+	return nil
 }
 
 func (s service) deleteCrossSpaceRecordLink(ctx kratoshttp.Context, actor store.Principal) error {

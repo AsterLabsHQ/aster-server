@@ -75,6 +75,7 @@ type SpaceField struct {
 	ID             string               `json:"id"`
 	Key            string               `json:"key"`
 	Name           string               `json:"name"`
+	HelpText       string               `json:"helpText,omitempty"`
 	Kind           string               `json:"kind"`
 	Options        []Option             `json:"options,omitempty"`
 	Children       []CompoundFieldChild `json:"children,omitempty"`
@@ -122,9 +123,40 @@ type SpaceDetailLayout struct {
 }
 
 type SpaceDetailTab struct {
-	ID     string             `json:"id"`
-	Name   string             `json:"name"`
-	Groups []SpaceDetailGroup `json:"groups"`
+	ID           string                   `json:"id"`
+	Name         string                   `json:"name"`
+	Groups       []SpaceDetailGroup       `json:"groups"`
+	RelatedViews []SpaceDetailRelatedView `json:"relatedViews,omitempty"`
+}
+
+type SpaceDetailRelatedView struct {
+	ID      string                         `json:"id"`
+	Name    string                         `json:"name"`
+	Sources []SpaceDetailRelatedViewSource `json:"sources"`
+	Columns []SpaceRelatedViewColumn       `json:"columns"`
+}
+
+type SpaceDetailRelatedViewSource struct {
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	RelationID        string             `json:"relationId,omitempty"`
+	Direction         string             `json:"direction,omitempty"`
+	CrossSpaceFieldID string             `json:"crossSpaceFieldId,omitempty"`
+	Filter            *RecordQueryFilter `json:"filter,omitempty"`
+}
+
+type SpaceRelatedViewColumn struct {
+	Kind      string                          `json:"kind"`
+	ID        string                          `json:"id,omitempty"`
+	Name      string                          `json:"name,omitempty"`
+	FieldKind string                          `json:"fieldKind,omitempty"`
+	Mappings  []SpaceRelatedViewColumnMapping `json:"mappings,omitempty"`
+}
+
+type SpaceRelatedViewColumnMapping struct {
+	SourceID string `json:"sourceId"`
+	FieldID  string `json:"fieldId,omitempty"`
+	FieldKey string `json:"fieldKey,omitempty"`
 }
 
 type SpaceDetailGroup struct {
@@ -158,7 +190,7 @@ type SpaceRelease struct {
 }
 
 func (field SpaceField) asProjectField(required bool) Field {
-	return Field{ID: field.ID, Key: field.Key, Name: field.Name, Kind: field.Kind, Required: required, Options: field.Options,
+	return Field{ID: field.ID, Key: field.Key, Name: field.Name, HelpText: field.HelpText, Kind: field.Kind, Required: required, Options: field.Options,
 		Children: field.Children, CompoundLayout: field.CompoundLayout, Formula: field.Formula}
 }
 
@@ -219,6 +251,7 @@ func normalizeSpaceConfiguration(config *SpaceConfiguration) error {
 		if err := normalizeFields(&kind); err != nil {
 			return err
 		}
+		field.HelpText = kind.Fields[0].HelpText
 		field.Options = kind.Fields[0].Options
 		field.Children, field.CompoundLayout = kind.Fields[0].Children, kind.Fields[0].CompoundLayout
 	}

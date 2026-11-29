@@ -52,7 +52,7 @@ func TestTemplateRecycleBinTransport(t *testing.T) {
 		restore = list + "/" + id + ":restore"
 	)
 	data := &templateRecycleHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	for _, route := range []struct{ method, path, body string }{
 		{http.MethodGet, list, ""},
 		{http.MethodDelete, delete + "?revision=4", ""},

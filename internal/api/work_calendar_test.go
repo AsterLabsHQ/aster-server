@@ -11,7 +11,7 @@ import (
 )
 
 func TestWorkCalendarAndScheduleRequestValidation(t *testing.T) {
-	server := testServer(t, &testStore{}, true)
+	server := signedInTestServer(t, &testStore{})
 	const calendar = "/open/v1/tenant/work-calendar"
 	const taskTemplate = "/open/v1/projects/project/records/" + httpTestRecordID + "/task-templates/template"
 	for _, tc := range []struct{ method, path, body string }{
@@ -73,7 +73,7 @@ func (s *workCalendarHTTPStore) PreviewTenantWorkCalendar(_ context.Context, _ s
 
 func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 	repo := &workCalendarHTTPStore{current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []store.WorkCalendarRule{}}}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	const route = "/open/v1/tenant/work-calendar"
 	const input = `{"revision":0,"workingWeekdays":[1]`
 	for _, invalid := range []string{
@@ -112,7 +112,7 @@ func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 
 func TestWorkCalendarDailyLimitTransport(t *testing.T) {
 	repo := &workCalendarHTTPStore{current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []store.WorkCalendarRule{}}}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	const route = "/open/v1/tenant/work-calendar"
 	const input = `{"revision":0,"workingWeekdays":[1]`
 	const preview = `{"startDate":"2026-01-04","endDate":"2026-01-05","calendar":`

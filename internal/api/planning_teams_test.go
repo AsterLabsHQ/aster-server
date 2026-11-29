@@ -71,7 +71,7 @@ func samplePlanningTeam() store.PlanningTeam {
 
 func TestPlanningTeamDirectoryTransport(t *testing.T) {
 	data := &planningTeamHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const details = testPlanningTeamPath + "/" + testPlanningTeamID
 	const create = `{"name":"Delivery","visibility":"members","memberIds":["roster-member"],"spaceIds":["home"]}`
 	const update = `{"name":"Delivery","visibility":"members","departmentIds":["` + testOtherPlanningTeamID + `"],"spaceIds":["home"],"revision":1,"active":false}`
@@ -156,7 +156,7 @@ func TestPlanningTeamDirectoryTransport(t *testing.T) {
 
 func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"

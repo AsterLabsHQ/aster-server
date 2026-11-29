@@ -9,8 +9,6 @@ import (
 	"slices"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -131,8 +129,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 	}
 	paused, err := repo.PauseAutomationRule(ctx, admin, project.ID, first.rule.ID, first.rule.Revision)
 	must(t, err)
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	request := func(method, route string, body []byte, status int) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, "/open/v1/projects/"+project.ID+route, bytes.NewReader(body))

@@ -17,7 +17,7 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "identity-admin"}
-	otherAdmin := bootstrapLocalTestPrincipal(t, db)
+	otherAdmin := otherTenantAdmin(t, db)
 	otherAdmin.RequestID = "identity-other-admin"
 	principal := func(member store.TenantMember) store.Principal {
 		return store.Principal{TenantID: member.TenantID, MemberID: member.ID, RequestID: "identity-" + member.ID}
@@ -235,7 +235,7 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	rejectToken(strings.Replace(personToken.Token, store.MemberAccessTokenPrefix, store.MemberSessionTokenPrefix, 1))
 	rejectToken(personToken.Token[:len(personToken.Token)-1] + "!")
 
-	// Suspending a member silences sessions and tokens; only tokens return when the member resumes.
+	// Pausing a tenant agent temporarily disables its tokens. Suspending a global account revokes its credentials.
 	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, false)
 	must(t, err)
 	rejectToken(agentToken.Token)
@@ -246,6 +246,8 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	if _, err := repo.ResolveMemberAccessToken(ctx, agentToken.Token); err != nil {
 		t.Fatalf("resuming the agent did not restore its token: %v", err)
 	}
+	pending, err := repo.IssuePasswordSetup(ctx, admin, person.ID)
+	must(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'suspended', suspended_at = clock_timestamp()
 		WHERE id = (SELECT user_id FROM user_password_logins WHERE login = 'lin.chen')`)
 	must(t, err)
@@ -257,16 +259,22 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 		WHERE id = (SELECT user_id FROM user_password_logins WHERE login = 'lin.chen')`)
 	must(t, err)
 	rejectSession(recovered.Token)
-	if _, err := repo.ResolveMemberAccessToken(ctx, personToken.Token); err != nil {
-		t.Fatalf("reactivating the account did not restore its token: %v", err)
-	}
+	rejectToken(personToken.Token)
+	_, err = repo.PasswordSetupInvitation(ctx, pending.Token)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = repo.CompletePasswordSetup(ctx, pending.Token, replacement)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	newPersonToken, err := repo.IssueMemberAccessToken(ctx, principal(person), person.ID, store.IssueMemberAccessTokenInput{Name: "新令牌"})
+	must(t, err)
+	_, err = repo.ResolveMemberAccessToken(ctx, newPersonToken.Token)
+	must(t, err)
 	_, err = repo.SetTenantMemberActive(ctx, admin, person.ID, false)
 	must(t, err)
 	_, err = login("lin.chen", password, "")
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, err = repo.IssuePasswordSetup(ctx, admin, person.ID)
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_inactive")
-	rejectToken(personToken.Token)
+	rejectToken(newPersonToken.Token)
 
 	// Revocation is final and idempotent; expiry needs no action.
 	must(t, repo.RevokeMemberAccessToken(ctx, principal(agent), agent.ID, agentToken.ID))
@@ -294,6 +302,10 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 		Issuer: "https://identity.example.test/ones", Subject: "identity-shared"}
 	local, err := repo.CreateTenantMember(ctx, admin, shared)
 	must(t, err)
+	firstSharedSetup, err := repo.IssuePasswordSetup(ctx, admin, local.ID)
+	must(t, err)
+	localSession, err := repo.CompletePasswordSetup(ctx, firstSharedSetup.Token, password)
+	must(t, err)
 	sharedSetup, err := repo.IssuePasswordSetup(ctx, admin, local.ID)
 	must(t, err)
 	_, err = repo.CreateTenantMember(ctx, otherAdmin, shared)
@@ -314,10 +326,12 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 		_, err = repo.SetTenantMemberLogin(ctx, actor, memberID, "taken.over")
 		requireDomainError(t, err, http.StatusConflict, "account_spans_tenants")
 	}
-	// The link issued while the account was still local stays the holder's own to use.
-	if _, err := repo.CompletePasswordSetup(ctx, sharedSetup.Token, password); err != nil {
-		t.Fatalf("the invited person could not finish their own setup: %v", err)
-	}
+	_, err = repo.PasswordSetupInvitation(ctx, sharedSetup.Token)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = repo.CompletePasswordSetup(ctx, sharedSetup.Token, replacement)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = repo.ResolveMemberSession(ctx, localSession.Token)
+	must(t, err)
 	_, err = login("zhou.yuan", password, "")
 	requireDomainError(t, err, http.StatusConflict, "tenant_selection_required")
 	chosen, err := login("zhou.yuan", password, foreign.TenantID)
@@ -325,6 +339,28 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	if chosen.TenantID != foreign.TenantID || chosen.MemberID != foreign.ID {
 		t.Fatalf("the login entered the wrong organization: %+v", chosen)
 	}
+	operatorRecovery, err := repo.OperatorPasswordSetup(ctx, local.TenantID, local.ID)
+	must(t, err)
+	_, err = repo.CompletePasswordSetup(ctx, operatorRecovery.Token, replacement)
+	must(t, err)
+	rejectSession(chosen.Token)
+
+	issuer, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "另一位管理员", Login: "another-admin"})
+	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, issuer.ID))
+	target, err := repo.CreateTenantMember(ctx, admin, store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "新成员", Login: "another-member"})
+	must(t, err)
+	issuerSetup, err := repo.IssuePasswordSetup(ctx, principal(issuer), target.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM tenant_admins WHERE (tenant_id, member_id) = ($1, $2)`, issuer.TenantID, issuer.ID)
+	must(t, err)
+	_, err = repo.PasswordSetupInvitation(ctx, issuerSetup.Token)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = repo.CompletePasswordSetup(ctx, issuerSetup.Token, password)
+	requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	_, err = login(*target.Login, password, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
+
 	var passwordSessions int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_sessions WHERE issuer IS NULL AND subject IS NULL`).Scan(&passwordSessions))
 	if passwordSessions < 6 {

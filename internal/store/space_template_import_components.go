@@ -232,6 +232,20 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 						group.FieldIDs[k] = rewrite(spaceDefinitionField, fieldID)
 					}
 				}
+				for j := range tab.RelatedViews {
+					view := &tab.RelatedViews[j]
+					for k := range view.Sources {
+						source := &view.Sources[k]
+						source.RelationID = rewrite(spaceDefinitionRelation, source.RelationID)
+						source.Filter = cloneRecordFilter(source.Filter, func(id string) string { return rewrite(spaceDefinitionField, id) })
+					}
+					for k := range view.Columns {
+						for l := range view.Columns[k].Mappings {
+							mapping := &view.Columns[k].Mappings[l]
+							mapping.FieldID = rewrite(spaceDefinitionField, mapping.FieldID)
+						}
+					}
+				}
 			}
 			value.DetailLayout = layout
 		}

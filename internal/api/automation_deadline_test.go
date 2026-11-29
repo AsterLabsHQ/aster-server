@@ -53,7 +53,7 @@ func TestAutomationPreviewSelectorJSON(t *testing.T) {
 	} {
 		t.Run(input.name, func(t *testing.T) {
 			data := &deadlineAutomationTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/automation-rules/rule:preview", strings.NewReader(input.body))
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -133,7 +133,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 	} {
 		t.Run(endpoint.path, func(t *testing.T) {
 			data := &deadlineAutomationTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			for _, input := range []struct {
 				name, trigger, source, workflowID, nodeID, statusID, fieldID string
 				status                                                       int
@@ -272,7 +272,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 
 func TestAutomationPresetsAreNotSpaceConfigurationMembers(t *testing.T) {
 	const definitions = `{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[],"automationTemplates":[]}`
-	server := testServer(t, &deadlineAutomationTestStore{}, true)
+	server := signedInTestServer(t, &deadlineAutomationTestStore{})
 	for _, input := range []struct{ path, body string }{
 		{"/open/v1/templates/configured/draft", `{"name":"Template","draftRevision":1,"spaceConfiguration":` + definitions + `}`},
 		{"/open/v1/spaces/space/configuration/draft", definitions},

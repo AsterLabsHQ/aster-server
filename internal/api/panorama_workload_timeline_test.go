@@ -47,7 +47,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 			Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
 		}},
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/workload-timeline:query"
 	const dates = `"dateRange":{"startDate":"2026-11-30","endDate":"2026-12-02"}`
 	const personal = `{` + dates + `}`
@@ -174,7 +174,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 
 func TestPanoramaWorkloadTimelineSavedDefaultsTransport(t *testing.T) {
 	data := &panoramaWorkloadTimelineHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/workload-timeline:query"
 	const dates = `"dateRange":{"startDate":"2026-11-30","endDate":"2026-12-02"}`
 	const defaults = `{` + dates + `,"useViewDefaults":true,"search":"Release","limit":12,"cursor":"continue"}`
@@ -210,7 +210,7 @@ func TestPanoramaWorkloadTimelineSavedDefaultsTransport(t *testing.T) {
 
 func TestPanoramaWorkloadTimelineNodeFiltersTransport(t *testing.T) {
 	data := &panoramaWorkloadTimelineHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/workload-timeline:query"
 	const dates = `"dateRange":{"startDate":"2026-11-30","endDate":"2026-12-02"}`
 	const nodeFilters = `"nodeFilters":[{"projectId":"p","typeId":"t","nodeIds":["review","verify"]},{"projectId":"p","typeId":"other","nodeIds":["design"]}]`
@@ -274,7 +274,7 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 		return string(raw)
 	}
 	query := &panoramaWorkloadTimelineHTTPStore{}
-	sendPanoramaMetricRequest(t, testServer(t, query, false), http.MethodPost, testPanoramaMetricView+"/workload-timeline:query",
+	sendPanoramaMetricRequest(t, testServer(t, query), http.MethodPost, testPanoramaMetricView+"/workload-timeline:query",
 		body(store.PanoramaWorkloadTimelineInput{NodeFilters: filters, DateRange: store.PanoramaMetricDateRange{
 			StartDate: "2026-11-30", EndDate: "2026-12-02",
 		}}), testToken, http.StatusOK)
@@ -282,7 +282,7 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 		t.Fatal("query lost max-sized node filters")
 	}
 	view := &panoramaQueryTestStore{}
-	server := testServer(t, view, false)
+	server := testServer(t, view)
 	viewInput := store.PanoramaViewInput{Name: "Full timeline", SpaceID: "space", Visibility: "private", Sources: sources,
 		WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{NodeFilters: filters}}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, "/open/v1/panorama-views", body(viewInput), testToken, http.StatusCreated)

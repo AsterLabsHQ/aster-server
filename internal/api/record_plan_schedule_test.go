@@ -36,7 +36,7 @@ func (s *recordPlanScheduleTestStore) UndoRecordPlanSchedule(_ context.Context, 
 
 func TestRecordPlanScheduleHTTP(t *testing.T) {
 	data := &recordPlanScheduleTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/schedule:"
 	request := func(operation, body string, status int) {
 		t.Helper()

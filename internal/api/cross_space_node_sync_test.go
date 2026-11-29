@@ -42,7 +42,7 @@ func TestCrossSpaceNodeSyncTransport(t *testing.T) {
 	const rulePrefix = `{"expectedRevision":1,"expectedGrantRevision":2,"expectedDefinitionRevision":4,"enabled":true,"rules":[`
 
 	repo := &crossSpaceNodeSyncHTTPTestStore{}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	invalid := []struct{ path, body string }{
 		{grantPath, `{"expectedRevision":0,"enabled":true,"nodes":[{"workflowId":"flow","nodeId":"review","includeSchedule":false}]}`},
 		{grantPath, `{"expectedRevision":0,"expectedDefinitionRevision":1,"enabled":true,"nodes":[{"workflowId":"flow","nodeId":"review"}]}`},

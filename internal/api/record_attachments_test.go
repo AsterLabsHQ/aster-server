@@ -38,7 +38,7 @@ func (s *workItemAttachmentHTTPStore) DownloadWorkItemAttachment(_ context.Conte
 
 func TestWorkItemAttachmentHTTPContract(t *testing.T) {
 	data := &workItemAttachmentHTTPStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/attachments?fileName="
 	for _, tc := range []struct {
 		name        string

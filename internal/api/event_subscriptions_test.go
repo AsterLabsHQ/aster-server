@@ -33,7 +33,7 @@ func (s *eventSubscriptionTestStore) EventSubscriptionEvents(_ context.Context, 
 func TestEventSubscriptionRoutesValidateEndpointAndCursor(t *testing.T) {
 	data := &eventSubscriptionTestStore{}
 	server := kratoshttp.NewServer()
-	if err := Register(server, activeFixtureMemberStore{Store: data}, Config{TenantID: "tenant", MemberID: "member", Demo: true, WebhookSigningKey: bytes.Repeat([]byte{1}, 32)}); err != nil {
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{WebhookSigningKey: bytes.Repeat([]byte{1}, 32)}); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/open/v1/subscriptions"
@@ -48,6 +48,7 @@ func TestEventSubscriptionRoutesValidateEndpointAndCursor(t *testing.T) {
 		{http.MethodGet, path + "/subscription/events?limit=2&cursor=caller-cursor", "", 200, `"nextCursor":"next-cursor"`},
 	} {
 		request := httptest.NewRequest(tc.method, tc.route, strings.NewReader(tc.body))
+		request.Header.Set("Authorization", "Bearer "+testToken)
 		if tc.body != "" {
 			request.Header.Set("Content-Type", "application/json")
 		}

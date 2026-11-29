@@ -17,7 +17,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 	db := openProjectModelTestDBWithTracer(t, ctx, tenantOnboardingPIDTracer{})
 	repo := store.New(db)
 	leader := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	follower := bootstrapLocalTestPrincipal(t, db)
+	follower := otherTenantAdmin(t, db)
 	const issuer, subject = "https://identity.example.test/parallel-onboarding", "shared-new-subject"
 	const leaderName, followerName = "First onboarding name", "Second onboarding name"
 
@@ -115,7 +115,7 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 	), memberships AS (
 		SELECT tenant_id,id FROM tenant_members WHERE user_id IN (SELECT user_id FROM binding)
 	)
-	SELECT (SELECT count(*) FROM users WHERE display_name IN ($3,$4)),
+	SELECT (SELECT count(*) FROM users WHERE name IN ($3,$4)),
 		(SELECT count(*) FROM binding),
 		(SELECT count(*) FROM memberships),
 		(SELECT count(*) FROM memberships WHERE (tenant_id,id) IN (($5,$6),($7,$8)))`,
@@ -125,6 +125,88 @@ func TestConcurrentTenantMemberOnboardingOnPostgres(t *testing.T) {
 	if accounts != 1 || bindings != 1 || memberships != 2 || matchingMemberships != 2 {
 		t.Fatalf("unexpected onboarding rows: accounts=%d bindings=%d memberships=%d expected memberships=%d",
 			accounts, bindings, memberships, matchingMemberships)
+	}
+}
+
+func TestPasswordSetupWaitsForConcurrentTenantAttachmentOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openProjectModelTestDBWithTracer(t, ctx, tenantOnboardingPIDTracer{})
+	repo := store.New(db)
+	local := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	foreign := otherTenantAdmin(t, db)
+	input := store.CreateTenantMemberInput{Kind: store.MemberKindHuman, Name: "Shared person", Login: "shared.person",
+		Issuer: "https://identity.example.test/parallel-password-setup", Subject: "existing-account"}
+	member, err := repo.CreateTenantMember(ctx, local, input)
+	must(t, err)
+	setup, err := repo.IssuePasswordSetup(ctx, local, member.ID)
+	must(t, err)
+	input.Login = ""
+
+	raceCtx, cancelRace := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelRace()
+	barrier, err := db.BeginTx(raceCtx, nil)
+	must(t, err)
+	defer barrier.Rollback()
+	var barrierPID int32
+	must(t, barrier.QueryRowContext(raceCtx, `SELECT pg_backend_pid()`).Scan(&barrierPID))
+	// Stop the new membership just before its transaction can commit.
+	_, err = barrier.ExecContext(raceCtx, `LOCK TABLE tenant_member_audit_events IN SHARE MODE`)
+	must(t, err)
+
+	start := func(run func(context.Context) error) (int32, <-chan error) {
+		t.Helper()
+		pids, result := make(chan int32, 1), make(chan error, 1)
+		go func() { result <- run(context.WithValue(raceCtx, tenantOnboardingPIDKey{}, pids)) }()
+		select {
+		case pid := <-pids:
+			return pid, result
+		case <-raceCtx.Done():
+			t.Fatalf("the request did not reach PostgreSQL: %v", raceCtx.Err())
+		}
+		return 0, nil
+	}
+	waitUntilBlocked := func(pid, blocker int32, result <-chan error) {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var waiting bool
+			must(t, db.QueryRowContext(raceCtx, `SELECT $2 = ANY(pg_blocking_pids($1))`, pid, blocker).Scan(&waiting))
+			if waiting {
+				return
+			}
+			select {
+			case err := <-result:
+				t.Fatalf("request finished before waiting on backend %d: %v", blocker, err)
+			case <-raceCtx.Done():
+				t.Fatalf("request did not wait on backend %d: %v", blocker, raceCtx.Err())
+			case <-ticker.C:
+			}
+		}
+	}
+	onboardingPID, onboarded := start(func(requestCtx context.Context) error {
+		_, err := repo.CreateTenantMember(requestCtx, foreign, input)
+		return err
+	})
+	waitUntilBlocked(onboardingPID, barrierPID, onboarded)
+	redemptionPID, redeemed := start(func(requestCtx context.Context) error {
+		_, err := repo.CompletePasswordSetup(requestCtx, setup.Token, "a sufficiently long password")
+		return err
+	})
+	waitUntilBlocked(redemptionPID, onboardingPID, redeemed)
+	must(t, barrier.Commit())
+	select {
+	case err := <-onboarded:
+		must(t, err)
+	case <-raceCtx.Done():
+		t.Fatal(raceCtx.Err())
+	}
+	select {
+	case err := <-redeemed:
+		requireDomainError(t, err, http.StatusNotFound, "invalid_password_setup")
+	case <-raceCtx.Done():
+		t.Fatal(raceCtx.Err())
 	}
 }
 

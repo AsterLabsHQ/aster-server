@@ -56,6 +56,10 @@ func (*memberSessionTestStore) ActiveTenantMember(context.Context, store.Princip
 	return false, nil
 }
 
+func (*memberSessionTestStore) ResolveMemberAccessToken(context.Context, string) (store.Principal, error) {
+	return store.Principal{}, &store.Error{Code: "invalid_member_access_token", Status: http.StatusUnauthorized}
+}
+
 func (s *memberSessionTestStore) StartMemberLogin(_ context.Context, tenant, issuer string) (store.MemberLoginAttempt, error) {
 	if tenant != s.info.TenantID || issuer != "https://login.example.test" {
 		return store.MemberLoginAttempt{}, errors.New("unexpected tenant or issuer")
@@ -223,56 +227,26 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 	}
 }
 
-func TestDisabledBootstrapCredentialCannotAuthenticate(t *testing.T) {
-	for _, config := range []Config{
-		{TenantID: "tenant", MemberID: "disabled", Demo: true},
-		{TenantID: "tenant", MemberID: "disabled", BearerToken: testToken},
-	} {
-		server := kratoshttp.NewServer()
-		if err := Register(server, &memberSessionTestStore{}, config); err != nil {
-			t.Fatal(err)
-		}
-		request := httptest.NewRequest(http.MethodGet, "/open/v1/event-types", nil)
-		if config.BearerToken != "" {
-			request.Header.Set("Authorization", "Bearer "+config.BearerToken)
+func TestWritesRequireMemberCredentials(t *testing.T) {
+	data := &memberSessionTestStore{}
+	server := kratoshttp.NewServer()
+	if err := Register(server, data, Config{PlainHTTP: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, authorization := range []string{"", "Bearer " + testToken} {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/spaces", strings.NewReader(`{"name":"Private space"}`))
+		request.Header.Set("Content-Type", "application/json")
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
 		}
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, request)
 		if response.Code != http.StatusUnauthorized {
-			t.Fatalf("disabled bootstrap member authenticated: %d", response.Code)
+			t.Fatalf("write without a valid member credential returned %d: %s", response.Code, response.Body)
 		}
 	}
-}
-
-func TestAnonymousDemoRejectsForeignBrowserWrites(t *testing.T) {
-	data := &memberSessionTestStore{}
-	server := testServer(t, data, true)
-	for _, tc := range []struct {
-		origin, site, csrf string
-		want               int
-	}{
-		{"https://outside.example.test", "cross-site", "", 403},
-		{"", "cross-site", "", 403},
-		{"http://localhost:5173", "same-site", "", 201},
-		{"", "", "", 201},
-		{"http://localhost:5173", "same-site", "stale-member-session", 401},
-	} {
-		request := httptest.NewRequest(http.MethodPost, "/open/v1/spaces", strings.NewReader(`{"name":"Origin check"}`))
-		request.Header.Set("Content-Type", "application/json")
-		if tc.origin != "" {
-			request.Header.Set("Origin", tc.origin)
-		}
-		if tc.site != "" {
-			request.Header.Set("Sec-Fetch-Site", tc.site)
-		}
-		if tc.csrf != "" {
-			request.Header.Set("X-CSRF-Token", tc.csrf)
-		}
-		response := httptest.NewRecorder()
-		server.ServeHTTP(response, request)
-		if response.Code != tc.want {
-			t.Fatalf("unexpected result for origin %q: %d", tc.origin, response.Code)
-		}
+	if data.created.MemberID != "" {
+		t.Fatal("unauthenticated request reached the space command")
 	}
 }
 
@@ -301,7 +275,7 @@ func TestHTMLMemberLoginReturnsOnlyToWorkbench(t *testing.T) {
 	if reply.Code != http.StatusSeeOther || reply.Header().Get("Location") != "/" || len(reply.Result().Cookies()) != 2 {
 		t.Fatalf("HTML login did not set the cookie and return to the workbench: %d", reply.Code)
 	}
-	server = testServer(t, data, true)
+	server = signedInTestServer(t, data)
 	request = httptest.NewRequest(http.MethodGet, "/open/v1/auth/oidc/start?tenantId=real-tenant", nil)
 	request.Header.Set("Accept", "text/html")
 	reply = httptest.NewRecorder()

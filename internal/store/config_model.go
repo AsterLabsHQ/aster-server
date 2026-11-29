@@ -373,6 +373,9 @@ func normalizeFields(kind *Type) error {
 			fieldIDs[field.ID] || fieldKeys[field.Key] || !configText(field.Name, 120) {
 			return invalid("invalid_field", "字段的标识、键和名称无效或重复")
 		}
+		if err := normalizeFieldHelpText(&field.HelpText); err != nil {
+			return err
+		}
 		fieldIDs[field.ID], fieldKeys[field.Key] = true, true
 		if err := normalizeFieldKindOptions(field.Kind, field.Options); err != nil {
 			return err
@@ -383,6 +386,14 @@ func normalizeFields(kind *Type) error {
 		if err := normalizeFieldFormula(*field); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func normalizeFieldHelpText(helpText *string) error {
+	*helpText = strings.TrimSpace(*helpText)
+	if *helpText != "" && (!utf8.ValidString(*helpText) || !configText(*helpText, 500)) {
+		return invalid("invalid_field_help_text", "字段填写说明须为有效文本，最多 500 个字符")
 	}
 	return nil
 }

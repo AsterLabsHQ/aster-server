@@ -152,7 +152,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = repo.PreviewProjectPermissions(ctx, store.Principal{TenantID: owner.TenantID, AppID: "test"}, project.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	_, err = repo.PreviewProjectPermissions(ctx, owner, project.ID, store.ProjectPermissionPreviewInput{MemberID: foreign.MemberID, TypeID: "bug"})
 	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
 	_, err = repo.PreviewProjectPermissions(ctx, owner, project.ID, store.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "bug", RecordID: "shot-010"})

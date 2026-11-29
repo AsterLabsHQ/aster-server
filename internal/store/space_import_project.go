@@ -104,11 +104,11 @@ func projectSpaceDraftProjection(tenantID, projectID string, config ProjectConfi
 		spaceType := SpaceType{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled,
 			WorkTimeTracking: kind.WorkTimeTracking, WorkflowIDs: []string{workflowID}, DefaultWorkflowID: workflowID}
 		for _, field := range kind.Fields {
-			definition := SpaceField{ID: field.ID, Key: field.Key, Name: field.Name, Kind: field.Kind, Options: slices.Clone(field.Options),
+			definition := SpaceField{ID: field.ID, Key: field.Key, Name: field.Name, HelpText: field.HelpText, Kind: field.Kind, Options: slices.Clone(field.Options),
 				Children: cloneCompoundChildren(field.Children), CompoundLayout: field.CompoundLayout, Formula: cloneFieldFormula(field.Formula, nil)}
 			if existing, ok := fieldsByID[field.ID]; ok {
 				previous := existing.field
-				if previous.Key != field.Key || previous.Name != field.Name || previous.Kind != field.Kind || !slices.Equal(previous.Options, field.Options) ||
+				if previous.Key != field.Key || previous.Name != field.Name || previous.HelpText != field.HelpText || previous.Kind != field.Kind || !slices.Equal(previous.Options, field.Options) ||
 					previous.CompoundLayout != field.CompoundLayout || !equalCompoundChildren(previous.Children, field.Children) || !reflect.DeepEqual(previous.Formula, field.Formula) {
 					if !impactOnly {
 						return SpaceConfiguration{}, nil, conflict("space_import_field_conflict", fmt.Sprintf(

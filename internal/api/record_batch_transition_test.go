@@ -59,7 +59,7 @@ func serveBatchTransitionRequest(server http.Handler, path, token, body string, 
 
 func TestBatchTransitionMemberRoutes(t *testing.T) {
 	data := &batchTransitionHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	preview := batchTransitionBody + `}`
 	apply := batchTransitionBody + `,"previewHash":"` + batchTransitionHash + `"}`
 	for path, body := range map[string]string{batchTransitionPreviewPath: preview, batchTransitionApplyPath: apply} {
@@ -103,7 +103,7 @@ func TestBatchTransitionMemberRoutes(t *testing.T) {
 
 func TestBatchTransitionRejectsInvalidRequests(t *testing.T) {
 	data := &batchTransitionHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	fields := make(map[string]bool, 81)
 	for index := range 81 {
 		fields[fmt.Sprintf("field-%d", index)] = true

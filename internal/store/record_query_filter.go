@@ -240,6 +240,26 @@ func collectRecordFilterFields(filter RecordQueryFilter, fields []string) []stri
 	return fields
 }
 
+func cloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) string) *RecordQueryFilter {
+	if filter == nil {
+		return nil
+	}
+	copy := *filter
+	if rewriteField != nil && copy.FieldID != "" {
+		copy.FieldID = rewriteField(copy.FieldID)
+	}
+	copy.Value = slices.Clone(copy.Value)
+	copy.All = slices.Clone(copy.All)
+	for i := range copy.All {
+		copy.All[i] = *cloneRecordFilter(&copy.All[i], rewriteField)
+	}
+	copy.Any = slices.Clone(copy.Any)
+	for i := range copy.Any {
+		copy.Any[i] = *cloneRecordFilter(&copy.Any[i], rewriteField)
+	}
+	return &copy
+}
+
 func recordFilterPredicate(filter RecordQueryFilter, fields map[string]recordFilterField, bind func(any) string) (string, error) {
 	return recordFilterPredicateWithReadAccess(filter, fields, bind, recordQueryFieldReadableSQL("filter_field"))
 }

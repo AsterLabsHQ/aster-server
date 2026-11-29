@@ -181,7 +181,7 @@ const spaceConfigurationAuditActorLocal = `space_config_audit_actor_is_local(eve
 const spaceConfigurationAuditColumns = `event.id,event.event_type,event.occurred_at,
 	CASE WHEN NOT ` + spaceConfigurationAuditActorLocal + ` THEN 'cross_space'
 		WHEN event.actor_member_id IS NOT NULL THEN 'member' ELSE 'system' END,
-	COALESCE(member.id,''),COALESCE(member.display_name,actor_user.display_name,''),COALESCE(event.release_revision,0),
+	COALESCE(member.id,''),COALESCE(member.name,actor_user.nickname, actor_user.name,''),COALESCE(event.release_revision,0),
 	COALESCE(event.resource_type,''),COALESCE(event.resource_id,''),COALESCE(event.resource_revision,0)`
 
 const spaceConfigurationAuditFrom = ` FROM space_config_audit_events event

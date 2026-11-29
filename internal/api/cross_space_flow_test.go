@@ -23,7 +23,7 @@ func (s *crossSpaceFlowHTTPTestStore) SetCrossSpaceFlowRules(_ context.Context, 
 
 func TestCrossSpaceFlowTriggerTransport(t *testing.T) {
 	data := &crossSpaceFlowHTTPTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const route = "/open/v1/spaces/space-b/cross-space-relations/relation-a/sync/source_to_target/flow-rules"
 	send := func(source, target string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPut, route, strings.NewReader(

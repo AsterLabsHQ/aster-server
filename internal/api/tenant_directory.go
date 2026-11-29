@@ -29,7 +29,9 @@ func (s service) tenantMember(ctx kratoshttp.Context, actor store.Principal) err
 }
 
 func (s service) createTenantMember(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[store.CreateTenantMemberInput](ctx)
+	input, ok := readJSONWithValidator[store.CreateTenantMemberInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectMembers(raw, true, nil, "nickname")
+	})
 	if !ok {
 		return nil
 	}
@@ -79,7 +81,7 @@ func (s service) updateTenantMemberProfile(ctx kratoshttp.Context, actor store.P
 func validateTenantMemberProfileJSON(raw []byte) error {
 	return validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		if name == "profile" {
-			return validateObjectMembers(value, true, nil, "displayname", "employeeno", "jobtitle",
+			return validateObjectMembers(value, true, nil, "name", "employeeno", "jobtitle",
 				"employmenttype", "workemail", "workphone")
 		}
 		return nil

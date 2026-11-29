@@ -157,16 +157,36 @@ func TestPlanSpaceTemplateImportRewritesDetailLayoutFieldIDs(t *testing.T) {
 	form := &source.Forms[0]
 	form.Context = "detail"
 	source.Types[0].DetailFormID = form.ID
+	source.Types[0].CrossSpaceFields = []SpaceCrossSpaceField{{ID: "supplier-output", Name: "供应方交付物", Contexts: []string{"detail"}}}
+	source.Types[1].FieldBindings = []SpaceFieldBinding{{FieldID: "evidence"}, {FieldID: "importance"}}
+	source.Fields = append(source.Fields, SpaceField{ID: "importance", Key: "importance", Name: "重要度", Kind: "select",
+		Options: []Option{{ID: "high", Label: "高"}}})
+	view := SpaceDetailRelatedView{ID: "outputs", Name: "关联交付物",
+		Sources: []SpaceDetailRelatedViewSource{
+			{ID: "primary", Name: "本项目", RelationID: "delivers", Direction: "outbound",
+				Filter: &RecordQueryFilter{All: []RecordQueryFilter{{FieldID: "importance", Operator: "eq", Value: json.RawMessage(`"high"`)}}}},
+			{ID: "supplier", Name: "供应方项目", CrossSpaceFieldID: "supplier-output"},
+		},
+		Columns: []SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "evidence", Name: "证据", FieldKind: "text",
+			Mappings: []SpaceRelatedViewColumnMapping{{SourceID: "primary", FieldID: "evidence"}, {SourceID: "supplier", FieldKey: "verification"}}}},
+	}
 	form.DetailLayout = &SpaceDetailLayout{Tabs: []SpaceDetailTab{{ID: "overview", Name: "概况", Groups: []SpaceDetailGroup{
 		{ID: "evidence", Name: "证据", FieldIDs: []string{"evidence"}},
-	}}}}
+	}, RelatedViews: []SpaceDetailRelatedView{view}}}}
 	fieldRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "evidence"}
+	filterFieldRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "importance"}
+	relationRef := SpaceDefinitionRef{Kind: spaceDefinitionRelation, ID: "delivers"}
 	target := SpaceConfiguration{Revision: 3,
-		Fields: []SpaceField{{ID: "evidence", Key: "deadline", Name: "截止日期", Kind: "date"}},
+		Fields: []SpaceField{{ID: "evidence", Key: "deadline", Name: "截止日期", Kind: "date"},
+			{ID: "importance", Key: "effort", Name: "工作量", Kind: "number"}},
+		Relations: []Relation{{ID: "delivers", Name: "既有关系", ReverseName: "反向", SourceTypeID: "external", TargetTypeID: "external"}},
+		Types:     []SpaceType{{ID: "external", Key: "external", Name: "外部事项"}},
 	}
 	_, imported, items, err := planSpaceTemplateImport(source, target,
 		[]SpaceDefinitionRef{{Kind: spaceDefinitionType, ID: source.Types[0].ID}},
-		[]SpaceTemplateImportRename{{SpaceDefinitionRef: fieldRef, TargetKey: "record_evidence", TargetName: "工作项证据"}})
+		[]SpaceTemplateImportRename{{SpaceDefinitionRef: fieldRef, TargetKey: "record_evidence", TargetName: "工作项证据"},
+			{SpaceDefinitionRef: relationRef, TargetName: "交付物关联"},
+			{SpaceDefinitionRef: filterFieldRef, TargetKey: "deliverable_importance", TargetName: "交付物重要度"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +198,21 @@ func TestPlanSpaceTemplateImportRewritesDetailLayoutFieldIDs(t *testing.T) {
 	if section.FieldIDs[0] != field.TargetID || imported.Forms[0].Fields[0].FieldID != field.TargetID ||
 		form.DetailLayout.Tabs[0].Groups[0].FieldIDs[0] != fieldRef.ID || section.ID != "evidence" {
 		t.Fatalf("field IDs were not safely remapped in the form and layout: %+v", section)
+	}
+	importedView := imported.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
+	relation := indexSpaceImportPlanItems(items)[relationRef]
+	filterField := indexSpaceImportPlanItems(items)[filterFieldRef]
+	if importedView.Sources[0].RelationID != relation.TargetID || importedView.Sources[0].RelationID == relationRef.ID ||
+		importedView.Columns[1].Mappings[0].FieldID != field.TargetID || view.Columns[1].Mappings[0].FieldID != fieldRef.ID {
+		t.Fatalf("related view dependencies were not safely remapped: %+v (relation %+v)", importedView, relation)
+	}
+	filter := importedView.Sources[0].Filter
+	if filterField.TargetID == filterFieldRef.ID || filter.All[0].FieldID != filterField.TargetID ||
+		string(filter.All[0].Value) != `"high"` || view.Sources[0].Filter.All[0].FieldID != filterFieldRef.ID {
+		t.Fatalf("related view filter references or scoped option values were not safely copied: %+v", filter)
+	}
+	if importedView.Sources[1].CrossSpaceFieldID != "supplier-output" || importedView.Columns[1].Mappings[1].FieldKey != "verification" {
+		t.Fatalf("portable source or field key changed during import: %+v", importedView)
 	}
 	if err := validateSpacePublication(imported); err != nil {
 		t.Fatalf("remapped layout failed publication validation: %v", err)

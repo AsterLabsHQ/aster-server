@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,14 +14,12 @@ func TestCurrentTenantProfileOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
-	must(t, store.BootstrapLocal(ctx, db))
-	local, err := store.LocalBootstrapPrincipal(ctx, db)
-	must(t, err)
+	local := otherTenantAdmin(t, db)
 	profile, err := repo.TenantProfile(ctx, local)
 	must(t, err)
 	id, err := uuid.Parse(profile.ID)
 	must(t, err)
-	if id.Version() != 7 || profile.ID != local.TenantID || profile.Name == "" || profile.Slug != "ones-local" ||
+	if id.Version() != 7 || profile.ID != local.TenantID || profile.Name == "" || !strings.HasPrefix(profile.Slug, "studio-") ||
 		profile.CreatedAt == nil || profile.UpdatedAt == nil || !profile.CreatedAt.Equal(*profile.UpdatedAt) ||
 		profile.CreatedAt.Location() != time.UTC || profile.UpdatedAt.Location() != time.UTC {
 		t.Fatalf("incorrect fresh tenant response: %+v", profile)

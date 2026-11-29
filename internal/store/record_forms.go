@@ -429,7 +429,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 }
 
 func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormField) *SpaceDetailLayout {
-	if layout == nil || len(fields) == 0 {
+	if layout == nil {
 		return nil
 	}
 	visibleFields := make(map[string]bool, len(fields))
@@ -438,14 +438,15 @@ func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormFie
 	}
 	result := &SpaceDetailLayout{}
 	for _, tab := range layout.Tabs {
-		projectedTab := SpaceDetailTab{ID: tab.ID, Name: tab.Name}
+		projectedTab := SpaceDetailTab{ID: tab.ID, Name: tab.Name, Groups: []SpaceDetailGroup{},
+			RelatedViews: projectDetailRelatedViews(tab.RelatedViews)}
 		for _, group := range tab.Groups {
 			group.FieldIDs = filterReleaseItems(group.FieldIDs, func(id string) bool { return visibleFields[id] })
 			if len(group.FieldIDs) != 0 {
 				projectedTab.Groups = append(projectedTab.Groups, group)
 			}
 		}
-		if len(projectedTab.Groups) != 0 {
+		if len(projectedTab.Groups)+len(projectedTab.RelatedViews) != 0 {
 			result.Tabs = append(result.Tabs, projectedTab)
 		}
 	}

@@ -152,7 +152,43 @@ func passwordLoginMember(ctx context.Context, tx *sql.Tx, tenantID, memberID str
 	var userID uuid.UUID
 	err = tx.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2) FOR NO KEY UPDATE`,
 		tenantID, memberID).Scan(&userID)
+	if err == nil {
+		err = requireActiveUserAccount(ctx, tx, userID)
+	}
 	return userID, member, err
+}
+
+// Lock the member before its account, in the same order as both session issuers.
+func lockPasswordSessionAccount(ctx context.Context, tx *sql.Tx, tenantID, memberID string, userID uuid.UUID) error {
+	var id uuid.UUID
+	err := tx.QueryRowContext(ctx, `SELECT user_id FROM tenant_members
+		WHERE (tenant_id, id, user_id) = ($1, $2, $3) AND disabled_at IS NULL FOR NO KEY UPDATE`,
+		tenantID, memberID, userID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return memberIdentityNotBound()
+	}
+	if err != nil {
+		return err
+	}
+	return requireActiveUserAccount(ctx, tx, userID)
+}
+
+func requireActiveUserAccount(ctx context.Context, tx *sql.Tx, userID uuid.UUID) error {
+	active, err := lockUserAccount(ctx, tx, userID)
+	if err == nil && !active {
+		return memberIdentityNotBound()
+	}
+	return err
+}
+
+// The caller holds this lock through credential changes or attaching a tenant membership.
+func lockUserAccount(ctx context.Context, tx *sql.Tx, userID uuid.UUID) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return active, err
 }
 
 // IssuePasswordSetup replaces any outstanding link, so only the newest one can set the password.
@@ -186,6 +222,7 @@ func (s *Store) IssuePasswordSetup(ctx context.Context, actor Principal, memberI
 	return setup, tx.Commit()
 }
 
+// An empty issuer records a link issued by the operator rather than by an administrator.
 func issuePasswordSetup(ctx context.Context, tx *sql.Tx, userID uuid.UUID, tenantID, memberID, issuerMemberID string) (PasswordSetup, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE user_password_setups SET revoked_at = clock_timestamp()
 		WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`, userID); err != nil {
@@ -194,7 +231,7 @@ func issuePasswordSetup(ctx context.Context, tx *sql.Tx, userID uuid.UUID, tenan
 	setup := PasswordSetup{MemberID: memberID, Token: newOpaqueCredential(PasswordSetupTokenPrefix)}
 	digest := sha256.Sum256([]byte(setup.Token))
 	err := tx.QueryRowContext(ctx, `INSERT INTO user_password_setups (digest, user_id, tenant_id, member_id, issued_by_member_id, expires_at)
-		VALUES ($1, $2, $3, $4, $5, clock_timestamp() + interval '72 hours') RETURNING expires_at`,
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), clock_timestamp() + interval '72 hours') RETURNING expires_at`,
 		digest[:], userID, tenantID, memberID, issuerMemberID).Scan(&setup.ExpiresAt)
 	setup.ExpiresAt = setup.ExpiresAt.UTC()
 	return setup, err
@@ -203,19 +240,28 @@ func issuePasswordSetup(ctx context.Context, tx *sql.Tx, userID uuid.UUID, tenan
 const openPasswordSetupSQL = `setup.digest = $1 AND setup.consumed_at IS NULL AND setup.revoked_at IS NULL
 	AND setup.expires_at > clock_timestamp()`
 
+const passwordSetupAuthoritySQL = `(setup.issued_by_member_id IS NULL OR (
+	NOT EXISTS (SELECT 1 FROM tenant_members other WHERE other.user_id = setup.user_id AND other.tenant_id <> setup.tenant_id)
+	AND EXISTS (SELECT 1 FROM tenant_admins admin
+		JOIN tenant_members issuer ON (issuer.tenant_id, issuer.id) = (admin.tenant_id, admin.member_id)
+		LEFT JOIN users account ON account.id = issuer.user_id
+		WHERE (admin.tenant_id, admin.member_id) = (setup.tenant_id, setup.issued_by_member_id)
+		AND issuer.disabled_at IS NULL AND (issuer.user_id IS NULL OR account.status = 'active'))))`
+
 func (s *Store) PasswordSetupInvitation(ctx context.Context, token string) (PasswordSetupInvitation, error) {
 	if !validOpaqueCredential(token, PasswordSetupTokenPrefix) {
 		return PasswordSetupInvitation{}, invalidPasswordSetup()
 	}
 	digest := sha256.Sum256([]byte(token))
 	var invitation PasswordSetupInvitation
-	err := s.db.QueryRowContext(ctx, `SELECT tenant.name, COALESCE(member.display_name, account.display_name), login.login, setup.expires_at
+	err := s.db.QueryRowContext(ctx, `SELECT tenant.name, COALESCE(member.name, account.nickname, account.name), login.login, setup.expires_at
 		FROM user_password_setups setup
 		JOIN user_password_logins login ON login.user_id = setup.user_id
 		JOIN users account ON account.id = setup.user_id
 		JOIN tenant_members member ON (member.tenant_id, member.id) = (setup.tenant_id, setup.member_id)
 		JOIN tenants tenant ON tenant.id = setup.tenant_id
-		WHERE `+openPasswordSetupSQL+` AND member.disabled_at IS NULL AND account.status = 'active'`, digest[:]).
+		WHERE `+openPasswordSetupSQL+` AND `+passwordSetupAuthoritySQL+`
+		AND member.user_id = setup.user_id AND member.disabled_at IS NULL AND account.status = 'active'`, digest[:]).
 		Scan(&invitation.TenantName, &invitation.MemberName, &invitation.Login, &invitation.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PasswordSetupInvitation{}, invalidPasswordSetup()
@@ -237,15 +283,40 @@ func (s *Store) CompletePasswordSetup(ctx context.Context, token, password strin
 		return MemberSessionCredential{}, err
 	}
 	digest := sha256.Sum256([]byte(token))
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return MemberSessionCredential{}, err
 	}
 	defer tx.Rollback()
 	var userID uuid.UUID
 	var tenantID, memberID string
+	var issuerID sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT user_id, tenant_id, member_id, issued_by_member_id FROM user_password_setups setup
+		WHERE `+openPasswordSetupSQL, digest[:]).Scan(&userID, &tenantID, &memberID, &issuerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MemberSessionCredential{}, invalidPasswordSetup()
+	}
+	if err != nil {
+		return MemberSessionCredential{}, err
+	}
+	if err := lockTenantDirectory(ctx, tx, tenantID, true); err != nil {
+		return MemberSessionCredential{}, hidePasswordSetupScope(err)
+	}
+	if err := lockPasswordSessionAccount(ctx, tx, tenantID, memberID, userID); err != nil {
+		return MemberSessionCredential{}, hidePasswordSetupScope(err)
+	}
+	if issuerID.Valid {
+		// The account lock also serializes attaching a membership in another tenant.
+		if err := requireAccountWithinTenant(ctx, tx, tenantID, userID); err != nil {
+			return MemberSessionCredential{}, hidePasswordSetupScope(err)
+		}
+		if err := lockPasswordSetupIssuer(ctx, tx, tenantID, issuerID.String); err != nil {
+			return MemberSessionCredential{}, err
+		}
+	}
+	var consumed bool
 	err = tx.QueryRowContext(ctx, `UPDATE user_password_setups setup SET consumed_at = clock_timestamp()
-		WHERE `+openPasswordSetupSQL+` RETURNING user_id, tenant_id, member_id`, digest[:]).Scan(&userID, &tenantID, &memberID)
+		WHERE `+openPasswordSetupSQL+` AND `+passwordSetupAuthoritySQL+` RETURNING true`, digest[:]).Scan(&consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberSessionCredential{}, invalidPasswordSetup()
 	}
@@ -260,6 +331,34 @@ func (s *Store) CompletePasswordSetup(ctx context.Context, token, password strin
 		return MemberSessionCredential{}, err
 	}
 	return credential, tx.Commit()
+}
+
+func hidePasswordSetupScope(err error) error {
+	var domain *Error
+	if errors.As(err, &domain) {
+		return invalidPasswordSetup()
+	}
+	return err
+}
+
+func lockPasswordSetupIssuer(ctx context.Context, tx *sql.Tx, tenantID, issuerID string) error {
+	var userID uuid.NullUUID
+	err := tx.QueryRowContext(ctx, `SELECT issuer.user_id FROM tenant_admins admin
+		JOIN tenant_members issuer ON (issuer.tenant_id, issuer.id) = (admin.tenant_id, admin.member_id)
+		WHERE (admin.tenant_id, admin.member_id) = ($1, $2) AND issuer.disabled_at IS NULL FOR SHARE OF admin, issuer`,
+		tenantID, issuerID).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalidPasswordSetup()
+	}
+	if err != nil || !userID.Valid {
+		return err
+	}
+	var active bool
+	err = tx.QueryRowContext(ctx, `SELECT status = 'active' FROM users WHERE id = $1 FOR SHARE`, userID.UUID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !active {
+		return invalidPasswordSetup()
+	}
+	return err
 }
 
 // storePasswordHash revokes the account's sessions, sparing only the one that requested the change.
@@ -320,17 +419,6 @@ func (s *Store) PasswordLogin(ctx context.Context, input PasswordLoginInput) (Me
 		return MemberSessionCredential{}, err
 	}
 	defer tx.Rollback()
-	// A password replaced since it was read above no longer signs anyone in.
-	result, err := tx.ExecContext(ctx, `UPDATE user_password_logins SET failed_attempts = 0, locked_until = NULL
-		WHERE user_id = $1 AND password_hash = $2`, userID, hash)
-	if err != nil {
-		return MemberSessionCredential{}, err
-	}
-	if current, err := result.RowsAffected(); err != nil {
-		return MemberSessionCredential{}, err
-	} else if current == 0 {
-		return MemberSessionCredential{}, invalidLoginCredentials()
-	}
 	type membership struct{ tenantID, memberID string }
 	memberships, err := queryRows(ctx, tx, func(row scanner) (membership, error) {
 		var item membership
@@ -348,6 +436,20 @@ func (s *Store) PasswordLogin(ctx context.Context, input PasswordLoginInput) (Me
 	case 1:
 	default:
 		return MemberSessionCredential{}, conflict("tenant_selection_required", "该账号属于多个组织，请指定要登录的组织")
+	}
+	if err := lockPasswordSessionAccount(ctx, tx, memberships[0].tenantID, memberships[0].memberID, userID); err != nil {
+		return MemberSessionCredential{}, err
+	}
+	// A login renamed or password replaced since verification no longer grants access.
+	result, err := tx.ExecContext(ctx, `UPDATE user_password_logins SET failed_attempts = 0, locked_until = NULL
+		WHERE user_id = $1 AND password_hash = $2 AND login = $3 AND (locked_until IS NULL OR locked_until <= clock_timestamp())`, userID, hash, login)
+	if err != nil {
+		return MemberSessionCredential{}, err
+	}
+	if current, err := result.RowsAffected(); err != nil {
+		return MemberSessionCredential{}, err
+	} else if current == 0 {
+		return MemberSessionCredential{}, invalidLoginCredentials()
 	}
 	credential, err := issuePasswordSession(ctx, tx, memberships[0].tenantID, memberships[0].memberID)
 	if err != nil {
@@ -394,6 +496,9 @@ func (s *Store) ChangePassword(ctx context.Context, actor Principal, sessionToke
 		return err
 	}
 	defer tx.Rollback()
+	if err := lockPasswordSessionAccount(ctx, tx, actor.TenantID, actor.MemberID, userID); err != nil {
+		return err
+	}
 	var unchanged bool
 	if err := tx.QueryRowContext(ctx, `SELECT password_hash = $2 FROM user_password_logins WHERE user_id = $1 FOR UPDATE`,
 		userID, stored.String).Scan(&unchanged); err != nil {

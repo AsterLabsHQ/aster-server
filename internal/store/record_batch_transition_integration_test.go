@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -115,20 +113,17 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	}
 
 	const headerKey = "Idempotency-Key"
-	const token = "batch-transition-http-fixture-token"
-	serverFor := func(actor store.Principal) *kratoshttp.Server {
+	serverFor := func(actor store.Principal) http.Handler {
 		t.Helper()
-		server := kratoshttp.NewServer()
-		must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: actor.TenantID, MemberID: actor.MemberID, BearerToken: token}))
+		server := memberAPI(t, repo, actor)
 		return server
 	}
 	editorServer, ownerServer, viewerServer := serverFor(editor), serverFor(owner), serverFor(viewer)
-	send := func(server *kratoshttp.Server, suffix string, input store.RecordBatchTransitionInput, key string, status int, output any) string {
+	send := func(server http.Handler, suffix string, input store.RecordBatchTransitionInput, key string, status int, output any) string {
 		t.Helper()
 		inputJSON, err := json.Marshal(input)
 		must(t, err)
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records/batch-transition:"+suffix, bytes.NewReader(inputJSON))
-		request.Header.Set("Authorization", "Bearer "+token)
 		request.Header.Set("Content-Type", "application/json")
 		if key != "" {
 			request.Header.Set(headerKey, key)
@@ -143,7 +138,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		}
 		return response.Body.String()
 	}
-	assertHTTPError := func(server *kratoshttp.Server, action string, input store.RecordBatchTransitionInput, key string, status int, code string) {
+	assertHTTPError := func(server http.Handler, action string, input store.RecordBatchTransitionInput, key string, status int, code string) {
 		t.Helper()
 		if body := send(server, action, input, key, status, nil); !strings.Contains(body, `"`+code+`"`) {
 			t.Fatalf("batch transition %s did not report %s: %s", action, code, body)

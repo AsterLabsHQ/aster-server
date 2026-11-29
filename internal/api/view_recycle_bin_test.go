@@ -76,7 +76,7 @@ func TestViewRecycleBinTransport(t *testing.T) {
 			const body = `{"revision":7}`
 			restore := scope.list + "/saved-view:restore"
 			data := &viewRecycleBinHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			sendPanoramaMetricRequest(t, server, http.MethodGet, scope.list, "", "", http.StatusUnauthorized)
 			sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, "", http.StatusUnauthorized)
 			sendPanoramaMetricRequest(t, server, http.MethodGet, scope.list, "", oauthTestAccessToken, http.StatusForbidden)

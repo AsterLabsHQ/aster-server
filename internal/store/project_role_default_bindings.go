@@ -245,10 +245,10 @@ func checkActiveRoleDefaultMembers(ctx context.Context, tx *sql.Tx, tenantID, pr
 }
 
 func activeRoleDefaultCandidates(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]Member, error) {
-	return queryRows(ctx, tx, scanMember, `SELECT p.member_id, COALESCE(m.display_name, u.display_name) FROM project_members p
+	return queryRows(ctx, tx, scanMember, `SELECT p.member_id, COALESCE(m.name, u.nickname, u.name) FROM project_members p
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (p.tenant_id, p.member_id)
 		LEFT JOIN users u ON u.id = m.user_id
-		WHERE p.tenant_id = $1 AND p.project_id = $2 AND m.disabled_at IS NULL ORDER BY COALESCE(m.display_name, u.display_name), p.member_id`, tenantID, projectID)
+		WHERE p.tenant_id = $1 AND p.project_id = $2 AND m.disabled_at IS NULL ORDER BY COALESCE(m.name, u.nickname, u.name), p.member_id`, tenantID, projectID)
 }
 
 func checkProjectRoleDefaultAdoption(bindings ProjectRoleDefaultBindings, limits map[string]int) error {

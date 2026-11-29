@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -34,17 +35,17 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|run-space-template-sync|migrate|bootstrap-local|seed-demo|grant-tenant-admin TENANT_ID MEMBER_ID|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|run-space-template-sync|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
 	switch command {
-	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "run-space-template-sync", "migrate", "bootstrap-local", "seed-demo":
+	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "run-space-template-sync", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
-	case "grant-tenant-admin":
+	case "grant-tenant-admin", "issue-password-setup":
 		if len(args) != 3 {
 			return usage
 		}
-	case "bind-member-oidc":
+	case "create-tenant", "bind-member-oidc":
 		if len(args) != 5 {
 			return usage
 		}
@@ -96,13 +97,6 @@ func run(args []string) (runErr error) {
 	if dsn == "" {
 		return operatorInputError("ONES_DATABASE_URL is required")
 	}
-	demo := os.Getenv("ONES_DEMO") == "1"
-	if command == "bootstrap-local" && !demo {
-		return operatorInputError("enable ONES_DEMO=1 before bootstrapping the local workspace")
-	}
-	if command == "seed-demo" && !demo {
-		return operatorInputError("enable ONES_DEMO=1 before seeding demo data")
-	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return operatorInputError("invalid ONES_DATABASE_URL")
@@ -133,10 +127,23 @@ func run(args []string) (runErr error) {
 		migrationContext, cancelMigration := context.WithTimeout(processContext, migrationTimeout)
 		defer cancelMigration()
 		return store.Migrate(migrationContext, db)
-	case "bootstrap-local":
-		return store.BootstrapLocal(ctx, db)
 	case "seed-demo":
 		return store.SeedDemo(ctx, db)
+	case "create-tenant":
+		created, err := store.New(db).CreateTenant(ctx, store.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "tenant: %s\nmember: %s\n", created.TenantID, created.Setup.MemberID)
+		printPasswordSetup(os.Stdout, created.Setup)
+		return nil
+	case "issue-password-setup":
+		setup, err := store.New(db).OperatorPasswordSetup(ctx, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		printPasswordSetup(os.Stdout, setup)
+		return nil
 	case "grant-tenant-admin":
 		return store.New(db).GrantTenantAdmin(ctx, args[1], args[2])
 	case "bind-member-oidc":
@@ -161,8 +168,15 @@ func run(args []string) (runErr error) {
 		stopWorkers()
 		return nil
 	default:
-		return serve(ctx, db, demo, inlineWorkflowJobs)
+		return serve(db, inlineWorkflowJobs)
 	}
+}
+
+// The link is the path to append to the address where Ones is served; the secret stays in the
+// fragment, which browsers send neither to the server nor to other sites.
+func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
+	fmt.Fprintf(output, "login: %s\npassword setup link: /#password-setup=%s\nexpires: %s\n",
+		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
 }
 
 func requiresRuntimeSchema(command string) bool {
@@ -185,7 +199,7 @@ func parseMigrationTimeout(value string) (time.Duration, error) {
 	return timeout, nil
 }
 
-func serve(ctx context.Context, db *sql.DB, demo, inlineWorkflowJobs bool) error {
+func serve(db *sql.DB, inlineWorkflowJobs bool) error {
 	webhookSigningKey, err := readWebhookSigningKey()
 	if err != nil {
 		return err
@@ -198,38 +212,18 @@ func serve(ctx context.Context, db *sql.DB, demo, inlineWorkflowJobs bool) error
 	if err != nil {
 		return operatorInputError("invalid ONES_HTTP_ADDR")
 	}
-	if demo && !net.ParseIP(host).IsLoopback() {
-		return operatorInputError("ONES_DEMO=1 requires a loopback IP in ONES_HTTP_ADDR")
+	plainHTTP, err := plainHTTPListener(os.Getenv("ONES_PLAIN_HTTP"), host)
+	if err != nil {
+		return err
 	}
-	memberLogin, err := loadMemberOIDC(demo)
+	memberLogin, err := loadMemberOIDC(plainHTTP)
 	if err != nil {
 		return processFailure{operation: "configure_member_oidc", cause: err}
 	}
+	config := api.Config{PlainHTTP: plainHTTP, WebhookSigningKey: webhookSigningKey, MemberOIDC: memberLogin}
 
-	config := api.Config{
-		TenantID:          os.Getenv("ONES_TENANT_ID"),
-		MemberID:          os.Getenv("ONES_MEMBER_ID"),
-		BearerToken:       os.Getenv("ONES_API_TOKEN"),
-		Demo:              demo,
-		WebhookSigningKey: webhookSigningKey,
-		MemberOIDC:        memberLogin,
-	}
-	if demo && config.TenantID == "" && config.MemberID == "" {
-		local, err := store.LocalBootstrapPrincipal(ctx, db)
-		if err != nil {
-			return err
-		}
-		config.TenantID, config.MemberID = local.TenantID, local.MemberID
-	}
-	if !demo && config.BearerToken != "" && len(config.BearerToken) < 32 {
-		return operatorInputError("ONES_API_TOKEN must contain at least 32 characters")
-	}
-
-	filters := []kratoshttp.FilterFunc{api.AccessLogFilter(slog.Default().With("component", "api"))}
-	if demo {
-		filters = append(filters, localHostsOnly)
-	}
-	server := kratoshttp.NewServer(kratoshttp.Address(address), kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(filters...))
+	server := kratoshttp.NewServer(kratoshttp.Address(address), kratoshttp.Timeout(10*time.Second),
+		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
 	repo := store.New(db)
 	if err := api.Register(server, repo, config); err != nil {
 		return processFailure{operation: "register_api", cause: err}
@@ -241,16 +235,18 @@ func serve(ctx context.Context, db *sql.DB, demo, inlineWorkflowJobs bool) error
 	return kratos.New(kratos.Name("ones-api"), kratos.Server(server)).Run()
 }
 
-func localHostsOnly(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if name, _, err := net.SplitHostPort(host); err == nil {
-			host = name
+// Ones expects TLS in front of it. A developer may run it bare on a loopback address, where
+// browsers would otherwise refuse the Secure session cookie.
+func plainHTTPListener(value, host string) (bool, error) {
+	switch value {
+	case "":
+		return false, nil
+	case "1":
+		if !net.ParseIP(host).IsLoopback() {
+			return false, operatorInputError("ONES_PLAIN_HTTP=1 requires a loopback IP in ONES_HTTP_ADDR")
 		}
-		if host == "localhost" || net.ParseIP(host).IsLoopback() {
-			next.ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "demo requires a local request host", http.StatusForbidden)
-	})
+		return true, nil
+	default:
+		return false, operatorInputError("ONES_PLAIN_HTTP must be 1 or unset")
+	}
 }

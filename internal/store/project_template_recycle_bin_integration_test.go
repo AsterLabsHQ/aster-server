@@ -17,7 +17,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "template-recycle"}
 	member := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	space, err := repo.CreateSpace(ctx, owner, "Template recycle scope")
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
@@ -128,7 +128,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 		t.Fatalf("existing project lost its pinned definitions: %+v", workspace.Types)
 	}
 
-	_, err = db.ExecContext(ctx, `INSERT INTO project_templates (tenant_id, id, name, created_by, snapshot)
+	_, err = db.ExecContext(ctx, `INSERT INTO project_templates (tenant_id, id, name, created_by_member_id, snapshot)
 		VALUES ($1, 'unscoped-recycle', 'Unscoped template', $2, '{}')`, owner.TenantID, owner.MemberID)
 	must(t, err)
 	_, err = repo.DeleteTemplate(ctx, member, "unscoped-recycle", 1)

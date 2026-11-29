@@ -37,7 +37,7 @@ func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context
 
 func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 	data := &recordNodePersonalPlanTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/nodes/review/personal-plan"
 	request := func(method, token, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()

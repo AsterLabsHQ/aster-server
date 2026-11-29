@@ -123,7 +123,7 @@ const testPanoramaCountQuery = `{"measures":[` + testPanoramaCountMeasure + `]}`
 
 func TestPanoramaMetricQueryTransport(t *testing.T) {
 	data := &panoramaMetricsHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/metrics:query"
 	for _, body := range []string{
 		`{}`,
@@ -172,7 +172,7 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 
 func TestPanoramaMetricChartTransport(t *testing.T) {
 	data := &panoramaMetricsHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
 	const savedQuery = chart + ":query"
@@ -252,7 +252,7 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 
 func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -305,7 +305,7 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 
 func TestComposedPanoramaMetricTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -388,7 +388,7 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 
 func TestPanoramaMetricObjectTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -461,7 +461,7 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 
 func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -523,7 +523,7 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 
 func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -593,7 +593,7 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 
 func TestPanoramaMetricContributorTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -686,7 +686,7 @@ func TestPanoramaMetricWorkItemWorkloadTransport(t *testing.T) {
 
 func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"
@@ -759,7 +759,7 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID string, estimate int, allocation, due string) {
 	t.Helper()
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
 	const charts = testPanoramaMetricView + "/metric-charts"
 	const chart = charts + "/rollup"

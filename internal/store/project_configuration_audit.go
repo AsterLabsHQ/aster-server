@@ -148,7 +148,7 @@ const projectConfigurationAuditProjectResource = `event.resource_type IN ('proje
 
 const projectConfigurationAuditColumns = `event.id,event.event_type,event.occurred_at,
 	CASE WHEN event.actor_member_id IS NOT NULL THEN 'member' ELSE 'system' END,
-	COALESCE(member.id,''),COALESCE(member.display_name,actor_user.display_name,''),
+	COALESCE(member.id,''),COALESCE(member.name,actor_user.nickname, actor_user.name,''),
 	CASE WHEN ` + projectConfigurationAuditLegacyTemplate + ` THEN 'project' ELSE event.resource_type END,
 	CASE WHEN ` + projectConfigurationAuditLegacyTemplate + ` OR ` + projectConfigurationAuditProjectResource + `
 		THEN event.project_id ELSE event.resource_id END,

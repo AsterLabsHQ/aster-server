@@ -105,7 +105,7 @@ func (s *workTimeEntryHTTPStore) VoidWorkTimeEntry(_ context.Context, actor stor
 
 func TestWorkTimeEntryTransport(t *testing.T) {
 	data := &workTimeEntryHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const entries = "/open/v1/projects/project-a/records/" + httpTestRecordID + "/time-entries"
 	const target = entries + "/" + testWorkTimeEntryID
 	const entryBody = `{"nodeId":"test-node","workDate":"2024-02-29","minutes":1440,"description":"实施回归"}`
@@ -229,7 +229,7 @@ func TestWorkTimeDailyLimitTransport(t *testing.T) {
 	repo := &workTimeEntryHTTPStore{limitError: &store.Error{
 		Code: code, Status: http.StatusConflict, Message: message,
 	}}
-	server := testServer(t, repo, false)
+	server := testServer(t, repo)
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, path, `{"workDate":"2026-01-04","minutes":60}`},
 		{http.MethodPut, path + "/" + testWorkTimeEntryID, `{"revision":1,"workDate":"2026-01-04","minutes":60}`},

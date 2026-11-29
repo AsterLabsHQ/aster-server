@@ -43,7 +43,7 @@ func TestSpaceConfigurationAuditTransport(t *testing.T) {
 	const path = "/open/v1/spaces/space-a/configuration-audit"
 	const eventPath = path + "/event-a"
 	data := &spaceConfigurationAuditHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

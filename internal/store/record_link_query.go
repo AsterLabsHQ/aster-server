@@ -13,14 +13,18 @@ import (
 type RecordLinkQueryInput struct {
 	RelationID string
 	Direction  string
+	ViewID     string
+	SourceID   string
 	Limit      int
 	Cursor     string
 }
 
 type RecordLinkPage struct {
-	Items          []RecordLinkItem `json:"items"`
-	ConfigRevision int64            `json:"configRevision"`
-	NextCursor     string           `json:"nextCursor,omitempty"`
+	Items          []RecordLinkItem       `json:"items"`
+	ConfigRevision int64                  `json:"configRevision"`
+	NextCursor     string                 `json:"nextCursor,omitempty"`
+	ViewColumns    []RecordLinkViewColumn `json:"viewColumns,omitempty"`
+	SourceID       string                 `json:"sourceId,omitempty"`
 }
 
 type RecordLinkItem struct {
@@ -30,11 +34,13 @@ type RecordLinkItem struct {
 }
 
 type RecordLinkEndpoint struct {
-	ID       string `json:"id"`
-	TypeID   string `json:"typeId"`
-	Title    string `json:"title"`
-	Status   string `json:"status"`
-	Revision int64  `json:"revision"`
+	ID          string                     `json:"id"`
+	TypeID      string                     `json:"typeId"`
+	Title       string                     `json:"title"`
+	Status      string                     `json:"status"`
+	StatusLabel string                     `json:"statusLabel,omitempty"`
+	Revision    int64                      `json:"revision"`
+	Values      map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 const (
@@ -48,10 +54,14 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
-	if input.Direction == "" {
+	if !validRelatedViewSource(input.ViewID, input.SourceID) ||
+		(input.ViewID != "" && (input.Direction != "" || input.RelationID != "")) {
+		return RecordLinkPage{}, invalid("invalid_record_link_query", "请同时指定关联视图和来源，或直接指定关系与方向")
+	}
+	if input.Direction == "" && input.ViewID == "" {
 		input.Direction = recordLinkBoth
 	}
-	if input.Direction != recordLinkBoth && input.Direction != recordLinkOutbound && input.Direction != recordLinkInbound {
+	if input.ViewID == "" && input.Direction != recordLinkBoth && input.Direction != recordLinkOutbound && input.Direction != recordLinkInbound {
 		return RecordLinkPage{}, invalid("invalid_record_link_query", "请选择有效的关联方向")
 	}
 	if !ValidWorkItemID(recordID) || (input.RelationID != "" && !configIdentifier.MatchString(input.RelationID)) {
@@ -66,7 +76,7 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
-	access := recordAccess{actor: actor, admin: admin}
+	access := recordAccess{tx: tx, actor: actor, admin: admin, projectID: projectID}
 	args := []any{actor.TenantID, projectID, access.memberID(), access.admin, recordID}
 	var anchored bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
@@ -78,17 +88,38 @@ func (s *Store) ListRecordLinks(ctx context.Context, actor Principal, projectID,
 	if !anchored {
 		return RecordLinkPage{}, missing("record_not_found", "工作项不存在或无法访问")
 	}
+	var view *recordLinkView
+	if input.ViewID != "" {
+		view, err = resolveRecordLinkView(ctx, access, recordID, revision, input.ViewID, input.SourceID)
+		if err != nil {
+			return RecordLinkPage{}, err
+		}
+		input.RelationID, input.Direction = view.source.RelationID, view.source.Direction
+	}
 	scope := recordLinkQueryScope(actor, projectID, recordID, input)
+	if view != nil {
+		scope = recordQueryChecksum([]byte(scope + "\x00" + view.formID))
+	}
 	position, err := decodeRecordLinkCursor(input, recordID, scope, revision)
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
-	statement, args := recordLinkPageSQL(recordID, input, position, limit+1, args)
+	statement, args, err := recordLinkPageSQL(recordID, input, position, limit+1, args, view)
+	if err != nil {
+		return RecordLinkPage{}, err
+	}
 	items, err := queryRows(ctx, tx, scanRecordLinkItem, statement, args...)
 	if err != nil {
 		return RecordLinkPage{}, err
 	}
 	page := RecordLinkPage{Items: items[:min(len(items), limit)], ConfigRevision: revision}
+	if view != nil {
+		page.SourceID = input.SourceID
+		page.ViewColumns, err = projectRecordLinkView(ctx, access, *view, page.Items)
+		if err != nil {
+			return RecordLinkPage{}, err
+		}
+	}
 	if len(items) > limit {
 		page.NextCursor, err = encodeRecordLinkCursor(page.Items[limit-1].Link, scope, revision)
 		if err != nil {
@@ -105,7 +136,7 @@ func scanRecordLinkItem(row scanner) (RecordLinkItem, error) {
 	return item, err
 }
 
-func recordLinkPageSQL(anchorID string, input RecordLinkQueryInput, position Link, limit int, args []any) (string, []any) {
+func recordLinkPageSQL(anchorID string, input RecordLinkQueryInput, position Link, limit int, args []any, view *recordLinkView) (string, []any, error) {
 	bind := func(value any) string {
 		args = append(args, value)
 		return "$" + strconv.Itoa(len(args))
@@ -115,38 +146,45 @@ func recordLinkPageSQL(anchorID string, input RecordLinkQueryInput, position Lin
 	if input.RelationID != "" {
 		relationClause = ` AND l.relation_id COLLATE "C" = ` + bind(input.RelationID) + `::text`
 	}
+	filterClause, err := view.filterPredicate(bind)
+	if err != nil {
+		return "", nil, err
+	}
 	branches := make([]string, 0, 2)
 	for _, direction := range []string{recordLinkOutbound, recordLinkInbound} {
 		if input.Direction != recordLinkBoth && input.Direction != direction {
 			continue
 		}
 		outbound := direction == recordLinkOutbound
-		anchorColumn, counterpartColumn, counterpartAlias := "target_id", "source_id", "src"
+		anchorColumn, counterpartColumn := "target_id", "source_id"
+		sourceAlias, targetAlias := "r", "anchor"
 		if outbound {
-			anchorColumn, counterpartColumn, counterpartAlias = "source_id", "target_id", "r"
+			anchorColumn, counterpartColumn = "source_id", "target_id"
+			sourceAlias, targetAlias = "anchor", "r"
 		}
-		criteria := relationClause + recordLinkKeysetSQL(anchorID, position, outbound, bind)
-		// Both endpoints are active and the anchor was authorized in the same snapshot.
-		// Check each counterpart and its actual target selector before computing a branch's limit.
-		branches = append(branches, fmt.Sprintf(`(SELECT l.relation_id, l.source_id, l.target_id, '%[1]s'::text AS direction,
-			%[2]s.id, %[2]s.type_id, %[2]s.title, %[2]s.status, %[2]s.revision
-			FROM record_links l
-			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
-			JOIN records src ON (src.tenant_id, src.project_id, src.type_id, src.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
-			JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-			WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.%[3]s = $5 AND src.archived_at IS NULL AND r.archived_at IS NULL
-			AND %[4]s
-			AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
-				SELECT 1 FROM field_defs selector
-				WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
-					(r.tenant_id, r.project_id, r.type_id, definition.target_field_id)
-				AND %[5]s)) %[6]s
-			ORDER BY l.relation_id COLLATE "C", l.%[7]s LIMIT %[8]s)`,
-			direction, counterpartAlias, anchorColumn, recordVisibilitySQL(counterpartAlias, "$3", "$4"),
-			recordQueryFieldReadableSQL("selector"), criteria, counterpartColumn, limitParam))
+		criteria := relationClause + filterClause + recordLinkKeysetSQL(anchorID, position, outbound, bind)
+		branches = append(branches, `(SELECT l.relation_id, l.source_id, l.target_id, '`+direction+`'::text AS direction,
+			r.id, r.type_id, r.title, r.status, r.revision`+recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn)+criteria+
+			` ORDER BY l.relation_id COLLATE "C", l.`+counterpartColumn+` LIMIT `+limitParam+`)`)
 	}
 	return `SELECT * FROM (` + strings.Join(branches, ` UNION ALL `) + `) candidates
-		ORDER BY relation_id COLLATE "C", source_id, target_id LIMIT ` + limitParam, args
+		ORDER BY relation_id COLLATE "C", source_id, target_id LIMIT ` + limitParam, args, nil
+}
+
+// Both endpoints must be active. The caller separately checks the anchor's
+// access in the same snapshot, and the counterpart uses alias r in either direction.
+func recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn string) string {
+	return fmt.Sprintf(` FROM record_links l
+		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
+		JOIN records %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
+		JOIN records %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.%[3]s = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		AND %[4]s
+		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
+			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
+				(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, definition.target_field_id)
+			AND %[5]s))`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", "$3", "$4"),
+		recordFieldReadableSQL(targetAlias, "selector", "$3", "$4"))
 }
 
 func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind func(any) string) string {
@@ -181,7 +219,11 @@ type recordLinkCursor struct {
 }
 
 func recordLinkQueryScope(actor Principal, projectID, recordID string, input RecordLinkQueryInput) string {
-	keys := [...]string{"record_links", actor.TenantID, projectID, recordID, actor.MemberID, actor.AppID, actor.InstallationID, input.RelationID, input.Direction}
+	keys := []string{"record_links", actor.TenantID, projectID, recordID, actor.MemberID, actor.AppID, actor.InstallationID,
+		input.RelationID, input.Direction, input.ViewID}
+	if input.ViewID != "" {
+		keys = append(keys, input.SourceID)
+	}
 	raw, _ := json.Marshal(keys)
 	return recordQueryChecksum(raw)
 }

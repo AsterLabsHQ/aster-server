@@ -15,7 +15,7 @@ func (s service) listRecordLinks(ctx kratoshttp.Context, actor store.Principal) 
 	}
 	for key, entries := range values {
 		switch key {
-		case "direction", "relationId":
+		case "direction", "relationId", "viewId", "sourceId":
 			if len(entries) != 1 || entries[0] == "" {
 				return writeError(ctx, http.StatusBadRequest, "invalid_record_link_query", "supply one nonempty value for "+key)
 			}
@@ -24,17 +24,47 @@ func (s service) listRecordLinks(ctx kratoshttp.Context, actor store.Principal) 
 			return writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown record link query parameter")
 		}
 	}
+	if !validViewSourceQuery(values) || (values.Has("viewId") && (values.Has("direction") || values.Has("relationId"))) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_record_link_query", "supply viewId and sourceId together, or a direct relation and direction")
+	}
 	pagination, ok := readRecordPageValues(ctx, values, 2048)
 	if !ok {
 		return nil
 	}
-	input := store.RecordLinkQueryInput{Direction: values.Get("direction"), RelationID: values.Get("relationId"), Limit: pagination.Limit, Cursor: pagination.Cursor}
+	input := store.RecordLinkQueryInput{Direction: values.Get("direction"), RelationID: values.Get("relationId"),
+		ViewID: values.Get("viewId"), SourceID: values.Get("sourceId"), Limit: pagination.Limit, Cursor: pagination.Cursor}
 	vars := ctx.Vars()
 	page, err := s.storage.ListRecordLinks(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+func validViewSourceQuery(values url.Values) bool {
+	if !values.Has("viewId") && !values.Has("sourceId") {
+		return true
+	}
+	return validIdentifier(values.Get("viewId")) && validIdentifier(values.Get("sourceId"))
+}
+
+func (s service) createRecordLinkFromView(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readJSONWithValidator[store.CreateRecordLinkFromViewInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "viewId", "sourceId", "recordId", "expectedConfigRevision",
+			"expectedFormId", "expectedAnchorRevision")
+	})
+	if !ok {
+		return nil
+	}
+	if !validIdentifier(input.ViewID) || !validIdentifier(input.SourceID) || !validIdentifier(input.ExpectedFormID) || input.ExpectedAnchorRevision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_record_link_view", "supply a valid viewId, sourceId, expectedFormId and expectedAnchorRevision")
+	}
+	vars := ctx.Vars()
+	link, err := s.storage.CreateRecordLinkFromView(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, link)
 }
 
 func (s service) replaceLink(ctx kratoshttp.Context, actor store.Principal) error {

@@ -61,6 +61,9 @@ func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Con
 	s.profile = input
 	if err == nil && input.Profile != nil {
 		member.Profile = input.Profile
+		if input.Profile.Name != nil {
+			member.Name = *input.Profile.Name
+		}
 		member.Revision = input.Revision + 1
 	}
 	return member, err
@@ -69,8 +72,8 @@ func (s *tenantDirectoryResponseStore) UpdateTenantMemberProfile(ctx context.Con
 func TestTenantMemberDirectoryResponse(t *testing.T) {
 	data := &tenantDirectoryResponseStore{createdAt: time.Date(2026, time.November, 28, 1, 2, 3, 0, time.UTC)}
 	server := kratoshttp.NewServer()
-	if err := Register(server, activeFixtureMemberStore{Store: data}, Config{
-		TenantID: "tenant", MemberID: "member", BearerToken: testToken, MemberOIDC: &testMemberOIDC{},
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{
+		MemberOIDC: &testMemberOIDC{},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +105,10 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		t.Fatalf("unexpected legacy member JSON: %#v", listed.Items)
 	}
 	const detailPath = directory + "/new-member"
-	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","subject":"private-subject"}`, true, http.StatusCreated)
-	if created.Header().Get("Location") != detailPath || data.input.Subject != "private-subject" || data.input.Issuer != "https://login.example.test" {
-		t.Fatal("member creation did not forward the configured provider identity or return its member location")
+	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":"N","subject":"private-subject"}`, true, http.StatusCreated)
+	if created.Header().Get("Location") != detailPath || data.input.Subject != "private-subject" ||
+		data.input.Issuer != "https://login.example.test" || data.input.Nickname != "N" {
+		t.Fatal("member creation did not forward the nickname and configured provider identity or return its member location")
 	}
 	expected := map[string]any{
 		"id": "new-member", "tenantId": "tenant", "kind": "human", "name": "New", "active": true, "tenantAdmin": false,
@@ -120,19 +124,33 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		}
 	}
 	checkMember(created)
-	profile := map[string]any{"displayName": nil, "employeeNo": nil, "jobTitle": nil, "employmentType": nil, "workEmail": nil, "workPhone": nil}
+	checkMember(send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":null,"subject":"private-subject"}`, true, http.StatusCreated))
+	if data.input.Nickname != "" {
+		t.Fatal("a null nickname must be treated as omitted")
+	}
+	profile := map[string]any{"name": nil, "employeeNo": nil, "jobTitle": nil, "employmentType": nil, "workEmail": nil, "workPhone": nil}
 	expected["profile"] = profile
 	checkMember(send(http.MethodGet, detailPath, "", true, http.StatusOK))
 	if data.targetID != "new-member" || data.principal.TenantID != "tenant" || data.principal.MemberID != "member" {
 		t.Fatalf("unexpected tenant member authorization or lookup: %+v", data.principal)
 	}
-	profile["workEmail"] = "private@example.test"
+	profile["name"], profile["workEmail"] = "Tenant name", "private@example.test"
+	expected["name"] = "Tenant name"
 	expected["revision"] = float64(2)
-	checkMember(send(http.MethodPut, detailPath+"/profile", `{"revision":1,"profile":{"workEmail":"private@example.test"}}`, true, http.StatusOK))
-	if data.profile.Revision != 1 || data.profile.Profile == nil || data.profile.Profile.WorkEmail == nil || *data.profile.Profile.WorkEmail != "private@example.test" {
+	checkMember(send(http.MethodPut, detailPath+"/profile", `{"revision":1,"profile":{"name":"Tenant name","workEmail":"private@example.test"}}`, true, http.StatusOK))
+	if data.profile.Revision != 1 || data.profile.Profile == nil || data.profile.Profile.Name == nil ||
+		*data.profile.Profile.Name != "Tenant name" || data.profile.Profile.WorkEmail == nil || *data.profile.Profile.WorkEmail != "private@example.test" {
 		t.Fatalf("member profile request was not forwarded: %+v", data.profile)
 	}
+	send(http.MethodPut, detailPath+"/profile", `{"revision":2,"profile":{"displayName":"Old field"}}`, true, http.StatusBadRequest)
+	if data.profile.Revision != 1 {
+		t.Fatal("request using the removed field reached storage")
+	}
+	profile["name"], profile["workEmail"] = nil, nil
+	expected["name"], expected["revision"] = "New", float64(3)
+	checkMember(send(http.MethodPut, detailPath+"/profile", `{"revision":2,"profile":{"name":null}}`, true, http.StatusOK))
 	delete(expected, "profile")
+	expected["revision"] = float64(2)
 	expected["active"], expected["updatedAt"], expected["disabledAt"] = false, "2026-11-28T02:02:03Z", "2026-11-28T02:02:03Z"
 	expected["status"] = "suspended"
 	checkMember(send(http.MethodPut, detailPath+"/active", `{"active":false}`, true, http.StatusOK))

@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -71,8 +69,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, installationID, project.ID, "editor")
 	must(t, err)
 
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	request := func(method, route string, input any, expected int) []byte {
 		t.Helper()
 		var body []byte

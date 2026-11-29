@@ -134,7 +134,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 
 func TestPanoramaMetricDimensionsTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/metrics:query"
 	const groupProject = `{"kind":"project"}`
 	const groupColumn = `{"kind":"column","columnId":"stage"}`
@@ -167,7 +167,7 @@ func TestPanoramaMetricDimensionsTransport(t *testing.T) {
 
 func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const adHoc = testPanoramaMetricView + "/metrics:drilldown"
 	const saved = testPanoramaMetricView + "/metric-charts/effort:drilldown"
 	const query = `{"dimensions":[{"kind":"column","columnId":"stage"},{"kind":"project"}],"measures":[{"id":"effort","operation":"sum","columnId":"effort"}]}`

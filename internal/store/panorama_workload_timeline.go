@@ -438,7 +438,7 @@ func loadPanoramaWorkloadTimelineMemberLabels(ctx context.Context, tx *sql.Tx, t
 	if len(ids) == 0 {
 		return labels, nil
 	}
-	members, err := queryRows(ctx, tx, scanMember, `SELECT m.id,COALESCE(m.display_name, u.display_name) FROM tenant_members m LEFT JOIN users u ON u.id=m.user_id
+	members, err := queryRows(ctx, tx, scanMember, `SELECT m.id,COALESCE(m.name, u.nickname, u.name) FROM tenant_members m LEFT JOIN users u ON u.id=m.user_id
 		WHERE m.tenant_id=$1 AND m.id=ANY($2::text[]) AND m.disabled_at IS NULL`, tenantID, slices.Sorted(maps.Keys(ids)))
 	if err != nil {
 		return nil, err

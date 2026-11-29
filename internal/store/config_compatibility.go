@@ -237,9 +237,9 @@ func (scope configScope) checkHistoricalField(ctx context.Context, typeID string
 			WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $3 AND r.attributes ? $4
 			  AND EXISTS (SELECT 1 FROM project_config_revisions c
 			           CROSS JOIN LATERAL jsonb_array_elements(c.snapshot->'types') kind
-			           CROSS JOIN LATERAL jsonb_array_elements(kind->'fields') old
+			           CROSS JOIN LATERAL jsonb_array_elements(kind.value->'fields') old
 			           WHERE (c.tenant_id, c.project_id) = (r.tenant_id, r.project_id) AND c.revision >= r.config_revision
-			             AND kind->>'id' = r.type_id AND old->>'id' = $4
+			             AND kind.value->>'id' = r.type_id AND old->>'id' = $4
 			             AND (old->>'key' IS DISTINCT FROM $5 OR old->>'kind' IS DISTINCT FROM $6 OR EXISTS (
 			                 SELECT 1 FROM jsonb_array_elements(COALESCE(old->'children', '[]'::jsonb)) child
 			                 WHERE child->>'kind' IS DISTINCT FROM ($7::jsonb)->>(child->>'id')

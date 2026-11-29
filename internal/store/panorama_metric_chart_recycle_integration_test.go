@@ -18,7 +18,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	reader := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
 	outsider := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	app := store.Principal{TenantID: owner.TenantID, AppID: "chart-recycle-app", InstallationID: "chart-recycle-installation"}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	space, err := repo.CreateSpace(ctx, owner, "指标图表回收空间")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{

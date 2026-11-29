@@ -202,7 +202,7 @@ func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projec
 		}
 		id := uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_views
-			(tenant_id, project_id, id, created_by, visibility, revision, settings)
+			(tenant_id, project_id, id, created_by_member_id, visibility, revision, settings)
 			VALUES ($1, $2, $3, $4, 'shared', 1, $5)`,
 			actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
 			return nil, err

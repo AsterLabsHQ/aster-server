@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"net/http"
 	"slices"
@@ -30,6 +28,16 @@ type Store interface {
 	ApplicationIdentity(context.Context, store.Principal) (store.ApplicationIdentity, error)
 	IssueApplicationToken(context.Context, string, string, []string) (store.ApplicationAccessToken, error)
 	ResolveApplicationToken(context.Context, string) (store.Principal, error)
+	ResolveMemberAccessToken(context.Context, string) (store.Principal, error)
+	MemberAccessTokens(context.Context, store.Principal, string) ([]store.MemberAccessToken, error)
+	IssueMemberAccessToken(context.Context, store.Principal, string, store.IssueMemberAccessTokenInput) (store.IssuedMemberAccessToken, error)
+	RevokeMemberAccessToken(context.Context, store.Principal, string, string) error
+	PasswordLogin(context.Context, store.PasswordLoginInput) (store.MemberSessionCredential, error)
+	ChangePassword(context.Context, store.Principal, string, string, string) error
+	SetTenantMemberLogin(context.Context, store.Principal, string, string) (store.TenantMember, error)
+	IssuePasswordSetup(context.Context, store.Principal, string) (store.PasswordSetup, error)
+	PasswordSetupInvitation(context.Context, string) (store.PasswordSetupInvitation, error)
+	CompletePasswordSetup(context.Context, string, string) (store.MemberSessionCredential, error)
 	StartMemberLogin(context.Context, string, string) (store.MemberLoginAttempt, error)
 	ConsumeMemberLogin(context.Context, string, string) (store.MemberLoginChallenge, error)
 	CreateMemberSession(context.Context, string, string, string, store.MemberSessionProvider) (store.MemberSessionCredential, error)
@@ -55,7 +63,6 @@ type Store interface {
 	PlanningTeam(context.Context, store.Principal, string) (store.PlanningTeam, error)
 	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
 	UpdatePlanningTeam(context.Context, store.Principal, string, store.UpdatePlanningTeamInput) (store.PlanningTeam, error)
-	ActiveTenantMember(context.Context, store.Principal) (bool, error)
 	MemberNotifications(context.Context, store.Principal, store.MemberNotificationQuery) (store.MemberNotificationPage, error)
 	MarkMemberNotificationRead(context.Context, store.Principal, string) (store.MemberNotification, error)
 	MarkAllMemberNotificationsRead(context.Context, store.Principal) (int64, error)
@@ -235,6 +242,7 @@ type Store interface {
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
 	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
+	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdateResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -295,7 +303,11 @@ type Store interface {
 	UpdateWorkTimeEntry(context.Context, store.Principal, string, string, string, store.UpdateWorkTimeEntryInput) (store.WorkTimeEntry, error)
 	VoidWorkTimeEntry(context.Context, store.Principal, string, string, string, int64) (store.WorkTimeEntry, error)
 	ListRecordLinks(context.Context, store.Principal, string, string, store.RecordLinkQueryInput) (store.RecordLinkPage, error)
+	ReadRecordRelatedView(context.Context, store.Principal, string, string, string, store.RecordPageQuery) (store.RecordRelatedViewPage, error)
+	CreateRecordLinkFromView(context.Context, store.Principal, string, string, store.CreateRecordLinkFromViewInput) (store.Link, error)
+	ListRecordLinkCandidates(context.Context, store.Principal, string, string, store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error)
 	ListCrossSpaceRecordLinks(context.Context, store.Principal, string, string, store.CrossSpaceLinkQueryInput) (store.CrossSpaceLinkPage, error)
+	ListCrossSpaceRelatedViewCreateOptions(context.Context, store.Principal, string, string, store.CrossSpaceLinkQueryInput) (store.CrossSpaceRelatedViewCreateOptions, error)
 	ListCrossSpaceLinkCandidates(context.Context, store.Principal, string, string, store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
 	CrossSpaceFieldCandidates(context.Context, store.Principal, string, string, string, store.CrossSpaceFieldCandidateQueryInput) (store.CrossSpaceCandidatePage, error)
 	CreateCrossSpaceRecordLink(context.Context, store.Principal, string, string, store.CreateCrossSpaceRecordLinkInput) (store.CrossSpaceRecordLink, error)
@@ -318,24 +330,17 @@ type Store interface {
 	ListAutomationCollectionBatches(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationCollectionBatchPage, error)
 }
 
-// Config binds the bootstrap credential to one member. Application credentials
-// are resolved from storage. Demo listeners must use loopback.
+// Config holds what the deployment decides about the HTTP surface. Every credential is resolved from storage.
 type Config struct {
-	TenantID          string
-	MemberID          string
-	BearerToken       string
-	Demo              bool
+	// PlainHTTP drops the Secure attribute from cookies, for a loopback listener without TLS.
+	PlainHTTP         bool
 	WebhookSigningKey []byte
-	MemberOIDC        MemberOIDC
+	// MemberOIDC is nil when people sign in with local logins only.
+	MemberOIDC MemberOIDC
 }
 
 type service struct {
 	storage       Store
-	tenantID      string
-	memberID      string
-	tokenDigest   [sha256.Size]byte
-	requiresToken bool
-	demoAnonymous bool
 	secureCookies bool
 	memberOIDC    MemberOIDC
 	webhookKey    []byte
@@ -344,34 +349,15 @@ type service struct {
 
 // Register attaches the HTTP contract to a Kratos server.
 func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
-	bootstrap := cfg.Demo || cfg.TenantID != "" || cfg.MemberID != "" || cfg.BearerToken != ""
-	if bootstrap {
-		if !validIdentifier(cfg.TenantID) || !validIdentifier(cfg.MemberID) {
-			return errors.New("bootstrap authentication requires a valid tenant and member identity")
-		}
-		if !cfg.Demo && cfg.BearerToken == "" {
-			return errors.New("bootstrap authentication requires a bearer token outside demo mode")
-		}
-	} else if cfg.MemberOIDC == nil {
-		return errors.New("api requires member OIDC configuration or bootstrap authentication")
-	}
-	if cfg.BearerToken != "" && (len(cfg.BearerToken) < 24 || strings.ContainsAny(cfg.BearerToken, " \t\r\n")) {
-		return errors.New("api bearer token must contain at least 24 characters and no whitespace")
-	}
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
 	svc := service{
 		storage:       storage,
-		tenantID:      cfg.TenantID,
-		memberID:      cfg.MemberID,
-		requiresToken: cfg.BearerToken != "",
-		demoAnonymous: cfg.Demo && cfg.BearerToken == "",
-		secureCookies: !cfg.Demo,
+		secureCookies: !cfg.PlainHTTP,
 		memberOIDC:    cfg.MemberOIDC,
 		webhookKey:    slices.Clone(cfg.WebhookSigningKey),
 		webhookClient: webhook.NewClient(),
-		tokenDigest:   sha256.Sum256([]byte(cfg.BearerToken)),
 	}
 
 	root := server.Route("/", captureAccessLogRoute)
@@ -381,7 +367,12 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/auth/oidc/start", svc.startMemberLogin)
 	root.GET("/open/v1/auth/oidc/callback", svc.completeMemberLogin)
 	root.POST("/open/v1/auth/oidc/backchannel-logout", svc.logoutMemberProviderSession)
+	root.GET("/open/v1/auth/methods", svc.signInMethods)
 	root.GET("/open/v1/auth/session", svc.memberSession)
+	root.POST("/open/v1/auth/session", svc.passwordLogin)
+	root.POST("/open/v1/auth/password-setup:inspect", svc.inspectPasswordSetup)
+	root.POST("/open/v1/auth/password-setup:complete", svc.completePasswordSetup)
+	root.PUT("/open/v1/me/password", svc.authorizedForSession(svc.changePassword))
 	root.DELETE("/open/v1/auth/session", svc.logoutMemberSession)
 	root.GET("/open/v1/tenant", svc.authorized(svc.tenantProfile))
 	root.GET("/open/v1/tenant/members", svc.authorized(svc.tenantMembers))
@@ -389,6 +380,11 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/tenant/members/{memberId}", svc.authorized(svc.tenantMember))
 	root.PUT("/open/v1/tenant/members/{memberId}/profile", svc.authorized(svc.updateTenantMemberProfile))
 	root.PUT("/open/v1/tenant/members/{memberId}/active", svc.authorized(svc.setTenantMemberActive))
+	root.PUT("/open/v1/tenant/members/{memberId}/login", svc.authorized(svc.setTenantMemberLogin))
+	root.POST("/open/v1/tenant/members/{memberId}/password-setup", svc.authorizedForSession(svc.issuePasswordSetup))
+	root.GET("/open/v1/tenant/members/{memberId}/access-tokens", svc.authorized(svc.memberAccessTokens))
+	root.POST("/open/v1/tenant/members/{memberId}/access-tokens", svc.authorizedForSession(svc.issueMemberAccessToken))
+	root.DELETE("/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}", svc.authorized(svc.revokeMemberAccessToken))
 	root.GET("/open/v1/tenant/organization-directory", svc.authorized(svc.organizationDirectory))
 	root.PUT("/open/v1/tenant/organization-directory", svc.authorized(svc.replaceOrganizationDirectory))
 	root.GET("/open/v1/tenant/permission-groups", svc.authorized(svc.tenantPermissionGroups))
@@ -613,6 +609,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.POST("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.createRecord))
 	root.GET("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.listRecords))
 	root.POST("/open/v1/projects/{projectId}/records:query", svc.authorizedForMemberOrApplication(svc.queryRecords))
+	root.POST("/open/v1/records:query", svc.authorizedForMemberOrApplication(svc.queryRecordsAcrossProjects))
 	root.POST("/open/v1/projects/{projectId}/records/batch-update:preview", svc.authorizedForMemberOrApplication(svc.previewRecordBatchUpdate))
 	root.POST("/open/v1/projects/{projectId}/records/batch-update:apply", svc.authorizedForMemberOrApplication(svc.applyRecordBatchUpdate))
 	root.POST("/open/v1/projects/{projectId}/records/batch-transition:preview", svc.authorized(svc.previewRecordBatchTransition))
@@ -630,6 +627,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/projects/{projectId}/records/archived", svc.authorized(svc.archivedRecords))
 	root.GET("/open/v1/projects/{projectId}/records/{recordId}", svc.authorizedForMemberOrApplication(svc.record))
 	root.GET("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.authorizedForMemberOrApplication(svc.listCrossSpaceRecordLinks))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options", svc.authorizedForMemberOrApplication(svc.listCrossSpaceRelatedViewCreateOptions))
 	root.POST("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links", svc.authorizedForMemberOrApplication(svc.createCrossSpaceRecordLink))
 	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}", svc.authorizedForMemberOrApplication(svc.deleteCrossSpaceRecordLink))
 	root.GET("/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates", svc.authorizedForMemberOrApplication(svc.listCrossSpaceLinkCandidates))
@@ -658,6 +656,9 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.PUT("/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.authorized(svc.updateWorkTimeEntry))
 	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", svc.authorized(svc.voidWorkTimeEntry))
 	root.GET("/open/v1/projects/{projectId}/records/{recordId}/links", svc.authorizedForMemberOrApplication(svc.listRecordLinks))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}", svc.authorizedForMemberOrApplication(svc.readRecordRelatedView))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/links", svc.authorizedForMemberOrApplication(svc.createRecordLinkFromView))
+	root.GET("/open/v1/projects/{projectId}/records/{recordId}/link-candidates", svc.authorizedForMemberOrApplication(svc.listRecordLinkCandidates))
 	root.POST("/open/v1/projects/{projectId}/links", svc.authorizedForMemberOrApplication(svc.createLink))
 	root.DELETE("/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", svc.authorizedForMemberOrApplication(svc.deleteLink))
 	root.POST("/open/v1/projects/{projectId}/links/{relationId}:replace", svc.authorizedForMemberOrApplication(svc.replaceLink))
@@ -677,14 +678,25 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 }
 
 func (s service) authorized(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
-	return s.authorize(handle, false)
+	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, _ string) error { return handle(ctx, actor) }, false)
 }
 
 func (s service) authorizedForMemberOrApplication(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
-	return s.authorize(handle, true)
+	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, _ string) error { return handle(ctx, actor) }, true)
 }
 
-func (s service) authorize(handle func(kratoshttp.Context, store.Principal) error, allowApplication bool) kratoshttp.HandlerFunc {
+// authorizedForSession admits only a signed-in person. Operations that mint or change credentials
+// must stay out of reach of an access token, which is itself a minted credential.
+func (s service) authorizedForSession(handle func(kratoshttp.Context, store.Principal, string) error) kratoshttp.HandlerFunc {
+	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, sessionToken string) error {
+		if sessionToken == "" {
+			return writeError(ctx, http.StatusForbidden, "session_required", "sign in with a browser session to manage credentials")
+		}
+		return handle(ctx, actor, sessionToken)
+	}, false)
+}
+
+func (s service) authorize(handle func(kratoshttp.Context, store.Principal, string) error, allowApplication bool) kratoshttp.HandlerFunc {
 	return func(ctx kratoshttp.Context) error {
 		requestID, err := ensureRequestID(ctx)
 		if err != nil {
@@ -706,15 +718,6 @@ func (s service) authorize(handle func(kratoshttp.Context, store.Principal) erro
 		if !isReadMethod(ctx.Request().Method) && sessionToken != "" && !validSessionCSRF(ctx.Request(), sessionToken) {
 			return writeError(ctx, http.StatusForbidden, "csrf_token_required", "supply the current session CSRF token")
 		}
-		if !isReadMethod(ctx.Request().Method) && sessionToken == "" && len(ctx.Header().Values("X-CSRF-Token")) != 0 &&
-			len(ctx.Header().Values("Authorization")) == 0 {
-			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
-			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "the member session is no longer active")
-		}
-		if s.demoAnonymous && sessionToken == "" && len(ctx.Header().Values("Authorization")) == 0 &&
-			!isReadMethod(ctx.Request().Method) && !anonymousDemoMutationAllowed(ctx.Request()) {
-			return writeError(ctx, http.StatusForbidden, "demo_origin_forbidden", "demo writes require a loopback browser origin")
-		}
 		for name, values := range ctx.Vars() {
 			if len(values) != 1 || !validPathIdentifier(name, values[0]) {
 				return writeError(ctx, http.StatusBadRequest, "invalid_path", "invalid resource identifier")
@@ -722,7 +725,7 @@ func (s service) authorize(handle func(kratoshttp.Context, store.Principal) erro
 		}
 		captureAccessLogResources(ctx)
 		actor.RequestID = requestID
-		return handle(ctx, actor)
+		return handle(ctx, actor, sessionToken)
 	}
 }
 
@@ -730,55 +733,39 @@ var errUnauthenticated = errors.New("invalid or missing authentication credentia
 
 func (s service) authenticate(ctx context.Context, request *http.Request) (store.Principal, string, error) {
 	values := request.Header.Values("Authorization")
-	member := store.Principal{TenantID: s.tenantID, MemberID: s.memberID}
 	if len(values) == 0 {
 		cookies := request.CookiesNamed(s.sessionCookieName())
-		switch {
-		case len(cookies) == 1:
-			session, err := s.readMemberSession(ctx, cookies[0].Value)
-			if err != nil {
-				return store.Principal{}, "", err
-			}
-			return store.Principal{TenantID: session.TenantID, MemberID: session.MemberID}, cookies[0].Value, nil
-		case len(cookies) == 0 && s.demoAnonymous:
-			return s.authenticateBootstrapMember(ctx, member)
-		default:
+		if len(cookies) != 1 {
 			return store.Principal{}, "", errUnauthenticated
 		}
+		session, err := s.readMemberSession(ctx, cookies[0].Value)
+		if err != nil {
+			return store.Principal{}, "", err
+		}
+		return store.Principal{TenantID: session.TenantID, MemberID: session.MemberID}, cookies[0].Value, nil
 	}
 	if len(values) != 1 {
 		return store.Principal{}, "", errUnauthenticated
 	}
 	scheme, token, ok := strings.Cut(values[0], " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return store.Principal{}, "", errUnauthenticated
 	}
-	if s.requiresToken {
-		digest := sha256.Sum256([]byte(token))
-		if subtle.ConstantTimeCompare(digest[:], s.tokenDigest[:]) == 1 {
-			return s.authenticateBootstrapMember(ctx, member)
-		}
-	}
-	if strings.HasPrefix(token, store.ApplicationTokenPrefix) {
-		actor, err := s.storage.ResolveApplicationToken(ctx, token)
-		var domain *store.Error
-		if errors.As(err, &domain) && domain.Status == http.StatusUnauthorized {
-			return store.Principal{}, "", errUnauthenticated
-		}
-		return actor, "", err
-	}
-	return store.Principal{}, "", errUnauthenticated
-}
-
-func (s service) authenticateBootstrapMember(ctx context.Context, actor store.Principal) (store.Principal, string, error) {
-	active, err := s.storage.ActiveTenantMember(ctx, actor)
-	if err != nil {
-		return store.Principal{}, "", err
-	}
-	if !active {
+	var actor store.Principal
+	var err error
+	switch {
+	case strings.HasPrefix(token, store.MemberAccessTokenPrefix):
+		actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
+	case strings.HasPrefix(token, store.ApplicationTokenPrefix):
+		actor, err = s.storage.ResolveApplicationToken(ctx, token)
+	default:
 		return store.Principal{}, "", errUnauthenticated
 	}
-	return actor, "", nil
+	var domain *store.Error
+	if errors.As(err, &domain) && domain.Status == http.StatusUnauthorized {
+		return store.Principal{}, "", errUnauthenticated
+	}
+	return actor, "", err
 }
 
 func (s service) health(ctx kratoshttp.Context) error {
@@ -842,7 +829,19 @@ func (s service) createRecord(ctx kratoshttp.Context, actor store.Principal) err
 	if !ok {
 		return nil
 	}
-	result, err := s.storage.CreateRecord(ctx, actor, ctx.Vars().Get("projectId"), input, key)
+	projectID := ctx.Vars().Get("projectId")
+	if guard := input.CrossSpaceRelatedView; guard != nil {
+		if err := guard.ValidateForProject(projectID); err != nil {
+			return s.storeError(ctx, actor.RequestID, err)
+		}
+		if key == "" {
+			return writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply Idempotency-Key for a cross-space view creation")
+		}
+		if input.ExpectedConfigRevision == nil {
+			return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the peer project's expected config revision")
+		}
+	}
+	result, err := s.storage.CreateRecord(ctx, actor, projectID, input, key)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

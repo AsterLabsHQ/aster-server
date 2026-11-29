@@ -58,7 +58,7 @@ func (s *configurationTestStore) PreviewProjectCreation(_ context.Context, _ sto
 
 func TestProjectCreationPreviewRoute(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, tc := range []struct {
 		path, body, contains string
 		status               int
@@ -84,7 +84,7 @@ func TestProjectCreationPreviewRoute(t *testing.T) {
 
 func TestProjectCreationGroupMappingsRoutes(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const input = `{"name":"项目","spaceId":"space-a","templateId":"source","groupMappings":{"group-A":"target","group-a":"different"}`
 	hash := strings.Repeat("a", 64)
 	for _, tc := range []struct {
@@ -119,7 +119,7 @@ func TestProjectCreationGroupMappingsRoutes(t *testing.T) {
 
 func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	cases := []struct {
 		body   string
 		status int
@@ -163,7 +163,7 @@ func (s *configurationTestStore) UpdateRecord(_ context.Context, _ store.Princip
 
 func TestConfigurationAndTemplateRoutes(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	cases := []struct {
 		method, path, body string
 		status             int
@@ -211,7 +211,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 
 func TestProjectConfigurationAutomationJSON(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const prefix = `{"revision":2,"types":[],"relations":[],`
 	for _, tc := range []struct {
 		content string
@@ -236,7 +236,7 @@ func TestProjectConfigurationAutomationJSON(t *testing.T) {
 
 func TestPublishProjectTypeAvailabilityJSON(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const prefix = `{"revision":2,"relations":[],"types":`
 	publish := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -287,7 +287,7 @@ func TestProjectCreationIdempotencyHeader(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data := &configurationTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			request := httptest.NewRequest(http.MethodPost, "/open/v1/projects", strings.NewReader(`{"name":"New project"}`))
 			request.Header.Set("Content-Type", "application/json")
 			for _, key := range test.keys {
@@ -305,7 +305,7 @@ func TestProjectCreationIdempotencyHeader(t *testing.T) {
 
 func TestProjectCreationRejectsAmbiguousProperties(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, body := range []string{
 		`{"name":"Project","spaceId":"space-a","\u017fpaceId":"space-b"}`,
 		`{"name":"Project","templateId":"blank","TemplateId":"software"}`,
@@ -324,7 +324,7 @@ func TestProjectCreationRejectsAmbiguousProperties(t *testing.T) {
 
 func TestPublishProjectModules(t *testing.T) {
 	data := &configurationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const route = "/open/v1/projects/project/configuration"
 	cases := []struct {
 		name    string

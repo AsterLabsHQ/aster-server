@@ -291,7 +291,7 @@ func seedCurrentSpaceFixtureMembers(t *testing.T, ctx context.Context, db *sql.D
 			('other', 'owner', '019b76da-a805-7a87-858d-5ed207400005'::uuid, '另一负责人'),
 			('other', 'outside', '019b76da-a805-7a87-858d-5ed207400006'::uuid, '外部成员')
 		), accounts AS (
-			INSERT INTO users (id, display_name) SELECT user_id, name FROM fixture RETURNING id
+			INSERT INTO users (id, name) SELECT user_id, name FROM fixture RETURNING id
 		)
 		INSERT INTO tenant_members (tenant_id, id, user_id)
 		SELECT fixture.tenant_id, fixture.member_id, accounts.id FROM fixture JOIN accounts ON accounts.id = fixture.user_id;`)

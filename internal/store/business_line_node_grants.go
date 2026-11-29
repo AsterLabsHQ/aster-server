@@ -45,10 +45,10 @@ func (s *Store) SpaceBusinessLineNodeGrants(ctx context.Context, actor Principal
 	if err != nil {
 		return BusinessLineNodeGrants{}, err
 	}
-	result.Candidates, err = queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.display_name, u.display_name) FROM tenant_members m
+	result.Candidates, err = queryRows(ctx, tx, scanMember, `SELECT m.id, COALESCE(m.name, u.nickname, u.name) FROM tenant_members m
 		LEFT JOIN users u ON u.id = m.user_id
 		WHERE m.tenant_id = $1 AND m.disabled_at IS NULL
-		ORDER BY COALESCE(m.display_name, u.display_name), m.id`, actor.TenantID)
+		ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, actor.TenantID)
 	if err != nil {
 		return BusinessLineNodeGrants{}, err
 	}

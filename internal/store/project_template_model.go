@@ -360,7 +360,7 @@ func (contents projectTemplateContents) preview(includeRestricted bool) (Project
 		for i := range contents.config.Types {
 			kind := &contents.config.Types[i]
 			kind.VisibilityRules = nil
-			kind.Fields = redactFieldFormulaExpressions(kind.Fields)
+			kind.Fields = redactUnscopedFieldMetadata(kind.Fields)
 			fields := make(map[string]bool)
 			for _, field := range kind.Fields {
 				fields[field.ID] = len(field.ReadRoleIDs) > 0 || len(field.ReadGroupIDs) > 0

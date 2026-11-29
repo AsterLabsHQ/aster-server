@@ -39,7 +39,7 @@ func TestTemplateSpaceCopyRoutes(t *testing.T) {
 	const copyPath = release + "3/copy-space"
 	const input = `{"name":"Destination","templateParts":[],"groupMappings":{"A":"B","a":"b"}}`
 	data := &templateSpaceCopyTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		path, body, key, contains string
 		status                    int

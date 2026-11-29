@@ -36,7 +36,7 @@ func TestSpacePermissionGroupHistoricalUsageTransport(t *testing.T) {
 	data := &spacePermissionGroupHistoricalUsageHTTPStore{
 		page: store.PermissionGroupHistoricalUsagePage{GroupID: "group-a", ProjectID: "project-a"},
 	}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

@@ -44,7 +44,7 @@ func TestPanoramaMetricChartRecycleBinTransport(t *testing.T) {
 	const restore = charts + "/" + chartID + ":restore"
 	const body = `{"revision":7}`
 	data := &panoramaMetricChartRecycleBinHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 
 	for _, request := range []struct{ method, path, body string }{{http.MethodGet, list, ""}, {http.MethodPost, restore, body}} {
 		sendPanoramaMetricRequest(t, server, request.method, request.path, request.body, "", http.StatusUnauthorized)

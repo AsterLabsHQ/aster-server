@@ -314,13 +314,15 @@ func validateCreateRecordJSON(raw []byte) error {
 			return validateTaskTemplateRequestJSON(value)
 		case "crossspacefieldvalues":
 			return validateCrossSpaceFieldValuesJSON(value)
+		case "crossspacerelatedview":
+			return validateCreateRecordCrossSpaceViewJSON(value)
 		case "initiallinks":
 			var links []json.RawMessage
 			if err := json.Unmarshal(value, &links); err != nil {
 				return err
 			}
 			for _, link := range links {
-				if err := validateObjectProperties(link, "relationId", "direction", "recordId"); err != nil {
+				if err := validateCreateRecordInitialLinkJSON(link); err != nil {
 					return err
 				}
 			}
@@ -332,6 +334,21 @@ func validateCreateRecordJSON(raw []byte) error {
 	}
 	if hasBusinessLine && skipBusinessLineDefault {
 		return errors.New("supply a business line identifier or skip the default")
+	}
+	return nil
+}
+
+func validateCreateRecordInitialLinkJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "relationId", "direction", "recordId", "viewId", "sourceId", "expectedFormId", "expectedAnchorRevision"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	view := fields["viewId"] != nil
+	if (fields["sourceId"] != nil) != view || (fields["expectedFormId"] != nil) != view || (fields["expectedAnchorRevision"] != nil) != view {
+		return errors.New("initial links require the view, source, expected form and expected anchor revision together")
 	}
 	return nil
 }

@@ -89,7 +89,7 @@ func TestProjectDefinitionReleaseRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectDefinitionHistoryHTTPStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			request.Header.Set("Authorization", "Bearer "+tc.token)
 			if tc.method == http.MethodPost {

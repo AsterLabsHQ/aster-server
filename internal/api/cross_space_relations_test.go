@@ -12,8 +12,11 @@ import (
 
 type crossSpaceHTTPTestStore struct {
 	Store
-	deleted [3]string
-	created store.CreateCrossSpaceRelationInput
+	deleted    [3]string
+	created    store.CreateCrossSpaceRelationInput
+	query      store.CrossSpaceLinkQueryInput
+	candidates store.CrossSpaceCandidateQueryInput
+	link       store.CreateCrossSpaceRecordLinkInput
 }
 
 func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRelation(_ context.Context, _ store.Principal, _ string, input store.CreateCrossSpaceRelationInput) (store.CrossSpaceRelation, error) {
@@ -26,8 +29,25 @@ func (s *crossSpaceHTTPTestStore) DeleteCrossSpaceRecordLink(_ context.Context, 
 	return nil
 }
 
+func (s *crossSpaceHTTPTestStore) ListCrossSpaceRecordLinks(_ context.Context, _ store.Principal, _, _ string, input store.CrossSpaceLinkQueryInput) (store.CrossSpaceLinkPage, error) {
+	s.query = input
+	return store.CrossSpaceLinkPage{Items: []store.CrossSpaceRecordLink{}, Relations: []store.CrossSpaceRelation{},
+		ConfigRevision: 3, SourceID: input.SourceID, ViewColumns: []store.RecordLinkViewColumn{{Kind: "title"}, {Kind: "project"}}}, nil
+}
+
+func (s *crossSpaceHTTPTestStore) ListCrossSpaceLinkCandidates(_ context.Context, _ store.Principal, _, _ string, input store.CrossSpaceCandidateQueryInput) (store.CrossSpaceCandidatePage, error) {
+	s.candidates = input
+	return store.CrossSpaceCandidatePage{Items: []store.CrossSpaceRecordEndpoint{}, ViewGuard: &store.CrossSpaceRelatedViewGuard{ViewID: input.ViewID, SourceID: input.SourceID,
+		Snapshot: strings.Repeat("A", 43), ExpectedConfigRevision: 3, ExpectedCrossSpaceFieldBindingsRevision: 2, ExpectedRelationRevision: 1}}, nil
+}
+
+func (s *crossSpaceHTTPTestStore) CreateCrossSpaceRecordLink(_ context.Context, _ store.Principal, _, _ string, input store.CreateCrossSpaceRecordLinkInput) (store.CrossSpaceRecordLink, error) {
+	s.link = input
+	return store.CrossSpaceRecordLink{ID: "link-from-view"}, nil
+}
+
 func TestCrossSpaceRelationRequestValidation(t *testing.T) {
-	server := testServer(t, &crossSpaceHTTPTestStore{}, true)
+	server := signedInTestServer(t, &crossSpaceHTTPTestStore{})
 	const relation = "/open/v1/spaces/source-space/cross-space-relations"
 	const record = "/open/v1/projects/project-a/records/" + httpTestRecordID
 	cases := []struct {
@@ -43,9 +63,22 @@ func TestCrossSpaceRelationRequestValidation(t *testing.T) {
 		{http.MethodPost, relation + "/relation-a:revoke", `{"expectedRevision":1,"id":"relation-a"}`, "invalid_json"},
 		{http.MethodGet, record + "/cross-space-links?limit=101", "", "invalid_limit"},
 		{http.MethodGet, record + "/cross-space-links?search=unsupported", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-links?viewId=", "", "invalid_view_id"},
+		{http.MethodGet, record + "/cross-space-links?viewId=summary", "", "invalid_view_id"},
+		{http.MethodGet, record + "/cross-space-links?sourceId=primary", "", "invalid_view_id"},
+		{http.MethodGet, record + "/cross-space-links?viewId=one&viewId=two", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-links?viewId=one&relationId=two", "", "invalid_query"},
 		{http.MethodGet, record + "/cross-space-link-candidates", "", "invalid_relation_id"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=", "", "invalid_view_id"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=summary", "", "invalid_view_id"},
+		{http.MethodGet, record + "/cross-space-link-candidates?relationId=direct&sourceId=primary", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&relationId=two", "", "invalid_query"},
+		{http.MethodGet, record + "/cross-space-link-candidates?viewId=one&viewId=two", "", "invalid_query"},
 		{http.MethodGet, record + "/cross-space-link-candidates?relationId=a&relationId=b", "", "invalid_query"},
 		{http.MethodPost, record + "/cross-space-links", `{"relationId":"x","projectId":"y"}`, "invalid_json"},
+		{http.MethodPost, record + "/cross-space-links", `{"relationId":"x","view":{}}`, "invalid_json"},
+		{http.MethodPost, record + "/cross-space-links", `{"view":{"viewId":"x"}}`, "invalid_json"},
+		{http.MethodPost, record + "/cross-space-links", `{"view":{"viewId":"x","sourceId":"primary","snapshot":"bad","expectedConfigRevision":3,"expectedCrossSpaceFieldBindingsRevision":2,"expectedRelationRevision":1}}`, "invalid_cross_space_view_guard"},
 	}
 	for _, tc := range cases {
 		request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -60,9 +93,46 @@ func TestCrossSpaceRelationRequestValidation(t *testing.T) {
 	}
 }
 
+func TestCrossSpaceRelatedViewAttachTransport(t *testing.T) {
+	data := &crossSpaceHTTPTestStore{}
+	server := signedInTestServer(t, data)
+	const base = "/open/v1/projects/project-a/records/" + httpTestRecordID
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
+		base+"/cross-space-link-candidates?viewId=project-summary&sourceId=primary&limit=3&cursor=next&search=case", nil))
+	if response.Code != http.StatusOK || data.candidates != (store.CrossSpaceCandidateQueryInput{ViewID: "project-summary", SourceID: "primary", Limit: 3, Cursor: "next", Search: "case"}) ||
+		!strings.Contains(response.Body.String(), `"viewGuard":{"viewId":"project-summary","sourceId":"primary","snapshot":"`) {
+		t.Fatalf("configured candidates returned %d %s, query=%+v", response.Code, response.Body, data.candidates)
+	}
+	response = httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, base+"/cross-space-links", strings.NewReader(`{
+		"targetProjectId":"peer-project","targetRecordId":"`+httpTestRecordID+`",
+		"view":{"viewId":"project-summary","sourceId":"primary","snapshot":"`+strings.Repeat("A", 43)+`",
+		"expectedConfigRevision":3,"expectedCrossSpaceFieldBindingsRevision":2,"expectedRelationRevision":1}}`))
+	request.Header.Set("Content-Type", "application/json")
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || data.link.View == nil || data.link.View.ViewID != "project-summary" || data.link.View.SourceID != "primary" ||
+		data.link.RelationID != "" || data.link.Field != nil || data.link.TargetProjectID != "peer-project" {
+		t.Fatalf("guarded attach returned %d %s, command=%+v", response.Code, response.Body, data.link)
+	}
+}
+
+func TestCrossSpaceRelatedViewTransport(t *testing.T) {
+	data := &crossSpaceHTTPTestStore{}
+	server := signedInTestServer(t, data)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
+		"/open/v1/projects/project-a/records/"+httpTestRecordID+"/cross-space-links?viewId=project-summary&sourceId=primary&limit=3&cursor=next", nil))
+	if response.Code != http.StatusOK || data.query.ViewID != "project-summary" || data.query.SourceID != "primary" || data.query.Limit != 3 || data.query.Cursor != "next" ||
+		!strings.Contains(response.Body.String(), `"viewColumns":[{"kind":"title"},{"kind":"project"}]`) ||
+		!strings.Contains(response.Body.String(), `"configRevision":3`) || !strings.Contains(response.Body.String(), `"sourceId":"primary"`) {
+		t.Fatalf("cross-space configured view returned %d %s, query=%+v", response.Code, response.Body, data.query)
+	}
+}
+
 func TestCreateCrossSpaceRelationProjectEndpoint(t *testing.T) {
 	data := &crossSpaceHTTPTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	request := httptest.NewRequest(http.MethodPost, "/open/v1/spaces/source-space/cross-space-relations", strings.NewReader(`{
 		"name":"交付","reverseName":"来源",
 		"source":{"spaceId":"source-space","projectId":"source-project","typeId":"asset"},
@@ -78,7 +148,7 @@ func TestCreateCrossSpaceRelationProjectEndpoint(t *testing.T) {
 
 func TestDeleteCrossSpaceLinkReturnsExplicitNoContent(t *testing.T) {
 	data := &crossSpaceHTTPTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest(http.MethodDelete,
 		"/open/v1/projects/project-a/records/"+httpTestRecordID+"/cross-space-links/link-a", nil))

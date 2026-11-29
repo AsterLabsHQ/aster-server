@@ -18,7 +18,7 @@ import (
 func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, owner store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	otherOwner := bootstrapLocalTestPrincipal(t, db)
+	otherOwner := otherTenantAdmin(t, db)
 	otherOwner.RequestID = "foreign-tenant-admin"
 	projectMember := store.Principal{TenantID: owner.TenantID, MemberID: "zhou", RequestID: "project-member"}
 	project, human := createApplicationNodeProject(t, repo, owner, "第一租户的流程项目")

@@ -144,6 +144,8 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM project_template_lifecycle_audit WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `UPDATE tenant_member_audit_events SET action=action WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM tenant_member_audit_events WHERE false`)
+		assertRuntimeMutationDenied(t, runtime, `UPDATE user_account_audit_events SET action=action WHERE false`)
+		assertRuntimeMutationDenied(t, runtime, `DELETE FROM user_account_audit_events WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `UPDATE member_oidc_session_revocations SET revoked_at=revoked_at WHERE false`)
 		assertRuntimeMutationDenied(t, runtime, `DELETE FROM member_oidc_session_revocations WHERE false`)
 		provider := store.MemberSessionProvider{ClientID: "ones-runtime", SessionID: "unseen-provider-session"}

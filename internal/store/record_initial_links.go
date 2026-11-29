@@ -16,11 +16,20 @@ func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]Creat
 	links = slices.Clone(links)
 	seen := make(map[CreateRecordInitialLink]bool, len(links))
 	for _, link := range links {
+		key := CreateRecordInitialLink{RelationID: link.RelationID, Direction: link.Direction, RecordID: link.RecordID}
 		if !configIdentifier.MatchString(link.RelationID) || !configIdentifier.MatchString(link.RecordID) ||
-			(link.Direction != "forward" && link.Direction != "reverse") || seen[link] {
+			(link.Direction != "forward" && link.Direction != "reverse") ||
+			!validRelatedViewSource(link.ViewID, link.SourceID) || seen[key] {
 			return nil, invalid("invalid_record_initial_links", "创建时关联须提供有效的关系、方向和已有工作项，且不得重复")
 		}
-		seen[link] = true
+		if link.ViewID != "" {
+			if !validRecordLinkAnchorGuard(link.ExpectedFormID, link.ExpectedAnchorRevision) {
+				return nil, invalid("invalid_record_initial_links", "从关联视图创建工作项须指定预期详情表单和关联工作项修订号")
+			}
+		} else if link.ExpectedFormID != "" || link.ExpectedAnchorRevision != 0 {
+			return nil, invalid("invalid_record_initial_links", "直接关联不得指定关联视图保护条件")
+		}
+		seen[key] = true
 	}
 	slices.SortFunc(links, func(a, b CreateRecordInitialLink) int {
 		return cmp.Or(cmp.Compare(a.RelationID, b.RelationID), cmp.Compare(a.Direction, b.Direction), cmp.Compare(a.RecordID, b.RecordID))
@@ -28,15 +37,44 @@ func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]Creat
 	return links, nil
 }
 
-func createInitialRecordLinks(ctx context.Context, access recordAccess, recordID string, requested []CreateRecordInitialLink) ([]Link, error) {
+func createInitialRecordLinks(ctx context.Context, access recordAccess, revision int64, recordID string, requested []CreateRecordInitialLink) ([]Link, error) {
 	if len(requested) == 0 {
 		return nil, nil
 	}
 	links := make([]Link, 0, len(requested))
+	var views []*recordLinkView
 	for _, item := range requested {
-		links = append(links, directedInitialLink(item.RelationID, item.Direction, recordID, item.RecordID))
+		link := directedInitialLink(item.RelationID, item.Direction, recordID, item.RecordID)
+		links = append(links, link)
+		if item.ViewID == "" {
+			continue
+		}
+		if err := access.requireRecordVisibility(ctx, item.RecordID, true); err != nil {
+			return nil, err
+		}
+		view, err := resolveRecordLinkView(ctx, access, item.RecordID, revision, item.ViewID, item.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		if err := view.checkAnchorGuard(item.ExpectedFormID, item.ExpectedAnchorRevision); err != nil {
+			return nil, err
+		}
+		if view.source.RelationID != item.RelationID ||
+			(view.source.Direction == recordLinkOutbound) != (item.Direction == "reverse") {
+			return nil, conflict("record_link_view_changed", "关联视图的关系或方向已更改，请重新打开视图")
+		}
+		views = append(views, view)
 	}
-	return insertInitialRecordLinks(ctx, access, links, map[string]struct{}{recordID: {}})
+	inserted, err := insertInitialRecordLinks(ctx, access, links, map[string]struct{}{recordID: {}}, revision)
+	if err != nil {
+		return nil, err
+	}
+	for _, view := range views {
+		if err := requireRecordLinkViewMatch(ctx, access, view, recordID); err != nil {
+			return nil, err
+		}
+	}
+	return inserted, nil
 }
 
 func directedInitialLink(relationID, direction, recordID, peerID string) Link {
@@ -46,7 +84,7 @@ func directedInitialLink(relationID, direction, recordID, peerID string) Link {
 	return Link{RelationID: relationID, SourceID: recordID, TargetID: peerID}
 }
 
-func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []Link, newRecords map[string]struct{}) ([]Link, error) {
+func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []Link, newRecords map[string]struct{}, publicationRevision int64) ([]Link, error) {
 	type validatedLink struct {
 		link       Link
 		definition Relation
@@ -67,6 +105,11 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 		definition, err := validateLinkDefinition(ctx, access, link, true)
 		if err != nil {
 			return nil, err
+		}
+		if publicationRevision > 0 {
+			if err := requireDeliverableLinkPublication(ctx, access, publicationRevision, link); err != nil {
+				return nil, err
+			}
 		}
 		pending = append(pending, validatedLink{link: link, definition: definition})
 	}

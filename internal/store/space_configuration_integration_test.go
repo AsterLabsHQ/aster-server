@@ -44,7 +44,7 @@ func TestSpaceConfigurationOnPostgres(t *testing.T) {
 		must(t, store.Migrate(ctx, db))
 	}
 	_, err = db.ExecContext(ctx, `INSERT INTO tenants VALUES ('config-tenant', '配置组织'), ('other-config-tenant', '另一组织');
-		INSERT INTO users (id,display_name) VALUES ('019b76da-a804-7a87-858d-5ed207400001', '管理员'),
+		INSERT INTO users (id,name) VALUES ('019b76da-a804-7a87-858d-5ed207400001', '管理员'),
 		('019b76da-a804-7a87-858d-5ed207400002', '普通成员'), ('019b76da-a804-7a87-858d-5ed207400003', '组织员工');
 		INSERT INTO tenant_members (tenant_id,id,user_id) VALUES
 		('config-tenant','owner','019b76da-a804-7a87-858d-5ed207400001'), ('config-tenant','reader','019b76da-a804-7a87-858d-5ed207400002'),

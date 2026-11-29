@@ -40,7 +40,7 @@ func (s *crossSpaceSyncHTTPTestStore) SetCrossSpaceSyncRule(_ context.Context, _
 
 func TestCrossSpaceSyncRequestValidation(t *testing.T) {
 	data := &crossSpaceSyncHTTPTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const base = "/open/v1/spaces/space-a/cross-space-relations/relation-a/sync"
 	const direction = "/source_to_target"
 	send := func(method, path, body string) *httptest.ResponseRecorder {

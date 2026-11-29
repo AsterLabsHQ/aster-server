@@ -14,7 +14,7 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-const testToken = "test-only-key-not-for-deployment"
+const testToken = store.MemberAccessTokenPrefix + "test-only-key-not-for-deployment"
 
 type testStore struct {
 	Store
@@ -46,7 +46,7 @@ func (s *testStore) CreateRecord(_ context.Context, _ store.Principal, project s
 
 func TestProjectCredentialSelectsIdentity(t *testing.T) {
 	data := &testStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	missing := httptest.NewRecorder()
 	server.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/open/v1/projects", nil))
 	if missing.Code != http.StatusUnauthorized || missing.Header().Get("WWW-Authenticate") != "Bearer" {
@@ -73,7 +73,7 @@ func TestProjectCredentialSelectsIdentity(t *testing.T) {
 
 func TestWorkItemPathRequiresCanonicalUUIDv7(t *testing.T) {
 	data := &applicationHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const records = "/open/v1/projects/allowed/records/"
 	for _, id := range []string{
 		"legacy-work-item",
@@ -127,7 +127,7 @@ func TestCreateRecordRequestValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &testStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", tc.contentType)
 			if tc.key != "" {
@@ -156,9 +156,37 @@ func TestCreateRecordRequestValidation(t *testing.T) {
 	}
 }
 
+func TestCreateRecordAcceptsRelatedViewSource(t *testing.T) {
+	data := &testStore{}
+	server := signedInTestServer(t, data)
+	body := `{"typeId":"ticket","title":"Linked ticket","expectedConfigRevision":1,"initialLinks":[{"relationId":"origin",` +
+		`"direction":"reverse","recordId":"` + httpTestRecordID + `","viewId":"dependencies","sourceId":"primary",` +
+		`"expectedFormId":"ticket-detail","expectedAnchorRevision":3}]}`
+	for _, test := range []struct {
+		body   string
+		status int
+	}{
+		{body, http.StatusCreated},
+		{strings.Replace(body, `,"expectedAnchorRevision":3`, "", 1), http.StatusBadRequest},
+		{strings.Replace(body, `,"viewId":"dependencies","sourceId":"primary","expectedFormId":"ticket-detail","expectedAnchorRevision":3`, `,"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(test.body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != test.status {
+			t.Fatalf("expected status %d, got %d %s", test.status, res.Code, res.Body)
+		}
+	}
+	if len(data.input.InitialLinks) != 1 || data.input.InitialLinks[0].SourceID != "primary" ||
+		data.input.InitialLinks[0].ExpectedFormID != "ticket-detail" || data.input.InitialLinks[0].ExpectedAnchorRevision != 3 {
+		t.Fatalf("configured source guard did not reach record creation: %+v", data.input.InitialLinks)
+	}
+}
+
 func TestCreateRecordAcceptsFullyEscapedRichText(t *testing.T) {
 	data := &testStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	body := `{"typeId":"ticket","title":"Markdown source","values":{"description":"` + strings.Repeat(`\u0061`, 32768) + `"}}`
 	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -173,7 +201,7 @@ func TestCreateRecordAcceptsFullyEscapedRichText(t *testing.T) {
 
 func TestConflictAndOpenAPI(t *testing.T) {
 	data := &testStore{createError: &store.Error{Code: "conflict", Message: "different payload", Status: http.StatusConflict}}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	create := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(`{"typeId":"asset","title":"asset"}`))
 	create.Header.Set("Content-Type", "application/json")
 	conflict := httptest.NewRecorder()
@@ -200,7 +228,7 @@ func TestOpenAPIMatchesRegisteredRoutes(t *testing.T) {
 	if !strings.HasPrefix(spec.OpenAPI, "3.1.") {
 		t.Fatalf("unexpected OpenAPI version %q", spec.OpenAPI)
 	}
-	server := testServer(t, &testStore{}, true)
+	server := signedInTestServer(t, &testStore{})
 	if err := server.WalkRoute(func(route kratoshttp.RouteInfo) error {
 		method := strings.ToLower(route.Method)
 		if _, exists := spec.Paths[route.Path][method]; !exists {
@@ -220,21 +248,34 @@ func TestOpenAPIMatchesRegisteredRoutes(t *testing.T) {
 	}
 }
 
-func testServer(t *testing.T, data Store, demo bool) *kratoshttp.Server {
+// testServer serves data to the fixture member, who presents testToken.
+func testServer(t *testing.T, data Store, options ...kratoshttp.ServerOption) *kratoshttp.Server {
 	t.Helper()
-	server := kratoshttp.NewServer()
-	cfg := Config{TenantID: "tenant", MemberID: "member", Demo: demo}
-	if !demo {
-		cfg.BearerToken = testToken
-	}
-	if err := Register(server, activeFixtureMemberStore{Store: data}, cfg); err != nil {
+	server := kratoshttp.NewServer(options...)
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{}); err != nil {
 		t.Fatal(err)
 	}
 	return server
 }
 
-type activeFixtureMemberStore struct{ Store }
+// signedInTestServer sends every request that carries no credential as the fixture member.
+func signedInTestServer(t *testing.T, data Store) *kratoshttp.Server {
+	t.Helper()
+	return testServer(t, data, kratoshttp.Filter(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") == "" && len(request.Cookies()) == 0 {
+				request.Header.Set("Authorization", "Bearer "+testToken)
+			}
+			next.ServeHTTP(response, request)
+		})
+	}))
+}
 
-func (activeFixtureMemberStore) ActiveTenantMember(_ context.Context, actor store.Principal) (bool, error) {
-	return actor.TenantID == "tenant" && actor.MemberID == "member", nil
+type fixtureMemberStore struct{ Store }
+
+func (fixtureMemberStore) ResolveMemberAccessToken(_ context.Context, token string) (store.Principal, error) {
+	if token != testToken {
+		return store.Principal{}, &store.Error{Code: "invalid_member_access_token", Message: "invalid member access token", Status: http.StatusUnauthorized}
+	}
+	return store.Principal{TenantID: "tenant", MemberID: "member"}, nil
 }

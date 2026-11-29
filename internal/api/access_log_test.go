@@ -41,7 +41,7 @@ func TestAccessLogFilterCoversMatchedAndUnmatchedRequests(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) }),
 	))
 	data := &accessLogHTTPStore{}
-	if err := Register(server, activeFixtureMemberStore{Store: data}, Config{TenantID: "tenant", MemberID: "member", BearerToken: testToken}); err != nil {
+	if err := Register(server, fixtureMemberStore{Store: data}, Config{}); err != nil {
 		t.Fatal(err)
 	}
 	const recordPath = "/open/v1/projects/delivery/records/"
@@ -133,7 +133,7 @@ func TestAccessLogFilterOAuthRedactsCredentials(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(logger)))
-	if err := Register(server, &applicationHTTPTestStore{}, Config{TenantID: "tenant", MemberID: "member", BearerToken: testToken}); err != nil {
+	if err := Register(server, &applicationHTTPTestStore{}, Config{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {
@@ -197,7 +197,7 @@ func TestAccessLogFilterMemberSession(t *testing.T) {
 func TestAccessLogFilterRecordsKnownNestedResourceIDs(t *testing.T) {
 	var output bytes.Buffer
 	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))))
-	if err := Register(server, activeFixtureMemberStore{Store: &accessLogHTTPStore{}}, Config{TenantID: "tenant", MemberID: "member", BearerToken: testToken}); err != nil {
+	if err := Register(server, fixtureMemberStore{Store: &accessLogHTTPStore{}}, Config{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, trial := range []struct {

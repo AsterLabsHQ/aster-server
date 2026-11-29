@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -83,8 +81,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	installed := installLinkTestApplication(t, repo, admin, project, "周期集合执行者", "editor", scopes)
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: admin.TenantID, MemberID: admin.MemberID}))
+	server := memberAPI(t, repo, admin)
 	const ruleID = "matching-collection"
 	path := "/open/v1/projects/" + project.ID + "/automation-rules/" + ruleID
 	request := func(method, suffix string, body any, expected int) []byte {

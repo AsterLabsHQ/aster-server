@@ -83,7 +83,7 @@ func exerciseMemberSessions(t *testing.T, db *sql.DB, repo *store.Store, member 
 		const subject, secondTenant, deniedTenant, linkedMember, otherMember = "external-UID-001", "s09-linked", "s09-denied", "linked-member", "other-member"
 		_, err := db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('s09-linked','Linked tenant'),('s09-denied','Denied tenant');
 			WITH account AS (
-				INSERT INTO users (id, display_name) VALUES ('019b76da-a806-7a87-858d-5ed207400001','Same name is insufficient') RETURNING id
+				INSERT INTO users (id, name) VALUES ('019b76da-a806-7a87-858d-5ed207400001','Same name is insufficient') RETURNING id
 			)
 			INSERT INTO tenant_members (tenant_id,id,user_id) SELECT 's09-denied','other-member',id FROM account`)
 		must(t, err)

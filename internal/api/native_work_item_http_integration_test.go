@@ -30,13 +30,22 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	db := nativeHTTPTestDB(t, ctx)
-	const memberToken = "native-work-item-http-fixture-token"
+	repo := store.New(db)
+	principal := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	if err := repo.GrantTenantAdmin(ctx, principal.TenantID, principal.MemberID); err != nil {
+		t.Fatal(err)
+	}
+	credential, err := repo.IssueMemberAccessToken(ctx, principal, principal.MemberID, store.IssueMemberAccessTokenInput{
+		Name: "Native work item HTTP fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberToken := credential.Token
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
 	handler := kratoshttp.NewServer(kratoshttp.Filter(api.AccessLogFilter(logger)))
-	if err := api.Register(handler, store.New(db), api.Config{
-		TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, BearerToken: memberToken,
-	}); err != nil {
+	if err := api.Register(handler, repo, api.Config{}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
@@ -108,7 +117,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	}
 
 	const projectID = store.DemoProjectID
-	const member = "Bearer " + memberToken
+	member := "Bearer " + memberToken
 	const records = "/open/v1/projects/" + projectID + "/records"
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
 

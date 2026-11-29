@@ -112,12 +112,15 @@ func invalidCrossSpaceFieldValues() error {
 }
 
 func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Principal, projectID string,
-	values map[string][]CrossSpaceFieldValue, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
+	values map[string][]CrossSpaceFieldValue, viewAnchorProject string, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
 	targets := make(map[string]bool)
 	for _, endpoints := range values {
 		for _, endpoint := range endpoints {
 			targets[endpoint.ProjectID] = true
 		}
+	}
+	if viewAnchorProject != "" {
+		targets[viewAnchorProject] = true
 	}
 	if len(targets) == 0 && len(dateRuleProjects) == 0 {
 		// Default templates can generate node tasks that depend on the active tenant directory.
@@ -189,9 +192,13 @@ func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Pri
 }
 
 func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind SpaceType, workflowID string,
-	values map[string][]CrossSpaceFieldValue, expectedRevision *int64) ([]CreateCrossSpaceRecordLinkInput, error) {
+	values map[string][]CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment) ([]CreateCrossSpaceRecordLinkInput, error) {
+	var links []CreateCrossSpaceRecordLinkInput
+	if attachment != nil {
+		links = append(links, attachment.link)
+	}
 	if len(values) == 0 && expectedRevision == nil && !hasRequiredCrossSpaceField(kind, workflowID) {
-		return nil, nil
+		return links, nil
 	}
 	snapshot, err := loadCrossSpaceFieldBindings(ctx, access.tx, access.actor.TenantID, access.projectID)
 	if err != nil {
@@ -207,7 +214,6 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 			return nil, invalid("invalid_cross_space_field", "跨空间关联字段未在当前创建表单或工作流中启用")
 		}
 	}
-	var links []CreateCrossSpaceRecordLinkInput
 	for _, field := range kind.CrossSpaceFields {
 		if !field.applies("create", workflowID) {
 			continue
@@ -220,10 +226,14 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 		if relationID == "" {
 			return nil, conflict("cross_space_field_unbound", "跨空间关联字段缺少项目绑定，请联系项目管理员")
 		}
-		if len(targets) == 0 {
+		linkedFromView := attachment != nil && attachment.link.RelationID == relationID
+		if len(targets) == 0 && !linkedFromView {
 			return nil, invalid("cross_space_field_required", "请填写必填的跨空间关联字段")
 		}
 		for _, target := range targets {
+			if linkedFromView && target.ProjectID == attachment.link.TargetProjectID && target.RecordID == attachment.link.TargetRecordID {
+				continue
+			}
 			revision, _, err := authorizeRecordForm(ctx, access.tx, access.actor, target.ProjectID, true)
 			var domain *Error
 			if (errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404)) || (err == nil && revision == 0) {
@@ -234,6 +244,9 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 			}
 			links = append(links, CreateCrossSpaceRecordLinkInput{RelationID: relationID, TargetProjectID: target.ProjectID, TargetRecordID: target.RecordID})
 		}
+	}
+	if len(links) > maxCreateCrossSpaceFieldValues {
+		return nil, invalidCrossSpaceFieldValues()
 	}
 	// Separate installations can touch more than one of the same bilateral
 	// relations even when their project sets are disjoint.

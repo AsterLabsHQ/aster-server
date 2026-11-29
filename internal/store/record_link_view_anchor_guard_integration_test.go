@@ -1,0 +1,135 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.CreateSpace(ctx, admin, "按详情表单关联工作项")
+	must(t, err)
+	const viewID, sourceID, relationID = "dependencies", "primary", "followup"
+	const defaultForm, reviewForm = "request-detail", "review-detail"
+	form := func(id string, filter *store.RecordQueryFilter) store.SpaceForm {
+		return store.SpaceForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "request",
+			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "links", Name: "关联",
+				RelatedViews: []store.SpaceDetailRelatedView{{ID: viewID, Name: "待跟踪",
+					Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
+					Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+				}},
+			}}},
+		}
+	}
+	config := store.SpaceConfiguration{
+		Revision: 1,
+		Types: []store.SpaceType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: defaultForm, RoleIDs: []string{"qa"},
+				DetailFormVariants: []store.SpaceDetailFormVariant{{FormID: reviewForm, RoleIDs: []string{"qa"}}}},
+			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{{FieldID: "severity"}}},
+		},
+		Roles:     []store.SpaceRole{{ID: "qa", Key: "qa", Name: "评审"}},
+		Fields:    []store.SpaceField{{ID: "severity", Key: "severity", Name: "严重度", Kind: "text"}},
+		Relations: []store.Relation{{ID: relationID, Name: "缺陷跟踪", ReverseName: "涉及需求", SourceTypeID: "request", TargetTypeID: "issue"}},
+		Forms: []store.SpaceForm{
+			form(defaultForm, &store.RecordQueryFilter{FieldID: "severity", Operator: "is_set"}),
+			form(reviewForm, &store.RecordQueryFilter{FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"critical"`)}),
+		},
+	}
+	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "详情表单防过期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	anchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
+	must(t, err)
+	severity := map[string]json.RawMessage{"severity": json.RawMessage(`"critical"`)}
+	for _, title := range []string{"缺陷甲", "缺陷乙"} {
+		_, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: title, Values: severity}, "")
+		must(t, err)
+	}
+	query := store.RecordLinkCandidateQuery{ViewID: viewID, SourceID: sourceID, Limit: 1}
+	load := func() store.RecordLinkCandidatePage {
+		t.Helper()
+		result, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
+		must(t, err)
+		if len(result.Items) != 1 || result.NextCursor == "" {
+			t.Fatalf("expected one candidate and a cursor: %+v", result)
+		}
+		return result
+	}
+	first := load()
+	if first.FormID != defaultForm || first.AnchorRevision != anchor.Revision {
+		t.Fatalf("candidate page lacked the anchor form and revision: %+v", first)
+	}
+	command := func(page store.RecordLinkCandidatePage) store.CreateRecordLinkFromViewInput {
+		return store.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: page.Items[0].ID,
+			ExpectedConfigRevision: page.ConfigRevision, ExpectedFormID: page.FormID, ExpectedAnchorRevision: page.AnchorRevision}
+	}
+	staleAttach := func(input store.CreateRecordLinkFromViewInput) {
+		t.Helper()
+		_, err := repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, input)
+		requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
+	}
+	staleCursor := func(cursor string) {
+		t.Helper()
+		next := query
+		next.Cursor = cursor
+		_, err := repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, next)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	}
+	title := "改名后的需求"
+	anchor, err = repo.UpdateRecord(ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision, Title: &title})
+	must(t, err)
+	staleAttach(command(first))
+	staleCursor(first.NextCursor)
+	renamed := load()
+	if renamed.FormID != first.FormID || renamed.AnchorRevision != anchor.Revision || renamed.ConfigRevision != first.ConfigRevision {
+		t.Fatalf("isolated anchor revision scenario changed its form or config: %+v", renamed)
+	}
+	anchor, err = repo.UpdateRecord(ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{
+		Revision: anchor.Revision, RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
+	})
+	must(t, err)
+	current := load()
+	if current.FormID != reviewForm || current.ConfigRevision != renamed.ConfigRevision || current.AnchorRevision != anchor.Revision {
+		t.Fatalf("role switch did not select the new form under the same configuration: %+v", current)
+	}
+	staleCursor(renamed.NextCursor)
+	wrongForm := command(current)
+	wrongForm.ExpectedFormID = defaultForm
+	staleAttach(wrongForm)
+
+	createInput := store.CreateRecordInput{TypeID: "issue", Title: "从详情表单创建", Values: severity, ExpectedConfigRevision: &current.ConfigRevision,
+		InitialLinks: []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
+			ViewID: viewID, SourceID: sourceID, ExpectedFormID: defaultForm, ExpectedAnchorRevision: anchor.Revision}},
+	}
+	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "stale-form")
+	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
+	createInput.InitialLinks[0].ExpectedFormID = reviewForm
+	createInput.InitialLinks[0].ExpectedAnchorRevision = renamed.AnchorRevision
+	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "stale-anchor")
+	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
+	var created, links, events int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM records WHERE (tenant_id, project_id, title) = ($1, $2, $3)),
+		(SELECT count(*) FROM record_links WHERE (tenant_id, project_id, relation_id) = ($1, $2, $4)),
+		(SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'work_item.linked')`,
+		admin.TenantID, project.ID, createInput.Title, relationID).Scan(&created, &links, &events))
+	if created != 0 || links != 0 || events != 0 {
+		t.Fatalf("stale commands wrote new records, links or events: %d, %d, %d", created, links, events)
+	}
+
+	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, command(current))
+	must(t, err)
+	createInput.InitialLinks[0].ExpectedAnchorRevision = current.AnchorRevision
+	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "current-view")
+	must(t, err)
+}

@@ -13,7 +13,7 @@ import (
 
 // TenantMemberProfile contains tenant-managed directory details for one member.
 type TenantMemberProfile struct {
-	DisplayName    *string `json:"displayName"`
+	Name           *string `json:"name"`
 	EmployeeNo     *string `json:"employeeNo"`
 	JobTitle       *string `json:"jobTitle"`
 	EmploymentType *string `json:"employmentType"`
@@ -35,7 +35,7 @@ func normalizeTenantMemberProfile(input *TenantMemberProfile) (TenantMemberProfi
 		value **string
 		max   int
 	}{
-		{&profile.DisplayName, 120}, {&profile.EmployeeNo, 80}, {&profile.JobTitle, 120},
+		{&profile.Name, 120}, {&profile.EmployeeNo, 80}, {&profile.JobTitle, 120},
 		{&profile.EmploymentType, 80}, {&profile.WorkEmail, 254}, {&profile.WorkPhone, 40},
 	} {
 		if *field.value == nil {
@@ -58,9 +58,9 @@ func normalizeTenantMemberProfile(input *TenantMemberProfile) (TenantMemberProfi
 
 func loadTenantMemberProfile(ctx context.Context, db tenantMemberLookup, member *TenantMember) error {
 	var profile TenantMemberProfile
-	err := db.QueryRowContext(ctx, `SELECT display_name, employee_no, job_title, employment_type, work_email, work_phone
+	err := db.QueryRowContext(ctx, `SELECT name, employee_no, job_title, employment_type, work_email, work_phone
 		FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`, member.TenantID, member.ID).
-		Scan(&profile.DisplayName, &profile.EmployeeNo, &profile.JobTitle, &profile.EmploymentType, &profile.WorkEmail, &profile.WorkPhone)
+		Scan(&profile.Name, &profile.EmployeeNo, &profile.JobTitle, &profile.EmploymentType, &profile.WorkEmail, &profile.WorkPhone)
 	if err != nil {
 		return err
 	}
@@ -94,6 +94,9 @@ func (s *Store) UpdateTenantMemberProfile(ctx context.Context, actor Principal, 
 	if member.Revision != input.Revision {
 		return TenantMember{}, conflict("tenant_member_revision_conflict", "成员资料已变更，请刷新后重试")
 	}
+	if member.Kind == MemberKindAgent && profile.Name == nil {
+		return TenantMember{}, invalid("invalid_tenant_member_profile", "智能体成员名称不能为空")
+	}
 	if err := loadTenantMemberProfile(ctx, tx, &member); err != nil {
 		return TenantMember{}, err
 	}
@@ -102,9 +105,9 @@ func (s *Store) UpdateTenantMemberProfile(ctx context.Context, actor Principal, 
 		return member, tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE tenant_members
-		SET display_name = $3, employee_no = $4, job_title = $5, employment_type = $6, work_email = $7, work_phone = $8
+		SET name = $3, employee_no = $4, job_title = $5, employment_type = $6, work_email = $7, work_phone = $8
 		WHERE (tenant_id, id) = ($1, $2)`, actor.TenantID, member.ID,
-		profile.DisplayName, profile.EmployeeNo, profile.JobTitle, profile.EmploymentType, profile.WorkEmail, profile.WorkPhone)
+		profile.Name, profile.EmployeeNo, profile.JobTitle, profile.EmploymentType, profile.WorkEmail, profile.WorkPhone)
 	if err != nil {
 		var duplicate *pgconn.PgError
 		if errors.As(err, &duplicate) && duplicate.Code == "23505" && duplicate.ConstraintName == "tenant_members_employee_no_unique" {
@@ -129,7 +132,7 @@ func (before TenantMemberProfile) changedFields(after TenantMemberProfile) []str
 		name          string
 		before, after *string
 	}{
-		{"displayName", before.DisplayName, after.DisplayName},
+		{"name", before.Name, after.Name},
 		{"employeeNo", before.EmployeeNo, after.EmployeeNo},
 		{"jobTitle", before.JobTitle, after.JobTitle},
 		{"employmentType", before.EmploymentType, after.EmploymentType},

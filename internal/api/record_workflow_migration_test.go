@@ -38,7 +38,7 @@ func TestRecordWorkflowMigrationRoutes(t *testing.T) {
 		`"roleMappings":[{"sourceRoleId":"tester","targetRoleId":"reviewer"}],"completeNodeIds":["prepare"]}]`
 	hash := strings.Repeat("a", 64)
 	repo := &recordWorkflowMigrationTestStore{}
-	server := testServer(t, repo, true)
+	server := signedInTestServer(t, repo)
 	for _, row := range []struct {
 		operation, body, contains string
 		status                    int

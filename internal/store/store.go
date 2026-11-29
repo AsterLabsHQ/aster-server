@@ -157,7 +157,7 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 		})
 		for i := range result.Types {
 			result.Types[i].VisibilityRules = nil
-			result.Types[i].Fields = redactFieldFormulaExpressions(result.Types[i].Fields)
+			result.Types[i].Fields = redactUnscopedFieldMetadata(result.Types[i].Fields)
 		}
 	}
 	release, err := loadAdoptedSpaceRelease(ctx, tx, principal.TenantID, projectID, revision)
@@ -210,10 +210,10 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 	for _, record := range result.Records {
 		visible[record.ID] = true
 	}
-	result.Members, err = queryRows(ctx, tx, scanMember, `SELECT pm.member_id, COALESCE(tm.display_name, u.display_name)
+	result.Members, err = queryRows(ctx, tx, scanMember, `SELECT pm.member_id, COALESCE(tm.name, u.nickname, u.name)
 		FROM project_members pm JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
 		LEFT JOIN users u ON u.id = tm.user_id
-		WHERE pm.tenant_id = $1 AND pm.project_id = $2 ORDER BY COALESCE(tm.display_name, u.display_name), pm.member_id`, scope...)
+		WHERE pm.tenant_id = $1 AND pm.project_id = $2 ORDER BY COALESCE(tm.name, u.nickname, u.name), pm.member_id`, scope...)
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -238,6 +238,23 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 	return result, tx.Commit()
 }
 
+// Bulk configuration responses lack a record or form context for evaluating
+// the caller's field roles. Scoped schema and form readers project this metadata.
+func redactUnscopedFieldMetadata(fields []Field) []Field {
+	if !slices.ContainsFunc(fields, func(field Field) bool {
+		return field.Formula != nil || field.HelpText != "" || compoundChildrenHaveHelpText(field.Children)
+	}) {
+		return fields
+	}
+	fields = slices.Clone(fields)
+	for i := range fields {
+		fields[i].Formula = nil
+		fields[i].HelpText = ""
+		fields[i].Children = redactCompoundChildHelpText(fields[i].Children)
+	}
+	return fields
+}
+
 func redactRestrictedDefinitionData(release *SpaceRelease) {
 	redactSpaceNodeResources(&release.Configuration)
 	release.Configuration.TaskResources = nil
@@ -253,6 +270,8 @@ func redactRestrictedDefinitionData(release *SpaceRelease) {
 	release.Configuration.Fields = slices.Clone(release.Configuration.Fields)
 	for i := range release.Configuration.Fields {
 		release.Configuration.Fields[i].Formula = nil
+		release.Configuration.Fields[i].HelpText = ""
+		release.Configuration.Fields[i].Children = redactCompoundChildHelpText(release.Configuration.Fields[i].Children)
 	}
 	release.Configuration.Types = slices.Clone(release.Configuration.Types)
 	for i := range release.Configuration.Types {
@@ -284,7 +303,7 @@ func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID strin
 const projectTypesQuery = `SELECT id, key, name, is_task, disabled, t.work_time_tracking, workflow, COALESCE(NULLIF(t.visibility, 'project'), ''),
 		action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
-			'required', f.required, 'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
+			'required', f.required, 'helpText', f.help_text, 'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
 			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
@@ -351,7 +370,7 @@ func scanLink(row scanner) (Link, error) {
 const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
 	COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
-	(SELECT kind->'workflow' FROM jsonb_array_elements(c.snapshot->'types') kind WHERE kind->>'id' = r.type_id),
+	(SELECT kind.value->'workflow' FROM jsonb_array_elements(c.snapshot->'types') kind WHERE kind.value->>'id' = r.type_id),
 	COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 	COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''),
 	r.estimate_minutes,

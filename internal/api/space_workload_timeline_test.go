@@ -45,7 +45,7 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 		Items:            []store.PanoramaWorkloadTimelineItem{},
 		NextCursor:       "next-page",
 	}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	sendPanoramaMetricRequest(t, server, http.MethodPost, path, valid, "", http.StatusUnauthorized)
 	sendPanoramaMetricRequest(t, server, http.MethodPost, path, valid, oauthTestAccessToken, http.StatusForbidden)
 	for _, invalid := range []string{

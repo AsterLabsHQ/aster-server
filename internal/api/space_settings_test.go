@@ -39,7 +39,7 @@ func TestSpaceSettingsRouteContract(t *testing.T) {
 	const fields = `"name":"制作空间","iconKey":"film","baseTimeZone":"Asia/Shanghai","showLateNodes":true`
 	const valid = `{` + fields + `,"expectedRevision":1}`
 	data := &spaceSettingsHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(method, token, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("X-Tenant-ID", "outside")

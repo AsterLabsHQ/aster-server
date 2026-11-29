@@ -589,7 +589,7 @@ func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID
 			links = append(links, directedInitialLink(link.RelationID, link.Direction, ids[item.ID], peer))
 		}
 	}
-	inserted, err := insertInitialRecordLinks(ctx, access, links, newRecords)
+	inserted, err := insertInitialRecordLinks(ctx, access, links, newRecords, 0)
 	if err != nil {
 		return err
 	}

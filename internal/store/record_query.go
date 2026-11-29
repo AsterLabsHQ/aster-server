@@ -92,27 +92,46 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
-	view, err := loadRecordQueryView(ctx, access, input.ViewID)
+	plan, err := prepareProjectRecordQuery(ctx, access, input)
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
-	sort := recordQueryOrderFor(input.Sort, view)
 	scope, err := recordQueryFingerprint(actor, projectID, input)
 	if err != nil {
 		return RecordQueryPage{}, err
+	}
+	page, err := plan.page(ctx, input, scope, configRevision, canEdit)
+	if err != nil {
+		return RecordQueryPage{}, err
+	}
+	return page, tx.Commit()
+}
+
+type projectRecordQuery struct {
+	access recordAccess
+	view   SavedView
+	order  recordQueryOrder
+	query  *recordQueryStatement
+}
+
+func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input RecordQueryInput) (projectRecordQuery, error) {
+	view, err := loadRecordQueryView(ctx, access, input.ViewID)
+	if err != nil {
+		return projectRecordQuery{}, err
 	}
 	query := newRecordQueryStatement(access)
 	query.includeDisplayCode = true
 	query.allowFormulaCriteria = true
 	if err := query.addCriteria(ctx, access, input, view); err != nil {
-		return RecordQueryPage{}, err
+		return projectRecordQuery{}, err
 	}
+	return projectRecordQuery{access, view, recordQueryOrderFor(input.Sort, view), query}, nil
+}
+
+func (plan projectRecordQuery) page(ctx context.Context, input RecordQueryInput, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
+	query, access, view, sort := plan.query, plan.access, plan.view, plan.order
 	if query.formulaPlan != nil {
-		page, err := query.formulaQueryPage(ctx, access, input, view, sort, scope, configRevision, canEdit)
-		if err != nil {
-			return RecordQueryPage{}, err
-		}
-		return page, tx.Commit()
+		return query.formulaQueryPage(ctx, access, input, view, sort, scope, configRevision, canEdit)
 	}
 	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, view.Revision, query.businessLineDirectoryRevision, sort)
 	if err != nil {
@@ -124,7 +143,7 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 		return RecordQueryPage{}, err
 	}
 	statement := query.statement(input, view, sort, position)
-	rows, err := queryRows(ctx, tx, scanProjectRecordQueryRow, statement, query.args...)
+	rows, err := queryRows(ctx, access.tx, scanProjectRecordQueryRow, statement, query.args...)
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
@@ -145,7 +164,7 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 		row.CanEdit = canEdit
 		page.Items = append(page.Items, row.RecordQueryItem)
 	}
-	return page, tx.Commit()
+	return page, nil
 }
 
 func loadRecordQueryView(ctx context.Context, access recordAccess, id string) (SavedView, error) {

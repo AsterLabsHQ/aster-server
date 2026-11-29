@@ -48,7 +48,7 @@ func TestProjectPermissionPreviewRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectPermissionPreviewStore{}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
 			request.Header.Set("Content-Type", "application/json")
 			if tc.token != "" {

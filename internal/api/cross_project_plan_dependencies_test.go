@@ -35,7 +35,7 @@ const crossProjectPlanDependencyTestPath = "/open/v1/projects/project/records/" 
 
 func TestCrossProjectPlanDependencyReadHTTP(t *testing.T) {
 	data := &crossProjectPlanDependencyTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, query := range []string{"?limit=0", "?limit=101", "?cursor=one&cursor=two", "?projectId=peer", "?cursor=%ZZ"} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, crossProjectPlanDependencyTestPath+query, nil))
@@ -53,7 +53,7 @@ func TestCrossProjectPlanDependencyReadHTTP(t *testing.T) {
 
 func TestCrossProjectPlanDependencyPatchHTTP(t *testing.T) {
 	data := &crossProjectPlanDependencyTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	patch := func(body string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPatch, crossProjectPlanDependencyTestPath, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")

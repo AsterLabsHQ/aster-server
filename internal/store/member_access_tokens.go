@@ -114,6 +114,16 @@ func (s *Store) IssueMemberAccessToken(ctx context.Context, actor Principal, mem
 	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, true); err != nil {
 		return IssuedMemberAccessToken{}, err
 	}
+	var accountID uuid.NullUUID
+	if err := tx.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
+		actor.TenantID, memberID).Scan(&accountID); err != nil {
+		return IssuedMemberAccessToken{}, err
+	}
+	if accountID.Valid {
+		if err := requireActiveUserAccount(ctx, tx, accountID.UUID); err != nil {
+			return IssuedMemberAccessToken{}, err
+		}
+	}
 	id, err := newSystemUUID()
 	if err != nil {
 		return IssuedMemberAccessToken{}, err
@@ -173,8 +183,8 @@ func (s *Store) RevokeMemberAccessToken(ctx context.Context, actor Principal, me
 	return tx.Commit()
 }
 
-// ResolveMemberAccessToken authenticates a request. Suspending a member silences their tokens without
-// revoking them, so resuming an agent does not require distributing new credentials.
+// ResolveMemberAccessToken enforces membership suspension. Global account suspension revokes human
+// tokens through the database trigger, while pausing an agent keeps its separate credentials.
 func (s *Store) ResolveMemberAccessToken(ctx context.Context, raw string) (Principal, error) {
 	if !validOpaqueCredential(raw, MemberAccessTokenPrefix) {
 		return Principal{}, invalidMemberAccessToken()

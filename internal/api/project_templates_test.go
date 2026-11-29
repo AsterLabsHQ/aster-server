@@ -64,7 +64,7 @@ func TestProjectTemplateRoutes(t *testing.T) {
 	const templates = "/open/v1/templates"
 	const template = templates + "/configured"
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		method, path, body, contains string
 		status                       int
@@ -108,7 +108,7 @@ func TestSpaceAuthoredProjectTemplateRoutes(t *testing.T) {
 	const templates = "/open/v1/templates"
 	const draft = templates + "/configured/draft"
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -139,7 +139,7 @@ func TestIndependentProjectTemplateDraftRoutes(t *testing.T) {
 	const templates = "/open/v1/templates"
 	const draft = templates + "/configured/draft"
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -174,7 +174,7 @@ func TestIndependentProjectTemplateDraftRoutes(t *testing.T) {
 func TestBusinessLineFormTemplateDraftTransport(t *testing.T) {
 	const path = "/open/v1/templates/configured/draft"
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, tc := range []struct {
 		form   string
 		status int
@@ -202,7 +202,7 @@ func TestBusinessLineFormTemplateDraftTransport(t *testing.T) {
 func TestBusinessLineFilterTemplateDraftTransport(t *testing.T) {
 	const path = "/open/v1/templates/configured/draft"
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, tc := range []struct {
 		filter string
 		status int
@@ -230,7 +230,7 @@ func TestFormulaViewTemplateDraftTransport(t *testing.T) {
 	const path = "/open/v1/templates/configured/draft"
 	const prefix = `{"name":"Configured","draftRevision":1,"sharedViews":[{"sourceId":"review","name":"Review","visibility":"shared","mode":"list"`
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	save := func(settings string) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodPut, path, strings.NewReader(prefix+settings+`}]}`))
@@ -265,7 +265,7 @@ func TestFormulaViewTemplateDraftTransport(t *testing.T) {
 
 func TestProjectTemplatePublicationValidationRoute(t *testing.T) {
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, test := range []struct {
 		name, body, contains string
 		status               int
@@ -298,7 +298,7 @@ const clearFieldAutomationPresetJSON = `{"id":"clear-note","name":"Clear note","
 
 func TestProjectTemplateDraftAutomationJSON(t *testing.T) {
 	data := &projectTemplateTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const prefix = `{"name":"Template","draftRevision":1,"automationTemplates":`
 	const valid = clearFieldAutomationPresetJSON
 	for _, tc := range []struct {

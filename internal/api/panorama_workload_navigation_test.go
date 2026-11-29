@@ -50,7 +50,7 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 	const withdraw = `{"revision":8,"published":false}`
 
 	data := &panoramaWorkloadNavigationHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", "", http.StatusUnauthorized)
 	sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, "", http.StatusUnauthorized)
 	sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", oauthTestAccessToken, http.StatusForbidden)

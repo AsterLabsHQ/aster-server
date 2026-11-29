@@ -36,7 +36,7 @@ func (s *collaborationTestStore) RemoveProjectMember(_ context.Context, actor st
 
 func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	data := &collaborationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	for _, query := range []string{"limit=0", "limit=101", "limit=30&limit=50", "cursor=a&cursor=b"} {
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?"+query, nil))
@@ -56,7 +56,7 @@ func TestMyWorkQueryAndPrincipal(t *testing.T) {
 
 func TestProjectMemberRoleCommands(t *testing.T) {
 	data := &collaborationTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/proj/members/zhou"
 	for _, body := range []string{`{"role":"owner"}`, `{"role":"editor","tenantId":"other"}`} {
 		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))

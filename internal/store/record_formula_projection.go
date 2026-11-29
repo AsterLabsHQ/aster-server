@@ -16,17 +16,6 @@ type recordFormulaAccess struct {
 	rollups map[string]SpaceRollup
 }
 
-func redactFieldFormulaExpressions(fields []Field) []Field {
-	if !slices.ContainsFunc(fields, func(field Field) bool { return field.Formula != nil }) {
-		return fields
-	}
-	fields = slices.Clone(fields)
-	for i := range fields {
-		fields[i].Formula = nil
-	}
-	return fields
-}
-
 func (access recordAccess) formulaFields(ctx context.Context) (map[string][]Field, error) {
 	cache := access.formulaAccess
 	if cache != nil && cache.byType != nil {

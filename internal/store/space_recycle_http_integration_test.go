@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"ones.local/backend/internal/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -31,9 +29,7 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	_, err = repo.DeleteProject(ctx, owner, parked.ID, parked.LifecycleRevision)
 	must(t, err)
 
-	const token = "space-lifecycle-fixture-token"
-	server := kratoshttp.NewServer()
-	must(t, api.Register(server, repo, api.Config{Demo: true, TenantID: owner.TenantID, MemberID: owner.MemberID, BearerToken: token}))
+	server := memberAPI(t, repo, owner)
 	send := func(method, path string, input, output any, wantStatus int) {
 		t.Helper()
 		var raw []byte
@@ -43,7 +39,6 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 			must(t, err)
 		}
 		request := httptest.NewRequest(method, "/open/v1"+path, bytes.NewReader(raw))
-		request.Header.Set("Authorization", "Bearer "+token)
 		if input != nil {
 			request.Header.Set("Content-Type", "application/json")
 		}

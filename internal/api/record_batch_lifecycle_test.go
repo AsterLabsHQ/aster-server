@@ -78,7 +78,7 @@ func TestRecordBatchLifecycleMemberRoutes(t *testing.T) {
 func testRecordBatchLifecycleMemberRoutes(t *testing.T, action string) {
 	t.Helper()
 	data := &recordBatchLifecycleTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	input := strings.Replace(recordBatchLifecycleBody, `"restore"`, `"`+action+`"`, 1)
 	body := input + "}"
 	apply := input + `,"previewHash":"` + recordBatchLifecycleHash + `"}`
@@ -132,7 +132,7 @@ func testRecordBatchLifecycleMemberRoutes(t *testing.T, action string) {
 
 func TestRecordBatchLifecycleRejectsInvalidRequests(t *testing.T) {
 	data := &recordBatchLifecycleTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	validApply := recordBatchLifecycleBody + `,"previewHash":"` + recordBatchLifecycleHash + `"}`
 	for _, trial := range []struct {
 		name, path, body, code string
@@ -169,7 +169,7 @@ func TestRecordBatchLifecycleHidesUnavailableRecycleItems(t *testing.T) {
 	for _, action := range []string{"delete", "recover"} {
 		t.Run(action, func(t *testing.T) {
 			data := &recordBatchLifecycleTestStore{missing: true}
-			server := testServer(t, data, false)
+			server := testServer(t, data)
 			input := strings.Replace(recordBatchLifecycleBody, `"restore"`, `"`+action+`"`, 1)
 			preview := serveRecordBatchLifecycleRequest(server, recordBatchLifecyclePreviewPath, testToken, input+"}")
 			if output := preview.Body.String(); preview.Code != http.StatusOK || !strings.Contains(output, `"code":"record_not_found"`) ||

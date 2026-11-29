@@ -70,7 +70,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 		t.Run(route.path, func(t *testing.T) {
 			send := func(body string) (*deadlineAutomationTestStore, *httptest.ResponseRecorder) {
 				data := &deadlineAutomationTestStore{}
-				server := testServer(t, data, true)
+				server := signedInTestServer(t, data)
 				request := httptest.NewRequest(http.MethodPut, route.path, strings.NewReader(route.body(body)))
 				request.Header.Set("Content-Type", "application/json")
 				response := httptest.NewRecorder()
@@ -234,7 +234,7 @@ func (s *collectionReadTestStore) ListAutomationCollectionBatches(_ context.Cont
 func TestAutomationCollectionReadRoutes(t *testing.T) {
 	const route = "/open/v1/projects/project/automation-rules/rule"
 	data := &collectionReadTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	request := func(suffix string) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, route+suffix, nil))

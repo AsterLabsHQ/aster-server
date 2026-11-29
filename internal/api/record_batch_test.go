@@ -33,7 +33,7 @@ func (s *recordBatchTestStore) ExportRecords(_ context.Context, _ store.Principa
 
 func TestRecordBatchOperationRoutes(t *testing.T) {
 	data := &recordBatchTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const recordPath = "/open/v1/projects/project/records"
 	const preview = recordPath + "/batch-update:preview"
 	const apply = recordPath + "/batch-update:apply"

@@ -48,7 +48,7 @@ func (s *crossProjectScheduleTestStore) ResolveApplicationToken(ctx context.Cont
 
 func TestCrossProjectPlanScheduleHTTP(t *testing.T) {
 	data := &crossProjectScheduleTestStore{preview: store.CrossProjectPlanSchedulePreview{CalendarRevision: 2}}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	post := func(operation, fields string) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/cross-project-plan-schedules:"+operation, strings.NewReader("{"+fields+"}"))
@@ -103,7 +103,7 @@ func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
 			}},
 		}},
 	}}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	post := func(operation, fields string) *httptest.ResponseRecorder {
 		t.Helper()
 		const shared = `"plans":[{"projectId":"a","recordId":"` + httpTestRecordID + `"},{"projectId":"b","recordId":"` + httpTestPeerRecordID + `"}],"direction":"forward"`
@@ -166,7 +166,7 @@ func TestCrossProjectPlanScheduleChangeHTTP(t *testing.T) {
 
 func TestCrossProjectPlanScheduleUndoHTTP(t *testing.T) {
 	data := &crossProjectScheduleTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	post := func(token, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodPost, "/open/v1/cross-project-plan-schedules:undo", strings.NewReader(body))

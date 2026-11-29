@@ -158,7 +158,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if len(appPage.Items) != 1 || len(appPage.Items[0].Values) != 2 {
 		t.Fatalf("app query widened formula disclosure: %+v", appPage)
 	}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	_, err = repo.Record(ctx, foreign, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	workspace, err := repo.Workspace(ctx, other, project.ID)

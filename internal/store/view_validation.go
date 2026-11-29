@@ -154,8 +154,8 @@ func historicalViewStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID
 		LEFT JOIN project_record_flows actual ON (actual.tenant_id, actual.project_id, actual.config_revision, actual.type_id, actual.flow_key)
 			= ($1, $2, pinned.flow_config_revision, pinned.type_id, pinned.flow_key)
 		LEFT JOIN LATERAL (
-			SELECT kind->'workflow'->'statuses' AS statuses FROM jsonb_array_elements(cfg.snapshot->'types') kind
-			WHERE kind->>'id' = pinned.type_id
+			SELECT kind.value->'workflow'->'statuses' AS statuses FROM jsonb_array_elements(cfg.snapshot->'types') kind
+			WHERE kind.value->>'id' = pinned.type_id
 		) workflow ON true
 		CROSS JOIN LATERAL jsonb_array_elements(COALESCE(actual.snapshot->'statuses', workflow.statuses, $4::jsonb)) status`,
 		tenantID, projectID, typeIDs, string(legacyStatuses))

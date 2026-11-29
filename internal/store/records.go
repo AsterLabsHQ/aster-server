@@ -35,6 +35,19 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 	if len(key) > 128 {
 		return Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
 	}
+	var viewAnchorProject string
+	if guard := input.CrossSpaceRelatedView; guard != nil {
+		if err := guard.ValidateForProject(projectID); err != nil {
+			return Record{}, err
+		}
+		if key == "" {
+			return Record{}, invalid("invalid_idempotency_key", "从跨空间关联视图新建工作项须提供幂等键")
+		}
+		if input.ExpectedConfigRevision == nil {
+			return Record{}, invalid("invalid_revision", "从跨空间关联视图新建工作项须提供目标项目配置修订号")
+		}
+		viewAnchorProject = guard.AnchorProjectID
+	}
 	if input.Values == nil {
 		input.Values = make(map[string]json.RawMessage)
 	}
@@ -74,6 +87,10 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 	if err != nil {
 		return Record{}, err
 	}
+	guardedInitialLinks := slices.ContainsFunc(input.InitialLinks, func(link CreateRecordInitialLink) bool { return link.ViewID != "" })
+	if guardedInitialLinks && input.ExpectedConfigRevision == nil {
+		return Record{}, invalid("invalid_revision", "从关联视图创建工作项须指定预期项目配置修订号")
+	}
 	input.CrossSpaceFieldValues, err = normalizeCrossSpaceFieldValues(projectID, input.CrossSpaceFieldValues)
 	if err != nil {
 		return Record{}, err
@@ -101,10 +118,15 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 	digest := sha256.Sum256(body)
 	var result Record
 	dateRules := s.planCreateRecordDateRules(ctx, principal, projectID, input, key)
-	err = s.writeRecordWithCrossSpaceProjects(ctx, principal, projectID, input.CrossSpaceFieldValues, dateRules.projects, func(tx *sql.Tx, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
+	err = s.writeRecordWithCrossSpaceProjects(ctx, principal, projectID, input.CrossSpaceFieldValues, viewAnchorProject, dateRules.projects, func(tx *sql.Tx, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
 		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
 		if err != nil {
 			return err
+		}
+		if (guardedInitialLinks || input.CrossSpaceRelatedView != nil) && principal.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, principal, ApplicationScopeWorkItemsRead, false); err != nil {
+				return err
+			}
 		}
 		if key != "" {
 			identityColumn, identity := createRecordIdempotencyIdentity(principal)
@@ -138,6 +160,12 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 		}
 		if !targetsLocked {
 			return crossSpaceLinkUnavailable()
+		}
+		if guard := input.CrossSpaceRelatedView; guard != nil {
+			input.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, configRevision, input.TypeID, *guard)
+			if err != nil {
+				return err
+			}
 		}
 
 		creation, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, principal, projectID, configRevision, input)
@@ -304,16 +332,17 @@ func projectRecordReplay(ctx context.Context, tx *sql.Tx, access recordAccess, t
 
 type recordCreation struct {
 	Record
-	isTask              bool
-	configRevision      int64
-	flow                *recordFlowSnapshot
-	taskDeliverables    *SpacePlanDeliverables
-	deliverableBudget   *int
-	crossSpaceLinks     []CreateCrossSpaceRecordLinkInput
-	holdInitialNode     bool
-	businessLineSpaceID string
-	nodeAssignees       map[string][]string
-	ownerNodeID         string
+	isTask                   bool
+	configRevision           int64
+	flow                     *recordFlowSnapshot
+	taskDeliverables         *SpacePlanDeliverables
+	deliverableBudget        *int
+	crossSpaceLinks          []CreateCrossSpaceRecordLinkInput
+	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
+	holdInitialNode          bool
+	businessLineSpaceID      string
+	nodeAssignees            map[string][]string
+	ownerNodeID              string
 }
 
 func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, configRevision int64, input CreateRecordInput, write bool) (recordCreation, error) {
@@ -321,7 +350,7 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 	if err != nil {
 		return recordCreation{}, err
 	}
-	creation := recordCreation{isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID}
+	creation := recordCreation{isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID, crossSpaceViewAttachment: input.crossSpaceViewAttachment}
 	if input.OwnerNodeID != "" && (input.OwnerID == "" || !configIdentifier.MatchString(input.OwnerNodeID)) {
 		return recordCreation{}, invalid("invalid_task_owner_node", "请为节点任务提供所属工作项和有效节点")
 	}
@@ -446,7 +475,8 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 		}
 		flow.apply(&result, workflowID, release.Revision)
 		if _, _, supported := crossSpaceDefinitionEndpoint(release); supported {
-			creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues, input.ExpectedCrossSpaceFieldBindingsRevision)
+			creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues,
+				input.ExpectedCrossSpaceFieldBindingsRevision, input.crossSpaceViewAttachment)
 			if err != nil {
 				return recordCreation{}, err
 			}
@@ -492,7 +522,7 @@ func stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordA
 	if err != nil {
 		return recordCreation{}, nil, err
 	}
-	initialLinks, err := createInitialRecordLinks(ctx, access, creation.ID, input.InitialLinks)
+	initialLinks, err := createInitialRecordLinks(ctx, access, configRevision, creation.ID, input.InitialLinks)
 	if err != nil {
 		return recordCreation{}, nil, err
 	}
@@ -509,6 +539,16 @@ func finishRecordWithInitialLinks(ctx context.Context, access recordAccess, crea
 	tx, principal, projectID := access.tx, access.actor, access.projectID
 	var deferredPaths []crossSpacePathCheck
 	for _, link := range creation.crossSpaceLinks {
+		if attachment := creation.crossSpaceViewAttachment; attachment != nil && link.RelationID == attachment.link.RelationID {
+			// All links are sorted by relation before acquiring these locks.
+			relation, err := loadCrossSpaceRelation(ctx, tx, principal.TenantID, link.RelationID, true)
+			if err != nil {
+				return maskCrossSpaceLinkMissing(err)
+			}
+			if relation.Revision != attachment.relationRevision {
+				return staleCrossSpaceViewRelation()
+			}
+		}
 		if _, err := createCrossSpaceRecordLinkInTransaction(ctx, tx, principal, projectID, creation.ID, link, &deferredPaths); err != nil {
 			return maskCrossSpaceLinkMissing(err)
 		}

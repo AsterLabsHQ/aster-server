@@ -179,7 +179,7 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	if len(isolated.Items) != 0 {
 		t.Fatalf("same local ID exposed another project's links: %+v", isolated)
 	}
-	foreign := bootstrapLocalTestPrincipal(t, db)
+	foreign := otherTenantAdmin(t, db)
 	_, err = repo.ListRecordLinks(ctx, foreign, project.ID, anchor.ID, store.RecordLinkQueryInput{})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	config, err := repo.Config(ctx, admin, project.ID)

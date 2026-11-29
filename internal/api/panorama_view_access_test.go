@@ -73,7 +73,7 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 	const create = `{"name":"Portfolio","spaceId":"home","visibility":"shared","sources":[{"projectId":"one","typeId":"issue"}]`
 	const spacePolicy = `{"mode":"space","grants":[{"memberId":"coordinator","role":"collaborator"}],"groupGrants":[{"groupId":"review-team","role":"viewer"}]}`
 	data := &panoramaAccessHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	send := func(method, path, body, token string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(method, path, strings.NewReader(body))

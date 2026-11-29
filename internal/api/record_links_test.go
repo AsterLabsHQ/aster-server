@@ -18,6 +18,7 @@ type recordLinksHTTPTestStore struct {
 	replacement         store.ReplaceLinkInput
 	replacementRelation string
 	replacementKey      string
+	guarded             store.CreateRecordLinkFromViewInput
 }
 
 func (s *recordLinksHTTPTestStore) ListRecordLinks(_ context.Context, actor store.Principal, project, record string, input store.RecordLinkQueryInput) (store.RecordLinkPage, error) {
@@ -28,6 +29,39 @@ func (s *recordLinksHTTPTestStore) ListRecordLinks(_ context.Context, actor stor
 func (s *recordLinksHTTPTestStore) CreateLink(_ context.Context, actor store.Principal, project string, input store.CreateLinkInput) (store.Link, error) {
 	s.actor, s.project, s.created = actor, project, input
 	return input, nil
+}
+
+func (s *recordLinksHTTPTestStore) CreateRecordLinkFromView(_ context.Context, _ store.Principal, _, anchorID string,
+	input store.CreateRecordLinkFromViewInput) (store.Link, error) {
+	s.guarded = input
+	return store.Link{RelationID: "relation", SourceID: anchorID, TargetID: input.RecordID}, nil
+}
+
+func TestRecordLinkViewCommandCarriesAnchorGuard(t *testing.T) {
+	data := &recordLinksHTTPTestStore{}
+	server := signedInTestServer(t, data)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/links"
+	body := `{"viewId":"ordinary","sourceId":"primary","recordId":"` + httpTestPeerRecordID +
+		`","expectedConfigRevision":1,"expectedFormId":"ticket-detail","expectedAnchorRevision":3}`
+	for _, test := range []struct {
+		body   string
+		status int
+	}{
+		{body, http.StatusCreated},
+		{strings.Replace(body, `,"expectedFormId":"ticket-detail"`, "", 1), http.StatusBadRequest},
+		{strings.Replace(body, `"expectedAnchorRevision":3`, `"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
+	} {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(test.body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != test.status {
+			t.Fatalf("expected %d, got %d %s", test.status, response.Code, response.Body)
+		}
+	}
+	if data.guarded.ExpectedFormID != "ticket-detail" || data.guarded.ExpectedAnchorRevision != 3 {
+		t.Fatalf("guarded command lost its anchor context: %+v", data.guarded)
+	}
 }
 
 func (s *recordLinksHTTPTestStore) DeleteLink(_ context.Context, actor store.Principal, project string, link store.Link) error {
@@ -42,7 +76,7 @@ func (s *recordLinksHTTPTestStore) ReplaceLink(_ context.Context, actor store.Pr
 
 func TestRecordLinkRoutesAcceptApplicationIdentity(t *testing.T) {
 	data := &recordLinksHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const projectPath = "/open/v1/projects/project"
 	const anchor = projectPath + "/records/" + httpTestRecordID + "/links"
 	for _, test := range []struct {
@@ -78,11 +112,18 @@ func TestRecordLinkRoutesAcceptApplicationIdentity(t *testing.T) {
 		data.input != (store.RecordLinkQueryInput{RelationID: "rel", Direction: "inbound", Limit: 2, Cursor: "cursor"}) {
 		t.Fatalf("link route lost scoped inputs: %+v", data)
 	}
+	request := httptest.NewRequest(http.MethodGet, anchor+"?viewId=ordinary&sourceId=primary", nil)
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || data.input.ViewID != "ordinary" || data.input.SourceID != "primary" {
+		t.Fatalf("link route lost the declared view source: HTTP %d, %+v", response.Code, data.input)
+	}
 }
 
 func TestLinkReplacementRouteAndIdempotencyHeader(t *testing.T) {
 	data := &recordLinksHTTPTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const path = "/open/v1/projects/project/links/relation:replace"
 	const valid = `{"direction":"outbound","anchorId":"source","previousId":"old","replacementId":"new","expectedConfigRevision":2}`
 	for _, test := range []struct {

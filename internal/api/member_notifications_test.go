@@ -54,7 +54,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 	const markOne = list + "/notice-a:read"
 	const markAll = list + ":mark-all-read"
 	data := &memberNotificationHTTPStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(method, path, token string, body io.Reader) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, body)

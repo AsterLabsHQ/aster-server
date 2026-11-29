@@ -89,7 +89,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 	const submitBody = `{"reason":"协作","replacesRequestId":"prior-a"}`
 	const decisionBody = `{"decision":"approve"}`
 	data := &spaceAccessHTTPStore{policy: store.SpaceAccessPolicy{ApproverMemberIDs: []string{}}}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	request := func(method, path, token, body string, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

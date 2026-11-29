@@ -3,11 +3,13 @@ info:
   title: Ones Project API
   version: 0.2.0
   description: |
-    Credentials determine the caller's tenant and identity. Member operations use
-    an active tenant membership and project memberships. For cookie-authenticated
-    mutations, send X-CSRF-Token from GET /open/v1/auth/session. Application operations also require the current installation,
-    a token scope, and a project grant. The configured bootstrap member credential
-    continues to work. Explicit loopback demo mode permits member requests without a credential.
+    Credentials determine the caller's tenant and identity. Member operations use an
+    active tenant membership and the applicable project permissions. Human members
+    can authenticate with a browser session or a personal access token. Agent
+    members authenticate with a member access token issued by a tenant administrator.
+    For cookie-authenticated mutations, send X-CSRF-Token from GET /open/v1/auth/session.
+    Application operations also require the current installation, a token scope, and
+    a project grant.
 servers:
   - url: /
 security:
@@ -129,6 +131,23 @@ paths:
       responses:
         '200': { description: The provider logout was applied. }
         '400': { $ref: '#/components/responses/OAuthError' }
+  /open/v1/auth/methods:
+    get:
+      operationId: getSignInMethods
+      tags: [Member Identity]
+      summary: Discover the browser sign-in methods enabled by this deployment
+      security: []
+      responses:
+        '200':
+          description: The available sign-in methods.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password, oidc]
+                properties:
+                  password: { type: boolean }
+                  oidc: { type: boolean }
   /open/v1/auth/session:
     get:
       operationId: getMemberSession
@@ -142,6 +161,53 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MemberSession' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createPasswordSession
+      tags: [Member Identity]
+      summary: Sign in with a local account password
+      description: If the login account belongs to multiple active tenants, specify the intended tenant ID.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: { $ref: '#/components/schemas/MemberLoginName' }
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 1
+                  maxLength: 256
+                  description: The account's current password, at most 256 bytes in UTF-8.
+                tenantId: { $ref: '#/components/schemas/Id' }
+      responses:
+        '204':
+          description: Browser session established. Read the current session for its identity and CSRF token.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401':
+          description: Login or password is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The account belongs to multiple active tenants and requires tenantId.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: The login is temporarily locked after repeated failures.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       operationId: logoutMemberSession
@@ -157,6 +223,57 @@ paths:
           schema: { type: string }
       responses:
         '204': { description: Browser session cleared. }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/auth/password-setup:inspect:
+    post:
+      operationId: inspectPasswordSetup
+      tags: [Member Identity]
+      summary: Read the invitation details before setting a password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { $ref: '#/components/schemas/PasswordSetupToken', writeOnly: true }
+      responses:
+        '200':
+          description: The intended tenant, member and login of this invitation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordSetupInvitation' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/auth/password-setup:complete:
+    post:
+      operationId: completePasswordSetup
+      tags: [Member Identity]
+      summary: Use an invitation to set the password and sign in
+      description: A successful request consumes the invitation and revokes earlier browser sessions for the account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { $ref: '#/components/schemas/PasswordSetupToken', writeOnly: true }
+                password: { $ref: '#/components/schemas/NewMemberPassword' }
+      responses:
+        '204':
+          description: The password was set and the browser session established.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant:
     get:
@@ -198,7 +315,13 @@ paths:
     post:
       operationId: createTenantMember
       tags: [Member Identity]
-      summary: Provision a member using a subject from the configured identity provider
+      summary: Provision a human or agent membership as a tenant administrator
+      description: |
+        A human membership requires a local login name, a subject from the
+        configured OIDC provider, or both. An agent belongs to the tenant and uses
+        member access tokens. Password setup and token issuance are separate actions.
+        An OIDC subject already bound to a global account uses that account's
+        existing name and nickname. Use the member profile to set a tenant-specific name.
       requestBody:
         required: true
         content:
@@ -206,10 +329,32 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name, subject]
+              required: [kind, name]
               properties:
-                name: { type: string, minLength: 1, maxLength: 120 }
+                kind: { $ref: '#/components/schemas/TenantMemberKind' }
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  description: The name of a new human account or the agent's name within the tenant.
+                nickname:
+                  type: [string, 'null']
+                  maxLength: 120
+                  description: Optional nickname for a new human account. Leading and trailing whitespace is trimmed. Omit it or send null or a blank string to leave it unset.
+                login: { $ref: '#/components/schemas/MemberLoginName' }
                 subject: { type: string, minLength: 1, maxLength: 255 }
+              if:
+                properties:
+                  kind: { const: human }
+              then:
+                anyOf:
+                  - required: [login]
+                  - required: [subject]
+              else:
+                not:
+                  anyOf:
+                    - required: [login]
+                    - required: [subject]
       responses:
         '201':
           description: The tenant membership was provisioned.
@@ -220,6 +365,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TenantMember' }
+        '400':
+          $ref: '#/components/responses/Error'
+          description: Invalid member input. A nonblank nickname for an agent or a nickname exceeding the length limit returns invalid_member_nickname.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409':
+          $ref: '#/components/responses/Error'
+          description: Conflicting member input. Supplying a nonblank nickname for an OIDC identity that already has a global account returns existing_account_profile.
         default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant/members/{memberId}:
     parameters:
@@ -268,6 +421,137 @@ paths:
               schema: { $ref: '#/components/schemas/TenantMember' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/members/{memberId}/login:
+    parameters:
+      - $ref: '#/components/parameters/TenantMemberId'
+    put:
+      operationId: setTenantMemberLogin
+      tags: [Member Identity]
+      summary: Set the local login name of a human account as a tenant administrator
+      description: The member must be active and the account must belong exclusively to the current tenant. Renaming the login preserves its current password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login]
+              properties:
+                login: { $ref: '#/components/schemas/MemberLoginName' }
+      responses:
+        '200':
+          description: The membership with its updated login information.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMember' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/members/{memberId}/password-setup:
+    parameters:
+      - $ref: '#/components/parameters/TenantMemberId'
+    post:
+      operationId: issuePasswordSetup
+      tags: [Member Identity]
+      summary: Issue a one-time password setup invitation as a tenant administrator
+      description: Requires an active human membership with a local login and an account exclusive to the current tenant. A new invitation supersedes any outstanding one for the account.
+      security:
+        - memberSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '201':
+          description: A password setup invitation that expires after 72 hours. Keep the token confidential.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordSetup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/members/{memberId}/access-tokens:
+    parameters:
+      - $ref: '#/components/parameters/TenantMemberId'
+    get:
+      operationId: listMemberAccessTokens
+      tags: [Member Identity]
+      summary: List the member's access token metadata
+      description: The member and current tenant administrators can read the history, including expired or revoked credentials.
+      responses:
+        '200':
+          description: Metadata for this member's access tokens, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/MemberAccessToken' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: issueMemberAccessToken
+      tags: [Member Identity]
+      summary: Issue a personal or agent member access token
+      description: An active human member issues their own personal token. A tenant administrator issues tokens for active agent memberships.
+      security:
+        - memberSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+                expiresInDays:
+                  type: integer
+                  minimum: 1
+                  maximum: 366
+                  description: Omit to issue a token without an expiration date.
+      responses:
+        '201':
+          description: The token identifier, metadata and one-time bearer secret.
+          headers:
+            Location: { schema: { type: string, format: uri-reference } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedMemberAccessToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/tenant/members/{memberId}/access-tokens/{tokenId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantMemberId'
+      - name: tokenId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: revokeMemberAccessToken
+      tags: [Member Identity]
+      summary: Revoke a member's access token
+      description: The member and current tenant administrators can revoke this token. Repeated revocation of the same token succeeds.
+      responses:
+        '204': { description: The token is revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/tenant/members/{memberId}/profile:
     parameters:
       - name: memberId
@@ -278,6 +562,7 @@ paths:
       operationId: updateTenantMemberProfile
       tags: [Member Identity]
       summary: Replace the organization profile of a member in the caller's tenant
+      description: A human member's tenant-specific name can be cleared by sending null or omitting name. An agent profile must retain its name.
       requestBody:
         required: true
         content:
@@ -295,6 +580,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TenantMember' }
+        '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
@@ -633,6 +919,40 @@ paths:
                   - $ref: '#/components/schemas/ApplicationIdentity'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/me/password:
+    put:
+      operationId: changeOwnPassword
+      tags: [Member Identity]
+      summary: Change the signed-in account's local password
+      description: Supply the current password. A successful change revokes the account's other browser sessions and retains the current session.
+      security:
+        - memberSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 1
+                  maxLength: 256
+                  description: The account's current password, at most 256 bytes in UTF-8.
+                newPassword: { $ref: '#/components/schemas/NewMemberPassword' }
+      responses:
+        '204': { description: The password was changed. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/me/notifications:
     get:
@@ -6335,6 +6655,42 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/records:query:
+    post:
+      operationId: queryRecordsAcrossProjects
+      tags: [Records]
+      summary: Query active work items across explicitly named projects
+      description: |
+        Every listed project must be accessible to the caller. Applications need
+        work_items:read and a project grant for every project. Project grants,
+        record visibility and read permission on fields are checked on every page.
+        An unavailable project fails the entire request with project_not_found.
+        The result uses descending creation time, work item ID and project ID.
+        Project-local criteria and projections apply within the declared project.
+        When using a member session cookie, send its CSRF header.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrossProjectRecordQueryInput' }
+      responses:
+        '200':
+          description: A page of visible work items across the selected projects.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrossProjectRecordQueryPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records:query:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -6430,6 +6786,7 @@ paths:
         Templates that inherit members from parent workflow roles require a member caller.
         Published deliverable bindings can generate separate work items for a task or pinned workflow node in the same transaction. The caller needs ordinary create permission for the generated work items. A failure rolls back the source and all generated items, and an idempotent replay does not generate them again.
         Project defaults for the selected workflow's cross-project date rule presets take effect in the same transaction after the caller's current access and the complete scheduling scope are validated. When defaults apply, an application also needs work_items:read and editor grants for the affected projects. An idempotent replay does not apply the rules again.
+        Supply crossSpaceRelatedView and Idempotency-Key to create the work item from a cross-space related view in another project. The relation is resolved from the guarded anchor form and binding. The caller needs write access in both projects and update permission on the anchor. The new work item follows ordinary creation authorization, and the link must satisfy the approved definition, workflow, candidate scope and capacity. Any failure rolls back creation and link events. A required create field mapped to the same relation is fulfilled by the anchor.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -7911,7 +8268,7 @@ paths:
       operationId: listCrossSpaceRecordLinks
       tags: [Records]
       summary: List authorized cross-space links and available relation options
-      description: Links are returned only when the relation is active and both endpoints remain visible. Participating records must meet their endpoint's definition family and the workflow currently pinned to each record. Disabling an endpoint type in a project's adopted revision preserves existing links subject to these checks.
+      description: Links are returned only when the relation is active and both endpoints remain visible. Participating records must meet their endpoint's definition family and the workflow currently pinned to each record. Disabling an endpoint type in a project's adopted revision preserves existing links subject to these checks. Set viewId and sourceId together to return the relation currently bound to that cross-space source in the anchor's effective detail form, with the standard summary columns. The cursor is scoped to the caller, form, source, anchor revisions, and binding and relation revisions. An unbound or inactive relation returns an empty view.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7919,18 +8276,28 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RecordPageLimit'
         - $ref: '#/components/parameters/CrossSpacePageCursor'
+        - name: viewId
+          in: query
+          description: Cross-space related view in the anchor's effective detail form.
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceId
+          in: query
+          description: Required with viewId. Selects a configured cross-space source.
+          schema: { $ref: '#/components/schemas/Id' }
       responses:
         '200':
           description: Cross-space links and relation options for the anchor work item
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrossSpaceLinkPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
     post:
       operationId: createCrossSpaceRecordLink
       tags: [Records]
       summary: Link two existing work items across spaces
-      description: Requires write access in both projects plus ordinary update permission and visibility for both work items. Direction is determined by the anchor work item. A shared-path scope requires current visibility of the intermediate work item and its project, including work_items:read for applications. A new edge rejected by either endpoint's adopted type availability or candidate scope returns 404 cross_space_link_not_found. Repeating an existing link returns the existing edge subject to current authorization.
+      description: Requires write access in both projects plus ordinary update permission and visibility for both work items. Direction is determined by the anchor work item. Provide a direct relationId or the view guard returned by cross-space-link-candidates. With a view guard, the server resolves the relation from the current detail form and project binding and also requires work_items:read for applications. A shared-path scope requires current visibility of the intermediate work item and its project, including work_items:read for applications. A new edge rejected by either endpoint's adopted type availability or candidate scope returns 404 cross_space_link_not_found. Repeating an existing link returns the existing edge subject to current authorization.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7942,7 +8309,15 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [relationId, targetProjectId, targetRecordId]
+              required: [targetProjectId, targetRecordId]
+              oneOf:
+                - required: [relationId]
+                  not: { required: [view] }
+                - required: [view]
+                  not:
+                    anyOf:
+                      - required: [relationId]
+                      - required: [field]
               properties:
                 relationId: { $ref: '#/components/schemas/Id' }
                 targetProjectId:
@@ -7952,13 +8327,17 @@ paths:
                   $ref: '#/components/schemas/WorkItemId'
                   description: Work item ID of the counterpart.
                 field: { $ref: '#/components/schemas/CrossSpaceFieldLinkGuard' }
+                view: { $ref: '#/components/schemas/CrossSpaceRelatedViewGuard' }
       responses:
         '201':
           description: Linked work item, presented relative to the anchor
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CrossSpaceRecordLink' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}:
     parameters:
@@ -7990,6 +8369,44 @@ paths:
       responses:
         '204': { description: Link removed }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: listCrossSpaceRelatedViewCreateOptions
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: List eligible peer projects for creation from a cross-space related view
+      description: The caller must be able to update the active anchor. Only writable peer projects with a matching approved definition and creatable type are returned. Candidate conditions on the final record and relationship capacity are enforced when creating the work item.
+      parameters:
+        - name: viewId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - $ref: '#/components/parameters/RecordPageLimit'
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 1024 }
+      responses:
+        '200':
+          description: Eligible project and type choices with the write guard for an active view binding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrossSpaceRelatedViewCreateOptions' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -7998,7 +8415,7 @@ paths:
       operationId: listCrossSpaceLinkCandidates
       tags: [Records]
       summary: Find eligible work items for a cross-space relation
-      description: Returns accessible counterparts in qualifying projects and workflows after applying both endpoint candidate scopes. With an otherwise available relation, a disabled anchor type returns an empty page and counterparts with disabled types are filtered by their own projects' adopted configuration. Each candidate exposes only basic record identity, title, status and revision.
+      description: Supply relationId alone or viewId and sourceId together. Returns accessible counterparts in qualifying projects and workflows after applying both endpoint candidate scopes. For a view source, the actor must be able to update both work items and have write access in both projects, with work_items:write in addition to work_items:read for applications. Already linked records are excluded before paging, and an active source returns a guard for the link command. A disabled anchor type returns an empty page and counterparts with disabled types are filtered by their own projects' adopted configuration. Each candidate exposes only basic record identity, title, status and revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8006,7 +8423,14 @@ paths:
       parameters:
         - name: relationId
           in: query
-          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: viewId
+          in: query
+          description: Configured cross-space view in the anchor's effective detail form.
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceId
+          in: query
+          description: Required with viewId. Selects a configured cross-space source.
           schema: { $ref: '#/components/schemas/Id' }
         - name: search
           in: query
@@ -8032,7 +8456,7 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       summary: Read incoming and outgoing links for a visible active work item
-      description: Both endpoints and the target selector field are subject to current access checks before pagination. An application needs a project grant and work_items:read.
+      description: Both endpoints and the target selector field are subject to current access checks before pagination. An application needs a project grant and work_items:read. A view ID selects the relationship, direction, columns and saved filter of the caller's current detail form. Saved filter conditions apply before pagination and each condition can match only when the caller can read its field on the opposite endpoint. Custom column metadata is returned when the caller may read that field on at least one result on this page.
       parameters:
         - name: direction
           in: query
@@ -8040,10 +8464,18 @@ paths:
         - name: relationId
           in: query
           schema: { $ref: '#/components/schemas/Id' }
+        - name: viewId
+          in: query
+          description: A related view in the adopted detail form. Supply sourceId as well and omit the direct relation and direction.
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceId
+          in: query
+          description: Required with viewId. The selected ordinary source supplies its own relation and direction.
+          schema: { $ref: '#/components/schemas/Id' }
         - $ref: '#/components/parameters/RecordPageLimit'
         - name: cursor
           in: query
-          description: Opaque cursor bound to the current actor, record, direction, relation filter and project configuration revision.
+          description: Opaque cursor bound to the current actor, record, direction, relation filter, detail form view when used, and project configuration revision.
           schema: { type: string, maxLength: 2048 }
       responses:
         '200':
@@ -8051,6 +8483,120 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordLinkPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createRecordLinkFromView
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: Link an existing candidate from an ordinary related view
+      description: Requires the issued project configuration, effective detail form and anchor revision from candidate discovery. Resolves the current view and checks both work items, the relation and its data filter in the same transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [viewId, sourceId, recordId, expectedConfigRevision, expectedFormId, expectedAnchorRevision]
+              properties:
+                viewId: { $ref: '#/components/schemas/Id' }
+                sourceId: { $ref: '#/components/schemas/Id' }
+                recordId: { $ref: '#/components/schemas/WorkItemId' }
+                expectedConfigRevision: { type: integer, format: int64, minimum: 1 }
+                expectedFormId: { $ref: '#/components/schemas/Id' }
+                expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '201':
+          description: The link was added, or already exists.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Link' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      operationId: readRecordRelatedView
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read authorized rows from all sources in a work item detail view
+      description: The adopted detail form specifies ordered sources and logical columns. Visible results are deduplicated by project and work item and contain their matching source IDs. The page is sorted by decreasing creation time, project ID and work item ID. Each readable custom cell comes from the first accessible mapped field in source order.
+      parameters:
+        - $ref: '#/components/parameters/RecordPageLimit'
+        - name: cursor
+          in: query
+          description: Opaque cursor bound to the actor, anchor, view and current authorized source revisions.
+          schema: { type: string, maxLength: 2048 }
+      responses:
+        '200':
+          description: Authorized rows and columns. A mapped field column is returned only when readable on at least one row of this page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordRelatedViewPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/link-candidates:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: listRecordLinkCandidates
+      tags: [Relations]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read', 'work_items:write']
+      summary: Find work items to add to a configured ordinary association view
+      description: Requires write access to the project and a visible active anchor. The adopted detail form selects the relation, direction, opposite type and filter. Current visibility, field access, relation classification and existing links are checked before pagination.
+      parameters:
+        - name: viewId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: sourceId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: search
+          in: query
+          description: Case-insensitive work item name search.
+          schema: { type: string, maxLength: 200 }
+        - $ref: '#/components/parameters/RecordPageLimit'
+        - name: cursor
+          in: query
+          description: Opaque cursor bound to the actor, project configuration, effective detail form and source, anchor revision, and search term.
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        '200':
+          description: Work items available to add to the view, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordLinkCandidatePage' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -8176,17 +8722,17 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Bootstrap member bearer credential.
+      description: Opaque member access token issued for a single human or agent membership.
     memberSessionCookie:
       type: apiKey
       in: cookie
       name: __Host-ones_session
-      description: Same-origin HttpOnly session cookie. Explicit loopback demo mode uses ones_session.
+      description: Same-origin HttpOnly session cookie. Plain-HTTP loopback development uses ones_session.
     oidcBrowserCookie:
       type: apiKey
       in: cookie
       name: __Host-ones_oidc_browser
-      description: Short-lived browser binding set by the login start endpoint. Demo mode uses ones_oidc_browser.
+      description: Short-lived browser binding set by the OIDC login start endpoint. Plain-HTTP loopback development uses ones_oidc_browser.
     applicationClientSecret:
       type: http
       scheme: basic
@@ -8203,6 +8749,17 @@ components:
             'events:read': Pull the installation's authorized subscription events and checkpoints.
             'events:manage': Manage the installation's subscriptions and webhook deliveries.
   parameters:
+    TenantMemberId:
+      name: memberId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    SessionCSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Current CSRF token returned by GET /open/v1/auth/session for the same browser session.
+      schema: { type: string, minLength: 1 }
     PanoramaViewId:
       name: viewId
       in: path
@@ -8814,8 +9371,14 @@ components:
         projectName: { type: string }
         spaceId: { $ref: '#/components/schemas/Id' }
         typeId: { $ref: '#/components/schemas/Id' }
+        typeName:
+          type: string
+          description: Target work item type name when the configured view selects the type column.
         title: { type: string }
         status: { $ref: '#/components/schemas/Id' }
+        statusLabel:
+          type: string
+          description: Target work item status name from its pinned flow when the configured view selects the status column.
         revision: { $ref: '#/components/schemas/Revision' }
         pathSourceRelationIds:
           type: array
@@ -8841,8 +9404,24 @@ components:
       required: [items, relations]
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CrossSpaceRecordLink' } }
-        relations: { type: array, items: { $ref: '#/components/schemas/CrossSpaceRelation' } }
+        relations:
+          type: array
+          description: Available relation options in the general list. An empty array for a configured view.
+          items: { $ref: '#/components/schemas/CrossSpaceRelation' }
         nextCursor: { type: string, maxLength: 1024 }
+        configRevision: { $ref: '#/components/schemas/Revision' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        viewColumns:
+          description: Ordered summary columns for the configured view.
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind: { type: string, enum: [title, status, type, project] }
     CrossSpaceCandidatePage:
       type: object
       additionalProperties: false
@@ -8850,6 +9429,9 @@ components:
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/CrossSpaceRecordEndpoint' } }
         nextCursor: { type: string, maxLength: 1024 }
+        viewGuard:
+          $ref: '#/components/schemas/CrossSpaceRelatedViewGuard'
+          description: Returned for an active configured view. Pass it unchanged to the guarded link command.
     Id:
       type: string
       pattern: '^[a-zA-Z0-9_.-]{1,128}$'
@@ -9395,13 +9977,67 @@ components:
         requestId: { type: string }
     MemberSession:
       type: object
-      required: [tenantId, memberId, name, expiresAt, csrfToken]
+      required: [tenantId, memberId, name, tenantAdmin, expiresAt, csrfToken]
       properties:
         tenantId: { $ref: '#/components/schemas/Id' }
         memberId: { $ref: '#/components/schemas/Id' }
         name: { type: string }
+        tenantAdmin: { type: boolean }
         expiresAt: { type: string, format: date-time }
         csrfToken: { type: string }
+    MemberLoginName:
+      type: string
+      minLength: 3
+      maxLength: 254
+      description: Account login. The server trims surrounding whitespace and lowercases the value before checking that it starts with an ASCII letter or digit and contains only ASCII letters, digits, periods, underscores, at signs, plus signs or hyphens.
+    NewMemberPassword:
+      type: string
+      format: password
+      writeOnly: true
+      minLength: 10
+      maxLength: 256
+      description: At least ten characters and at most 256 bytes in UTF-8.
+    PasswordSetupToken:
+      type: string
+      description: Opaque one-time password setup token. Treat it as a secret.
+    PasswordSetupInvitation:
+      type: object
+      required: [tenantName, memberName, login, expiresAt]
+      properties:
+        tenantName: { type: string }
+        memberName: { type: string }
+        login: { $ref: '#/components/schemas/MemberLoginName' }
+        expiresAt: { type: string, format: date-time }
+    PasswordSetup:
+      type: object
+      required: [memberId, login, token, expiresAt]
+      properties:
+        memberId: { $ref: '#/components/schemas/Id' }
+        login: { $ref: '#/components/schemas/MemberLoginName' }
+        token: { $ref: '#/components/schemas/PasswordSetupToken', readOnly: true }
+        expiresAt: { type: string, format: date-time }
+    MemberAccessToken:
+      type: object
+      required: [id, memberId, name, issuedBy, createdAt, expiresAt, lastUsedAt, revokedAt]
+      properties:
+        id: { type: string, format: uuid }
+        memberId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        issuedBy: { $ref: '#/components/schemas/Id' }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        lastUsedAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+    IssuedMemberAccessToken:
+      allOf:
+        - $ref: '#/components/schemas/MemberAccessToken'
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, readOnly: true, description: One-time bearer secret. }
+    TenantMemberKind:
+      type: string
+      enum: [human, agent]
     TenantProfile:
       type: object
       required: [id, name, createdAt, updatedAt]
@@ -9418,11 +10054,12 @@ components:
         updatedAt: { type: [string, 'null'], format: date-time, description: Last profile change or null when historically unknown. }
     TenantMember:
       type: object
-      required: [id, tenantId, name, active, status, revision, tenantAdmin, createdAt, updatedAt, joinedAt, disabledAt, leftAt, lastLoginAt]
+      required: [id, tenantId, kind, name, active, status, revision, tenantAdmin, createdAt, updatedAt, joinedAt, disabledAt, leftAt, lastLoginAt, login, loginActivated]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         tenantId: { $ref: '#/components/schemas/Id' }
-        name: { type: string, description: Tenant display name with the account display name as its default. }
+        kind: { $ref: '#/components/schemas/TenantMemberKind' }
+        name: { type: string, description: Name shown in the tenant. For humans the tenant-specific name takes precedence over the account nickname and account name, in that order. }
         active: { type: boolean }
         status: { type: string, enum: [active, suspended, left] }
         revision: { $ref: '#/components/schemas/Revision' }
@@ -9442,15 +10079,17 @@ components:
           description: Time at which the membership entered its current disabled state. Active memberships return null.
         leftAt: { type: [string, 'null'], format: date-time, description: Departure time for a member who left. }
         lastLoginAt: { type: [string, 'null'], format: date-time, description: Latest successful login to this tenant when observed. }
+        login: { type: [string, 'null'], description: Local account login when configured. Agent members return null. }
+        loginActivated: { type: boolean, description: Whether a local password has been set for this account. }
         profile:
           allOf: [{ $ref: '#/components/schemas/TenantMemberProfile' }]
           description: Private tenant directory fields returned by the single-member detail and profile update operations.
     TenantMemberProfile:
       type: object
       additionalProperties: false
-      description: Tenant-managed details. A replacement clears any field that is null or omitted.
+      description: Tenant-managed details. For fields that can be cleared, a replacement clears values that are null or omitted.
       properties:
-        displayName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        name: { type: [string, 'null'], minLength: 1, maxLength: 120, description: Tenant-specific name. Required when updating an agent profile. }
         employeeNo: { type: [string, 'null'], minLength: 1, maxLength: 80 }
         jobTitle: { type: [string, 'null'], minLength: 1, maxLength: 120 }
         employmentType: { type: [string, 'null'], minLength: 1, maxLength: 80 }
@@ -11204,6 +11843,10 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
+        helpText:
+          type: string
+          maxLength: 500
+          description: Plain-text guidance for filling in this field. Leading and trailing whitespace is trimmed.
         kind: { $ref: '#/components/schemas/FieldKind' }
         options: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/FieldOption' } }
         children: { $ref: '#/components/schemas/CompoundFieldChildren' }
@@ -11611,15 +12254,110 @@ components:
       type: object
       additionalProperties: false
       required: [id, name, groups]
+      anyOf:
+        - properties: { groups: { minItems: 1 } }
+        - required: [relatedViews]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
         groups:
           type: array
-          minItems: 1
           maxItems: 24
           description: Groups in display order. Group IDs are unique within their tab.
           items: { $ref: '#/components/schemas/SpaceDetailLayoutGroup' }
+        relatedViews:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: Related work item views in display order. View IDs are unique within the full layout.
+          items: { $ref: '#/components/schemas/SpaceDetailRelatedView' }
+    SpaceDetailRelatedView:
+      type: object
+      additionalProperties: false
+      required: [id, name, sources, columns]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: Ordered local and cross-space related sources. Source IDs are unique within the view.
+          items: { $ref: '#/components/schemas/SpaceDetailRelatedViewSource' }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: Shared presentation for all sources. The title column opens a related work item. Detail form outputs omit custom columns. Authorized data queries return projected columns.
+          contains:
+            required: [kind]
+            properties: { kind: { const: title } }
+          items: { $ref: '#/components/schemas/SpaceRelatedViewColumn' }
+    SpaceDetailRelatedViewSource:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      oneOf:
+        - required: [relationId, direction]
+          not: { required: [crossSpaceFieldId] }
+        - required: [crossSpaceFieldId]
+          not:
+            anyOf:
+              - required: [relationId]
+              - required: [direction]
+              - required: [filter]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        relationId: { $ref: '#/components/schemas/Id' }
+        direction: { type: string, enum: [outbound, inbound] }
+        crossSpaceFieldId:
+          $ref: '#/components/schemas/Id'
+          description: Detail-enabled cross-space field on the form's type. Each project binds it to a relation and determines the direction at runtime.
+        filter:
+          $ref: '#/components/schemas/RecordQueryFilter'
+          description: Optional filter on this local source's opposite endpoint. The authored configuration retains the rule and work item detail form responses omit it.
+    SpaceRelatedViewColumn:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      if: { properties: { kind: { const: field } } }
+      then: { required: [id, name, fieldKind, mappings] }
+      else:
+        not:
+          anyOf:
+            - required: [id]
+            - required: [name]
+            - required: [fieldKind]
+            - required: [mappings]
+      properties:
+        kind: { type: string, enum: [title, status, type, field, project] }
+        id:
+          $ref: '#/components/schemas/Id'
+          not: { enum: [title, status, type, project] }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        fieldKind: { type: string, enum: [text, number, boolean, select, multi_select, date, date_range, percentage, url, tags] }
+        mappings:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: At most one mapping per source. Unmapped sources have no value for this column.
+          items: { $ref: '#/components/schemas/SpaceRelatedViewColumnMapping' }
+    SpaceRelatedViewColumnMapping:
+      type: object
+      additionalProperties: false
+      required: [sourceId]
+      oneOf:
+        - required: [fieldId]
+        - required: [fieldKey]
+      properties:
+        sourceId: { $ref: '#/components/schemas/Id' }
+        fieldId:
+          $ref: '#/components/schemas/Id'
+          description: Field ID from the local counterpart type.
+        fieldKey:
+          $ref: '#/components/schemas/Id'
+          description: Portable field key of the cross-space counterpart. The authorized peer project resolves its current field definition at runtime.
     SpaceDetailLayoutGroup:
       type: object
       additionalProperties: false
@@ -11798,6 +12536,18 @@ components:
         fieldId: { $ref: '#/components/schemas/Id' }
         expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
         expectedCrossSpaceFieldBindingsRevision: { $ref: '#/components/schemas/CrossSpaceFieldBindingsRevision' }
+    CrossSpaceRelatedViewGuard:
+      type: object
+      additionalProperties: false
+      description: Binds a command to the caller, anchor, effective detail form, selected source, and resolved binding and relation. Obtain a fresh guard when any of these change.
+      required: [viewId, sourceId, snapshot, expectedConfigRevision, expectedCrossSpaceFieldBindingsRevision, expectedRelationRevision]
+      properties:
+        viewId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        snapshot: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
+        expectedCrossSpaceFieldBindingsRevision: { $ref: '#/components/schemas/Revision' }
+        expectedRelationRevision: { $ref: '#/components/schemas/Revision' }
     CrossSpaceFieldTarget:
       type: object
       additionalProperties: false
@@ -11805,6 +12555,56 @@ components:
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
+    CrossSpaceRelatedViewCreateOptions:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/CrossSpaceRelatedViewCreateOption' }
+        guard: { $ref: '#/components/schemas/CrossSpaceRelatedViewGuard' }
+        nextCursor: { type: string, maxLength: 1024 }
+    CrossSpaceRelatedViewCreateOption:
+      type: object
+      additionalProperties: false
+      required: [projectId, projectName, typeId, typeName, configRevision, crossSpaceFieldBindingsRevision]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        projectName: { type: string }
+        typeId: { $ref: '#/components/schemas/Id' }
+        typeName: { type: string }
+        configRevision: { $ref: '#/components/schemas/Revision' }
+        crossSpaceFieldBindingsRevision: { $ref: '#/components/schemas/CrossSpaceFieldBindingsRevision' }
+        workflowIds:
+          type: array
+          description: When present, the workflows allowed by the peer definition and the relation.
+          minItems: 1
+          items: { $ref: '#/components/schemas/Id' }
+        linkedFieldIds:
+          type: array
+          description: Required create fields fulfilled by the anchor when applicable to the selected workflow.
+          minItems: 1
+          items: { $ref: '#/components/schemas/Id' }
+        implicitFieldIds:
+          type: array
+          description: Matching create fields for which the anchor can serve as a draft shared-path witness. Includes both required and optional fields when applicable to the selected workflow.
+          minItems: 1
+          items: { $ref: '#/components/schemas/Id' }
+    CreateRecordCrossSpaceRelatedView:
+      type: object
+      additionalProperties: false
+      required: [anchorProjectId, anchorRecordId, viewId, sourceId, snapshot, expectedConfigRevision, expectedCrossSpaceFieldBindingsRevision, expectedRelationRevision]
+      properties:
+        anchorProjectId: { $ref: '#/components/schemas/Id' }
+        anchorRecordId: { $ref: '#/components/schemas/WorkItemId' }
+        viewId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        snapshot: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
+        expectedCrossSpaceFieldBindingsRevision: { $ref: '#/components/schemas/Revision' }
+        expectedRelationRevision: { $ref: '#/components/schemas/Revision' }
     ProjectCrossSpaceFieldBinding:
       type: object
       additionalProperties: false
@@ -14136,6 +14936,10 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
+        helpText:
+          type: string
+          maxLength: 500
+          description: Plain-text guidance from the project's adopted field definition. Record forms and metadata expose it with the field's read authorization.
         kind: { $ref: '#/components/schemas/FieldKind' }
         required: { type: boolean }
         readRoleIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
@@ -14343,6 +15147,70 @@ components:
         expectedConfigRevision:
           $ref: '#/components/schemas/Revision'
           description: Use configRevision from the same project's link page or record schema. Reuse the original value on idempotent retries.
+    RecordRelatedViewPage:
+      type: object
+      required: [items, columns, formId, anchorRevision, configRevision]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RecordRelatedViewItem' }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, position]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              kind: { type: string, enum: [title, status, type, project, field] }
+              name: { type: string }
+              position: { type: integer, minimum: 0, maximum: 7, description: Zero-based position in the configured view. }
+              fieldKind: { type: string, description: Configured field kind of a custom column. }
+        formId: { $ref: '#/components/schemas/Id' }
+        anchorRevision: { type: integer, format: int64, minimum: 1 }
+        configRevision: { type: integer, format: int64, minimum: 1 }
+        nextCursor: { type: string }
+    RecordRelatedViewItem:
+      type: object
+      required: [projectId, projectName, recordId, typeId, typeName, title, status, revision, sourceIds, values]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        projectName: { type: string }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        typeId: { $ref: '#/components/schemas/Id' }
+        typeName: { type: string }
+        title: { type: string }
+        status: { type: string }
+        statusLabel: { type: string }
+        revision: { type: integer, format: int64, minimum: 1 }
+        sourceIds:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Id' }
+        values:
+          type: object
+          description: Readable values keyed by logical view column ID.
+          additionalProperties: true
+        displayValues:
+          type: object
+          description: Readable display labels, where the field kind provides them.
+          additionalProperties: { type: string }
+    RecordLinkCandidatePage:
+      type: object
+      required: [items, configRevision, sourceId, formId, anchorRevision]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: { $ref: '#/components/schemas/WorkItemId' }
+              title: { type: string }
+        configRevision: { type: integer, format: int64, minimum: 1 }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        formId: { $ref: '#/components/schemas/Id' }
+        anchorRevision: { $ref: '#/components/schemas/Revision' }
+        nextCursor: { type: string }
     RecordLinkPage:
       type: object
       additionalProperties: false
@@ -14350,7 +15218,31 @@ components:
       properties:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/RecordLinkItem' } }
         configRevision: { $ref: '#/components/schemas/Revision' }
+        sourceId: { $ref: '#/components/schemas/Id' }
         nextCursor: { type: string, maxLength: 2048 }
+        viewColumns:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: Column definitions projected for the selected source and page. The configured column ID keys both field metadata and record values.
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            if: { properties: { kind: { const: field } } }
+            then: { required: [field] }
+            else: { not: { required: [field] } }
+            properties:
+              kind: { type: string, enum: [title, status, type, project, field] }
+              field:
+                type: object
+                additionalProperties: false
+                required: [id, name, kind]
+                properties:
+                  id: { $ref: '#/components/schemas/Id' }
+                  name: { type: string }
+                  kind: { $ref: '#/components/schemas/FieldKind' }
+                  options: { type: array, items: { $ref: '#/components/schemas/FieldOption' } }
     RecordLinkItem:
       type: object
       additionalProperties: false
@@ -14370,6 +15262,13 @@ components:
             title: { type: string }
             status: { $ref: '#/components/schemas/Id' }
             revision: { $ref: '#/components/schemas/Revision' }
+            statusLabel:
+              type: string
+              description: Status name from the counterpart's pinned workflow when the view includes a status column.
+            values:
+              type: object
+              description: Readable populated custom column values keyed by field ID when a view was requested.
+              additionalProperties: { $ref: '#/components/schemas/FieldValue' }
     FieldKind:
       type: string
       enum: [text, rich_text, number, select, boolean, multi_select, tags, percentage, date, date_range, url, member, multi_member, attachment, compound, formula]
@@ -14489,6 +15388,10 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
+        helpText:
+          type: string
+          maxLength: 500
+          description: Plain-text guidance shown with the child field when its compound field is readable.
         kind:
           type: string
           enum: [text, rich_text, number, select, boolean, multi_select, tags, percentage, date, date_range, url, member, multi_member]
@@ -16000,6 +16903,72 @@ components:
           type: string
           maxLength: 4096
           description: Use the same filters and sort as the previous page. Changes to the project configuration or saved view return stale_query_cursor. A business line directory revision change also expires cursors for routing-key or descendant filters. Changes to the ordered formula result set may also make a cursor stale.
+    CrossProjectRecordQueryInput:
+      type: object
+      required: [projects]
+      additionalProperties: false
+      properties:
+        projects:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: Projects in the caller's tenant. Each project ID may appear once.
+          items: { $ref: '#/components/schemas/CrossRecordProjectQuery' }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor:
+          type: string
+          maxLength: 4096
+          description: Pass nextCursor from the same caller and project queries. A changed project configuration or applicable business line directory returns stale_query_cursor.
+    CrossRecordProjectQuery:
+      type: object
+      required: [projectId]
+      additionalProperties: false
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        query: { $ref: '#/components/schemas/CrossRecordProjectCriteria' }
+    CrossRecordProjectCriteria:
+      type: object
+      additionalProperties: false
+      description: |
+        Field, type and status identifiers resolve in this specific project.
+        Formula predicates use the limits of a single-project query and require a
+        single work item type.
+      properties:
+        typeIds: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
+        statusIds: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
+        search: { type: string, maxLength: 200 }
+        displayCode: { $ref: '#/components/schemas/RecordDisplayCode' }
+        assigneeId: { $ref: '#/components/schemas/Id' }
+        businessLineId: { $ref: '#/components/schemas/Id' }
+        businessLineFilter: { $ref: '#/components/schemas/BusinessLineFilter' }
+        filter: { $ref: '#/components/schemas/RecordQueryFilter' }
+        fieldIds:
+          type: array
+          maxItems: 84
+          items: { $ref: '#/components/schemas/Id' }
+          description: Requested readable fields. An empty list returns no custom field values. Omission returns all readable fields.
+    CrossProjectRecordQueryPage:
+      type: object
+      required: [items, projectRevisions]
+      properties:
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/RecordQueryItem'
+              - type: object
+                required: [projectId]
+                properties:
+                  projectId: { $ref: '#/components/schemas/Id' }
+        projectRevisions:
+          type: array
+          items:
+            type: object
+            required: [projectId, configRevision]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              configRevision: { type: integer, format: int64, minimum: 0 }
+        nextCursor: { type: string }
     RecordQueryPage:
       type: object
       required: [configRevision, items]
@@ -17809,7 +18778,7 @@ components:
       type: object
       required: [typeId, title]
       additionalProperties: false
-      dependentRequired: { ownerNodeId: [ownerId] }
+      dependentRequired: { ownerNodeId: [ownerId], crossSpaceRelatedView: [expectedConfigRevision] }
       not: { required: [workflowId, expectedWorkflowId] }
       if:
         required: [skipBusinessLineDefault]
@@ -17851,6 +18820,9 @@ components:
         expectedCrossSpaceFieldBindingsRevision:
           $ref: '#/components/schemas/CrossSpaceFieldBindingsRevision'
           description: Require the cross-space field mappings used by the form on the first execution. A changed revision returns 409 stale_cross_space_field_bindings_revision. Successful idempotent retries use the original response subject to current authorization.
+        crossSpaceRelatedView:
+          $ref: '#/components/schemas/CreateRecordCrossSpaceRelatedView'
+          description: Optional anchor and view guard from the eligible peer project choices. Requires Idempotency-Key.
         crossSpaceFieldValues:
           type: object
           maxProperties: 40
@@ -17886,10 +18858,24 @@ components:
       type: object
       additionalProperties: false
       required: [relationId, direction, recordId]
+      oneOf:
+        - required: [viewId, sourceId, expectedFormId, expectedAnchorRevision]
+        - not:
+            anyOf:
+              - required: [viewId]
+              - required: [sourceId]
+              - required: [expectedFormId]
+              - required: [expectedAnchorRevision]
       properties:
         relationId: { $ref: '#/components/schemas/Id' }
         direction: { enum: [forward, reverse], description: Direction from the new work item to the existing work item. }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
+        viewId:
+          $ref: '#/components/schemas/Id'
+          description: Optional ordinary related view on the existing work item. Supply its sourceId, expected form and anchor revision, and the creation request's expectedConfigRevision. Applications need both work_items:read and work_items:write.
+        sourceId: { $ref: '#/components/schemas/Id' }
+        expectedFormId: { $ref: '#/components/schemas/Id' }
+        expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
     UpdateRecord:
       type: object
       required: [revision]

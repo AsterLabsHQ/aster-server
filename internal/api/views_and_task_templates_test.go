@@ -77,7 +77,7 @@ func TestFixedSavedViewTransport(t *testing.T) {
 	const membership = detail + "/fixed-membership"
 	const base = `{"name":"Locked","mode":"list","visibility":"private","typeId":"issue"`
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	send := func(method, url, body, token string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -185,7 +185,7 @@ func (s *viewsAndTemplatesTestStore) CreateRecord(_ context.Context, actor store
 
 func TestSavedViewRequests(t *testing.T) {
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const views = "/open/v1/projects/project-a/views"
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, views, nil))
@@ -231,7 +231,7 @@ func TestSavedViewFormulaSettingsTransport(t *testing.T) {
 	const formulaSort = `"formulaSort":{"fieldId":"score","direction":"desc"}`
 	const filter = `"filter":{"all":[{"fieldId":"score","operator":"gte","value":9007199254740993}]}`
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	send := func(method, url, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -277,7 +277,7 @@ func TestSavedViewFormulaSettingsTransport(t *testing.T) {
 
 func TestApplyTaskTemplateCommandPath(t *testing.T) {
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project-a/records/" + httpTestRecordID + "/task-templates/template-a:apply"
 	for _, revision := range []string{"0", "-1", "null"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"expectedConfigRevision":`+revision+`}`))
@@ -304,7 +304,7 @@ func TestApplyTaskTemplateCommandPath(t *testing.T) {
 
 func TestTaskTemplatesListIncludesConfigRevision(t *testing.T) {
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/projects/project-a/task-templates", nil))
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[],"configRevision":7}` ||
@@ -315,7 +315,7 @@ func TestTaskTemplatesListIncludesConfigRevision(t *testing.T) {
 
 func TestTaskTemplateHTTPApplicationAndInstanceValues(t *testing.T) {
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, false)
+	server := testServer(t, data)
 	const project = "/open/v1/projects/project-a"
 	for _, tc := range []struct {
 		method string
@@ -349,7 +349,7 @@ func TestTaskTemplateHTTPApplicationAndInstanceValues(t *testing.T) {
 
 func TestCreateRecordTaskTemplateExpectedSelection(t *testing.T) {
 	data := &viewsAndTemplatesTestStore{}
-	server := testServer(t, data, true)
+	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project-a/records"
 	for _, tc := range []struct {
 		value  string
@@ -402,7 +402,7 @@ func TestTaskTemplateBusinessLineDirectoryRevisionTransport(t *testing.T) {
 	} {
 		t.Run(tc.value, func(t *testing.T) {
 			data := &viewsAndTemplatesTestStore{}
-			server := testServer(t, data, true)
+			server := signedInTestServer(t, data)
 			command := `{"expectedBusinessLineDirectoryRevision":` + tc.value + `}`
 			response := serveBusinessLineRequest(server, http.MethodPost, apply, "", command)
 			if response.Code != tc.status {

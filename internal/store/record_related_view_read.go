@@ -1,0 +1,269 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"time"
+)
+
+type RecordRelatedViewColumn struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Position  int    `json:"position"`
+	FieldKind string `json:"fieldKind,omitempty"`
+}
+
+type RecordRelatedViewItem struct {
+	ProjectID     string                     `json:"projectId"`
+	ProjectName   string                     `json:"projectName"`
+	RecordID      string                     `json:"recordId"`
+	TypeID        string                     `json:"typeId"`
+	TypeName      string                     `json:"typeName"`
+	Title         string                     `json:"title"`
+	Status        string                     `json:"status"`
+	StatusLabel   string                     `json:"statusLabel,omitempty"`
+	Revision      int64                      `json:"revision"`
+	SourceIDs     []string                   `json:"sourceIds"`
+	Values        map[string]json.RawMessage `json:"values"`
+	DisplayValues map[string]string          `json:"displayValues,omitempty"`
+}
+
+type RecordRelatedViewPage struct {
+	Items          []RecordRelatedViewItem   `json:"items"`
+	Columns        []RecordRelatedViewColumn `json:"columns"`
+	FormID         string                    `json:"formId"`
+	AnchorRevision int64                     `json:"anchorRevision"`
+	ConfigRevision int64                     `json:"configRevision"`
+	NextCursor     string                    `json:"nextCursor,omitempty"`
+}
+
+type detailRelatedSource struct {
+	id    string
+	local *recordLinkView
+	cross *crossSpaceResolvedRelatedView
+}
+
+type detailRelatedRecordKey struct {
+	ProjectID string `json:"projectId"`
+	RecordID  string `json:"recordId"`
+}
+
+type detailRelatedPosition struct {
+	Version  int       `json:"v"`
+	Scope    string    `json:"scope"`
+	Revision string    `json:"revision"`
+	At       time.Time `json:"at"`
+	detailRelatedRecordKey
+}
+
+type detailRelatedRow struct {
+	detailRelatedRecordKey
+	at        time.Time
+	sourceIDs []string
+}
+
+func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
+	input RecordPageQuery) (RecordRelatedViewPage, error) {
+	limit, err := recordPageLimit(input.Limit)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	if !configIdentifier.MatchString(viewID) {
+		return RecordRelatedViewPage{}, invalid("invalid_view_id", "请选择有效的关联视图")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	defer tx.Rollback()
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	sources, graph, err := resolveDetailRelatedSources(ctx, anchor, view)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	scope := crossSpaceCursorScope(actor, projectID, recordID, "", "", "detail_related_view", viewID)
+	position, err := decodeDetailRelatedPosition(input.Cursor, scope, graph)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	rows, err := readDetailRelatedCandidates(ctx, anchor, sources, position, limit+1)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	page := RecordRelatedViewPage{FormID: view.formID, AnchorRevision: anchor.Revision, ConfigRevision: anchor.configRevision}
+	if len(rows) > limit {
+		last := rows[limit-1]
+		raw, err := json.Marshal(detailRelatedPosition{Version: 1, Scope: scope, Revision: graph, At: last.at, detailRelatedRecordKey: last.detailRelatedRecordKey})
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
+		rows = rows[:limit]
+	}
+	page.Items, page.Columns, err = projectDetailRelatedRows(ctx, anchor, view.definition.Columns, rows)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	return page, tx.Commit()
+}
+
+func decodeDetailRelatedPosition(value, scope, graph string) (detailRelatedPosition, error) {
+	if value == "" {
+		return detailRelatedPosition{}, nil
+	}
+	invalidCursor := invalid("invalid_cursor", "关联视图分页标识无效")
+	if len(value) > 2048 {
+		return detailRelatedPosition{}, invalidCursor
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return detailRelatedPosition{}, invalidCursor
+	}
+	var position detailRelatedPosition
+	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 || position.Scope != scope ||
+		position.At.IsZero() || !configIdentifier.MatchString(position.ProjectID) || !ValidWorkItemID(position.RecordID) {
+		return detailRelatedPosition{}, invalidCursor
+	}
+	if position.Revision != graph {
+		return detailRelatedPosition{}, conflict("stale_query_cursor", "关联视图的配置、关系或项目授权已更改，请重新加载")
+	}
+	return position, nil
+}
+
+func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView) ([]detailRelatedSource, string, error) {
+	stamp := []string{view.formID, strconv.FormatInt(anchor.configRevision, 10), strconv.FormatInt(anchor.Revision, 10), strconv.FormatBool(anchor.access.admin)}
+	sources := make([]detailRelatedSource, 0, len(view.definition.Sources))
+	peerStamps := make(map[[4]string]string)
+	for _, source := range view.definition.Sources {
+		resolved := detailRelatedSource{id: source.ID}
+		stamp = append(stamp, source.ID)
+		if source.CrossSpaceFieldID == "" {
+			local, err := projectConfiguredLocalLinkView(view, source)
+			if err != nil {
+				return nil, "", err
+			}
+			resolved.local = local
+		} else {
+			cross, err := resolveConfiguredCrossSpaceRelatedView(ctx, anchor, view, source)
+			if err != nil {
+				return nil, "", err
+			}
+			stamp = append(stamp, strconv.FormatInt(cross.bindingRevision, 10), cross.relation.ID,
+				strconv.FormatInt(cross.relation.Revision, 10), cross.selection.direction)
+			if cross.selection.relationID == "" {
+				continue
+			}
+			peer := cross.target()
+			key := [4]string{peer.SpaceID, peer.TypeID, peer.ProjectID, peer.TemplateID}
+			if _, exists := peerStamps[key]; !exists {
+				fingerprint, err := detailRelatedPeerProjectStamp(ctx, anchor.access, peer)
+				if err != nil {
+					return nil, "", err
+				}
+				peerStamps[key] = fingerprint
+			}
+			stamp = append(stamp, peerStamps[key])
+			resolved.cross = &cross
+		}
+		sources = append(sources, resolved)
+	}
+	raw, err := json.Marshal(stamp)
+	if err != nil {
+		return nil, "", err
+	}
+	return sources, recordQueryChecksum(raw), nil
+}
+
+func detailRelatedPeerProjectStamp(ctx context.Context, access recordAccess, peer CrossSpaceRelationEndpoint) (string, error) {
+	projects, identity, _ := crossSpaceAccessibleProjects(access.actor)
+	var stamp string
+	err := access.tx.QueryRowContext(ctx, `WITH `+projects+` SELECT COALESCE(md5(jsonb_agg(
+		jsonb_build_array(p.id,p.current_config_revision,p.admin) ORDER BY p.id COLLATE "C")::text), '')
+		FROM accessible_projects p
+		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = ($1,p.id,$4)
+		WHERE p.space_id = $3 AND ($5 = '' OR p.id = $5)
+		AND EXISTS (SELECT 1 FROM project_config_revisions c WHERE (c.tenant_id,c.project_id) = ($1,p.id)
+			AND cross_space_definition_matches_pin(NULLIF($5,''), NULLIF($6,''),
+				c.project_id,c.definition_project_revision,c.definition_template_id,c.space_release_revision))`,
+		access.actor.TenantID, identity, peer.SpaceID, peer.TypeID, peer.ProjectID, peer.TemplateID).Scan(&stamp)
+	return stamp, err
+}
+
+func readDetailRelatedCandidates(ctx context.Context, anchor crossSpaceLinkReadAnchor, sources []detailRelatedSource,
+	position detailRelatedPosition, limit int) ([]detailRelatedRow, error) {
+	candidates := make(map[detailRelatedRecordKey]detailRelatedRow)
+	for _, source := range sources {
+		rows, err := source.read(ctx, anchor, position, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			row.sourceIDs = append(candidates[row.detailRelatedRecordKey].sourceIDs, source.id)
+			candidates[row.detailRelatedRecordKey] = row
+		}
+	}
+	rows := make([]detailRelatedRow, 0, len(candidates))
+	for _, row := range candidates {
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b detailRelatedRow) int {
+		return cmp.Or(b.at.Compare(a.at), cmp.Compare(b.ProjectID, a.ProjectID), cmp.Compare(b.RecordID, a.RecordID))
+	})
+	return rows, nil
+}
+
+func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLinkReadAnchor, position detailRelatedPosition,
+	limit int) ([]detailRelatedRow, error) {
+	var at *time.Time
+	var recordID *string
+	if !position.At.IsZero() {
+		at, recordID = &position.At, &position.RecordID
+	}
+	access := anchor.access
+	const projection = `SELECT r.project_id,r.id,r.created_at`
+	const order = ` ORDER BY r.created_at DESC, r.project_id COLLATE "C" DESC, r.id DESC`
+	if cross := source.cross; cross != nil {
+		actor := access.actor
+		projects, identity, _ := crossSpaceAccessibleProjects(actor)
+		return queryRows(ctx, access.tx, scanDetailRelatedRow, `WITH `+projects+` `+projection+crossSpaceLinkReadFrom(actor)+`
+			AND ($13::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($13,$12::text COLLATE "C",$5::uuid))`+order+` LIMIT $8`,
+			actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.templateID, anchor.flowKey, limit,
+			anchor.definitionProjectID, cross.selection.relationID, cross.selection.direction, position.ProjectID, at)
+	}
+	local := source.local
+	sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
+	if local.source.Direction == recordLinkOutbound {
+		sourceAlias, targetAlias, anchorColumn = "anchor", "r", "source_id"
+	}
+	args := []any{access.actor.TenantID, access.projectID, access.memberID(), access.admin, anchor.ID,
+		local.source.RelationID, limit, at, position.ProjectID, recordID}
+	filter, err := local.filterPredicate(func(value any) string {
+		args = append(args, value)
+		return "$" + strconv.Itoa(len(args))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return queryRows(ctx, access.tx, scanDetailRelatedRow, projection+recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn)+`
+		AND l.relation_id = $6
+		AND ($8::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($8,$9::text COLLATE "C",$10::uuid))`+filter+order+` LIMIT $7`, args...)
+}
+
+func scanDetailRelatedRow(row scanner) (detailRelatedRow, error) {
+	var candidate detailRelatedRow
+	err := row.Scan(&candidate.ProjectID, &candidate.RecordID, &candidate.at)
+	return candidate, err
+}
