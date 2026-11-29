@@ -111,6 +111,11 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 			node.BlockingReason = "已确认本轮节点，正在等待其他成员会签"
 		default:
 			node.CanConfirm, node.ConfirmationCompletes = true, completes
+			if definition.Conclusion != nil {
+				node.ConclusionRequired = true
+				node.CompletingConclusionIDs, node.OverallConclusionRequired = previewRecordNodeConclusion(
+					definition, state.Attempts[current[node.NodeID]], eligible, access.actor.MemberID, completes)
+			}
 		}
 		form := result.Forms[definition.FormID]
 		if (!node.ConfirmationCompletes && !node.CanOverrideConfirmation) || form == nil {

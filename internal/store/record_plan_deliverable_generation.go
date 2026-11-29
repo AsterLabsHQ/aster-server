@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"maps"
+)
 
 const maxGeneratedPlanDeliverables = 200
 
@@ -11,9 +14,13 @@ type planDeliverableBinding struct {
 
 func (creation recordCreation) planDeliverableBindings() []planDeliverableBinding {
 	var bindings []planDeliverableBinding
+	// Conditions read the source values when deliverables are generated: on creation, or when a
+	// workflow upgrade starts a new epoch. Later edits never add or remove generated deliverables.
 	if creation.taskDeliverables != nil {
 		for _, definition := range creation.taskDeliverables.Generate {
-			bindings = append(bindings, planDeliverableBinding{SpacePlanDeliverableGeneration: definition})
+			if definition.appliesTo(creation.Values) {
+				bindings = append(bindings, planDeliverableBinding{SpacePlanDeliverableGeneration: definition})
+			}
 		}
 	}
 	if creation.flow != nil && creation.flow.NodeFlow != nil {
@@ -22,7 +29,9 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 				continue
 			}
 			for _, definition := range node.PlanDeliverables.Generate {
-				bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, SpacePlanDeliverableGeneration: definition})
+				if definition.appliesTo(creation.Values) {
+					bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, SpacePlanDeliverableGeneration: definition})
+				}
 			}
 		}
 	}
@@ -78,7 +87,8 @@ func (binding planDeliverableBinding) recordInput(remaining *int) (CreateRecordI
 	if err != nil {
 		return CreateRecordInput{}, err
 	}
-	return CreateRecordInput{TypeID: binding.TargetTypeID, WorkflowID: binding.WorkflowID, Title: title}, nil
+	return CreateRecordInput{TypeID: binding.TargetTypeID, WorkflowID: binding.WorkflowID, Title: title,
+		Values: maps.Clone(binding.Values)}, nil
 }
 
 func createRecordPlanDeliverable(ctx context.Context, access recordAccess, source recordCreation, epoch int64,
@@ -102,9 +112,9 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO record_plan_generated_deliverables
 		(tenant_id,project_id,source_id,source_node_id,source_workflow_id,source_workflow_epoch,binding_id,
-		 source_config_revision,deliverable_id,requires_completion)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
-		binding.ID, source.configRevision, created.ID, binding.RequireCompletion); err != nil {
+		 source_config_revision,deliverable_id,requires_completion,conclusion_node_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
+		binding.ID, source.configRevision, created.ID, binding.RequireCompletion, binding.ConclusionNodeID); err != nil {
 		return err
 	}
 	created.deliverableBudget = remaining

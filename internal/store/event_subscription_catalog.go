@@ -72,8 +72,8 @@ var subscriptionEventTypes = map[string]struct {
 	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
 	"work_item.cross_space_unlinked":       {"两个空间的工作项解除关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
 	"work_item.node_activated":             {"节点进入可处理的一轮。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
-	"work_item.node_confirmed":             {"具备执行权限的成员提交节点确认。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "completed", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
-	"work_item.node_completed":             {"节点满足完成规则或按业务线授权显式确认，并确定后续路径。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "selectedSuccessorIds", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "confirmationOverridden", "completionTrigger"}},
+	"work_item.node_confirmed":             {"具备执行权限的成员提交节点确认。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "completed", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "conclusionId", "conclusionRevised", "conclusionBlocked"}},
+	"work_item.node_completed":             {"节点满足完成规则或按业务线授权显式确认，并确定后续路径。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "selectedSuccessorIds", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"}},
 	"work_item.node_returned":              {"节点退回到允许的上游节点，目标轮次在满足启动条件后开始。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "targetNodeId", "targetAttempt", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "delegated"}},
 	recordNodeAssigneesChangedEvent:        {"节点的独立负责人名单已更新。", []string{"nodeId", "workflowId"}},
 	"work_item.node_confirmations_revoked": {"项目成员或流程角色变更后，撤销尚在进行的节点确认。", []string{"attempts"}},
@@ -138,6 +138,11 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"targetNodeId":               {eventIdentifier, `"build"`},
 	"targetAttempt":              {eventInteger, `2`},
 	"attempts":                   {eventAttempts, `[{"nodeId":"review","attempt":1}]`},
+	"conclusionId":               {eventIdentifier, `"go"`},
+	"conclusionOutcome":          {eventIdentifier, `"passed"`},
+	"conclusionSource":           {eventIdentifier, `"rule"`},
+	"conclusionRevised":          {eventBoolean, `true`},
+	"conclusionBlocked":          {eventBoolean, `true`},
 }
 
 func EventCatalog() []EventType {

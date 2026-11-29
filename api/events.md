@@ -27,8 +27,8 @@
 | `work_item.roles_changed` | 实例角色指派变化，包括从节点修改指定联动角色的人选 | `roleIds`。客户订阅按工作项可见权限接收变更角色 ID 和工作项修订。成员明细由工作项接口按权限返回 |
 | `work_item.role_appearance_changed` | 活跃工作项启用或停用流程角色 | `activatedRoleIds`、`deactivatedRoleIds`。两项均为数组，随工作项修订提交，客户应用按工作项可见权限订阅 |
 | `work_item.node_activated` | 有效节点轮次实际进入进行中，包括前置完成或依赖变更后自动激活。跨项目后台唤醒产生的事件在内部以系统身份记录，客户投影省略操作者 | `nodeId`、`attempt`、`workflowId` 和定义来源 |
-| `work_item.node_confirmed` | 负责人提交本轮确认 | `nodeId`、`attempt`、`workflowId`、`completed` 和定义来源 |
-| `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds` 和定义来源。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查 |
+| `work_item.node_confirmed` | 负责人提交本轮确认，或在整体结论未通过时修改个人结论 | `nodeId`、`attempt`、`workflowId`、`completed` 和定义来源。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见不进入事件正文，通过节点流接口读取 |
+| `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds` 和定义来源。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
 | `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status` 和定义来源 |
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt` 和定义来源。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |

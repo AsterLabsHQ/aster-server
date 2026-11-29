@@ -48,6 +48,7 @@ type SpaceWorkflowNode struct {
 	ReturnToNodeIDs            []string               `json:"returnToNodeIds,omitempty"`
 	BaseDurationWorkdays       *int                   `json:"baseDurationWorkdays,omitempty"`
 	Milestone                  bool                   `json:"milestone,omitempty"`
+	Conclusion                 *SpaceNodeConclusion   `json:"conclusion,omitempty"`
 }
 
 func effectiveNodeAssigneeMode(node SpaceWorkflowNode) string {
@@ -87,7 +88,7 @@ func validateSpaceMilestoneNode(node SpaceWorkflowNode) error {
 }
 
 func validSpaceAutomaticNode(node SpaceWorkflowNode) bool {
-	return node.Completion == automaticNodeCompletion && node.ResourceID == "" && node.FormID == "" &&
+	return node.Completion == automaticNodeCompletion && node.ResourceID == "" && node.FormID == "" && node.Conclusion == nil &&
 		!node.Restricted && !node.Milestone && effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked && node.AssigneeDefaults == nil &&
 		effectiveNodeScheduleMode(node) == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0
 }
@@ -115,7 +116,7 @@ func validateSpaceNodePlanDeliverables(node SpaceWorkflowNode) error {
 }
 
 func invalidSpaceAutomaticNode() error {
-	return invalid("invalid_space_automatic_node", "自动完成节点不能配置负责人、流转表单、受限模式或节点资源")
+	return invalid("invalid_space_automatic_node", "自动完成节点不能配置负责人、流转表单、完成结论、受限模式或节点资源")
 }
 
 func validateSpaceNodeAssigneeMode(node SpaceWorkflowNode, publishing bool) error {
@@ -148,7 +149,10 @@ type SpaceNodeEdge struct {
 	From      string              `json:"from"`
 	To        string              `json:"to"`
 	Condition *SpaceNodeCondition `json:"condition,omitempty"`
-	Otherwise bool                `json:"otherwise,omitempty"`
+	// ConclusionIDs selects the edge when the source node completes with one of these overall
+	// conclusions, so a failed review can take a rework branch.
+	ConclusionIDs []string `json:"conclusionIds,omitempty"`
+	Otherwise     bool     `json:"otherwise,omitempty"`
 }
 
 type SpaceNodeActivityDependency struct {
@@ -237,6 +241,11 @@ func normalizeSpaceNodeFlowDraft(flow *SpaceNodeFlow) error {
 		if !validNodeBaseDuration(node.BaseDurationWorkdays) {
 			return invalid("invalid_space_node_base_duration", "节点基准工期须填写 1 至 366 个工作日")
 		}
+		if node.Completion != automaticNodeCompletion {
+			if err := normalizeSpaceNodeConclusion(node.Conclusion, node.Completion); err != nil {
+				return err
+			}
+		}
 		seen[node.ID] = true
 	}
 	for i := range flow.Edges {
@@ -244,6 +253,9 @@ func normalizeSpaceNodeFlowDraft(flow *SpaceNodeFlow) error {
 		if !configIdentifier.MatchString(edge.From) || !configIdentifier.MatchString(edge.To) ||
 			(edge.Otherwise && edge.Condition != nil) {
 			return invalid("invalid_space_node_edge", "连线的端点无效，条件和兜底只可选其一")
+		}
+		if err := normalizeSpaceNodeEdgeConclusions(edge); err != nil {
+			return err
 		}
 		if edge.Condition == nil {
 			continue
@@ -309,8 +321,13 @@ func validateSpaceNodeFlowGraph(workflow SpaceWorkflow, location TemplatePublica
 		successors[edge.From] = append(successors[edge.From], edge.To)
 		predecessors[edge.To] = append(predecessors[edge.To], edge.From)
 		counts := branches[edge.From]
+		if len(edge.ConclusionIDs) > 0 {
+			if err := validateSpaceNodeEdgeConclusions(edge, nodes[edge.From]); err != nil {
+				return spaceNodeEdgeLocation(flow, location, edge), err
+			}
+		}
 		switch {
-		case edge.Condition != nil:
+		case edge.Condition != nil || len(edge.ConclusionIDs) > 0:
 			counts.conditional++
 		case edge.Otherwise:
 			counts.otherwise++

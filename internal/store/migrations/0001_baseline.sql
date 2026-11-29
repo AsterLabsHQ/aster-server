@@ -2972,6 +2972,7 @@ CREATE TABLE record_plan_generated_deliverables (
     deliverable_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     requires_completion boolean DEFAULT false NOT NULL,
+    conclusion_node_id text DEFAULT ''::text NOT NULL,
     CONSTRAINT record_plan_generated_deliverables_binding_id_check CHECK ((binding_id <> ''::text)),
     CONSTRAINT record_plan_generated_deliverables_check CHECK (((source_node_id = ''::text) = (source_workflow_id = ''::text))),
     CONSTRAINT record_plan_generated_deliverables_check1 CHECK (((source_node_id <> ''::text) OR (source_workflow_epoch = 0))),

@@ -1,11 +1,18 @@
 package store
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 )
 
-const maxPlanDeliverableSlots = 40
+const (
+	maxPlanDeliverableSlots              = 40
+	maxPlanDeliverableGenerationValues   = 80
+	maxPlanDeliverableGenerationCriteria = 10
+)
 
 type SpacePlanDeliverables struct {
 	FieldIDs  []string                         `json:"fieldIds,omitempty"`
@@ -24,6 +31,118 @@ type SpacePlanDeliverableGeneration struct {
 	WorkflowID        string `json:"workflowId,omitempty"`
 	Title             string `json:"title"`
 	RequireCompletion bool   `json:"requireCompletion,omitempty"`
+	// Values prefill the generated work item, as a review element carries its checklist.
+	Values map[string]json.RawMessage `json:"values,omitempty"`
+	// Conditions on the source work item's values decide, when it is created, whether this
+	// deliverable is generated. Every condition must match.
+	Conditions []SpaceNodeCondition `json:"conditions,omitempty"`
+	// ConclusionNodeID names the node of the deliverable's workflow whose current overall conclusion
+	// is the deliverable's conclusion, so parallel or repeated reviews cannot make it ambiguous.
+	ConclusionNodeID string `json:"conclusionNodeId,omitempty"`
+	// RequireConclusion also gates completion on that conclusion: not_failed accepts passed or
+	// neutral, passed accepts only passed.
+	RequireConclusion string `json:"requireConclusion,omitempty"`
+}
+
+const (
+	PlanDeliverableConclusionNotFailed = "not_failed"
+	PlanDeliverableConclusionPassed    = "passed"
+)
+
+func (entry SpacePlanDeliverableGeneration) appliesTo(values map[string]json.RawMessage) bool {
+	for _, condition := range entry.Conditions {
+		if !nodeConditionMatches(condition, values) {
+			return false
+		}
+	}
+	return true
+}
+
+func invalidPlanDeliverableGenerationInputs() error {
+	return invalid("invalid_space_plan_deliverable_generation",
+		"自动生成交付物的预填值须使用有效字段标识和非空 JSON 值，生成条件须使用字段标识和选项 ID 或布尔值")
+}
+
+func normalizePlanDeliverableGenerationInputs(entry *SpacePlanDeliverableGeneration) error {
+	if len(entry.Values) == 0 {
+		entry.Values = nil
+	}
+	if len(entry.Conditions) == 0 {
+		entry.Conditions = nil
+	}
+	if len(entry.Values) > maxPlanDeliverableGenerationValues || len(entry.Conditions) > maxPlanDeliverableGenerationCriteria {
+		return invalidPlanDeliverableGenerationInputs()
+	}
+	for id, raw := range entry.Values {
+		if !configIdentifier.MatchString(id) || !json.Valid(raw) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return invalidPlanDeliverableGenerationInputs()
+		}
+	}
+	for i := range entry.Conditions {
+		condition := &entry.Conditions[i]
+		value, err := normalizeSpaceDefault(condition.Equals)
+		if err != nil || len(value) == 0 || !configIdentifier.MatchString(condition.FieldID) ||
+			(value[0] != '"' && value[0] != 't' && value[0] != 'f') {
+			return invalidPlanDeliverableGenerationInputs()
+		}
+		condition.Equals = value
+	}
+	return nil
+}
+
+// checkPlanDeliverableGenerationConditions requires each condition to name a field of the source
+// type and a value that field accepts. Like a node branch, a condition cannot read a restricted
+// field: whether the deliverable exists, and whether it gates the node, would reveal the value.
+func checkPlanDeliverableGenerationConditions(config SpaceConfiguration, source SpaceType, entry SpacePlanDeliverableGeneration) error {
+	if len(entry.Conditions) == 0 {
+		return nil
+	}
+	fields := spaceTypeFields(config, source)
+	for _, condition := range entry.Conditions {
+		field, bound := fields[condition.FieldID]
+		if !bound || validateRecordFieldValue(field, condition.Equals) != nil {
+			return invalid("invalid_space_plan_deliverable_condition", "生成条件须引用来源工作项类型已绑定的字段及其有效取值")
+		}
+		if slices.ContainsFunc(source.FieldBindings, func(binding SpaceFieldBinding) bool {
+			return binding.FieldID == condition.FieldID && binding.hasReadRestrictions()
+		}) {
+			return invalid("restricted_plan_deliverable_condition_field", "交付物生成条件不能使用读取权限受限的字段")
+		}
+	}
+	return nil
+}
+
+// checkPlanDeliverableConclusionWorkflow requires the conclusion node to be a node of the
+// deliverable's workflow that concludes, and able to give the required conclusion so the gate
+// cannot block the source node forever.
+func checkPlanDeliverableConclusionWorkflow(workflow SpaceWorkflow, entry SpacePlanDeliverableGeneration) error {
+	if entry.ConclusionNodeID == "" {
+		return nil
+	}
+	if workflow.NodeFlow != nil {
+		for _, node := range workflow.NodeFlow.Nodes {
+			if node.ID != entry.ConclusionNodeID || node.Conclusion == nil {
+				continue
+			}
+			for _, option := range node.Conclusion.Options {
+				if planDeliverableConclusionAccepts(entry.RequireConclusion, option.Outcome) {
+					return nil
+				}
+			}
+		}
+	}
+	return invalid("invalid_space_plan_deliverable_conclusion",
+		fmt.Sprintf("交付物「%s」的结论节点须为其流程中配置了完成结论、且能给出所要求结论的节点", entry.Title))
+}
+
+func planDeliverableConclusionAccepts(requirement, outcome string) bool {
+	switch requirement {
+	case PlanDeliverableConclusionPassed:
+		return outcome == NodeConclusionPassed
+	case PlanDeliverableConclusionNotFailed:
+		return outcome == NodeConclusionPassed || outcome == NodeConclusionNeutral
+	}
+	return true
 }
 
 func invalidSpacePlanDeliverables() error {
@@ -66,6 +185,21 @@ func normalizeSpacePlanDeliverables(config **SpacePlanDeliverables) error {
 			return invalid("invalid_space_plan_deliverable_generation", "自动生成的交付物标题须为 1 至 200 个字符")
 		}
 		entry.Title = title
+		if err := normalizePlanDeliverableGenerationInputs(entry); err != nil {
+			return err
+		}
+		if entry.ConclusionNodeID != "" && (!configIdentifier.MatchString(entry.ConclusionNodeID) || entry.WorkflowID == "") {
+			return invalid("invalid_space_plan_deliverable_conclusion", "交付物结论节点须使用有效节点标识，并指定交付物流程")
+		}
+		switch entry.RequireConclusion {
+		case "":
+		case PlanDeliverableConclusionNotFailed, PlanDeliverableConclusionPassed:
+			if !entry.RequireCompletion || entry.ConclusionNodeID == "" {
+				return invalid("invalid_space_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程中的结论节点")
+			}
+		default:
+			return invalid("invalid_space_plan_deliverable_conclusion", "交付物结论要求须为未失败或已通过")
+		}
 		generated[entry.ID] = true
 	}
 	return nil
@@ -120,7 +254,43 @@ func visitSpacePlanDeliverableGenerationIssues(config SpaceConfiguration, types 
 				}
 				continue
 			}
-			fieldsValid, checked := creationFieldsValid[target.ID]
+			if err := checkPlanDeliverableConclusionWorkflow(workflows[entry.WorkflowID], entry); err != nil {
+				if visit(err, spacePublicationItem(location, entry.ID, entry.Title)) {
+					return true
+				}
+				continue
+			}
+			if sourceID != "" {
+				if err := checkPlanDeliverableGenerationConditions(config, types[sourceID], entry); err != nil {
+					if visit(err, spacePublicationItem(location, entry.ID, entry.Title)) {
+						return true
+					}
+					continue
+				}
+			}
+			if len(entry.Values) > 0 {
+				values, err := recordDefaults(entry.Values, config, target)
+				if err != nil {
+					err = invalid("invalid_space_plan_deliverable_values",
+						fmt.Sprintf("自动生成交付物「%s」的预填值须使用目标类型「%s」已绑定字段的有效取值", entry.Title, target.Name))
+					if visit(err, spacePublicationItem(location, entry.ID, entry.Title)) {
+						return true
+					}
+					continue
+				}
+				if err := validateCreateFormFields(config, target, values); err != nil {
+					err = invalid("space_plan_deliverable_create_fields_required",
+						fmt.Sprintf("自动生成交付物「%s」需要目标类型「%s」为创建必填字段提供默认值", entry.Title, target.Name))
+					if visit(err, spacePublicationItem(location, entry.ID, entry.Title)) {
+						return true
+					}
+					continue
+				}
+			}
+			fieldsValid, checked := len(entry.Values) > 0, len(entry.Values) > 0
+			if !checked {
+				fieldsValid, checked = creationFieldsValid[target.ID]
+			}
 			if !checked {
 				values, err := recordDefaults(nil, config, target)
 				if err == nil {
@@ -243,6 +413,19 @@ func rewriteSpacePlanDeliverables(config *SpacePlanDeliverables, rewrite func(ki
 		entry.TargetTypeID = rewrite(spaceDefinitionType, entry.TargetTypeID)
 		if entry.WorkflowID != "" {
 			entry.WorkflowID = rewrite(spaceDefinitionWorkflow, entry.WorkflowID)
+		}
+		if entry.Values != nil {
+			values := make(map[string]json.RawMessage, len(entry.Values))
+			// Sorted keys keep the collected import dependencies in a stable order.
+			for _, id := range slices.Sorted(maps.Keys(entry.Values)) {
+				values[rewrite(spaceDefinitionField, id)] = slices.Clone(entry.Values[id])
+			}
+			entry.Values = values
+		}
+		entry.Conditions = slices.Clone(entry.Conditions)
+		for j := range entry.Conditions {
+			entry.Conditions[j].FieldID = rewrite(spaceDefinitionField, entry.Conditions[j].FieldID)
+			entry.Conditions[j].Equals = slices.Clone(entry.Conditions[j].Equals)
 		}
 	}
 	return &value

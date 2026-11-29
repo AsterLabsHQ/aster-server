@@ -24,7 +24,11 @@ type TemplateSimulationInput struct {
 	RoleAppearanceOverrides     map[string]bool            `json:"roleAppearanceOverrides,omitempty"`
 	CompletedTaskDeliverableIDs []string                   `json:"completedTaskDeliverableIds,omitempty"`
 	CompletedNodeDeliverableIDs map[string][]string        `json:"completedNodeDeliverableIds,omitempty"`
-	Steps                       []TemplateSimulationStep   `json:"steps,omitempty"`
+	// Deliverable outcomes are the conclusions completed deliverables reached, keyed by binding,
+	// for deliverables that require a conclusion. A missing outcome is an unconcluded deliverable.
+	TaskDeliverableOutcomes map[string]string            `json:"taskDeliverableOutcomes,omitempty"`
+	NodeDeliverableOutcomes map[string]map[string]string `json:"nodeDeliverableOutcomes,omitempty"`
+	Steps                   []TemplateSimulationStep     `json:"steps,omitempty"`
 }
 
 type TemplateSimulationStep struct {
@@ -36,6 +40,10 @@ type TemplateSimulationStep struct {
 	Reason             string                     `json:"reason,omitempty"`
 	Values             map[string]json.RawMessage `json:"values,omitempty"`
 	WorkTimeRegistered bool                       `json:"workTimeRegistered,omitempty"`
+	// Conclusion inputs mirror a real confirmation of a review node.
+	ConclusionID        string `json:"conclusionId,omitempty"`
+	Comment             string `json:"comment,omitempty"`
+	OverallConclusionID string `json:"overallConclusionId,omitempty"`
 }
 
 type TemplateSimulationStepResult struct {
@@ -195,12 +203,12 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	}
 	var deliverables templateSimulationDeliverables
 	if creationErr == nil {
-		deliverables, err = loadTemplateSimulationDeliverables(spaceKind, flow.NodeFlow, input)
+		deliverables, err = loadTemplateSimulationDeliverables(spaceKind, flow.NodeFlow, input, maps.Clone(record.Values))
 		if err != nil {
 			return TemplateSimulationResult{}, err
 		}
-		if deliverables.taskBlocked && statusCategory(record.Workflow, record.Status) == "done" {
-			creationErr = planDeliverableIncomplete()
+		if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) == "done" {
+			creationErr = deliverables.taskBlock
 		}
 	}
 	var nodeAssignees map[string][]string
@@ -243,7 +251,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 				advanceTemplateSimulationDeliverableNodes(&record, flow, &nodeState, deliverables)
 			}
 		default:
-			err = templateSimulationStatusStep(&record, fields, step, deliverables.taskBlocked)
+			err = templateSimulationStatusStep(&record, fields, step, deliverables.taskBlock)
 			if err == nil {
 				// Replay the configured effect after the logical transition. Live
 				// archive permission and dependency checks run in the write command.
@@ -377,7 +385,7 @@ func templateSimulationIssue(err error) *ProjectSpaceReleaseIssue {
 	return &ProjectSpaceReleaseIssue{Code: issue.Code, Message: issue.Message}
 }
 
-func templateSimulationStatusStep(record *Record, fields map[string]Field, step TemplateSimulationStep, taskBlocked bool) error {
+func templateSimulationStatusStep(record *Record, fields map[string]Field, step TemplateSimulationStep, taskBlock error) error {
 	if step.Action != "transition" || !configIdentifier.MatchString(step.TargetStatusID) || step.NodeID != "" || step.TargetNodeID != "" || step.Reason != "" {
 		return invalid("invalid_template_simulation_step", "状态流程需要选择目标状态")
 	}
@@ -392,8 +400,8 @@ func templateSimulationStatusStep(record *Record, fields map[string]Field, step 
 	if err != nil {
 		return err
 	}
-	if taskBlocked && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, step.TargetStatusID) == "done" {
-		return planDeliverableIncomplete()
+	if taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, step.TargetStatusID) == "done" {
+		return taskBlock
 	}
 	record.Status, record.Values = step.TargetStatusID, values
 	record.Revision++

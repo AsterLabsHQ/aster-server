@@ -203,7 +203,7 @@ func TestTemplateSimulationRescansAfterAutomaticCompletion(t *testing.T) {
 	state.Attempts[0].finish(graph.outgoing["prepare"], nil, now)
 	graph.advanceWithStartGate(&state, current, now, nil)
 	record := Record{Workflow: defaultWorkflow(), Status: "in_progress"}
-	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, templateSimulationDeliverables{taskBlocked: true, nodesCompleted: completed})
+	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, templateSimulationDeliverables{taskBlock: planDeliverableIncomplete(), nodesCompleted: completed})
 	if record.Status != "in_progress" {
 		t.Fatalf("task with incomplete evidence reached %s", record.Status)
 	}

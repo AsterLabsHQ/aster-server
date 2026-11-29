@@ -18,6 +18,18 @@ type RecordPlanGeneratedDeliverable struct {
 	StatusName           string `json:"statusName,omitempty"`
 	StatusCategory       string `json:"statusCategory,omitempty"`
 	RequireCompletion    bool   `json:"requireCompletion,omitempty"`
+	// Conclusion is the current overall conclusion of the deliverable's configured conclusion node,
+	// so a review node can read the conclusions of its generated review elements.
+	Conclusion *RecordPlanDeliverableConclusion `json:"conclusion,omitempty"`
+}
+
+type RecordPlanDeliverableConclusion struct {
+	NodeID     string `json:"nodeId"`
+	NodeName   string `json:"nodeName"`
+	OptionID   string `json:"optionId"`
+	OptionName string `json:"optionName"`
+	Outcome    string `json:"outcome"`
+	Blocked    bool   `json:"blocked,omitempty"`
 }
 
 func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, root Record, flow *recordFlowSnapshot, rows []RecordPlanRow) error {
@@ -42,11 +54,20 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 	}
 	items, err := queryRows(ctx, access.tx, func(row scanner) (entry, error) {
 		var item entry
+		var conclusion RecordPlanDeliverableConclusion
+		var concluded bool
 		err := row.Scan(&item.recordID, &item.nodeID, &item.BindingID, &item.SourceConfigRevision,
-			&item.RecordID, &item.TypeID, &item.Title, &item.Status, &item.StatusName, &item.StatusCategory, &item.RequireCompletion)
+			&item.RecordID, &item.TypeID, &item.Title, &item.Status, &item.StatusName, &item.StatusCategory, &item.RequireCompletion,
+			&concluded, &conclusion.NodeID, &conclusion.NodeName, &conclusion.OptionID, &conclusion.OptionName, &conclusion.Outcome, &conclusion.Blocked)
+		if concluded {
+			item.Conclusion = &conclusion
+		}
 		return item, err
 	}, `SELECT source.id, g.source_node_id, g.binding_id, g.source_config_revision,
-			r.id, r.type_id, r.title, r.status, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), g.requires_completion
+			r.id, r.type_id, r.title, r.status, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), g.requires_completion,
+			element.node_id IS NOT NULL, COALESCE(element.node_id, ''), COALESCE(element_node.definition->>'name', ''),
+			COALESCE(element.conclusion->>'optionId', ''), COALESCE(element_option.definition->>'name', ''),
+			COALESCE(element.conclusion->>'outcome', ''), COALESCE((element.conclusion->>'blocked')::boolean, false)
 		FROM (SELECT r.tenant_id, r.project_id, r.id, r.flow_config_revision, r.flow_key,
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch
 			FROM records r WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])) source
@@ -59,6 +80,20 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 			SELECT status_definition FROM jsonb_array_elements(`+pinnedRecordStatusesSQL("$6")+`) AS status_definition
 			WHERE status_definition->>'id'=r.status LIMIT 1
 		) status ON true
+		LEFT JOIN LATERAL (
+			SELECT attempt.node_id, attempt.snapshot->'conclusion' AS conclusion FROM record_node_attempts attempt
+			WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
+					= (r.tenant_id,r.project_id,r.id,g.conclusion_node_id)
+				AND jsonb_typeof(attempt.snapshot->'conclusion') = 'object'
+		) element ON true
+		LEFT JOIN LATERAL (
+			SELECT definition FROM jsonb_array_elements(COALESCE(flow.snapshot->'nodeFlow'->'nodes', '[]'::jsonb)) AS node(definition)
+			WHERE definition->>'id' = element.node_id LIMIT 1
+		) element_node ON true
+		LEFT JOIN LATERAL (
+			SELECT definition FROM jsonb_array_elements(COALESCE(element_node.definition->'conclusion'->'options', '[]'::jsonb)) AS option(definition)
+			WHERE definition->>'id' = element.conclusion->>'optionId' LIMIT 1
+		) element_option ON true
 		WHERE r.archived_at IS NULL
 			AND (g.source_node_id='' OR (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
 				=(source.flow_config_revision,source.flow_key,source.workflow_epoch))

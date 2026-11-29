@@ -199,6 +199,7 @@ func rewriteSpaceImportDefinition(definition any, id, key, name string, rewrite 
 		value.RoleIDs = roles(value.RoleIDs)
 		value.FormID = rewrite(spaceDefinitionForm, value.FormID)
 		value.BaseDurationWorkdays = cloneNodeBaseDuration(value.BaseDurationWorkdays)
+		value.Conclusion = cloneSpaceNodeConclusion(value.Conclusion)
 		return value
 	case SpaceTaskResource:
 		value.ID, value.Key, value.Name = id, key, name
@@ -348,6 +349,7 @@ func rewriteSpaceImportNodeFlow(flow SpaceNodeFlow, rewrite func(kind, id string
 		node.FormID = rewrite(spaceDefinitionForm, node.FormID)
 		node.ReturnToNodeIDs = slices.Clone(node.ReturnToNodeIDs)
 		node.BaseDurationWorkdays = cloneNodeBaseDuration(node.BaseDurationWorkdays)
+		node.Conclusion = cloneSpaceNodeConclusion(node.Conclusion)
 	}
 	flow.Edges = slices.Clone(flow.Edges)
 	flow.ActivityDependencies = normalizeSpaceNodeActivityDependencies(flow.ActivityDependencies)
@@ -358,6 +360,7 @@ func rewriteSpaceImportNodeFlow(flow SpaceNodeFlow, rewrite func(kind, id string
 	}
 	for i := range flow.Edges {
 		edge := &flow.Edges[i]
+		edge.ConclusionIDs = slices.Clone(edge.ConclusionIDs)
 		if edge.Condition != nil {
 			condition := *edge.Condition
 			condition.FieldID = rewrite(spaceDefinitionField, condition.FieldID)
