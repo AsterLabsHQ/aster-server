@@ -7887,6 +7887,9 @@ paths:
         Enabled cross-space prerequisites are checked when the node would complete. Intermediate confirmations may be recorded while a prerequisite is pending.
         A required generated deliverable is checked when the node or its task would complete. The response is 409 plan_deliverable_incomplete without deliverable details. Intermediate confirmations remain available.
         When the pinned node requires actual work time, final ordinary or delegated confirmation needs a non-voided entry registered for the exact current workflow pin and active attempt. The response is 409 node_work_time_required if no entry qualifies. Intermediate confirmations remain available. Register time through the time entry endpoint.
+        A node with review conclusions requires conclusionId on each ordinary confirmation and records it with the vote. When votes are complete the overall conclusion is decided by the node's rule or by overallConclusionId.
+        If requirePass is set and the overall conclusion fails, the vote is recorded, the node stays active with a blocked conclusion, and submitted form values are rejected with node_values_requires_completion.
+        An owner who confirmed may confirm again with a different conclusion; an unchanged repeat returns 409 node_conclusion_unchanged. Batch node actions reject such nodes with node_conclusion_batch_unsupported.
       requestBody:
         required: true
         content:
@@ -10730,6 +10733,9 @@ components:
           minimum: 1
           maximum: 366
           description: Optional baseline copied to attached nodes in each published definition.
+        conclusion:
+          $ref: '#/components/schemas/SpaceNodeConclusion'
+          description: Optional review conclusions copied to attached nodes in each published definition.
     SpaceTaskResource:
       type: object
       additionalProperties: false
@@ -11987,6 +11993,72 @@ components:
           type: boolean
           default: true
           description: Whether new instances include this dependency in plan date calculations. Enabled values may be omitted from stored definitions. The workflow gate always applies.
+    SpaceNodeConclusion:
+      type: object
+      additionalProperties: false
+      required: [options]
+      description: >-
+        Review conclusions for a manually confirmed node. Each owner records a personal conclusion with the confirmation.
+        A node completed by any owner uses that owner's conclusion as the overall conclusion. A countersigned node derives it by ordered rules or lets the final owner choose it independently.
+        With one eligible owner the personal conclusion is always the overall conclusion.
+      properties:
+        options:
+          type: array
+          minItems: 2
+          maxItems: 10
+          items: { $ref: '#/components/schemas/SpaceNodeConclusionOption' }
+          description: Option IDs are unique. At least one option has a passed or neutral outcome.
+        comment: { type: string, enum: [none, optional, required], default: optional, description: Whether owners add a completion comment of up to 1000 characters. }
+        overall:
+          type: string
+          enum: [rule, independent]
+          description: Required for completion all and omitted for completion any.
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: Rule mode only. Evaluated in order; the first matching rule decides the overall conclusion.
+          items: { $ref: '#/components/schemas/SpaceNodeConclusionRule' }
+        fallbackOptionId:
+          $ref: '#/components/schemas/Id'
+          description: Rule mode only. The overall conclusion when no rule matches.
+        requirePass:
+          type: boolean
+          default: false
+          description: >-
+            When the overall conclusion has a failed outcome, the confirmation is recorded but the node stays active with a blocked conclusion.
+            Owners may then confirm again with a different conclusion, or the node can be returned or overridden.
+    SpaceNodeConclusionOption:
+      type: object
+      additionalProperties: false
+      required: [id, name, outcome]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        outcome: { type: string, enum: [passed, failed, neutral], description: Shown as passed, not passed or completed once the node completes. }
+    SpaceNodeConclusionRule:
+      type: object
+      additionalProperties: false
+      required: [optionId, whenOptionIds, comparison, percent]
+      properties:
+        optionId: { $ref: '#/components/schemas/Id' }
+        whenOptionIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+        comparison: { type: string, enum: [more_than, at_least], description: more_than cannot use 100. at_least requires at least one matching conclusion. }
+        percent: { type: integer, minimum: 0, maximum: 100, description: Share of the attempt's current personal conclusions that are in whenOptionIds. }
+    RecordNodeConclusion:
+      type: object
+      required: [optionId, outcome, source, decidedAt, decidedByMemberId]
+      properties:
+        optionId: { $ref: '#/components/schemas/Id' }
+        outcome: { type: string, enum: [passed, failed, neutral] }
+        source: { type: string, enum: [single, rule, independent, override] }
+        decidedAt: { type: string, format: date-time }
+        decidedByMemberId: { $ref: '#/components/schemas/Id' }
+        blocked: { type: boolean, description: A failed overall conclusion that keeps a requirePass node active. }
     SpaceWorkflowNode:
       type: object
       additionalProperties: false
@@ -12006,7 +12078,7 @@ components:
           defaultScheduleMode: { const: node_total }
           restricted: { const: false }
         not:
-          anyOf: [{ required: [resourceId] }, { required: [formId] }]
+          anyOf: [{ required: [resourceId] }, { required: [formId] }, { required: [conclusion] }]
       allOf:
         - if: { required: [requireActualWorkTime], properties: { requireActualWorkTime: { const: true } } }
           then:
@@ -12116,6 +12188,9 @@ components:
           maxItems: 50
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
+        conclusion:
+          $ref: '#/components/schemas/SpaceNodeConclusion'
+          description: Optional review conclusions for a manual node. A linked node resource's conclusion is authoritative.
     NodeAssigneeDefaults:
       type: object
       additionalProperties: false
@@ -13482,6 +13557,9 @@ components:
           type: boolean
           default: false
           description: On a final confirmation, simulates a valid work-time entry for the current sample attempt. If the node requires work time and this flag is false or omitted, the step reports node_work_time_required. This flag creates no ledger entry.
+        conclusionId: { $ref: '#/components/schemas/Id' }
+        comment: { type: string, maxLength: 1000 }
+        overallConclusionId: { $ref: '#/components/schemas/Id' }
       allOf:
         - if: { properties: { action: { const: transition } } }
           then: { required: [targetStatusId] }
@@ -17321,7 +17399,32 @@ components:
         targetTypeId: { $ref: '#/components/schemas/Id', description: An enabled non-task work item type in the same project configuration. }
         workflowId: { $ref: '#/components/schemas/Id', description: Optional target workflow. If absent, the target type's workflow selection rules apply. }
         title: { type: string, minLength: 1, maxLength: 200 }
-        requireCompletion: { type: boolean, description: If true the generated work item must reach a completed status before its source node or task can complete. }
+        requireCompletion:
+          type: boolean
+          description: >-
+            If true the generated work item must reach a completed status before its source node or task can complete.
+            A required entry with conditions gates completion only when it was generated. A generated item that is later deleted or archived still blocks.
+        values:
+          type: object
+          maxProperties: 80
+          description: >-
+            Values prefilled on the generated work item, such as a review element's checklist. Keys are fields bound to the target type and values must be valid for them.
+            Merged with the target type's defaults before the create form is checked at publication.
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties: { $ref: '#/components/schemas/FieldValue' }
+        conditions:
+          type: array
+          maxItems: 10
+          description: >-
+            Generate this work item only when every condition matches the source work item's values at generation time: on creation, or when a workflow upgrade starts a new deliverable epoch.
+            Later edits never add or remove generated work items. Each field must be bound to the source type.
+          items:
+            type: object
+            additionalProperties: false
+            required: [fieldId, equals]
+            properties:
+              fieldId: { $ref: '#/components/schemas/Id' }
+              equals: { type: [string, boolean], description: A select option ID or a boolean. }
     SpacePlanDeliverableRelation:
       type: object
       required: [relationId, direction]
@@ -17395,6 +17498,19 @@ components:
         statusName: { type: string }
         statusCategory: { type: string, enum: [todo, in_progress, done] }
         requireCompletion: { type: boolean, description: Indicates that this generated work item must complete before its originating activity can complete. }
+        conclusion:
+          type: object
+          description: >-
+            The latest overall conclusion recorded in the generated work item's own node flow, such as a review element's Go or Not go.
+            Absent until a node of that work item records a conclusion. A blocked conclusion belongs to a node that is still active.
+          required: [nodeId, nodeName, optionId, optionName, outcome]
+          properties:
+            nodeId: { $ref: '#/components/schemas/Id' }
+            nodeName: { type: string }
+            optionId: { $ref: '#/components/schemas/Id' }
+            optionName: { type: string }
+            outcome: { type: string, enum: [passed, failed, neutral] }
+            blocked: { type: boolean }
     RecordPlanDraftEdit:
       type: object
       additionalProperties: false
@@ -18197,12 +18313,20 @@ components:
           description: Completion form values, accepted when an ordinary confirmation or an authorized override completes the node.
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/NullableFieldValue' }
+        conclusionId:
+          $ref: '#/components/schemas/Id'
+          description: Required on an ordinary confirmation of a node with conclusions. Confirming again after a blocked overall conclusion revises the caller's conclusion.
+        comment: { type: string, maxLength: 1000, description: Completion comment under the node's comment mode. }
+        overallConclusionId:
+          $ref: '#/components/schemas/Id'
+          description: Required by override_confirm on a node with conclusions, and by the confirmation that completes an independent countersigned review.
       if:
         properties:
           action: { const: return }
       then:
         required: [targetNodeId, reason]
-        not: { required: [values] }
+        not:
+          anyOf: [{ required: [values] }, { required: [conclusionId] }, { required: [comment] }, { required: [overallConclusionId] }]
       else:
         not: { required: [targetNodeId] }
         if: { properties: { action: { const: override_confirm } } }
@@ -18288,6 +18412,17 @@ components:
                 description: Completion form fields the caller may submit with override_confirm.
                 items: { $ref: '#/components/schemas/Id' }
               blockingReason: { type: string, description: Why the caller cannot confirm the active attempt or why the node is waiting to start. }
+              conclusion:
+                $ref: '#/components/schemas/RecordNodeConclusion'
+                description: Overall conclusion of the current attempt, including a blocked one on an active node.
+              conclusionRequired: { type: boolean, description: Whether the caller's confirmation must include conclusionId. }
+              completingConclusionIds:
+                type: array
+                items: { $ref: '#/components/schemas/Id' }
+                description: >-
+                  Personal conclusions with which the caller's confirmation would complete the node and accept form values.
+                  For an independent review the final outcome also depends on the chosen overall conclusion when requirePass is set.
+              overallConclusionRequired: { type: boolean, description: Whether the caller's completing confirmation must include overallConclusionId. }
         attempts:
           type: array
           maxItems: 100
@@ -18450,6 +18585,9 @@ components:
               memberId: { $ref: '#/components/schemas/Id' }
               confirmedAt: { type: string, format: date-time }
               revokedAt: { type: string, format: date-time }
+              conclusionId: { $ref: '#/components/schemas/Id' }
+              comment: { type: string }
+        conclusion: { $ref: '#/components/schemas/RecordNodeConclusion' }
         selectedSuccessorIds:
           type: array
           items: { $ref: '#/components/schemas/Id' }

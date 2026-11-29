@@ -10,6 +10,8 @@ type SpaceNodeResource struct {
 	RoleIDs              []string `json:"roleIds"`
 	FormID               string   `json:"formId,omitempty"`
 	BaseDurationWorkdays *int     `json:"baseDurationWorkdays,omitempty"`
+	// Conclusion is inherited by every node that links this resource.
+	Conclusion *SpaceNodeConclusion `json:"conclusion,omitempty"`
 }
 
 func normalizeSpaceNodeResources(resources []SpaceNodeResource) error {
@@ -31,6 +33,9 @@ func normalizeSpaceNodeResources(resources []SpaceNodeResource) error {
 		}
 		if !validNodeBaseDuration(resource.BaseDurationWorkdays) {
 			return invalid("invalid_space_node_base_duration", "节点资源基准工期须填写 1 至 366 个工作日")
+		}
+		if err := normalizeSpaceNodeConclusion(resource.Conclusion, resource.Completion); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -55,6 +60,7 @@ func resolveSpaceNodeResources(config *SpaceConfiguration) {
 				node.RoleIDs = slices.Clone(resource.RoleIDs)
 				node.FormID = resource.FormID
 				node.BaseDurationWorkdays = cloneNodeBaseDuration(resource.BaseDurationWorkdays)
+				node.Conclusion = cloneSpaceNodeConclusion(resource.Conclusion)
 			}
 		}
 	}

@@ -14,6 +14,11 @@ type RecordNodeActionInput struct {
 	TargetNodeID string                     `json:"targetNodeId,omitempty"`
 	Reason       string                     `json:"reason,omitempty"`
 	Values       map[string]json.RawMessage `json:"values,omitempty"`
+	// ConclusionID and Comment are the confirming owner's personal conclusion on a review node.
+	ConclusionID string `json:"conclusionId,omitempty"`
+	Comment      string `json:"comment,omitempty"`
+	// OverallConclusionID is chosen by the vote that completes an independent review, or by an override.
+	OverallConclusionID string `json:"overallConclusionId,omitempty"`
 }
 
 type RecordNodeFlow struct {
@@ -52,6 +57,11 @@ type RecordNode struct {
 	ReturnTargetNodeIDs      []string `json:"returnTargetNodeIds,omitempty"`
 	WritableFieldIDs         []string `json:"writableFieldIds,omitempty"`
 	BlockingReason           string   `json:"blockingReason,omitempty"`
+	// Conclusion is the overall conclusion of the current attempt, including one that keeps it open.
+	Conclusion                *RecordNodeConclusion `json:"conclusion,omitempty"`
+	ConclusionRequired        bool                  `json:"conclusionRequired,omitempty"`
+	CompletingConclusionIDs   []string              `json:"completingConclusionIds,omitempty"`
+	OverallConclusionRequired bool                  `json:"overallConclusionRequired,omitempty"`
 }
 
 type RecordNodeAttempt struct {
@@ -69,6 +79,7 @@ type RecordNodeAttempt struct {
 	ArchivedByWorkflowMigration bool                       `json:"archivedByWorkflowMigration,omitempty"`
 	MigratedFrom                *RecordNodeMigrationOrigin `json:"migratedFrom,omitempty"`
 	MigrationDisposition        string                     `json:"migrationDisposition,omitempty"`
+	Conclusion                  *RecordNodeConclusion      `json:"conclusion,omitempty"`
 	automationCause             automationCause
 }
 
@@ -81,6 +92,9 @@ type RecordNodeVote struct {
 	MemberID    string     `json:"memberId"`
 	ConfirmedAt time.Time  `json:"confirmedAt"`
 	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+	// ConclusionID and Comment hold the owner's personal conclusion on a review node.
+	ConclusionID string `json:"conclusionId,omitempty"`
+	Comment      string `json:"comment,omitempty"`
 }
 
 type recordNodeState struct {
@@ -146,10 +160,21 @@ func (attempt RecordNodeAttempt) confirmedMembers() []string {
 	return confirmed
 }
 
-func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, complete bool, edges []SpaceNodeEdge, values map[string]json.RawMessage, now time.Time) {
+// confirm records the vote and its personal conclusion. A decided overall conclusion is kept even
+// when it leaves the attempt open, so a failed review stays visible until it is revised or returned.
+func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, complete bool, input RecordNodeActionInput,
+	conclusion *RecordNodeConclusion, edges []SpaceNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	if !alreadyConfirmed {
 		attempt.Votes = append(attempt.Votes, RecordNodeVote{MemberID: memberID, ConfirmedAt: now})
 	}
+	if input.ConclusionID != "" {
+		for i := range attempt.Votes {
+			if vote := &attempt.Votes[i]; vote.MemberID == memberID && vote.RevokedAt == nil {
+				vote.ConclusionID, vote.Comment = input.ConclusionID, input.Comment
+			}
+		}
+	}
+	attempt.Conclusion = conclusion
 	if complete {
 		attempt.finish(edges, values, now)
 	}
@@ -170,6 +195,8 @@ func invalidateRecordNodeAttemptVotes(attempt *RecordNodeAttempt, memberID strin
 		if vote.MemberID == memberID && vote.RevokedAt == nil {
 			now := nodeActionTime()
 			vote.RevokedAt = &now
+			// A blocked overall conclusion counted this vote; it is decided again once votes are complete.
+			attempt.Conclusion = nil
 			return true
 		}
 	}
@@ -395,6 +422,7 @@ func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordN
 			node.Attempt = attempt.Attempt
 			node.State = attempt.State
 			node.ConfirmedMemberIDs = attempt.confirmedMembers()
+			node.Conclusion = attempt.Conclusion
 		} else if waiting[node.NodeID] {
 			node.State = nodeWaiting
 			node.BlockingReason = "前置活动完成后将自动开始"

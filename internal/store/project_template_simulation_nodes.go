@@ -69,7 +69,8 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		attempt.Votes = slices.Clone(attempt.Votes)
 	}
 	input := RecordNodeActionInput{Revision: record.Revision, Attempt: attempt.Attempt, Action: step.Action,
-		TargetNodeID: step.TargetNodeID, Reason: strings.TrimSpace(step.Reason), Values: step.Values}
+		TargetNodeID: step.TargetNodeID, Reason: strings.TrimSpace(step.Reason), Values: step.Values,
+		ConclusionID: step.ConclusionID, Comment: strings.TrimSpace(step.Comment), OverallConclusionID: step.OverallConclusionID}
 	if err := validateRecordNodeAction(input); err != nil {
 		return err
 	}
@@ -106,7 +107,8 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		if node.Completion == "all" && !allRolesAssigned {
 			return recordNodeRoleUnassigned()
 		}
-		alreadyConfirmed, complete, err := checkRecordNodeConfirmation(*attempt, step.ActorID, node.Completion, eligible, len(input.Values) > 0)
+		now := nodeActionTime()
+		alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, step.ActorID, eligible, input, false, now)
 		if err != nil {
 			return err
 		}
@@ -119,7 +121,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			if err != nil {
 				return err
 			}
-			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID]) {
+			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID], deliverables.creationValues) {
 				return planDeliverableIncomplete()
 			}
 			if node.RequireActualWorkTime && !step.WorkTimeRegistered {
@@ -127,8 +129,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			}
 			values, branchValues = updated, submitted
 		}
-		now := nodeActionTime()
-		attempt.confirm(step.ActorID, alreadyConfirmed, complete, graph.outgoing[node.ID], branchValues, now)
+		attempt.confirm(step.ActorID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
 		if complete {
 			graph.advanceWithStartGate(next, current, now, presetNodeStartBlocks(*flow.NodeFlow, *next, current))
 		}
@@ -153,7 +154,7 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 	for {
 		progress := false
 		for node, index := range graph.deliverableCompletionCandidates(nodes, *state, current) {
-			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID]) ||
+			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID], deliverables.creationValues) ||
 				!templateSimulationNodeFinishReady(*flow.NodeFlow, *state, current, node.ID) {
 				continue
 			}

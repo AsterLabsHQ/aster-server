@@ -48,6 +48,7 @@ type SpaceWorkflowNode struct {
 	ReturnToNodeIDs            []string               `json:"returnToNodeIds,omitempty"`
 	BaseDurationWorkdays       *int                   `json:"baseDurationWorkdays,omitempty"`
 	Milestone                  bool                   `json:"milestone,omitempty"`
+	Conclusion                 *SpaceNodeConclusion   `json:"conclusion,omitempty"`
 }
 
 func effectiveNodeAssigneeMode(node SpaceWorkflowNode) string {
@@ -87,7 +88,7 @@ func validateSpaceMilestoneNode(node SpaceWorkflowNode) error {
 }
 
 func validSpaceAutomaticNode(node SpaceWorkflowNode) bool {
-	return node.Completion == automaticNodeCompletion && node.ResourceID == "" && node.FormID == "" &&
+	return node.Completion == automaticNodeCompletion && node.ResourceID == "" && node.FormID == "" && node.Conclusion == nil &&
 		!node.Restricted && !node.Milestone && effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked && node.AssigneeDefaults == nil &&
 		effectiveNodeScheduleMode(node) == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0
 }
@@ -115,7 +116,7 @@ func validateSpaceNodePlanDeliverables(node SpaceWorkflowNode) error {
 }
 
 func invalidSpaceAutomaticNode() error {
-	return invalid("invalid_space_automatic_node", "自动完成节点不能配置负责人、流转表单、受限模式或节点资源")
+	return invalid("invalid_space_automatic_node", "自动完成节点不能配置负责人、流转表单、完成结论、受限模式或节点资源")
 }
 
 func validateSpaceNodeAssigneeMode(node SpaceWorkflowNode, publishing bool) error {
@@ -236,6 +237,11 @@ func normalizeSpaceNodeFlowDraft(flow *SpaceNodeFlow) error {
 		}
 		if !validNodeBaseDuration(node.BaseDurationWorkdays) {
 			return invalid("invalid_space_node_base_duration", "节点基准工期须填写 1 至 366 个工作日")
+		}
+		if node.Completion != automaticNodeCompletion {
+			if err := normalizeSpaceNodeConclusion(node.Conclusion, node.Completion); err != nil {
+				return err
+			}
 		}
 		seen[node.ID] = true
 	}

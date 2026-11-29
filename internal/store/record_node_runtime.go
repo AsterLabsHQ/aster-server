@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -231,6 +232,9 @@ func (access recordAccess) prepareRecordNodeAction(ctx context.Context, configRe
 		mutation.data["delegationRole"] = delegationRole
 	}
 	confirming := input.Action != "return"
+	if confirming && batch && node.Conclusion != nil {
+		return nil, invalid("node_conclusion_batch_unsupported", "配置了完成结论的节点须逐条确认")
+	}
 	if confirming {
 		form := flow.Forms[node.FormID]
 		if err := access.checkPinnedFieldWrites(ctx, before, form, input.Values); err != nil {
@@ -489,8 +493,9 @@ func validateRecordNodeAction(input RecordNodeActionInput) error {
 			return invalid("invalid_node_action", "确认节点时无需填写退回目标或原因")
 		}
 	case "return":
-		if !configIdentifier.MatchString(input.TargetNodeID) || !configText(input.Reason, 1000) || input.Values != nil {
-			return invalid("invalid_node_return", "退回时须选择上游节点、填写最多 1000 字的原因，并省略节点表单")
+		if !configIdentifier.MatchString(input.TargetNodeID) || !configText(input.Reason, 1000) || input.Values != nil ||
+			input.ConclusionID != "" || input.Comment != "" || input.OverallConclusionID != "" {
+			return invalid("invalid_node_return", "退回时须选择上游节点、填写最多 1000 字的原因，并省略节点表单和完成结论")
 		}
 	case recordNodeOverrideAction:
 		if input.TargetNodeID != "" || !configText(input.Reason, 1000) {
@@ -525,6 +530,11 @@ func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt
 	}
 	if overriding {
 		mutation.completionData["confirmationOverridden"] = true
+	}
+	if conclusion := attempt.Conclusion; conclusion != nil {
+		mutation.completionData["conclusionId"] = conclusion.OptionID
+		mutation.completionData["conclusionOutcome"] = conclusion.Outcome
+		mutation.completionData["conclusionSource"] = conclusion.Source
 	}
 	addRecordDefinitionEventSource(mutation.completionData, mutation.record)
 }
@@ -570,15 +580,28 @@ func recordNodeOwnerUnassigned(node SpaceWorkflowNode) error {
 	return conflict("node_assignee_unassigned", "请先为会签节点分配至少一名有效负责人")
 }
 
-func checkRecordNodeConfirmation(attempt RecordNodeAttempt, memberID, completion string, eligible map[string]bool, hasValues bool) (alreadyConfirmed, complete bool, err error) {
-	alreadyConfirmed, complete = recordNodeConfirmation(attempt, memberID, completion, eligible)
-	if alreadyConfirmed && !complete {
-		return false, false, conflict("node_already_confirmed", "当前成员已确认本轮节点")
+// checkRecordNodeConfirmation decides whether a vote completes the node, including the overall
+// conclusion of a review node. Overrides skip the vote count but still choose a conclusion.
+func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node SpaceWorkflowNode, memberID string, eligible map[string]bool,
+	input RecordNodeActionInput, overriding bool, now time.Time) (alreadyConfirmed, complete bool, conclusion *RecordNodeConclusion, err error) {
+	votesComplete := true
+	if !overriding {
+		alreadyConfirmed, votesComplete = recordNodeConfirmation(attempt, memberID, node.Completion, eligible)
+		if alreadyConfirmed && !votesComplete {
+			return false, false, nil, conflict("node_already_confirmed", "当前成员已确认本轮节点")
+		}
 	}
-	if !complete && hasValues {
-		return false, false, invalid("node_values_requires_completion", "只可在完成节点的最后一次确认中提交表单")
+	conclusion, complete, err = checkRecordNodeConclusion(node, attempt, eligible, memberID, input, alreadyConfirmed, votesComplete, overriding, now)
+	if err != nil {
+		return false, false, nil, err
 	}
-	return alreadyConfirmed, complete, nil
+	if !complete && len(input.Values) > 0 {
+		if conclusion != nil && conclusion.Blocked {
+			return false, false, nil, invalid("node_values_requires_completion", "整体结论未通过，节点不会完成，请勿提交完成表单")
+		}
+		return false, false, nil, invalid("node_values_requires_completion", "只可在完成节点的最后一次确认中提交表单")
+	}
+	return alreadyConfirmed, complete, conclusion, nil
 }
 
 func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAccess, configRevision int64,
@@ -587,13 +610,10 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	attempt := &state.Attempts[index]
 	overriding := input.Action == recordNodeOverrideAction
-	alreadyConfirmed, complete := false, true
-	if !overriding {
-		var err error
-		alreadyConfirmed, complete, err = checkRecordNodeConfirmation(*attempt, actor.MemberID, node.Completion, eligible, len(input.Values) > 0)
-		if err != nil {
-			return err
-		}
+	now := nodeActionTime()
+	alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, actor.MemberID, eligible, input, overriding, now)
+	if err != nil {
+		return err
 	}
 	branchValues := mutation.record.Values
 	if complete {
@@ -619,16 +639,26 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 		// The pinned branch can read a historical submission that the current field no longer accepts.
 		branchValues = recordTransitionBranchValues(values, historical)
 	}
-	now := nodeActionTime()
 	if overriding {
+		attempt.Conclusion = conclusion
 		attempt.finish(graph.outgoing[node.ID], branchValues, now)
 		mutation.event = recordNodeConfirmationOverrideEvent
 		mutation.overrideReason = input.Reason
 	} else {
-		attempt.confirm(actor.MemberID, alreadyConfirmed, complete, graph.outgoing[node.ID], branchValues, now)
-		if !alreadyConfirmed {
+		attempt.confirm(actor.MemberID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
+		// A review owner may revise their conclusion while a failed overall conclusion keeps the node open.
+		if !alreadyConfirmed || node.Conclusion != nil {
 			mutation.event = "work_item.node_confirmed"
 			mutation.data["completed"] = complete
+		}
+		if node.Conclusion != nil {
+			mutation.data["conclusionId"] = input.ConclusionID
+			if alreadyConfirmed {
+				mutation.data["conclusionRevised"] = true
+			}
+			if conclusion != nil && conclusion.Blocked {
+				mutation.data["conclusionBlocked"] = true
+			}
 		}
 	}
 	if complete {

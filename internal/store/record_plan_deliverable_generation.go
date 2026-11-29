@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"maps"
+)
 
 const maxGeneratedPlanDeliverables = 200
 
@@ -11,9 +14,13 @@ type planDeliverableBinding struct {
 
 func (creation recordCreation) planDeliverableBindings() []planDeliverableBinding {
 	var bindings []planDeliverableBinding
+	// Conditions read the source values when deliverables are generated: on creation, or when a
+	// workflow upgrade starts a new epoch. Later edits never add or remove generated deliverables.
 	if creation.taskDeliverables != nil {
 		for _, definition := range creation.taskDeliverables.Generate {
-			bindings = append(bindings, planDeliverableBinding{SpacePlanDeliverableGeneration: definition})
+			if definition.appliesTo(creation.Values) {
+				bindings = append(bindings, planDeliverableBinding{SpacePlanDeliverableGeneration: definition})
+			}
 		}
 	}
 	if creation.flow != nil && creation.flow.NodeFlow != nil {
@@ -22,7 +29,9 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 				continue
 			}
 			for _, definition := range node.PlanDeliverables.Generate {
-				bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, SpacePlanDeliverableGeneration: definition})
+				if definition.appliesTo(creation.Values) {
+					bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, SpacePlanDeliverableGeneration: definition})
+				}
 			}
 		}
 	}
@@ -78,7 +87,8 @@ func (binding planDeliverableBinding) recordInput(remaining *int) (CreateRecordI
 	if err != nil {
 		return CreateRecordInput{}, err
 	}
-	return CreateRecordInput{TypeID: binding.TargetTypeID, WorkflowID: binding.WorkflowID, Title: title}, nil
+	return CreateRecordInput{TypeID: binding.TargetTypeID, WorkflowID: binding.WorkflowID, Title: title,
+		Values: maps.Clone(binding.Values)}, nil
 }
 
 func createRecordPlanDeliverable(ctx context.Context, access recordAccess, source recordCreation, epoch int64,

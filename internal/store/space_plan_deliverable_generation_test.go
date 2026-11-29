@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -154,7 +155,7 @@ func TestSpacePlanDeliverableGenerationImportReferences(t *testing.T) {
 		default:
 			continue
 		}
-		if !slices.Equal(component.Dependencies, []SpaceDefinitionRef{review, flow}) || generation != plan.Generate[0] {
+		if !slices.Equal(component.Dependencies, []SpaceDefinitionRef{review, flow}) || !reflect.DeepEqual(generation, plan.Generate[0]) {
 			t.Fatalf("%+v lost its generation references: %+v, %+v", component.Ref, component.Dependencies, generation)
 		}
 		rewritten := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{review: "new-review", flow: "new-review-flow"}, "", "")
@@ -174,5 +175,56 @@ func TestSpacePlanDeliverableGenerationImportReferences(t *testing.T) {
 	}
 	if plan.Generate[0].TargetTypeID != "review" || plan.Generate[0].WorkflowID != "review-flow" {
 		t.Fatal("import rewrites modified the source")
+	}
+}
+
+func TestSpacePlanDeliverableGenerationImportsValuesAndConditions(t *testing.T) {
+	plan := &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{{
+		ID: "perf", TargetTypeID: "element", Title: "容量评估", RequireCompletion: true,
+		Values:     map[string]json.RawMessage{"checklist": json.RawMessage(`"压测"`), "area": json.RawMessage(`"backend"`)},
+		Conditions: []SpaceNodeCondition{{FieldID: "highload", Equals: json.RawMessage("true")}},
+	}}}
+	config := SpaceConfiguration{Types: []SpaceType{{ID: "requirement", PlanDeliverables: plan}, {ID: "element"}}}
+	element := SpaceDefinitionRef{Kind: spaceDefinitionType, ID: "element"}
+	area := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "area"}
+	checklist := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "checklist"}
+	highload := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "highload"}
+	for _, component := range spaceImportComponents(config) {
+		if component.Ref.ID != "requirement" {
+			continue
+		}
+		if !slices.Equal(component.Dependencies, []SpaceDefinitionRef{element, area, checklist, highload}) {
+			t.Fatalf("generation dependencies = %+v", component.Dependencies)
+		}
+		rewritten := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{
+			checklist: "new-checklist", highload: "new-highload"}, "", "")
+		generation := rewritten.Definition.(SpaceType).PlanDeliverables.Generate[0]
+		if string(generation.Values["new-checklist"]) != `"压测"` || string(generation.Values["area"]) != `"backend"` ||
+			len(generation.Values) != 2 || generation.Conditions[0].FieldID != "new-highload" || string(generation.Conditions[0].Equals) != "true" {
+			t.Fatalf("rewritten generation = %+v", generation)
+		}
+		generation.Conditions[0].Equals[0] = 'f'
+	}
+	if string(plan.Generate[0].Conditions[0].Equals) != "true" || plan.Generate[0].Values["checklist"] == nil {
+		t.Fatal("import rewrites modified the source")
+	}
+}
+
+func TestNormalizePlanDeliverableGenerationInputs(t *testing.T) {
+	valid := SpacePlanDeliverableGeneration{Values: map[string]json.RawMessage{}, Conditions: []SpaceNodeCondition{
+		{FieldID: "highload", Equals: json.RawMessage(" true ")}}}
+	if err := normalizePlanDeliverableGenerationInputs(&valid); err != nil || valid.Values != nil || string(valid.Conditions[0].Equals) != "true" {
+		t.Fatalf("normalized = %+v, %v", valid, err)
+	}
+	for name, entry := range map[string]SpacePlanDeliverableGeneration{
+		"null value":       {Values: map[string]json.RawMessage{"checklist": json.RawMessage("null")}},
+		"bad field id":     {Values: map[string]json.RawMessage{"bad id": json.RawMessage(`"x"`)}},
+		"numeric equality": {Conditions: []SpaceNodeCondition{{FieldID: "highload", Equals: json.RawMessage("1")}}},
+		"missing field":    {Conditions: []SpaceNodeCondition{{Equals: json.RawMessage("true")}}},
+	} {
+		var issue *Error
+		if err := normalizePlanDeliverableGenerationInputs(&entry); !errors.As(err, &issue) || issue.Code != "invalid_space_plan_deliverable_generation" {
+			t.Fatalf("%s: got %v", name, err)
+		}
 	}
 }

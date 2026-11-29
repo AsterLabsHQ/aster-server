@@ -1,10 +1,15 @@
 package store
 
-import "slices"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type templateSimulationDeliverables struct {
 	taskBlocked    bool
 	nodesCompleted map[string][]string
+	// creationValues decide which conditional deliverables the sample would have generated.
+	creationValues map[string]json.RawMessage
 }
 
 func invalidTemplateSimulationDeliverables() error {
@@ -29,7 +34,8 @@ func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) e
 	return nil
 }
 
-func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, input TemplateSimulationInput) (templateSimulationDeliverables, error) {
+func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, input TemplateSimulationInput,
+	creationValues map[string]json.RawMessage) (templateSimulationDeliverables, error) {
 	var task *SpacePlanDeliverables
 	if kind.IsTask {
 		task = kind.PlanDeliverables
@@ -49,8 +55,8 @@ func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, inp
 			}
 		}
 	}
-	return templateSimulationDeliverables{taskBlocked: !templateSimulationDeliverablesComplete(task, input.CompletedTaskDeliverableIDs),
-		nodesCompleted: input.CompletedNodeDeliverableIDs}, nil
+	return templateSimulationDeliverables{taskBlocked: !templateSimulationDeliverablesComplete(task, input.CompletedTaskDeliverableIDs, creationValues),
+		nodesCompleted: input.CompletedNodeDeliverableIDs, creationValues: creationValues}, nil
 }
 
 func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids []string) bool {
@@ -62,9 +68,12 @@ func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids
 	return true
 }
 
-func templateSimulationDeliverablesComplete(plan *SpacePlanDeliverables, completed []string) bool {
-	for _, id := range requiredPlanDeliverableIDs(plan) {
-		if !slices.Contains(completed, id) {
+func templateSimulationDeliverablesComplete(plan *SpacePlanDeliverables, completed []string, creationValues map[string]json.RawMessage) bool {
+	if plan == nil {
+		return true
+	}
+	for _, binding := range plan.Generate {
+		if binding.RequireCompletion && binding.appliesTo(creationValues) && !slices.Contains(completed, binding.ID) {
 			return false
 		}
 	}

@@ -1,0 +1,329 @@
+package store
+
+import (
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	NodeConclusionPassed  = "passed"
+	NodeConclusionFailed  = "failed"
+	NodeConclusionNeutral = "neutral"
+
+	NodeConclusionCommentNone     = "none"
+	NodeConclusionCommentOptional = "optional"
+	NodeConclusionCommentRequired = "required"
+
+	NodeConclusionOverallRule        = "rule"
+	NodeConclusionOverallIndependent = "independent"
+
+	NodeConclusionMoreThan = "more_than"
+	NodeConclusionAtLeast  = "at_least"
+
+	NodeConclusionSourceSingle      = "single"
+	NodeConclusionSourceRule        = "rule"
+	NodeConclusionSourceIndependent = "independent"
+	NodeConclusionSourceOverride    = "override"
+
+	maxNodeConclusionComment = 1000
+)
+
+// SpaceNodeConclusion asks each node owner for a personal conclusion and derives the node's
+// overall conclusion from them, as a review node does.
+type SpaceNodeConclusion struct {
+	Options          []SpaceNodeConclusionOption `json:"options"`
+	Comment          string                      `json:"comment"`
+	Overall          string                      `json:"overall,omitempty"`
+	Rules            []SpaceNodeConclusionRule   `json:"rules,omitempty"`
+	FallbackOptionID string                      `json:"fallbackOptionId,omitempty"`
+	RequirePass      bool                        `json:"requirePass,omitempty"`
+}
+
+type SpaceNodeConclusionOption struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+}
+
+// SpaceNodeConclusionRule matches when the share of personal conclusions among WhenOptionIDs
+// passes the threshold. Rules are evaluated in order and the first match decides.
+type SpaceNodeConclusionRule struct {
+	OptionID      string   `json:"optionId"`
+	WhenOptionIDs []string `json:"whenOptionIds"`
+	Comparison    string   `json:"comparison"`
+	Percent       int      `json:"percent"`
+}
+
+// RecordNodeConclusion is the overall conclusion of one node attempt.
+type RecordNodeConclusion struct {
+	OptionID          string    `json:"optionId"`
+	Outcome           string    `json:"outcome"`
+	Source            string    `json:"source"`
+	DecidedAt         time.Time `json:"decidedAt"`
+	DecidedByMemberID string    `json:"decidedByMemberId"`
+	// Blocked marks an overall failure that kept a requirePass node open.
+	Blocked bool `json:"blocked,omitempty"`
+}
+
+func invalidSpaceNodeConclusion(message string) error {
+	return invalid("invalid_space_node_conclusion", message)
+}
+
+func cloneSpaceNodeConclusion(conclusion *SpaceNodeConclusion) *SpaceNodeConclusion {
+	if conclusion == nil {
+		return nil
+	}
+	cloned := *conclusion
+	cloned.Options = slices.Clone(conclusion.Options)
+	cloned.Rules = make([]SpaceNodeConclusionRule, len(conclusion.Rules))
+	for i, rule := range conclusion.Rules {
+		cloned.Rules[i] = rule
+		cloned.Rules[i].WhenOptionIDs = slices.Clone(rule.WhenOptionIDs)
+	}
+	if len(cloned.Rules) == 0 {
+		cloned.Rules = nil
+	}
+	return &cloned
+}
+
+// normalizeSpaceNodeConclusion validates the configuration against the node's completion mode.
+func normalizeSpaceNodeConclusion(conclusion *SpaceNodeConclusion, completion string) error {
+	if conclusion == nil {
+		return nil
+	}
+	if completion != "any" && completion != "all" {
+		return invalidSpaceNodeConclusion("节点完成结论须配置在由负责人确认的节点")
+	}
+	if len(conclusion.Options) < 2 || len(conclusion.Options) > 10 {
+		return invalidSpaceNodeConclusion("节点完成结论须配置 2 至 10 个选项")
+	}
+	options := make(map[string]SpaceNodeConclusionOption, len(conclusion.Options))
+	completable := false
+	for i := range conclusion.Options {
+		option := &conclusion.Options[i]
+		option.Name = strings.TrimSpace(option.Name)
+		if !configIdentifier.MatchString(option.ID) || options[option.ID].ID != "" || !configText(option.Name, 40) {
+			return invalidSpaceNodeConclusion("结论选项须有唯一标识和 1 至 40 字的名称")
+		}
+		switch option.Outcome {
+		case NodeConclusionPassed, NodeConclusionNeutral:
+			completable = true
+		case NodeConclusionFailed:
+		default:
+			return invalidSpaceNodeConclusion("结论选项须标记为通过、未通过或中性")
+		}
+		options[option.ID] = *option
+	}
+	if !completable {
+		return invalidSpaceNodeConclusion("至少一个结论选项须标记为通过或中性")
+	}
+	if conclusion.Comment == "" {
+		conclusion.Comment = NodeConclusionCommentOptional
+	}
+	switch conclusion.Comment {
+	case NodeConclusionCommentNone, NodeConclusionCommentOptional, NodeConclusionCommentRequired:
+	default:
+		return invalidSpaceNodeConclusion("请选择不展示、选填或必填完成意见")
+	}
+	if completion == "any" {
+		if conclusion.Overall != "" || len(conclusion.Rules) != 0 || conclusion.FallbackOptionID != "" {
+			return invalidSpaceNodeConclusion("任一负责人确认的节点以确认人的个人结论为整体结论，无需配置汇总方式")
+		}
+		return nil
+	}
+	switch conclusion.Overall {
+	case NodeConclusionOverallIndependent:
+		if len(conclusion.Rules) != 0 || conclusion.FallbackOptionID != "" {
+			return invalidSpaceNodeConclusion("独立填写整体结论时无需配置汇总规则")
+		}
+		conclusion.Rules = nil
+		return nil
+	case NodeConclusionOverallRule:
+	default:
+		return invalidSpaceNodeConclusion("会签节点须选择独立填写或按规则汇总整体结论")
+	}
+	if len(conclusion.Rules) < 1 || len(conclusion.Rules) > 10 {
+		return invalidSpaceNodeConclusion("按规则汇总须配置 1 至 10 条规则")
+	}
+	if options[conclusion.FallbackOptionID].ID == "" {
+		return invalidSpaceNodeConclusion("请选择所有规则都未命中时的整体结论")
+	}
+	for i := range conclusion.Rules {
+		rule := &conclusion.Rules[i]
+		rule.WhenOptionIDs = spaceList(rule.WhenOptionIDs)
+		if options[rule.OptionID].ID == "" || len(rule.WhenOptionIDs) == 0 || rule.Percent < 0 || rule.Percent > 100 ||
+			(rule.Comparison != NodeConclusionMoreThan && rule.Comparison != NodeConclusionAtLeast) ||
+			(rule.Comparison == NodeConclusionMoreThan && rule.Percent == 100) {
+			return invalidSpaceNodeConclusion("汇总规则须选择整体结论、参与统计的个人结论和 0 至 100 的有效比例")
+		}
+		seen := make(map[string]bool, len(rule.WhenOptionIDs))
+		for _, id := range rule.WhenOptionIDs {
+			if options[id].ID == "" || seen[id] {
+				return invalidSpaceNodeConclusion("汇总规则引用的个人结论须为不重复的已定义选项")
+			}
+			seen[id] = true
+		}
+	}
+	return nil
+}
+
+func (conclusion SpaceNodeConclusion) option(id string) (SpaceNodeConclusionOption, bool) {
+	index := slices.IndexFunc(conclusion.Options, func(option SpaceNodeConclusionOption) bool { return option.ID == id })
+	if index < 0 {
+		return SpaceNodeConclusionOption{}, false
+	}
+	return conclusion.Options[index], true
+}
+
+// evaluate applies the ordered rules to the personal conclusions of one attempt.
+func (conclusion SpaceNodeConclusion) evaluate(personal []string) string {
+	if len(personal) == 0 {
+		return conclusion.FallbackOptionID
+	}
+	for _, rule := range conclusion.Rules {
+		matched := 0
+		for _, id := range personal {
+			if slices.Contains(rule.WhenOptionIDs, id) {
+				matched++
+			}
+		}
+		// Compare matched/total with percent/100 in integers so 1 of 3 is never rounded to 33%.
+		share, threshold := matched*100, rule.Percent*len(personal)
+		if (rule.Comparison == NodeConclusionMoreThan && share > threshold) ||
+			(rule.Comparison == NodeConclusionAtLeast && share >= threshold && matched > 0) {
+			return rule.OptionID
+		}
+	}
+	return conclusion.FallbackOptionID
+}
+
+func validNodeConclusionComment(comment string) bool {
+	return !strings.ContainsRune(comment, 0) && utf8.RuneCountInString(comment) <= maxNodeConclusionComment
+}
+
+// checkPersonal validates a personal conclusion and its comment.
+func (conclusion SpaceNodeConclusion) checkPersonal(optionID, comment string) error {
+	if _, ok := conclusion.option(optionID); !ok {
+		return invalid("node_conclusion_required", "请选择本节点的个人完成结论")
+	}
+	switch {
+	case !validNodeConclusionComment(comment):
+		return invalid("invalid_node_conclusion_comment", "完成意见最多 1000 字")
+	case conclusion.Comment == NodeConclusionCommentNone && comment != "":
+		return invalid("invalid_node_conclusion_comment", "本节点不填写完成意见")
+	case conclusion.Comment == NodeConclusionCommentRequired && comment == "":
+		return invalid("node_conclusion_comment_required", "请填写完成意见")
+	}
+	return nil
+}
+
+// recordNodePersonalConclusions lists the conclusions that decide the attempt when memberID
+// submits optionID: the other eligible members' current votes, then the submitter's choice.
+func recordNodePersonalConclusions(attempt RecordNodeAttempt, eligible map[string]bool, memberID, optionID string) []string {
+	personal := make([]string, 0, len(attempt.Votes)+1)
+	for _, vote := range attempt.Votes {
+		if vote.RevokedAt == nil && vote.MemberID != memberID && eligible[vote.MemberID] && vote.ConclusionID != "" {
+			personal = append(personal, vote.ConclusionID)
+		}
+	}
+	return append(personal, optionID)
+}
+
+// decideRecordNodeConclusion derives the overall conclusion of an attempt whose votes are complete.
+func decideRecordNodeConclusion(node SpaceWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
+	input RecordNodeActionInput, overriding bool, now time.Time) (*RecordNodeConclusion, error) {
+	config := *node.Conclusion
+	decided := func(optionID, source string) (*RecordNodeConclusion, error) {
+		option, ok := config.option(optionID)
+		if !ok {
+			return nil, invalid("node_overall_conclusion_required", "请选择本节点的整体结论")
+		}
+		return &RecordNodeConclusion{OptionID: option.ID, Outcome: option.Outcome, Source: source,
+			DecidedAt: now, DecidedByMemberID: memberID}, nil
+	}
+	if overriding {
+		return decided(input.OverallConclusionID, NodeConclusionSourceOverride)
+	}
+	personal := recordNodePersonalConclusions(attempt, eligible, memberID, input.ConclusionID)
+	single := node.Completion == "any" || len(personal) == 1
+	if single || config.Overall == NodeConclusionOverallRule {
+		if input.OverallConclusionID != "" {
+			return nil, invalid("invalid_node_overall_conclusion", "本节点的整体结论由个人结论确定，无需另行选择")
+		}
+		if single {
+			return decided(input.ConclusionID, NodeConclusionSourceSingle)
+		}
+		return decided(config.evaluate(personal), NodeConclusionSourceRule)
+	}
+	return decided(input.OverallConclusionID, NodeConclusionSourceIndependent)
+}
+
+// checkRecordNodeConclusion validates the conclusion part of a confirmation and reports whether the
+// node completes. A complete vote whose overall conclusion fails a requirePass node is recorded,
+// but the attempt stays open until an owner changes their conclusion or the node is returned.
+func checkRecordNodeConclusion(node SpaceWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
+	input RecordNodeActionInput, alreadyConfirmed, votesComplete, overriding bool, now time.Time) (*RecordNodeConclusion, bool, error) {
+	config := node.Conclusion
+	if config == nil {
+		if input.ConclusionID != "" || input.Comment != "" || input.OverallConclusionID != "" {
+			return nil, false, invalid("invalid_node_conclusion", "本节点未配置完成结论")
+		}
+		return nil, votesComplete, nil
+	}
+	if overriding {
+		if input.ConclusionID != "" || input.Comment != "" {
+			return nil, false, invalid("invalid_node_conclusion", "代为完成节点时只需选择整体结论")
+		}
+	} else if err := config.checkPersonal(input.ConclusionID, input.Comment); err != nil {
+		return nil, false, err
+	}
+	if !votesComplete {
+		if input.OverallConclusionID != "" {
+			return nil, false, invalid("invalid_node_overall_conclusion", "整体结论在最后一位负责人确认时填写")
+		}
+		return nil, false, nil
+	}
+	conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID, input, overriding, now)
+	if err != nil {
+		return nil, false, err
+	}
+	if overriding || !config.RequirePass || conclusion.Outcome != NodeConclusionFailed {
+		return conclusion, true, nil
+	}
+	conclusion.Blocked = true
+	if alreadyConfirmed {
+		index := slices.IndexFunc(attempt.Votes, func(vote RecordNodeVote) bool { return vote.MemberID == memberID && vote.RevokedAt == nil })
+		if index >= 0 && attempt.Votes[index].ConclusionID == input.ConclusionID && attempt.Votes[index].Comment == input.Comment &&
+			attempt.Conclusion != nil && attempt.Conclusion.Blocked && attempt.Conclusion.OptionID == conclusion.OptionID {
+			return nil, false, conflict("node_conclusion_unchanged", "整体结论仍未通过，请调整个人结论或退回节点")
+		}
+	}
+	return conclusion, false, nil
+}
+
+// previewRecordNodeConclusion reports which personal conclusions would complete the node if
+// memberID confirmed now, and whether that confirmation must also choose the overall conclusion.
+func previewRecordNodeConclusion(node SpaceWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
+	votesComplete bool) (completing []string, overallRequired bool) {
+	config := node.Conclusion
+	if config == nil || !votesComplete {
+		return nil, false
+	}
+	others := len(recordNodePersonalConclusions(attempt, eligible, memberID, "")) - 1
+	if node.Completion == "all" && others > 0 && config.Overall == NodeConclusionOverallIndependent {
+		for _, option := range config.Options {
+			completing = append(completing, option.ID)
+		}
+		return completing, true
+	}
+	for _, option := range config.Options {
+		conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID,
+			RecordNodeActionInput{ConclusionID: option.ID}, false, time.Time{})
+		if err == nil && (!config.RequirePass || conclusion.Outcome != NodeConclusionFailed) {
+			completing = append(completing, option.ID)
+		}
+	}
+	return completing, false
+}

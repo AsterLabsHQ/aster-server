@@ -25,6 +25,21 @@ func requiredPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
 	return ids
 }
 
+// conditionalPlanDeliverableIDs lists required bindings that are generated only when their
+// conditions matched. Such a binding gates completion only once it has been generated.
+func conditionalPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
+	if plan == nil {
+		return []string{}
+	}
+	ids := []string{}
+	for _, definition := range plan.Generate {
+		if definition.RequireCompletion && len(definition.Conditions) > 0 {
+			ids = append(ids, definition.ID)
+		}
+	}
+	return ids
+}
+
 func requireTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record) error {
 	return requireTaskPlanDeliverablesCompletedWithStatuses(ctx, tx, tenantID, projectID, source, nil)
 }
@@ -87,22 +102,27 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 	}
 	var complete bool
 	var cause automationCause
+	// A generated row exists for a conditional binding only when its conditions matched. Deleted or
+	// archived deliverables keep their row, so they still block like any unfinished requirement.
 	err = tx.QueryRowContext(ctx, `WITH source AS (
 		SELECT r.id, r.config_revision, r.flow_config_revision, r.flow_key,
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL
-	), fulfilled AS MATERIALIZED (
-			SELECT g.binding_id, origin.project_id, origin.run_id FROM source
+	), generated AS MATERIALIZED (
+			SELECT g.binding_id, g.deliverable_id FROM source
 			JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id)=($1,$2,source.id)
-			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.deliverable_id)
+			WHERE g.source_node_id=$4 AND g.binding_id=ANY($5::text[])
+				AND (($4='' AND g.source_config_revision=source.config_revision) OR
+					($4<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
+						=(source.flow_config_revision,source.flow_key,source.workflow_epoch)))
+	), fulfilled AS MATERIALIZED (
+			SELECT g.binding_id, origin.project_id, origin.run_id FROM generated g
+			JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,g.deliverable_id)
 			JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=(r.tenant_id,r.project_id,r.config_revision)
 			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 			LEFT JOIN LATERAL (`+automationStatusOriginSelectSQL("r", "$8::boolean")+`) origin ON true
-			WHERE g.source_node_id=$4 AND g.binding_id=ANY($5::text[]) AND r.archived_at IS NULL AND r.deleted_at IS NULL
-				AND (($4='' AND g.source_config_revision=source.config_revision) OR
-					($4<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
-						=(source.flow_config_revision,source.flow_key,source.workflow_epoch)))
+			WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
 				AND COALESCE($7::jsonb->>r.id::text, (SELECT status_definition->>'category'
 					FROM jsonb_array_elements(`+pinnedRecordStatusesSQL("$6")+`) AS status_definition
 					WHERE status_definition->>'id'=r.status LIMIT 1))='done'
@@ -111,9 +131,11 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 		ORDER BY project_id COLLATE "C", run_id COLLATE "C" LIMIT 1
 	)
 	SELECT NOT EXISTS (SELECT 1 FROM unnest($5::text[]) required(binding_id)
-		WHERE NOT EXISTS (SELECT 1 FROM fulfilled WHERE fulfilled.binding_id=required.binding_id)),
+		WHERE NOT EXISTS (SELECT 1 FROM fulfilled WHERE fulfilled.binding_id=required.binding_id)
+			AND (required.binding_id <> ALL($9::text[]) OR EXISTS (SELECT 1 FROM generated WHERE generated.binding_id=required.binding_id))),
 		COALESCE(first_origin.project_id,''), COALESCE(first_origin.run_id,'')
-	FROM (SELECT 1) base LEFT JOIN first_origin ON true`, tenantID, projectID, source.ID, nodeID, required, string(defaults), string(planned), collectCause).
+	FROM (SELECT 1) base LEFT JOIN first_origin ON true`, tenantID, projectID, source.ID, nodeID, required, string(defaults), string(planned),
+		collectCause, conditionalPlanDeliverableIDs(plan)).
 		Scan(&complete, &cause.ProjectID, &cause.RunID)
 	if err == nil && !complete {
 		return automationCause{}, planDeliverableIncomplete()

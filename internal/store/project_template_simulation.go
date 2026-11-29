@@ -36,6 +36,10 @@ type TemplateSimulationStep struct {
 	Reason             string                     `json:"reason,omitempty"`
 	Values             map[string]json.RawMessage `json:"values,omitempty"`
 	WorkTimeRegistered bool                       `json:"workTimeRegistered,omitempty"`
+	// Conclusion inputs mirror a real confirmation of a review node.
+	ConclusionID        string `json:"conclusionId,omitempty"`
+	Comment             string `json:"comment,omitempty"`
+	OverallConclusionID string `json:"overallConclusionId,omitempty"`
 }
 
 type TemplateSimulationStepResult struct {
@@ -195,7 +199,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	}
 	var deliverables templateSimulationDeliverables
 	if creationErr == nil {
-		deliverables, err = loadTemplateSimulationDeliverables(spaceKind, flow.NodeFlow, input)
+		deliverables, err = loadTemplateSimulationDeliverables(spaceKind, flow.NodeFlow, input, maps.Clone(record.Values))
 		if err != nil {
 			return TemplateSimulationResult{}, err
 		}

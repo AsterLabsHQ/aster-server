@@ -1,0 +1,252 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+)
+
+func reviewConclusion() *SpaceNodeConclusion {
+	return &SpaceNodeConclusion{
+		Options: []SpaceNodeConclusionOption{
+			{ID: "go", Name: "Go", Outcome: NodeConclusionPassed},
+			{ID: "risk", Name: "Go with risk", Outcome: NodeConclusionPassed},
+			{ID: "nogo", Name: "Not go", Outcome: NodeConclusionFailed},
+		},
+		Overall:          NodeConclusionOverallRule,
+		Rules:            []SpaceNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: 50}},
+		FallbackOptionID: "go",
+		RequirePass:      true,
+	}
+}
+
+func requireStoreErrorCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var domain *Error
+	if !errors.As(err, &domain) || domain.Code != code {
+		t.Fatalf("error = %v, want code %s", err, code)
+	}
+}
+
+func TestNormalizeSpaceNodeConclusion(t *testing.T) {
+	valid := reviewConclusion()
+	if err := normalizeSpaceNodeConclusion(valid, "all"); err != nil {
+		t.Fatal(err)
+	}
+	if valid.Comment != NodeConclusionCommentOptional {
+		t.Fatalf("comment mode = %q, want optional default", valid.Comment)
+	}
+	single := reviewConclusion()
+	single.Overall, single.Rules, single.FallbackOptionID = "", nil, ""
+	if err := normalizeSpaceNodeConclusion(single, "any"); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*SpaceNodeConclusion) string{
+		"automatic node":   func(*SpaceNodeConclusion) string { return automaticNodeCompletion },
+		"one option":       func(c *SpaceNodeConclusion) string { c.Options = c.Options[:1]; return "all" },
+		"duplicate option": func(c *SpaceNodeConclusion) string { c.Options[1].ID = "go"; return "all" },
+		"unknown outcome":  func(c *SpaceNodeConclusion) string { c.Options[0].Outcome = "maybe"; return "all" },
+		"only failures": func(c *SpaceNodeConclusion) string {
+			c.Options[0].Outcome, c.Options[1].Outcome = "failed", "failed"
+			return "all"
+		},
+		"comment mode":         func(c *SpaceNodeConclusion) string { c.Comment = "always"; return "all" },
+		"rule on any node":     func(*SpaceNodeConclusion) string { return "any" },
+		"missing overall":      func(c *SpaceNodeConclusion) string { c.Overall = ""; return "all" },
+		"independent rules":    func(c *SpaceNodeConclusion) string { c.Overall = NodeConclusionOverallIndependent; return "all" },
+		"no rules":             func(c *SpaceNodeConclusion) string { c.Rules = nil; return "all" },
+		"unknown fallback":     func(c *SpaceNodeConclusion) string { c.FallbackOptionID = "later"; return "all" },
+		"unknown rule option":  func(c *SpaceNodeConclusion) string { c.Rules[0].OptionID = "later"; return "all" },
+		"unknown counted":      func(c *SpaceNodeConclusion) string { c.Rules[0].WhenOptionIDs = []string{"later"}; return "all" },
+		"duplicate counted":    func(c *SpaceNodeConclusion) string { c.Rules[0].WhenOptionIDs = []string{"nogo", "nogo"}; return "all" },
+		"percent above 100":    func(c *SpaceNodeConclusion) string { c.Rules[0].Percent = 101; return "all" },
+		"more than everything": func(c *SpaceNodeConclusion) string { c.Rules[0].Percent = 100; return "all" },
+		"comparison":           func(c *SpaceNodeConclusion) string { c.Rules[0].Comparison = "about"; return "all" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			conclusion := reviewConclusion()
+			completion := mutate(conclusion)
+			requireStoreErrorCode(t, normalizeSpaceNodeConclusion(conclusion, completion), "invalid_space_node_conclusion")
+		})
+	}
+}
+
+func TestSpaceNodeConclusionRuleEvaluation(t *testing.T) {
+	conclusion := *reviewConclusion()
+	conclusion.Rules = []SpaceNodeConclusionRule{
+		{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: 50},
+		{OptionID: "risk", WhenOptionIDs: []string{"risk", "nogo"}, Comparison: NodeConclusionAtLeast, Percent: 0},
+	}
+	for name, test := range map[string]struct {
+		personal []string
+		want     string
+	}{
+		"all go":               {[]string{"go", "go", "go"}, "go"},
+		"one of three failing": {[]string{"go", "nogo", "go"}, "risk"},
+		"exactly half failing": {[]string{"go", "nogo"}, "risk"},
+		"two of three failing": {[]string{"nogo", "nogo", "go"}, "nogo"},
+		"one risky":            {[]string{"go", "risk", "go", "go"}, "risk"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := conclusion.evaluate(test.personal); got != test.want {
+				t.Fatalf("evaluate(%v) = %q, want %q", test.personal, got, test.want)
+			}
+		})
+	}
+}
+
+func reviewNodeAttempt(votes ...RecordNodeVote) RecordNodeAttempt {
+	return RecordNodeAttempt{NodeID: "review", Attempt: 1, State: nodeActive, Votes: votes}
+}
+
+func TestCheckRecordNodeConclusionBlocksFailedReview(t *testing.T) {
+	node := SpaceWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
+	eligible := map[string]bool{"ana": true, "ben": true, "cy": true}
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	attempt := reviewNodeAttempt(
+		RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"},
+		RecordNodeVote{MemberID: "ben", ConfirmedAt: now, ConclusionID: "go"},
+	)
+
+	already, complete, conclusion, err := checkRecordNodeConfirmation(attempt, node, "cy", eligible,
+		RecordNodeActionInput{ConclusionID: "nogo"}, false, now)
+	if err != nil || already || complete || conclusion == nil || !conclusion.Blocked || conclusion.OptionID != "nogo" ||
+		conclusion.Source != NodeConclusionSourceRule {
+		t.Fatalf("failed review = already %v complete %v conclusion %+v err %v", already, complete, conclusion, err)
+	}
+	_, _, _, err = checkRecordNodeConfirmation(attempt, node, "cy", eligible,
+		RecordNodeActionInput{ConclusionID: "nogo", Values: map[string]json.RawMessage{"note": json.RawMessage(`"x"`)}}, false, now)
+	requireStoreErrorCode(t, err, "node_values_requires_completion")
+
+	_, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "cy", eligible,
+		RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	if err != nil || !complete || conclusion.OptionID != "go" || conclusion.Blocked {
+		t.Fatalf("passing review = complete %v conclusion %+v err %v", complete, conclusion, err)
+	}
+
+	// After the blocked vote, ana may change her conclusion; an unchanged vote is refused.
+	attempt.Votes = append(attempt.Votes, RecordNodeVote{MemberID: "cy", ConfirmedAt: now, ConclusionID: "nogo"})
+	attempt.Conclusion = &RecordNodeConclusion{OptionID: "nogo", Outcome: NodeConclusionFailed, Source: NodeConclusionSourceRule, Blocked: true}
+	_, _, _, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "nogo"}, false, now)
+	requireStoreErrorCode(t, err, "node_conclusion_unchanged")
+	already, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	if err != nil || !already || !complete || conclusion.OptionID != "go" {
+		t.Fatalf("revised review = already %v complete %v conclusion %+v err %v", already, complete, conclusion, err)
+	}
+}
+
+func TestCheckRecordNodeConclusionInputs(t *testing.T) {
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	eligible := map[string]bool{"ana": true, "ben": true}
+	plain := SpaceWorkflowNode{ID: "build", Completion: "any"}
+	_, _, _, err := checkRecordNodeConfirmation(reviewNodeAttempt(), plain, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	requireStoreErrorCode(t, err, "invalid_node_conclusion")
+
+	review := SpaceWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{}, false, now)
+	requireStoreErrorCode(t, err, "node_conclusion_required")
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible,
+		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "go"}, false, now)
+	requireStoreErrorCode(t, err, "invalid_node_overall_conclusion")
+
+	review.Conclusion.Comment = NodeConclusionCommentRequired
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	requireStoreErrorCode(t, err, "node_conclusion_comment_required")
+
+	independent := SpaceWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
+	independent.Conclusion.Overall, independent.Conclusion.Rules, independent.Conclusion.FallbackOptionID = NodeConclusionOverallIndependent, nil, ""
+	voted := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "go"})
+	_, _, _, err = checkRecordNodeConfirmation(voted, independent, "ben", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	requireStoreErrorCode(t, err, "node_overall_conclusion_required")
+	_, complete, conclusion, err := checkRecordNodeConfirmation(voted, independent, "ben", eligible,
+		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "risk"}, false, now)
+	if err != nil || !complete || conclusion.OptionID != "risk" || conclusion.Source != NodeConclusionSourceIndependent {
+		t.Fatalf("independent review = complete %v conclusion %+v err %v", complete, conclusion, err)
+	}
+
+	// An override finishes the node with an explicit overall conclusion, even a failing one.
+	_, complete, conclusion, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "admin", eligible,
+		RecordNodeActionInput{OverallConclusionID: "nogo"}, true, now)
+	if err != nil || !complete || conclusion.Source != NodeConclusionSourceOverride || conclusion.Blocked {
+		t.Fatalf("override = complete %v conclusion %+v err %v", complete, conclusion, err)
+	}
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "admin", eligible, RecordNodeActionInput{}, true, now)
+	requireStoreErrorCode(t, err, "node_overall_conclusion_required")
+}
+
+func TestRecordNodeConclusionSingleOwner(t *testing.T) {
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	node := SpaceWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
+	// With one owner the personal conclusion is the overall one, so the rule's fallback never applies.
+	_, complete, conclusion, err := checkRecordNodeConfirmation(reviewNodeAttempt(), node, "ana", map[string]bool{"ana": true},
+		RecordNodeActionInput{ConclusionID: "risk"}, false, now)
+	if err != nil || !complete || conclusion.OptionID != "risk" || conclusion.Source != NodeConclusionSourceSingle {
+		t.Fatalf("single owner = complete %v conclusion %+v err %v", complete, conclusion, err)
+	}
+}
+
+func TestPreviewRecordNodeConclusion(t *testing.T) {
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	node := SpaceWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
+	eligible := map[string]bool{"ana": true, "ben": true}
+	attempt := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
+	completing, overall := previewRecordNodeConclusion(node, attempt, eligible, "ben", true)
+	if overall || !slices.Equal(completing, []string{"go", "risk"}) {
+		t.Fatalf("preview = %v overall %v", completing, overall)
+	}
+	if completing, _ := previewRecordNodeConclusion(node, attempt, eligible, "ben", false); completing != nil {
+		t.Fatalf("incomplete votes preview = %v", completing)
+	}
+	node.Conclusion.Overall, node.Conclusion.Rules, node.Conclusion.FallbackOptionID = NodeConclusionOverallIndependent, nil, ""
+	completing, overall = previewRecordNodeConclusion(node, attempt, eligible, "ben", true)
+	if !overall || len(completing) != 3 {
+		t.Fatalf("independent preview = %v overall %v", completing, overall)
+	}
+}
+
+func TestRecordNodeAttemptConfirmKeepsConclusion(t *testing.T) {
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	attempt := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
+	blocked := &RecordNodeConclusion{OptionID: "nogo", Outcome: NodeConclusionFailed, Blocked: true}
+	attempt.confirm("ben", false, false, RecordNodeActionInput{ConclusionID: "nogo", Comment: "缺少接口评审"}, blocked, nil, nil, now)
+	if attempt.State != nodeActive || attempt.Conclusion != blocked || attempt.Votes[1].Comment != "缺少接口评审" {
+		t.Fatalf("blocked attempt = %+v", attempt)
+	}
+	attempt.confirm("ana", true, true, RecordNodeActionInput{ConclusionID: "go"},
+		&RecordNodeConclusion{OptionID: "go", Outcome: NodeConclusionPassed}, nil, nil, now)
+	if attempt.State != nodeCompleted || len(attempt.Votes) != 2 || attempt.Votes[0].ConclusionID != "go" || attempt.Conclusion.Blocked {
+		t.Fatalf("revised attempt = %+v", attempt)
+	}
+	open := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
+	open.Conclusion = blocked
+	if !invalidateRecordNodeAttemptVotes(&open, "ana") || open.Conclusion != nil {
+		t.Fatalf("revoked vote kept conclusion %+v", open.Conclusion)
+	}
+}
+
+func TestTemplateSimulationReplaysReviewConclusions(t *testing.T) {
+	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &SpaceNodeFlow{
+		StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
+		Nodes: []SpaceWorkflowNode{{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}, Conclusion: reviewConclusion()}},
+	}}
+	record := Record{Revision: 1, Status: flow.InitialStatusID, Values: map[string]json.RawMessage{},
+		RoleAssignments: map[string][]string{"reviewer": {"ana", "ben"}}}
+	state := newRecordNodeState(*flow.NodeFlow)
+	step := func(member, conclusion string) error {
+		return templateSimulationNodeStep(&record, flow, nil, &state,
+			TemplateSimulationStep{Action: "confirm", ActorID: member, NodeID: "review", ConclusionID: conclusion}, nil, templateSimulationDeliverables{})
+	}
+	assertNodeAssigneeModeError(t, step("ana", ""), "node_conclusion_required")
+	assertNodeAssigneeModeError(t, step("ana", "nogo"), "")
+	assertNodeAssigneeModeError(t, step("ben", "nogo"), "")
+	if record.Status == "done" || state.Attempts[0].Conclusion == nil || !state.Attempts[0].Conclusion.Blocked {
+		t.Fatalf("simulated failed review = status %s attempt %+v", record.Status, state.Attempts[0])
+	}
+	assertNodeAssigneeModeError(t, step("ben", "go"), "")
+	if record.Status != "done" || state.Attempts[0].Conclusion.OptionID != "go" || state.Attempts[0].Votes[1].ConclusionID != "go" {
+		t.Fatalf("simulated revised review = status %s attempt %+v", record.Status, state.Attempts[0])
+	}
+}
