@@ -129,7 +129,7 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL
 	), generated AS MATERIALIZED (
-			SELECT g.binding_id, g.deliverable_id FROM source
+			SELECT g.binding_id, g.deliverable_id, g.conclusion_node_id FROM source
 			JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id)=($1,$2,source.id)
 			WHERE g.source_node_id=$4 AND g.binding_id=ANY($5::text[])
 				AND (($4='' AND g.source_config_revision=source.config_revision) OR
@@ -145,11 +145,13 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 			LEFT JOIN LATERAL (`+automationStatusOriginSelectSQL("r", "$8::boolean")+`) origin ON true
+			-- Only the conclusion node's current attempt counts, and only once it has completed:
+			-- a blocked failure keeps that attempt active, and a rollback opens a new attempt.
 			LEFT JOIN LATERAL (
 				SELECT attempt.snapshot->'conclusion'->>'outcome' AS outcome FROM record_node_attempts attempt
-				WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id)=(r.tenant_id,r.project_id,r.id)
-					AND attempt.current_node_id IS NOT NULL AND jsonb_typeof(attempt.snapshot->'conclusion')='object'
-				ORDER BY attempt.position DESC LIMIT 1
+				WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
+						=(r.tenant_id,r.project_id,r.id,g.conclusion_node_id)
+					AND attempt.snapshot->>'state'='completed' AND jsonb_typeof(attempt.snapshot->'conclusion')='object'
 			) element ON true
 			WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
 				AND COALESCE($7::jsonb->>r.id::text, (SELECT status_definition->>'category'

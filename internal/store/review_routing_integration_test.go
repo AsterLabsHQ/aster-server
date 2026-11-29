@@ -9,7 +9,8 @@ import (
 )
 
 // reviewRoutingConfiguration routes a failed review to rework and gates it on the API element's
-// own conclusion.
+// own conclusion. The element flow's sign-off node also concludes, after the element's decision,
+// so the gate must read the configured decision node rather than the latest conclusion.
 func reviewRoutingConfiguration() store.SpaceConfiguration {
 	config := reviewElementConfiguration()
 	flow := config.Workflows[0].NodeFlow
@@ -27,6 +28,11 @@ func reviewRoutingConfiguration() store.SpaceConfiguration {
 		{From: "review", To: "rework", ConclusionIDs: []string{"nogo"}},
 		{From: "review", To: "ship", Otherwise: true},
 	}
+	element := config.Workflows[1].NodeFlow
+	element.Nodes = append(element.Nodes, store.SpaceWorkflowNode{ID: "signoff", Name: "签字", Completion: "any", RoleIDs: []string{"owner"},
+		Conclusion: &store.SpaceNodeConclusion{Options: []store.SpaceNodeConclusionOption{{ID: "ok", Name: "确认", Outcome: store.NodeConclusionPassed},
+			{ID: "hold", Name: "暂缓", Outcome: store.NodeConclusionNeutral}}}})
+	element.Edges = []store.SpaceNodeEdge{{From: "decide", To: "signoff"}}
 	return config
 }
 
@@ -55,6 +61,16 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 		}},
 		"element workflow cannot conclude": {0, "invalid_space_plan_deliverable_conclusion", func(config *store.SpaceConfiguration) {
 			config.Workflows[1].NodeFlow.Nodes[0].Conclusion = nil
+		}},
+		"conclusion requirement without a node": {http.StatusBadRequest, "invalid_space_plan_deliverable_conclusion", func(config *store.SpaceConfiguration) {
+			config.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0].ConclusionNodeID = ""
+		}},
+		"unknown conclusion node": {0, "invalid_space_plan_deliverable_conclusion", func(config *store.SpaceConfiguration) {
+			config.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0].ConclusionNodeID = "approve"
+		}},
+		// The perf element is generated only for high-load requirements.
+		"restricted generation condition": {0, "restricted_plan_deliverable_condition_field", func(config *store.SpaceConfiguration) {
+			config.Types[0].FieldBindings[0].ReadRoleIDs = []string{"pm"}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,6 +130,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 					RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
 				must(t, err)
 				must(t, act(record.ID, "decide", elementConclusion))
+				must(t, act(record.ID, "signoff", "ok"))
 				return item
 			}
 		}
@@ -121,10 +138,21 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 		return store.Record{}
 	}
 
-	// A completed element whose conclusion failed keeps the review open even though it is done.
+	// A completed element whose decision failed keeps the review open even though it is done and
+	// its later sign-off passed.
 	blocked := requirement("要素未通过", "nogo")
 	requireDomainError(t, act(blocked.ID, "review", "go"), http.StatusConflict, "plan_deliverable_conclusion_unmet")
 	requireNodeState(t, nodeFlow(blocked.ID), "review", "active")
+	plan, err := repo.RecordPlan(ctx, admin, project.ID, blocked.ID)
+	must(t, err)
+	for _, row := range plan.Rows {
+		for _, element := range row.GeneratedDeliverables {
+			if element.BindingID == "api" && (element.Conclusion == nil || element.Conclusion.NodeID != "decide" ||
+				element.Conclusion.OptionID != "nogo") {
+				t.Fatalf("API element shows %+v instead of its decision", element.Conclusion)
+			}
+		}
+	}
 
 	// A failed review takes the rework branch; a passed one takes the otherwise branch.
 	rework := requirement("评审不通过", "risk")

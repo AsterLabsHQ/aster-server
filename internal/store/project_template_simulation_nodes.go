@@ -55,7 +55,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		return invalid("node_automatic_completion_required", "自动完成节点由联动规则处理，模拟中不可手动操作")
 	}
 	next := state
-	if deliverables.taskBlocked {
+	if deliverables.taskBlock != nil {
 		next = &recordNodeState{Attempts: slices.Clone(state.Attempts)}
 	}
 	values := record.Values
@@ -65,7 +65,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		return conflict("node_not_active", "只有进行中的节点可执行此操作")
 	}
 	attempt := &next.Attempts[index]
-	if deliverables.taskBlocked {
+	if deliverables.taskBlock != nil {
 		attempt.Votes = slices.Clone(attempt.Votes)
 	}
 	input := RecordNodeActionInput{Revision: record.Revision, Attempt: attempt.Attempt, Action: step.Action,
@@ -121,8 +121,8 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			if err != nil {
 				return err
 			}
-			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID], deliverables.creationValues) {
-				return planDeliverableIncomplete()
+			if err := deliverables.nodeBlock(node); err != nil {
+				return err
 			}
 			if node.RequireActualWorkTime && !step.WorkTimeRegistered {
 				return recordNodeWorkTimeRequired()
@@ -135,8 +135,8 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 		}
 	}
 	status := next.status(flow, current)
-	if deliverables.taskBlocked && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
-		return planDeliverableIncomplete()
+	if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
+		return deliverables.taskBlock
 	}
 	*state = *next
 	record.Status, record.Values = status, values
@@ -148,18 +148,18 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 	if len(deliverables.nodesCompleted) == 0 {
 		return
 	}
+	// Like the runtime, automatic completion waits for unmet conclusions instead of failing.
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
 	current := state.currentAttempts()
 	for {
 		progress := false
 		for node, index := range graph.deliverableCompletionCandidates(nodes, *state, current) {
-			if !templateSimulationDeliverablesComplete(node.PlanDeliverables, deliverables.nodesCompleted[node.ID], deliverables.creationValues) ||
-				!templateSimulationNodeFinishReady(*flow.NodeFlow, *state, current, node.ID) {
+			if deliverables.nodeBlock(node) != nil || !templateSimulationNodeFinishReady(*flow.NodeFlow, *state, current, node.ID) {
 				continue
 			}
 			next, nextCurrent := state, current
-			if deliverables.taskBlocked {
+			if deliverables.taskBlock != nil {
 				next = &recordNodeState{Attempts: slices.Clone(state.Attempts)}
 				nextCurrent = maps.Clone(current)
 			}
@@ -167,7 +167,7 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 			next.Attempts[index].finish(graph.outgoing[node.ID], record.Values, now)
 			graph.advanceWithStartGate(next, nextCurrent, now, presetNodeStartBlocks(*flow.NodeFlow, *next, nextCurrent))
 			status := next.status(flow, nextCurrent)
-			if deliverables.taskBlocked && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
+			if deliverables.taskBlock != nil && statusCategory(record.Workflow, record.Status) != "done" && statusCategory(record.Workflow, status) == "done" {
 				continue
 			}
 			*state, current, record.Status = *next, nextCurrent, status

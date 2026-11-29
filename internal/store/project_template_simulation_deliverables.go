@@ -6,8 +6,10 @@ import (
 )
 
 type templateSimulationDeliverables struct {
-	taskBlocked    bool
+	// taskBlock is the error that keeps the sample from reaching a done status, if any.
+	taskBlock      error
 	nodesCompleted map[string][]string
+	nodeOutcomes   map[string]map[string]string
 	// creationValues decide which conditional deliverables the sample would have generated.
 	creationValues map[string]json.RawMessage
 }
@@ -18,8 +20,14 @@ func invalidTemplateSimulationDeliverables() error {
 
 func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) error {
 	if len(input.CompletedNodeDeliverableIDs) > maxSpaceNodeFlowNodes ||
-		!validSpaceIDs(input.CompletedTaskDeliverableIDs, maxPlanDeliverableSlots) {
+		!validSpaceIDs(input.CompletedTaskDeliverableIDs, maxPlanDeliverableSlots) ||
+		!validTemplateSimulationDeliverableOutcomes(input.TaskDeliverableOutcomes, input.CompletedTaskDeliverableIDs) {
 		return invalidTemplateSimulationDeliverables()
+	}
+	for id, outcomes := range input.NodeDeliverableOutcomes {
+		if !validTemplateSimulationDeliverableOutcomes(outcomes, input.CompletedNodeDeliverableIDs[id]) {
+			return invalidTemplateSimulationDeliverables()
+		}
 	}
 	count := len(input.CompletedTaskDeliverableIDs)
 	for id, completed := range input.CompletedNodeDeliverableIDs {
@@ -55,8 +63,26 @@ func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, inp
 			}
 		}
 	}
-	return templateSimulationDeliverables{taskBlocked: !templateSimulationDeliverablesComplete(task, input.CompletedTaskDeliverableIDs, creationValues),
-		nodesCompleted: input.CompletedNodeDeliverableIDs, creationValues: creationValues}, nil
+	return templateSimulationDeliverables{
+		taskBlock:      templateSimulationDeliverablesBlock(task, input.CompletedTaskDeliverableIDs, input.TaskDeliverableOutcomes, creationValues),
+		nodesCompleted: input.CompletedNodeDeliverableIDs, nodeOutcomes: input.NodeDeliverableOutcomes, creationValues: creationValues}, nil
+}
+
+// validTemplateSimulationDeliverableOutcomes accepts outcomes only for deliverables marked
+// completed, since an unfinished deliverable has no conclusion to gate on.
+func validTemplateSimulationDeliverableOutcomes(outcomes map[string]string, completed []string) bool {
+	for id, outcome := range outcomes {
+		if !slices.Contains(completed, id) ||
+			(outcome != NodeConclusionPassed && outcome != NodeConclusionNeutral && outcome != NodeConclusionFailed) {
+			return false
+		}
+	}
+	return true
+}
+
+func (deliverables templateSimulationDeliverables) nodeBlock(node SpaceWorkflowNode) error {
+	return templateSimulationDeliverablesBlock(node.PlanDeliverables, deliverables.nodesCompleted[node.ID],
+		deliverables.nodeOutcomes[node.ID], deliverables.creationValues)
 }
 
 func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids []string) bool {
@@ -68,14 +94,28 @@ func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids
 	return true
 }
 
-func templateSimulationDeliverablesComplete(plan *SpacePlanDeliverables, completed []string, creationValues map[string]json.RawMessage) bool {
+// templateSimulationDeliverablesBlock mirrors the runtime gate: an unfinished required deliverable
+// blocks first, then a finished one whose conclusion does not meet its requirement.
+func templateSimulationDeliverablesBlock(plan *SpacePlanDeliverables, completed []string, outcomes map[string]string,
+	creationValues map[string]json.RawMessage) error {
 	if plan == nil {
-		return true
+		return nil
 	}
+	concluded := true
 	for _, binding := range plan.Generate {
-		if binding.RequireCompletion && binding.appliesTo(creationValues) && !slices.Contains(completed, binding.ID) {
-			return false
+		if !binding.RequireCompletion || !binding.appliesTo(creationValues) {
+			continue
+		}
+		if !slices.Contains(completed, binding.ID) {
+			return planDeliverableIncomplete()
+		}
+		if outcome, reached := outcomes[binding.ID]; binding.RequireConclusion != "" &&
+			(!reached || !planDeliverableConclusionAccepts(binding.RequireConclusion, outcome)) {
+			concluded = false
 		}
 	}
-	return true
+	if !concluded {
+		return planDeliverableConclusionUnmet()
+	}
+	return nil
 }

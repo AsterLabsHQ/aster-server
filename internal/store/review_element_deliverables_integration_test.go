@@ -37,7 +37,7 @@ func reviewElementConfiguration() store.SpaceConfiguration {
 				NodeFlow: &store.SpaceNodeFlow{StartNodeID: "review", InProgressStatusID: "active", CompletedStatusID: "done",
 					Nodes: []store.SpaceWorkflowNode{{ID: "review", Name: "评审会", Completion: "any", RoleIDs: []string{"pm"},
 						PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{
-							{ID: "api", TargetTypeID: "element", Title: "接口设计", RequireCompletion: true,
+							{ID: "api", TargetTypeID: "element", WorkflowID: "element-flow", ConclusionNodeID: "decide", Title: "接口设计", RequireCompletion: true,
 								Values: map[string]json.RawMessage{"checklist": json.RawMessage(`"契约、错误码、兼容性"`)}},
 							{ID: "perf", TargetTypeID: "element", Title: "容量评估", RequireCompletion: true,
 								Conditions: []store.SpaceNodeCondition{{FieldID: "highload", Equals: json.RawMessage("true")}}},

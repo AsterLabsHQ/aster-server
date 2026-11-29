@@ -13551,6 +13551,14 @@ components:
             uniqueItems: true
             items: { $ref: '#/components/schemas/Id' }
           description: Completed generated binding IDs by node of the selected workflow. Unspecified bindings are treated as pending.
+        taskDeliverableOutcomes:
+          $ref: '#/components/schemas/TemplateSimulationDeliverableOutcomes'
+        nodeDeliverableOutcomes:
+          type: object
+          maxProperties: 50
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties: { $ref: '#/components/schemas/TemplateSimulationDeliverableOutcomes' }
+          description: Conclusion outcomes of completed node deliverables, by node of the selected workflow.
         roleAppearanceOverrides: { $ref: '#/components/schemas/RoleAppearanceOverrides' }
         steps:
           type: array
@@ -17409,6 +17417,9 @@ components:
       type: object
       additionalProperties: false
       required: [id, targetTypeId, title]
+      dependentRequired:
+        conclusionNodeId: [workflowId]
+        requireConclusion: [requireCompletion, conclusionNodeId]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         targetTypeId: { $ref: '#/components/schemas/Id', description: An enabled non-task work item type in the same project configuration. }
@@ -17432,7 +17443,8 @@ components:
           maxItems: 10
           description: >-
             Generate this work item only when every condition matches the source work item's values at generation time: on creation, or when a workflow upgrade starts a new deliverable epoch.
-            Later edits never add or remove generated work items. Each field must be bound to the source type.
+            Later edits never add or remove generated work items. Each field must be bound to the source type and must not have read restrictions,
+            since whether the item exists and gates completion would reveal the value; publication otherwise fails with 400 restricted_plan_deliverable_condition_field.
           items:
             type: object
             additionalProperties: false
@@ -17440,14 +17452,28 @@ components:
             properties:
               fieldId: { $ref: '#/components/schemas/Id' }
               equals: { type: [string, boolean], description: A select option ID or a boolean. }
+        conclusionNodeId:
+          allOf: [{ $ref: '#/components/schemas/Id' }]
+          description: >-
+            The node of workflowId whose overall conclusion is the generated work item's conclusion, shown on the plan and used by requireConclusion.
+            Only that node's current attempt counts, so parallel or repeated review nodes cannot make the conclusion depend on their order.
+            Requires workflowId; the node must have a completion conclusion. Without it the plan shows no conclusion for the item.
         requireConclusion:
           type: string
           enum: [not_failed, passed]
           description: >-
-            Also require the generated work item's latest overall node conclusion before the source node or task completes:
-            not_failed accepts a passed or neutral outcome, passed only a passed one. Requires requireCompletion and workflowId, and the workflow must
-            contain a node whose completion conclusion offers an accepted outcome. Unmet requirements return 409 plan_deliverable_conclusion_unmet.
-            Template simulation treats a deliverable selected as completed as meeting its conclusion requirement.
+            Also require the conclusion node's completed conclusion before the source node or task completes:
+            not_failed accepts a passed or neutral outcome, passed only a passed one. Requires requireCompletion and conclusionNodeId, and the conclusion node
+            must offer an accepted outcome. Unmet requirements return 409 plan_deliverable_conclusion_unmet.
+            Template simulation reads the outcome from taskDeliverableOutcomes or nodeDeliverableOutcomes.
+    TemplateSimulationDeliverableOutcomes:
+      type: object
+      maxProperties: 40
+      propertyNames: { $ref: '#/components/schemas/Id' }
+      additionalProperties: { type: string, enum: [passed, neutral, failed] }
+      description: >-
+        Conclusion outcomes reached by completed deliverables, keyed by binding ID; each binding must also be listed as completed.
+        A deliverable that requires a conclusion and has no outcome here is unconcluded and blocks with plan_deliverable_conclusion_unmet.
     SpacePlanDeliverableRelation:
       type: object
       required: [relationId, direction]

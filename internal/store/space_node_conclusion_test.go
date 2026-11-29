@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -320,19 +321,37 @@ func TestPlanDeliverableConclusionRequirement(t *testing.T) {
 		}
 	}
 	plan := &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{
-		{ID: "api", TargetTypeID: "element", WorkflowID: "element-flow", Title: "接口", RequireCompletion: true, RequireConclusion: "maybe"},
+		{ID: "api", TargetTypeID: "element", WorkflowID: "element-flow", ConclusionNodeID: "decide", Title: "接口",
+			RequireCompletion: true, RequireConclusion: "maybe"},
 	}}
 	if err := normalizeSpacePlanDeliverables(&plan); err == nil {
 		t.Fatal("accepted an unknown conclusion requirement")
 	}
 	plan.Generate[0].RequireConclusion, plan.Generate[0].WorkflowID = PlanDeliverableConclusionPassed, ""
 	if err := normalizeSpacePlanDeliverables(&plan); err == nil {
-		t.Fatal("accepted a conclusion requirement without a workflow")
+		t.Fatal("accepted a conclusion node without a workflow")
 	}
-	plan.Generate[0].WorkflowID = "element-flow"
+	plan.Generate[0].WorkflowID, plan.Generate[0].ConclusionNodeID = "element-flow", ""
+	if err := normalizeSpacePlanDeliverables(&plan); err == nil {
+		t.Fatal("accepted a conclusion requirement without a conclusion node")
+	}
+	plan.Generate[0].ConclusionNodeID = "decide"
 	if err := normalizeSpacePlanDeliverables(&plan); err != nil {
 		t.Fatal(err)
 	}
+	workflow := SpaceWorkflow{NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{
+		{ID: "decide", Conclusion: &SpaceNodeConclusion{Options: []SpaceNodeConclusionOption{{ID: "risk", Outcome: NodeConclusionNeutral}}}},
+		{ID: "signoff", Conclusion: &SpaceNodeConclusion{Options: []SpaceNodeConclusionOption{{ID: "ok", Outcome: NodeConclusionPassed}}}},
+	}}}
+	// Another node that could pass does not make the configured conclusion node acceptable.
+	if err := checkPlanDeliverableConclusionWorkflow(workflow, plan.Generate[0]); err == nil {
+		t.Fatal("accepted a conclusion node that cannot pass")
+	}
+	plan.Generate[0].RequireConclusion = PlanDeliverableConclusionNotFailed
+	if err := checkPlanDeliverableConclusionWorkflow(workflow, plan.Generate[0]); err != nil {
+		t.Fatal(err)
+	}
+	plan.Generate[0].RequireConclusion = PlanDeliverableConclusionPassed
 	if got := planDeliverableConclusionIDs(plan, PlanDeliverableConclusionPassed); !slices.Equal(got, []string{"api"}) {
 		t.Fatalf("passed bindings = %v", got)
 	}
@@ -350,5 +369,44 @@ func TestWorkflowMigrationKeepsConclusionsConsistent(t *testing.T) {
 	var domain *Error
 	if !errors.As(err, &domain) || domain.Code != "workflow_migration_node_conclusion_required" {
 		t.Fatalf("migration completed a conclusion node: %v", err)
+	}
+}
+
+func TestTemplateSimulationDeliverableConclusions(t *testing.T) {
+	plan := &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{
+		{ID: "api", RequireCompletion: true, ConclusionNodeID: "decide", RequireConclusion: PlanDeliverableConclusionPassed},
+		{ID: "ux", RequireCompletion: true, ConclusionNodeID: "decide", RequireConclusion: PlanDeliverableConclusionNotFailed},
+	}}
+	code := func(err error) string {
+		var domain *Error
+		if errors.As(err, &domain) {
+			return domain.Code
+		}
+		return fmt.Sprint(err)
+	}
+	for _, test := range []struct {
+		name      string
+		completed []string
+		outcomes  map[string]string
+		want      string
+	}{
+		{"unfinished", []string{"api"}, map[string]string{"api": NodeConclusionFailed}, "plan_deliverable_incomplete"},
+		{"unconcluded", []string{"api", "ux"}, map[string]string{"api": NodeConclusionPassed}, planDeliverableConclusionUnmetCode},
+		{"neutral is not passed", []string{"api", "ux"}, map[string]string{"api": NodeConclusionNeutral, "ux": NodeConclusionNeutral},
+			planDeliverableConclusionUnmetCode},
+		{"met", []string{"api", "ux"}, map[string]string{"api": NodeConclusionPassed, "ux": NodeConclusionNeutral}, "<nil>"},
+	} {
+		if got := code(templateSimulationDeliverablesBlock(plan, test.completed, test.outcomes, nil)); got != test.want {
+			t.Errorf("%s: got %s, want %s", test.name, got, test.want)
+		}
+	}
+	for name, input := range map[string]TemplateSimulationInput{
+		"outcome for an unfinished deliverable": {CompletedNodeDeliverableIDs: map[string][]string{"review": {"api"}},
+			NodeDeliverableOutcomes: map[string]map[string]string{"review": {"ux": NodeConclusionPassed}}},
+		"unknown outcome": {CompletedTaskDeliverableIDs: []string{"api"}, TaskDeliverableOutcomes: map[string]string{"api": "maybe"}},
+	} {
+		if err := validateTemplateSimulationDeliverableInput(input); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

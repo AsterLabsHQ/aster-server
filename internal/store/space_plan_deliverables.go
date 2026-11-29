@@ -36,8 +36,11 @@ type SpacePlanDeliverableGeneration struct {
 	// Conditions on the source work item's values decide, when it is created, whether this
 	// deliverable is generated. Every condition must match.
 	Conditions []SpaceNodeCondition `json:"conditions,omitempty"`
-	// RequireConclusion also gates completion on the deliverable's latest overall conclusion:
-	// not_failed accepts passed or neutral, passed accepts only passed.
+	// ConclusionNodeID names the node of the deliverable's workflow whose current overall conclusion
+	// is the deliverable's conclusion, so parallel or repeated reviews cannot make it ambiguous.
+	ConclusionNodeID string `json:"conclusionNodeId,omitempty"`
+	// RequireConclusion also gates completion on that conclusion: not_failed accepts passed or
+	// neutral, passed accepts only passed.
 	RequireConclusion string `json:"requireConclusion,omitempty"`
 }
 
@@ -88,7 +91,8 @@ func normalizePlanDeliverableGenerationInputs(entry *SpacePlanDeliverableGenerat
 }
 
 // checkPlanDeliverableGenerationConditions requires each condition to name a field of the source
-// type and a value that field accepts.
+// type and a value that field accepts. Like a node branch, a condition cannot read a restricted
+// field: whether the deliverable exists, and whether it gates the node, would reveal the value.
 func checkPlanDeliverableGenerationConditions(config SpaceConfiguration, source SpaceType, entry SpacePlanDeliverableGeneration) error {
 	if len(entry.Conditions) == 0 {
 		return nil
@@ -99,19 +103,25 @@ func checkPlanDeliverableGenerationConditions(config SpaceConfiguration, source 
 		if !bound || validateRecordFieldValue(field, condition.Equals) != nil {
 			return invalid("invalid_space_plan_deliverable_condition", "生成条件须引用来源工作项类型已绑定的字段及其有效取值")
 		}
+		if slices.ContainsFunc(source.FieldBindings, func(binding SpaceFieldBinding) bool {
+			return binding.FieldID == condition.FieldID && binding.hasReadRestrictions()
+		}) {
+			return invalid("restricted_plan_deliverable_condition_field", "交付物生成条件不能使用读取权限受限的字段")
+		}
 	}
 	return nil
 }
 
-// checkPlanDeliverableConclusionWorkflow requires the deliverable's workflow to be able to reach
-// the required conclusion, so the gate cannot block the source node forever.
+// checkPlanDeliverableConclusionWorkflow requires the conclusion node to be a node of the
+// deliverable's workflow that concludes, and able to give the required conclusion so the gate
+// cannot block the source node forever.
 func checkPlanDeliverableConclusionWorkflow(workflow SpaceWorkflow, entry SpacePlanDeliverableGeneration) error {
-	if entry.RequireConclusion == "" {
+	if entry.ConclusionNodeID == "" {
 		return nil
 	}
 	if workflow.NodeFlow != nil {
 		for _, node := range workflow.NodeFlow.Nodes {
-			if node.Conclusion == nil {
+			if node.ID != entry.ConclusionNodeID || node.Conclusion == nil {
 				continue
 			}
 			for _, option := range node.Conclusion.Options {
@@ -122,7 +132,7 @@ func checkPlanDeliverableConclusionWorkflow(workflow SpaceWorkflow, entry SpaceP
 		}
 	}
 	return invalid("invalid_space_plan_deliverable_conclusion",
-		fmt.Sprintf("交付物「%s」要求结论，其流程须包含能给出该结论的节点完成结论", entry.Title))
+		fmt.Sprintf("交付物「%s」的结论节点须为其流程中配置了完成结论、且能给出所要求结论的节点", entry.Title))
 }
 
 func planDeliverableConclusionAccepts(requirement, outcome string) bool {
@@ -178,11 +188,14 @@ func normalizeSpacePlanDeliverables(config **SpacePlanDeliverables) error {
 		if err := normalizePlanDeliverableGenerationInputs(entry); err != nil {
 			return err
 		}
+		if entry.ConclusionNodeID != "" && (!configIdentifier.MatchString(entry.ConclusionNodeID) || entry.WorkflowID == "") {
+			return invalid("invalid_space_plan_deliverable_conclusion", "交付物结论节点须使用有效节点标识，并指定交付物流程")
+		}
 		switch entry.RequireConclusion {
 		case "":
 		case PlanDeliverableConclusionNotFailed, PlanDeliverableConclusionPassed:
-			if !entry.RequireCompletion || entry.WorkflowID == "" {
-				return invalid("invalid_space_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程")
+			if !entry.RequireCompletion || entry.ConclusionNodeID == "" {
+				return invalid("invalid_space_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程中的结论节点")
 			}
 		default:
 			return invalid("invalid_space_plan_deliverable_conclusion", "交付物结论要求须为未失败或已通过")

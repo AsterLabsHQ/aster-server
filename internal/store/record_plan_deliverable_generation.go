@@ -112,9 +112,9 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO record_plan_generated_deliverables
 		(tenant_id,project_id,source_id,source_node_id,source_workflow_id,source_workflow_epoch,binding_id,
-		 source_config_revision,deliverable_id,requires_completion)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
-		binding.ID, source.configRevision, created.ID, binding.RequireCompletion); err != nil {
+		 source_config_revision,deliverable_id,requires_completion,conclusion_node_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
+		binding.ID, source.configRevision, created.ID, binding.RequireCompletion, binding.ConclusionNodeID); err != nil {
 		return err
 	}
 	created.deliverableBudget = remaining
