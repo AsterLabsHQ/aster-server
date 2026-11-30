@@ -33,6 +33,11 @@ func (s *Store) RestoreProjectDefinitionDraft(ctx context.Context, actor Princip
 	}
 	draft := ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: current,
 		RestoredFromRevision: source.Revision, Configuration: source.Configuration}
+	// An explicit restore starts a different publication and discards the
+	// template content staged for the replaced draft.
+	if err := scope.deleteProjectTemplateUpgradeDraft(ctx, input.Revision); err != nil {
+		return ProjectDefinitionDraft{}, err
+	}
 	if err := scope.persistProjectDefinitionDraft(ctx, &draft); err != nil {
 		return ProjectDefinitionDraft{}, err
 	}

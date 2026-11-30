@@ -346,6 +346,11 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	if err != nil {
 		return Project{}, err
 	}
+	if result.TemplateRevision > 0 {
+		if err := scope.saveProjectTemplateBindings(ctx, viewIDs, input.GroupMappings); err != nil {
+			return Project{}, err
+		}
+	}
 	for i := range config.Modules {
 		config.Modules[i].DefaultViewID = viewIDs[config.Modules[i].DefaultViewID]
 	}

@@ -28,15 +28,19 @@ type ProjectDefinitionPublishPreview struct {
 	Issues               []ProjectDefinitionPublishIssue      `json:"issues"`
 	IssuesTruncated      bool                                 `json:"issuesTruncated,omitempty"`
 	PreviewHash          string                               `json:"previewHash,omitempty"`
+	TemplateUpgrade      *ProjectDefinitionTemplateUpgrade    `json:"templateUpgrade,omitempty"`
+	upgradeSnapshot      json.RawMessage
 }
 
 type projectDefinitionPublication struct {
 	// invalid is the draft's own validation failure. Other issues are conflicts with the project.
-	invalid           error
-	previous          ProjectConfig
-	next              ProjectConfig
-	roleDefaultLimits map[string]int
-	crossSpaceFields  *crossSpaceFieldAdoption
+	invalid              error
+	previous             ProjectConfig
+	next                 ProjectConfig
+	roleDefaultLimits    map[string]int
+	crossSpaceFields     *crossSpaceFieldAdoption
+	upgrade              *projectTemplateUpgradeDraft
+	upgradePreviousViews []SavedView
 }
 
 func newProjectDefinitionPublishPreview(draft ProjectDefinitionDraft) *ProjectDefinitionPublishPreview {
@@ -104,7 +108,8 @@ func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft 
 		Tenant, Member string
 		Draft          SpaceConfiguration
 		Preview        ProjectDefinitionPublishPreview
-	}{actor.TenantID, actor.MemberID, draft, *preview})
+		Upgrade        json.RawMessage `json:",omitempty"`
+	}{actor.TenantID, actor.MemberID, draft, *preview, preview.upgradeSnapshot})
 	if err != nil {
 		return err
 	}
@@ -158,6 +163,15 @@ func (preview *ProjectDefinitionPublishPreview) check(err error, location Templa
 
 func (scope configScope) planProjectDefinitionPublication(ctx context.Context, draft ProjectDefinitionDraft,
 	preview *ProjectDefinitionPublishPreview) (projectDefinitionPublication, error) {
+	upgrade, err := loadProjectTemplateUpgradeDraft(ctx, scope, draft.Revision)
+	if err != nil {
+		return projectDefinitionPublication{}, err
+	}
+	return planProjectDefinitionPublicationForUpgrade(ctx, scope, draft, preview, upgrade)
+}
+
+func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope configScope, draft ProjectDefinitionDraft,
+	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft) (projectDefinitionPublication, error) {
 	var plan projectDefinitionPublication
 	var spaceID string
 	if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`,
@@ -211,7 +225,22 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 	next := materializeProjectDefinition(target)
 	next.Revision, next.Modules, next.RecordNumberSeries = revision, previous.Modules, previous.RecordNumberSeries
 	next.AutomationTemplates = previous.AutomationTemplates
-	next.TaskTemplates, err = materializeTaskTemplateResources(previous.TaskTemplates, &draft.Configuration, true)
+	tasks := previous.TaskTemplates
+	if upgrade != nil {
+		if draft.BaseProjectRevision != upgrade.BaseProjectRevision {
+			return plan, preview.check(staleProjectTemplateUpgradeDraft(), TemplatePublicationLocation{})
+		}
+		preview.TemplateUpgrade = projectDefinitionTemplateUpgrade(upgrade)
+		preview.upgradeSnapshot, err = upgrade.Contents.snapshot()
+		if err != nil {
+			return plan, err
+		}
+		next.Modules = upgrade.Contents.config.Modules
+		next.RecordNumberSeries = upgrade.Contents.config.RecordNumberSeries
+		next.AutomationTemplates = upgrade.Contents.config.AutomationTemplates
+		tasks = upgrade.Contents.config.TaskTemplates
+	}
+	next.TaskTemplates, err = materializeTaskTemplateResources(tasks, &draft.Configuration, true)
 	if err != nil {
 		return plan, preview.check(err, TemplatePublicationLocation{})
 	}
@@ -219,7 +248,17 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 	if err != nil {
 		return plan, preview.check(err, TemplatePublicationLocation{})
 	}
-	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: projectRoleDefaultKeyLimits(&target)}
+	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: projectRoleDefaultKeyLimits(&target), upgrade: upgrade}
+	if upgrade != nil {
+		plan.upgradePreviousViews, err = readTemplateUpgradeProjectViews(ctx, scope)
+		if err != nil {
+			return plan, err
+		}
+		err = checkTemplateUpgradeViewRevisions(plan.upgradePreviousViews, upgrade.ViewBaseRevisions)
+		if err != nil {
+			return plan, preview.check(err, TemplatePublicationLocation{})
+		}
+	}
 	plan.crossSpaceFields, err = scope.planCrossSpaceFieldAdoption(ctx, target)
 	if err := preview.check(err, TemplatePublicationLocation{}); err != nil {
 		return plan, err
@@ -232,10 +271,16 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 	previous, next := plan.previous, plan.next
 	checks := []func() error{
 		func() error { return scope.checkCompatibility(ctx, previous, next) },
-		func() error { return scope.checkModuleDefaultViews(ctx, previous, next) },
-		func() error { return scope.checkDefinitionViews(ctx, previous, next, prior, target) },
 		func() error { return validateTaskTemplateCreateForms(*target, next.TaskTemplates) },
 		func() error { return validateAutomationTemplates(next.AutomationTemplates, next.Types, target) },
+	}
+	if plan.upgrade != nil {
+		checks = append(checks, func() error { return scope.checkTemplateUpgradeViews(ctx, plan, prior, target) })
+	} else {
+		// Keep the regular publication checks and their issue order.
+		checks = slices.Insert(checks, 1,
+			func() error { return scope.checkModuleDefaultViews(ctx, previous, next) },
+			func() error { return scope.checkDefinitionViews(ctx, previous, next, prior, target) })
 	}
 	for _, check := range checks {
 		if err := preview.check(check(), TemplatePublicationLocation{}); err != nil {

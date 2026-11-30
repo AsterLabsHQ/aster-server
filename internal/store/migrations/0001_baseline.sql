@@ -3949,6 +3949,9 @@ ALTER TABLE ONLY project_cross_space_field_bindings
 ALTER TABLE ONLY project_definition_drafts
     ADD CONSTRAINT project_definition_drafts_pkey PRIMARY KEY (tenant_id, project_id);
 
+ALTER TABLE ONLY project_definition_drafts
+    ADD CONSTRAINT project_definition_drafts_identity UNIQUE (tenant_id, project_id, revision);
+
 ALTER TABLE ONLY project_members
     ADD CONSTRAINT project_members_pkey PRIMARY KEY (tenant_id, project_id, member_id);
 
@@ -5080,6 +5083,32 @@ ALTER TABLE ONLY projects
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_template_revision_fk FOREIGN KEY (tenant_id, template_id, template_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
+
+CREATE TABLE project_template_project_bindings (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    view_ids jsonb NOT NULL CHECK (jsonb_typeof(view_ids) = 'object'),
+    group_mappings jsonb NOT NULL CHECK (jsonb_typeof(group_mappings) = 'object'),
+    PRIMARY KEY (tenant_id, project_id),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id)
+);
+
+CREATE TABLE project_template_upgrade_drafts (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    draft_revision bigint NOT NULL CHECK (draft_revision > 0),
+    template_id text NOT NULL,
+    template_revision bigint NOT NULL CHECK (template_revision > 0),
+    base_project_revision bigint NOT NULL CHECK (base_project_revision > 0),
+    snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot -> 'definition') IS NOT DISTINCT FROM 'object'),
+    conflicts jsonb NOT NULL CHECK (jsonb_typeof(conflicts) = 'array'),
+    view_ids jsonb NOT NULL CHECK (jsonb_typeof(view_ids) = 'object'),
+    view_base_revisions jsonb NOT NULL CHECK (jsonb_typeof(view_base_revisions) = 'object'),
+    PRIMARY KEY (tenant_id, project_id),
+    FOREIGN KEY (tenant_id, project_id, draft_revision) REFERENCES project_definition_drafts(tenant_id, project_id, revision) ON UPDATE CASCADE ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, base_project_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision),
+    FOREIGN KEY (tenant_id, template_id, template_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision)
+);
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id);

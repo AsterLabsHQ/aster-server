@@ -9,11 +9,12 @@ import (
 )
 
 type ProjectDefinitionDraft struct {
-	ProjectID            string             `json:"projectId"`
-	Revision             int64              `json:"revision"`
-	BaseProjectRevision  int64              `json:"baseProjectRevision"`
-	RestoredFromRevision int64              `json:"restoredFromRevision,omitempty"`
-	Configuration        SpaceConfiguration `json:"configuration"`
+	ProjectID            string                            `json:"projectId"`
+	Revision             int64                             `json:"revision"`
+	BaseProjectRevision  int64                             `json:"baseProjectRevision"`
+	RestoredFromRevision int64                             `json:"restoredFromRevision,omitempty"`
+	Configuration        SpaceConfiguration                `json:"configuration"`
+	TemplateUpgrade      *ProjectDefinitionTemplateUpgrade `json:"templateUpgrade,omitempty"`
 }
 
 type SaveProjectDefinitionDraftInput struct {
@@ -42,6 +43,9 @@ func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, pro
 	if errors.Is(err, sql.ErrNoRows) {
 		draft.BaseProjectRevision = current
 		draft.Configuration, err = seedProjectDefinitionDraft(ctx, tx, actor.TenantID, projectID, current)
+	} else if err == nil {
+		scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
+		err = scope.addProjectDefinitionTemplateUpgrade(ctx, &draft)
 	}
 	if err != nil {
 		return ProjectDefinitionDraft{}, err
@@ -97,6 +101,9 @@ func (s *Store) SaveProjectDefinitionDraft(ctx context.Context, actor Principal,
 	draft := ProjectDefinitionDraft{ProjectID: projectID, Revision: input.Revision + 1, BaseProjectRevision: current,
 		RestoredFromRevision: origin, Configuration: input.Configuration}
 	if err := scope.persistProjectDefinitionDraft(ctx, &draft); err != nil {
+		return ProjectDefinitionDraft{}, err
+	}
+	if err := scope.addProjectDefinitionTemplateUpgrade(ctx, &draft); err != nil {
 		return ProjectDefinitionDraft{}, err
 	}
 	return draft, tx.Commit()
@@ -181,6 +188,15 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	if err != nil {
 		return ProjectConfig{}, err
 	}
+	next, err := scope.publishProjectDefinitionDraft(ctx, actor, draft, input.PreviewHash, false)
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	return next, tx.Commit()
+}
+
+func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, actor Principal, draft ProjectDefinitionDraft,
+	previewHash string, automatic bool) (ProjectConfig, error) {
 	// Publication runs the same checks as the preview, so a blocked publication reports the
 	// preview's first issue whether or not a preview was confirmed.
 	preview := newProjectDefinitionPublishPreview(draft)
@@ -200,13 +216,19 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 		issue := preview.Issues[0]
 		return ProjectConfig{}, conflict(issue.Code, issue.Message)
 	}
-	if input.PreviewHash != "" && input.PreviewHash != preview.PreviewHash {
+	if automatic && plan.upgrade == nil {
+		return ProjectConfig{}, staleProjectDefinitionDraft()
+	}
+	if plan.upgrade != nil && len(plan.upgrade.Conflicts) != 0 && (automatic || previewHash == "") {
+		return ProjectConfig{}, conflict("template_upgrade_confirmation_required", "请核对模板升级草稿的冲突并确认预览后再发布")
+	}
+	if previewHash != "" && previewHash != preview.PreviewHash {
 		return ProjectConfig{}, staleProjectDefinitionPreview()
 	}
-	if err := scope.persistProjectDefinition(ctx, actor, draft, plan, confirmation); err != nil {
+	if err := scope.persistProjectDefinition(ctx, actor, draft, plan, projectDefinitionConfirmation(actor.MemberID, previewHash)); err != nil {
 		return ProjectConfig{}, err
 	}
-	return plan.next, tx.Commit()
+	return plan.next, nil
 }
 
 func staleProjectDefinitionBase() error {
@@ -221,6 +243,11 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 	plan projectDefinitionPublication, confirmation string) error {
 	revision := plan.next.Revision
 	publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision, confirmation: confirmation}
+	if plan.upgrade != nil {
+		if err := scope.writeTemplateUpgradeViews(ctx, actor, plan.upgrade.Contents.views, plan.upgradePreviousViews); err != nil {
+			return err
+		}
+	}
 	if err := scope.persist(ctx, plan.previous, plan.next, draft.Configuration, publication); err != nil {
 		return err
 	}
@@ -234,7 +261,13 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 		WHERE (tenant_id, project_id) = ($1, $2)`, revision); err != nil {
 		return err
 	}
-	data := map[string]int64{"revision": revision}
+	data := map[string]any{"revision": revision}
+	if plan.upgrade != nil {
+		if err := scope.finishProjectTemplateUpgrade(ctx, actor, draft.Revision, plan.upgrade, plan.upgradePreviousViews); err != nil {
+			return err
+		}
+		data["templateId"], data["templateRevision"] = plan.upgrade.TemplateID, plan.upgrade.TemplateRevision
+	}
 	if draft.RestoredFromRevision > 0 {
 		data["restoredFromRevision"] = draft.RestoredFromRevision
 	}

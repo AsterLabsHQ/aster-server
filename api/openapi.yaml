@@ -3838,13 +3838,13 @@ paths:
         An authorized retry with the same draft and base revisions returns the original
         publication. Publication updates the draft's base project revision and retains
         its draft revision. Project-owned definitions can declare cross-space fields.
-        Existing cross-space record links or field bindings under another definition
-        source must be removed before switching sources. Revoke the active cross-space
-        relation before removing the type or workflow granted to a project-owned endpoint.
+        Revoke the active cross-space relation before removing the type or workflow
+        granted to a project-owned endpoint.
         If supplied, previewHash confirms a publishable preview for the same member,
         draft revision, base project revision, and current publication impact. A retry
         carrying a hash must use the hash that the same member verified in the original
-        publication. Clients may omit the hash and publish using the two revisions.
+        publication. A template upgrade draft with recorded conflicts requires this
+        confirmation. Other drafts can publish using the two revisions.
       requestBody:
         required: true
         content:
@@ -3975,8 +3975,9 @@ paths:
         Requires a member who administers the project or its space. Supply the current
         draft revision and current project configuration revision to replace the draft
         with the selected release. Use draft revision 0 when the project has no saved
-        draft. The new draft records its source release. The regular publication
-        operation validates and applies this draft to the live project.
+        draft. The new draft records its source release. Replacing a draft discards
+        any staged template upgrade attached to it. The regular publication operation
+        validates and applies this draft to the live project.
       requestBody:
         required: true
         content:
@@ -4728,6 +4729,85 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/templates/{templateId}/upgrade-projects:
+    parameters:
+      - $ref: '#/components/parameters/ProjectTemplateId'
+    get:
+      operationId: listProjectTemplateUpgradeProjects
+      tags: [Templates]
+      summary: List projects that can be selected for a template upgrade
+      description: Lists only projects derived from this published custom template that the current member can manage. The project revision and source template revision are separate.
+      responses:
+        '200':
+          description: Candidate projects visible to the caller.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ProjectTemplateUpgradeProject' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/templates/{templateId}/upgrade-projects:preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectTemplateId'
+    post:
+      operationId: previewProjectTemplateUpgrade
+      tags: [Templates]
+      summary: Preview merging a template release into selected projects
+      description: Uses each project's recorded source template release as the common base, independently compares it to the current project and target template release, and reports per-project changes, conflicts, and blockers without writing drafts. The preview hash binds the selection, target release, resolutions, and current configuration state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectTemplateUpgradeInput' }
+      responses:
+        '200':
+          description: Per-project upgrade preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTemplateUpgradeResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/templates/{templateId}/upgrade-projects:apply:
+    parameters:
+      - $ref: '#/components/parameters/ProjectTemplateId'
+    post:
+      operationId: applyProjectTemplateUpgrade
+      tags: [Templates]
+      summary: Create upgrade drafts or publish conflict-free changes
+      description: Confirms the preview after checking project permissions and revisions again. Upgrades are limited to the selected projects and their configuration. A project advances its source template revision only when the draft is published. Existing work items retain their current workflow snapshots.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyProjectTemplateUpgradeInput' }
+      responses:
+        '200':
+          description: Outcome for each selected project.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTemplateUpgradeResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/workspace:
     parameters:
@@ -13790,6 +13870,97 @@ components:
           maxItems: 1670
           items: { $ref: '#/components/schemas/ProjectTemplateImportRename' }
           description: At most one decision per source component in the selected dependency closure.
+    ProjectTemplateUpgradeProject:
+      type: object
+      required: [projectId, name, sourceRevision, projectRevision]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        sourceRevision: { $ref: '#/components/schemas/Revision' }
+        projectRevision: { $ref: '#/components/schemas/Revision' }
+    ProjectTemplateUpgradeOptions:
+      type: object
+      required: [projects]
+      properties:
+        templateRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Target published revision. Omit or set to zero to select the latest release.
+        projects:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Each project identifier may appear only once.
+          items:
+            type: object
+            required: [projectId]
+            additionalProperties: false
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              resolutions:
+                type: object
+                maxProperties: 1670
+                propertyNames: { type: string, minLength: 1, maxLength: 1024 }
+                additionalProperties: { type: string, enum: [project, template] }
+                description: Decisions keyed by the change identifiers in a preview. Conflicts retain the existing project value unless an explicit choice takes the template value. Protected removals cannot be selected.
+    ProjectTemplateUpgradeInput:
+      allOf:
+        - $ref: '#/components/schemas/ProjectTemplateUpgradeOptions'
+      unevaluatedProperties: false
+    ApplyProjectTemplateUpgradeInput:
+      allOf:
+        - $ref: '#/components/schemas/ProjectTemplateUpgradeOptions'
+        - type: object
+          required: [previewHash]
+          properties:
+            previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+            publishConflictFree: { type: boolean, default: false, description: Publish validated changes immediately for projects without unresolved conflicts. }
+      unevaluatedProperties: false
+    ProjectTemplateUpgradeChange:
+      type: object
+      required: [id, section, objectId, name, action, fields]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 1024 }
+        section: { type: string }
+        objectId: { type: string }
+        name: { type: string }
+        action: { type: string, enum: [add, update, remove, preserve, conflict] }
+        resolution: { type: string, enum: [project, template] }
+        protected: { type: boolean }
+        fields:
+          type: array
+          items: { type: string }
+    ProjectTemplateUpgradeEntry:
+      type: object
+      required: [projectId, status, changes, issues]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        sourceRevision: { $ref: '#/components/schemas/Revision' }
+        projectRevision: { $ref: '#/components/schemas/Revision' }
+        draftRevision: { $ref: '#/components/schemas/Revision' }
+        status: { type: string, enum: [ready, conflicts, blocked, unchanged, drafted, published] }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectTemplateUpgradeChange' }
+        issues:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string }
+              message: { type: string }
+    ProjectTemplateUpgradeResult:
+      type: object
+      required: [templateId, templateRevision, projects]
+      properties:
+        templateId: { $ref: '#/components/schemas/Id' }
+        templateRevision: { $ref: '#/components/schemas/Revision' }
+        previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        projects:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectTemplateUpgradeEntry' }
     ProjectTemplateImportInput:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateImportOptions'
@@ -13918,6 +14089,17 @@ components:
           maxItems: 50
           description: Replace the template's numbering definitions. Omit to preserve them or pass an empty array to clear them. Each work item type can occur in at most one series.
           items: { $ref: '#/components/schemas/RecordNumberSeries' }
+    ProjectDefinitionTemplateUpgrade:
+      type: object
+      additionalProperties: false
+      required: [templateId, templateRevision, conflicts]
+      properties:
+        templateId: { $ref: '#/components/schemas/Id' }
+        templateRevision: { $ref: '#/components/schemas/Revision' }
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectTemplateUpgradeChange' }
+          description: Conflicts to review before confirming publication of the pending upgrade.
     ProjectDefinitionDraft:
       type: object
       additionalProperties: false
@@ -13939,6 +14121,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
             - required: [revision]
+        templateUpgrade: { $ref: '#/components/schemas/ProjectDefinitionTemplateUpgrade' }
     SaveProjectDefinitionDraft:
       type: object
       additionalProperties: false
@@ -13966,7 +14149,7 @@ components:
         previewHash:
           type: string
           pattern: '^[0-9a-f]{64}$'
-          description: Confirmation hash from a publishable preview for the same member and revisions.
+          description: Confirmation hash from a publishable preview for the same member and revisions. Required if the pending template upgrade has recorded conflicts.
     ProjectDefinitionSimulationInput:
       allOf:
         - $ref: '#/components/schemas/DefinitionSimulationInput'
@@ -14012,6 +14195,7 @@ components:
         restoredFromRevision:
           $ref: '#/components/schemas/Revision'
           description: Project definition release from which the draft was restored.
+        templateUpgrade: { $ref: '#/components/schemas/ProjectDefinitionTemplateUpgrade' }
         canPublish: { type: boolean }
         changes:
           type: array
