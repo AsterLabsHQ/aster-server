@@ -115,7 +115,10 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 
 	migrationPredecessor := createStatusTask("待同时迁移的前置任务")
 	migrationDependent := createStatusTask("待完成的迁移任务")
+	migrationSuccessor := createStatusTask("间接依赖的迁移任务")
+	independentMigration := createStatusTask("不依赖其他任务的迁移")
 	addFinishDependency(migrationDependent, migrationPredecessor)
+	addFinishDependency(migrationSuccessor, migrationDependent)
 	beforeAdoption, err := repo.Config(ctx, actor, project.ID)
 	must(t, err)
 	v2Config := v1.Configuration
@@ -137,17 +140,40 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("workflow migration allowed early completion: %+v", preview)
 	}
-	input.Records = append(input.Records, store.RecordWorkflowMigrationRecordInput{
-		RecordID: migrationPredecessor.ID, ExpectedRevision: migrationPredecessor.Revision, TargetStatusID: "closed",
-	})
+	input.Records = []store.RecordWorkflowMigrationRecordInput{
+		{RecordID: migrationSuccessor.ID, ExpectedRevision: migrationSuccessor.Revision, TargetStatusID: "closed"},
+		input.Records[0],
+		{RecordID: migrationPredecessor.ID, ExpectedRevision: migrationPredecessor.Revision, TargetStatusID: "closed"},
+		{RecordID: independentMigration.ID, ExpectedRevision: independentMigration.Revision, TargetStatusID: "closed"},
+	}
 	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
 	must(t, err)
 	if !preview.CanApply {
 		t.Fatalf("migration failed to use predecessor's planned completion: %+v", preview)
 	}
+	editedTitle := "前置任务在预览后更新"
+	editedPredecessor, err := repo.UpdateRecord(ctx, actor, project.ID, migrationPredecessor.ID, store.UpdateRecordInput{
+		Revision: migrationPredecessor.Revision, Title: &editedTitle,
+	})
+	must(t, err)
+	partial, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
+	must(t, err)
+	if len(partial.Items) != 1 || partial.Items[0].ID != independentMigration.ID || partial.Items[0].Status != "closed" ||
+		len(partial.Outcomes) != 4 || partial.Outcomes[3].Status != "migrated" {
+		t.Fatalf("an independent selected migration should complete despite stale dependencies: %+v", partial)
+	}
+	for i, code := range []string{"task_predecessors_incomplete_for_finish", "task_predecessors_incomplete_for_finish", "stale_revision"} {
+		if partial.Outcomes[i].Status != "skipped" || len(partial.Outcomes[i].Issues) != 1 || partial.Outcomes[i].Issues[0].Code != code {
+			t.Fatalf("selected dependency did not block the outcome: %+v", partial)
+		}
+	}
+	input.Records = input.Records[:3]
+	input.Records[2].ExpectedRevision = editedPredecessor.Revision
+	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
+	must(t, err)
 	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
 	must(t, err)
-	if len(migrated.Items) != 2 || migrated.Items[0].Status != "closed" || migrated.Items[1].Status != "closed" {
-		t.Fatalf("batch did not complete both tasks atomically: %+v", migrated)
+	if len(migrated.Items) != 3 || slices.ContainsFunc(migrated.Items, func(item store.Record) bool { return item.Status != "closed" }) {
+		t.Fatalf("batch did not complete the selected task dependency chain atomically: %+v", migrated)
 	}
 }

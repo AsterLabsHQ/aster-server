@@ -15,6 +15,7 @@ type ProjectDefinitionReleaseSummary struct {
 	RestoredFromRevision int64     `json:"restoredFromRevision,omitempty"`
 	PublishedAt          time.Time `json:"publishedAt"`
 	IsCurrent            bool      `json:"isCurrent"`
+	WorkflowUpgradeState string    `json:"workflowUpgradeState,omitempty"`
 }
 
 type ProjectDefinitionReleasePage struct {
@@ -52,7 +53,9 @@ func projectDefinitionRevisionSQL(tenantID, projectID, projectRevision string) s
 }
 
 const projectDefinitionReleaseSummaryColumns = `revision, COALESCE(definition_draft_revision, 0), revision - 1,
-	COALESCE(restored_from_revision, 0), published_at`
+	COALESCE(restored_from_revision, 0), published_at, COALESCE((SELECT job.state FROM project_workflow_upgrade_jobs job
+		WHERE (job.tenant_id,job.project_id,job.definition_revision)
+		=(project_config_revisions.tenant_id,project_config_revisions.project_id,project_config_revisions.revision)), '')`
 
 // currentProjectDefinitionRevision returns the definition version a configuration revision runs on.
 func currentProjectDefinitionRevision(ctx context.Context, tx *sql.Tx, tenantID, projectID string, projectRevision int64) (int64, error) {
@@ -94,7 +97,8 @@ func (s *Store) ProjectDefinitionReleases(ctx context.Context, actor Principal, 
 	}
 	items, err := queryRows(ctx, tx, func(row scanner) (ProjectDefinitionReleaseSummary, error) {
 		var item ProjectDefinitionReleaseSummary
-		err := row.Scan(&item.Revision, &item.DraftRevision, &item.BaseProjectRevision, &item.RestoredFromRevision, &item.PublishedAt)
+		err := row.Scan(&item.Revision, &item.DraftRevision, &item.BaseProjectRevision, &item.RestoredFromRevision,
+			&item.PublishedAt, &item.WorkflowUpgradeState)
 		item.PublishedAt = item.PublishedAt.UTC()
 		item.IsCurrent = item.Revision == current
 		return item, err
@@ -137,7 +141,8 @@ func loadProjectDefinitionRelease(ctx context.Context, tx *sql.Tx, tenantID, pro
 	var snapshot []byte
 	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionReleaseSummaryColumns+`, definition FROM project_config_revisions
 		WHERE (tenant_id, project_id, revision) = ($1, $2, $3) AND `+projectDefinitionVersionSQL, tenantID, projectID, revision).
-		Scan(&release.Revision, &release.DraftRevision, &release.BaseProjectRevision, &release.RestoredFromRevision, &release.PublishedAt, &snapshot)
+		Scan(&release.Revision, &release.DraftRevision, &release.BaseProjectRevision, &release.RestoredFromRevision,
+			&release.PublishedAt, &release.WorkflowUpgradeState, &snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectDefinitionRelease{}, missing("project_definition_release_not_found", "项目定义版本不存在或无法访问")
 	}

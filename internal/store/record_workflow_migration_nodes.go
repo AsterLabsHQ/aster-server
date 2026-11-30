@@ -242,6 +242,7 @@ func recordWorkflowMigratedNodeState(id, start string, graph recordNodeGraph, st
 
 func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapshot, from, to SpaceWorkflowNode, origin RecordNodeAttempt) bool {
 	if hasRequiredMigrationNodeDeliverables(to) || (to.RequireActualWorkTime && !from.RequireActualWorkTime) ||
+		(to.Restricted && !from.Restricted) ||
 		!sameDefinition(from.Conclusion, to.Conclusion) {
 		return false
 	}
@@ -329,6 +330,9 @@ func validateRecordWorkflowMigrationCompletion(flow recordFlowSnapshot, node Spa
 	if node.Conclusion != nil {
 		// Migration cannot record the owners' conclusions; the node is confirmed in the new flow.
 		return conflict("workflow_migration_node_conclusion_required", "节点「"+node.Name+"」须由负责人填写完成结论，不能在迁移时直接完成")
+	}
+	if node.Completion == "all" || node.Restricted {
+		return conflict("workflow_migration_node_approval_required", "节点「"+node.Name+"」须由负责人审批，不能在迁移时直接完成")
 	}
 	if node.FormID == "" {
 		return nil

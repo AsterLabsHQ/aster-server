@@ -19,6 +19,7 @@ func workflowJobsRunInline(value string) (bool, error) {
 type workflowJobRepository interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
 	RunNextCrossSpaceSync(context.Context) (bool, error)
+	RunNextProjectWorkflowUpgrade(context.Context) (bool, error)
 }
 
 func startWorkflowJobs(parent context.Context, jobs workflowJobRepository) func() {
@@ -29,6 +30,9 @@ func startWorkflowJobs(parent context.Context, jobs workflowJobRepository) func(
 	})
 	workers.Go(func() {
 		runProjectRecordWorker(ctx, "cross-space synchronization", jobs.RunNextCrossSpaceSync)
+	})
+	workers.Go(func() {
+		runProjectRecordWorker(ctx, "project workflow upgrades", jobs.RunNextProjectWorkflowUpgrade)
 	})
 	return func() {
 		cancel()

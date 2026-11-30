@@ -136,6 +136,7 @@ type Record struct {
 	FlowTransitions         []RecordFlowTransition          `json:"flowTransitions,omitempty"`
 	RoleDefinitions         []SpaceRole                     `json:"roleDefinitions,omitempty"`
 	HasNodeFlow             bool                            `json:"hasNodeFlow,omitempty"`
+	HasNewWorkflowVersion   bool                            `json:"hasNewWorkflowVersion"`
 	TaskTemplateApplication *CreatedTaskTemplateApplication `json:"taskTemplateApplication,omitempty"`
 	inactiveRoleIDs         []string
 	recoveredRevision       int64

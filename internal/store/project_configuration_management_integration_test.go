@@ -68,16 +68,18 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			})
 			blocked, err := repo.PreviewRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate)
 			must(t, err)
-			if len(blocked.Items) != 2 || blocked.CanApply || blocked.Items[1].Title != "" || len(blocked.Items[1].Issues) != 1 ||
+			if len(blocked.Items) != 2 || !blocked.CanApply || blocked.Items[1].Action != "blocked" ||
+				blocked.Items[1].Title != "" || len(blocked.Items[1].Issues) != 1 ||
 				blocked.Items[1].Issues[0].Code != "record_not_found" {
 				t.Fatalf("preview leaked or authorized the restricted work item: %+v", blocked)
 			}
 			_, err = repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate, preview.PreviewHash)
 			requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
-			result, err := repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, input, preview.PreviewHash)
+			result, err := repo.ApplyRecordWorkflowMigration(ctx, spaceAdmin, project.ID, withPrivate, blocked.PreviewHash)
 			must(t, err)
 			if len(result.Items) != 1 || result.Items[0].WorkflowID != "hotfix" ||
-				!slices.Equal(result.Items[0].RoleAssignments["qa"], []string{projectAdmin.MemberID}) {
+				!slices.Equal(result.Items[0].RoleAssignments["qa"], []string{projectAdmin.MemberID}) ||
+				len(result.Outcomes) != 2 || result.Outcomes[1].Status != "skipped" {
 				t.Fatalf("migration failed to persist the mapped role: %+v", result)
 			}
 		})

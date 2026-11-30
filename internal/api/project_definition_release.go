@@ -53,6 +53,35 @@ func (s service) projectDefinitionRelease(ctx kratoshttp.Context, actor store.Pr
 	return ctx.JSON(http.StatusOK, release)
 }
 
+func (s service) projectWorkflowUpgrade(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	revision, err := strconv.ParseInt(vars.Get("definitionRevision"), 10, 64)
+	if err != nil || revision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive project definition release revision")
+	}
+	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid project workflow upgrade parameters")
+	}
+	for name, entries := range values {
+		if len(entries) != 1 || (name != "after" && name != "limit") {
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated workflow upgrade parameter")
+		}
+	}
+	limit := 25
+	if values.Has("limit") {
+		limit, err = strconv.Atoi(values.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			return writeError(ctx, http.StatusBadRequest, "invalid_limit", "supply a limit from 1 to 100")
+		}
+	}
+	status, err := s.storage.ProjectWorkflowUpgrade(ctx, actor, vars.Get("projectId"), revision, values.Get("after"), limit)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, status)
+}
+
 func (s service) compareProjectDefinitionReleases(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[struct {
 		FromRevision int64 `json:"fromRevision"`

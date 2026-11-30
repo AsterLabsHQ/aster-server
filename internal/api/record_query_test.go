@@ -47,6 +47,12 @@ func TestRecordQueryTransport(t *testing.T) {
 		{"null line selector", http.MethodPost, "records:query", `{"businessLineFilter":{"lineIds":[null]}}`, http.StatusBadRequest},
 		{"unknown line selector", http.MethodPost, "records:query", `{"businessLineFilter":{"includeInactive":true}}`, http.StatusBadRequest},
 		{"nonboolean line option", http.MethodPost, "records:query", `{"businessLineFilter":{"includeUnassigned":"true"}}`, http.StatusBadRequest},
+		{"old workflows only", http.MethodGet, "records?hasNewWorkflowVersion=true", "", http.StatusOK},
+		{"current workflows only", http.MethodPost, "records:query", `{"hasNewWorkflowVersion":false}`, http.StatusOK},
+		{"invalid workflow selection", http.MethodGet, "records?hasNewWorkflowVersion=1", "", http.StatusBadRequest},
+		{"repeated workflow selection", http.MethodGet, "records?hasNewWorkflowVersion=true&hasNewWorkflowVersion=false", "", http.StatusBadRequest},
+		{"null workflow selection", http.MethodPost, "records:query", `{"hasNewWorkflowVersion":null}`, http.StatusBadRequest},
+		{"string workflow selection", http.MethodPost, "records:query", `{"hasNewWorkflowVersion":"true"}`, http.StatusBadRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data := &recordQueryTestStore{}
@@ -74,6 +80,11 @@ func TestRecordQueryTransport(t *testing.T) {
 			if test.name == "valid line filter" && (data.input.BusinessLineFilter == nil || data.input.BusinessLineID != "local" ||
 				!slices.Equal(data.input.BusinessLineFilter.RoutingKeys, []string{"studio"}) || !data.input.BusinessLineFilter.IncludeUnassigned) {
 				t.Fatalf("structured business line filter was dropped: %+v", data.input)
+			}
+			if test.name == "old workflows only" || test.name == "current workflows only" {
+				if want := test.name == "old workflows only"; data.input.HasNewWorkflowVersion == nil || *data.input.HasNewWorkflowVersion != want {
+					t.Fatalf("workflow version filter was dropped: %+v", data.input)
+				}
 			}
 		})
 	}

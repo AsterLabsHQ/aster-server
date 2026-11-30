@@ -2,21 +2,18 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
-
-	"github.com/google/uuid"
 )
 
 const maxRecordWorkflowMigrationBatch = 50
 
 type RecordWorkflowMigrationInput struct {
-	ExpectedConfigRevision int64                                `json:"expectedConfigRevision"`
-	Records                []RecordWorkflowMigrationRecordInput `json:"records"`
+	ExpectedConfigRevision int64                                 `json:"expectedConfigRevision"`
+	Records                []RecordWorkflowMigrationRecordInput  `json:"records"`
+	GroupMappings          []RecordWorkflowMigrationGroupMapping `json:"groupMappings,omitempty"`
 }
 
 type RecordWorkflowMigrationRecordInput struct {
@@ -70,14 +67,16 @@ type RecordWorkflowMigrationItem struct {
 }
 
 type RecordWorkflowMigrationPreview struct {
-	ProjectConfigRevision int64                         `json:"projectConfigRevision"`
-	Items                 []RecordWorkflowMigrationItem `json:"items"`
-	CanApply              bool                          `json:"canApply"`
-	PreviewHash           string                        `json:"previewHash,omitempty"`
+	ProjectConfigRevision int64                          `json:"projectConfigRevision"`
+	Items                 []RecordWorkflowMigrationItem  `json:"items"`
+	Groups                []RecordWorkflowMigrationGroup `json:"groups"`
+	CanApply              bool                           `json:"canApply"`
+	PreviewHash           string                         `json:"previewHash,omitempty"`
 }
 
 type RecordWorkflowMigrationResult struct {
-	Items []Record `json:"items"`
+	Items    []Record                         `json:"items"`
+	Outcomes []RecordWorkflowMigrationOutcome `json:"outcomes"`
 }
 
 type recordWorkflowMigrationScope struct {
@@ -86,6 +85,7 @@ type recordWorkflowMigrationScope struct {
 	config     int64
 	kinds      map[string]SpaceType
 	flows      map[string]SpaceWorkflow
+	groups     *recordWorkflowMigrationGroups
 }
 
 type recordWorkflowMigrationEntry struct {
@@ -114,9 +114,12 @@ func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Princi
 }
 
 func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput, previewHash string) (RecordWorkflowMigrationResult, error) {
-	hash, err := hex.DecodeString(previewHash)
-	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != previewHash {
-		return RecordWorkflowMigrationResult{}, invalid("invalid_workflow_migration_preview", "请提供有效的流程升级预览摘要")
+	if err := validateRecordWorkflowMigrationInput(input); err != nil {
+		return RecordWorkflowMigrationResult{}, err
+	}
+	itemHashes, err := parseWorkflowMigrationPreviewHash(previewHash, len(input.Records))
+	if err != nil {
+		return RecordWorkflowMigrationResult{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -127,12 +130,15 @@ func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principa
 	if err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}
-	preview, entries, err := scope.plan(ctx, input)
+	if err := scope.verifyWorkflowMigrationPreviewHash(input, previewHash, itemHashes); err != nil {
+		return RecordWorkflowMigrationResult{}, err
+	}
+	_, entries, err := scope.planWithGroups(ctx, input, true)
 	if err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}
-	if !preview.CanApply || preview.PreviewHash != previewHash {
-		return RecordWorkflowMigrationResult{}, conflict("stale_workflow_migration_preview", "有工作项或升级设置已变化，请重新预览")
+	if err := scope.skipChangedWorkflowMigrationEntries(ctx, input, entries, itemHashes); err != nil {
+		return RecordWorkflowMigrationResult{}, err
 	}
 	result, err := scope.apply(ctx, entries)
 	if err != nil {
@@ -182,12 +188,17 @@ func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) er
 		}
 		seen[item.RecordID] = true
 	}
-	return nil
+	return validateWorkflowMigrationGroupMappings(input.GroupMappings)
 }
 
 func (scope recordWorkflowMigrationScope) plan(ctx context.Context, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, []recordWorkflowMigrationEntry, error) {
+	return scope.planWithGroups(ctx, input, false)
+}
+
+func (scope recordWorkflowMigrationScope) planWithGroups(ctx context.Context, input RecordWorkflowMigrationInput, allowMissingGroups bool) (RecordWorkflowMigrationPreview, []recordWorkflowMigrationEntry, error) {
 	preview := RecordWorkflowMigrationPreview{ProjectConfigRevision: scope.config,
-		Items: make([]RecordWorkflowMigrationItem, 0, len(input.Records)), CanApply: true}
+		Items: make([]RecordWorkflowMigrationItem, 0, len(input.Records))}
+	scope.groups = newRecordWorkflowMigrationGroups(input.GroupMappings)
 	entries := make([]recordWorkflowMigrationEntry, 0, len(input.Records))
 	for _, item := range input.Records {
 		entry, err := scope.planEntry(ctx, item)
@@ -196,44 +207,54 @@ func (scope recordWorkflowMigrationScope) plan(ctx context.Context, input Record
 		}
 		entries = append(entries, entry)
 	}
+	preview.Groups = scope.groups.list()
+	if !allowMissingGroups && !scope.groups.allMappingsUsed() {
+		return RecordWorkflowMigrationPreview{}, nil, invalid("invalid_workflow_migration_group_mapping", "请选择当前预览中的升级分组")
+	}
+	scope.groups.requireSharedChoices(preview.Groups, entries)
 	if err := scope.checkBatchPredecessors(ctx, input, entries); err != nil {
 		return RecordWorkflowMigrationPreview{}, nil, err
 	}
 	for i := range entries {
 		entry := &entries[i]
 		if len(entry.item.Issues) != 0 {
-			entry.item.Action, preview.CanApply = "blocked", false
+			entry.item.Action = "blocked"
+		} else {
+			preview.CanApply = true
 		}
 		preview.Items = append(preview.Items, entry.item)
 	}
 	if !preview.CanApply {
 		return preview, entries, nil
 	}
-	body, err := json.Marshal(struct {
-		Tenant, Member, Project string
-		Input                   RecordWorkflowMigrationInput
-		Preview                 RecordWorkflowMigrationPreview
-	}{scope.access.actor.TenantID, scope.access.actor.MemberID, scope.access.projectID, input, preview})
+	itemHashes, err := workflowMigrationItemHashes(entries)
 	if err != nil {
 		return RecordWorkflowMigrationPreview{}, nil, err
 	}
-	digest := sha256.Sum256(body)
-	preview.PreviewHash = hex.EncodeToString(digest[:])
-	return preview, entries, nil
+	preview.PreviewHash, err = scope.workflowMigrationPreviewHash(input, itemHashes)
+	return preview, entries, err
 }
 
 func (scope recordWorkflowMigrationScope) checkBatchPredecessors(ctx context.Context, input RecordWorkflowMigrationInput, entries []recordWorkflowMigrationEntry) error {
-	after := make(map[string]Record, len(entries))
+	for {
+		changed, err := scope.checkBatchPredecessorPass(ctx, input, entries)
+		if err != nil || !changed {
+			return err
+		}
+	}
+}
+
+func (scope recordWorkflowMigrationScope) checkBatchPredecessorPass(ctx context.Context, input RecordWorkflowMigrationInput, entries []recordWorkflowMigrationEntry) (bool, error) {
 	plannedCategories := make(map[string]string, len(entries))
 	for _, entry := range entries {
-		after[entry.after.ID] = entry.after
-		if entry.item.Action == "migrate" && len(entry.item.Issues) == 0 {
+		if entry.canMigrate() {
 			plannedCategories[entry.after.ID] = statusCategory(entry.after.Workflow, entry.after.Status)
 		}
 	}
+	changed := false
 	for i := range entries {
 		entry := &entries[i]
-		if entry.item.Action != "migrate" {
+		if !entry.canMigrate() {
 			continue
 		}
 		prior := statusCategory(entry.before.Workflow, entry.before.Status)
@@ -242,8 +263,9 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessors(ctx context.Con
 		if checkFinish {
 			if err := requireTaskPlanDeliverablesCompletedWithStatuses(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, entry.before, plannedCategories); err != nil {
 				if err := entry.validationIssue(err); err != nil {
-					return err
+					return false, err
 				}
+				changed = true
 				continue
 			}
 		}
@@ -251,8 +273,9 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessors(ctx context.Con
 		if err := validatePlanActivityPredecessors(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID,
 			entry.before.ID, "", prior == "todo" && checkStart, checkFinish); err != nil {
 			if err := entry.validationIssue(err); err != nil {
-				return err
+				return false, err
 			}
+			changed = true
 			continue
 		}
 		if len(entry.before.PredecessorIDs) == 0 || (!checkStart && !checkFinish) {
@@ -260,31 +283,37 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessors(ctx context.Con
 		}
 		dependencies, err := loadTaskDependencies(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, entry.before.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, dependency := range dependencies {
 			if !checkTaskDependencyKind(dependency.Kind, checkStart, checkFinish) {
 				continue
 			}
-			predecessor, planned := after[dependency.PredecessorID]
+			category, planned := plannedCategories[dependency.PredecessorID]
 			if !planned {
-				predecessor, err = findRecordIncludingArchived(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, dependency.PredecessorID)
+				predecessor, err := findRecordIncludingArchived(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, dependency.PredecessorID)
 				if err != nil {
-					return err
+					if err := entry.validationIssue(err); err != nil {
+						return false, err
+					}
+					changed = true
+					break
 				}
+				category = statusCategory(predecessor.Workflow, predecessor.Status)
 			}
-			if statusCategory(predecessor.Workflow, predecessor.Status) != "done" {
+			if category != "done" {
 				issue := incompleteTaskDependency(dependency.Kind)
 				if dependency.Kind == taskDependencyFinishToStart {
 					entry.issue(issue.Code, "前置任务完成后才能按此方案升级任务流程")
 				} else {
 					entry.issue(issue.Code, issue.Message)
 				}
+				changed = true
 				break
 			}
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input RecordWorkflowMigrationRecordInput) (recordWorkflowMigrationEntry, error) {
@@ -384,6 +413,10 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		entry.issue("workflow_migration_has_plan_activity_dependencies", "升级前请先解除引用此流程节点的计划活动依赖")
 		return entry, nil
 	}
+	input, finish, err := scope.applyWorkflowMigrationGroupChoices(ctx, &entry, source, input)
+	if err != nil || len(entry.item.Issues) > 0 {
+		return entry, err
+	}
 	entry.after.RoleAssignments, entry.item.RoleChanges, err = planRecordWorkflowMigrationRoles(before, availableRoles, input.RoleMappings)
 	if err != nil {
 		err = entry.validationIssue(err)
@@ -399,6 +432,10 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		return entry, err
 	}
 	if len(entry.item.Issues) == 0 {
+		if finish && workflowStatusCategory(target.Statuses, entry.after.Status) != "done" {
+			entry.issue("workflow_migration_group_completion_blocked", "升级后仍有节点须处理，无法直接完成此工作项")
+			return entry, nil
+		}
 		target.apply(&entry.after, workflowID)
 		entry.after.Revision++
 		if source, required := scope.migrationDeliverableSource(entry); required {
@@ -497,12 +534,19 @@ func (entry *recordWorkflowMigrationEntry) validationIssue(err error) error {
 	return err
 }
 
+func (entry recordWorkflowMigrationEntry) canMigrate() bool {
+	return entry.item.Action == "migrate" && len(entry.item.Issues) == 0
+}
+
 func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []recordWorkflowMigrationEntry) (RecordWorkflowMigrationResult, error) {
-	batchID := uuid.NewString()
+	batchID, err := newSystemID()
+	if err != nil {
+		return RecordWorkflowMigrationResult{}, err
+	}
 	var completedTasks []string
 	var migratedIDs []string
 	for _, entry := range entries {
-		if entry.item.Action == "migrate" {
+		if entry.canMigrate() {
 			if err := scope.persistEntry(ctx, entry, batchID); err != nil {
 				return RecordWorkflowMigrationResult{}, err
 			}
@@ -513,7 +557,7 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 		}
 	}
 	for _, entry := range entries {
-		if entry.item.Action == "migrate" && enteredRecordDone(entry.before, entry.after) {
+		if entry.canMigrate() && enteredRecordDone(entry.before, entry.after) {
 			if err := requireTaskPlanDeliverablesCompleted(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, entry.before); err != nil {
 				return RecordWorkflowMigrationResult{}, err
 			}
@@ -527,10 +571,29 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 	if err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}
-	result := RecordWorkflowMigrationResult{Items: make([]Record, 0, len(entries))}
+	result := RecordWorkflowMigrationResult{
+		Items: make([]Record, 0, len(entries)), Outcomes: make([]RecordWorkflowMigrationOutcome, 0, len(entries)),
+	}
 	for _, entry := range entries {
+		outcome := RecordWorkflowMigrationOutcome{RecordID: entry.item.RecordID, Issues: spaceList(entry.item.Issues)}
+		switch {
+		case entry.canMigrate():
+			outcome.Status = "migrated"
+		case entry.item.Action == "unchanged" && len(entry.item.Issues) == 0:
+			outcome.Status = "unchanged"
+		default:
+			outcome.Status = "skipped"
+		}
+		result.Outcomes = append(result.Outcomes, outcome)
+		if outcome.Status == "skipped" {
+			continue
+		}
 		if !scope.access.admin {
 			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, true); err != nil {
+				var domain *Error
+				if errors.As(err, &domain) && domain.Code == "record_not_found" {
+					continue
+				}
 				return RecordWorkflowMigrationResult{}, err
 			}
 		}
@@ -550,7 +613,10 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 
 func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entry recordWorkflowMigrationEntry, batchID string) error {
 	actor, tx, projectID := scope.access.actor, scope.access.tx, scope.access.projectID
-	migrationID := uuid.NewString()
+	migrationID, err := newSystemID()
+	if err != nil {
+		return err
+	}
 	data := map[string]any{
 		"batchId": batchID, "migrationId": migrationID, "previousStatus": entry.before.Status, "status": entry.after.Status,
 		"previousWorkflowId": entry.before.WorkflowID, "workflowId": entry.after.WorkflowID,

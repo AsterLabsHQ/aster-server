@@ -14,20 +14,21 @@ import (
 )
 
 type RecordQueryInput struct {
-	TypeIDs            []string            `json:"typeIds,omitempty"`
-	StatusIDs          []string            `json:"statusIds,omitempty"`
-	Search             string              `json:"search,omitempty"`
-	DisplayCode        string              `json:"displayCode,omitempty"`
-	AssigneeID         string              `json:"assigneeId,omitempty"`
-	BusinessLineID     string              `json:"businessLineId,omitempty"`
-	BusinessLineFilter *BusinessLineFilter `json:"businessLineFilter,omitempty"`
-	ViewID             string              `json:"viewId,omitempty"`
-	Filter             *RecordQueryFilter  `json:"filter,omitempty"`
-	FieldIDs           *[]string           `json:"fieldIds,omitempty"`
-	Sort               string              `json:"sort,omitempty"`
-	FormulaSort        *RecordFormulaSort  `json:"formulaSort,omitempty"`
-	Limit              int                 `json:"limit,omitempty"`
-	Cursor             string              `json:"cursor,omitempty"`
+	TypeIDs               []string            `json:"typeIds,omitempty"`
+	StatusIDs             []string            `json:"statusIds,omitempty"`
+	Search                string              `json:"search,omitempty"`
+	DisplayCode           string              `json:"displayCode,omitempty"`
+	AssigneeID            string              `json:"assigneeId,omitempty"`
+	BusinessLineID        string              `json:"businessLineId,omitempty"`
+	BusinessLineFilter    *BusinessLineFilter `json:"businessLineFilter,omitempty"`
+	HasNewWorkflowVersion *bool               `json:"hasNewWorkflowVersion,omitempty"`
+	ViewID                string              `json:"viewId,omitempty"`
+	Filter                *RecordQueryFilter  `json:"filter,omitempty"`
+	FieldIDs              *[]string           `json:"fieldIds,omitempty"`
+	Sort                  string              `json:"sort,omitempty"`
+	FormulaSort           *RecordFormulaSort  `json:"formulaSort,omitempty"`
+	Limit                 int                 `json:"limit,omitempty"`
+	Cursor                string              `json:"cursor,omitempty"`
 }
 
 type RecordFormulaSort struct {
@@ -36,17 +37,18 @@ type RecordFormulaSort struct {
 }
 
 type RecordQueryItem struct {
-	ID             string                     `json:"id"`
-	DisplayCode    string                     `json:"displayCode,omitempty"`
-	TypeID         string                     `json:"typeId"`
-	BusinessLineID string                     `json:"businessLineId,omitempty"`
-	Title          string                     `json:"title"`
-	Status         string                     `json:"status"`
-	Revision       int64                      `json:"revision"`
-	Values         map[string]json.RawMessage `json:"values"`
-	AssigneeIDs    []string                   `json:"assigneeIds"`
-	CreatedAt      time.Time                  `json:"createdAt"`
-	CanEdit        bool                       `json:"canEdit"`
+	ID                    string                     `json:"id"`
+	DisplayCode           string                     `json:"displayCode,omitempty"`
+	TypeID                string                     `json:"typeId"`
+	BusinessLineID        string                     `json:"businessLineId,omitempty"`
+	Title                 string                     `json:"title"`
+	Status                string                     `json:"status"`
+	Revision              int64                      `json:"revision"`
+	Values                map[string]json.RawMessage `json:"values"`
+	AssigneeIDs           []string                   `json:"assigneeIds"`
+	CreatedAt             time.Time                  `json:"createdAt"`
+	CanEdit               bool                       `json:"canEdit"`
+	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
 }
 
 type RecordQueryPage struct {
@@ -120,7 +122,7 @@ func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input R
 		return projectRecordQuery{}, err
 	}
 	query := newRecordQueryStatement(access)
-	query.includeDisplayCode = true
+	query.includeProjectMetadata = true
 	query.allowFormulaCriteria = true
 	if err := query.addCriteria(ctx, access, input, view); err != nil {
 		return projectRecordQuery{}, err

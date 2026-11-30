@@ -1,0 +1,156 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, actor, "流程自动升级")
+	must(t, err)
+	definition := nodeFlowConfiguration()
+	graph := definition.Workflows[0].NodeFlow
+	graph.Nodes = graph.Nodes[:3]
+	graph.Nodes[0].FormID, graph.Nodes[2].FormID = "", ""
+	graph.Edges = []store.SpaceNodeEdge{{From: "intake", To: "build"}, {From: "build", To: "verify"}}
+	release := publishAccessPolicyRelease(t, repo, actor, space.ID, definition)
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "缺陷流程", SpaceID: space.ID}, release.Revision)
+	must(t, err)
+
+	create := func(title string, completedNodes ...string) store.Record {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+			TypeID: "delivery", Title: title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已提交的验证记录"`)},
+			RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
+		}, "")
+		must(t, err)
+		for _, node := range completedNodes {
+			flow, err := repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, node, store.RecordNodeActionInput{
+				Revision: item.Revision, Attempt: 1, Action: "confirm",
+			})
+			must(t, err)
+			item.Revision = flow.Revision
+		}
+		return item
+	}
+	intake := create("在提交")
+	build := create("在修复", "intake")
+	verify := create("在验证", "intake", "build")
+	completed := create("已完成", "intake", "build", "verify")
+
+	graph.Nodes = graph.Nodes[:2]
+	graph.Edges = graph.Edges[:1]
+	definition.Revision = 0
+	current, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	must(t, err)
+	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition,
+	})
+	must(t, err)
+	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
+	standard, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, input)
+	must(t, err)
+	input.AutoUpgradeUnfinished = true
+	preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, input)
+	must(t, err)
+	want := store.ProjectWorkflowUpgradeCounts{Eligible: 2, NeedsConfirmation: 1, Completed: 1}
+	if !preview.CanPublish || preview.WorkflowUpgrade == nil || *preview.WorkflowUpgrade != want || preview.PreviewHash == standard.PreviewHash {
+		t.Fatalf("unexpected automatic upgrade preview: %+v", preview)
+	}
+	publish := store.PublishProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: true, PreviewHash: standard.PreviewHash,
+	}
+	_, err = repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, publish)
+	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
+	publish.PreviewHash = preview.PreviewHash
+	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, publish)
+	must(t, err)
+	staged, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+	must(t, err)
+	if staged.State != "pending" || len(staged.Items) != 0 {
+		t.Fatalf("upgrade ran before the worker claimed it: %+v", staged)
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_automatic_upgrade_history
+		CHECK (event_type <> 'work_item.workflow_migrated') NOT VALID`)
+	must(t, err)
+	processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+	if !processed || err == nil {
+		t.Fatalf("worker did not report the failed transaction: %t, %v", processed, err)
+	}
+	var attempts int
+	must(t, db.QueryRowContext(ctx, `SELECT attempts FROM project_workflow_upgrade_jobs
+		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision).Scan(&attempts))
+	failed, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+	must(t, err)
+	old, err := repo.Record(ctx, actor, project.ID, intake.ID)
+	must(t, err)
+	if failed.State != "pending" || len(failed.Items) != 0 || attempts != 1 || old.Revision != intake.Revision {
+		t.Fatalf("failed batch left partial writes or lost its retry: %+v, attempts=%d, revision=%d", failed, attempts, old.Revision)
+	}
+	_, err = db.ExecContext(ctx, "ALTER TABLE audit_events DROP CONSTRAINT reject_automatic_upgrade_history")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET available_at=clock_timestamp()
+		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision)
+	must(t, err)
+	processed, err = repo.RunNextProjectWorkflowUpgrade(ctx)
+	must(t, err)
+	if !processed {
+		t.Fatal("worker did not claim the requested upgrade")
+	}
+	page, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 2)
+	must(t, err)
+	if page.State != "finished" || page.Upgraded != 2 || page.NeedsConfirmation != 1 || page.Completed != 1 ||
+		len(page.Items) != 2 || page.NextAfter == "" {
+		t.Fatalf("unexpected upgrade result: %+v", page)
+	}
+	tail, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, page.NextAfter, 2)
+	must(t, err)
+	if len(tail.Items) != 2 || tail.NextAfter != "" {
+		t.Fatalf("unexpected second result page: %+v", tail)
+	}
+	results := make(map[string]string)
+	for _, item := range append(page.Items, tail.Items...) {
+		results[item.RecordID] = item.Status
+	}
+	for _, item := range []store.Record{intake, build, verify, completed} {
+		wantResult := "upgraded"
+		switch item.ID {
+		case verify.ID:
+			wantResult = "needs_confirmation"
+		case completed.ID:
+			wantResult = "completed"
+		}
+		after, err := repo.Record(ctx, actor, project.ID, item.ID)
+		must(t, err)
+		if results[item.ID] != wantResult || after.HasNewWorkflowVersion != (wantResult != "upgraded") ||
+			string(after.Values["evidence"]) != string(item.Values["evidence"]) {
+			t.Fatalf("unexpected result for %q: %v, %+v", item.Title, results[item.ID], after)
+		}
+		history, err := repo.RecordHistory(ctx, actor, project.ID, item.ID, store.RecordPageQuery{Limit: 30})
+		must(t, err)
+		migrated := slices.ContainsFunc(history.Items, func(entry store.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.workflow_migrated" && entry.Actor.ID == actor.MemberID
+		})
+		if migrated != (wantResult == "upgraded") {
+			t.Fatalf("unexpected workflow upgrade history for %q: %+v", item.Title, history)
+		}
+	}
+	processed, err = repo.RunNextProjectWorkflowUpgrade(ctx)
+	must(t, err)
+	if processed {
+		t.Fatal("finished upgrade was executed twice")
+	}
+	releases, err := repo.ProjectDefinitionReleases(ctx, actor, project.ID, 0, 5)
+	must(t, err)
+	if len(releases.Items) == 0 || releases.Items[0].WorkflowUpgradeState != "finished" {
+		t.Fatalf("published definition did not expose its upgrade result: %+v", releases)
+	}
+}

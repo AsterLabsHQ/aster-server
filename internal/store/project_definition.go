@@ -24,9 +24,10 @@ type SaveProjectDefinitionDraftInput struct {
 }
 
 type PublishProjectDefinitionDraftInput struct {
-	Revision            int64  `json:"revision"`
-	BaseProjectRevision int64  `json:"baseProjectRevision"`
-	PreviewHash         string `json:"previewHash,omitempty"`
+	Revision              int64  `json:"revision"`
+	BaseProjectRevision   int64  `json:"baseProjectRevision"`
+	PreviewHash           string `json:"previewHash,omitempty"`
+	AutoUpgradeUnfinished bool   `json:"autoUpgradeUnfinished,omitempty"`
 }
 
 func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, projectID string) (ProjectDefinitionDraft, error) {
@@ -151,12 +152,15 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	if input.Revision < 1 || input.BaseProjectRevision < 1 {
 		return ProjectConfig{}, invalid("invalid_revision", "请提供项目配置及待发布草稿的修订号")
 	}
+	if input.AutoUpgradeUnfinished && input.PreviewHash == "" {
+		return ProjectConfig{}, invalid("workflow_upgrade_preview_required", "自动升级工作项前请确认发布预览")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
 	defer tx.Rollback()
-	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
+	current, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
@@ -165,14 +169,17 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	var publishedBase int64
 	var publishedConfirmation string
 	confirmation := projectDefinitionConfirmation(actor.MemberID, input.PreviewHash)
-	err = tx.QueryRowContext(ctx, `SELECT c.revision - 1, COALESCE(c.preview_confirmation_digest, ''), c.snapshot
+	var publishedAutoUpgrade bool
+	err = tx.QueryRowContext(ctx, `SELECT c.revision - 1, COALESCE(c.preview_confirmation_digest, ''), c.snapshot,
+		EXISTS (SELECT 1 FROM project_workflow_upgrade_jobs job WHERE (job.tenant_id,job.project_id,job.definition_revision)
+			=(c.tenant_id,c.project_id,c.revision))
 		FROM project_config_revisions c WHERE (c.tenant_id, c.project_id, c.definition_draft_revision) = ($1, $2, $3)`,
-		scope.args(input.Revision)...).Scan(&publishedBase, &publishedConfirmation, &publishedSnapshot)
+		scope.args(input.Revision)...).Scan(&publishedBase, &publishedConfirmation, &publishedSnapshot, &publishedAutoUpgrade)
 	if err == nil {
 		if publishedBase != input.BaseProjectRevision {
 			return ProjectConfig{}, staleProjectDefinitionDraft()
 		}
-		if input.PreviewHash != "" && confirmation != publishedConfirmation {
+		if input.AutoUpgradeUnfinished != publishedAutoUpgrade || (input.PreviewHash != "" && confirmation != publishedConfirmation) {
 			return ProjectConfig{}, staleProjectDefinitionPreview()
 		}
 		var previous ProjectConfig
@@ -188,21 +195,26 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	next, err := scope.publishProjectDefinitionDraft(ctx, actor, draft, input.PreviewHash, false)
+	next, err := scope.publishProjectDefinitionDraft(ctx, actor, role, draft, input, false)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
 	return next, tx.Commit()
 }
 
-func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, actor Principal, draft ProjectDefinitionDraft,
-	previewHash string, automatic bool) (ProjectConfig, error) {
+func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, actor Principal, role string, draft ProjectDefinitionDraft,
+	input PublishProjectDefinitionDraftInput, automaticTemplate bool) (ProjectConfig, error) {
 	// Publication runs the same checks as the preview, so a blocked publication reports the
 	// preview's first issue whether or not a preview was confirmed.
 	preview := newProjectDefinitionPublishPreview(draft)
 	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
 	if err != nil {
 		return ProjectConfig{}, err
+	}
+	if input.PreviewHash != "" && len(preview.Issues) == 0 {
+		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, input.AutoUpgradeUnfinished, preview); err != nil {
+			return ProjectConfig{}, err
+		}
 	}
 	if err := preview.finalize(actor, draft.Configuration); err != nil {
 		return ProjectConfig{}, err
@@ -216,17 +228,22 @@ func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, acto
 		issue := preview.Issues[0]
 		return ProjectConfig{}, conflict(issue.Code, issue.Message)
 	}
-	if automatic && plan.upgrade == nil {
+	if automaticTemplate && plan.upgrade == nil {
 		return ProjectConfig{}, staleProjectDefinitionDraft()
 	}
-	if plan.upgrade != nil && len(plan.upgrade.Conflicts) != 0 && (automatic || previewHash == "") {
+	if plan.upgrade != nil && len(plan.upgrade.Conflicts) != 0 && (automaticTemplate || input.PreviewHash == "") {
 		return ProjectConfig{}, conflict("template_upgrade_confirmation_required", "请核对模板升级草稿的冲突并确认预览后再发布")
 	}
-	if previewHash != "" && previewHash != preview.PreviewHash {
+	if input.PreviewHash != "" && input.PreviewHash != preview.PreviewHash {
 		return ProjectConfig{}, staleProjectDefinitionPreview()
 	}
-	if err := scope.persistProjectDefinition(ctx, actor, draft, plan, projectDefinitionConfirmation(actor.MemberID, previewHash)); err != nil {
+	if err := scope.persistProjectDefinition(ctx, actor, draft, plan, projectDefinitionConfirmation(actor.MemberID, input.PreviewHash)); err != nil {
 		return ProjectConfig{}, err
+	}
+	if input.AutoUpgradeUnfinished {
+		if err := scope.enqueueProjectWorkflowUpgrade(ctx, actor, plan.next.Revision, ""); err != nil {
+			return ProjectConfig{}, err
+		}
 	}
 	return plan.next, nil
 }

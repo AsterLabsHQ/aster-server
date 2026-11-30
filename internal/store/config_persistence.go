@@ -66,6 +66,11 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 		publication.draftRevision, publication.confirmation, publication.restoredFrom); err != nil {
 		return err
 	}
+	if next.Revision == 1 || publication.draftRevision > 0 {
+		if err := scope.persistDefinitionRecordFlows(ctx, next.Revision, definition); err != nil {
+			return err
+		}
+	}
 	return scope.exec(ctx, `UPDATE projects SET current_config_revision = $3 WHERE tenant_id = $1 AND id = $2`, next.Revision)
 }
 

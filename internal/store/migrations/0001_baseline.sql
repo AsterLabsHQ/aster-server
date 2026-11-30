@@ -4985,6 +4985,39 @@ ALTER TABLE ONLY project_cross_space_field_bindings
 ALTER TABLE ONLY project_definition_drafts
     ADD CONSTRAINT project_definition_drafts_tenant_id_project_id_base_projec_fkey FOREIGN KEY (tenant_id, project_id, base_project_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
 
+CREATE TABLE project_workflow_upgrade_jobs (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    definition_revision bigint NOT NULL CHECK (definition_revision > 1),
+    actor_member_id text NOT NULL,
+    type_id text,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','finished','superseded','blocked')),
+    last_record_id uuid,
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    available_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    created_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    finished_at timestamp with time zone,
+    error_code text,
+    PRIMARY KEY (tenant_id, project_id, definition_revision),
+    FOREIGN KEY (tenant_id, project_id, definition_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision),
+    FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id),
+    CHECK ((state = 'pending') = (finished_at IS NULL))
+);
+
+CREATE INDEX project_workflow_upgrade_jobs_pending ON project_workflow_upgrade_jobs (available_at, created_at, tenant_id, project_id, definition_revision)
+    WHERE state = 'pending';
+
+CREATE TABLE project_workflow_upgrade_results (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    definition_revision bigint NOT NULL,
+    record_id uuid NOT NULL,
+    status text NOT NULL CHECK (status IN ('upgraded','needs_confirmation','completed')),
+    issues jsonb NOT NULL CHECK (jsonb_typeof(issues) = 'array'),
+    PRIMARY KEY (tenant_id, project_id, definition_revision, record_id),
+    FOREIGN KEY (tenant_id, project_id, definition_revision) REFERENCES project_workflow_upgrade_jobs(tenant_id, project_id, definition_revision)
+);
+
 ALTER TABLE ONLY project_members
     ADD CONSTRAINT project_members_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
 

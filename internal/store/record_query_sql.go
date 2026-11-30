@@ -49,7 +49,7 @@ type recordQueryStatement struct {
 	formulaPlan                   *recordFormulaQueryPlan
 	allowFormulaCriteria          bool
 	businessLineDirectoryRevision *int64
-	includeDisplayCode            bool
+	includeProjectMetadata        bool
 }
 
 func newRecordQueryStatement(access recordAccess) *recordQueryStatement {
@@ -98,6 +98,9 @@ func (query *recordQueryStatement) addCriteria(ctx context.Context, access recor
 	}
 	if len(input.StatusIDs) != 0 {
 		query.predicates = append(query.predicates, "r.status = ANY("+query.bind(input.StatusIDs)+"::text[])")
+	}
+	if input.HasNewWorkflowVersion != nil {
+		query.predicates = append(query.predicates, recordHasNewWorkflowVersionSQL+" = "+query.bind(*input.HasNewWorkflowVersion))
 	}
 	if view.StatusID != "" {
 		if view.TypeID == "" {
@@ -283,19 +286,19 @@ func (query *recordQueryStatement) statement(input RecordQueryInput, view SavedV
 		titleKey = order.key
 	}
 	orderBy := order.key + " " + order.direction + ", " + tieKey + " " + order.direction
-	numberingColumns, displayCode := "", ""
-	if query.includeDisplayCode {
-		numberingColumns = ", r.number_series_id, r.record_number"
-		displayCode = ", " + recordDisplayCodeSQL
+	metadataColumns, metadataProjection := "", ""
+	if query.includeProjectMetadata {
+		metadataColumns = ", r.number_series_id, r.record_number, r.flow_key, r.flow_config_revision"
+		metadataProjection = ", " + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL
 	}
 	return `WITH selected AS MATERIALIZED (
-		SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.attributes, r.created_at, r.business_line_id` + numberingColumns + `
+		SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.attributes, r.created_at, r.business_line_id` + metadataColumns + `
 		FROM records r WHERE ` + strings.Join(query.predicates, " AND ") + ` ORDER BY ` + orderBy + ` LIMIT ` + limit + `
 	)
 	SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, ` + titleKey + `, ` + values + `, ` + readable + `,
 		COALESCE((SELECT jsonb_agg(assignee.member_id ORDER BY assignee.member_id) FROM record_assignees assignee
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
-		COALESCE(r.business_line_id, '')` + displayCode + `
+		COALESCE(r.business_line_id, '')` + metadataProjection + `
 	FROM selected r ORDER BY ` + orderBy
 }
 
@@ -320,13 +323,13 @@ func scanProjectRecordQueryRow(row scanner) (recordQueryRow, error) {
 	return scanRecordQueryProjection(row, true)
 }
 
-func scanRecordQueryProjection(row scanner, includeDisplayCode bool) (recordQueryRow, error) {
+func scanRecordQueryProjection(row scanner, includeProjectMetadata bool) (recordQueryRow, error) {
 	var result recordQueryRow
 	var values, readable, assignees []byte
 	targets := []any{&result.ID, &result.TypeID, &result.Title, &result.Status, &result.Revision,
 		&result.CreatedAt, &result.titleKey, &values, &readable, &assignees, &result.BusinessLineID}
-	if includeDisplayCode {
-		targets = append(targets, &result.DisplayCode)
+	if includeProjectMetadata {
+		targets = append(targets, &result.DisplayCode, &result.HasNewWorkflowVersion)
 	}
 	if err := row.Scan(targets...); err != nil {
 		return recordQueryRow{}, err

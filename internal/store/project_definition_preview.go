@@ -11,25 +11,28 @@ import (
 )
 
 type PreviewProjectDefinitionDraftInput struct {
-	Revision            int64 `json:"revision"`
-	BaseProjectRevision int64 `json:"baseProjectRevision"`
+	Revision              int64 `json:"revision"`
+	BaseProjectRevision   int64 `json:"baseProjectRevision"`
+	AutoUpgradeUnfinished bool  `json:"autoUpgradeUnfinished,omitempty"`
 }
 
 type ProjectDefinitionPublishIssue = TemplatePublicationIssue
 
 type ProjectDefinitionPublishPreview struct {
-	ProjectID            string                               `json:"projectId"`
-	DraftRevision        int64                                `json:"draftRevision"`
-	BaseProjectRevision  int64                                `json:"baseProjectRevision"`
-	RestoredFromRevision int64                                `json:"restoredFromRevision,omitempty"`
-	CanPublish           bool                                 `json:"canPublish"`
-	Changes              []ProjectDefinitionPublishChange     `json:"changes"`
-	AffectedTypes        []ProjectDefinitionPublishTypeImpact `json:"affectedTypes"`
-	Issues               []ProjectDefinitionPublishIssue      `json:"issues"`
-	IssuesTruncated      bool                                 `json:"issuesTruncated,omitempty"`
-	PreviewHash          string                               `json:"previewHash,omitempty"`
-	TemplateUpgrade      *ProjectDefinitionTemplateUpgrade    `json:"templateUpgrade,omitempty"`
-	upgradeSnapshot      json.RawMessage
+	ProjectID             string                               `json:"projectId"`
+	DraftRevision         int64                                `json:"draftRevision"`
+	BaseProjectRevision   int64                                `json:"baseProjectRevision"`
+	RestoredFromRevision  int64                                `json:"restoredFromRevision,omitempty"`
+	CanPublish            bool                                 `json:"canPublish"`
+	Changes               []ProjectDefinitionPublishChange     `json:"changes"`
+	AffectedTypes         []ProjectDefinitionPublishTypeImpact `json:"affectedTypes"`
+	Issues                []ProjectDefinitionPublishIssue      `json:"issues"`
+	IssuesTruncated       bool                                 `json:"issuesTruncated,omitempty"`
+	PreviewHash           string                               `json:"previewHash,omitempty"`
+	WorkflowUpgrade       *ProjectWorkflowUpgradeCounts        `json:"workflowUpgrade,omitempty"`
+	AutoUpgradeUnfinished bool                                 `json:"autoUpgradeUnfinished,omitempty"`
+	TemplateUpgrade       *ProjectDefinitionTemplateUpgrade    `json:"templateUpgrade,omitempty"`
+	upgradeSnapshot       json.RawMessage
 }
 
 type projectDefinitionPublication struct {
@@ -58,7 +61,7 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	defer tx.Rollback()
-	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
+	current, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
@@ -80,10 +83,28 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 	if _, err := scope.planProjectDefinitionPublication(ctx, draft, preview); err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
+	if len(preview.Issues) == 0 {
+		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, input.AutoUpgradeUnfinished, preview); err != nil {
+			return ProjectDefinitionPublishPreview{}, err
+		}
+	}
 	if err := preview.finalize(actor, draft.Configuration); err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	return *preview, tx.Commit()
+}
+
+func (scope configScope) addWorkflowUpgradeCounts(ctx context.Context, actor Principal, role string,
+	draft ProjectDefinitionDraft, automatic bool, preview *ProjectDefinitionPublishPreview) error {
+	if automatic && preview.TemplateUpgrade != nil {
+		return invalid("template_upgrade_workflow_upgrade_separate", "模板升级发布后，请单独升级已有工作项")
+	}
+	counts, err := scope.countProjectWorkflowUpgrade(ctx, actor, draft.Configuration, draft.BaseProjectRevision, role)
+	if err != nil {
+		return err
+	}
+	preview.WorkflowUpgrade, preview.AutoUpgradeUnfinished = &counts, automatic
+	return nil
 }
 
 func (scope configScope) requireProjectDefinitionDraft(ctx context.Context, current, draftRevision,

@@ -101,7 +101,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 			}) {
 			t.Fatalf("expected explicit pinned review element migration rejection: %+v", preview)
 		}
-		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, strings.Repeat("0", 64))
+		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, strings.Repeat("0", 128))
 		requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
 	}
 	unchanged, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migrationInput(child.ID, "element-flow"))

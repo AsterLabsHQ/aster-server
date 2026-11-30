@@ -37,6 +37,10 @@ func (jobs observedWorkflowJobs) RunNextCrossSpaceSync(ctx context.Context) (boo
 	return jobs.observe(ctx, "cross-space")
 }
 
+func (jobs observedWorkflowJobs) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, error) {
+	return jobs.observe(ctx, "workflow-upgrade")
+}
+
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -44,27 +48,27 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 	return false, ctx.Err()
 }
 
-func TestWorkflowJobsStopJoinsBothWorkers(t *testing.T) {
+func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	jobs := observedWorkflowJobs{started: make(chan string, 2), stopped: make(chan string, 2)}
+	jobs := observedWorkflowJobs{started: make(chan string, 3), stopped: make(chan string, 3)}
 	stop := startWorkflowJobs(ctx, jobs)
 	defer stop()
 	started := map[string]bool{}
-	for range 2 {
+	for range 3 {
 		select {
 		case name := <-jobs.started:
 			started[name] = true
 		case <-ctx.Done():
-			t.Fatal("timed out starting both workflow workers")
+			t.Fatal("timed out starting workflow workers")
 		}
 	}
-	if !started["cross-project"] || !started["cross-space"] {
+	if !started["cross-project"] || !started["cross-space"] || !started["workflow-upgrade"] {
 		t.Fatalf("unexpected workflow workers: %v", started)
 	}
 
 	stop()
-	if len(jobs.stopped) != 2 {
-		t.Fatal("stop returned before both workflow workers exited")
+	if len(jobs.stopped) != 3 {
+		t.Fatal("stop returned before workflow workers exited")
 	}
 }

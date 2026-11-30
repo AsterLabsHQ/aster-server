@@ -42,7 +42,7 @@ func readRecordWorkflowMigration(ctx kratoshttp.Context, apply bool) (recordWork
 		if err := validateConfigurationJSON(raw); err != nil {
 			return err
 		}
-		fields := []string{"expectedConfigRevision", "records"}
+		fields := []string{"expectedConfigRevision", "records", "groupMappings"}
 		if apply {
 			fields = append(fields, "previewHash")
 		}
@@ -50,7 +50,15 @@ func readRecordWorkflowMigration(ctx kratoshttp.Context, apply bool) (recordWork
 			return err
 		}
 		return validateObjectMembers(raw, false, func(key string, value json.RawMessage) error {
-			if key != "records" {
+			var validate func(json.RawMessage) error
+			switch key {
+			case "records":
+				validate = validateRecordWorkflowMigrationProperties
+			case "groupMappings":
+				validate = func(item json.RawMessage) error {
+					return validateObjectProperties(item, "groupId", "targetId", "complete")
+				}
+			default:
 				return nil
 			}
 			var items []json.RawMessage
@@ -58,7 +66,7 @@ func readRecordWorkflowMigration(ctx kratoshttp.Context, apply bool) (recordWork
 				return err
 			}
 			for _, item := range items {
-				if err := validateRecordWorkflowMigrationProperties(item); err != nil {
+				if err := validate(item); err != nil {
 					return err
 				}
 			}

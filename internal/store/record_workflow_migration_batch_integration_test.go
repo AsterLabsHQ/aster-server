@@ -48,6 +48,12 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		Revision: statusRecord.Revision, Status: &reviewing,
 	})
 	must(t, err)
+	statusPeer, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "同组状态流缺陷", TypeID: "issue"}, "")
+	must(t, err)
+	statusPeer, err = repo.UpdateRecord(ctx, owner, project.ID, statusPeer.ID, store.UpdateRecordInput{
+		Revision: statusPeer.Revision, Status: &reviewing,
+	})
+	must(t, err)
 	beforeAdoption, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
 	v2Config := v1.Configuration
@@ -76,24 +82,42 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	unmapped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 	must(t, err)
-	if unmapped.CanApply || len(unmapped.Items) != 2 ||
+	if !unmapped.CanApply || len(unmapped.Items) != 2 || len(unmapped.Groups) != 2 ||
 		!slices.ContainsFunc(unmapped.Items[1].Issues, func(issue store.ConfigurationIssue) bool {
 			return issue.Code == "workflow_migration_status_required"
 		}) {
 		t.Fatalf("batch preview failed to require an explicit missing status mapping: %+v", unmapped)
 	}
 
-	input.Records[1].TargetStatusID = "validation"
+	withPeer := input
+	withPeer.Records = append(slices.Clone(input.Records), store.RecordWorkflowMigrationRecordInput{
+		RecordID: statusPeer.ID, ExpectedRevision: statusPeer.Revision,
+	})
+	grouped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
+	must(t, err)
+	statusGroupIndex := slices.IndexFunc(grouped.Groups, func(group store.RecordWorkflowMigrationGroup) bool {
+		return group.Kind == "deleted_status" && group.SourceID == reviewing
+	})
+	if statusGroupIndex < 0 || !slices.Equal(grouped.Groups[statusGroupIndex].RecordIDs, []string{statusRecord.ID, statusPeer.ID}) {
+		t.Fatalf("expected deleted status group to include both work items: %+v", grouped.Groups)
+	}
+	input.GroupMappings = []store.RecordWorkflowMigrationGroupMapping{{GroupID: grouped.Groups[statusGroupIndex].ID, TargetID: "validation"}}
+	withPeer.GroupMappings = input.GroupMappings
+	grouped, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
+	must(t, err)
+	if !grouped.CanApply || grouped.Items[1].TargetStatusID != "validation" || grouped.Items[2].TargetStatusID != "validation" {
+		t.Fatalf("one group choice must apply to both work items: %+v", grouped)
+	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 	must(t, err)
 	verifyWorkflowBatchPreview(t, preview, v2.Revision)
+	staleInput, staleHash := input, preview.PreviewHash
+	staleInput.Records = slices.Clone(input.Records)
 	updatedTitle := "手动更新过的状态流缺陷"
 	edited, err := repo.UpdateRecord(ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
 		Revision: statusRecord.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
 	input.Records[1].ExpectedRevision = edited.Revision
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
@@ -123,12 +147,20 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	if receipts != 0 {
 		t.Fatalf("failed batch left %d migration receipts", receipts)
 	}
+	partial, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, staleInput, staleHash)
+	must(t, err)
+	if len(partial.Outcomes) != 2 || partial.Outcomes[0].Status != "migrated" || partial.Outcomes[1].Status != "skipped" ||
+		len(partial.Outcomes[1].Issues) != 1 || partial.Outcomes[1].Issues[0].Code != "stale_revision" ||
+		len(partial.Items) != 1 || partial.Items[0].Revision != oldFlow.Revision+1 ||
+		string(partial.Items[0].Values["evidence"]) != `"之前已提交的验证记录"` {
+		t.Fatalf("eligible work item did not migrate independently of the stale record: %+v", partial)
+	}
 	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
-	if len(result.Items) != 2 || result.Items[1].Title != edited.Title || result.Items[1].Status != "validation" ||
-		result.Items[1].Revision != edited.Revision+1 || result.Items[0].Revision != oldFlow.Revision+1 ||
-		string(result.Items[0].Values["evidence"]) != `"之前已提交的验证记录"` {
-		t.Fatalf("successful migration did not preserve values or apply both rows: %+v", result)
+	if len(result.Outcomes) != 2 || result.Outcomes[0].Status != "skipped" || result.Outcomes[1].Status != "migrated" ||
+		len(result.Items) != 1 || result.Items[0].Title != edited.Title || result.Items[0].Status != "validation" ||
+		result.Items[0].Revision != edited.Revision+1 {
+		t.Fatalf("second apply did not skip the migrated record and apply the newly previewed status: %+v", result)
 	}
 	var initialPin, currentPin int64
 	must(t, db.QueryRowContext(ctx, `SELECT config_revision, flow_config_revision FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
@@ -150,7 +182,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	verifyWorkflowBatchNodeHistory(t, repo, owner, editor, project.ID, nodeRecord.ID, v2.Revision)
 	closed := "closed"
 	end, err := repo.UpdateRecord(ctx, owner, project.ID, statusRecord.ID, store.UpdateRecordInput{
-		Revision: result.Items[1].Revision, Status: &closed,
+		Revision: result.Items[0].Revision, Status: &closed,
 	})
 	must(t, err)
 	if end.Status != closed {
@@ -193,9 +225,135 @@ func batchWorkflowMigrationConfiguration() store.SpaceConfiguration {
 	}
 }
 
+func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, owner, "流程分组空间")
+	must(t, err)
+	definition := batchWorkflowMigrationConfiguration()
+	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "流程分组项目", SpaceID: space.ID,
+	}, v1.Revision)
+	must(t, err)
+
+	var records []store.RecordWorkflowMigrationRecordInput
+	for _, title := range []string{"可以直接完成一", "可以直接完成二", "目标流程仍有评审", "显式选择已完成事项"} {
+		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+			Title: title, TypeID: "delivery", RoleAssignments: map[string][]string{
+				"lead": {owner.MemberID}, "qa": {owner.MemberID},
+			},
+		}, "")
+		must(t, err)
+		flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "intake", store.RecordNodeActionInput{
+			Revision: record.Revision, Attempt: 1, Action: "confirm",
+		})
+		must(t, err)
+		if len(records) == 3 {
+			flow, err = repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "review", store.RecordNodeActionInput{
+				Revision: flow.Revision, Attempt: 1, Action: "confirm",
+			})
+			must(t, err)
+			if flow.Status != "released" {
+				t.Fatalf("completed fixture did not finish: %+v", flow)
+			}
+		}
+		records = append(records, store.RecordWorkflowMigrationRecordInput{RecordID: record.ID, ExpectedRevision: flow.Revision})
+	}
+
+	graph := definition.Workflows[0].NodeFlow
+	graph.Nodes, graph.Edges = graph.Nodes[:1], nil
+	definition.Types[0].RoleIDs = []string{"lead"}
+	v2, err := publishProjectDefinition(ctx, repo, owner, project.ID, definition)
+	must(t, err)
+	input := store.RecordWorkflowMigrationInput{
+		ExpectedConfigRevision: v2.Revision,
+		Records:                []store.RecordWorkflowMigrationRecordInput{records[0], records[1], records[3]},
+	}
+	withGroupChoices := func(plan store.RecordWorkflowMigrationPreview) []store.RecordWorkflowMigrationGroupMapping {
+		t.Helper()
+		if len(plan.Groups) != 2 {
+			t.Fatalf("expected one deleted node group and one role group: %+v", plan.Groups)
+		}
+		var choices []store.RecordWorkflowMigrationGroupMapping
+		for _, group := range plan.Groups {
+			switch group.Kind {
+			case "deleted_node":
+				if group.SourceID != "review" || !group.CanComplete {
+					t.Fatalf("missing direct completion choice for deleted node: %+v", group)
+				}
+				choices = append(choices, store.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, Complete: true})
+			case "role":
+				if group.SourceID != "qa" || group.CanComplete || len(group.Targets) != 1 || group.Targets[0].ID != "lead" {
+					t.Fatalf("missing replacement role for the removed assignment: %+v", group)
+				}
+				choices = append(choices, store.RecordWorkflowMigrationGroupMapping{GroupID: group.ID, TargetID: "lead"})
+			default:
+				t.Fatalf("unexpected group: %+v", group)
+			}
+		}
+		return choices
+	}
+	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	must(t, err)
+	if preview.CanApply {
+		t.Fatalf("preview did not require shared choices: %+v", preview)
+	}
+	input.GroupMappings = withGroupChoices(preview)
+	preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	must(t, err)
+	if !preview.CanApply {
+		t.Fatalf("shared role mapping and removed segment completion should be viable: %+v", preview)
+	}
+	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+	must(t, err)
+	if len(result.Items) != 3 {
+		t.Fatalf("manual selection should include completed records: %+v", result)
+	}
+	for _, item := range result.Items {
+		if item.Status != "released" || !slices.Equal(item.RoleAssignments["lead"], []string{owner.MemberID}) || len(item.RoleAssignments["qa"]) != 0 {
+			t.Fatalf("shared choices were not applied to each eligible item: %+v", item)
+		}
+	}
+
+	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{
+		ID: "new-review", Name: "新增评审", Completion: "any", RoleIDs: []string{"lead"},
+		Conclusion: &store.SpaceNodeConclusion{
+			Comment: store.NodeConclusionCommentNone,
+			Options: []store.SpaceNodeConclusionOption{
+				{ID: "pass", Name: "通过", Outcome: store.NodeConclusionPassed},
+				{ID: "fail", Name: "未通过", Outcome: store.NodeConclusionFailed},
+			},
+			RequirePass: true,
+		},
+	})
+	graph.Edges = []store.SpaceNodeEdge{{From: "intake", To: "new-review"}}
+	v3, err := publishProjectDefinition(ctx, repo, owner, project.ID, definition)
+	must(t, err)
+	input = store.RecordWorkflowMigrationInput{ExpectedConfigRevision: v3.Revision, Records: records[2:3]}
+	preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+	must(t, err)
+	input.GroupMappings = withGroupChoices(preview)
+	for _, check := range []struct {
+		complete []string
+		code     string
+	}{
+		{nil, "workflow_migration_group_completion_blocked"},
+		{[]string{"new-review"}, "workflow_migration_node_conclusion_required"},
+	} {
+		input.Records[0].CompleteNodeIDs = check.complete
+		preview, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		must(t, err)
+		if preview.CanApply || len(preview.Items[0].Issues) != 1 || preview.Items[0].Issues[0].Code != check.code {
+			t.Fatalf("completion bypassed the target review requirement: %+v", preview)
+		}
+	}
+}
+
 func verifyWorkflowBatchPreview(t *testing.T, preview store.RecordWorkflowMigrationPreview, version int64) {
 	t.Helper()
-	if !preview.CanApply || len(preview.PreviewHash) != 64 ||
+	if !preview.CanApply || len(preview.PreviewHash) != 64*(1+len(preview.Items)) ||
 		len(preview.Items) != 2 || preview.Items[0].Action != "migrate" || preview.Items[1].Action != "migrate" ||
 		preview.Items[1].TargetStatusID != "validation" {
 		t.Fatalf("expected applicable mixed batch: %+v", preview)

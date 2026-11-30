@@ -211,12 +211,12 @@ func (query *recordQueryStatement) formulaQueryPage(ctx context.Context, access 
 	return page, nil
 }
 
-func readFormulaQueryRows(ctx context.Context, access recordAccess, ids []string, requested *[]string, includeDisplayCode bool) ([]recordQueryRow, error) {
+func readFormulaQueryRows(ctx context.Context, access recordAccess, ids []string, requested *[]string, includeProjectMetadata bool) ([]recordQueryRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	query := newRecordQueryStatement(access)
-	query.includeDisplayCode = includeDisplayCode
+	query.includeProjectMetadata = includeProjectMetadata
 	query.predicates = append(query.predicates, "r.id = ANY("+query.bind(ids)+"::uuid[])")
 	formulas, err := query.prepareFormulaProjection(ctx, access, requested)
 	if err != nil {
@@ -225,12 +225,12 @@ func readFormulaQueryRows(ctx context.Context, access recordAccess, ids []string
 	input := RecordQueryInput{FieldIDs: requested, Limit: len(ids)}
 	statement := query.statement(input, SavedView{}, recordQueryOrderFor(recordQueryCreatedDesc, SavedView{}), recordQueryPosition{})
 	rows, err := queryRows(ctx, access.tx, func(row scanner) (recordQueryRow, error) {
-		return scanRecordQueryProjection(row, includeDisplayCode)
+		return scanRecordQueryProjection(row, includeProjectMetadata)
 	}, statement, query.args...)
 	if err != nil {
 		return nil, err
 	}
-	if err := access.projectRecordQueryFormulas(ctx, rows, formulas, requested, !includeDisplayCode); err != nil {
+	if err := access.projectRecordQueryFormulas(ctx, rows, formulas, requested, !includeProjectMetadata); err != nil {
 		return nil, err
 	}
 	byID := indexBy(rows, func(row recordQueryRow) string { return row.ID })

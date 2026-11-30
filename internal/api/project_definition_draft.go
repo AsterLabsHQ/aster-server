@@ -58,7 +58,7 @@ func validateProjectDefinitionDraftJSON(raw []byte) error {
 
 func (s service) previewProjectDefinitionDraft(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[store.PreviewProjectDefinitionDraftInput](ctx, maxJSONBody, func(raw []byte) error {
-		return validateObjectProperties(raw, "revision", "baseProjectRevision")
+		return validateObjectProperties(raw, "revision", "baseProjectRevision", "autoUpgradeUnfinished")
 	})
 	if !ok {
 		return nil
@@ -106,7 +106,7 @@ func (s service) publishProjectDefinitionDraft(ctx kratoshttp.Context, actor sto
 func validateProjectDefinitionPublishJSON(raw []byte) error {
 	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
-		case "revision", "baseProjectRevision":
+		case "revision", "baseProjectRevision", "autoUpgradeUnfinished":
 			return nil
 		case "previewHash":
 			var hash string

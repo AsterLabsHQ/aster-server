@@ -32,7 +32,7 @@ func (scope configScope) addProjectDefinitionTemplateUpgrade(ctx context.Context
 
 // The caller holds the project lock and commits the batch result.
 func publishStagedProjectTemplateUpgrade(ctx context.Context, scope configScope, actor Principal, draft ProjectDefinitionDraft) (ProjectConfig, error) {
-	return scope.publishProjectDefinitionDraft(ctx, actor, draft, "", true)
+	return scope.publishProjectDefinitionDraft(ctx, actor, "", draft, PublishProjectDefinitionDraftInput{}, true)
 }
 
 func readTemplateUpgradeProjectViews(ctx context.Context, scope configScope) ([]SavedView, error) {

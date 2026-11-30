@@ -19,7 +19,7 @@ func (s service) listRecords(ctx kratoshttp.Context, actor store.Principal) erro
 	for key, values := range params {
 		switch key {
 		case "typeId", "statusId":
-		case "search", "assigneeId", "businessLineId", "sort", "limit", "cursor":
+		case "search", "assigneeId", "businessLineId", "hasNewWorkflowVersion", "sort", "limit", "cursor":
 			if len(values) > 1 {
 				return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a single value for "+key)
 			}
@@ -31,6 +31,14 @@ func (s service) listRecords(ctx kratoshttp.Context, actor store.Principal) erro
 		AssigneeID: params.Get("assigneeId"), BusinessLineID: params.Get("businessLineId"), Sort: params.Get("sort"), Cursor: params.Get("cursor")}
 	if params.Has("businessLineId") && !validIdentifier(input.BusinessLineID) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a valid business line identifier")
+	}
+	if params.Has("hasNewWorkflowVersion") {
+		value := params.Get("hasNewWorkflowVersion")
+		if value != "true" && value != "false" {
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "hasNewWorkflowVersion must be true or false")
+		}
+		hasNewVersion := value == "true"
+		input.HasNewWorkflowVersion = &hasNewVersion
 	}
 	if params.Has("limit") {
 		limit, err := strconv.Atoi(params.Get("limit"))
@@ -81,6 +89,10 @@ func validateRecordQueryJSON(raw []byte) error {
 		case "businessLineFilter":
 			if err := validateBusinessLineFilterJSON(value); err != nil {
 				return err
+			}
+		case "hasNewWorkflowVersion":
+			if string(value) != "true" && string(value) != "false" {
+				return errors.New("hasNewWorkflowVersion must be a boolean")
 			}
 		case "limit":
 			var limit int

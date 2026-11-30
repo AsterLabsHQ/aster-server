@@ -370,7 +370,7 @@ func scanLink(row scanner) (Link, error) {
 	return item, err
 }
 
-const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
+var recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
 	COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
 	COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
@@ -382,14 +382,14 @@ const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revis
 	(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 		SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
-	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL
+	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL
 
 const recordFrom = ` FROM records r
 	LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
 	JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 		= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)`
 
-const recordQuery = `SELECT ` + recordColumns + recordFrom
+var recordQuery = `SELECT ` + recordColumns + recordFrom
 
 func scanRecord(row scanner) (Record, error) {
 	return scanRecordWithPrefix(row)
@@ -404,7 +404,7 @@ func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 		&result.OwnerID, &assignees, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &result.recoveredRevision,
-		&result.DisplayCode)...); err != nil {
+		&result.DisplayCode, &result.HasNewWorkflowVersion)...); err != nil {
 		return Record{}, err
 	}
 	if result.ArchivedAt != nil {

@@ -3929,6 +3929,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectDefinitionRevision'
+    get:
+      operationId: getProjectWorkflowUpgrade
+      tags: [Configuration]
+      summary: Read the background work item upgrade for a definition release
+      description: Counts and results are restricted to work items visible to the project or space administrator.
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+          description: Work item identifier returned as nextAfter on the preceding page.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Current job state and a page of work item outcomes.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectWorkflowUpgradeStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/definition-releases:compare:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -6430,6 +6460,10 @@ paths:
           in: query
           description: Exact business line ID, including retired lines. Descendant IDs require their own query.
           schema: { $ref: '#/components/schemas/Id' }
+        - name: hasNewWorkflowVersion
+          in: query
+          description: Filter by whether the work item's pinned workflow differs from the current published definition. Omit to include both.
+          schema: { type: boolean }
         - name: search
           in: query
           description: Case-insensitive literal substring of the title.
@@ -6883,7 +6917,7 @@ paths:
       operationId: previewRecordWorkflowMigration
       tags: [Records, Configuration]
       summary: Preview migrating existing records to workflows in the project's published definition
-      description: Requires a member who administers the project or its space. Work item visibility rules still apply to space administrators who lack project administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Changing the workflow or its version for a review element still referenced by its source reports workflow_migration_pinned_review_element. Returns a digest only when the entire batch can migrate.
+      description: Requires a project or space administrator and respects work item visibility. Explicitly selected completed records can be included. Groups removed current nodes and statuses and roles requiring mapping for up to 50 selected records. Submit one choice for each affected group before applying. The target type must allow node time registration when the destination workflow requires it. Newly required actual work time restarts a mapped node that completed under a less restrictive source. Changing the workflow or its version for a review element still referenced by its source reports workflow_migration_pinned_review_element. A preview digest is returned when at least one record can be processed.
       requestBody:
         required: true
         content:
@@ -6909,8 +6943,8 @@ paths:
     post:
       operationId: applyRecordWorkflowMigration
       tags: [Records, Configuration]
-      summary: Atomically migrate a previewed batch of existing records
-      description: Rechecks administrator permissions and work item visibility, the project configuration revision, all record revisions and the digest. A stale or blocked record prevents the batch from writing. Historical node attempts and submitted field values are retained.
+      summary: Migrate eligible records in a previewed batch
+      description: Rechecks administrator permissions, visibility, the project configuration revision and each planned record. Skips stale and blocked records, including records that depend on a skipped completion. Persisting eligible records and their migration history is atomic. Historical node attempts and submitted field values are retained. A completed migration is irreversible.
       requestBody:
         required: true
         content:
@@ -6918,16 +6952,10 @@ paths:
             schema: { $ref: '#/components/schemas/RecordWorkflowMigrationCommit' }
       responses:
         '200':
-          description: Resulting records in the submitted order.
+          description: Outcomes for all selected records and updated records still visible to the caller, both in submitted order.
           content:
             application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Record' }
+              schema: { $ref: '#/components/schemas/RecordWorkflowMigrationResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -14139,6 +14167,10 @@ components:
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
         baseProjectRevision: { $ref: '#/components/schemas/Revision' }
+        autoUpgradeUnfinished:
+          type: boolean
+          default: false
+          description: Include the decision to schedule directly mappable unfinished work items in the confirmation.
     PublishProjectDefinitionDraft:
       type: object
       additionalProperties: false
@@ -14146,10 +14178,20 @@ components:
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
         baseProjectRevision: { $ref: '#/components/schemas/Revision' }
+        autoUpgradeUnfinished:
+          type: boolean
+          default: false
+          description: Schedule work item upgrades after publication. Requires a matching preview that included this decision.
         previewHash:
           type: string
           pattern: '^[0-9a-f]{64}$'
-          description: Confirmation hash from a publishable preview for the same member and revisions. Required if the pending template upgrade has recorded conflicts.
+          description: Confirmation hash from a publishable preview for the same member and revisions. Required when requesting automatic workflow upgrades or resolving template upgrade conflicts.
+      if:
+        required: [autoUpgradeUnfinished]
+        properties:
+          autoUpgradeUnfinished: { const: true }
+      then:
+        required: [previewHash]
     ProjectDefinitionSimulationInput:
       allOf:
         - $ref: '#/components/schemas/DefinitionSimulationInput'
@@ -14211,6 +14253,8 @@ components:
           type: boolean
           description: True when additional publication issues exceeded the response limit.
         previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        workflowUpgrade: { $ref: '#/components/schemas/ProjectWorkflowUpgradeCounts' }
+        autoUpgradeUnfinished: { type: boolean, default: false }
       if:
         properties:
           canPublish: { const: true }
@@ -14222,6 +14266,41 @@ components:
         not: { required: [previewHash] }
         properties:
           issues: { minItems: 1 }
+    ProjectWorkflowUpgradeCounts:
+      type: object
+      additionalProperties: false
+      required: [eligible, needsConfirmation, completed]
+      properties:
+        eligible: { type: integer, format: int64, minimum: 0 }
+        needsConfirmation: { type: integer, format: int64, minimum: 0 }
+        completed: { type: integer, format: int64, minimum: 0 }
+    ProjectWorkflowUpgradeState:
+      type: string
+      enum: [pending, finished, superseded, blocked]
+    ProjectWorkflowUpgradeStatus:
+      type: object
+      additionalProperties: false
+      required: [definitionRevision, state, upgraded, needsConfirmation, completed, items]
+      properties:
+        definitionRevision: { $ref: '#/components/schemas/Revision' }
+        state: { $ref: '#/components/schemas/ProjectWorkflowUpgradeState' }
+        errorCode: { type: string }
+        upgraded: { type: integer, format: int64, minimum: 0 }
+        needsConfirmation: { type: integer, format: int64, minimum: 0 }
+        completed: { type: integer, format: int64, minimum: 0 }
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [recordId, status, issues]
+            properties:
+              recordId: { type: string, format: uuid }
+              status: { type: string, enum: [upgraded, needs_confirmation, completed] }
+              issues:
+                type: array
+                items: { $ref: '#/components/schemas/ConfigurationIssue' }
+        nextAfter: { type: string, format: uuid }
     ProjectDefinitionPublishChange:
       type: object
       additionalProperties: false
@@ -14271,6 +14350,7 @@ components:
         isCurrent:
           type: boolean
           description: The project's live configuration currently uses this release.
+        workflowUpgradeState: { $ref: '#/components/schemas/ProjectWorkflowUpgradeState' }
     ProjectDefinitionReleasePage:
       type: object
       additionalProperties: false
@@ -17191,6 +17271,9 @@ components:
         businessLineFilter:
           $ref: '#/components/schemas/BusinessLineFilter'
           description: Intersects any exact businessLineId and saved-view filters.
+        hasNewWorkflowVersion:
+          type: boolean
+          description: Filter by whether the work item's pinned workflow differs from the current published definition. Omit to include both.
         viewId:
           $ref: '#/components/schemas/Id'
           description: Member-only saved view. For fixed scope, query and query export include only current active, readable work items in the saved membership. Explicit filters narrow the saved view further.
@@ -17455,6 +17538,10 @@ components:
         canEdit:
           type: boolean
           description: The caller can submit ordinary edits. Field and workflow policies are checked by the corresponding commands.
+        hasNewWorkflowVersion:
+          type: boolean
+          readOnly: true
+          description: Present in project and cross-project work item queries. True when the pinned workflow has changed or been retired in the current published definition.
     RecordDisplayCode:
       type: string
       minLength: 3
@@ -18635,7 +18722,7 @@ components:
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
     Record:
       type: object
-      required: [id, typeId, title, status, values, revision, assigneeIds]
+      required: [id, typeId, title, status, values, revision, assigneeIds, hasNewWorkflowVersion]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         displayCode:
@@ -18666,13 +18753,17 @@ components:
           items: { $ref: '#/components/schemas/WorkItemId' }
         workflow:
           $ref: '#/components/schemas/Workflow'
-          description: The workflow pinned to this record at creation.
+          description: The workflow pinned to this record at creation or most recent workflow migration.
         workflowId:
           $ref: '#/components/schemas/Id'
           description: Selected workflow from the record's pinned definitions, when applicable.
         hasNodeFlow:
           type: boolean
           description: The work item uses node commands to advance its workflow.
+        hasNewWorkflowVersion:
+          type: boolean
+          readOnly: true
+          description: True when the pinned workflow has changed or been retired in the current published definition.
         roleAssignments: { $ref: '#/components/schemas/RecordRoleAssignments' }
         roleDefinitions:
           type: array
@@ -18860,7 +18951,7 @@ components:
                 maxItems: 50
                 uniqueItems: true
                 items: { $ref: '#/components/schemas/Id' }
-                description: Explicitly complete newly added reachable nodes with completed predecessors and valid required form values. Nodes requiring actual work time must complete after migration through a normal node action. Explicit completion retains a migration disposition rather than creating member votes.
+                description: Explicitly complete newly added reachable nodes with completed predecessors and valid required form values. Nodes requiring approval, a review conclusion, actual work time, or required deliverables must complete through their configured workflow after migration. Explicit completion records the migration disposition and creates no member votes.
               roleMappings:
                 type: array
                 maxItems: 80
@@ -18871,6 +18962,29 @@ components:
                   properties:
                     sourceRoleId: { $ref: '#/components/schemas/Id' }
                     targetRoleId: { $ref: '#/components/schemas/Id' }
+        groupMappings:
+          type: array
+          maxItems: 4000
+          description: One choice for each selected group shared by multiple records.
+          items:
+            type: object
+            additionalProperties: false
+            required: [groupId]
+            oneOf:
+              - required: [targetId]
+                properties:
+                  complete: { const: false }
+              - required: [complete]
+                properties:
+                  complete: { const: true }
+                not:
+                  required: [targetId]
+            properties:
+              groupId: { type: string, pattern: '^[0-9a-f]{64}$' }
+              targetId: { $ref: '#/components/schemas/Id' }
+              complete:
+                type: boolean
+                description: End the removed workflow segment where the target workflow and completion conditions allow it.
     RecordWorkflowMigrationInput:
       allOf:
         - $ref: '#/components/schemas/RecordWorkflowMigrationOptions'
@@ -18881,7 +18995,8 @@ components:
         - type: object
           required: [previewHash]
           properties:
-            previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+            previewHash:
+              $ref: '#/components/schemas/RecordWorkflowMigrationPreviewHash'
       unevaluatedProperties: false
     RecordWorkflowMigrationOption:
       type: object
@@ -18893,15 +19008,66 @@ components:
     RecordWorkflowMigrationNodeDisposition:
       type: string
       enum: [carried, restarted, confirmed_by_migration]
+    RecordWorkflowMigrationPreviewHash:
+      type: string
+      pattern: '^(?:[0-9a-f]{64}){2,51}$'
+      description: Opaque digest returned by preview. Apply must submit it with the same ordered records and mappings.
+    RecordWorkflowMigrationGroup:
+      type: object
+      required: [id, kind, typeId, sourceId, sourceName, recordIds, targets]
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{64}$' }
+        kind: { type: string, enum: [deleted_node, deleted_status, role] }
+        typeId: { $ref: '#/components/schemas/Id' }
+        sourceWorkflowId: { $ref: '#/components/schemas/Id' }
+        targetWorkflowId: { $ref: '#/components/schemas/Id' }
+        sourceId: { $ref: '#/components/schemas/Id' }
+        sourceName: { type: string }
+        recordIds:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemId' }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/RecordWorkflowMigrationOption' }
+        canComplete:
+          type: boolean
+          description: A direct completion choice can be previewed. Completion conditions still apply to each record.
+    ConfigurationIssue:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    RecordWorkflowMigrationResult:
+      type: object
+      required: [items, outcomes]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Record' }
+        outcomes:
+          type: array
+          items:
+            type: object
+            required: [recordId, status, issues]
+            properties:
+              recordId: { $ref: '#/components/schemas/WorkItemId' }
+              status: { type: string, enum: [migrated, unchanged, skipped] }
+              issues:
+                type: array
+                items: { $ref: '#/components/schemas/ConfigurationIssue' }
     RecordWorkflowMigrationPreview:
       type: object
-      required: [projectConfigRevision, items, canApply]
+      required: [projectConfigRevision, items, groups, canApply]
       properties:
         projectConfigRevision:
           $ref: '#/components/schemas/Revision'
           description: Project configuration revision whose published definition the work items move to.
         canApply: { type: boolean }
-        previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        previewHash: { $ref: '#/components/schemas/RecordWorkflowMigrationPreviewHash' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/RecordWorkflowMigrationGroup' }
         items:
           type: array
           items:
@@ -18951,12 +19117,7 @@ components:
                     memberCount: { type: integer, minimum: 1 }
               issues:
                 type: array
-                items:
-                  type: object
-                  required: [code, message]
-                  properties:
-                    code: { type: string }
-                    message: { type: string }
+                items: { $ref: '#/components/schemas/ConfigurationIssue' }
     RecordNodeAttempt:
       type: object
       required: [nodeId, attempt, state, votes, selectedSuccessorIds, openedAt]
