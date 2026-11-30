@@ -243,7 +243,7 @@ func staleCrossSpaceNodeSyncGrant() error {
 }
 
 func staleCrossSpaceNodeSyncDefinition() error {
-	return conflict("stale_cross_space_node_sync_definition_revision", "当前空间的工作流定义已发布新版，请刷新后确认节点同步配置")
+	return conflict("stale_cross_space_node_sync_definition_revision", "当前项目的工作流定义已发布新版，请刷新后确认节点同步配置")
 }
 
 type crossSpaceNodeSyncChange func(CrossSpaceRelation, CrossSpaceRelationEndpoint, CrossSpaceRelationEndpoint, *CrossSpaceNodeSyncDirection, *sql.Tx) (bool, error)

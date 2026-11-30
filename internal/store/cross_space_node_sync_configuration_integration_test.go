@@ -45,7 +45,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "viewer")
 	must(t, err)
-	// An endpoint's definition revision is its project's configuration revision.
+	// The first project configuration is also its first definition revision.
 	sourceConfig, err := repo.Config(ctx, sender, sourceProject.ID)
 	must(t, err)
 	targetConfig, err := repo.Config(ctx, receiver, targetProject.ID)
@@ -106,6 +106,11 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	assertNodeIDs(originView.SourceNodes, "build", "intake", "quick")
 	if initial.DefinitionRevision != targetConfig.Revision || originView.DefinitionRevision != sourceConfig.Revision {
 		t.Fatalf("definition revision must describe the viewer's local endpoint: sender=%+v receiver=%+v", originView, initial)
+	}
+	publishCrossSpaceTestModule(t, repo, sender, sourceProject, "delivery")
+	publishCrossSpaceTestModule(t, repo, receiver, targetProject, "delivery")
+	if sourceView, targetView := state(sender, sourceSpace.ID, forward), state(receiver, targetSpace.ID, forward); sourceView.DefinitionRevision != originView.DefinitionRevision || targetView.DefinitionRevision != initial.DefinitionRevision {
+		t.Fatalf("editing modules changed definition revisions: sender=%+v receiver=%+v", sourceView, targetView)
 	}
 	grant := store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []store.CrossSpaceNodeSyncGrantNode{
 		grantNode("intake", false), grantNode("build", true),

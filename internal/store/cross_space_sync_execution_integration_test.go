@@ -15,6 +15,20 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+func publishCrossSpaceTestModule(t *testing.T, repo *store.Store, actor store.Principal, project store.Project, typeID string) int64 {
+	t.Helper()
+	ctx := t.Context()
+	config, err := repo.Config(ctx, actor, project.ID)
+	must(t, err)
+	modules := append(config.Modules, store.Module{ID: "content-module", TypeID: typeID, Name: "项目模块"})
+	published, err := repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: modules})
+	must(t, err)
+	if published.Revision <= config.Revision {
+		t.Fatalf("module edit did not advance project revision: %d -> %d", config.Revision, published.Revision)
+	}
+	return published.Revision
+}
+
 func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
@@ -267,6 +281,8 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	if job.Status != "pending" || job.Attempts != 0 || job.FinishedAt != nil {
 		t.Fatalf("source write did not create a pending run: %+v", job)
 	}
+	publishCrossSpaceTestModule(t, repo, owner, source, "bug")
+	targetContentRevision := publishCrossSpaceTestModule(t, repo, owner, target, "bug")
 	assertTarget(map[string]string{"receive-note": `"seed"`})
 	_, err = repo.ListCrossSpaceSyncRuns(ctx, owner, source.SpaceID, relation.ID, forward, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
@@ -443,7 +459,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	// The target project's own definition decides whether its field can receive values.
 	closedTarget := publishNoteAccess(target.SpaceID, "receive-note", true)
-	adopted, err := adoptDefinition(ctx, repo, owner, target.ID, 1, closedTarget.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, target.ID, targetContentRevision, closedTarget.Revision)
 	must(t, err)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited while the target field is restricted"`)})
 	if done := latest(); done.ID != oldDefinition.ID {

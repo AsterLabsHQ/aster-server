@@ -130,7 +130,7 @@ func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, 
 func crossSpacePrerequisiteLatestSQL(spaceID, projectID string) string {
 	return `SELECT config.revision, config.definition AS snapshot FROM projects project
 		JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)
-			=(project.tenant_id,project.id,project.current_config_revision)
+			=(project.tenant_id,project.id,` + projectDefinitionRevisionSQL("project.tenant_id", "project.id", "project.current_config_revision") + `)
 		WHERE (project.tenant_id,project.space_id,project.id)=($1,` + spaceID + `,` + projectID + `)`
 }
 

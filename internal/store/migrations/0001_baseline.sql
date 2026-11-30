@@ -1906,7 +1906,6 @@ CREATE TABLE cross_space_sync_jobs (
     target_definition_revision bigint NOT NULL,
     edge_id text NOT NULL,
     source_project_id text NOT NULL,
-    source_project_revision bigint NOT NULL,
     source_record_id uuid NOT NULL,
     source_revision bigint NOT NULL,
     target_project_id text NOT NULL,
@@ -1938,7 +1937,6 @@ CREATE TABLE cross_space_sync_jobs (
     CONSTRAINT cross_space_sync_jobs_node_target CHECK ((((target_node_id = ''::text) AND (target_node_attempt = 0)) OR ((workflow_rule_id <> ''::text) AND (target_node_attempt > 0) AND ((target_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text)))),
     CONSTRAINT cross_space_sync_jobs_rule_revision_check CHECK ((rule_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_source_definition_revision_check CHECK ((source_definition_revision > 0)),
-    CONSTRAINT cross_space_sync_jobs_source_project_revision_check CHECK ((source_project_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_source_revision_check CHECK ((source_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT cross_space_sync_jobs_target_definition_revision_check CHECK ((target_definition_revision > 0)),
@@ -3927,6 +3925,9 @@ ALTER TABLE ONLY panorama_views
 
 ALTER TABLE ONLY panorama_workload_view_pins
     ADD CONSTRAINT panorama_workload_view_pins_pkey PRIMARY KEY (tenant_id, member_id, view_id);
+CREATE INDEX project_config_revisions_definition_versions ON project_config_revisions (tenant_id, project_id, revision)
+    WHERE (revision = 1 OR definition_draft_revision IS NOT NULL);
+
 
 ALTER TABLE ONLY project_attachments
     ADD CONSTRAINT project_attachments_pkey PRIMARY KEY (tenant_id, project_id, id);

@@ -199,6 +199,8 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	assertNoWork()
 
 	setOwners(source.ID, from.ID, "intake", alice)
+	publishCrossSpaceTestModule(t, repo, owner, source, "delivery")
+	publishCrossSpaceTestModule(t, repo, owner, target, "delivery")
 	ownersRun := consume("succeeded")
 	applied := record(target.ID, to.ID)
 	if !slices.Equal(applied.RoleAssignments["qa"], []string{alice}) ||
@@ -211,6 +213,20 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	if len(runs(source.SpaceID, reverse)) != 0 {
 		t.Fatal("system assignment caused a reciprocal job")
 	}
+	t.Run("a published definition invalidates pending node synchronization", func(t *testing.T) {
+		setOwners(source.ID, from.ID, "intake", bob)
+		definition := cloneDefinition(targetConfig)
+		definition.Workflows[0].NodeFlow.Nodes[0].Name = "新版接收节点"
+		published, err := publishProjectDefinition(ctx, repo, owner, target.ID, definition)
+		must(t, err)
+		ruleInput.ExpectedDefinitionRevision = published.Revision
+		if run := consume("skipped"); run.Code != "definition_changed" {
+			t.Fatalf("expected the queued job's definition to be stale: %+v", run)
+		}
+		if got := record(target.ID, to.ID).RoleAssignments["qa"]; !slices.Equal(got, []string{alice}) {
+			t.Fatalf("the skipped job changed the target role: %v", got)
+		}
+	})
 	setOwners(source.ID, from.ID, "intake")
 	consume("succeeded")
 	if role := record(target.ID, to.ID).RoleAssignments["qa"]; len(role) != 0 {

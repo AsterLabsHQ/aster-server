@@ -80,8 +80,7 @@ func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, actor Principal,
 		AND origin.flow_key=configured.item#>>'{source,workflowId}' AND receiver.flow_key=configured.item#>>'{target,workflowId}'
 		AND ($5='' OR configured.item#>>'{source,nodeId}'=$5)
 		AND (NOT $6 OR configured.item->>'mode'='assignees_and_schedule')
-		AND epoch.left_revision > 0 AND epoch.right_revision > 0
-		AND origin_project.current_config_revision > 0 AND receiver_project.current_config_revision > 0
+		AND epoch.source_revision > 0 AND epoch.target_revision > 0
 		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
 		AND `+recordVisibilitySQL("receiver", "NULL::text", "false"),
 		actor.TenantID, projectID, resource.ID, trigger.recordRevision, trigger.nodeID, trigger.planRevision > 0)
@@ -168,7 +167,7 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
 	}
-	if err != nil || source.projectRevision != candidate.SourceProjectRevision || source.link.Revision != trigger.recordRevision {
+	if err != nil || source.link.Revision != trigger.recordRevision {
 		return nil, err
 	}
 	targetAccess := newCrossSpaceSyncAccess(tx, actor, candidate.TargetProjectID, false)
@@ -176,7 +175,7 @@ func buildCrossSpaceNodeSyncCandidate(ctx context.Context, tx *sql.Tx, tenantID,
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return nil, nil
 	}
-	if err != nil || target.projectRevision != candidate.TargetProjectRevision || target.link.Revision != candidate.TargetRevision {
+	if err != nil || target.link.Revision != candidate.TargetRevision {
 		return nil, err
 	}
 	combined := rule.Mode == CrossSpaceNodeSyncAssigneesAndSchedule

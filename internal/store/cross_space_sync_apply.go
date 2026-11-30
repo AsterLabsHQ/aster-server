@@ -233,8 +233,7 @@ func applyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 	if !allowed {
 		return crossSpaceSyncSkipped, "target_action_denied", nil
 	}
-	if sourceCatalog.revision != job.SourceDefinitionRevision || targetCatalog.revision != job.TargetDefinitionRevision ||
-		source.projectRevision != job.SourceProjectRevision || target.projectRevision != job.TargetProjectRevision {
+	if sourceCatalog.revision != job.SourceDefinitionRevision || targetCatalog.revision != job.TargetDefinitionRevision {
 		return crossSpaceSyncSkipped, "definition_changed", nil
 	}
 	return updateCrossSpaceSyncFields(ctx, tx, job, grant, rule, source, target, targetAccess)

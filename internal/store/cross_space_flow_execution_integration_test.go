@@ -113,8 +113,10 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 
 	first := transition(source.ID, from, "closed")
 	assertRun(first, "pending", "")
+	publishCrossSpaceTestModule(t, repo, owner, source, "bug")
 	transition(source.ID, from, "open")
 	last := transition(source.ID, from, "closed")
+	publishCrossSpaceTestModule(t, repo, owner, target, "bug")
 	consume(true)
 	assertRun(first, "skipped", "source_process_superseded")
 	assertTarget("open")

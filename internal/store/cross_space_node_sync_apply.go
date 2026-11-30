@@ -87,9 +87,6 @@ func applyCrossSpaceNodeSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceS
 	if err != nil {
 		return nodeSyncEndpointOutcome(err)
 	}
-	if sourceRecord.projectRevision != job.SourceProjectRevision || targetRecord.projectRevision != job.TargetProjectRevision {
-		return crossSpaceSyncSkipped, "definition_changed", nil
-	}
 	if sourceRecord.link.flowKey != work.rule.Source.WorkflowID || targetRecord.link.flowKey != work.rule.Target.WorkflowID {
 		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
 	}

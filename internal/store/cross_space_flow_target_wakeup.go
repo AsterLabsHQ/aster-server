@@ -78,13 +78,12 @@ func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, 
 	)
 	INSERT INTO cross_space_sync_jobs (tenant_id, target_event_id, relation_id, direction,
 		grant_revision, rule_revision, source_definition_revision, target_definition_revision, edge_id, source_project_id,
-		source_project_revision, source_record_id, source_revision, target_project_id, target_project_revision, target_record_id, target_revision,
+		source_record_id, source_revision, target_project_id, target_record_id, target_revision,
 		field_ids, workflow_rule_id, target_node_id, target_node_attempt)
 	SELECT $1, $4, edge.relation_id, edge.direction, rule.grant_revision, rule.rule_revision,
-		CASE WHEN edge.direction='source_to_target' THEN epoch.left_revision ELSE epoch.right_revision END,
-		CASE WHEN edge.direction='source_to_target' THEN epoch.right_revision ELSE epoch.left_revision END,
-		edge.id, origin.project_id, origin_project.current_config_revision, origin.id, origin.revision,
-		receiver.project_id, receiver_project.current_config_revision, receiver.id, receiver.revision,
+		epoch.source_revision, epoch.target_revision,
+		edge.id, origin.project_id, origin.id, origin.revision,
+		receiver.project_id, receiver.id, receiver.revision,
 		'{}'::text[], configured.item->>'id', receiver_attempt.current_node_id, receiver_attempt.attempt
 	FROM edges edge
 	JOIN cross_space_relations relation ON (relation.tenant_id,relation.id)=($1,edge.relation_id)
@@ -106,8 +105,7 @@ func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, 
 		AND origin.flow_key=ANY(rule.grant_workflow_ids) AND configured.item#>>'{source,workflowId}'=origin.flow_key
 		AND configured.item#>>'{target,workflowId}'=receiver.flow_key
 		AND ($7='' OR (receiver.flow_key,receiver_attempt.current_node_id,receiver_attempt.attempt)=($6,$7,$8))
-		AND epoch.left_revision > 0 AND epoch.right_revision > 0
-		AND origin_project.current_config_revision > 0 AND receiver_project.current_config_revision > 0
+		AND epoch.source_revision > 0 AND epoch.target_revision > 0
 		AND `+crossSpaceFlowAutomaticTargetSQL+`
 		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
 		AND `+recordVisibilitySQL("receiver", "NULL::text", "false")+`

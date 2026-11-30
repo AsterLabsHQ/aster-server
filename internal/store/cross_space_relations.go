@@ -229,7 +229,8 @@ func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Princ
 // snapshot to recheck data the endpoint administrator explicitly granted.
 func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint CrossSpaceRelationEndpoint) (int64, SpaceConfiguration, SpaceType, error) {
 	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT project.current_config_revision FROM active_projects project
+	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionRevisionSQL("project.tenant_id", "project.id", "project.current_config_revision")+`
+		FROM active_projects project
 		WHERE (project.tenant_id, project.space_id, project.id) = ($1, $2, $3)`,
 		tenantID, endpoint.SpaceID, endpoint.ProjectID).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {

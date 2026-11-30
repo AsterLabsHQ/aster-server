@@ -30,11 +30,9 @@ type crossSpaceSyncJob struct {
 	TargetDefinitionRevision int64
 	EdgeID                   string
 	SourceProjectID          string
-	SourceProjectRevision    int64
 	SourceRecordID           string
 	SourceRevision           int64
 	TargetProjectID          string
-	TargetProjectRevision    int64
 	TargetRecordID           string
 	TargetRevision           int64
 	TargetNodeID             string
@@ -51,9 +49,7 @@ type crossSpaceSyncEnqueueCandidate struct {
 	SourceDefinitionRevision int64                      `json:"source_definition_revision"`
 	TargetDefinitionRevision int64                      `json:"target_definition_revision"`
 	EdgeID                   string                     `json:"edge_id"`
-	SourceProjectRevision    int64                      `json:"source_project_revision"`
 	TargetProjectID          string                     `json:"target_project_id"`
-	TargetProjectRevision    int64                      `json:"target_project_revision"`
 	TargetRecordID           string                     `json:"target_record_id"`
 	TargetRevision           int64                      `json:"target_revision"`
 	FieldIDs                 json.RawMessage            `json:"field_ids"`
@@ -72,22 +68,19 @@ const crossSpaceSyncEdgesSQL = `WITH edges AS (
 )`
 
 const crossSpaceSyncCandidateColumnsSQL = `edge.relation_id, edge.direction, rule.grant_revision, rule.rule_revision,
-	CASE WHEN edge.direction = 'source_to_target' THEN epoch.left_revision ELSE epoch.right_revision END,
-	CASE WHEN edge.direction = 'source_to_target' THEN epoch.right_revision ELSE epoch.left_revision END,
-	edge.id, origin_project.current_config_revision, edge.target_project_id, receiver_project.current_config_revision,
-	edge.target_record_id, receiver.revision`
+	epoch.source_revision, epoch.target_revision, edge.id, edge.target_project_id, edge.target_record_id, receiver.revision`
 
-const crossSpaceSyncCandidateFromSQL = `FROM edges edge
+var crossSpaceSyncCandidateFromSQL = `FROM edges edge
 	JOIN cross_space_relations relation ON (relation.tenant_id, relation.id) = ($1, edge.relation_id)
 	JOIN records origin ON (origin.tenant_id, origin.project_id, origin.id) = ($1, $2, $3)
 	JOIN records receiver ON (receiver.tenant_id, receiver.project_id, receiver.id) = ($1, edge.target_project_id, edge.target_record_id)
 	JOIN active_projects origin_project ON (origin_project.tenant_id, origin_project.id) = ($1, $2)
 	JOIN active_projects receiver_project ON (receiver_project.tenant_id, receiver_project.id) = ($1, edge.target_project_id) ` + crossSpaceSyncEpochSQL
 
-// Each endpoint's epoch is the configuration revision its project currently runs on.
-const crossSpaceSyncEpochSQL = `CROSS JOIN LATERAL (
-		SELECT (SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, relation.source_project_id)) AS left_revision,
-			(SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, relation.target_project_id)) AS right_revision
+// Job eligibility is pinned to the published definitions, independent of project content edits.
+var crossSpaceSyncEpochSQL = `CROSS JOIN LATERAL (
+		SELECT ` + projectDefinitionRevisionSQL("origin_project.tenant_id", "origin_project.id", "origin_project.current_config_revision") + ` AS source_revision,
+			` + projectDefinitionRevisionSQL("receiver_project.tenant_id", "receiver_project.id", "receiver_project.current_config_revision") + ` AS target_revision
 	) epoch`
 
 const crossSpaceSyncCandidateWhereSQL = `WHERE relation.state = 'active' AND rule.grant_enabled AND rule.rule_enabled
@@ -95,14 +88,13 @@ const crossSpaceSyncCandidateWhereSQL = `WHERE relation.state = 'active' AND rul
 	AND origin.revision = $4 AND origin.archived_at IS NULL AND receiver.archived_at IS NULL
 	AND origin.deleted_at IS NULL AND receiver.deleted_at IS NULL
 	AND origin.flow_key = ANY(rule.grant_workflow_ids)
-	AND epoch.left_revision > 0 AND epoch.right_revision > 0
-	AND origin_project.current_config_revision > 0 AND receiver_project.current_config_revision > 0`
+	AND epoch.source_revision > 0 AND epoch.target_revision > 0`
 
 func scanCrossSpaceSyncEnqueueCandidate(row scanner) (crossSpaceSyncEnqueueCandidate, error) {
 	var item crossSpaceSyncEnqueueCandidate
 	err := row.Scan(&item.RelationID, &item.Direction, &item.GrantRevision, &item.RuleRevision, &item.SourceDefinitionRevision,
-		&item.TargetDefinitionRevision, &item.EdgeID, &item.SourceProjectRevision, &item.TargetProjectID,
-		&item.TargetProjectRevision, &item.TargetRecordID, &item.TargetRevision, &item.FieldIDs, &item.WorkflowRuleID,
+		&item.TargetDefinitionRevision, &item.EdgeID, &item.TargetProjectID,
+		&item.TargetRecordID, &item.TargetRevision, &item.FieldIDs, &item.WorkflowRuleID,
 		&item.TargetNodeID, &item.TargetNodeAttempt)
 	return item, err
 }
@@ -161,14 +153,14 @@ func insertCrossSpaceSyncCandidates(ctx context.Context, tx *sql.Tx, tenantID, e
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO cross_space_sync_jobs (tenant_id, source_event_id, relation_id, direction,
 		grant_revision, rule_revision, source_definition_revision, target_definition_revision, edge_id, source_project_id,
-		source_project_revision, source_record_id, source_revision, target_project_id, target_project_revision, target_record_id, target_revision,
+		source_record_id, source_revision, target_project_id, target_record_id, target_revision,
 		field_ids, workflow_rule_id, target_node_id, target_node_attempt, node_sync)
 	SELECT $1, $2, item.relation_id, item.direction, item.grant_revision, item.rule_revision, item.source_definition_revision,
-		item.target_definition_revision, item.edge_id, $3, item.source_project_revision, $4, $5, item.target_project_id,
-		item.target_project_revision, item.target_record_id, item.target_revision, item.field_ids, item.workflow_rule_id, item.target_node_id, item.target_node_attempt, item.node_sync
+		item.target_definition_revision, item.edge_id, $3, $4, $5, item.target_project_id,
+		item.target_record_id, item.target_revision, item.field_ids, item.workflow_rule_id, item.target_node_id, item.target_node_attempt, item.node_sync
 	FROM jsonb_to_recordset($6::jsonb) AS item(relation_id text, direction text, grant_revision bigint, rule_revision bigint,
-		source_definition_revision bigint, target_definition_revision bigint, edge_id text, source_project_revision bigint,
-		target_project_id text, target_project_revision bigint, target_record_id uuid, target_revision bigint,
+		source_definition_revision bigint, target_definition_revision bigint, edge_id text,
+		target_project_id text, target_record_id uuid, target_revision bigint,
 		field_ids text[], workflow_rule_id text, target_node_id text, target_node_attempt integer, node_sync jsonb)
 	ON CONFLICT ON CONSTRAINT cross_space_sync_jobs_event_edge_rule_key DO NOTHING`, tenantID, eventID, projectID, recordID, revision, string(payload))
 	return err
@@ -298,14 +290,14 @@ func loadReadyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, candidate cross
 	var attempts int
 	var rawFieldIDs, rawNodeSync []byte
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(source_event_id,''), COALESCE(target_event_id,''), relation_id, direction, grant_revision, rule_revision,
-		source_definition_revision, target_definition_revision, edge_id, source_project_revision,
-		source_record_id, source_revision, target_project_revision, target_record_id, target_revision, to_jsonb(field_ids), workflow_rule_id,
+		source_definition_revision, target_definition_revision, edge_id,
+		source_record_id, source_revision, target_record_id, target_revision, to_jsonb(field_ids), workflow_rule_id,
 		target_node_id, target_node_attempt, node_sync, attempts
 		FROM cross_space_sync_jobs WHERE (tenant_id, id, source_project_id, target_project_id) = ($1, $2, $3, $4)
 		AND status = 'pending' AND next_attempt_at <= now() FOR UPDATE SKIP LOCKED`,
 		job.TenantID, job.ID, job.SourceProjectID, job.TargetProjectID).Scan(&job.SourceEventID, &job.TargetEventID, &job.RelationID, &job.Direction,
 		&job.GrantRevision, &job.RuleRevision, &job.SourceDefinitionRevision, &job.TargetDefinitionRevision, &job.EdgeID,
-		&job.SourceProjectRevision, &job.SourceRecordID, &job.SourceRevision, &job.TargetProjectRevision, &job.TargetRecordID,
+		&job.SourceRecordID, &job.SourceRevision, &job.TargetRecordID,
 		&job.TargetRevision, &rawFieldIDs, &job.WorkflowRuleID, &job.TargetNodeID, &job.TargetNodeAttempt, &rawNodeSync, &attempts)
 	if err != nil {
 		return job, 0, err

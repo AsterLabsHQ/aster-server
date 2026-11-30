@@ -144,6 +144,8 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	if n := count(receiver.ID, 1, "work_item.node_activated", "pending", ""); n != 2 {
 		t.Fatalf("target arrival queued %d jobs for two distinct source projects", n)
 	}
+	publishCrossSpaceTestModule(t, repo, owner, source1, "bug")
+	publishCrossSpaceTestModule(t, repo, owner, target, "bug")
 	originTx, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer originTx.Rollback()

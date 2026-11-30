@@ -102,9 +102,6 @@ func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 	if err != nil {
 		return "", "", err
 	}
-	if source.projectRevision != job.SourceProjectRevision || target.projectRevision != job.TargetProjectRevision {
-		return crossSpaceSyncSkipped, "definition_changed", nil
-	}
 	projectTarget := func(workflow SpaceWorkflow) CrossSpaceFlowWorkflow {
 		if work.rule.Mode == CrossSpaceFlowPrerequisite {
 			return projectCrossSpaceFlowPrerequisiteTarget(workflow)
