@@ -31,20 +31,20 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 
 	const projectCount, typesPerProject = 8, 25
 	const rankID, summaryID, bodyID = "scale-rank", "scale-summary", "scale-body"
-	configuration := store.SpaceConfiguration{Revision: 1, Fields: []store.SpaceField{
+	configuration := store.ProjectDefinition{Revision: 1, Fields: []store.ProjectField{
 		{ID: rankID, Key: rankID, Name: "优先级", Kind: "number"},
 		{ID: summaryID, Key: summaryID, Name: "摘要", Kind: "text"},
 		{ID: bodyID, Key: bodyID, Name: "正文", Kind: "rich_text"},
 	}}
 	for i := range typesPerProject {
 		key := fmt.Sprintf("scale-type-%02d", i)
-		configuration.Types = append(configuration.Types, store.SpaceType{ID: key, Key: key, Name: fmt.Sprintf("工作项类型 %d", i),
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: rankID}, {FieldID: summaryID}, {FieldID: bodyID}},
+		configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: key, Key: key, Name: fmt.Sprintf("工作项类型 %d", i),
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: rankID}, {FieldID: summaryID}, {FieldID: bodyID}},
 		})
 	}
 	space, err := repo.CreateSpace(ctx, admin, "跨项目查询规模验收")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 
 	type expectedRecord struct {
 		id, projectID, typeID string

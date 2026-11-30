@@ -68,7 +68,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected ordered field help links: got %+v, want %+v", actual, expected)
 		}
 	}
-	checkDefinition := func(config store.SpaceConfiguration, expected []store.FieldHelpLink) {
+	checkDefinition := func(config store.ProjectDefinition, expected []store.FieldHelpLink) {
 		t.Helper()
 		for _, field := range config.Fields {
 			switch field.ID {
@@ -86,16 +86,16 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			t.Fatalf("definition lost its fields: %+v", config.Fields)
 		}
 	}
-	definition := func(revision int64, links []store.FieldHelpLink) store.SpaceConfiguration {
-		return store.SpaceConfiguration{Revision: revision,
-			Types: []store.SpaceType{{ID: typeID, Key: typeID, Name: "交付", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{}, CreateFormID: "create", DetailFormID: "detail",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: ordinaryID}, {FieldID: compoundID, ReadRoleIDs: []string{"reviewer"}}}}},
-			Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审人"}}, Relations: []store.Relation{}, Workflows: []store.SpaceWorkflow{},
-			Forms: []store.SpaceForm{
-				{ID: "create", Key: "create", Name: "创建", Context: "create", TypeID: typeID, Fields: []store.SpaceFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
-				{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: typeID, Fields: []store.SpaceFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
+	definition := func(revision int64, links []store.FieldHelpLink) store.ProjectDefinition {
+		return store.ProjectDefinition{Revision: revision,
+			Types: []store.ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "交付", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{}, CreateFormID: "create", DetailFormID: "detail",
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: ordinaryID}, {FieldID: compoundID, ReadRoleIDs: []string{"reviewer"}}}}},
+			Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}}, Relations: []store.Relation{}, Workflows: []store.ProjectWorkflow{},
+			Forms: []store.ProjectForm{
+				{ID: "create", Key: "create", Name: "创建", Context: "create", TypeID: typeID, Fields: []store.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
+				{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: typeID, Fields: []store.ProjectFormField{{FieldID: ordinaryID}, {FieldID: compoundID}}},
 			},
-			Fields: []store.SpaceField{
+			Fields: []store.ProjectField{
 				{ID: ordinaryID, Key: ordinaryID, Name: "摘要", Kind: "text", HelpText: "填写交付摘要。", HelpLinks: slices.Clone(links)},
 				{ID: compoundID, Key: compoundID, Name: "评审详情", Kind: "compound", HelpText: "hidden-review-text", HelpLinks: slices.Clone(privateLinks),
 					Children: []store.CompoundFieldChild{{ID: "proof", Name: "证据", Kind: "url", HelpText: "hidden-proof-text", HelpLinks: slices.Clone(childLinks)}}},
@@ -118,10 +118,10 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		t.Helper()
 		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
 	}
-	draftInput := func(draft store.ProjectDefinitionDraft, config store.SpaceConfiguration) store.SaveProjectDefinitionDraftInput {
+	draftInput := func(draft store.ProjectDefinitionDraft, config store.ProjectDefinition) store.SaveProjectDefinitionDraftInput {
 		return store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: config}
 	}
-	saveDraft := func(config store.SpaceConfiguration) store.ProjectDefinitionDraft {
+	saveDraft := func(config store.ProjectDefinition) store.ProjectDefinitionDraft {
 		t.Helper()
 		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodPut, draftPath, admin, draftInput(readDraft(), config), http.StatusOK)
 	}
@@ -222,10 +222,10 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	assertForm(detailPath, reviewerAuth, oldLinks, true)
 
 	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet, projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
-	if preview.SpaceConfiguration == nil {
+	if preview.Definition == nil {
 		t.Fatal("template capture omitted the published project definition")
 	}
-	checkDefinition(*preview.SpaceConfiguration, oldLinks)
+	checkDefinition(*preview.Definition, oldLinks)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
 		store.CreateTemplateInput{ProjectID: project.ID, Name: "字段说明模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
@@ -233,7 +233,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	readTemplate := func() store.ProjectTemplateDraft {
 		t.Helper()
 		draft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
-		if draft.SpaceConfiguration == nil {
+		if draft.Definition == nil {
 			t.Fatal("template omitted its field definitions")
 		}
 		return draft
@@ -244,24 +244,24 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			map[string]int64{"draftRevision": revision}, http.StatusOK)
 	}
 	captured := readTemplate()
-	checkDefinition(*captured.SpaceConfiguration, oldLinks)
+	checkDefinition(*captured.Definition, oldLinks)
 	templateV1 := publishTemplate(captured.DraftRevision)
 	templateProject := createProject("已有模板项目", templateV1.Revision, template.ID)
 	templateProjectPath := projects + "/" + templateProject.ID
 	templateRecord := createRecord(templateProjectPath)
 	assertWorkspace(templateProjectPath)
 	templateCurrent := readTemplate()
-	badDefinition := definition(templateCurrent.SpaceConfiguration.Revision, templateLinks)
+	badDefinition := definition(templateCurrent.Definition.Revision, templateLinks)
 	badDefinition.Fields[1].Children[0].HelpLinks[0].URL = "ftp://docs.example.test/legacy"
-	saveTemplate := store.SaveProjectTemplateDraftInput{DraftRevision: templateCurrent.DraftRevision, Name: template.Name, SpaceConfiguration: &badDefinition}
+	saveTemplate := store.SaveProjectTemplateDraftInput{DraftRevision: templateCurrent.DraftRevision, Name: template.Name, Definition: &badDefinition}
 	h.expectProblem(http.MethodPut, templateDraftPath, admin, saveTemplate, http.StatusBadRequest, "invalid_field_help_links")
 	if after := readTemplate(); !reflect.DeepEqual(after, templateCurrent) {
 		t.Fatal("an invalid compound child link mutated the saved template draft")
 	}
-	newDefinition := definition(templateCurrent.SpaceConfiguration.Revision, templateLinks)
-	saveTemplate.SpaceConfiguration = &newDefinition
+	newDefinition := definition(templateCurrent.Definition.Revision, templateLinks)
+	saveTemplate.Definition = &newDefinition
 	updated := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodPut, templateDraftPath, admin, saveTemplate, http.StatusOK)
-	checkDefinition(*updated.SpaceConfiguration, templateLinks)
+	checkDefinition(*updated.Definition, templateLinks)
 	templateV2 := publishTemplate(updated.DraftRevision)
 	assertForm(templateProjectPath+createFormSuffix, admin, oldLinks, true)
 	assertForm(templateProjectPath+"/records/"+templateRecord.ID+"/detail-form", reviewerAuth, oldLinks, true)

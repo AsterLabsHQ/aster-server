@@ -20,12 +20,12 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "公开工作项目录")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	draft.Types[0].FieldBindings[1].WriteRoleIDs = []string{"qa"}
 	draft.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"schema-secret-default"`)
-	draft.Types = append(draft.Types, store.SpaceType{ID: "hidden-domain", Key: "hidden-domain", Name: "仅参与者工作项", Visibility: "participants",
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "hidden-domain", Key: "hidden-domain", Name: "仅参与者工作项", Visibility: "participants",
 		RoleIDs: []string{"qa"}})
 	draft.Relations = append(draft.Relations,
 		store.Relation{ID: "bug_private", Name: "关联受限事项", ReverseName: "关联缺陷", SourceTypeID: "bug", TargetTypeID: "hidden-domain"},
@@ -33,8 +33,8 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	draft.Workflows[1].Statuses[1].Name = "复核中"
 	draft.Workflows[1].Statuses[1].Category = "in_progress"
 	draft.Workflows[1].Statuses = append(draft.Workflows[1].Statuses, store.WorkflowStatus{ID: "verified", Name: "复核通过", Category: "done"})
-	draft.Workflows[1].Transitions = append(draft.Workflows[1].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "verified"})
-	v1 := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	draft.Workflows[1].Transitions = append(draft.Workflows[1].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "verified"})
+	v1 := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "目录采用项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -155,18 +155,18 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 		}
 	}
 	assertEmptyFeed()
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	draft.Fields = append(draft.Fields, store.SpaceField{ID: "review-window", Key: "review-window", Name: "复核日期范围", Kind: "date_range"})
-	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "review-window"})
+	draft.Fields = append(draft.Fields, store.ProjectField{ID: "review-window", Key: "review-window", Name: "复核日期范围", Kind: "date_range"})
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "review-window"})
 	draft.Workflows[1].Statuses = append(draft.Workflows[1].Statuses, store.WorkflowStatus{ID: "paused", Name: "已暂停", Category: "in_progress"})
 	draft.Workflows[1].Transitions = append(draft.Workflows[1].Transitions,
-		store.SpaceWorkflowTransition{From: "closed", To: "paused"}, store.SpaceWorkflowTransition{From: "paused", To: "verified"})
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+		store.ProjectWorkflowTransition{From: "closed", To: "paused"}, store.ProjectWorkflowTransition{From: "paused", To: "verified"})
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	assertCatalog(1, false)
 	assertEmptyFeed()
-	v2, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	v2, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	assertCatalog(1, false)
 	assertEmptyFeed()
@@ -194,7 +194,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	assertCatalog(config.Revision, false)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
 	assertCatalog(adopted.Revision, true)
 	page, err := repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{})

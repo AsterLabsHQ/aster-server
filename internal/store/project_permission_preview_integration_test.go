@@ -29,7 +29,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, owner, "权限预览空间")
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
+	definitions := sampleProjectDefinition()
 	definitions.Revision = 1
 	kind := &definitions.Types[0]
 	kind.Visibility = "participants"
@@ -42,7 +42,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	kind.FieldBindings[0].WriteGroupIDs = []string{quality.ID}
 	kind.FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	kind.FieldBindings[1].WriteRoleIDs = []string{"qa"}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definitions)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "权限预览项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{"zhou", "lin", "chen"} {

@@ -196,7 +196,7 @@ func relatedViewOperationDigest(row detailRelatedRow) string {
 	return recordQueryChecksum(raw)
 }
 
-func queryRecordRelatedViewOperations(ctx context.Context, query relatedViewSQL, candidates string, definitions []SpaceRelatedViewColumn,
+func queryRecordRelatedViewOperations(ctx context.Context, query relatedViewSQL, candidates string, definitions []ProjectRelatedViewColumn,
 	available []RecordRelatedViewColumn, operations RecordRelatedViewOperations, position relatedViewOperationCursor, limit int) ([]detailRelatedRow, error) {
 	columns, err := operations.columns(available)
 	if err != nil {

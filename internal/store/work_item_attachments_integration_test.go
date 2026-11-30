@@ -31,30 +31,30 @@ func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Pr
 		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment", Required: true},
 		{ID: optionalAttachmentField, Key: optionalAttachmentField, Name: "补充材料", Kind: "attachment"},
 	}}}
-	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	return project
 }
 
-func makeAdoptedAttachmentProject(t *testing.T, repo *store.Store, admin store.Principal) (store.Project, store.SpaceConfiguration) {
+func makeAdoptedAttachmentProject(t *testing.T, repo *store.Store, admin store.Principal) (store.Project, store.ProjectDefinition) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "附件字段空间")
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	draft.Fields = []store.SpaceField{
+	draft.Fields = []store.ProjectField{
 		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment"},
 		{ID: optionalAttachmentField, Key: optionalAttachmentField, Name: "补充材料", Kind: "attachment"},
 		{ID: restrictedAttachmentField, Key: restrictedAttachmentField, Name: "内部材料", Kind: "attachment"},
 	}
-	draft.Roles = []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "内部审核"}}
-	draft.Types = []store.SpaceType{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "材料归档", RoleIDs: []string{"reviewer"},
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: requiredAttachmentField, Required: true}, {FieldID: optionalAttachmentField},
+	draft.Roles = []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "内部审核"}}
+	draft.Types = []store.ProjectWorkItemType{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "材料归档", RoleIDs: []string{"reviewer"},
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: requiredAttachmentField, Required: true}, {FieldID: optionalAttachmentField},
 			{FieldID: restrictedAttachmentField, ReadRoleIDs: []string{"reviewer"}, WriteRoleIDs: []string{"reviewer"}}}}}
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "空间项目附件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -335,12 +335,12 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	assertAttachmentTestDownload(t, repo, appRead, project.ID, item.ID, appFile, appBody)
 
 	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings,
-		func(binding store.SpaceFieldBinding) bool { return binding.FieldID == optionalAttachmentField })
+		func(binding store.ProjectFieldBinding) bool { return binding.FieldID == optionalAttachmentField })
 	draft.Types[0].Visibility = "participants"
-	release := publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
+	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
 	assertAttachmentTestDownload(t, repo, admin, project.ID, item.ID, public, publicBody)
@@ -367,36 +367,36 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 			const todo, progressing, done = "waiting", "reviewing", "approved"
 			space, err := repo.CreateSpace(ctx, admin, tc.name)
 			must(t, err)
-			draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+			draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 			must(t, err)
-			draft.Fields = []store.SpaceField{{ID: fieldID, Key: fieldID, Name: "必需证据", Kind: "attachment"}}
-			draft.Types = []store.SpaceType{{ID: typeID, Key: typeID, Name: "有固定审核表单的工作项", WorkflowIDs: []string{"review-flow"},
-				DefaultWorkflowID: "review-flow", FieldBindings: []store.SpaceFieldBinding{{FieldID: fieldID}}, RoleIDs: []string{"reviewer"}}}
-			draft.Roles = []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "审核人"}}
-			draft.Forms = []store.SpaceForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
-				Fields: []store.SpaceFormField{{FieldID: fieldID, Required: true}}}}
-			workflow := store.SpaceWorkflow{ID: "review-flow", Key: "review-flow", Name: "审核", InitialStatusID: todo,
+			draft.Fields = []store.ProjectField{{ID: fieldID, Key: fieldID, Name: "必需证据", Kind: "attachment"}}
+			draft.Types = []store.ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "有固定审核表单的工作项", WorkflowIDs: []string{"review-flow"},
+				DefaultWorkflowID: "review-flow", FieldBindings: []store.ProjectFieldBinding{{FieldID: fieldID}}, RoleIDs: []string{"reviewer"}}}
+			draft.Roles = []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "审核人"}}
+			draft.Forms = []store.ProjectForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
+				Fields: []store.ProjectFormField{{FieldID: fieldID, Required: true}}}}
+			workflow := store.ProjectWorkflow{ID: "review-flow", Key: "review-flow", Name: "审核", InitialStatusID: todo,
 				Statuses:    []store.WorkflowStatus{{ID: todo, Name: "待审核", Category: "todo"}, {ID: done, Name: "通过", Category: "done"}},
-				Transitions: []store.SpaceWorkflowTransition{{From: todo, To: done, FormID: formID}}}
+				Transitions: []store.ProjectWorkflowTransition{{From: todo, To: done, FormID: formID}}}
 			if tc.node {
 				workflow.Statuses = append(workflow.Statuses, store.WorkflowStatus{ID: progressing, Name: "审核中", Category: "in_progress"})
 				workflow.Transitions = nil
-				workflow.NodeFlow = &store.SpaceNodeFlow{StartNodeID: "verify", InProgressStatusID: progressing, CompletedStatusID: done,
-					Nodes: []store.SpaceWorkflowNode{{ID: "verify", Name: "完成审核", Completion: "any", RoleIDs: []string{"reviewer"}, FormID: formID}}}
+				workflow.NodeFlow = &store.ProjectNodeFlow{StartNodeID: "verify", InProgressStatusID: progressing, CompletedStatusID: done,
+					Nodes: []store.ProjectWorkflowNode{{ID: "verify", Name: "完成审核", Completion: "any", RoleIDs: []string{"reviewer"}, FormID: formID}}}
 			}
 			if tc.join {
 				workflow.NodeFlow.StartNodeID = "start"
 				workflow.NodeFlow.Nodes = append(workflow.NodeFlow.Nodes,
-					store.SpaceWorkflowNode{ID: "start", Name: "分发", Completion: "any", RoleIDs: []string{"reviewer"}},
-					store.SpaceWorkflowNode{ID: "other", Name: "并行分支", Completion: "any", RoleIDs: []string{"reviewer"}},
-					store.SpaceWorkflowNode{ID: "join", Name: "汇合", Completion: "any", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"verify"}})
-				workflow.NodeFlow.Edges = []store.SpaceNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "other"},
+					store.ProjectWorkflowNode{ID: "start", Name: "分发", Completion: "any", RoleIDs: []string{"reviewer"}},
+					store.ProjectWorkflowNode{ID: "other", Name: "并行分支", Completion: "any", RoleIDs: []string{"reviewer"}},
+					store.ProjectWorkflowNode{ID: "join", Name: "汇合", Completion: "any", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"verify"}})
+				workflow.NodeFlow.Edges = []store.ProjectNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "other"},
 					{From: "verify", To: "join"}, {From: "other", To: "join"}}
 			}
-			draft.Workflows = []store.SpaceWorkflow{workflow}
-			saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+			draft.Workflows = []store.ProjectWorkflow{workflow}
+			saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 			must(t, err)
-			initialRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+			initialRelease, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 			must(t, err)
 			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease.Revision)
 			must(t, err)
@@ -442,26 +442,26 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				saved.Forms = nil
 				saved.Workflows[0].Transitions[0].FormID = ""
 			}
-			candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, saved)
-			preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
+			candidate := publishDefinitionFixture(t, repo, admin, space.ID, saved)
+			preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, candidate.Revision)
 			must(t, err)
 			const blockedCode = "pinned_attachment_field_in_use"
 			restoreAttachmentBinding := func(projectRevision int64) {
-				compatible, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+				compatible, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 				must(t, err)
-				compatible.Types[0].FieldBindings = []store.SpaceFieldBinding{{FieldID: fieldID}}
-				compatible.Forms = []store.SpaceForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
-					Fields: []store.SpaceFormField{{FieldID: fieldID, Required: true}}}}
+				compatible.Types[0].FieldBindings = []store.ProjectFieldBinding{{FieldID: fieldID}}
+				compatible.Forms = []store.ProjectForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
+					Fields: []store.ProjectFormField{{FieldID: fieldID, Required: true}}}}
 				compatible.Workflows[0].Transitions[0].FormID = formID
-				compatibleRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, compatible)
-				_, err = adoptDefinition(ctx, repo, admin, project.ID, projectRevision, compatibleRelease.Revision)
+				compatibleRelease := publishDefinitionFixture(t, repo, admin, space.ID, compatible)
+				_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectRevision, compatibleRelease.Revision)
 				must(t, err)
 			}
 			if tc.archived {
 				if len(preview.Issues) != 0 {
 					t.Fatalf("archived records alone block release adoption: %+v", preview)
 				}
-				adopted, err := adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+				adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				must(t, err)
 				_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
@@ -486,7 +486,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == blockedCode }) {
 					t.Fatalf("preview allows publishing a release that strands a required pinned attachment form: %+v", preview)
 				}
-				_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+				_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
 				current, err := repo.Config(ctx, admin, project.ID)
 				must(t, err)
@@ -501,12 +501,12 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 						t.Fatalf("delete did not create the expected non-archived tombstone: %+v", bin.Items)
 					}
 					deleted := bin.Items[0]
-					preview, err = previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
+					preview, err = previewDefinitionFixturePublication(ctx, repo, admin, project.ID, candidate.Revision)
 					must(t, err)
 					if len(preview.Issues) != 0 {
 						t.Fatalf("recycled record blocks release adoption: %+v", preview)
 					}
-					adopted, err := adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+					adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 					must(t, err)
 					_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, deleted.Revision)
 					requireDomainError(t, err, http.StatusConflict, blockedCode)

@@ -484,7 +484,7 @@ func panoramaViewSettings(input PanoramaViewInput, kinds map[string]string, work
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxSpaceConfigurationBytes {
+	if len(data) > maxProjectDefinitionBytes {
 		return nil, invalid("panorama_view_limit", "全景视图配置最多 1 MiB")
 	}
 	return data, nil

@@ -28,9 +28,9 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	publish := func() definitionVersion {
 		t.Helper()
-		draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definition)
+		draft, err := saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, definition)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 		must(t, err)
 		definition.Revision = draft.Revision
 		return release
@@ -75,7 +75,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	older := confirm(other, create("历史版本的最后一票", reviewer.MemberID, both), "verify", nil)
 	definition.Workflows[0].NodeFlow.Nodes[2].Name = "新版验证节点"
 	second := publish()
-	config, err := adoptDefinition(ctx, repo, owner, project.ID, 1, second.Revision)
+	config, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, 1, second.Revision)
 	must(t, err)
 	newer := create("当前版本的第一票", reviewer.MemberID, both)
 	denied := create("能签核但无批量授权", other.MemberID, both)
@@ -252,11 +252,11 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
 	definition.Fields[1].Kind = "attachment"
-	definition.Workflows[0].NodeFlow = &store.SpaceNodeFlow{
+	definition.Workflows[0].NodeFlow = &store.ProjectNodeFlow{
 		StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
-		Nodes: []store.SpaceWorkflowNode{{ID: "intake", Name: "提交交付材料", Completion: "any", RoleIDs: []string{"lead"}, FormID: "verification-form"}},
+		Nodes: []store.ProjectWorkflowNode{{ID: "intake", Name: "提交交付材料", Completion: "any", RoleIDs: []string{"lead"}, FormID: "verification-form"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "批量提交附件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -349,7 +349,7 @@ func TestRecordBatchNodeActionReturnsReconciledRevisionsOnPostgres(t *testing.T)
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "同一批次的节点唤醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)

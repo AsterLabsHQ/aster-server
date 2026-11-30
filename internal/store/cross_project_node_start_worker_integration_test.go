@@ -16,8 +16,8 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, actor, "跨项目启动重试")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "step", Key: "step", Name: "工序", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "工序", IsTask: true})
+	release := publishDefinitionFixture(t, repo, actor, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		result, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
@@ -50,11 +50,11 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	receivingSpace, err := repo.CreateSpace(ctx, actor, "依赖启动联动接收")
 	must(t, err)
 	receivingConfig := nodeFlowConfiguration()
-	receivingConfig.Workflows[0].NodeFlow = &store.SpaceNodeFlow{
+	receivingConfig.Workflows[0].NodeFlow = &store.ProjectNodeFlow{
 		StartNodeID: automaticID, InProgressStatusID: "building", CompletedStatusID: "released",
-		Nodes: []store.SpaceWorkflowNode{{ID: automaticID, Name: "自动接收交付", Completion: "automatic"}},
+		Nodes: []store.ProjectWorkflowNode{{ID: automaticID, Name: "自动接收交付", Completion: "automatic"}},
 	}
-	receivingRelease := publishAccessPolicyRelease(t, repo, actor, receivingSpace.ID, receivingConfig)
+	receivingRelease := publishDefinitionFixture(t, repo, actor, receivingSpace.ID, receivingConfig)
 	receivingProject, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "依赖启动联动接收项目", SpaceID: receivingSpace.ID}, receivingRelease.Revision)
 	must(t, err)

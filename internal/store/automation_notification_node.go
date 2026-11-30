@@ -28,13 +28,13 @@ func validateAutomationNotificationNodeTrigger(trigger AutomationTrigger) error 
 	return nil
 }
 
-func validateAutomationNotificationNodeWorkflow(definition *SpaceConfiguration, trigger AutomationTrigger) error {
+func validateAutomationNotificationNodeWorkflow(definition *ProjectDefinition, trigger AutomationTrigger) error {
 	// The common trigger validator already verified the type's workflow and
 	// node bindings. Separately require every selected node to be notifyable.
 	if definition == nil {
 		return invalidAutomationNotificationNode()
 	}
-	index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == trigger.WorkflowID })
+	index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == trigger.WorkflowID })
 	if index < 0 || definition.Workflows[index].NodeFlow == nil {
 		return invalidAutomationNotificationNode()
 	}
@@ -55,10 +55,10 @@ func invalidAutomationNotificationNode() error {
 	return invalidAutomationDefinition("通知节点负责人仅支持当前工作流中未受限的人工节点")
 }
 
-func automationNotificationNode(flow *SpaceNodeFlow, nodeID string) (SpaceWorkflowNode, bool) {
-	index := slices.IndexFunc(flow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == nodeID })
+func automationNotificationNode(flow *ProjectNodeFlow, nodeID string) (ProjectWorkflowNode, bool) {
+	index := slices.IndexFunc(flow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
 	if index < 0 {
-		return SpaceWorkflowNode{}, false
+		return ProjectWorkflowNode{}, false
 	}
 	node := flow.Nodes[index]
 	return node, !node.Restricted && (node.Completion == "any" || node.Completion == "all")

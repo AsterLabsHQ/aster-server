@@ -37,7 +37,7 @@ func projectPanoramaMetricTeamWorkload(ctx context.Context, access recordAccess,
 		// and current parent visibility in this snapshot.
 		callerEditor = []string{access.memberID()}
 	}
-	var nodes []SpaceWorkflowNode
+	var nodes []ProjectWorkflowNode
 	for _, node := range candidates {
 		if _, supported := modes[node.ID]; !supported {
 			continue
@@ -131,7 +131,7 @@ type panoramaTeamPlanAvailability struct {
 // Scan the current parent once for nodes that might have work to project. The
 // manual flag is conservative: a cleared schedule or former owner might still
 // have history, which the current owner and latest-schedule lookup filters out.
-func loadPanoramaTeamPlanAvailability(ctx context.Context, access recordAccess, recordID string, nodes []SpaceWorkflowNode,
+func loadPanoramaTeamPlanAvailability(ctx context.Context, access recordAccess, recordID string, nodes []ProjectWorkflowNode,
 	modes map[string]panoramaNodePersonalPlanMode,
 ) (map[string]panoramaTeamPlanAvailability, error) {
 	nodeIDs := make([]string, 0, len(nodes))

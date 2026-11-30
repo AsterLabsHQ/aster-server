@@ -19,9 +19,9 @@ func (s service) projectDefinitionDraft(ctx kratoshttp.Context, actor store.Prin
 
 func (s service) saveProjectDefinitionDraft(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[struct {
-		Revision            *int64                   `json:"revision"`
-		BaseProjectRevision int64                    `json:"baseProjectRevision"`
-		Configuration       store.SpaceConfiguration `json:"configuration"`
+		Revision            *int64                  `json:"revision"`
+		BaseProjectRevision int64                   `json:"baseProjectRevision"`
+		Configuration       store.ProjectDefinition `json:"configuration"`
 	}](ctx, maxConfigJSONBody, validateProjectDefinitionDraftJSON)
 	if !ok {
 		return nil

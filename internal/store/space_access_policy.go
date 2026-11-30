@@ -45,7 +45,7 @@ func (s *Store) ReplaceSpaceAccessPolicy(ctx context.Context, actor Principal, s
 	if actor.IsApplication() {
 		return SpaceAccessPolicy{}, applicationOperationForbidden()
 	}
-	if input.ExpectedRevision < 0 || input.ApproverMemberIDs == nil || !validSpaceIDs(input.ApproverMemberIDs, maxSpaceAccessApprovers) {
+	if input.ExpectedRevision < 0 || input.ApproverMemberIDs == nil || !validDefinitionIDs(input.ApproverMemberIDs, maxSpaceAccessApprovers) {
 		return SpaceAccessPolicy{}, invalid("invalid_space_access_policy", "请提供当前访问设置修订号和完整的审批人列表，最多 50 个且不得重复")
 	}
 	approvers := slices.Clone(input.ApproverMemberIDs)

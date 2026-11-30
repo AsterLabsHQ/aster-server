@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-func validateTemplateSimulationNodeAssignees(flow *SpaceNodeFlow, roles, assignments map[string][]string) error {
+func validateTemplateSimulationNodeAssignees(flow *ProjectNodeFlow, roles, assignments map[string][]string) error {
 	if len(assignments) == 0 {
 		return nil
 	}
@@ -15,12 +15,12 @@ func validateTemplateSimulationNodeAssignees(flow *SpaceNodeFlow, roles, assignm
 	if flow == nil || len(assignments) > len(flow.Nodes) {
 		return invalidSample()
 	}
-	nodes := indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	for id, members := range assignments {
 		node := nodes[id]
 		mode := effectiveNodeAssigneeMode(node)
 		if node.ID == "" || node.Completion == automaticNodeCompletion || mode == NodeAssigneeModeRoleLinked ||
-			members == nil || !validSpaceIDs(members, 50) {
+			members == nil || !validDefinitionIDs(members, 50) {
 			return invalidSample()
 		}
 		if mode == NodeAssigneeModeRoleScope {
@@ -42,7 +42,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 	if step.Action != "confirm" && step.Action != "return" {
 		return invalid("invalid_node_action", "请选择确认或退回操作")
 	}
-	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == step.NodeID })
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == step.NodeID })
 	if nodeIndex < 0 {
 		return missing("node_not_found", "节点不存在")
 	}
@@ -144,12 +144,12 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 }
 
 func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSnapshot, state *recordNodeState, deliverables templateSimulationDeliverables) {
-	if !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.AutoCompleteOnDeliverables }) {
+	if !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.AutoCompleteOnDeliverables }) {
 		return
 	}
 	// Evaluate the gate even without sample evidence: no evidence is owed if the node's required bindings did not apply at creation.
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
-	nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	current := state.currentAttempts()
 	for {
 		progress := false
@@ -180,8 +180,8 @@ func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSn
 	}
 }
 
-func templateSimulationNodeFinishReady(flow SpaceNodeFlow, state recordNodeState, current map[string]int, nodeID string) bool {
-	return !slices.ContainsFunc(flow.ActivityDependencies, func(edge SpaceNodeActivityDependency) bool {
+func templateSimulationNodeFinishReady(flow ProjectNodeFlow, state recordNodeState, current map[string]int, nodeID string) bool {
+	return !slices.ContainsFunc(flow.ActivityDependencies, func(edge ProjectNodeActivityDependency) bool {
 		return edge.TargetNodeID == nodeID && edge.Kind == taskDependencyFinishToFinish && !presetNodeCompleted(state, current, edge.PredecessorNodeID)
 	})
 }

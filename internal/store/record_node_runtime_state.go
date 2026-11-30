@@ -27,7 +27,7 @@ type RecordNodeFlow struct {
 	WorkflowID       string                           `json:"workflowId"`
 	Status           string                           `json:"status"`
 	State            string                           `json:"state"`
-	NodeFlow         SpaceNodeFlow                    `json:"nodeFlow"`
+	NodeFlow         ProjectNodeFlow                  `json:"nodeFlow"`
 	Forms            map[string]*RecordTransitionForm `json:"forms"`
 	Nodes            []RecordNode                     `json:"nodes"`
 	Attempts         []RecordNodeAttempt              `json:"attempts"`
@@ -108,7 +108,7 @@ const (
 	recordNodeAttemptPage = 100
 )
 
-func newRecordNodeState(flow SpaceNodeFlow) recordNodeState {
+func newRecordNodeState(flow ProjectNodeFlow) recordNodeState {
 	var state recordNodeState
 	state.openAttempt(flow.StartNodeID, nodeActive, nodeActionTime())
 	return state
@@ -161,7 +161,7 @@ func (attempt RecordNodeAttempt) confirmedMembers() []string {
 // confirm records the vote and its personal conclusion. A decided overall conclusion is kept even
 // when it leaves the attempt open, so a failed review stays visible until it is revised or returned.
 func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, complete bool, input RecordNodeActionInput,
-	conclusion *RecordNodeConclusion, edges []SpaceNodeEdge, values map[string]json.RawMessage, now time.Time) {
+	conclusion *RecordNodeConclusion, edges []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	if !alreadyConfirmed {
 		attempt.Votes = append(attempt.Votes, RecordNodeVote{MemberID: memberID, ConfirmedAt: now})
 	}
@@ -178,7 +178,7 @@ func (attempt *RecordNodeAttempt) confirm(memberID string, alreadyConfirmed, com
 	}
 }
 
-func (attempt *RecordNodeAttempt) finish(edges []SpaceNodeEdge, values map[string]json.RawMessage, now time.Time) {
+func (attempt *RecordNodeAttempt) finish(edges []ProjectNodeEdge, values map[string]json.RawMessage, now time.Time) {
 	attempt.State = nodeCompleted
 	attempt.ClosedAt = &now
 	attempt.SelectedSuccessorIDs = selectRecordNodeSuccessors(edges, values, attempt.Conclusion)
@@ -203,15 +203,15 @@ func invalidateRecordNodeAttemptVotes(attempt *RecordNodeAttempt, memberID strin
 
 type recordNodeGraph struct {
 	incoming   map[string][]string
-	outgoing   map[string][]SpaceNodeEdge
+	outgoing   map[string][]ProjectNodeEdge
 	ordered    []string
 	restricted map[string]bool
 }
 
-func compileRecordNodeGraph(flow SpaceNodeFlow) recordNodeGraph {
+func compileRecordNodeGraph(flow ProjectNodeFlow) recordNodeGraph {
 	graph := recordNodeGraph{
 		incoming: make(map[string][]string, len(flow.Nodes)),
-		outgoing: make(map[string][]SpaceNodeEdge, len(flow.Nodes)),
+		outgoing: make(map[string][]ProjectNodeEdge, len(flow.Nodes)),
 		ordered:  make([]string, 0, len(flow.Nodes)),
 	}
 	for _, node := range flow.Nodes {
@@ -240,7 +240,7 @@ func compileRecordNodeGraph(flow SpaceNodeFlow) recordNodeGraph {
 	return graph
 }
 
-func nodeConditionMatches(condition SpaceNodeCondition, values map[string]json.RawMessage) bool {
+func nodeConditionMatches(condition ProjectNodeCondition, values map[string]json.RawMessage) bool {
 	var actual, expected any
 	if json.Unmarshal(values[condition.FieldID], &actual) != nil || json.Unmarshal(condition.Equals, &expected) != nil {
 		return false
@@ -257,7 +257,7 @@ func nodeConditionMatches(condition SpaceNodeCondition, values map[string]json.R
 	}
 }
 
-func selectRecordNodeSuccessors(edges []SpaceNodeEdge, values map[string]json.RawMessage, conclusion *RecordNodeConclusion) []string {
+func selectRecordNodeSuccessors(edges []ProjectNodeEdge, values map[string]json.RawMessage, conclusion *RecordNodeConclusion) []string {
 	selected := make([]string, 0, len(edges))
 	var fallback string
 	matched := false
@@ -346,7 +346,7 @@ func (state recordNodeState) canReturn(current map[string]int, from, target stri
 	return false
 }
 
-func (graph recordNodeGraph) markReturn(state *recordNodeState, current map[string]int, index int, node SpaceWorkflowNode, memberID string, input RecordNodeActionInput) error {
+func (graph recordNodeGraph) markReturn(state *recordNodeState, current map[string]int, index int, node ProjectWorkflowNode, memberID string, input RecordNodeActionInput) error {
 	if !slices.Contains(node.ReturnToNodeIDs, input.TargetNodeID) || !state.canReturn(current, node.ID, input.TargetNodeID) {
 		return conflict("invalid_node_return", "只能退回到当前路径中已完成且允许退回的上游节点")
 	}
@@ -446,6 +446,6 @@ func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordN
 	return RecordNodeFlow{
 		RecordID: record.ID, Revision: record.Revision, WorkflowID: record.WorkflowID,
 		Status: record.Status, State: status,
-		NodeFlow: *flow.NodeFlow, Forms: forms, Nodes: nodes, Attempts: spaceList(state.Attempts[start:]), HasOlderAttempts: start > 0,
+		NodeFlow: *flow.NodeFlow, Forms: forms, Nodes: nodes, Attempts: sliceOrEmpty(state.Attempts[start:]), HasOlderAttempts: start > 0,
 	}
 }

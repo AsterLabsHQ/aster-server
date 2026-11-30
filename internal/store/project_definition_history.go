@@ -25,7 +25,7 @@ type ProjectDefinitionReleasePage struct {
 
 type ProjectDefinitionRelease struct {
 	ProjectDefinitionReleaseSummary
-	Configuration SpaceConfiguration `json:"configuration"`
+	Configuration ProjectDefinition `json:"configuration"`
 }
 
 type ProjectDefinitionReleaseChange struct {
@@ -185,23 +185,23 @@ func (s *Store) CompareProjectDefinitionReleases(ctx context.Context, actor Prin
 	return ProjectDefinitionReleaseComparison{FromRevision: fromRevision, ToRevision: toRevision, Changes: changes}, tx.Commit()
 }
 
-func compareProjectDefinitionHistory(previous, next SpaceConfiguration) ([]ProjectDefinitionReleaseChange, error) {
+func compareProjectDefinitionHistory(previous, next ProjectDefinition) ([]ProjectDefinitionReleaseChange, error) {
 	changes, _, _ := diffProjectDefinitions(previous, next)
 	result := make([]ProjectDefinitionReleaseChange, 0, len(changes))
 	if len(changes) == 0 {
 		return result, nil
 	}
-	oldCatalog := spaceSyncComponentIndex(spaceImportComponents(previous))
-	newCatalog := spaceSyncComponentIndex(spaceImportComponents(next))
+	oldCatalog := definitionComponentIndex(projectImportComponents(previous))
+	newCatalog := definitionComponentIndex(projectImportComponents(next))
 	for _, change := range changes {
-		ref := SpaceDefinitionRef{Kind: change.Kind, ID: change.ID}
+		ref := ProjectTemplateImportReference{Kind: change.Kind, ID: change.ID}
 		switch ref.Kind {
 		case "node_resource":
-			ref.Kind = spaceDefinitionNodeResource
+			ref.Kind = projectDefinitionNodeResource
 		case "task_resource":
-			ref.Kind = spaceDefinitionTaskResource
+			ref.Kind = projectDefinitionTaskResource
 		case "aggregate_field":
-			ref.Kind = spaceDefinitionAggregateField
+			ref.Kind = projectDefinitionAggregateField
 		}
 		item := ProjectDefinitionReleaseChange{ProjectDefinitionPublishChange: change}
 		var err error

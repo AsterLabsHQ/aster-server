@@ -28,8 +28,8 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	const alpha, beta = "classified-anchor-alpha", "classified-anchor-beta"
 	localDynamic := store.RecordQueryFilter{FieldID: localField, Operator: "eq", AnchorFieldID: anchorField}
 	remoteDynamic := store.CrossSpaceRelatedViewFilter{FieldKey: portableKey, FieldKind: "text", Operator: "eq", AnchorFieldID: anchorField}
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "按当前工作项团队筛选", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "按当前工作项团队筛选", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "local-all", Name: "项目内且", RelationID: relationID, Direction: "outbound", Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 				localDynamic, {FieldID: localFlag, Operator: "eq", Value: json.RawMessage(`false`)},
 			}}},
@@ -45,11 +45,11 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 			}}},
 		},
 	}
-	createProject := func(name string, config store.SpaceConfiguration) store.Project {
+	createProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{reviewer, editor} {
@@ -58,20 +58,20 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		}
 		return project
 	}
-	left := createProject("当前工作项", store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求", DetailFormID: formID,
-			FieldBindings:    []store.SpaceFieldBinding{{FieldID: anchorField, ReadGroupIDs: []string{group.ID}}},
-			CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slotID, Name: "跨空间交付", Contexts: []string{"detail"}}}},
-			{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []store.SpaceFieldBinding{{FieldID: localField}, {FieldID: localFlag}}}},
-		Fields: []store.SpaceField{{ID: anchorField, Key: anchorField, Name: "内部团队代码", Kind: "text"},
+	left := createProject("当前工作项", store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求", DetailFormID: formID,
+			FieldBindings:    []store.ProjectFieldBinding{{FieldID: anchorField, ReadGroupIDs: []string{group.ID}}},
+			CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "跨空间交付", Contexts: []string{"detail"}}}},
+			{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []store.ProjectFieldBinding{{FieldID: localField}, {FieldID: localFlag}}}},
+		Fields: []store.ProjectField{{ID: anchorField, Key: anchorField, Name: "内部团队代码", Kind: "text"},
 			{ID: localField, Key: portableKey, Name: "交付团队", Kind: "text"}, {ID: localFlag, Key: flagKey, Name: "公开", Kind: "boolean"}},
 		Relations: []store.Relation{{ID: relationID, Name: "本地交付", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "delivery"}},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "links", Name: "交付", RelatedViews: []store.SpaceDetailRelatedView{view}}}}}},
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "links", Name: "交付", RelatedViews: []store.ProjectDetailRelatedView{view}}}}}},
 	})
-	right := createProject("对端工作项", store.SpaceConfiguration{Revision: 1,
-		Types:  []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "对端交付", FieldBindings: []store.SpaceFieldBinding{{FieldID: peerField}, {FieldID: peerFlag}}}},
-		Fields: []store.SpaceField{{ID: peerField, Key: portableKey, Name: "对端团队", Kind: "text"}, {ID: peerFlag, Key: flagKey, Name: "公开", Kind: "boolean"}},
+	right := createProject("对端工作项", store.ProjectDefinition{Revision: 1,
+		Types:  []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "对端交付", FieldBindings: []store.ProjectFieldBinding{{FieldID: peerField}, {FieldID: peerFlag}}}},
+		Fields: []store.ProjectField{{ID: peerField, Key: portableKey, Name: "对端团队", Kind: "text"}, {ID: peerFlag, Key: flagKey, Name: "公开", Kind: "boolean"}},
 	})
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "跨空间交付", ReverseName: "需求", Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "request"},

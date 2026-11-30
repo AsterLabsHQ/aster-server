@@ -18,14 +18,14 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "期限自动化")
 	must(t, err)
-	config := sampleSpaceConfiguration()
+	config := sampleProjectDefinition()
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: "launch", Key: "launch", Name: "计划上线", Kind: "date"},
-		store.SpaceField{ID: "private_date", Key: "private_date", Name: "内部日期", Kind: "date"},
+		store.ProjectField{ID: "launch", Key: "launch", Name: "计划上线", Kind: "date"},
+		store.ProjectField{ID: "private_date", Key: "private_date", Name: "内部日期", Kind: "date"},
 	)
 	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "launch"},
-		store.SpaceFieldBinding{FieldID: "private_date", ReadRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: "launch"},
+		store.ProjectFieldBinding{FieldID: "private_date", ReadRoleIDs: []string{"qa"}},
 	)
 	config.Revision = 1
 	preset := store.AutomationTemplate{
@@ -43,7 +43,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	presets := []store.AutomationTemplate{preset}
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config, AutomationTemplates: &presets,
+		DraftRevision: 1, Name: template.Name, Definition: &config, AutomationTemplates: &presets,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

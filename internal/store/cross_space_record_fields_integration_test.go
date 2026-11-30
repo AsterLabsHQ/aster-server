@@ -16,12 +16,12 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "跨空间字段来源")
 	must(t, err)
-	config := sampleSpaceConfiguration()
+	config := sampleProjectDefinition()
 	config.Revision = 1
-	config.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{
+	config.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{
 		ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"}, RequiredOnCreate: true, WorkflowIDs: []string{"regular"},
 	}}
-	config.Types = append(config.Types, store.SpaceType{
+	config.Types = append(config.Types, store.ProjectWorkItemType{
 		ID: "create-only", Key: "create-only", Name: "创建后由管理员编辑",
 		WorkflowIDs: []string{"regular"}, DefaultWorkflowID: "regular",
 		CrossSpaceFields: config.Types[0].CrossSpaceFields,
@@ -30,7 +30,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 			Update: &store.WorkItemActionRule{},
 		},
 	})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跨空间字段来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, admin, "跨空间字段对端")

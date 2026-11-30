@@ -18,16 +18,16 @@ func TestBusinessLineRoleDefaultModeValidation(t *testing.T) {
 		{name: "union is allowed on a dormant multiple-person role", role: "author", mode: "union"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config := spaceFormTestConfiguration()
+			config := projectFormTestConfiguration()
 			for i := range config.Roles {
 				if config.Roles[i].ID == "author" {
 					config.Roles[i].Multiple = true
 				}
 			}
 			config.Types[0].RoleDefaultBusinessLineModes = map[string]string{tc.role: tc.mode}
-			err := normalizeSpaceConfiguration(&config)
+			err := normalizeProjectDefinition(&config)
 			if err == nil {
-				err = validateSpacePublication(config)
+				err = validateProjectPublication(config)
 			}
 			if tc.wantError {
 				requireWorkflowSelectionValidationCode(t, err, "invalid_role_default_business_line_mode")
@@ -39,7 +39,7 @@ func TestBusinessLineRoleDefaultModeValidation(t *testing.T) {
 }
 
 func TestBusinessLineRoleDefaultUnionCardinality(t *testing.T) {
-	kind := SpaceType{
+	kind := ProjectWorkItemType{
 		RoleDefaultBusinessLineModes: map[string]string{"team": "union"},
 		RoleDefaultRules: []RoleDefaultRule{
 			{ID: "root", RoleID: "team", BusinessLineKey: "root", BindingKey: "root-team"},
@@ -53,7 +53,7 @@ func TestBusinessLineRoleDefaultUnionCardinality(t *testing.T) {
 	}
 	bindings := map[string][]string{"root-team": members, "child-team": {"member-00", "member-01"}}
 	access := recordAccess{roleDefaults: &recordRoleDefaultsSnapshot{bindings: bindings}}
-	record := Record{RoleDefinitions: []SpaceRole{{ID: "team", Multiple: true}}}
+	record := Record{RoleDefinitions: []ProjectRoleDefinition{{ID: "team", Multiple: true}}}
 	if err := access.applyRecordRoleDefaults(t.Context(), kind, nil, &record, "child", "root"); err != nil {
 		t.Fatal(err)
 	}

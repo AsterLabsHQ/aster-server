@@ -14,19 +14,19 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	t.Helper()
 	space, err := repo.CreateSpace(ctx, admin, "任务表单版本")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[1].IsTask = true
 	draft.Types[1].CreateFormID = "task_create"
 	draft.Types[1].FieldBindings[0].DefaultValue = json.RawMessage(`"urgent"`)
 	draft.Types[1].FieldBindings[0].Required = true
-	draft.Types[1].FieldBindings = append(draft.Types[1].FieldBindings, store.SpaceFieldBinding{FieldID: "evidence"})
-	draft.Forms = append(draft.Forms, store.SpaceForm{ID: "task_create", Key: "task_create", Name: "任务新建", TypeID: "requirement", Context: "create",
-		Fields: []store.SpaceFormField{{FieldID: "priority"}, {FieldID: "evidence"}},
+	draft.Types[1].FieldBindings = append(draft.Types[1].FieldBindings, store.ProjectFieldBinding{FieldID: "evidence"})
+	draft.Forms = append(draft.Forms, store.ProjectForm{ID: "task_create", Key: "task_create", Name: "任务新建", TypeID: "requirement", Context: "create",
+		Fields: []store.ProjectFormField{{FieldID: "priority"}, {FieldID: "evidence"}},
 	})
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	first, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	first, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "待采用", SpaceID: space.ID}, first.Revision)
 	must(t, err)
@@ -40,19 +40,19 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	legacyTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "旧版已发布模板"})
 	must(t, err)
 
-	saved.Forms[1].Fields = []store.SpaceFormField{{FieldID: "evidence", RequiredWhen: &store.SpaceFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}}
-	saved, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, saved)
+	saved.Forms[1].Fields = []store.ProjectFormField{{FieldID: "evidence", RequiredWhen: &store.ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}}
+	saved, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved)
 	must(t, err)
-	second, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	second, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
-	preview, err := previewDefinition(ctx, repo, admin, project.ID, second.Revision)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, second.Revision)
 	must(t, err)
 	if !slices.Contains(preview.UpdatedTypeIDs, "requirement") || !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "task_template_create_form_incompatible"
 	}) {
 		t.Fatalf("adoption preview missed the form-only change or incompatible task pack: %+v", preview)
 	}
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	requireDomainError(t, err, http.StatusConflict, "task_template_create_form_incompatible")
 	unchanged, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -63,7 +63,7 @@ func exerciseTaskCreateFormAdoption(t *testing.T, ctx context.Context, repo *sto
 	config.TaskTemplates[0].Items[0].Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}
 	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
-	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "requirement")
 	must(t, err)

@@ -34,7 +34,7 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 	}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
-	spaceLinks := func(config *store.SpaceConfiguration) transportedLinks {
+	spaceLinks := func(config *store.ProjectDefinition) transportedLinks {
 		if config == nil || len(config.Fields) != 1 || len(config.Fields[0].Children) != 1 {
 			return transportedLinks{}
 		}
@@ -48,8 +48,8 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 		received   func() transportedLinks
 	}{
 		{"template", "/open/v1/templates/tpl/draft", template, func(fields string) string {
-			return `{"draftRevision":1,"name":"制作","spaceConfiguration":` + definition(fields) + `}`
-		}, func() transportedLinks { return spaceLinks(template.draft.SpaceConfiguration) }},
+			return `{"draftRevision":1,"name":"制作","definition":` + definition(fields) + `}`
+		}, func() transportedLinks { return spaceLinks(template.draft.Definition) }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project, func(fields string) string {
 			return `{"revision":0,"baseProjectRevision":4,"configuration":` + definition(fields) + `}`
 		}, func() transportedLinks { return spaceLinks(&project.save.Configuration) }},

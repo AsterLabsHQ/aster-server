@@ -4,7 +4,7 @@ import "slices"
 
 // Group mappings apply once, when a project copies a definition from a template of another
 // space: the copied definition and modules refer to the target space's groups from then on.
-func remapProjectDefinitionGroups(definition *SpaceConfiguration, mappings map[string]string) {
+func remapProjectDefinitionGroups(definition *ProjectDefinition, mappings map[string]string) {
 	if len(mappings) == 0 {
 		return
 	}
@@ -28,7 +28,7 @@ func remapTemplateModuleGroups(modules []Module, mappings map[string]string) {
 
 // definitionGroupReferences copies every group reference list of the definition's types so the
 // caller can rewrite them without touching a shared original.
-func definitionGroupReferences(definition *SpaceConfiguration) []*[]string {
+func definitionGroupReferences(definition *ProjectDefinition) []*[]string {
 	definition.Types = slices.Clone(definition.Types)
 	var references []*[]string
 	for i := range definition.Types {

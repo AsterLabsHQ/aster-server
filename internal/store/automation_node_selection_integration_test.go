@@ -22,10 +22,10 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 	definition := batchWorkflowMigrationConfiguration()
 	graph := definition.Workflows[0].NodeFlow
 	for _, id := range []string{"audit", "handoff"} {
-		graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: id, Name: id, Completion: "any", RoleIDs: []string{"qa"}})
-		graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: id})
+		graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{ID: id, Name: id, Completion: "any", RoleIDs: []string{"qa"}})
+		graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "intake", To: id})
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点多选项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

@@ -43,7 +43,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	config := recordFlowTestConfiguration()
 	config.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{
 		{ID: "incident-no-regression", WorkflowID: "ordinary", BusinessLineKey: "incident",
-			Conditions: []store.SpaceFormCondition{{FieldID: "switch", Equals: json.RawMessage(`false`)}}},
+			Conditions: []store.ProjectFormCondition{{FieldID: "switch", Equals: json.RawMessage(`false`)}}},
 		{ID: "incident", WorkflowID: "hotfix", BusinessLineKey: "incident"},
 	}
 	config.Types[0].RoleDefaultRules = []store.RoleDefaultRule{
@@ -55,7 +55,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config,
+		DraftRevision: 1, Name: template.Name, Definition: &config,
 	})
 	must(t, err)
 	simulation := store.TemplateSimulationInput{DraftRevision: draft.DraftRevision, TypeID: "issue", BusinessLineID: "source-incident"}
@@ -69,7 +69,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, target.ID, config)
 	must(t, err)
 	build := definitionProjectInput(t, repo, admin, "采用跨空间规则", target.ID, release.Revision)
 	before, err := previewProjectInOwnSpace(repo, ctx, admin, build)

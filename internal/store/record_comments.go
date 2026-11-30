@@ -86,7 +86,7 @@ func (s *Store) RecordComments(ctx context.Context, actor Principal, projectID, 
 		if err != nil {
 			return err
 		}
-		page.Items = spaceList(items)
+		page.Items = sliceOrEmpty(items)
 		if len(items) > limit {
 			page.Items = items[:limit]
 			last := page.Items[limit-1]

@@ -135,7 +135,7 @@ type Record struct {
 	WorkflowID              string                          `json:"workflowId,omitempty"`
 	RoleAssignments         map[string][]string             `json:"roleAssignments,omitempty"`
 	FlowTransitions         []RecordFlowTransition          `json:"flowTransitions,omitempty"`
-	RoleDefinitions         []SpaceRole                     `json:"roleDefinitions,omitempty"`
+	RoleDefinitions         []ProjectRoleDefinition         `json:"roleDefinitions,omitempty"`
 	HasNodeFlow             bool                            `json:"hasNodeFlow,omitempty"`
 	HasNewWorkflowVersion   bool                            `json:"hasNewWorkflowVersion"`
 	TaskTemplateApplication *CreatedTaskTemplateApplication `json:"taskTemplateApplication,omitempty"`
@@ -165,7 +165,7 @@ type Workspace struct {
 	Members        []Member   `json:"members"`
 	Links          []Link     `json:"links"`
 	// Definition is the project's own definition at ConfigRevision.
-	Definition *SpaceConfiguration `json:"definition,omitempty"`
+	Definition *ProjectDefinition `json:"definition,omitempty"`
 }
 
 type CreateRecordInput struct {

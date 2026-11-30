@@ -19,31 +19,31 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	const formID, viewID, sourceID, relationID = "detail", "followups", "primary", "followup"
 	space, err := repo.CreateSpace(ctx, admin, "已保存筛选的关联视图")
 	must(t, err)
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "跟踪",
-		Columns:       []store.SpaceRelatedViewColumn{{Kind: "title"}},
-		Collaborators: &store.SpaceRelatedViewCollaborators{AnyMember: true},
-		Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本地结果", RelationID: relationID, Direction: "outbound",
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "跟踪",
+		Columns:       []store.ProjectRelatedViewColumn{{Kind: "title"}},
+		Collaborators: &store.ProjectRelatedViewCollaborators{AnyMember: true},
+		Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本地结果", RelationID: relationID, Direction: "outbound",
 			Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}}},
 	}
 	const mergedViewID, preferredRelation = "merged-followups", "preferred-followup"
-	merged := store.SpaceDetailRelatedView{ID: mergedViewID, Name: "汇总跟踪", Collaborators: &store.SpaceRelatedViewCollaborators{},
-		Sources: []store.SpaceDetailRelatedViewSource{
+	merged := store.ProjectDetailRelatedView{ID: mergedViewID, Name: "汇总跟踪", Collaborators: &store.ProjectRelatedViewCollaborators{},
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "preferred", Name: "优先来源", RelationID: preferredRelation, Direction: "outbound"},
 			view.Sources[0],
 		},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
-			Mappings: []store.SpaceRelatedViewColumnMapping{
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
+			Mappings: []store.ProjectRelatedViewColumnMapping{
 				{SourceID: "preferred", FieldID: "protected-review"}, {SourceID: sourceID, FieldID: "review"},
 			}}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
 			{ID: "issue", Key: "issue", Name: "缺陷", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "review"}, {FieldID: "protected-review", ReadRoleIDs: []string{"reviewer"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "review"}, {FieldID: "protected-review", ReadRoleIDs: []string{"reviewer"}}}},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
+		Fields: []store.ProjectField{
 			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
 			{ID: "protected-review", Key: "protected-review", Name: "内部评审", Kind: "text"},
 		},
@@ -51,8 +51,8 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 			{ID: relationID, Name: "跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
 			{ID: preferredRelation, Name: "优先跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
 		},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "items", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view, merged}}}}}},
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "items", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view, merged}}}}}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跟踪项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

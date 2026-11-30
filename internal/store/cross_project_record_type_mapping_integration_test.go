@@ -15,11 +15,11 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	createProject := func(name string, types []store.SpaceType, fields ...store.SpaceField) store.Project {
+	createProject := func(name string, types []store.ProjectWorkItemType, fields ...store.ProjectField) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: types, Fields: fields})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: types, Fields: fields})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
@@ -27,14 +27,14 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 		must(t, err)
 		return project
 	}
-	native := createProject("沿用类型键", []store.SpaceType{{ID: "native-ticket", Key: "ticket", Name: "工作项"}})
-	mapped := createProject("使用交付类型键", []store.SpaceType{
-		{ID: "delivery-type", Key: "delivery", Name: "交付", FieldBindings: []store.SpaceFieldBinding{{FieldID: "delivery-state"}}},
+	native := createProject("沿用类型键", []store.ProjectWorkItemType{{ID: "native-ticket", Key: "ticket", Name: "工作项"}})
+	mapped := createProject("使用交付类型键", []store.ProjectWorkItemType{
+		{ID: "delivery-type", Key: "delivery", Name: "交付", FieldBindings: []store.ProjectFieldBinding{{FieldID: "delivery-state"}}},
 		{ID: "local-ticket", Key: "ticket", Name: "本地工单"},
 		{ID: "local-note", Key: "note", Name: "本地备注"},
 		{ID: "local-unavailable", Key: "unavailable", Name: "未启用旧类型"},
 		{ID: "private-type", Key: "private", Name: "按参与人可见", Visibility: "participants"},
-	}, store.SpaceField{ID: "delivery-state", Key: "delivery-stage", Name: "交付阶段", Kind: "text"})
+	}, store.ProjectField{ID: "delivery-state", Key: "delivery-stage", Name: "交付阶段", Kind: "text"})
 	create := func(project store.Project, typeID, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
 		row, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title, Values: values}, "")
@@ -148,13 +148,13 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, noTypeSelector)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, mapped.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, mapped.SpaceID)
 	must(t, err)
-	draft.Types = append(draft.Types, store.SpaceType{ID: "later-type", Key: "unknown-target", Name: "补充发布类型"})
-	published := publishAccessPolicyRelease(t, repo, admin, mapped.SpaceID, draft)
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "later-type", Key: "unknown-target", Name: "补充发布类型"})
+	published := publishDefinitionFixture(t, repo, admin, mapped.SpaceID, draft)
 	config, err := repo.Config(ctx, admin, mapped.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, mapped.ID, config.Revision, published.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, mapped.ID, config.Revision, published.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

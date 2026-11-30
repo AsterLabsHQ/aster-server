@@ -24,7 +24,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		must(t, err)
 	}
 	limit := 1
-	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.ProjectDefinition) {
 		for i := range definition.Relations {
 			if definition.Relations[i].ID == "cast" {
 				definition.Relations[i].SourceMax = &limit

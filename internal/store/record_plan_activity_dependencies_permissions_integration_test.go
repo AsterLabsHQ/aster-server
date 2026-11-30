@@ -17,11 +17,11 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 	space, err := repo.CreateSpace(ctx, admin, "受限依赖节点")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "task", Key: "task", Name: "任务", IsTask: true})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
 	flow := config.Workflows[0].NodeFlow
 	flow.Nodes[1].Restricted = true
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{PublishRoleIDs: []string{"lead", "developer"}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{PublishRoleIDs: []string{"lead", "developer"}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "受限节点发布", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{publisher, assignee} {

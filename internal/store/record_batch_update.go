@@ -350,7 +350,7 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
 		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID, access.projectID, record.ID, memberID, assigned, string(value), spaceList(record.AssigneeIDs), string(roles)).Scan(&allowed)
+		access.actor.TenantID, access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
 	if err == nil && !allowed {
 		return recordAudienceForbidden()
 	}

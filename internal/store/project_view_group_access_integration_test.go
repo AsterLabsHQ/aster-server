@@ -49,14 +49,14 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	definitions := rollupFixture()
-	definitions.Fields = append(definitions.Fields, store.SpaceField{ID: "private-note", Key: "private-note", Name: "内部备注", Kind: "text"})
+	definitions.Fields = append(definitions.Fields, store.ProjectField{ID: "private-note", Key: "private-note", Name: "内部备注", Kind: "text"})
 	for i := range definitions.Types {
 		if definitions.Types[i].ID == "gate" {
-			definitions.Types[i].FieldBindings = []store.SpaceFieldBinding{{FieldID: "private-note", ReadGroupIDs: []string{typeGroup.ID}}}
+			definitions.Types[i].FieldBindings = []store.ProjectFieldBinding{{FieldID: "private-note", ReadGroupIDs: []string{typeGroup.ID}}}
 		}
 	}
-	definitions.Types = append(definitions.Types, store.SpaceType{ID: "private-type", Key: "private-type", Name: "机密工作项", ReadGroupIDs: []string{typeGroup.ID}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	definitions.Types = append(definitions.Types, store.ProjectWorkItemType{ID: "private-type", Key: "private-type", Name: "机密工作项", ReadGroupIDs: []string{typeGroup.ID}})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "项目共享视图", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {

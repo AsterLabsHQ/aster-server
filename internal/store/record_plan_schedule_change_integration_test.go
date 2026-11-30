@@ -19,11 +19,11 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
 	)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "活动联动排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)

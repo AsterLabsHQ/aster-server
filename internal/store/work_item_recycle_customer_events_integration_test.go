@@ -22,19 +22,19 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	const title, secret = "recycle-secret-title", "recycle-secret-value"
 	const deletedEvent, recoveredEvent = "work_item.deleted", "work_item.recovered"
 	const deletedField, recoveredField = "deletedAt", "previousDeletedAt"
-	draft := store.SpaceConfiguration{
+	draft := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: publicType, Key: publicType, Name: "客户可见", Visibility: "project",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "restricted"}, {FieldID: "note"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "restricted"}, {FieldID: "note"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "internal", Name: "限内部参与人", Match: "all", Participants: true,
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "restricted", Operator: "equals", Value: json.RawMessage(`true`)}}}}},
 			{ID: privateType, Key: privateType, Name: "仅工作项参与人", Visibility: "participants"},
 		},
-		Fields: []store.SpaceField{{ID: "restricted", Key: "restricted", Name: "受限", Kind: "boolean"},
+		Fields: []store.ProjectField{{ID: "restricted", Key: "restricted", Name: "受限", Kind: "boolean"},
 			{ID: "note", Key: "note", Name: "内容", Kind: "text"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
@@ -217,7 +217,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		t.Fatalf("expected another public tombstone event before policy changes: %+v", beforeTightening.Items)
 	}
 	leased := claim(beforeTightening.Items[0])
-	currentDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	currentDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range currentDraft.Types {
 		switch currentDraft.Types[i].ID {
@@ -227,8 +227,8 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 			currentDraft.Types[i].Visibility = "project"
 		}
 	}
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, currentDraft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, nextRelease.Revision)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, currentDraft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, nextRelease.Revision)
 	must(t, err)
 	if redacted := page(""); len(redacted.Items) != 0 {
 		t.Fatalf("policy change exposed private-at-write events or retained now-private events: %+v", redacted.Items)

@@ -184,7 +184,7 @@ func (access recordAccess) requirePlanActivityEndpoints(ctx context.Context, roo
 			tasks = append(tasks, endpoint.recordID)
 			continue
 		}
-		if endpoint.recordID != rootID || !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+		if endpoint.recordID != rootID || !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 			return node.ID == endpoint.nodeID
 		}) {
 			return missingPlanActivityEndpoint()

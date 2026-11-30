@@ -63,12 +63,12 @@ func validateAutomationCollectionFilter(filter AutomationCollectionFilter) error
 	switch filter.Kind {
 	case automationCollectionFilterStatus:
 		if !validAutomationCollectionFilterOperator(filter.Operator) || len(filter.StatusIDs) == 0 ||
-			!validSpaceIDs(filter.StatusIDs, 50) || (filter.WorkflowID != "" && !configIdentifier.MatchString(filter.WorkflowID)) {
+			!validDefinitionIDs(filter.StatusIDs, 50) || (filter.WorkflowID != "" && !configIdentifier.MatchString(filter.WorkflowID)) {
 			return invalidAutomationDefinition("状态筛选须选择包含或排除，以及 1 至 50 个不同状态")
 		}
 		filter.Operator, filter.WorkflowID, filter.StatusIDs = "", "", nil
 	case automationCollectionFilterStatusCategory:
-		if !validAutomationCollectionFilterOperator(filter.Operator) || len(filter.Categories) == 0 || !validSpaceIDs(filter.Categories, 3) {
+		if !validAutomationCollectionFilterOperator(filter.Operator) || len(filter.Categories) == 0 || !validDefinitionIDs(filter.Categories, 3) {
 			return invalidAutomationDefinition("状态类别筛选须选择包含或排除，以及至少一个不同类别")
 		}
 		for _, category := range filter.Categories {
@@ -78,7 +78,7 @@ func validateAutomationCollectionFilter(filter AutomationCollectionFilter) error
 		}
 		filter.Operator, filter.Categories = "", nil
 	case automationCollectionFilterActiveNode, automationCollectionFilterWorkflowNode:
-		if !configIdentifier.MatchString(filter.WorkflowID) || len(filter.NodeIDs) == 0 || !validSpaceIDs(filter.NodeIDs, 50) {
+		if !configIdentifier.MatchString(filter.WorkflowID) || len(filter.NodeIDs) == 0 || !validDefinitionIDs(filter.NodeIDs, 50) {
 			return invalidAutomationDefinition("节点筛选须选择节点流及其中 1 至 50 个不同节点")
 		}
 		filter.WorkflowID, filter.NodeIDs = "", nil
@@ -125,7 +125,7 @@ func automationCollectionFilterNeedsWorkflow(filter AutomationCollectionFilter) 
 }
 
 func validateAutomationCollectionFilterReferences(filters []AutomationCollectionFilter, source Type, fields map[string]Field,
-	definition *SpaceConfiguration, checkWorkflow bool) error {
+	definition *ProjectDefinition, checkWorkflow bool) error {
 	for _, filter := range filters {
 		if filter.Kind == automationCollectionFilterDateWindow && filter.Source == automationCollectionDateField {
 			field := fields[filter.FieldID]
@@ -140,7 +140,7 @@ func validateAutomationCollectionFilterReferences(filters []AutomationCollection
 
 	var workflowIDs []string
 	if definition != nil {
-		kind, err := configuredSpaceType(*definition, source.ID)
+		kind, err := configuredProjectType(*definition, source.ID)
 		if err != nil {
 			return err
 		}
@@ -157,7 +157,7 @@ func validateAutomationCollectionFilterReferences(filters []AutomationCollection
 		if !slices.Contains(workflowIDs, filter.WorkflowID) {
 			return invalidAutomationDefinition("工作流筛选须选择工作项类型所绑定的工作流")
 		}
-		index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == filter.WorkflowID })
+		index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == filter.WorkflowID })
 		if index < 0 {
 			return invalidAutomationDefinition("请选择已配置的筛选工作流")
 		}

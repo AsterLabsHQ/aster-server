@@ -20,18 +20,18 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 		path     string
 		data     Store
 		wrap     func(string) string
-		received func() *store.SpaceConfiguration
+		received func() *store.ProjectDefinition
 	}{
 		{"template", "/open/v1/templates/allowed/draft", template,
 			func(configuration string) string {
-				return `{"draftRevision":1,"name":"Delivery","spaceConfiguration":` + configuration + `}`
+				return `{"draftRevision":1,"name":"Delivery","definition":` + configuration + `}`
 			},
-			func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},
+			func() *store.ProjectDefinition { return template.draft.Definition }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project,
 			func(configuration string) string {
 				return `{"revision":0,"baseProjectRevision":4,"configuration":` + configuration + `}`
 			},
-			func() *store.SpaceConfiguration { return &project.save.Configuration }},
+			func() *store.ProjectDefinition { return &project.save.Configuration }},
 	} {
 		t.Run(writer.name, func(t *testing.T) {
 			server := testServer(t, writer.data)

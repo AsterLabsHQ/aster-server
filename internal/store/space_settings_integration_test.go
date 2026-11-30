@@ -22,7 +22,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	if start != (store.SpaceSettings{SpaceID: space.ID, Name: space.Name, BaseTimeZone: "UTC", Revision: 1}) {
 		t.Fatalf("unexpected space defaults: %+v", start)
 	}
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	_, err = repo.SpaceSettings(ctx, member, space.ID)
@@ -79,7 +79,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	if !slices.Contains(listed, store.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
 		t.Fatalf("space list did not carry the current name and icon: %+v", listed)
 	}
-	currentDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	currentDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	if currentDraft.Revision != draft.Revision || len(currentDraft.Types) != 0 {
 		t.Fatalf("space settings changed the empty configuration draft: %+v", currentDraft)
@@ -127,7 +127,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	}
 }
 
-func TestSpaceNodeLateMarkersOnPostgres(t *testing.T) {
+func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
@@ -136,7 +136,7 @@ func TestSpaceNodeLateMarkersOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "延期流程", SpaceID: space.ID}, release.Revision)
 	must(t, err)

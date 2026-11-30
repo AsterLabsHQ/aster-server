@@ -83,7 +83,7 @@ func (s *Store) PlanningTeams(ctx context.Context, actor Principal, spaceID stri
 	if err != nil {
 		return nil, err
 	}
-	return spaceList(teams), tx.Commit()
+	return sliceOrEmpty(teams), tx.Commit()
 }
 
 func (s *Store) PlanningTeam(ctx context.Context, actor Principal, teamID string) (PlanningTeam, error) {
@@ -233,17 +233,17 @@ func normalizePlanningTeamInput(input CreatePlanningTeamInput) (CreatePlanningTe
 	if !utf8.ValidString(input.Name) || !configText(input.Name, 120) || (input.Visibility != "spaces" && input.Visibility != "members") {
 		return CreatePlanningTeamInput{}, invalid("invalid_planning_team", "规划团队名称须为 1 至 120 字，且须选择可见范围")
 	}
-	if !validSpaceIDs(input.MemberIDs, 1000) || len(input.MemberIDs)+len(input.DepartmentIDs) == 0 {
+	if !validDefinitionIDs(input.MemberIDs, 1000) || len(input.MemberIDs)+len(input.DepartmentIDs) == 0 {
 		return CreatePlanningTeamInput{}, invalid("invalid_planning_team_members", "规划团队须选择成员或部门，成员标识最多 1000 个且不可重复")
 	}
-	if !validSpaceIDs(input.DepartmentIDs, 1000) || slices.ContainsFunc(input.DepartmentIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
+	if !validDefinitionIDs(input.DepartmentIDs, 1000) || slices.ContainsFunc(input.DepartmentIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
 		return CreatePlanningTeamInput{}, invalid("invalid_planning_team_departments", "请选择有效且不重复的部门标识，最多 1000 个")
 	}
-	if len(input.SpaceIDs) == 0 || !validSpaceIDs(input.SpaceIDs, 1000) {
+	if len(input.SpaceIDs) == 0 || !validDefinitionIDs(input.SpaceIDs, 1000) {
 		return CreatePlanningTeamInput{}, invalid("invalid_planning_team_spaces", "请选择 1 至 1000 个有效且不重复的空间标识")
 	}
 	for _, values := range []*[]string{&input.MemberIDs, &input.DepartmentIDs, &input.SpaceIDs} {
-		*values = spaceList(slices.Clone(*values))
+		*values = sliceOrEmpty(slices.Clone(*values))
 		slices.Sort(*values)
 	}
 	return input, nil

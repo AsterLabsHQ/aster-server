@@ -51,11 +51,11 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 
 	space, err := repo.CreateSpace(ctx, admin, "个人工时汇总")
 	must(t, err)
-	config := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{
+	config := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "entry", Key: "entry", Name: "日常工作"},
 		{ID: "private", Key: "private", Name: "限参与人工作", Visibility: "participants"},
 	}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project := func(name string) store.Project {
 		t.Helper()
 		value, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

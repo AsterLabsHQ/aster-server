@@ -16,17 +16,17 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "发布模板测试空间")
 	must(t, err)
-	publish := func(input store.SpaceConfiguration) definitionVersion {
+	publish := func(input store.ProjectDefinition) definitionVersion {
 		t.Helper()
-		saved, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, input)
+		saved, err := saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, input)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, saved.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
-	input := sampleSpaceConfiguration()
+	input := sampleProjectDefinition()
 	input.Revision = 1
-	input.Types = append(input.Types, store.SpaceType{ID: "task", Key: "task", Name: "任务", IsTask: true})
+	input.Types = append(input.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
 	input.Workflows[1].InitialStatusID = "triage"
 	input.Workflows[1].Statuses[0].ID = "triage"
 	input.Workflows[1].Transitions[0].From = "triage"
@@ -81,7 +81,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.CreateLink(ctx, owner, source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Types[0].Name = "新版缺陷"
 	draft.Types[0].FieldBindings[0].DefaultValue = json.RawMessage(`"normal"`)
@@ -133,14 +133,14 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.CreateProject(ctx, foreign, store.CreateProjectInput{Name: "跨租户模板", TemplateID: template.ID, SpaceID: foreignSpace.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 
-	sourceNow, err := adoptDefinition(ctx, repo, owner, source.ID, sourceConfig.Revision, second.Revision)
+	sourceNow, err := publishDefinitionFixtureToProject(ctx, repo, owner, source.ID, sourceConfig.Revision, second.Revision)
 	must(t, err)
 	sourceNow.Modules[0].Name = "修改后的来源模块"
 	sourceNow.TaskTemplates[0].Name = "修改后的来源任务模板"
 	_, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(sourceNow))
 	must(t, err)
 
-	assertSpaceTemplateRollback(t, db, repo, owner, space.ID, template.ID)
+	assertProjectTemplateRollback(t, db, repo, owner, space.ID, template.ID)
 	clone, err := repo.CreateProject(ctx, cloner, store.CreateProjectInput{Name: "复制固定版本", TemplateID: template.ID, SpaceID: space.ID})
 	must(t, err)
 	cloneConfig, err := repo.Config(ctx, cloner, clone.ID)
@@ -178,7 +178,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	}
 }
 
-func assertSpaceTemplateRollback(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal, spaceID, templateID string) {
+func assertProjectTemplateRollback(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal, spaceID, templateID string) {
 	t.Helper()
 	ctx := t.Context()
 	count := func() int {

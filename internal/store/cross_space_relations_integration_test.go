@@ -30,12 +30,12 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	canonical := sampleSpaceConfiguration()
+	canonical := sampleProjectDefinition()
 	canonical.Revision = 1
 	canonical.Types[1].ReadGroupIDs = []string{group.ID}
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, sourceAdmin, source.ID, canonical)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, sourceAdmin, source.ID, canonical)
 	must(t, err)
-	sourceRelease, err := publishSpaceDefinition(ctx, repo, sourceAdmin, source.ID, draft.Revision)
+	sourceRelease, err := publishDefinitionFixtureDraft(ctx, repo, sourceAdmin, source.ID, draft.Revision)
 	must(t, err)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sourceAdmin, store.CreateProjectInput{Name: "需求项目", SpaceID: source.ID}, sourceRelease.Revision)
 	must(t, err)
@@ -43,10 +43,10 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 		Name: "独立交付模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
-	independent := sampleSpaceConfiguration()
+	independent := sampleProjectDefinition()
 	independent.Types[0].ReadGroupIDs = []string{group.ID}
 	templateDraft, err := repo.SaveTemplateDraft(ctx, targetAdmin, identity.ID, store.SaveProjectTemplateDraftInput{
-		Name: identity.Name, DraftRevision: 1, SpaceConfiguration: &independent,
+		Name: identity.Name, DraftRevision: 1, Definition: &independent,
 	})
 	must(t, err)
 	identityRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})

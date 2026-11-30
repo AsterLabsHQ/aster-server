@@ -21,7 +21,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	flow := config.Workflows[0].NodeFlow
 	flow.Nodes, flow.Edges = flow.Nodes[:1], nil
 	flow.Nodes[0].Restricted = true
-	config.Types = append(config.Types, store.SpaceType{ID: "step", Key: "step", Name: "子任务", IsTask: true})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "子任务", IsTask: true})
 	two, zero := 2, 0
 	rules := []store.TaskTemplateScheduleRule{
 		{Source: store.TaskTemplateScheduleEndpoint{NodeID: "intake"}, SourceDate: "finish", Target: store.TaskTemplateScheduleEndpoint{TaskItemID: "proof"}, TargetDate: "start"},
@@ -35,7 +35,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	draft, err := repo.TemplateDraft(ctx, admin, projectTemplate.ID)
 	must(t, err)
 	draft, err = repo.SaveTemplateDraft(ctx, admin, projectTemplate.ID, store.SaveProjectTemplateDraftInput{
-		Name: draft.Name, DraftRevision: draft.DraftRevision, SpaceConfiguration: &config, TaskTemplates: &templates,
+		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &config, TaskTemplates: &templates,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, projectTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
@@ -90,7 +90,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 			published.TaskTemplates[0].ScheduleRules[index].OffsetWorkdays = 1
 		}
 	}
-	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, published)
+	_, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, published)
 	must(t, err)
 	latest := create("新版本项目工作项", nil)
 	if latest.TaskTemplateApplication == nil {

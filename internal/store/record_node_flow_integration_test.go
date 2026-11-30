@@ -11,42 +11,42 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func nodeFlowConfiguration() store.SpaceConfiguration {
-	return store.SpaceConfiguration{
+func nodeFlowConfiguration() store.ProjectDefinition {
+	return store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项",
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: "extended"}, {FieldID: "evidence"}},
+		Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "extended"}, {FieldID: "evidence"}},
 			RoleIDs:       []string{"lead", "developer", "qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"}},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "extended", Key: "extended", Name: "需要完整验证", Kind: "boolean"},
 			{ID: "evidence", Key: "evidence", Name: "验证记录", Kind: "text"},
 			{ID: "unbound", Key: "unbound", Name: "未绑定字段", Kind: "boolean"},
 		},
-		Roles: []store.SpaceRole{
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "lead", Key: "lead", Name: "负责人"}, {ID: "developer", Key: "developer", Name: "实施人"},
 			{ID: "qa", Key: "qa", Name: "验证人", Multiple: true}, {ID: "unbound-role", Key: "unbound-role", Name: "外部角色"},
 		},
-		Workflows: []store.SpaceWorkflow{{ID: "delivery-flow", Key: "delivery-flow", Name: "分支交付", InitialStatusID: "draft", Statuses: []store.WorkflowStatus{
+		Workflows: []store.ProjectWorkflow{{ID: "delivery-flow", Key: "delivery-flow", Name: "分支交付", InitialStatusID: "draft", Statuses: []store.WorkflowStatus{
 			{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "building", Name: "处理中", Category: "in_progress"}, {ID: "released", Name: "已交付", Category: "done"},
-		}, NodeFlow: &store.SpaceNodeFlow{
+		}, NodeFlow: &store.ProjectNodeFlow{
 			StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
-			Nodes: []store.SpaceWorkflowNode{
+			Nodes: []store.ProjectWorkflowNode{
 				{ID: "intake", Name: "受理", Completion: "any", RoleIDs: []string{"lead"}, FormID: "routing-form"},
 				{ID: "build", Name: "实施", Completion: "any", RoleIDs: []string{"developer"}},
 				{ID: "verify", Name: "完整验证", Completion: "all", RoleIDs: []string{"qa"}, FormID: "verification-form"},
 				{ID: "quick", Name: "快速检查", Completion: "any", RoleIDs: []string{"qa"}},
 				{ID: "ship", Name: "交付", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"intake", "quick"}},
 			},
-			Edges: []store.SpaceNodeEdge{
+			Edges: []store.ProjectNodeEdge{
 				{From: "intake", To: "build"},
-				{From: "intake", To: "verify", Condition: &store.SpaceNodeCondition{FieldID: "extended", Equals: json.RawMessage("true")}},
+				{From: "intake", To: "verify", Condition: &store.ProjectNodeCondition{FieldID: "extended", Equals: json.RawMessage("true")}},
 				{From: "intake", To: "quick", Otherwise: true},
 				{From: "build", To: "ship"}, {From: "verify", To: "ship"}, {From: "quick", To: "ship"},
 			},
 		}}},
-		Forms: []store.SpaceForm{
-			{ID: "routing-form", Key: "routing-form", Name: "选择验证路径", TypeID: "delivery", Context: "transition", Fields: []store.SpaceFormField{{FieldID: "extended", Required: true}}},
-			{ID: "verification-form", Key: "verification-form", Name: "提交验证记录", TypeID: "delivery", Context: "transition", Fields: []store.SpaceFormField{{FieldID: "evidence", Required: true}}},
+		Forms: []store.ProjectForm{
+			{ID: "routing-form", Key: "routing-form", Name: "选择验证路径", TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "extended", Required: true}}},
+			{ID: "verification-form", Key: "verification-form", Name: "提交验证记录", TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}}},
 		},
 	}
 }
@@ -57,27 +57,27 @@ func exerciseNodeFlowPublication(t *testing.T, repo *store.Store, actor store.Pr
 	for _, tc := range []struct {
 		name   string
 		code   string
-		change func(config *store.SpaceConfiguration, graph *store.SpaceNodeFlow)
+		change func(config *store.ProjectDefinition, graph *store.ProjectNodeFlow)
 	}{
-		{"cycle", "invalid_space_node_graph", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
-			graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "ship", To: "build"})
+		{"cycle", "invalid_project_node_graph", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
+			graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "ship", To: "build"})
 		}},
-		{"disconnected node", "invalid_space_node_graph", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
-			graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "detached", Name: "无入口", RoleIDs: []string{"qa"}})
+		{"disconnected node", "invalid_project_node_graph", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
+			graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{ID: "detached", Name: "无入口", RoleIDs: []string{"qa"}})
 		}},
-		{"duplicate fallback", "invalid_space_node_branch", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
+		{"duplicate fallback", "invalid_project_node_branch", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
 			graph.Edges[0].Otherwise = true
 		}},
-		{"nonancestor return", "invalid_space_node_return", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
+		{"nonancestor return", "invalid_project_node_return", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
 			graph.Nodes[1].ReturnToNodeIDs = []string{"verify"}
 		}},
-		{"unbound role", "invalid_space_node_role", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
+		{"unbound role", "invalid_project_node_role", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
 			graph.Nodes[1].RoleIDs = []string{"unbound-role"}
 		}},
-		{"unbound condition field", "invalid_space_node_condition", func(_ *store.SpaceConfiguration, graph *store.SpaceNodeFlow) {
+		{"unbound condition field", "invalid_project_node_condition", func(_ *store.ProjectDefinition, graph *store.ProjectNodeFlow) {
 			graph.Edges[1].Condition.FieldID = "unbound"
 		}},
-		{"non-transition completion form", "invalid_space_node_form", func(config *store.SpaceConfiguration, _ *store.SpaceNodeFlow) {
+		{"non-transition completion form", "invalid_project_node_form", func(config *store.ProjectDefinition, _ *store.ProjectNodeFlow) {
 			config.Forms[1].Context = "detail"
 		}},
 	} {
@@ -86,9 +86,9 @@ func exerciseNodeFlowPublication(t *testing.T, repo *store.Store, actor store.Pr
 			must(t, err)
 			input := nodeFlowConfiguration()
 			tc.change(&input, input.Workflows[0].NodeFlow)
-			draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
+			draft, err := saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, input)
 			must(t, err)
-			_, err = publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
+			_, err = publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
 			requireDomainError(t, err, http.StatusBadRequest, tc.code)
 		})
 	}
@@ -99,21 +99,21 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, actor, "节点流验证空间")
 	must(t, err)
-	publish := func(input store.SpaceConfiguration) definitionVersion {
+	publish := func(input store.ProjectDefinition) definitionVersion {
 		t.Helper()
-		saved, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
+		saved, err := saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, input)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, actor, space.ID, saved.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
 	configuration := nodeFlowConfiguration()
-	configuration.Types = append(configuration.Types, store.SpaceType{ID: "step", Key: "step", Name: "交付任务", IsTask: true,
+	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "交付任务", IsTask: true,
 		RoleIDs: []string{"lead"}, WorkflowIDs: []string{"step-flow"}, DefaultWorkflowID: "step-flow"})
-	configuration.Workflows = append(configuration.Workflows, store.SpaceWorkflow{ID: "step-flow", Key: "step-flow", Name: "任务确认",
-		InitialStatusID: "draft", Statuses: slices.Clone(configuration.Workflows[0].Statuses), NodeFlow: &store.SpaceNodeFlow{
+	configuration.Workflows = append(configuration.Workflows, store.ProjectWorkflow{ID: "step-flow", Key: "step-flow", Name: "任务确认",
+		InitialStatusID: "draft", Statuses: slices.Clone(configuration.Workflows[0].Statuses), NodeFlow: &store.ProjectNodeFlow{
 			StartNodeID: "approve", InProgressStatusID: "building", CompletedStatusID: "released",
-			Nodes: []store.SpaceWorkflowNode{{ID: "approve", Name: "确认", Completion: "any", RoleIDs: []string{"lead"}}},
+			Nodes: []store.ProjectWorkflowNode{{ID: "approve", Name: "确认", Completion: "any", RoleIDs: []string{"lead"}}},
 		}})
 	v1 := publish(configuration)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "节点流验证项目", SpaceID: space.ID}, v1.Revision)
@@ -192,13 +192,13 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 		Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"提前提交的验证记录"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_values_requires_completion")
 
-	newDraft, err := spaceDefinitionDraft(ctx, repo, actor, space.ID)
+	newDraft, err := definitionFixtureDraft(ctx, repo, actor, space.ID)
 	must(t, err)
 	newDraft.Workflows[0].NodeFlow.Nodes[4].Name = "新版交付节点"
 	newDraft.Workflows[0].Statuses[2].ID = "released-v2"
 	newDraft.Workflows[0].NodeFlow.CompletedStatusID = "released-v2"
 	v2 := publish(newDraft)
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, 1, v2.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
 	newItem, err := repo.CreateRecord(ctx, actor, project.ID, input, "node-flow-v2-item")
 	must(t, err)
@@ -416,13 +416,13 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, act
 	graph.Nodes[2].Completion = "any"
 	graph.Nodes[3].ReturnToNodeIDs = []string{"verify"}
 	graph.Nodes[4].ReturnToNodeIDs = nil
-	graph.Edges = []store.SpaceNodeEdge{
+	graph.Edges = []store.ProjectNodeEdge{
 		{From: "intake", To: "build"}, {From: "intake", To: "verify"}, {From: "verify", To: "quick"},
 		{From: "build", To: "ship"}, {From: "quick", To: "ship"},
 	}
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, input)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "长节点历史验证项目", SpaceID: space.ID}, release.Revision)

@@ -6,23 +6,23 @@ import (
 )
 
 func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
-	plan := func(bindingID string) *SpacePlanDeliverables {
-		return &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{{
+	plan := func(bindingID string) *ProjectPlanDeliverables {
+		return &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{{
 			ID: bindingID, TargetTypeID: "evidence", Title: "验收交付物", RequireCompletion: true,
 		}}}
 	}
-	definition := SpaceConfiguration{
-		Types: []SpaceType{{ID: "task", Name: "任务", IsTask: true, PlanDeliverables: plan("task-evidence"),
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "task", Name: "任务", IsTask: true, PlanDeliverables: plan("task-evidence"),
 			RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{"node-flow", "status-flow"}, DefaultWorkflowID: "node-flow"},
 			{ID: "evidence", Name: "交付物"}},
-		Roles: []SpaceRole{{ID: "reviewer", Name: "评审人", Multiple: true}},
-		Workflows: []SpaceWorkflow{
+		Roles: []ProjectRoleDefinition{{ID: "reviewer", Name: "评审人", Multiple: true}},
+		Workflows: []ProjectWorkflow{
 			{ID: "node-flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses,
-				NodeFlow: &SpaceNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-					Nodes: []SpaceWorkflowNode{{ID: "review", Name: "评审", Completion: "all", RoleIDs: []string{"reviewer"}, PlanDeliverables: plan("node-evidence")}}}},
+				NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
+					Nodes: []ProjectWorkflowNode{{ID: "review", Name: "评审", Completion: "all", RoleIDs: []string{"reviewer"}, PlanDeliverables: plan("node-evidence")}}}},
 			{ID: "status-flow", InitialStatusID: "todo", Statuses: []WorkflowStatus{
 				{ID: "todo", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"},
-			}, Transitions: []SpaceWorkflowTransition{{From: "todo", To: "done"}, {From: "done", To: "todo"}}},
+			}, Transitions: []ProjectWorkflowTransition{{From: "todo", To: "done"}, {From: "done", To: "todo"}}},
 		},
 	}
 	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, definition: definition}
@@ -90,8 +90,8 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 		t.Fatalf("direct task creation rejected completed sample evidence: %+v", result)
 	}
 
-	contents.definition.Fields = []SpaceField{{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"}}
-	contents.definition.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "summary", Required: true}}
+	contents.definition.Fields = []ProjectField{{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"}}
+	contents.definition.Types[0].FieldBindings = []ProjectFieldBinding{{FieldID: "summary", Required: true}}
 	input.CompletedNodeDeliverableIDs = map[string][]string{"review": {"node-evidence"}}
 	if result := run(input); result.CreationIssue == nil || result.CreationIssue.Code != "required_field" {
 		t.Fatalf("unrelated node sample must not mask the source creation issue: %+v", result)
@@ -99,29 +99,29 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 }
 
 func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) {
-	plan := func(required string) *SpacePlanDeliverables {
-		return &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{
+	plan := func(required string) *ProjectPlanDeliverables {
+		return &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{
 			{ID: required, TargetTypeID: "evidence", Title: "必需交付物", RequireCompletion: true},
 			{ID: "optional", TargetTypeID: "evidence", Title: "可选交付物"},
 		}}
 	}
-	flow := &SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-		Nodes: []SpaceWorkflowNode{
+	flow := &ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
+		Nodes: []ProjectWorkflowNode{
 			{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"reviewer"}},
 			{ID: "proof", Name: "凭证齐备", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("proof-evidence")},
 			{ID: "review", Name: "评审", Completion: "any", RoleIDs: []string{"reviewer"}},
 			{ID: "handoff", Name: "交付齐备", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("handoff-evidence")},
-		}, Edges: []SpaceNodeEdge{{From: "prepare", To: "proof"}, {From: "prepare", To: "review"}, {From: "proof", To: "handoff"}},
-		ActivityDependencies: []SpaceNodeActivityDependency{{TargetNodeID: "proof", PredecessorNodeID: "review", Kind: taskDependencyFinishToFinish}},
+		}, Edges: []ProjectNodeEdge{{From: "prepare", To: "proof"}, {From: "prepare", To: "review"}, {From: "proof", To: "handoff"}},
+		ActivityDependencies: []ProjectNodeActivityDependency{{TargetNodeID: "proof", PredecessorNodeID: "review", Kind: taskDependencyFinishToFinish}},
 	}
-	definition := SpaceConfiguration{
-		Types: []SpaceType{
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{
 			{ID: "task", Name: "任务", IsTask: true, PlanDeliverables: plan("task-evidence"), RoleIDs: []string{"reviewer"},
 				WorkflowIDs: []string{"node-flow"}, DefaultWorkflowID: "node-flow"},
 			{ID: "evidence", Name: "交付物"},
 		},
-		Roles:     []SpaceRole{{ID: "reviewer", Name: "评审人"}},
-		Workflows: []SpaceWorkflow{{ID: "node-flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses, NodeFlow: flow}},
+		Roles:     []ProjectRoleDefinition{{ID: "reviewer", Name: "评审人"}},
+		Workflows: []ProjectWorkflow{{ID: "node-flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses, NodeFlow: flow}},
 	}
 	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, definition: definition}
 	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "task", RoleAssignments: map[string][]string{"reviewer": {"alice"}},
@@ -183,9 +183,9 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 		t.Fatalf("the sample should auto-complete the initial node after creation: %+v", result)
 	}
 
-	contents.definition.Fields = []SpaceField{{ID: "needs-proof", Key: "needs-proof", Name: "需要凭证", Kind: "boolean"}}
-	contents.definition.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "needs-proof"}}
-	flow.Nodes[0].PlanDeliverables.Generate[0].Conditions = []SpaceNodeCondition{{FieldID: "needs-proof", Equals: json.RawMessage(`true`)}}
+	contents.definition.Fields = []ProjectField{{ID: "needs-proof", Key: "needs-proof", Name: "需要凭证", Kind: "boolean"}}
+	contents.definition.Types[0].FieldBindings = []ProjectFieldBinding{{FieldID: "needs-proof"}}
+	flow.Nodes[0].PlanDeliverables.Generate[0].Conditions = []ProjectNodeCondition{{FieldID: "needs-proof", Equals: json.RawMessage(`true`)}}
 	for _, scenario := range []struct {
 		name          string
 		creationValue json.RawMessage
@@ -215,17 +215,17 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 }
 
 func TestTemplateSimulationRescansAfterAutomaticCompletion(t *testing.T) {
-	nodes := []SpaceWorkflowNode{{ID: "prepare", Completion: "any"}}
-	var edges []SpaceNodeEdge
+	nodes := []ProjectWorkflowNode{{ID: "prepare", Completion: "any"}}
+	var edges []ProjectNodeEdge
 	completed := make(map[string][]string)
 	for _, id := range []string{"proof-a", "proof-b", "proof-c"} {
-		nodes = append(nodes, SpaceWorkflowNode{ID: id, Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true,
-			PlanDeliverables: &SpacePlanDeliverables{Generate: []SpacePlanDeliverableGeneration{{ID: id, RequireCompletion: true}}}})
-		edges = append(edges, SpaceNodeEdge{From: "prepare", To: id})
+		nodes = append(nodes, ProjectWorkflowNode{ID: id, Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true,
+			PlanDeliverables: &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{{ID: id, RequireCompletion: true}}}})
+		edges = append(edges, ProjectNodeEdge{From: "prepare", To: id})
 		completed[id] = []string{id}
 	}
-	definition := SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-		Nodes: nodes, Edges: edges, ActivityDependencies: []SpaceNodeActivityDependency{
+	definition := ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
+		Nodes: nodes, Edges: edges, ActivityDependencies: []ProjectNodeActivityDependency{
 			{TargetNodeID: "proof-a", PredecessorNodeID: "proof-b", Kind: taskDependencyFinishToFinish},
 		}}
 	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &definition}

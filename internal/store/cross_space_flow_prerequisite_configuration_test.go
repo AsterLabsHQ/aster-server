@@ -9,13 +9,13 @@ import (
 
 func TestCrossSpaceFlowPrerequisiteCatalogUsesReceivingWorkflowPermissions(t *testing.T) {
 	graph := crossSpaceNodeTargetTestWorkflow()
-	status := SpaceWorkflow{ID: "status", Name: "状态流程", Statuses: []WorkflowStatus{
+	status := ProjectWorkflow{ID: "status", Name: "状态流程", Statuses: []WorkflowStatus{
 		{ID: "open", Name: "待开始"}, {ID: "review", Name: "审核"}, {ID: "done", Name: "完成"},
-	}, Transitions: []SpaceWorkflowTransition{
+	}, Transitions: []ProjectWorkflowTransition{
 		{From: "open", To: "review"}, {From: "review", To: "done", RoleIDs: []string{"qa"}, FormID: "approval"},
 	}}
-	definition := SpaceConfiguration{Workflows: []SpaceWorkflow{graph, status}}
-	kind := SpaceType{ID: "issue", WorkflowIDs: []string{"graph", "status"}}
+	definition := ProjectDefinition{Workflows: []ProjectWorkflow{graph, status}}
+	kind := ProjectWorkItemType{ID: "issue", WorkflowIDs: []string{"graph", "status"}}
 	catalog := projectCrossSpaceFlowCatalog(4, definition, kind, CrossSpaceRelationEndpoint{TypeID: kind.ID})
 	if catalog.revision != 4 || len(catalog.targetWorkflows) != 2 || len(catalog.prerequisiteTargetWorkflows) != 2 {
 		t.Fatalf("incorrect receiving workflow catalog: %+v", catalog)
@@ -56,8 +56,8 @@ func TestCrossSpaceFlowPrerequisiteCatalogUsesReceivingWorkflowPermissions(t *te
 
 func TestCrossSpaceFlowPrerequisiteModeUsesExistingConsentAndIndependentCollisionScope(t *testing.T) {
 	workflow := crossSpaceNodeTargetTestWorkflow()
-	kind := SpaceType{ID: "issue", WorkflowIDs: []string{workflow.ID}}
-	catalog := projectCrossSpaceFlowCatalog(1, SpaceConfiguration{Workflows: []SpaceWorkflow{workflow}}, kind, CrossSpaceRelationEndpoint{TypeID: kind.ID})
+	kind := ProjectWorkItemType{ID: "issue", WorkflowIDs: []string{workflow.ID}}
+	catalog := projectCrossSpaceFlowCatalog(1, ProjectDefinition{Workflows: []ProjectWorkflow{workflow}}, kind, CrossSpaceRelationEndpoint{TypeID: kind.ID})
 	grant := CrossSpaceFlowGrant{Enabled: true, WorkflowIDs: []string{workflow.ID}, Workflows: catalog.workflows}
 	gate := CrossSpaceFlowRule{Name: "前置交付", Mode: CrossSpaceFlowPrerequisite,
 		Source: CrossSpaceFlowSource{WorkflowID: workflow.ID, Kind: CrossSpaceFlowNodeCompleted, NodeID: "automatic-first"},

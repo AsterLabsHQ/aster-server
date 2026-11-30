@@ -121,7 +121,7 @@ func planProjectTemplateUpgrade(ctx context.Context, tx *sql.Tx, actor Principal
 	if plan.entry.Status == "ready" {
 		candidate := ProjectDefinitionDraft{ProjectID: projectID, Revision: currentDraft.Revision + 1,
 			BaseProjectRevision: revision, Configuration: merged.definition}
-		if err := normalizeSpaceConfiguration(&candidate.Configuration); err != nil {
+		if err := normalizeProjectDefinition(&candidate.Configuration); err != nil {
 			return plan, err
 		}
 		preview := newProjectDefinitionPublishPreview(candidate)
@@ -327,7 +327,7 @@ func (s *Store) stageTemplateUpgrade(ctx context.Context, actor Principal, templ
 	}
 	draft := ProjectDefinitionDraft{ProjectID: selection.ProjectID, Revision: plan.entry.DraftRevision + 1,
 		BaseProjectRevision: plan.entry.ProjectRevision, Configuration: upgrade.Contents.definition}
-	if err := normalizeSpaceConfiguration(&draft.Configuration); err != nil {
+	if err := normalizeProjectDefinition(&draft.Configuration); err != nil {
 		return plan.entry, err
 	}
 	upgrade.Contents.definition = draft.Configuration

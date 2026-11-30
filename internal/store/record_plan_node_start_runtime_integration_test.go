@@ -19,10 +19,10 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	config.Types[0].IsTask, config.Types[1].IsTask = true, true
 	flow := config.Workflows[0].NodeFlow
 	flow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	flow.Nodes = append(flow.Nodes, store.SpaceWorkflowNode{ID: "proof", Name: "检查", Completion: "any", RoleIDs: []string{"lead"}})
-	flow.Edges = append(flow.Edges, store.SpaceNodeEdge{From: "intake", To: "proof"})
-	config.Workflows[1].Transitions = append(config.Workflows[1].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
+	flow.Nodes = append(flow.Nodes, store.ProjectWorkflowNode{ID: "proof", Name: "检查", Completion: "any", RoleIDs: []string{"lead"}})
+	flow.Edges = append(flow.Edges, store.ProjectNodeEdge{From: "intake", To: "proof"})
+	config.Workflows[1].Transitions = append(config.Workflows[1].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
+	release := publishDefinitionFixture(t, repo, actor, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "节点等待运行项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	create := func(kind, title, ownerID string) store.Record {

@@ -18,7 +18,7 @@ type ProjectDefinitionTemplateUpgrade struct {
 func projectDefinitionTemplateUpgrade(upgrade *projectTemplateUpgradeDraft) *ProjectDefinitionTemplateUpgrade {
 	return &ProjectDefinitionTemplateUpgrade{
 		TemplateID: upgrade.TemplateID, TemplateRevision: upgrade.TemplateRevision,
-		Conflicts: spaceList(upgrade.Conflicts),
+		Conflicts: sliceOrEmpty(upgrade.Conflicts),
 	}
 }
 
@@ -59,7 +59,7 @@ func checkTemplateUpgradeViewRevisions(current []SavedView, revisions map[string
 }
 
 func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan projectDefinitionPublication,
-	prior, target *SpaceConfiguration) error {
+	prior, target *ProjectDefinition) error {
 	previous := plan.upgradePreviousViews
 	next := make([]SavedView, 0, len(plan.upgrade.Contents.views))
 	byID := make(map[string]SavedView, len(plan.upgrade.Contents.views))

@@ -16,12 +16,12 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "带关联字段的空间")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{
 		ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"},
 	}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "关联来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -82,18 +82,18 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	}
 	publish := func(project store.Project, disabled bool) definitionVersion {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, admin, project.SpaceID)
+		draft, err := definitionFixtureDraft(ctx, repo, admin, project.SpaceID)
 		must(t, err)
 		for i := range draft.Types {
 			if draft.Types[i].ID == "bug" {
 				draft.Types[i].Disabled = disabled
 			}
 		}
-		return publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
+		return publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
 	}
 	adopt := func(project store.Project, expected int64, release definitionVersion) int64 {
 		t.Helper()
-		cfg, err := adoptDefinition(ctx, repo, admin, project.ID, expected, release.Revision)
+		cfg, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, expected, release.Revision)
 		must(t, err)
 		return cfg.Revision
 	}

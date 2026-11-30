@@ -18,17 +18,17 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "private-field", ReadRoleIDs: []string{"lead"}},
-		store.SpaceFieldBinding{FieldID: "approval-field", WriteRoleIDs: []string{"lead"}})
+		store.ProjectFieldBinding{FieldID: "private-field", ReadRoleIDs: []string{"lead"}},
+		store.ProjectFieldBinding{FieldID: "approval-field", WriteRoleIDs: []string{"lead"}})
 	draft.Types[0].WorkflowIDs = append(draft.Types[0].WorkflowIDs, "quick-review")
-	draft.Types = append(draft.Types, store.SpaceType{ID: "participant-only", Key: "participant-only", Name: "参与者可见", Visibility: "participants"})
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "participant-only", Key: "participant-only", Name: "参与者可见", Visibility: "participants"})
 	draft.Fields = append(draft.Fields,
-		store.SpaceField{ID: "private-field", Key: "private-field", Name: "私有字段", Kind: "text"},
-		store.SpaceField{ID: "approval-field", Key: "approval-field", Name: "受控字段", Kind: "text"})
-	draft.Workflows = append(draft.Workflows, store.SpaceWorkflow{ID: "quick-review", Key: "quick-review", Name: "简易复核", InitialStatusID: "queued",
+		store.ProjectField{ID: "private-field", Key: "private-field", Name: "私有字段", Kind: "text"},
+		store.ProjectField{ID: "approval-field", Key: "approval-field", Name: "受控字段", Kind: "text"})
+	draft.Workflows = append(draft.Workflows, store.ProjectWorkflow{ID: "quick-review", Key: "quick-review", Name: "简易复核", InitialStatusID: "queued",
 		Statuses:    []store.WorkflowStatus{{ID: "queued", Name: "待复核", Category: "todo"}, {ID: "verified", Name: "已复核", Category: "done"}},
-		Transitions: []store.SpaceWorkflowTransition{{From: "queued", To: "verified"}}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		Transitions: []store.ProjectWorkflowTransition{{From: "queued", To: "verified"}}})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化生效边界", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-acl"}

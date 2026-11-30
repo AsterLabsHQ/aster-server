@@ -9,7 +9,7 @@ const maxGeneratedPlanDeliverables = 200
 
 type planDeliverableBinding struct {
 	nodeID string
-	SpacePlanDeliverableGeneration
+	ProjectPlanDeliverableGeneration
 }
 
 func (creation recordCreation) planDeliverableBindings() []planDeliverableBinding {
@@ -19,7 +19,7 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 	if creation.taskDeliverables != nil {
 		for _, definition := range creation.taskDeliverables.Generate {
 			if definition.appliesTo(creation.Values) {
-				bindings = append(bindings, planDeliverableBinding{SpacePlanDeliverableGeneration: definition})
+				bindings = append(bindings, planDeliverableBinding{ProjectPlanDeliverableGeneration: definition})
 			}
 		}
 	}
@@ -30,7 +30,7 @@ func (creation recordCreation) planDeliverableBindings() []planDeliverableBindin
 			}
 			for _, definition := range node.PlanDeliverables.Generate {
 				if definition.appliesTo(creation.Values) {
-					bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, SpacePlanDeliverableGeneration: definition})
+					bindings = append(bindings, planDeliverableBinding{nodeID: node.ID, ProjectPlanDeliverableGeneration: definition})
 				}
 			}
 		}
@@ -163,5 +163,5 @@ func validatePlanDeliverableGeneration(ctx context.Context, access recordAccess,
 }
 
 func invalidGeneratedTaskDeliverable() error {
-	return invalid("invalid_space_plan_deliverable_generation", "自动生成的交付物须使用普通工作项类型")
+	return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物须使用普通工作项类型")
 }

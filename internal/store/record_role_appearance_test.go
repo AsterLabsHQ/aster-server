@@ -9,18 +9,18 @@ import (
 func TestWorkflowMigrationPreservesRoleAppearance(t *testing.T) {
 	before := Record{
 		Values:          map[string]json.RawMessage{"flag": json.RawMessage("true")},
-		RoleDefinitions: []SpaceRole{{ID: "existing-on"}},
+		RoleDefinitions: []ProjectRoleDefinition{{ID: "existing-on"}},
 		RoleAssignments: map[string][]string{"existing-on": {"reviewer"}},
 		inactiveRoleIDs: []string{"existing-off", "removed"},
 	}
-	source := &recordFlowSnapshot{Roles: []SpaceRole{{ID: "existing-on"}, {ID: "existing-off"}, {ID: "removed"}}}
-	target := SpaceType{
+	source := &recordFlowSnapshot{Roles: []ProjectRoleDefinition{{ID: "existing-on"}, {ID: "existing-off"}, {ID: "removed"}}}
+	target := ProjectWorkItemType{
 		RoleIDs: []string{"existing-off", "existing-on", "manual", "matching", "other-line"},
 		RoleAppearancePolicies: map[string]RoleAppearancePolicy{
 			"existing-on": {Mode: roleAppearanceManual},
 			"manual":      {Mode: roleAppearanceManual},
 			"matching": {Mode: roleAppearanceConditional, Groups: []RoleAppearanceGroup{{
-				Conditions: []SpaceFormCondition{{FieldID: "flag", Equals: json.RawMessage("true")}},
+				Conditions: []ProjectFormCondition{{FieldID: "flag", Equals: json.RawMessage("true")}},
 			}}},
 			"other-line": {Mode: roleAppearanceConditional, Groups: []RoleAppearanceGroup{{BusinessLineKey: "review"}}},
 		},
@@ -29,9 +29,9 @@ func TestWorkflowMigrationPreservesRoleAppearance(t *testing.T) {
 	if err != nil || !slices.Equal(inactive, []string{"existing-off", "manual", "other-line"}) {
 		t.Fatalf("unexpected migrated role appearance: %v, %v", inactive, err)
 	}
-	targetFlow := recordFlowSnapshot{Roles: make([]SpaceRole, 0, len(target.RoleIDs))}
+	targetFlow := recordFlowSnapshot{Roles: make([]ProjectRoleDefinition, 0, len(target.RoleIDs))}
 	for _, id := range target.RoleIDs {
-		targetFlow.Roles = append(targetFlow.Roles, SpaceRole{ID: id})
+		targetFlow.Roles = append(targetFlow.Roles, ProjectRoleDefinition{ID: id})
 	}
 	after := before
 	after.inactiveRoleIDs = inactive

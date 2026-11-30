@@ -28,12 +28,12 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	conditions := func(want bool) []store.SpaceFormCondition {
+	conditions := func(want bool) []store.ProjectFormCondition {
 		value, _ := json.Marshal(want)
-		return []store.SpaceFormCondition{{FieldID: "extended", Equals: value}}
+		return []store.ProjectFormCondition{{FieldID: "extended", Equals: value}}
 	}
 	config := nodeFlowConfiguration()
-	config.Types[0].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "optional"}
+	config.Types[0].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "optional"}
 	config.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{
 		ID: "private", Name: "私有交付", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)}},
@@ -62,7 +62,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 		Rules:    []store.NodeAssigneeDefaultRule{{ID: "empty", Conditions: conditions(true), BindingKey: "unmapped"}},
 		Fallback: &store.NodeAssigneeDefaultSource{BindingKey: "routine"},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "补齐项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{matched, fallback, viewer} {
@@ -158,11 +158,11 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	assertRoster(noOp, "intake", "active")
 
 	// Adopt a policy with a different winner. The old work item keeps the old node policy.
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].AssigneeDefaults.Rules[0].BindingKey = "routine"
-	newRelease := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, owner, project.ID, 1, newRelease.Revision)
+	newRelease := publishDefinitionFixture(t, repo, owner, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, 1, newRelease.Revision)
 	must(t, err)
 	newItem := create("新版工作项", "routine", "", true)
 	assertRoster(newItem, "intake", "active", fallback)
@@ -285,10 +285,10 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	node.AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsUnion}
 	for _, id := range []string{"first", "second"} {
 		node.AssigneeDefaults.Rules = append(node.AssigneeDefaults.Rules, store.NodeAssigneeDefaultRule{
-			ID: id, BindingKey: id, Conditions: []store.SpaceFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}},
+			ID: id, BindingKey: id, Conditions: []store.ProjectFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}},
 		})
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量更新项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
@@ -367,9 +367,9 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	node.AssigneeMode, node.RoleIDs = store.NodeAssigneeModeDirect, nil
 	node.AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsFirstMatch,
 		Rules: []store.NodeAssigneeDefaultRule{{ID: "restricted-later", BindingKey: "review",
-			Conditions: []store.SpaceFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}}},
+			Conditions: []store.ProjectFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}}},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
@@ -386,21 +386,21 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	item, err := repo.CreateRecord(ctx, owner, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].AssigneeDefaults = nil
 	draft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"lead"}
-	target := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	preview, err := previewDefinition(ctx, repo, owner, retained.ID, target.Revision)
+	target := publishDefinitionFixture(t, repo, owner, space.ID, draft)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, owner, retained.ID, target.Revision)
 	must(t, err)
 	if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "restricted_pinned_node_condition_field"
 	}) {
 		t.Fatalf("adoption preview missed a condition referenced only by a pinned assignee rule: %+v", preview)
 	}
-	_, err = adoptDefinition(ctx, repo, owner, retained.ID, 1, target.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, retained.ID, 1, target.Revision)
 	requireDomainError(t, err, http.StatusConflict, "restricted_pinned_node_condition_field")
-	_, err = adoptDefinition(ctx, repo, owner, unused.ID, 1, target.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, unused.ID, 1, target.Revision)
 	must(t, err)
 
 	// An older deployment could have adopted this restriction before the compatibility check existed.

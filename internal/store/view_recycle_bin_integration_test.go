@@ -22,7 +22,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
 		must(t, err)
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
+	release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "视图回收项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

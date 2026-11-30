@@ -25,8 +25,8 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	const requiredTask = "required-task"
 	const optionalTask = "optional-task"
 	const requiredNodeTask = "required-node-task"
-	bindings := func(requiredID, optionalID, title string) *store.SpacePlanDeliverables {
-		return &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{
+	bindings := func(requiredID, optionalID, title string) *store.ProjectPlanDeliverables {
+		return &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
 			{ID: requiredID, TargetTypeID: "artifact", Title: title, RequireCompletion: true},
 			{ID: optionalID, TargetTypeID: "artifact", Title: "可选材料"},
 		}}
@@ -34,10 +34,10 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	statuses := []store.WorkflowStatus{{ID: "pending", Name: "待处理", Category: "todo"},
 		{ID: "active", Name: "进行中", Category: "in_progress"}, {ID: "accepted", Name: "已完成", Category: "done"}}
 	linearStatuses := []store.WorkflowStatus{statuses[0], statuses[2]}
-	transitions := []store.SpaceWorkflowTransition{{From: "pending", To: "accepted"}, {From: "accepted", To: "pending"}}
-	configuration := store.SpaceConfiguration{
+	transitions := []store.ProjectWorkflowTransition{{From: "pending", To: "accepted"}, {From: "accepted", To: "pending"}}
+	configuration := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "review", Key: "review", Name: "评审事项", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow"},
 			{ID: "task", Key: "task", Name: "交付任务", IsTask: true, WorkflowIDs: []string{"task-flow"}, DefaultWorkflowID: "task-flow",
 				PlanDeliverables: bindings(requiredTask, optionalTask, "内部任务交付物")},
@@ -48,21 +48,21 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 				PlanDeliverables: bindings(requiredNodeTask, "optional-node-task", "节点流任务的必需材料")},
 			{ID: "artifact", Key: "artifact", Name: "交付物", Visibility: "participants", WorkflowIDs: []string{"artifact-flow"}, DefaultWorkflowID: "artifact-flow"},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审人", Multiple: true}},
-		Workflows: []store.SpaceWorkflow{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人", Multiple: true}},
+		Workflows: []store.ProjectWorkflow{
 			{ID: "review-flow", Key: "review-flow", Name: "会签流程", InitialStatusID: "pending", Statuses: statuses,
-				NodeFlow: &store.SpaceNodeFlow{StartNodeID: "review", InProgressStatusID: "active", CompletedStatusID: "accepted",
-					Nodes: []store.SpaceWorkflowNode{{ID: "review", Name: "会签", Completion: "all", RoleIDs: []string{"reviewer"},
+				NodeFlow: &store.ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "active", CompletedStatusID: "accepted",
+					Nodes: []store.ProjectWorkflowNode{{ID: "review", Name: "会签", Completion: "all", RoleIDs: []string{"reviewer"},
 						PlanDeliverables: bindings(requiredNode, optionalNode, "内部节点评审证据")}}}},
 			{ID: "task-flow", Key: "task-flow", Name: "任务状态流", InitialStatusID: "pending", Statuses: linearStatuses, Transitions: transitions},
 			{ID: "done-task-flow", Key: "done-task-flow", Name: "初始化为已完成", InitialStatusID: "accepted", Statuses: linearStatuses, Transitions: transitions},
 			{ID: "node-task-flow", Key: "node-task-flow", Name: "任务节点流", InitialStatusID: "pending", Statuses: statuses,
-				NodeFlow: &store.SpaceNodeFlow{StartNodeID: "work", InProgressStatusID: "active", CompletedStatusID: "accepted",
-					Nodes: []store.SpaceWorkflowNode{{ID: "work", Name: "处理", Completion: "any", RoleIDs: []string{"reviewer"}}}}},
+				NodeFlow: &store.ProjectNodeFlow{StartNodeID: "work", InProgressStatusID: "active", CompletedStatusID: "accepted",
+					Nodes: []store.ProjectWorkflowNode{{ID: "work", Name: "处理", Completion: "any", RoleIDs: []string{"reviewer"}}}}},
 			{ID: "artifact-flow", Key: "artifact-flow", Name: "交付物状态流", InitialStatusID: "pending", Statuses: linearStatuses, Transitions: transitions},
 		},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物完成条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, last} {
@@ -140,7 +140,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	workspace, err := repo.Workspace(ctx, last, project.ID)
 	must(t, err)
 	assertHiddenPayload(workspace)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	authoring, err := json.Marshal(draft)
 	must(t, err)

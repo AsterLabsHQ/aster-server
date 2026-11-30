@@ -5,10 +5,10 @@ type RecordDetailLayout struct {
 }
 
 type RecordDetailTab struct {
-	ID           string                    `json:"id"`
-	Name         string                    `json:"name"`
-	Groups       []SpaceDetailGroup        `json:"groups"`
-	RelatedViews []RecordDetailRelatedView `json:"relatedViews,omitempty"`
+	ID           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	Groups       []ProjectDetailLayoutGroup `json:"groups"`
+	RelatedViews []RecordDetailRelatedView  `json:"relatedViews,omitempty"`
 }
 
 type RecordDetailRelatedView struct {
@@ -31,7 +31,7 @@ type RecordDetailRelatedViewColumn struct {
 	Kind string `json:"kind"`
 }
 
-func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormField, recordTitle string,
+func projectRecordDetailLayout(layout *ProjectDetailLayout, fields []RecordFormField, recordTitle string,
 	nameFieldValue func(string) string) *RecordDetailLayout {
 	if layout == nil {
 		return nil
@@ -42,7 +42,7 @@ func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormFie
 	}
 	result := &RecordDetailLayout{}
 	for _, tab := range layout.Tabs {
-		projectedTab := RecordDetailTab{ID: tab.ID, Name: tab.Name, Groups: []SpaceDetailGroup{},
+		projectedTab := RecordDetailTab{ID: tab.ID, Name: tab.Name, Groups: []ProjectDetailLayoutGroup{},
 			RelatedViews: projectDetailRelatedViews(tab.RelatedViews, recordTitle, nameFieldValue)}
 		for _, group := range tab.Groups {
 			group.FieldIDs = filterReleaseItems(group.FieldIDs, func(id string) bool { return visibleFields[id] })
@@ -62,7 +62,7 @@ func projectRecordDetailLayout(layout *SpaceDetailLayout, fields []RecordFormFie
 
 // The paged view authorizes fields before projecting cells. The layout only
 // supplies source controls and built-in columns.
-func projectDetailRelatedViews(views []SpaceDetailRelatedView, recordTitle string, nameFieldValue func(string) string) []RecordDetailRelatedView {
+func projectDetailRelatedViews(views []ProjectDetailRelatedView, recordTitle string, nameFieldValue func(string) string) []RecordDetailRelatedView {
 	var result []RecordDetailRelatedView
 	for _, view := range views {
 		projected := RecordDetailRelatedView{ID: view.ID, Name: resolveRelatedViewName(view, recordTitle, nameFieldValue),

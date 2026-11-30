@@ -81,10 +81,10 @@ type RecordWorkflowMigrationResult struct {
 
 type recordWorkflowMigrationScope struct {
 	access     recordAccess
-	definition SpaceConfiguration
+	definition ProjectDefinition
 	config     int64
-	kinds      map[string]SpaceType
-	flows      map[string]SpaceWorkflow
+	kinds      map[string]ProjectWorkItemType
+	flows      map[string]ProjectWorkflow
 	groups     *recordWorkflowMigrationGroups
 }
 
@@ -167,8 +167,8 @@ func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	// the project administrator's bypass of work item policies.
 	access.admin, access.projectEditor, access.writing = role == "admin", role == "editor", write
 	return recordWorkflowMigrationScope{access: access, definition: definition, config: revision,
-		kinds: indexBy(definition.Types, func(kind SpaceType) string { return kind.ID }),
-		flows: indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })}, nil
+		kinds: indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID }),
+		flows: indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })}, nil
 }
 
 func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) error {
@@ -368,7 +368,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.item.TargetWorkflowID = workflowID
 	entry.item.AvailableStatuses = target.Statuses
 	if !workTimeTrackingAllowsNode(kind.WorkTimeTracking) && target.NodeFlow != nil &&
-		slices.ContainsFunc(target.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.RequireActualWorkTime }) {
+		slices.ContainsFunc(target.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.RequireActualWorkTime }) {
 		entry.issue("work_time_tracking_required_by_pinned_flow", "当前工作项类型未开放节点工时登记，不能迁入要求实际工时的流程")
 		return entry, nil
 	}
@@ -462,7 +462,7 @@ func (scope recordWorkflowMigrationScope) planEntryState(ctx context.Context, en
 		entry.issue("workflow_migration_status_from_nodes", "节点流程的状态由升级后的节点决定")
 		return nil
 	}
-	var nodes []SpaceWorkflowNode
+	var nodes []ProjectWorkflowNode
 	if source != nil && source.NodeFlow != nil {
 		nodes = append(nodes, source.NodeFlow.Nodes...)
 	}
@@ -575,7 +575,7 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 		Items: make([]Record, 0, len(entries)), Outcomes: make([]RecordWorkflowMigrationOutcome, 0, len(entries)),
 	}
 	for _, entry := range entries {
-		outcome := RecordWorkflowMigrationOutcome{RecordID: entry.item.RecordID, Issues: spaceList(entry.item.Issues)}
+		outcome := RecordWorkflowMigrationOutcome{RecordID: entry.item.RecordID, Issues: sliceOrEmpty(entry.item.Issues)}
 		switch {
 		case entry.canMigrate():
 			outcome.Status = "migrated"

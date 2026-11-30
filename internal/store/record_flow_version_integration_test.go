@@ -12,7 +12,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "流程版本")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, sampleSpaceConfiguration())
+	release := publishDefinitionFixture(t, repo, actor, space.ID, sampleProjectDefinition())
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "流程版本", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
@@ -65,7 +65,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	assertFilter(true)
 	assertFilter(false, regular.ID, newerRegular.ID, hotfix.ID, fallback.ID)
 
-	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.ProjectDefinition) {
 		definition.Workflows[1].Statuses[1].Name = "紧急修复完成"
 	})
 	must(t, err)
@@ -79,7 +79,7 @@ func TestRecordWorkflowVersionOnPostgres(t *testing.T) {
 	assertFilter(true, hotfix.ID)
 	assertFilter(false, regular.ID, newerRegular.ID, fallback.ID, newHotfix.ID)
 
-	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.ProjectDefinition) {
 		definition.Types[0].WorkflowIDs = []string{"regular"}
 		definition.Workflows = definition.Workflows[:1]
 	})

@@ -43,14 +43,14 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 		name, path string
 		data       Store
 		body       func(string) string
-		saved      func() *store.SpaceConfiguration
+		saved      func() *store.ProjectDefinition
 	}{
 		{"template", "/open/v1/templates/tpl/draft", template, func(parts string) string {
-			return `{"name":"制作","draftRevision":1,"spaceConfiguration":` + definition(parts) + `}`
-		}, func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},
+			return `{"name":"制作","draftRevision":1,"definition":` + definition(parts) + `}`
+		}, func() *store.ProjectDefinition { return template.draft.Definition }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project, func(parts string) string {
 			return `{"revision":0,"baseProjectRevision":4,"configuration":` + definition(parts) + `}`
-		}, func() *store.SpaceConfiguration { return &project.save.Configuration }},
+		}, func() *store.ProjectDefinition { return &project.save.Configuration }},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			server := signedInTestServer(t, route.data)
@@ -60,10 +60,10 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 					t.Fatalf("malformed name template %s returned %d: %s", bad, response.Code, response.Body)
 				}
 			}
-			want := []store.SpaceRelatedViewNamePart{{RecordTitle: true}, {Text: " · "}, {FieldID: "episode"}, {Text: " 　"}}
+			want := []store.ProjectRelatedViewNamePart{{RecordTitle: true}, {Text: " · "}, {FieldID: "episode"}, {Text: " 　"}}
 			for _, scenario := range []struct {
 				parts string
-				want  []store.SpaceRelatedViewNamePart
+				want  []store.ProjectRelatedViewNamePart
 			}{{mixedTemplate, want}, {unset, nil}} {
 				response := serveBusinessLineRequest(server, http.MethodPut, route.path, "", route.body(scenario.parts))
 				if response.Code != http.StatusOK {

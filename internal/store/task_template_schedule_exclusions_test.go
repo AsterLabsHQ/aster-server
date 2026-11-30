@@ -66,7 +66,7 @@ func TestTaskTemplateScheduleExclusionsDraftValidation(t *testing.T) {
 				DependsOn: tc.predecessors, ScheduleExcludedPredecessorIDs: tc.exclusions,
 			}
 			templates := []TaskTemplate{{ID: "workflow", Items: []TaskTemplateItem{item}}}
-			contents := projectTemplateContents{definition: SpaceConfiguration{}}
+			contents := projectTemplateContents{definition: ProjectDefinition{}}
 			for _, err := range []error{
 				contents.applyDraftEdits(SaveProjectTemplateDraftInput{TaskTemplates: &templates}),
 				normalizeTaskTemplateItem(&item, map[string]Type{"task": {ID: "task", IsTask: true}}, make(map[string]TaskTemplateItem)),

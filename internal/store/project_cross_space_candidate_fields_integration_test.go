@@ -27,10 +27,10 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "候选条件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -39,20 +39,20 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	peerDraft := sampleSpaceConfiguration()
+	peerDraft := sampleProjectDefinition()
 	peerDraft.Revision = 1
 	peerDraft.Types[0].ReadGroupIDs = []string{group.ID}
 	peerDraft.Fields = append(peerDraft.Fields,
-		store.SpaceField{ID: "client", Key: "client", Name: "客户端", Kind: "multi_select", Options: []store.Option{{ID: "ios", Label: "iOS"}}},
-		store.SpaceField{ID: "internal", Key: "internal", Name: "仅交付负责人", Kind: "text"},
-		store.SpaceField{ID: "qa-note", Key: "qa-note", Name: "仅质量确认", Kind: "text"},
+		store.ProjectField{ID: "client", Key: "client", Name: "客户端", Kind: "multi_select", Options: []store.Option{{ID: "ios", Label: "iOS"}}},
+		store.ProjectField{ID: "internal", Key: "internal", Name: "仅交付负责人", Kind: "text"},
+		store.ProjectField{ID: "qa-note", Key: "qa-note", Name: "仅质量确认", Kind: "text"},
 	)
 	peerDraft.Types[0].FieldBindings = append(peerDraft.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "client"},
-		store.SpaceFieldBinding{FieldID: "internal", ReadGroupIDs: []string{group.ID}},
-		store.SpaceFieldBinding{FieldID: "qa-note", ReadRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: "client"},
+		store.ProjectFieldBinding{FieldID: "internal", ReadGroupIDs: []string{group.ID}},
+		store.ProjectFieldBinding{FieldID: "qa-note", ReadRoleIDs: []string{"qa"}},
 	)
-	peerRelease := publishAccessPolicyRelease(t, repo, owner, peer.ID, peerDraft)
+	peerRelease := publishDefinitionFixture(t, repo, owner, peer.ID, peerDraft)
 	peerProject, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "交付对端", SpaceID: peer.ID}, peerRelease.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, peerProject.ID, admin.MemberID, "viewer")

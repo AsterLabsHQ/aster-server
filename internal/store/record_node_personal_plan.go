@@ -141,7 +141,7 @@ type recordNodePersonalPlanScope struct {
 type recordManualNodeAccess struct {
 	record   Record
 	flow     *recordFlowSnapshot
-	node     SpaceWorkflowNode
+	node     ProjectWorkflowNode
 	eligible map[string]bool
 }
 
@@ -164,7 +164,7 @@ func loadRecordManualNodeAccess(ctx context.Context, access recordAccess, record
 	if flow == nil || flow.NodeFlow == nil {
 		return result, missing("record_node_flow_not_found", "当前工作项未使用节点流程")
 	}
-	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == nodeID })
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
 	if index < 0 || !recordNodeSupportsPersonalPlan(flow.NodeFlow.Nodes[index]) {
 		return result, missing("node_personal_plan_not_found", "当前流程节点没有个人排期")
 	}
@@ -191,11 +191,11 @@ func loadRecordManualNodeAccess(ctx context.Context, access recordAccess, record
 	return recordManualNodeAccess{record: record, flow: flow, node: node, eligible: eligible}, nil
 }
 
-func recordNodeSupportsPersonalPlan(node SpaceWorkflowNode) bool {
+func recordNodeSupportsPersonalPlan(node ProjectWorkflowNode) bool {
 	return node.Completion != automaticNodeCompletion && !node.Milestone
 }
 
-func canReadRecordManualNode(ctx context.Context, access recordAccess, record Record, node SpaceWorkflowNode, owner bool) (bool, error) {
+func canReadRecordManualNode(ctx context.Context, access recordAccess, record Record, node ProjectWorkflowNode, owner bool) (bool, error) {
 	if !node.Restricted || owner || access.admin {
 		return true, nil
 	}

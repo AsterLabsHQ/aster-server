@@ -19,18 +19,18 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		definition := sampleSpaceConfiguration()
+		definition := sampleProjectDefinition()
 		definition.Revision = 1
 		definition.Types[0].DetailFormID = "bug-detail"
-		definition.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}
-		definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", store.SpaceDetailRelatedView{
-			ID: viewID, Name: "交付关系", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.SpaceDetailRelatedViewSource{
+		definition.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}
+		definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", store.ProjectDetailRelatedView{
+			ID: viewID, Name: "交付关系", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.ProjectDetailRelatedViewSource{
 				{ID: primaryCrossSpaceViewSource, Name: "交付", CrossSpaceFieldID: slotID},
 				{ID: "same-slot", Name: "交付副本", CrossSpaceFieldID: slotID},
 			},
 		}))
-		return space, publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		return space, publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	}
 	sourceSpace, sourceRelease := publish("交付关系来源")
 	peerSpace, peerRelease := publish("交付关系对端")
@@ -187,7 +187,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 		t.Fatalf("revoked opposite-project access still returned results: %+v", afterRevocation)
 	}
 	// The peer project's action policy still applies to an attached work item.
-	restrictedDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerSpace.ID)
+	restrictedDraft, err := definitionFixtureDraft(ctx, repo, admin, peerSpace.ID)
 	must(t, err)
 	restrictedDraft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
 	publishToProject(t, repo, admin, peer, restrictedDraft)

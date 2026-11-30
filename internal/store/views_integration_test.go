@@ -72,10 +72,10 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	// A work item retains every status in the workflow it was created with.
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
 	must(t, err)
-	requirementType := func(definition *store.SpaceConfiguration) *store.SpaceType {
-		return &definition.Types[slices.IndexFunc(definition.Types, func(kind store.SpaceType) bool { return kind.ID == "requirement" })]
+	requirementType := func(definition *store.ProjectDefinition) *store.ProjectWorkItemType {
+		return &definition.Types[slices.IndexFunc(definition.Types, func(kind store.ProjectWorkItemType) bool { return kind.ID == "requirement" })]
 	}
-	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
 		workflowID := requirementType(definition).DefaultWorkflowID
 		for i := range definition.Workflows {
 			if workflow := &definition.Workflows[i]; workflow.ID == workflowID {
@@ -90,15 +90,15 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 					}
 				}
 				workflow.Statuses = slices.DeleteFunc(workflow.Statuses, func(status store.WorkflowStatus) bool { return status.ID == "review" })
-				workflow.Transitions = slices.DeleteFunc(workflow.Transitions, func(edge store.SpaceWorkflowTransition) bool {
+				workflow.Transitions = slices.DeleteFunc(workflow.Transitions, func(edge store.ProjectWorkflowTransition) bool {
 					return edge.From == "review" || edge.To == "review"
 				})
 				for _, from := range into {
 					for _, to := range out {
-						if from != to && !slices.ContainsFunc(workflow.Transitions, func(edge store.SpaceWorkflowTransition) bool {
+						if from != to && !slices.ContainsFunc(workflow.Transitions, func(edge store.ProjectWorkflowTransition) bool {
 							return edge.From == from && edge.To == to
 						}) {
-							workflow.Transitions = append(workflow.Transitions, store.SpaceWorkflowTransition{From: from, To: to})
+							workflow.Transitions = append(workflow.Transitions, store.ProjectWorkflowTransition{From: from, To: to})
 						}
 					}
 				}
@@ -125,9 +125,9 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, 1), http.StatusConflict)
 
-	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
 		kind := requirementType(definition)
-		kind.FieldBindings = slices.DeleteFunc(kind.FieldBindings, func(binding store.SpaceFieldBinding) bool {
+		kind.FieldBindings = slices.DeleteFunc(kind.FieldBindings, func(binding store.ProjectFieldBinding) bool {
 			return binding.FieldID == "requirement_priority"
 		})
 	})
@@ -177,10 +177,10 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	const removedTypeID = "sensitive"
 	definitions := rollupFixture()
-	definitions.Types = append(definitions.Types, store.SpaceType{
+	definitions.Types = append(definitions.Types, store.ProjectWorkItemType{
 		ID: removedTypeID, Key: removedTypeID, Name: "历史机密类型", Disabled: true, ReadGroupIDs: []string{group.ID},
 	})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "回收类型前后的视图权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -227,13 +227,13 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		t.Fatalf("removed assignee did not make the view stale: %+v", stale)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	draft.Types = slices.DeleteFunc(draft.Types, func(kind store.SpaceType) bool { return kind.ID == removedTypeID })
-	next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	draft.Types = slices.DeleteFunc(draft.Types, func(kind store.ProjectWorkItemType) bool { return kind.ID == removedTypeID })
+	next := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, next.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, next.Revision)
 	must(t, err)
 	assertVisibility(reader, false)
 	assertVisibility(outside, false)

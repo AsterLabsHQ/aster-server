@@ -17,9 +17,9 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "工作项角色启停验收")
 	must(t, err)
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "issue", Key: "issue", Name: "评审工单", RoleIDs: []string{"qa", "engineering", "owner"},
 				WorkflowIDs: []string{"review"}, DefaultWorkflowID: "review",
 				RoleAppearancePolicies: map[string]store.RoleAppearancePolicy{
@@ -31,19 +31,19 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 					ID: "participants", Name: "限参与人", Match: "always", Participants: true,
 				}}},
 		},
-		Roles: []store.SpaceRole{
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "qa", Key: "qa", Name: "复核"}, {ID: "engineering", Key: "engineering", Name: "工程协作"},
 			{ID: "owner", Key: "owner", Name: "固定负责人"},
 		},
-		Workflows: []store.SpaceWorkflow{{
+		Workflows: []store.ProjectWorkflow{{
 			ID: "review", Key: "review", Name: "会签", InitialStatusID: "open",
 			Statuses: []store.WorkflowStatus{{ID: "open", Name: "待办", Category: "todo"},
 				{ID: "active", Name: "进行中", Category: "in_progress"}, {ID: "done", Name: "已完成", Category: "done"}},
-			NodeFlow: &store.SpaceNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "done",
-				Nodes: []store.SpaceWorkflowNode{{ID: "check", Name: "跨角色会签", Completion: "all", RoleIDs: []string{"qa", "engineering", "owner"}}}},
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "done",
+				Nodes: []store.ProjectWorkflowNode{{ID: "check", Name: "跨角色会签", Completion: "all", RoleIDs: []string{"qa", "engineering", "owner"}}}},
 		}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "角色启停项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -75,13 +75,13 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		t.Fatalf("expected one pending confirmation: %+v", confirmation)
 	}
 
-	updatedConfig, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	updatedConfig, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	updatedConfig.Types[0].RoleAppearancePolicies["qa"] = store.RoleAppearancePolicy{Mode: "always"}
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, updatedConfig)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)
+	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, updatedConfig)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)
 	must(t, err)
 	options, err := repo.RecordDetailForm(ctx, editor, project.ID, item.ID)
 	must(t, err)
@@ -131,7 +131,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	}
 	enabled, err := change(editor, item.ID, removed.Revision, "qa", true)
 	must(t, err)
-	if len(enabled.RoleAssignments["qa"]) != 0 || !slices.ContainsFunc(enabled.RoleDefinitions, func(role store.SpaceRole) bool {
+	if len(enabled.RoleAssignments["qa"]) != 0 || !slices.ContainsFunc(enabled.RoleDefinitions, func(role store.ProjectRoleDefinition) bool {
 		return role.ID == "qa"
 	}) {
 		t.Fatalf("newly enabled role must wait for assignment: %+v", enabled)

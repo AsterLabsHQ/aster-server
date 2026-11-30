@@ -19,24 +19,24 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "候选使用已保存筛选")
 	must(t, err)
 	const viewID, formID, sourceID, primaryRelation, preferredRelation = "followups", "detail", "primary", "followup", "preferred-followup"
-	view := store.SpaceDetailRelatedView{
-		ID: viewID, Name: "跟踪", Collaborators: &store.SpaceRelatedViewCollaborators{AnyMember: true},
-		Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{
+		ID: viewID, Name: "跟踪", Collaborators: &store.ProjectRelatedViewCollaborators{AnyMember: true},
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "preferred", Name: "优先来源", RelationID: preferredRelation, Direction: "outbound"},
 			{ID: sourceID, Name: "可挂接来源", RelationID: primaryRelation, Direction: "outbound",
 				Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}},
 		},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
-			Mappings: []store.SpaceRelatedViewColumnMapping{
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "field", ID: "decision", Name: "评审", FieldKind: "text",
+			Mappings: []store.ProjectRelatedViewColumnMapping{
 				{SourceID: "preferred", FieldID: "alternate-review"}, {SourceID: sourceID, FieldID: "review"},
 			}}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
-			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{{FieldID: "review"}, {FieldID: "alternate-review"}}},
+			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.ProjectFieldBinding{{FieldID: "review"}, {FieldID: "alternate-review"}}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
 			{ID: "alternate-review", Key: "alternate-review", Name: "优先评审", Kind: "text"},
 		},
@@ -44,8 +44,8 @@ func TestLocalRelatedViewSavedFilterCandidatesOnPostgres(t *testing.T) {
 			{ID: primaryRelation, Name: "跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
 			{ID: preferredRelation, Name: "优先跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
 		},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "items", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view}}}}}},
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "items", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view}}}}}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "候选评审", SpaceID: space.ID}, release.Revision)
 	must(t, err)

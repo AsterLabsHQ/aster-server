@@ -26,17 +26,17 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, "issue-flow", "hidden-flow")
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{}}
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "task", Key: "task", Name: "工序", IsTask: true},
-		store.SpaceType{ID: "hidden-task", Key: "hidden_task", Name: "受限工序", IsTask: true, ReadGroupIDs: []string{group.ID}},
-		store.SpaceType{ID: "done-task", Key: "done_task", Name: "已完成工序", IsTask: true,
+		store.ProjectWorkItemType{ID: "task", Key: "task", Name: "工序", IsTask: true},
+		store.ProjectWorkItemType{ID: "hidden-task", Key: "hidden_task", Name: "受限工序", IsTask: true, ReadGroupIDs: []string{group.ID}},
+		store.ProjectWorkItemType{ID: "done-task", Key: "done_task", Name: "已完成工序", IsTask: true,
 			WorkflowIDs: []string{"done-flow"}, DefaultWorkflowID: "done-flow"})
 	flowDefinition := config.Workflows[0].NodeFlow
-	flowDefinition.Nodes = append(flowDefinition.Nodes, store.SpaceWorkflowNode{ID: "finance", Name: "核算", Completion: "any", RoleIDs: []string{"lead"}, Restricted: true})
-	flowDefinition.Edges = append(flowDefinition.Edges, store.SpaceNodeEdge{From: "intake", To: "finance"})
+	flowDefinition.Nodes = append(flowDefinition.Nodes, store.ProjectWorkflowNode{ID: "finance", Name: "核算", Completion: "any", RoleIDs: []string{"lead"}, Restricted: true})
+	flowDefinition.Edges = append(flowDefinition.Edges, store.ProjectNodeEdge{From: "intake", To: "finance"})
 	hiddenFlow := config.Workflows[0]
 	hiddenFlow.ID, hiddenFlow.Key, hiddenFlow.Name = "hidden-flow", "hidden_flow", "受限工序流程"
 	config.Workflows = append(config.Workflows, hiddenFlow)
-	config.Workflows = append(config.Workflows, store.SpaceWorkflow{ID: "done-flow", Key: "done_flow", Name: "直接完成流程",
+	config.Workflows = append(config.Workflows, store.ProjectWorkflow{ID: "done-flow", Key: "done_flow", Name: "直接完成流程",
 		InitialStatusID: "done", Statuses: []store.WorkflowStatus{{ID: "done", Name: "已完成", Category: "done"}}})
 	const fs, ff = "finish_to_start", "finish_to_finish"
 	unlinked, linked := false, true
@@ -79,7 +79,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	draft, err := repo.TemplateDraft(ctx, owner, template.ID)
 	must(t, err)
 	draft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		Name: draft.Name, DraftRevision: draft.DraftRevision, SpaceConfiguration: &config, TaskTemplates: &templates,
+		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &config, TaskTemplates: &templates,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

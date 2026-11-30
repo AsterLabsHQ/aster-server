@@ -72,19 +72,19 @@ func validateWorkItemActionPolicy(policy *WorkItemActionPolicy) error {
 		if rule == nil {
 			continue
 		}
-		if !validSpaceIDs(rule.RoleIDs, 80) {
+		if !validDefinitionIDs(rule.RoleIDs, 80) {
 			return invalid("invalid_work_item_action_policy", "操作权限角色须使用有效且不重复的标识，最多 80 个")
 		}
-		if !validSpaceIDs(rule.GroupIDs, 80) {
+		if !validDefinitionIDs(rule.GroupIDs, 80) {
 			return invalid("invalid_work_item_action_policy", "操作权限组须使用有效且不重复的标识，最多 80 个")
 		}
 	}
 	return nil
 }
 
-func validateSpaceActionPolicyGroups(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, config SpaceConfiguration) error {
+func validateSpaceActionPolicyGroups(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, config ProjectDefinition) error {
 	var groupIDs []string
-	visitSpaceActionPolicyGroups(config, func(_ SpaceType, ids []string) {
+	visitSpaceActionPolicyGroups(config, func(_ ProjectWorkItemType, ids []string) {
 		groupIDs = append(groupIDs, ids...)
 	})
 	valid, err := validatePermissionGroupReferences(ctx, tx, tenantID, spaceID, groupIDs)
@@ -94,7 +94,7 @@ func validateSpaceActionPolicyGroups(ctx context.Context, tx *sql.Tx, tenantID, 
 	return err
 }
 
-func visitSpaceActionPolicyGroups(config SpaceConfiguration, visit func(SpaceType, []string)) {
+func visitSpaceActionPolicyGroups(config ProjectDefinition, visit func(ProjectWorkItemType, []string)) {
 	for _, kind := range config.Types {
 		if kind.ActionPolicy == nil {
 			continue

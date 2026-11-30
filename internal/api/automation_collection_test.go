@@ -59,7 +59,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 		{
 			path: "/open/v1/templates/configured/draft",
 			body: func(body string) string {
-				return `{"name":"Template","draftRevision":1,"spaceConfiguration":{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]},"automationTemplates":[` + makePreset(body) + "]}"
+				return `{"name":"Template","draftRevision":1,"definition":{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]},"automationTemplates":[` + makePreset(body) + "]}"
 			},
 			settings: func(data *deadlineAutomationTestStore) (store.AutomationTrigger, []store.AutomationCondition) {
 				preset := (*data.draft.AutomationTemplates)[0]

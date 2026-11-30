@@ -18,23 +18,23 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: "public-note", Key: "public-note", Name: "公开字段", Kind: "text"},
-		store.SpaceField{ID: "secret-note", Key: "secret-note", Name: "受限字段", Kind: "text"},
+		store.ProjectField{ID: "public-note", Key: "public-note", Name: "公开字段", Kind: "text"},
+		store.ProjectField{ID: "secret-note", Key: "secret-note", Name: "受限字段", Kind: "text"},
 	)
 	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "public-note"},
-		store.SpaceFieldBinding{FieldID: "secret-note", ReadRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: "public-note"},
+		store.ProjectFieldBinding{FieldID: "secret-note", ReadRoleIDs: []string{"qa"}},
 	)
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "hidden-parent", Key: "hidden-parent", Name: "初始参与人可见", Visibility: "participants"},
-		store.SpaceType{ID: "public-parent", Key: "public-parent", Name: "初始项目可见", Visibility: "project"},
-		store.SpaceType{ID: "privacy-task", Key: "privacy-task", Name: "公开子任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "hidden-parent", Key: "hidden-parent", Name: "初始参与人可见", Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "public-parent", Key: "public-parent", Name: "初始项目可见", Visibility: "project"},
+		store.ProjectWorkItemType{ID: "privacy-task", Key: "privacy-task", Name: "公开子任务", IsTask: true},
 	)
-	publish := func(draft store.SpaceConfiguration) definitionVersion {
+	publish := func(draft store.ProjectDefinition) definitionVersion {
 		t.Helper()
-		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+		saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
@@ -163,7 +163,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	suppressedTail := create("public-parent", "")
 
-	config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	config, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range config.Types {
 		kind := &config.Types[i]
@@ -185,7 +185,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		}
 	}
 	v2 := publish(config)
-	appliedV2, err := adoptDefinition(ctx, repo, admin, project.ID, 1, v2.Revision)
+	appliedV2, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, v2.Revision)
 	must(t, err)
 	processedTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: beforeTail})
 	must(t, err)
@@ -245,7 +245,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if len(page.Items) != 1 || page.Items[0].Resource.ID != newPublic.ID {
 		t.Fatalf("new public events did not resume when the type became visible: %+v", page.Items)
 	}
-	config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	config, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range config.Types {
 		if config.Types[i].ID == "public-parent" {
@@ -253,7 +253,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		}
 	}
 	v3 := publish(config)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, appliedV2.Revision, v3.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, appliedV2.Revision, v3.Revision)
 	must(t, err)
 	afterTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: processedTail.NextCursor})
 	must(t, err)

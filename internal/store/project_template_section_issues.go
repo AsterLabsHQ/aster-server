@@ -97,16 +97,16 @@ func collectTemplateModuleIssues(ctx context.Context, tx *sql.Tx, tenantID, spac
 	return nil
 }
 
-func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, definition *SpaceConfiguration, add func(error, TemplatePublicationLocation)) {
+func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, definition *ProjectDefinition, add func(error, TemplatePublicationLocation)) {
 	if len(templates) > maxTaskTemplates {
 		add(normalizeTaskTemplates(templates, types, relations), TemplatePublicationLocation{Section: "taskTemplates"})
 		return
 	}
-	var spaceTypes map[string]SpaceType
-	var workflows map[string]SpaceWorkflow
+	var projectTypes map[string]ProjectWorkItemType
+	var workflows map[string]ProjectWorkflow
 	if definition != nil {
-		spaceTypes = indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
-		workflows = indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })
+		projectTypes = indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
+		workflows = indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })
 	}
 	ids := make(map[string]bool, len(templates))
 	createRules := make(map[taskTemplateCreateRuleKey]bool)
@@ -133,7 +133,7 @@ func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, 
 				continue
 			}
 			if definition != nil {
-				if err := validateTaskTemplateItemCreateForm(*definition, workflows, spaceTypes[template.ParentTypeID], template.ID, *item); err != nil {
+				if err := validateTaskTemplateItemCreateForm(*definition, workflows, projectTypes[template.ParentTypeID], template.ID, *item); err != nil {
 					add(err, itemLocation(*item))
 				}
 			}
@@ -149,10 +149,10 @@ func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, 
 		if item, err := firstInvalidTaskTemplateInitialLink(template, items, relations); err != nil {
 			add(err, itemLocation(item))
 		}
-		if item, err := validateTaskTemplateOwnerNodes(template, spaceTypes[template.ParentTypeID], workflows); err != nil {
+		if item, err := validateTaskTemplateOwnerNodes(template, projectTypes[template.ParentTypeID], workflows); err != nil {
 			add(err, itemLocation(item))
 		}
-		if item, err := validateTaskTemplateNodeDependencies(template, spaceTypes[template.ParentTypeID], workflows); err != nil {
+		if item, err := validateTaskTemplateNodeDependencies(template, projectTypes[template.ParentTypeID], workflows); err != nil {
 			if item.ID != "" {
 				add(err, itemLocation(item))
 			} else {

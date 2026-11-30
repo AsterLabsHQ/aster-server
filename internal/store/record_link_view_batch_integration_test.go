@@ -21,24 +21,24 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	const formID, viewID, sourceID, relationID = "request-detail", "issues", "primary", "followup"
 	sourceLimit := 2
 	filter := &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
-	definitions := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	definitions := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
 			{ID: "issue", Key: "issue", Name: "缺陷", Visibility: "participants", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "review", ReadRoleIDs: []string{"reviewer"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "review", ReadRoleIDs: []string{"reviewer"}}}},
 		},
-		Roles:  []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审者"}},
-		Fields: []store.SpaceField{{ID: "review", Key: "review", Name: "评审", Kind: "text"}},
+		Roles:  []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审者"}},
+		Fields: []store.ProjectField{{ID: "review", Key: "review", Name: "评审", Kind: "text"}},
 		Relations: []store.Relation{{ID: relationID, Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
 			SourceMax: &sourceLimit}},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{{
-				ID: viewID, Name: "待跟踪", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{{
+				ID: viewID, Name: "待跟踪", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
 			}}}}},
 		}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "批量关联项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

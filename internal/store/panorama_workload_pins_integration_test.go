@@ -25,7 +25,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		_, err = repo.SetSpaceMember(ctx, owner, home.ID, member.MemberID, "member")
 		must(t, err)
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, home.ID, nodeFlowConfiguration())
+	release := publishDefinitionFixture(t, repo, owner, home.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "收藏验证项目", SpaceID: home.ID}, release.Revision)
 	must(t, err)

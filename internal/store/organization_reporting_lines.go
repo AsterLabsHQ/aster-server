@@ -25,7 +25,7 @@ func normalizeOrganizationReportingLines(input *[]OrganizationReportingLine) ([]
 	if len(*input) > maxOrganizationReportingLines {
 		return nil, invalidOrganizationReportingLines("目录最多包含 10000 条汇报关系")
 	}
-	lines := spaceList(slices.Clone(*input))
+	lines := sliceOrEmpty(slices.Clone(*input))
 	slices.SortFunc(lines, func(a, b OrganizationReportingLine) int { return cmp.Compare(a.MemberID, b.MemberID) })
 	managers := make(map[string]string, len(lines))
 	reports := make(map[string][]string)

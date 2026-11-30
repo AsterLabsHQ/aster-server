@@ -74,30 +74,30 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	conditional := rule(assignee)
 	conditional[0].Match = "all"
 	conditional[0].Conditions = []store.WorkItemVisibilityCondition{{FieldID: "confidential", Operator: "equals", Value: json.RawMessage("true")}}
-	definition := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	definition := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "assigned", Key: "assigned", Name: "执行人主管", VisibilityRules: rule(assignee),
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "memo", ReadGroupIDs: []string{group.ID}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "memo", ReadGroupIDs: []string{group.ID}}}},
 			{ID: "created", Key: "created", Name: "创建人主管", VisibilityRules: rule(creator)},
 			{ID: "reviewed", Key: "reviewed", Name: "评审角色上级链", RoleIDs: []string{"reviewer"}, VisibilityRules: rule(reviewer)},
 			{ID: "gated", Key: "gated", Name: "主管并满足用户组", RoleIDs: []string{"reviewer"}, VisibilityRules: gated},
 			{ID: "either", Key: "either", Name: "创建人或执行人主管", VisibilityRules: rule(creator, assignee)},
 			{ID: "participant-only", Key: "participant-only", Name: "主管并参与项目项", Visibility: "participants", VisibilityRules: rule(assignee)},
 			{ID: "conditional", Key: "conditional", Name: "按条件切换主管可见", VisibilityRules: conditional,
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "confidential"}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "confidential"}}},
 			{ID: "follow-up", Key: "follow-up", Name: "关联评审工作项", VisibilityRules: []store.WorkItemVisibilityRule{{
 				ID: "peer", Name: "关联工作项参与人", Match: "always",
 				RelatedParticipants: []store.WorkItemRelatedParticipant{{RelationID: "review-follow-up", Direction: "reverse"}},
 			}}},
 		},
-		Fields: []store.SpaceField{{ID: "memo", Key: "memo", Name: "仅权限组可读", Kind: "text"},
+		Fields: []store.ProjectField{{ID: "memo", Key: "memo", Name: "仅权限组可读", Kind: "text"},
 			{ID: "confidential", Key: "confidential", Name: "保密", Kind: "boolean"}},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审角色"}},
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审角色"}},
 		Relations: []store.Relation{{ID: "review-follow-up", Name: "关联跟进", ReverseName: "来源评审",
 			SourceTypeID: "reviewed", TargetTypeID: "follow-up"}},
 	}
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition,
+		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

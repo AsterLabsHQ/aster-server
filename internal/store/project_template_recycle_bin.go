@@ -60,7 +60,7 @@ func (s *Store) TemplateRecycleBin(ctx context.Context, actor Principal, input R
 	if err != nil {
 		return TemplateRecycleBinPage{}, err
 	}
-	page := TemplateRecycleBinPage{Items: spaceList(items)}
+	page := TemplateRecycleBinPage{Items: sliceOrEmpty(items)}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]

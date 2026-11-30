@@ -272,11 +272,11 @@ func normalizeTaskTemplateItem(item *TaskTemplateItem, types map[string]Type, it
 }
 
 func invalidTaskTemplateAssigneeRole() error {
-	return invalid("invalid_task_template_assignee_role", "子任务负责人角色须绑定到父级工作项类型的空间配置")
+	return invalid("invalid_task_template_assignee_role", "子任务负责人角色须绑定到父级工作项类型的项目配置")
 }
 
 func invalidTaskTemplateWorkflow() error {
-	return invalid("invalid_task_template_workflow", "子任务流程须绑定到子任务类型的空间配置")
+	return invalid("invalid_task_template_workflow", "子任务流程须绑定到子任务类型的项目配置")
 }
 
 func validateTaskTemplateInitialStatus(item TaskTemplateItem, statuses []WorkflowStatus, initialStatusID string) error {

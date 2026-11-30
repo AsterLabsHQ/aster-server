@@ -40,10 +40,10 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		definition.Workflows = append(definition.Workflows, alternate)
 		definition.Types[0].WorkflowIDs = append(definition.Types[0].WorkflowIDs, alternate.ID)
 		definition.Types = append(definition.Types,
-			store.SpaceType{ID: "measure-task", Key: "measure-task", Name: "工时任务", IsTask: true, ActionPolicy: openSummary},
-			store.SpaceType{ID: "hidden-task-time", Key: "hidden-task-time", Name: "未开启统计的任务", IsTask: true},
-			store.SpaceType{ID: "internal-task", Key: "internal-task", Name: "内部任务", IsTask: true, Visibility: "participants", ActionPolicy: openSummary})
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+			store.ProjectWorkItemType{ID: "measure-task", Key: "measure-task", Name: "工时任务", IsTask: true, ActionPolicy: openSummary},
+			store.ProjectWorkItemType{ID: "hidden-task-time", Key: "hidden-task-time", Name: "未开启统计的任务", IsTask: true},
+			store.ProjectWorkItemType{ID: "internal-task", Key: "internal-task", Name: "内部任务", IsTask: true, Visibility: "participants", ActionPolicy: openSummary})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")

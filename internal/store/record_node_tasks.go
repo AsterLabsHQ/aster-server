@@ -58,7 +58,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access recordAccess, paren
 	if flow == nil || flow.NodeFlow == nil {
 		return recordNodeTaskNotFound()
 	}
-	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 		return node.ID == nodeID && node.Completion != automaticNodeCompletion
 	})
 	if index < 0 {
@@ -177,7 +177,7 @@ func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projec
 			items[i].CanMove = row.CanEditTaskDependencies
 		}
 	}
-	return RecordNodeTasks{Items: spaceList(items), RecordRevision: parent.Revision, CanManage: canManage, Truncated: truncated}, tx.Commit()
+	return RecordNodeTasks{Items: sliceOrEmpty(items), RecordRevision: parent.Revision, CanManage: canManage, Truncated: truncated}, tx.Commit()
 }
 
 func listRecordNodeTasks(ctx context.Context, access recordAccess, recordID, nodeID string) ([]RecordNodeTask, error) {

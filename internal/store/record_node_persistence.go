@@ -29,7 +29,7 @@ func recordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, projectID, record
 	return &flow, nil
 }
 
-func loadRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []SpaceWorkflowNode) (recordNodeState, error) {
+func loadRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []ProjectWorkflowNode) (recordNodeState, error) {
 	nodeIDs := make([]string, 0, len(nodes))
 	for _, node := range nodes {
 		nodeIDs = append(nodeIDs, node.ID)
@@ -132,7 +132,7 @@ func invalidateRecordNodeRoleVotes(ctx context.Context, tx *sql.Tx, tenantID, pr
 	if flow == nil || flow.NodeFlow == nil {
 		return nil, errors.New("node attempt has no pinned node workflow")
 	}
-	nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	var refs []recordNodeAttemptRef
 	for i := range state.Attempts {
 		attempt := &state.Attempts[i]

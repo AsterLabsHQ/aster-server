@@ -51,7 +51,7 @@ func normalizeViewAccessGrants(settings ViewAccessSettings) (ViewAccessSettings,
 	if err := validateViewAccessLimit(settings); err != nil {
 		return ViewAccessSettings{}, err
 	}
-	settings.Grants = spaceList(slices.Clone(settings.Grants))
+	settings.Grants = sliceOrEmpty(slices.Clone(settings.Grants))
 	slices.SortFunc(settings.Grants, func(a, b ViewAccessGrant) int { return cmp.Compare(a.MemberID, b.MemberID) })
 	for i, grant := range settings.Grants {
 		if !configIdentifier.MatchString(grant.MemberID) || (i > 0 && grant.MemberID == settings.Grants[i-1].MemberID) ||

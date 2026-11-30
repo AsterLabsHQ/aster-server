@@ -27,7 +27,7 @@ func (s *projectTemplateCaptureHTTPStore) PreviewProjectTemplateCapture(_ contex
 		return store.ProjectTemplateCapturePreview{}, &store.Error{Status: 403, Code: "project_admin_required", Message: "project administrator required"}
 	}
 	return store.ProjectTemplateCapturePreview{ProjectID: projectID, SourceProjectConfigRevision: 8,
-		PreviewHash: templateCaptureTestHash, SpaceID: "production", SpaceConfiguration: &store.SpaceConfiguration{Revision: 1}}, nil
+		PreviewHash: templateCaptureTestHash, SpaceID: "production", Definition: &store.ProjectDefinition{Revision: 1}}, nil
 }
 
 func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, actor store.Principal, input store.CreateTemplateInput) (store.Template, error) {
@@ -89,7 +89,7 @@ func TestProjectTemplateCapturePreviewRoute(t *testing.T) {
 			if tc.status == 200 && !strings.Contains(response.Body.String(), `"sourceProjectConfigRevision":8`) {
 				t.Fatalf("preview response lost source revision: %s", response.Body)
 			}
-			if tc.status == 200 && !strings.Contains(response.Body.String(), `"spaceConfiguration":{`) {
+			if tc.status == 200 && !strings.Contains(response.Body.String(), `"definition":{`) {
 				t.Fatalf("preview lost the captured definition: %s", response.Body)
 			}
 		})

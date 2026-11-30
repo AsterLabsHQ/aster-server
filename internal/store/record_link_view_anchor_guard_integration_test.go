@@ -18,32 +18,32 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	const viewID, sourceID, relationID = "dependencies", "primary", "followup"
 	const defaultForm, reviewForm = "request-detail", "review-detail"
-	form := func(id string, filter *store.RecordQueryFilter) store.SpaceForm {
-		return store.SpaceForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "links", Name: "关联",
-				RelatedViews: []store.SpaceDetailRelatedView{{ID: viewID, Name: "待跟踪",
-					Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
-					Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+	form := func(id string, filter *store.RecordQueryFilter) store.ProjectForm {
+		return store.ProjectForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "links", Name: "关联",
+				RelatedViews: []store.ProjectDetailRelatedView{{ID: viewID, Name: "待跟踪",
+					Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
+					Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
 				}},
 			}}},
 		}
 	}
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: defaultForm, RoleIDs: []string{"qa"},
-				DetailFormVariants: []store.SpaceDetailFormVariant{{FormID: reviewForm, RoleIDs: []string{"qa"}}}},
-			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{{FieldID: "severity"}}},
+				DetailFormVariants: []store.ProjectDetailFormVariant{{FormID: reviewForm, RoleIDs: []string{"qa"}}}},
+			{ID: "issue", Key: "issue", Name: "缺陷", FieldBindings: []store.ProjectFieldBinding{{FieldID: "severity"}}},
 		},
-		Roles:     []store.SpaceRole{{ID: "qa", Key: "qa", Name: "评审"}},
-		Fields:    []store.SpaceField{{ID: "severity", Key: "severity", Name: "严重度", Kind: "text"}},
+		Roles:     []store.ProjectRoleDefinition{{ID: "qa", Key: "qa", Name: "评审"}},
+		Fields:    []store.ProjectField{{ID: "severity", Key: "severity", Name: "严重度", Kind: "text"}},
 		Relations: []store.Relation{{ID: relationID, Name: "缺陷跟踪", ReverseName: "涉及需求", SourceTypeID: "request", TargetTypeID: "issue"}},
-		Forms: []store.SpaceForm{
+		Forms: []store.ProjectForm{
 			form(defaultForm, &store.RecordQueryFilter{FieldID: "severity", Operator: "is_set"}),
 			form(reviewForm, &store.RecordQueryFilter{FieldID: "severity", Operator: "eq", Value: json.RawMessage(`"critical"`)}),
 		},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "详情表单防过期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

@@ -7,15 +7,15 @@ import (
 )
 
 func normalizeRecordPlanDraftAssignees(ids []string) ([]string, error) {
-	if !validSpaceIDs(ids, maxRecordNodeAssignees) {
+	if !validDefinitionIDs(ids, maxRecordNodeAssignees) {
 		return nil, invalid("invalid_plan_draft_assignees", "负责人须为至多 50 个不同的有效成员标识")
 	}
-	return spaceList(slices.Sorted(slices.Values(ids))), nil
+	return sliceOrEmpty(slices.Sorted(slices.Values(ids))), nil
 }
 
 type draftManualNodeAssignees struct {
 	record  Record
-	node    SpaceWorkflowNode
+	node    ProjectWorkflowNode
 	state   recordNodeState
 	current int
 	phase   string
@@ -40,7 +40,7 @@ func (draft recordPlanDraftAccess) loadManualNodeAssignees(ctx context.Context, 
 	if err != nil {
 		return result, err
 	}
-	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == row.NodeID })
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == row.NodeID })
 	if index < 0 {
 		return result, incompleteRecordPlanScheduleScope()
 	}
@@ -64,7 +64,7 @@ func (draft recordPlanDraftAccess) loadManualNodeAssignees(ctx context.Context, 
 	if err != nil {
 		return result, err
 	}
-	return draftManualNodeAssignees{record: record, node: node, state: state, current: current, phase: phase, members: spaceList(sets[node.ID])}, nil
+	return draftManualNodeAssignees{record: record, node: node, state: state, current: current, phase: phase, members: sliceOrEmpty(sets[node.ID])}, nil
 }
 
 // Drafts compare stored explicit membership. Role-linked or otherwise
@@ -77,7 +77,7 @@ func (draft recordPlanDraftAccess) readDraftAssignees(ctx context.Context, row R
 		if !row.CanEditTaskDependencies {
 			return nil, recordActionForbidden()
 		}
-		return spaceList(slices.Sorted(slices.Values(row.AssigneeIDs))), nil
+		return sliceOrEmpty(slices.Sorted(slices.Values(row.AssigneeIDs))), nil
 	}
 	node, err := draft.loadManualNodeAssignees(ctx, row)
 	return node.members, err
@@ -120,5 +120,5 @@ func (draft recordPlanDraftAccess) applyDraftNodeAssignees(ctx context.Context, 
 	if slices.Equal(node.members, members) {
 		return nil
 	}
-	return writeRecordNodeAssignees(ctx, access, &node.record, node.node.ID, node.members, spaceList(members), &node.state, node.current, node.phase)
+	return writeRecordNodeAssignees(ctx, access, &node.record, node.node.ID, node.members, sliceOrEmpty(members), &node.state, node.current, node.phase)
 }

@@ -21,12 +21,12 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "protected-task", Key: "protected-task", Name: "受限任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "protected-task", Key: "protected-task", Name: "受限任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
 	)
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project := func(name string) store.Project {
 		t.Helper()

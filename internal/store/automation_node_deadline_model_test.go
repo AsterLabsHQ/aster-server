@@ -13,12 +13,12 @@ func TestAutomationNodeDeadlineDefinition(t *testing.T) {
 		nodeID     = "review"
 	)
 	kinds := map[string]Type{typeID: {ID: typeID, Fields: []Field{{ID: "marker", Kind: "text"}}}}
-	definition := &SpaceConfiguration{
-		Types: []SpaceType{{ID: typeID, WorkflowIDs: []string{workflowID, "status-workflow"}}},
-		Workflows: []SpaceWorkflow{
-			{ID: workflowID, NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: nodeID}}}},
+	definition := &ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: typeID, WorkflowIDs: []string{workflowID, "status-workflow"}}},
+		Workflows: []ProjectWorkflow{
+			{ID: workflowID, NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: nodeID}}}},
 			{ID: "status-workflow"},
-			{ID: "unbound-workflow", NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: nodeID}}}},
+			{ID: "unbound-workflow", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: nodeID}}}},
 		},
 	}
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}

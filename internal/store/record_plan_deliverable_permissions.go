@@ -9,7 +9,7 @@ func requireDeliverableFieldPublication(ctx context.Context, access recordAccess
 	if access.admin || len(fields) == 0 {
 		return nil
 	}
-	return requireDeliverablePublication(ctx, access, revision, record, func(config *SpacePlanDeliverables) bool {
+	return requireDeliverablePublication(ctx, access, revision, record, func(config *ProjectPlanDeliverables) bool {
 		return slices.ContainsFunc(config.FieldIDs, func(id string) bool { return slices.Contains(fields, id) })
 	})
 }
@@ -23,8 +23,8 @@ func requireDeliverableLinkPublication(ctx context.Context, access recordAccess,
 		if err != nil {
 			return err
 		}
-		port := SpacePlanDeliverableRelation{RelationID: link.RelationID, Direction: endpoint.direction}
-		if err := requireDeliverablePublication(ctx, access, revision, record, func(config *SpacePlanDeliverables) bool {
+		port := ProjectPlanDeliverableRelation{RelationID: link.RelationID, Direction: endpoint.direction}
+		if err := requireDeliverablePublication(ctx, access, revision, record, func(config *ProjectPlanDeliverables) bool {
 			return slices.Contains(config.Relations, port)
 		}); err != nil {
 			return err
@@ -34,13 +34,13 @@ func requireDeliverableLinkPublication(ctx context.Context, access recordAccess,
 }
 
 func requireDeliverablePublication(ctx context.Context, access recordAccess, revision int64, record Record,
-	matches func(*SpacePlanDeliverables) bool) error {
+	matches func(*ProjectPlanDeliverables) bool) error {
 	if record.HasNodeFlow {
 		flow, err := recordNodeFlow(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID)
 		if err != nil {
 			return err
 		}
-		if flow != nil && flow.NodeFlow != nil && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+		if flow != nil && flow.NodeFlow != nil && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 			return node.PlanDeliverables != nil && matches(node.PlanDeliverables)
 		}) {
 			return requireRecordSchedulePublication(ctx, access, record)
@@ -53,7 +53,7 @@ func requireDeliverablePublication(ctx context.Context, access recordAccess, rev
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(definition.Types, func(kind SpaceType) bool {
+	if slices.ContainsFunc(definition.Types, func(kind ProjectWorkItemType) bool {
 		return kind.ID == record.TypeID && kind.IsTask && kind.PlanDeliverables != nil && matches(kind.PlanDeliverables)
 	}) {
 		return requireRecordSchedulePublication(ctx, access, record)

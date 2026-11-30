@@ -18,29 +18,29 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	const scoped, unscoped, disjoint = "scoped-workflows", "approved-workflows", "disjoint-workflows"
 	const sourceID, slotID, unapproved = "deliveries", "workflow-slot", "unapproved-workflow"
 	filter := &store.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}
-	view := func(id string, workflows []string, filter *store.CrossSpaceRelatedViewFilter) store.SpaceDetailRelatedView {
-		return store.SpaceDetailRelatedView{ID: id, Name: id, Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "交付事项", CrossSpaceFieldID: slotID,
+	view := func(id string, workflows []string, filter *store.CrossSpaceRelatedViewFilter) store.ProjectDetailRelatedView {
+		return store.ProjectDetailRelatedView{ID: id, Name: id, Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "交付事项", CrossSpaceFieldID: slotID,
 				WorkflowIDs: workflows, CrossSpaceFilter: filter}}}
 	}
 	project := func(name string) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		config := sampleSpaceConfiguration()
+		config := sampleProjectDefinition()
 		config.Revision = 1
 		config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, unapproved)
 		config.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{{ID: "normal-hotfix", WorkflowID: "hotfix",
-			Conditions: []store.SpaceFormCondition{{FieldID: "priority", Equals: json.RawMessage(`"normal"`)}}}}
+			Conditions: []store.ProjectFormCondition{{FieldID: "priority", Equals: json.RawMessage(`"normal"`)}}}}
 		extra := config.Workflows[0]
 		extra.ID, extra.Key, extra.Name = unapproved, unapproved, "未批准的工作流"
 		config.Workflows = append(config.Workflows, extra)
 		config.Types[0].DetailFormID = "workflow-detail"
-		config.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: slotID, Name: "关联交付", Contexts: []string{"detail"},
+		config.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "关联交付", Contexts: []string{"detail"},
 			WorkflowIDs: []string{"regular", "hotfix"}}}
 		config.Forms = append(config.Forms, crossSpaceViewDetailForm("workflow-detail",
 			view(scoped, []string{"regular", unapproved}, filter), view(unscoped, nil, nil), view(disjoint, []string{unapproved}, nil)))
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result

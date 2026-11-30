@@ -44,10 +44,10 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = policy
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: "pending-dates", Key: "pending-dates", Name: "排期", Kind: "date_range"},
-		store.SpaceField{ID: "pending-minutes", Key: "pending-minutes", Name: "计划分钟", Kind: "number"})
-	workType := store.SpaceType{ID: "pending-work", Key: "pending-work", Name: "有整体排期配置的工作项", RoleIDs: []string{"lead"}, ActionPolicy: policy,
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: "pending-dates"}, {FieldID: "pending-minutes"}},
+		store.ProjectField{ID: "pending-dates", Key: "pending-dates", Name: "排期", Kind: "date_range"},
+		store.ProjectField{ID: "pending-minutes", Key: "pending-minutes", Name: "计划分钟", Kind: "number"})
+	workType := store.ProjectWorkItemType{ID: "pending-work", Key: "pending-work", Name: "有整体排期配置的工作项", RoleIDs: []string{"lead"}, ActionPolicy: policy,
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: "pending-dates"}, {FieldID: "pending-minutes"}},
 		OverallSchedule: &store.WorkItemOverallSchedule{
 			DateRangeFieldID: "pending-dates", EstimateFieldID: "pending-minutes", RoleIDs: []string{"lead"},
 		}}
@@ -56,9 +56,9 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	privateType.FieldBindings = slices.Clone(workType.FieldBindings)
 	privateType.FieldBindings[1].ReadGroupIDs = []string{privateGroup.ID}
 	config.Types = append(config.Types, workType, privateType,
-		store.SpaceType{ID: "pending-task", Key: "pending-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "pending-task", Key: "pending-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "多种未填写排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst, outsider} {

@@ -57,7 +57,7 @@ func validateProjectSimulationRoleBindings(bindings map[string][]string) error {
 		return invalid("invalid_project_simulation_role_bindings", "最多可提交 200 个样例角色人员映射")
 	}
 	for key, members := range bindings {
-		if !configIdentifier.MatchString(key) || members == nil || !validSpaceIDs(members, maxProjectRoleDefaultMembers) {
+		if !configIdentifier.MatchString(key) || members == nil || !validDefinitionIDs(members, maxProjectRoleDefaultMembers) {
 			return invalid("invalid_project_simulation_role_bindings", "样例角色映射键须有效，每个映射最多包含 50 个不同的样例成员")
 		}
 	}

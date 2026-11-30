@@ -7,7 +7,7 @@ import (
 
 // Materialize each available flow when the definition is published. Read paths can compare
 // the exact pinned snapshots without parsing configuration or depending on revision numbers alone.
-func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revision int64, definition SpaceConfiguration) error {
+func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revision int64, definition ProjectDefinition) error {
 	type definitionFlow struct {
 		TypeID   string             `json:"type_id"`
 		FlowKey  string             `json:"flow_key"`

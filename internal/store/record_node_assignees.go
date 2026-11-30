@@ -67,7 +67,7 @@ func recordNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tenantID, proj
 }
 
 func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,
-	node SpaceWorkflowNode, explicit []string) (map[string]bool, bool, error) {
+	node ProjectWorkflowNode, explicit []string) (map[string]bool, bool, error) {
 	mode := effectiveNodeAssigneeMode(node)
 	selected := explicit
 	if mode == NodeAssigneeModeRoleLinked {
@@ -93,7 +93,7 @@ func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, proje
 	return eligible, recordNodeAssigneesReady(node, roles, eligible), nil
 }
 
-func recordNodeAssigneesFromEditors(roles map[string][]string, node SpaceWorkflowNode, explicit, editors []string) map[string]bool {
+func recordNodeAssigneesFromEditors(roles map[string][]string, node ProjectWorkflowNode, explicit, editors []string) map[string]bool {
 	eligible := make(map[string]bool)
 	mode := effectiveNodeAssigneeMode(node)
 	for _, memberID := range editors {
@@ -110,7 +110,7 @@ func recordNodeAssigneesFromEditors(roles map[string][]string, node SpaceWorkflo
 	return eligible
 }
 
-func recordNodeAssigneesReady(node SpaceWorkflowNode, roles map[string][]string, eligible map[string]bool) bool {
+func recordNodeAssigneesReady(node ProjectWorkflowNode, roles map[string][]string, eligible map[string]bool) bool {
 	if len(eligible) == 0 {
 		return false
 	}
@@ -125,28 +125,28 @@ func recordNodeAssigneesReady(node SpaceWorkflowNode, roles map[string][]string,
 	return true
 }
 
-func editableRecordNodeAssignees(node SpaceWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
+func editableRecordNodeAssignees(node ProjectWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
 	return effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked &&
 		recordNodeAssigneePhaseEditable(node, record, flow, phase, managesRestricted)
 }
 
-func recordNodeAssigneePhaseEditable(node SpaceWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
+func recordNodeAssigneePhaseEditable(node ProjectWorkflowNode, record Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
 	return record.ArchivedAt == nil && record.Status != flow.NodeFlow.CompletedStatusID &&
 		node.Completion != automaticNodeCompletion &&
 		phase != nodeCompleted && phase != nodeSkipped && (!node.Restricted || managesRestricted)
 }
 
-func activeNodeAssigneeRoles(node SpaceWorkflowNode, record Record) []string {
+func activeNodeAssigneeRoles(node ProjectWorkflowNode, record Record) []string {
 	var active []string
 	for _, id := range node.RoleIDs {
-		if slices.ContainsFunc(record.RoleDefinitions, func(role SpaceRole) bool { return role.ID == id }) {
+		if slices.ContainsFunc(record.RoleDefinitions, func(role ProjectRoleDefinition) bool { return role.ID == id }) {
 			active = append(active, id)
 		}
 	}
 	return active
 }
 
-func assignableRecordNodeMembers(node SpaceWorkflowNode, roles map[string][]string, editors []string) []string {
+func assignableRecordNodeMembers(node ProjectWorkflowNode, roles map[string][]string, editors []string) []string {
 	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect {
 		return editors
 	}
@@ -159,7 +159,7 @@ func assignableRecordNodeMembers(node SpaceWorkflowNode, roles map[string][]stri
 	return allowed
 }
 
-func validateRecordNodeAssigneeMembers(ctx context.Context, access recordAccess, record Record, node SpaceWorkflowNode, members []string) error {
+func validateRecordNodeAssigneeMembers(ctx context.Context, access recordAccess, record Record, node ProjectWorkflowNode, members []string) error {
 	if len(members) == 0 {
 		return nil
 	}
@@ -185,11 +185,11 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 	if access.actor.IsApplication() {
 		return nil
 	}
-	if !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.Completion != automaticNodeCompletion }) {
+	if !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.Completion != automaticNodeCompletion }) {
 		return nil
 	}
 	var sets map[string][]string
-	manual := slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+	manual := slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 		return effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked
 	})
 	if manual {
@@ -201,7 +201,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 	}
 	var canEdit bool
 	managesRestricted := access.admin
-	if !managesRestricted && record.ArchivedAt == nil && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.Restricted }) {
+	if !managesRestricted && record.ArchivedAt == nil && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.Restricted }) {
 		delegation, err := resolveBusinessLineNodeGrant(ctx, access, record)
 		if err != nil {
 			return err
@@ -244,7 +244,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 			}
 		}
 	}
-	if canEditLinkedRoles || len(roleMembers) != 0 && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+	if canEditLinkedRoles || len(roleMembers) != 0 && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 		return node.Completion != automaticNodeCompletion && effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked
 	}) {
 		selected := roleMembers
@@ -263,7 +263,7 @@ func projectRecordNodeAssignees(ctx context.Context, access recordAccess, record
 		for _, members := range sets {
 			selected = append(selected, members...)
 		}
-		if canEdit && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+		if canEdit && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 			return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect
 		}) {
 			selected = nil // Direct selection needs the full roster visible for this work item.
@@ -308,7 +308,7 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 	if actor.IsApplication() {
 		return RecordNodeFlow{}, applicationOperationForbidden()
 	}
-	if input.Revision < 1 || !configIdentifier.MatchString(nodeID) || input.MemberIDs == nil || !validSpaceIDs(input.MemberIDs, maxRecordNodeAssignees) ||
+	if input.Revision < 1 || !configIdentifier.MatchString(nodeID) || input.MemberIDs == nil || !validDefinitionIDs(input.MemberIDs, maxRecordNodeAssignees) ||
 		(input.RoleID != "" && !configIdentifier.MatchString(input.RoleID)) {
 		return RecordNodeFlow{}, invalid("invalid_node_assignees", "请提供有效的工作项修订号、流程节点和最多 50 个不同的项目成员")
 	}
@@ -341,7 +341,7 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == nodeID })
+		i := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
 		if i < 0 {
 			return missing("node_not_found", "节点不存在")
 		}
@@ -478,7 +478,7 @@ func insertRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, pro
 
 func appendRecordNodeAssigneesChanged(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, nodeID string, before, members []string) error {
 	return appendEvent(ctx, tx, actor, projectID, recordNodeAssigneesChangedEvent, recordResource(record), map[string]any{
-		"nodeId": nodeID, "workflowId": record.WorkflowID, "previousMemberIds": spaceList(before), "memberIds": members,
+		"nodeId": nodeID, "workflowId": record.WorkflowID, "previousMemberIds": sliceOrEmpty(before), "memberIds": members,
 	})
 }
 

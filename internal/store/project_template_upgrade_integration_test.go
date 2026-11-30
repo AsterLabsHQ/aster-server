@@ -23,15 +23,15 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 		Name: "任务标准", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definition := store.SpaceConfiguration{
-		Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "待办项",
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: "note"}}}},
-		Fields: []store.SpaceField{{ID: "note", Key: "note", Name: "记录", Kind: "text"}},
+	definition := store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "待办项",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "note"}}}},
+		Fields: []store.ProjectField{{ID: "note", Key: "note", Name: "记录", Kind: "text"}},
 	}
-	release := func(base int64, definition store.SpaceConfiguration) store.ProjectTemplateRelease {
+	release := func(base int64, definition store.ProjectDefinition) store.ProjectTemplateRelease {
 		t.Helper()
 		saved, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: base, Name: template.Name, SpaceConfiguration: &definition,
+			DraftRevision: base, Name: template.Name, Definition: &definition,
 		})
 		must(t, err)
 		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})

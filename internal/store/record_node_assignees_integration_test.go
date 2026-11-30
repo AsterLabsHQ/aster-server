@@ -33,7 +33,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	alt.ID, alt.Key, alt.Name = "alt-flow", "alt-flow", "替代流程"
 	config.Workflows = append(config.Workflows, alt)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, alt.ID)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点指派项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second} {

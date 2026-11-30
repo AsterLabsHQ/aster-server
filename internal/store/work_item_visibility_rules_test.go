@@ -9,14 +9,14 @@ import (
 
 func TestVisibilityRuleDraftAndPublication(t *testing.T) {
 	typeID, fieldID := "issue", "priority"
-	draft := SpaceConfiguration{
-		Types: []SpaceType{{ID: typeID, Key: typeID, Name: "Issue", FieldBindings: []SpaceFieldBinding{{FieldID: fieldID}},
+	draft := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: typeID, Key: typeID, Name: "Issue", FieldBindings: []ProjectFieldBinding{{FieldID: fieldID}},
 			VisibilityRules: []WorkItemVisibilityRule{{ID: "confidential", Name: " Confidential ", Match: "all",
 				GroupIDs: []string{"region-east", "legal"}, Conditions: []WorkItemVisibilityCondition{{FieldID: fieldID, Operator: "equals", Value: json.RawMessage(`"restricted"`)}}}},
 		}},
-		Fields: []SpaceField{{ID: fieldID, Key: fieldID, Name: "Priority", Kind: "select", Options: []Option{{ID: "normal", Label: "Normal"}}}},
+		Fields: []ProjectField{{ID: fieldID, Key: fieldID, Name: "Priority", Kind: "select", Options: []Option{{ID: "normal", Label: "Normal"}}}},
 	}
-	if err := normalizeSpaceConfiguration(&draft); err != nil {
+	if err := normalizeProjectDefinition(&draft); err != nil {
 		t.Fatalf("draft should retain unresolved field option: %v", err)
 	}
 	rule := draft.Types[0].VisibilityRules[0]
@@ -24,11 +24,11 @@ func TestVisibilityRuleDraftAndPublication(t *testing.T) {
 		t.Fatalf("draft policy was not canonicalized: %+v", rule)
 	}
 	var domain *Error
-	if err := validateSpacePublication(draft); !errors.As(err, &domain) || domain.Code != "invalid_work_item_visibility_rule" {
+	if err := validateProjectPublication(draft); !errors.As(err, &domain) || domain.Code != "invalid_work_item_visibility_rule" {
 		t.Fatalf("expected missing visibility option to block publication, got %v", err)
 	}
 	draft.Fields[0].Options = append(draft.Fields[0].Options, Option{ID: "restricted", Label: "Restricted"})
-	if err := validateSpacePublication(draft); err != nil {
+	if err := validateProjectPublication(draft); err != nil {
 		t.Fatalf("valid rule could not be published: %v", err)
 	}
 	compiled := materializeProjectDefinition(draft)
@@ -38,22 +38,22 @@ func TestVisibilityRuleDraftAndPublication(t *testing.T) {
 	}
 	draft.Types[0].VisibilityRules[0].Conditions[0].Value = json.RawMessage(`""`)
 	domain = nil
-	if err := normalizeSpaceConfiguration(&draft); !errors.As(err, &domain) || domain.Code != "invalid_work_item_visibility_rule" {
+	if err := normalizeProjectDefinition(&draft); !errors.As(err, &domain) || domain.Code != "invalid_work_item_visibility_rule" {
 		t.Fatalf("expected empty comparison operand to be rejected at draft save, got %v", err)
 	}
 }
 
 func TestVisibilityRulesComponentRemapAndRedaction(t *testing.T) {
-	source := SpaceType{ID: "issue", Key: "issue", Name: "Issue", FieldBindings: []SpaceFieldBinding{{FieldID: "priority"}},
+	source := ProjectWorkItemType{ID: "issue", Key: "issue", Name: "Issue", FieldBindings: []ProjectFieldBinding{{FieldID: "priority"}},
 		VisibilityRules: []WorkItemVisibilityRule{{ID: "private", Name: "Private", Match: "all", GroupIDs: []string{"old-group"},
 			Conditions: []WorkItemVisibilityCondition{{FieldID: "priority", Operator: "equals", Value: json.RawMessage(`"private"`)}}}}}
-	components := spaceImportComponents(SpaceConfiguration{Types: []SpaceType{source}})
-	field := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "priority"}
-	component := rewriteSpaceImportComponent(components[0], map[SpaceDefinitionRef]string{field: "imported-priority"}, source.Key, source.Name)
-	if got := component.Definition.(SpaceType).VisibilityRules[0].Conditions[0].FieldID; got != "imported-priority" {
+	components := projectImportComponents(ProjectDefinition{Types: []ProjectWorkItemType{source}})
+	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "priority"}
+	component := rewriteProjectImportComponent(components[0], map[ProjectTemplateImportReference]string{field: "imported-priority"}, source.Key, source.Name)
+	if got := component.Definition.(ProjectWorkItemType).VisibilityRules[0].Conditions[0].FieldID; got != "imported-priority" {
 		t.Fatalf("component import rewrote the binding but left the visibility condition on %q", got)
 	}
-	contents := projectTemplateContents{definition: SpaceConfiguration{Types: []SpaceType{source}}}
+	contents := projectTemplateContents{definition: ProjectDefinition{Types: []ProjectWorkItemType{source}}}
 	remapProjectDefinitionGroups(&contents.definition, map[string]string{"old-group": "new-group"})
 	if !slices.Equal(contents.definition.Types[0].VisibilityRules[0].GroupIDs, []string{"new-group"}) ||
 		!slices.Equal(source.VisibilityRules[0].GroupIDs, []string{"old-group"}) {
@@ -86,15 +86,15 @@ func TestWorkItemVisibilityManagerAudienceValidation(t *testing.T) {
 			requireRelatedVisibilityRuleError(t, normalizeWorkItemVisibilityRules([]WorkItemVisibilityRule{rule}, nil))
 		})
 	}
-	draft := SpaceConfiguration{
-		Types: []SpaceType{{ID: "issue", Key: "issue", Name: "事项", RoleIDs: []string{"reviewer"},
+	draft := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "事项", RoleIDs: []string{"reviewer"},
 			VisibilityRules: []WorkItemVisibilityRule{{ID: "managers", Name: "主管", Match: "always", ManagersOf: valid}}}},
-		Roles: []SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
+		Roles: []ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
 	}
-	if err := normalizeSpaceConfiguration(&draft); err != nil {
+	if err := normalizeProjectDefinition(&draft); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpacePublication(draft); err != nil {
+	if err := validateProjectPublication(draft); err != nil {
 		t.Fatal(err)
 	}
 	project := materializeProjectDefinition(draft)
@@ -103,7 +103,7 @@ func TestWorkItemVisibilityManagerAudienceValidation(t *testing.T) {
 		t.Fatal("materialized visibility rules share selectors with the source release")
 	}
 	draft.Types[0].RoleIDs = nil
-	requireRelatedVisibilityRuleError(t, validateSpacePublication(draft))
+	requireRelatedVisibilityRuleError(t, validateProjectPublication(draft))
 }
 
 func TestRelatedParticipantDraftAndPublication(t *testing.T) {
@@ -133,7 +133,7 @@ func TestRelatedParticipantDraftAndPublication(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&draft.Types[0].VisibilityRules[0])
 			}
-			err := normalizeSpaceConfiguration(&draft)
+			err := normalizeProjectDefinition(&draft)
 			if tc.draftError {
 				requireRelatedVisibilityRuleError(t, err)
 				return
@@ -144,7 +144,7 @@ func TestRelatedParticipantDraftAndPublication(t *testing.T) {
 			if draft.Types[0].VisibilityRules[0].Conditions == nil {
 				t.Fatal("unconditional rules must serialize an empty conditions list")
 			}
-			err = validateSpacePublication(draft)
+			err = validateProjectPublication(draft)
 			if !tc.publish {
 				requireRelatedVisibilityRuleError(t, err)
 			} else if err != nil {
@@ -156,27 +156,27 @@ func TestRelatedParticipantDraftAndPublication(t *testing.T) {
 
 func TestRelatedParticipantTemplateImportAndSync(t *testing.T) {
 	source := relatedParticipantConfiguration()
-	if err := normalizeSpaceConfiguration(&source); err != nil {
+	if err := normalizeProjectDefinition(&source); err != nil {
 		t.Fatal(err)
 	}
-	target := SpaceConfiguration{
+	target := ProjectDefinition{
 		Revision: 4,
-		Roles:    []SpaceRole{{ID: "target-owner", Key: "owner", Name: "Owner"}},
+		Roles:    []ProjectRoleDefinition{{ID: "target-owner", Key: "owner", Name: "Owner"}},
 	}
-	root := SpaceDefinitionRef{Kind: spaceDefinitionType, ID: "bug"}
-	relation := SpaceDefinitionRef{Kind: spaceDefinitionRelation, ID: "parent"}
-	rename := SpaceTemplateImportRename{SpaceDefinitionRef: relation, TargetName: "Imported parent"}
-	merged, imported, _, err := planDefinitionImport(source, target, []SpaceDefinitionRef{root}, []SpaceTemplateImportRename{rename})
+	root := ProjectTemplateImportReference{Kind: projectDefinitionType, ID: "bug"}
+	relation := ProjectTemplateImportReference{Kind: projectDefinitionRelation, ID: "parent"}
+	rename := ProjectTemplateImportRename{ProjectTemplateImportReference: relation, TargetName: "Imported parent"}
+	merged, imported, _, err := planDefinitionImport(source, target, []ProjectTemplateImportReference{root}, []ProjectTemplateImportRename{rename})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(imported.Types) != 2 || len(imported.Relations) != 1 || len(imported.Roles) != 2 {
 		t.Fatalf("import omitted dependencies in type/relation/type closure: %+v", imported)
 	}
-	relationID := renamedSpaceImportID(rename)
-	checkMapping := func(config SpaceConfiguration) {
+	relationID := renamedProjectImportID(rename)
+	checkMapping := func(config ProjectDefinition) {
 		t.Helper()
-		if err := validateSpacePublication(config); err != nil {
+		if err := validateProjectPublication(config); err != nil {
 			t.Fatalf("related participant mapping could not publish: %v", err)
 		}
 		selector := config.Types[0].VisibilityRules[0].RelatedParticipants[0]
@@ -194,15 +194,15 @@ func TestRelatedParticipantTemplateImportAndSync(t *testing.T) {
 	}
 }
 
-func relatedParticipantConfiguration() SpaceConfiguration {
-	return SpaceConfiguration{
-		Types: []SpaceType{
+func relatedParticipantConfiguration() ProjectDefinition {
+	return ProjectDefinition{
+		Types: []ProjectWorkItemType{
 			{ID: "bug", Key: "bug", Name: "Bug", RoleIDs: []string{"developer"},
 				VisibilityRules: []WorkItemVisibilityRule{{ID: "related", Name: "Linked access", Match: "always",
 					RelatedParticipants: []WorkItemRelatedParticipant{{RelationID: "parent", Direction: "forward", RoleIDs: []string{"owner"}}}}}},
 			{ID: "feature", Key: "feature", Name: "Feature", RoleIDs: []string{"owner"}},
 		},
-		Roles:     []SpaceRole{{ID: "developer", Key: "developer", Name: "Developer"}, {ID: "owner", Key: "owner", Name: "Owner"}},
+		Roles:     []ProjectRoleDefinition{{ID: "developer", Key: "developer", Name: "Developer"}, {ID: "owner", Key: "owner", Name: "Owner"}},
 		Relations: []Relation{{ID: "parent", Name: "Parent", ReverseName: "Bugs", SourceTypeID: "bug", TargetTypeID: "feature"}},
 	}
 }

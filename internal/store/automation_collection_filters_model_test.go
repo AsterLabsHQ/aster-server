@@ -11,10 +11,10 @@ func TestAutomationCollectionFilterModel(t *testing.T) {
 	kind := Type{ID: typeID, Fields: []Field{{ID: "deadline", Kind: "date"}, {ID: "marker", Kind: "text"}},
 		Workflow: &Workflow{Statuses: []WorkflowStatus{{ID: "open"}}}}
 	kinds := map[string]Type{typeID: kind}
-	definition := &SpaceConfiguration{
-		Types: []SpaceType{{ID: typeID, WorkflowIDs: []string{"workflow"}}},
-		Workflows: []SpaceWorkflow{{ID: "workflow", Statuses: []WorkflowStatus{{ID: "open"}},
-			NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: "review"}}}}},
+	definition := &ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: typeID, WorkflowIDs: []string{"workflow"}}},
+		Workflows: []ProjectWorkflow{{ID: "workflow", Statuses: []WorkflowStatus{{ID: "open"}},
+			NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "review"}}}}},
 	}
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"matched"`)}}
 	z := 0
@@ -25,7 +25,7 @@ func TestAutomationCollectionFilterModel(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		filter     AutomationCollectionFilter
-		definition *SpaceConfiguration
+		definition *ProjectDefinition
 		validShape bool
 		validRefs  bool
 	}{

@@ -368,7 +368,7 @@ func encodePanoramaMetricChartQuery(query PanoramaMetricQueryInput) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	if len(definition) > maxSpaceConfigurationBytes {
+	if len(definition) > maxProjectDefinitionBytes {
 		return nil, invalid("invalid_panorama_metric_chart", "单个全景图表配置最多 1 MiB")
 	}
 	return definition, nil

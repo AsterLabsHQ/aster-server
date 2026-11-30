@@ -22,9 +22,9 @@ type ProjectTemplateDraftSummary struct {
 
 type ProjectTemplateDraft struct {
 	ProjectTemplateDraftSummary
-	Configuration      ProjectConfig               `json:"configuration"`
-	SpaceConfiguration *SpaceConfiguration         `json:"spaceConfiguration,omitempty"`
-	SharedViews        []ProjectTemplateSharedView `json:"sharedViews"`
+	Configuration ProjectConfig               `json:"configuration"`
+	Definition    *ProjectDefinition          `json:"definition,omitempty"`
+	SharedViews   []ProjectTemplateSharedView `json:"sharedViews"`
 }
 
 type ProjectTemplateRelease struct {
@@ -35,7 +35,7 @@ type ProjectTemplateRelease struct {
 	SourceProjectID             string                      `json:"sourceProjectId,omitempty"`
 	SourceProjectConfigRevision int64                       `json:"sourceProjectConfigRevision,omitempty"`
 	Configuration               ProjectConfig               `json:"configuration"`
-	SpaceConfiguration          *SpaceConfiguration         `json:"spaceConfiguration,omitempty"`
+	Definition                  *ProjectDefinition          `json:"definition,omitempty"`
 	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
 }
 
@@ -50,7 +50,7 @@ type SaveProjectTemplateDraftInput struct {
 	Description         string                       `json:"description,omitempty"`
 	ProjectID           string                       `json:"projectId,omitempty"`
 	CapturePreviewHash  string                       `json:"capturePreviewHash,omitempty"`
-	SpaceConfiguration  *SpaceConfiguration          `json:"spaceConfiguration,omitempty"`
+	Definition          *ProjectDefinition           `json:"definition,omitempty"`
 	Modules             *[]Module                    `json:"modules,omitempty"`
 	TaskTemplates       *[]TaskTemplate              `json:"taskTemplates,omitempty"`
 	SharedViews         *[]ProjectTemplateSharedView `json:"sharedViews,omitempty"`
@@ -70,7 +70,7 @@ func normalizeProjectTemplateTitle(name, description *string) error {
 // template's own definition and carries its project content.
 type projectTemplateContents struct {
 	config                      ProjectConfig
-	definition                  SpaceConfiguration
+	definition                  ProjectDefinition
 	views                       []ProjectTemplateSharedView
 	sourceProjectConfigRevision int64
 }
@@ -97,7 +97,7 @@ func decodeProjectTemplateSnapshot(raw []byte) (projectTemplateContents, error) 
 		snapshot.AutomationTemplates, snapshot.RecordNumberSeries, snapshot.SharedViews), nil
 }
 
-func projectTemplateContentsFor(definition SpaceConfiguration, modules []Module, tasks []TaskTemplate,
+func projectTemplateContentsFor(definition ProjectDefinition, modules []Module, tasks []TaskTemplate,
 	automations []AutomationTemplate, series []RecordNumberSeries, views []ProjectTemplateSharedView) projectTemplateContents {
 	config := materializeProjectDefinition(definition)
 	config.Modules, config.TaskTemplates = modules, tasks
@@ -106,19 +106,19 @@ func projectTemplateContentsFor(definition SpaceConfiguration, modules []Module,
 }
 
 func (contents *projectTemplateContents) applyDraftEdits(input SaveProjectTemplateDraftInput) error {
-	if input.SpaceConfiguration != nil {
+	if input.Definition != nil {
 		// A template's definition has no revision of its own: the draft revision tracks edits.
-		definition := *input.SpaceConfiguration
+		definition := *input.Definition
 		definition.Revision = 0
-		if err := normalizeSpaceConfiguration(&definition); err != nil {
+		if err := normalizeProjectDefinition(&definition); err != nil {
 			return err
 		}
 		serialized, err := json.Marshal(definition)
 		if err != nil {
 			return err
 		}
-		if len(serialized) > maxSpaceConfigurationBytes {
-			return invalid("space_configuration_limit", "模板定义草稿超出 1 MiB 上限")
+		if len(serialized) > maxProjectDefinitionBytes {
+			return invalid("project_definition_limit", "模板定义草稿超出 1 MiB 上限")
 		}
 		*contents = projectTemplateContentsFor(definition, contents.config.Modules, contents.config.TaskTemplates,
 			contents.config.AutomationTemplates, contents.config.RecordNumberSeries, contents.views)
@@ -247,7 +247,7 @@ func validateProjectTemplateDefaultView(module Module, views map[string]ViewInpu
 }
 
 func (contents *projectTemplateContents) validateForPublication(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
-	if err := validateSpacePublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
+	if err := validateProjectPublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
 		return err
 	}
 	if err := contents.validate(); err != nil {
@@ -263,7 +263,7 @@ func (contents *projectTemplateContents) validateAutomationPresets() error {
 	return validateAutomationTemplates(contents.config.AutomationTemplates, contents.config.Types, &contents.definition)
 }
 
-func (contents projectTemplateContents) preview(includeRestricted bool) (ProjectConfig, *SpaceConfiguration, []ProjectTemplateSharedView) {
+func (contents projectTemplateContents) preview(includeRestricted bool) (ProjectConfig, *ProjectDefinition, []ProjectTemplateSharedView) {
 	// A preview shows the configuration a new project would start with.
 	contents.config.Revision = 1
 	if contents.config.Types == nil {
@@ -352,7 +352,7 @@ func (preview *ProjectTemplateRelease) filterGroupRestrictedTypes(groups []strin
 	preview.SharedViews = filterReleaseItems(preview.SharedViews, func(view ProjectTemplateSharedView) bool {
 		return view.TypeID == "" || types[view.TypeID].ID != ""
 	})
-	if preview.SpaceConfiguration != nil {
-		preview.SpaceConfiguration = projectRuntimeDefinition(preview.SpaceConfiguration, config.Types)
+	if preview.Definition != nil {
+		preview.Definition = projectRuntimeDefinition(preview.Definition, config.Types)
 	}
 }

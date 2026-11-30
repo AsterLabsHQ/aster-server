@@ -245,9 +245,9 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	readGroup, recycleGroup, batchGroup := makeGroup("工作项可读"), makeGroup("单项删除和恢复"), makeGroup("允许批量")
 	editors := &store.WorkItemActionRule{ProjectEditors: true}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "parent", Key: "parent", Name: "可批量回收的母工作项", ActionPolicy: &store.WorkItemActionPolicy{Delete: editors, Recover: editors}},
 			{ID: "hidden", Key: "hidden", Name: "编辑者不可读的子任务", IsTask: true, Visibility: "participants",
 				ActionPolicy: &store.WorkItemActionPolicy{Delete: editors, Recover: editors}},

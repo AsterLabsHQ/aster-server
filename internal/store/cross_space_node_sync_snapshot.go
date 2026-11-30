@@ -31,7 +31,7 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	if revision < 1 || flow == nil || flow.NodeFlow == nil {
 		return snapshot, invisibleRecord()
 	}
-	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == ref.NodeID })
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == ref.NodeID })
 	if index < 0 {
 		return snapshot, invisibleRecord()
 	}
@@ -108,7 +108,7 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	return snapshot, err
 }
 
-func pinnedCrossSpaceNodeSyncAssignment(node SpaceWorkflowNode, roles []SpaceRole) crossSpaceNodeSyncAssignment {
+func pinnedCrossSpaceNodeSyncAssignment(node ProjectWorkflowNode, roles []ProjectRoleDefinition) crossSpaceNodeSyncAssignment {
 	assignment := crossSpaceNodeSyncAssignment{Mode: effectiveNodeAssigneeMode(node), Milestone: node.Milestone}
 	for _, role := range roles {
 		if slices.Contains(node.RoleIDs, role.ID) {

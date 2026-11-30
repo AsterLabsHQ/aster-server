@@ -31,19 +31,19 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	config.Workflows = append(config.Workflows, otherFlow)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, otherFlow.ID)
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{Applications: true}}
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
 	teamRule := &store.WorkItemActionRule{GroupIDs: []string{group.ID}}
 	config.Types[0].ActionPolicy.TeamWorkTime = teamRule
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "summary-task", Key: "summary-task", Name: "工时子任务", IsTask: true,
+		store.ProjectWorkItemType{ID: "summary-task", Key: "summary-task", Name: "工时子任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkTime: teamRule}},
-		store.SpaceType{ID: "hidden", Key: "hidden", Name: "参与人可见", Visibility: "participants",
+		store.ProjectWorkItemType{ID: "hidden", Key: "hidden", Name: "参与人可见", Visibility: "participants",
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkTime: teamRule}},
-		store.SpaceType{ID: "off", Key: "off", Name: "未开启汇总"},
-		store.SpaceType{ID: "admin-only", Key: "admin-only", Name: "仅管理员",
+		store.ProjectWorkItemType{ID: "off", Key: "off", Name: "未开启汇总"},
+		store.ProjectWorkItemType{ID: "admin-only", Key: "admin-only", Name: "仅管理员",
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{}}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, who := range []store.Principal{author, peer} {

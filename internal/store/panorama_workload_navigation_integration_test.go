@@ -19,7 +19,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, admin, space.ID, reader.MemberID, "member")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
+	release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "导航来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)

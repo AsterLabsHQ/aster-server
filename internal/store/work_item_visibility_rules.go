@@ -53,7 +53,7 @@ func normalizeWorkItemVisibilityRules(rules []WorkItemVisibilityRule, boundField
 			if len(rule.Conditions) != 0 {
 				return invalidVisibilityRule("始终生效的可见性规则不能设置条件")
 			}
-			rule.Conditions = spaceList(rule.Conditions)
+			rule.Conditions = sliceOrEmpty(rule.Conditions)
 		case "all", "any":
 			if len(rule.Conditions) == 0 || len(rule.Conditions) > 12 {
 				return invalidVisibilityRule("每条有条件的可见性规则须设置 1 至 12 个条件")
@@ -100,7 +100,7 @@ func normalizeRelatedParticipants(selectors []WorkItemRelatedParticipant) error 
 			return invalidVisibilityRule("关联参与资格须使用有效且不重复的关系和方向")
 		}
 		seen[key] = true
-		if !validSpaceIDs(selector.RoleIDs, 80) {
+		if !validDefinitionIDs(selector.RoleIDs, 80) {
 			return invalidVisibilityRule("关联工作项的流程角色须使用有效且不重复的标识，最多 80 个")
 		}
 		slices.Sort(selector.RoleIDs)
@@ -134,7 +134,7 @@ func validateWorkItemManagerAudience(selectors []WorkItemManagerAudience) error 
 	return nil
 }
 
-func validateWorkItemVisibilityRuleReferences(kind SpaceType, types map[string]SpaceType, relations map[string]Relation) error {
+func validateWorkItemVisibilityRuleReferences(kind ProjectWorkItemType, types map[string]ProjectWorkItemType, relations map[string]Relation) error {
 	for _, rule := range kind.VisibilityRules {
 		for _, selector := range rule.ManagersOf {
 			if selector.Source == "role" && !slices.Contains(kind.RoleIDs, selector.RoleID) {
@@ -171,7 +171,7 @@ func normalizeWorkItemVisibilityCondition(condition *WorkItemVisibilityCondition
 			return invalidVisibilityRule("为空和有值条件无需提供比较值")
 		}
 	case "equals", "not_equals":
-		value, err := normalizeSpaceDefault(condition.Value)
+		value, err := normalizeProjectDefault(condition.Value)
 		if err != nil || value == nil {
 			return invalidVisibilityRule("比较值须为有效的文本、数字或开关")
 		}

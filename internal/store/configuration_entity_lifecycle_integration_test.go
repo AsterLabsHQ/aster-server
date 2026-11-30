@@ -14,7 +14,7 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "Lifecycle timestamps")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, nodeFlowConfiguration())
+	release := publishDefinitionFixture(t, repo, actor, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "Timestamp project", SpaceID: space.ID}, release.Revision)
 	must(t, err)

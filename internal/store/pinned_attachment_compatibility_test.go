@@ -17,9 +17,9 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 		{name: "retained selected path enables a subsequent return", returnTarget: "y", fallbackFeedsJoin: true, wantReachable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			flow := SpaceNodeFlow{
+			flow := ProjectNodeFlow{
 				StartNodeID: "start", InProgressStatusID: "progress", CompletedStatusID: "done",
-				Nodes: []SpaceWorkflowNode{
+				Nodes: []ProjectWorkflowNode{
 					{ID: "start", Name: "Start", Completion: "any", RoleIDs: []string{"reviewer"}},
 					{ID: "x", Name: "X", Completion: "any", RoleIDs: []string{"reviewer"}},
 					{ID: "y", Name: "Y", Completion: "any", RoleIDs: []string{"reviewer"}},
@@ -28,17 +28,17 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 					{ID: "r", Name: "R", Completion: "any", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{tc.returnTarget}},
 					{ID: "join", Name: "Join", Completion: "any", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"x"}},
 				},
-				Edges: []SpaceNodeEdge{
+				Edges: []ProjectNodeEdge{
 					{From: "start", To: "x"}, {From: "start", To: "y"},
-					{From: "x", To: "proof", Condition: &SpaceNodeCondition{FieldID: "route", Equals: json.RawMessage("true")}},
+					{From: "x", To: "proof", Condition: &ProjectNodeCondition{FieldID: "route", Equals: json.RawMessage("true")}},
 					{From: "x", To: "fallback", Otherwise: true}, {From: "proof", To: "join"},
 					{From: "y", To: "r"}, {From: "r", To: "join"},
 				},
 			}
 			if tc.fallbackFeedsJoin {
-				flow.Edges = append(flow.Edges, SpaceNodeEdge{From: "fallback", To: "join"})
+				flow.Edges = append(flow.Edges, ProjectNodeEdge{From: "fallback", To: "join"})
 			}
-			workflow := SpaceWorkflow{
+			workflow := ProjectWorkflow{
 				InitialStatusID: "todo",
 				Statuses: []WorkflowStatus{
 					{ID: "todo", Category: "todo"},
@@ -47,11 +47,11 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 				},
 				NodeFlow: &flow,
 			}
-			if _, err := validateSpaceNodeFlowGraph(workflow, TemplatePublicationLocation{}); err != nil {
+			if _, err := validateProjectNodeFlowGraph(workflow, TemplatePublicationLocation{}); err != nil {
 				t.Fatal(err)
 			}
 			graph := compileRecordNodeGraph(flow)
-			nodes := indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+			nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 			state := newRecordNodeState(flow)
 			current := state.currentAttempts()
 			now := nodeActionTime()

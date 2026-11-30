@@ -82,7 +82,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	kind, err := configuredSpaceType(definition, typeID)
+	kind, err := configuredProjectType(definition, typeID)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -93,7 +93,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if workflowID != "" && !slices.Contains(kind.WorkflowIDs, workflowID) {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 	}
-	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
 		return field.ID == fieldID && field.applies("create", workflowID)
 	}) {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
@@ -132,7 +132,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 		}
 		anchor.Status = workflow.InitialStatusID
 	} else {
-		index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == workflowID })
+		index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == workflowID })
 		if index < 0 {
 			return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 		}
@@ -214,9 +214,9 @@ func normalizeCrossSpaceCandidateDraftValues(values map[string]json.RawMessage) 
 	return normalized, true
 }
 
-func crossSpaceCandidateDraftValues(ctx context.Context, access recordAccess, config SpaceConfiguration, kind SpaceType,
+func crossSpaceCandidateDraftValues(ctx context.Context, access recordAccess, config ProjectDefinition, kind ProjectWorkItemType,
 	submitted map[string]json.RawMessage) ([]byte, error) {
-	fields := spaceTypeFields(config, kind)
+	fields := projectTypeFields(config, kind)
 	// Required fields that occur later in the creation form must not block candidate lookup.
 	bindings := kind.FieldBindings
 	kind.FieldBindings = nil
@@ -257,8 +257,8 @@ func newCrossSpaceFieldAnchor(ctx context.Context, access recordAccess, typeID, 
 }
 
 func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, result *RecordForm, record Record,
-	kind SpaceType, create, canEdit bool) error {
-	showsField := func(field SpaceCrossSpaceField) bool {
+	kind ProjectWorkItemType, create, canEdit bool) error {
+	showsField := func(field ProjectCrossSpaceFieldDefinition) bool {
 		return (create && slices.Contains(field.Contexts, crossSpaceFieldCreate)) || (!create && field.applies(crossSpaceFieldDetail, record.WorkflowID))
 	}
 	if !slices.ContainsFunc(kind.CrossSpaceFields, showsField) {
@@ -341,7 +341,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 	return nil
 }
 
-func crossSpacePathSourceField(kind SpaceType, projectBindings []ProjectCrossSpaceFieldBinding, relationIDs map[string]string, fieldID string) string {
+func crossSpacePathSourceField(kind ProjectWorkItemType, projectBindings []ProjectCrossSpaceFieldBinding, relationIDs map[string]string, fieldID string) string {
 	for _, binding := range projectBindings {
 		if binding.TypeID != kind.ID || binding.FieldID != fieldID || binding.CandidateScope == nil || binding.CandidateScope.SharedPath == nil {
 			continue

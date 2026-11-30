@@ -7,8 +7,8 @@ import (
 )
 
 type workItemTypeReuseComponent struct {
-	source  SpaceDefinitionRef
-	local   SpaceDefinitionRef
+	source  ProjectTemplateImportReference
+	local   ProjectTemplateImportReference
 	key     string
 	claimed bool
 }
@@ -20,7 +20,7 @@ func scanWorkItemTypeReuseComponent(row scanner) (workItemTypeReuseComponent, er
 	return item, err
 }
 
-func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revision int64, definition SpaceConfiguration) error {
+func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revision int64, definition ProjectDefinition) error {
 	claims, err := queryRows(ctx, scope.tx, scanWorkItemTypeReuseComponent, `SELECT kind,source_id,local_id,local_key,claimed
 		FROM work_item_type_reuse_components WHERE (tenant_id,target_project_id)=($1,$2)
 		AND claimed AND reuse_id IS DISTINCT FROM NULLIF($3,'')::uuid ORDER BY kind,local_id`, scope.args(scope.reuseWriteID)...)
@@ -31,8 +31,8 @@ func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revis
 	if err != nil {
 		return err
 	}
-	currentByID := spaceSyncComponentIndex(spaceImportComponents(current))
-	proposedByID := spaceSyncComponentIndex(spaceImportComponents(definition))
+	currentByID := definitionComponentIndex(projectImportComponents(current))
+	proposedByID := definitionComponentIndex(projectImportComponents(definition))
 	for _, claim := range claims {
 		before, beforeExists := currentByID[claim.local]
 		after, afterExists := proposedByID[claim.local]
@@ -44,8 +44,8 @@ func (scope configScope) checkWorkItemTypeReuseClaims(ctx context.Context, revis
 }
 
 func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context, baseRevision int64, item workItemTypeReuseState,
-	source SpaceConfiguration) (SpaceConfiguration, []workItemTypeReuseComponent, string, bool, error) {
-	var result SpaceConfiguration
+	source ProjectDefinition) (ProjectDefinition, []workItemTypeReuseComponent, string, bool, error) {
+	var result ProjectDefinition
 	current, err := loadProjectDefinition(ctx, scope.tx, scope.tenant, scope.project, baseRevision)
 	if err != nil {
 		return result, nil, "", false, err
@@ -55,32 +55,32 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 	if err != nil {
 		return result, nil, "", false, err
 	}
-	mappedBySource := make(map[SpaceDefinitionRef]workItemTypeReuseComponent, len(mappings))
-	mappedByLocal := make(map[SpaceDefinitionRef]workItemTypeReuseComponent, len(mappings))
+	mappedBySource := make(map[ProjectTemplateImportReference]workItemTypeReuseComponent, len(mappings))
+	mappedByLocal := make(map[ProjectTemplateImportReference]workItemTypeReuseComponent, len(mappings))
 	for _, mapping := range mappings {
 		mappedBySource[mapping.source], mappedByLocal[mapping.local] = mapping, mapping
 	}
-	currentComponents := spaceImportComponents(current)
-	occupiedKeys := make(map[SpaceDefinitionRef]bool, len(currentComponents)+len(mappings))
+	currentComponents := projectImportComponents(current)
+	occupiedKeys := make(map[ProjectTemplateImportReference]bool, len(currentComponents)+len(mappings))
 	mappingCount := 0
 	for _, component := range currentComponents {
 		if mapping := mappedByLocal[component.Ref]; mapping.claimed {
 			mappingCount++
 			continue
 		}
-		occupiedKeys[SpaceDefinitionRef{Kind: component.Ref.Kind, ID: component.Key}] = true
-		appendSpaceImportComponent(&result, component)
+		occupiedKeys[ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: component.Key}] = true
+		appendProjectImportComponent(&result, component)
 	}
 	// Keep historical keys reserved within the link so a removed dependency
 	// returns to the same identity if the source later reintroduces it.
 	for _, mapping := range mappings {
 		if mapping.key != "" {
-			occupiedKeys[SpaceDefinitionRef{Kind: mapping.local.Kind, ID: mapping.key}] = true
+			occupiedKeys[ProjectTemplateImportReference{Kind: mapping.local.Kind, ID: mapping.key}] = true
 		}
 	}
-	components := spaceImportComponents(source)
+	components := projectImportComponents(source)
 	selected := make([]workItemTypeReuseComponent, 0, len(components))
-	ids := make(map[SpaceDefinitionRef]string, len(components))
+	ids := make(map[ProjectTemplateImportReference]string, len(components))
 	for _, component := range components {
 		mapping, exists := mappedBySource[component.Ref]
 		if !exists {
@@ -88,9 +88,9 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 			if err != nil {
 				return result, nil, "", false, err
 			}
-			mapping = workItemTypeReuseComponent{source: component.Ref, local: SpaceDefinitionRef{Kind: component.Ref.Kind, ID: id}, key: component.Key}
+			mapping = workItemTypeReuseComponent{source: component.Ref, local: ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: id}, key: component.Key}
 			if component.Key != "" {
-				key := SpaceDefinitionRef{Kind: component.Ref.Kind, ID: component.Key}
+				key := ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: component.Key}
 				if occupiedKeys[key] {
 					key.ID = "reuse-" + id
 					mapping.key = key.ID
@@ -102,25 +102,25 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 		selected = append(selected, mapping)
 		ids[component.Ref] = mapping.local.ID
 	}
-	var local SpaceConfiguration
+	var local ProjectDefinition
 	for i, component := range components {
-		appendSpaceImportComponent(&local, rewriteSpaceImportComponent(component, ids, selected[i].key, component.Name))
+		appendProjectImportComponent(&local, rewriteProjectImportComponent(component, ids, selected[i].key, component.Name))
 	}
 	remapProjectDefinitionGroups(&local, item.groupMappings)
-	if err := normalizeSpaceConfiguration(&local); err != nil {
+	if err := normalizeProjectDefinition(&local); err != nil {
 		return result, nil, "", false, err
 	}
 	changed := mappingCount != len(selected)
-	currentByID := spaceSyncComponentIndex(currentComponents)
-	for _, component := range spaceImportComponents(local) {
+	currentByID := definitionComponentIndex(currentComponents)
+	for _, component := range projectImportComponents(local) {
 		previous := currentByID[component.Ref]
 		changed = changed || !sameDefinition(previous.Definition, component.Definition)
-		appendSpaceImportComponent(&result, component)
+		appendProjectImportComponent(&result, component)
 	}
-	if err := normalizeSpaceConfiguration(&result); err != nil {
+	if err := normalizeProjectDefinition(&result); err != nil {
 		return result, nil, "", false, err
 	}
-	targetTypeID := ids[SpaceDefinitionRef{Kind: spaceDefinitionType, ID: item.SourceTypeID}]
+	targetTypeID := ids[ProjectTemplateImportReference{Kind: projectDefinitionType, ID: item.SourceTypeID}]
 	return result, selected, targetTypeID, changed, nil
 }
 

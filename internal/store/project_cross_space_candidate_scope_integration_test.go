@@ -24,13 +24,13 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		Items: []store.BusinessLineDefinition{{ID: "other-side", Name: "对端业务线", Active: true}},
 	})
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{
 		{ID: "delivery", Name: "交付对象", Contexts: []string{"create", "detail"}},
 		{ID: "obsolete", Name: "旧关联字段", Contexts: []string{"detail"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "候选范围项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -87,11 +87,11 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	_, err = set(0, scoped, oldBinding)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_field_bindings_revision")
 
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].CrossSpaceFields = draft.Types[0].CrossSpaceFields[:1]
-	changedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, changedRelease.Revision)
+	changedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, saved.ConfigRevision, changedRelease.Revision)
 	must(t, err)
 	retained, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
 	must(t, err)

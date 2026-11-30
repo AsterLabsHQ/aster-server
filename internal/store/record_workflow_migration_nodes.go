@@ -29,8 +29,8 @@ const (
 )
 
 type recordWorkflowMigrationNodes struct {
-	source   map[string]SpaceWorkflowNode
-	target   map[string]SpaceWorkflowNode
+	source   map[string]ProjectWorkflowNode
+	target   map[string]ProjectWorkflowNode
 	toTarget map[string]string
 	toSource map[string]string
 }
@@ -38,7 +38,7 @@ type recordWorkflowMigrationNodes struct {
 func planRecordWorkflowMigrationNodes(previous *recordFlowSnapshot, state recordNodeState, target recordFlowSnapshot,
 	values map[string]json.RawMessage, mappings []RecordWorkflowMigrationNodeMapping, completeNodeIDs []string,
 	now time.Time) (recordNodeState, []RecordWorkflowMigrationNodeChange, error) {
-	var previousNodes, targetNodes []SpaceWorkflowNode
+	var previousNodes, targetNodes []ProjectWorkflowNode
 	if previous != nil && previous.NodeFlow != nil {
 		previousNodes = previous.NodeFlow.Nodes
 	}
@@ -98,7 +98,7 @@ func planRecordWorkflowMigrationNodes(previous *recordFlowSnapshot, state record
 		state, next, sourceAttempts, current, waiting), nil
 }
 
-func deferNewMigratedNodeStarts(flow SpaceNodeFlow, state *recordNodeState, current map[string]int) map[string]bool {
+func deferNewMigratedNodeStarts(flow ProjectNodeFlow, state *recordNodeState, current map[string]int) map[string]bool {
 	waiting := presetNodeStartBlocks(flow, *state, current)
 	for id := range waiting {
 		index, exists := current[id]
@@ -121,7 +121,7 @@ func deferNewMigratedNodeStarts(flow SpaceNodeFlow, state *recordNodeState, curr
 	return waiting
 }
 
-func validateMigratedNodePresets(flow SpaceNodeFlow, nodes map[string]SpaceWorkflowNode, state recordNodeState, current map[string]int) error {
+func validateMigratedNodePresets(flow ProjectNodeFlow, nodes map[string]ProjectWorkflowNode, state recordNodeState, current map[string]int) error {
 	for _, edge := range flow.ActivityDependencies {
 		index, present := current[edge.TargetNodeID]
 		if !present {
@@ -136,10 +136,10 @@ func validateMigratedNodePresets(flow SpaceNodeFlow, nodes map[string]SpaceWorkf
 	return nil
 }
 
-func resolveRecordWorkflowMigrationNodes(previous, target []SpaceWorkflowNode, mappings []RecordWorkflowMigrationNodeMapping) (recordWorkflowMigrationNodes, error) {
+func resolveRecordWorkflowMigrationNodes(previous, target []ProjectWorkflowNode, mappings []RecordWorkflowMigrationNodeMapping) (recordWorkflowMigrationNodes, error) {
 	nodes := recordWorkflowMigrationNodes{
-		source:   indexBy(previous, func(node SpaceWorkflowNode) string { return node.ID }),
-		target:   indexBy(target, func(node SpaceWorkflowNode) string { return node.ID }),
+		source:   indexBy(previous, func(node ProjectWorkflowNode) string { return node.ID }),
+		target:   indexBy(target, func(node ProjectWorkflowNode) string { return node.ID }),
 		toTarget: make(map[string]string),
 		toSource: make(map[string]string),
 	}
@@ -240,7 +240,7 @@ func recordWorkflowMigratedNodeState(id, start string, graph recordNodeGraph, st
 	return nodeSkipped
 }
 
-func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapshot, from, to SpaceWorkflowNode, origin RecordNodeAttempt) bool {
+func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapshot, from, to ProjectWorkflowNode, origin RecordNodeAttempt) bool {
 	if hasRequiredMigrationNodeDeliverables(to) || (to.RequireActualWorkTime && !from.RequireActualWorkTime) ||
 		(to.Restricted && !from.Restricted) ||
 		!sameDefinition(from.Conclusion, to.Conclusion) {
@@ -258,8 +258,8 @@ func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapsh
 	if from.Completion != to.Completion || !equalWorkflowMigrationIDs(from.RoleIDs, to.RoleIDs) {
 		return false
 	}
-	beforeRoles := indexBy(previous.Roles, func(role SpaceRole) string { return role.ID })
-	afterRoles := indexBy(target.Roles, func(role SpaceRole) string { return role.ID })
+	beforeRoles := indexBy(previous.Roles, func(role ProjectRoleDefinition) string { return role.ID })
+	afterRoles := indexBy(target.Roles, func(role ProjectRoleDefinition) string { return role.ID })
 	for _, id := range from.RoleIDs {
 		if beforeRoles[id].ID == "" || afterRoles[id].ID == "" || beforeRoles[id].Multiple != afterRoles[id].Multiple {
 			return false
@@ -288,8 +288,8 @@ func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapsh
 	return true
 }
 
-func hasRequiredMigrationNodeDeliverables(node SpaceWorkflowNode) bool {
-	return node.PlanDeliverables != nil && slices.ContainsFunc(node.PlanDeliverables.Generate, func(binding SpacePlanDeliverableGeneration) bool {
+func hasRequiredMigrationNodeDeliverables(node ProjectWorkflowNode) bool {
+	return node.PlanDeliverables != nil && slices.ContainsFunc(node.PlanDeliverables.Generate, func(binding ProjectPlanDeliverableGeneration) bool {
 		return binding.RequireCompletion
 	})
 }
@@ -326,7 +326,7 @@ func equalWorkflowMigrationCompoundChildren(first, second []CompoundFieldChild) 
 	return true
 }
 
-func validateRecordWorkflowMigrationCompletion(flow recordFlowSnapshot, node SpaceWorkflowNode, values map[string]json.RawMessage) error {
+func validateRecordWorkflowMigrationCompletion(flow recordFlowSnapshot, node ProjectWorkflowNode, values map[string]json.RawMessage) error {
 	if node.Conclusion != nil {
 		// Migration cannot record the owners' conclusions; the node is confirmed in the new flow.
 		return conflict("workflow_migration_node_conclusion_required", "节点「"+node.Name+"」须由负责人填写完成结论，不能在迁移时直接完成")
@@ -349,11 +349,11 @@ func validateRecordWorkflowMigrationCompletion(flow recordFlowSnapshot, node Spa
 	return nil
 }
 
-func carryRecordWorkflowMigrationBranch(attempt RecordNodeAttempt, previous, target []SpaceNodeEdge, toTarget map[string]string) ([]string, bool) {
+func carryRecordWorkflowMigrationBranch(attempt RecordNodeAttempt, previous, target []ProjectNodeEdge, toTarget map[string]string) ([]string, bool) {
 	if len(previous) != len(target) {
 		return nil, false
 	}
-	targetEdges := indexBy(target, func(edge SpaceNodeEdge) string { return edge.To })
+	targetEdges := indexBy(target, func(edge ProjectNodeEdge) string { return edge.To })
 	for _, edge := range previous {
 		current, ok := targetEdges[toTarget[edge.To]]
 		if !ok || current.Otherwise != edge.Otherwise || !sameDefinition(current.Condition, edge.Condition) ||
@@ -372,7 +372,7 @@ func carryRecordWorkflowMigrationBranch(attempt RecordNodeAttempt, previous, tar
 	return selected, true
 }
 
-func (nodes recordWorkflowMigrationNodes) changes(previousNodes, targetNodes []SpaceWorkflowNode,
+func (nodes recordWorkflowMigrationNodes) changes(previousNodes, targetNodes []ProjectWorkflowNode,
 	previous, next recordNodeState, sourceAttempts, current map[string]int, waiting map[string]bool) []RecordWorkflowMigrationNodeChange {
 	changes := make([]RecordWorkflowMigrationNodeChange, 0, len(previousNodes)+len(targetNodes))
 	for _, node := range targetNodes {

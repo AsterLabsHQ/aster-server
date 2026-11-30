@@ -25,10 +25,10 @@ type RecordTransitionForm struct {
 type recordFlowSnapshot struct {
 	InitialStatusID string                           `json:"initialStatusId"`
 	Statuses        []WorkflowStatus                 `json:"statuses"`
-	Transitions     []SpaceWorkflowTransition        `json:"transitions"`
+	Transitions     []ProjectWorkflowTransition      `json:"transitions"`
 	Forms           map[string]*RecordTransitionForm `json:"forms,omitempty"`
-	Roles           []SpaceRole                      `json:"roles,omitempty"`
-	NodeFlow        *SpaceNodeFlow                   `json:"nodeFlow,omitempty"`
+	Roles           []ProjectRoleDefinition          `json:"roles,omitempty"`
+	NodeFlow        *ProjectNodeFlow                 `json:"nodeFlow,omitempty"`
 }
 
 func (flow recordFlowSnapshot) apply(record *Record, workflowID string) {
@@ -48,34 +48,34 @@ func (flow recordFlowSnapshot) apply(record *Record, workflowID string) {
 	}
 }
 
-func spaceWorkflowRoleDefinitions(config SpaceConfiguration, kind SpaceType) []SpaceRole {
-	roles := indexBy(config.Roles, func(role SpaceRole) string { return role.ID })
-	definitions := make([]SpaceRole, 0, len(kind.RoleIDs))
+func projectWorkflowRoleDefinitions(config ProjectDefinition, kind ProjectWorkItemType) []ProjectRoleDefinition {
+	roles := indexBy(config.Roles, func(role ProjectRoleDefinition) string { return role.ID })
+	definitions := make([]ProjectRoleDefinition, 0, len(kind.RoleIDs))
 	for _, id := range kind.RoleIDs {
 		definitions = append(definitions, roles[id])
 	}
 	return definitions
 }
 
-func buildRecordFlow(config SpaceConfiguration, kind SpaceType, workflowID string, fallback *Workflow) (recordFlowSnapshot, error) {
-	flow := recordFlowSnapshot{Roles: spaceWorkflowRoleDefinitions(config, kind)}
+func buildRecordFlow(config ProjectDefinition, kind ProjectWorkItemType, workflowID string, fallback *Workflow) (recordFlowSnapshot, error) {
+	flow := recordFlowSnapshot{Roles: projectWorkflowRoleDefinitions(config, kind)}
 	if workflowID == "" {
 		flow.InitialStatusID, flow.Statuses = fallback.InitialStatusID, fallback.Statuses
 		for _, edge := range fallback.Transitions {
-			flow.Transitions = append(flow.Transitions, SpaceWorkflowTransition{From: edge.From, To: edge.To})
+			flow.Transitions = append(flow.Transitions, ProjectWorkflowTransition{From: edge.From, To: edge.To})
 		}
 		return flow, nil
 	}
-	index := slices.IndexFunc(config.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == workflowID })
+	index := slices.IndexFunc(config.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == workflowID })
 	if index < 0 || !slices.Contains(kind.WorkflowIDs, workflowID) {
 		return recordFlowSnapshot{}, invalid("invalid_workflow", "请选择当前工作项类型已配置的流程")
 	}
 	workflow := config.Workflows[index]
 	flow.InitialStatusID, flow.Statuses, flow.Transitions = workflow.InitialStatusID, workflow.Statuses, workflow.Transitions
 	flow.NodeFlow = withoutNodeResourceLinks(workflow.NodeFlow)
-	forms := indexBy(config.Forms, func(form SpaceForm) string { return form.ID })
-	fields := indexBy(config.Fields, func(field SpaceField) string { return field.ID })
-	bindings := indexBy(kind.FieldBindings, func(binding SpaceFieldBinding) string { return binding.FieldID })
+	forms := indexBy(config.Forms, func(form ProjectForm) string { return form.ID })
+	fields := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
+	bindings := indexBy(kind.FieldBindings, func(binding ProjectFieldBinding) string { return binding.FieldID })
 	flow.Forms = map[string]*RecordTransitionForm{}
 	addForm := func(id string) {
 		if id == "" || flow.Forms[id] != nil {
@@ -138,11 +138,11 @@ func normalizeRecordRoles(input map[string][]string) (map[string][]string, error
 	return assignments, nil
 }
 
-func validateRecordRoles(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []SpaceRole, input map[string][]string) (map[string][]string, error) {
+func validateRecordRoles(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []ProjectRoleDefinition, input map[string][]string) (map[string][]string, error) {
 	return validateRecordRoleAssignments(ctx, tx, actor, projectID, definitions, input, nil, false)
 }
 
-func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []SpaceRole,
+func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, definitions []ProjectRoleDefinition,
 	input, retained map[string][]string, requireEditor bool) (map[string][]string, error) {
 	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
 		return nil, err
@@ -150,9 +150,9 @@ func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Princi
 	return checkRecordRoleAssignments(ctx, tx, actor.TenantID, projectID, definitions, input, retained, requireEditor)
 }
 
-func checkRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, definitions []SpaceRole,
+func checkRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, definitions []ProjectRoleDefinition,
 	input, retained map[string][]string, requireEditor bool) (map[string][]string, error) {
-	byID := indexBy(definitions, func(role SpaceRole) string { return role.ID })
+	byID := indexBy(definitions, func(role ProjectRoleDefinition) string { return role.ID })
 	assignments := make(map[string][]string, len(input))
 	memberSet := map[string]bool{}
 	for roleID, memberIDs := range input {

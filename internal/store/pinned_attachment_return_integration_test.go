@@ -18,9 +18,9 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Fields[1].Kind = "attachment"
-	config.Workflows[0].NodeFlow = &store.SpaceNodeFlow{
+	config.Workflows[0].NodeFlow = &store.ProjectNodeFlow{
 		StartNodeID: "start", InProgressStatusID: "building", CompletedStatusID: "released",
-		Nodes: []store.SpaceWorkflowNode{
+		Nodes: []store.ProjectWorkflowNode{
 			{ID: "start", Name: "分派", Completion: "any", RoleIDs: []string{"lead"}},
 			{ID: "x", Name: "选择验证路径", Completion: "any", RoleIDs: []string{"lead"}, FormID: "routing-form"},
 			{ID: "f", Name: "提交附件", Completion: "any", RoleIDs: []string{"lead"}, FormID: "verification-form"},
@@ -29,14 +29,14 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 			{ID: "r", Name: "实施复核", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"y"}},
 			{ID: "join", Name: "汇合", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"x"}},
 		},
-		Edges: []store.SpaceNodeEdge{
+		Edges: []store.ProjectNodeEdge{
 			{From: "start", To: "x"}, {From: "start", To: "y"},
-			{From: "x", To: "f", Condition: &store.SpaceNodeCondition{FieldID: "extended", Equals: json.RawMessage(`true`)}},
+			{From: "x", To: "f", Condition: &store.ProjectNodeCondition{FieldID: "extended", Equals: json.RawMessage(`true`)}},
 			{From: "x", To: "s", Otherwise: true},
 			{From: "f", To: "join"}, {From: "y", To: "r"}, {From: "r", To: "join"},
 		},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "带并行验证的交付", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -73,20 +73,20 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 		t.Fatalf("return changed the other branch's completed choice or skipped attachment: %+v", flow)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	evidence := slices.IndexFunc(draft.Fields, func(field store.SpaceField) bool { return field.ID == "evidence" })
+	evidence := slices.IndexFunc(draft.Fields, func(field store.ProjectField) bool { return field.ID == "evidence" })
 	if evidence < 0 {
 		t.Fatal("published draft no longer contains the evidence field")
 	}
 	draft.Fields[evidence].Kind = "text"
-	candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
+	candidate := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, candidate.Revision)
 	must(t, err)
 	if len(preview.Issues) != 0 {
 		t.Fatalf("an unrelated return prevented retiring the skipped attachment: %+v", preview)
 	}
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 	must(t, err)
 
 	confirm("r", nil)

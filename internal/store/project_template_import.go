@@ -13,24 +13,24 @@ import (
 
 // ProjectTemplateImportInput selects a set of components from one published version.
 type ProjectTemplateImportInput struct {
-	SourceTemplateID       string                      `json:"sourceTemplateId"`
-	SourceTemplateRevision int64                       `json:"sourceTemplateRevision"`
-	ExpectedDraftRevision  int64                       `json:"expectedDraftRevision"`
-	Selections             []SpaceDefinitionRef        `json:"selections"`
-	Renames                []SpaceTemplateImportRename `json:"renames,omitempty"`
+	SourceTemplateID       string                           `json:"sourceTemplateId"`
+	SourceTemplateRevision int64                            `json:"sourceTemplateRevision"`
+	ExpectedDraftRevision  int64                            `json:"expectedDraftRevision"`
+	Selections             []ProjectTemplateImportReference `json:"selections"`
+	Renames                []ProjectTemplateImportRename    `json:"renames,omitempty"`
 }
 
 // ProjectTemplateImportPreview plans copying selected components of another template version of
 // the same space into a template draft.
 type ProjectTemplateImportPreview struct {
-	SourceSpaceID          string                    `json:"sourceSpaceId"`
-	SourceTemplateID       string                    `json:"sourceTemplateId"`
-	SourceTemplateRevision int64                     `json:"sourceTemplateRevision"`
-	ExpectedDraftRevision  int64                     `json:"expectedDraftRevision"`
-	Items                  []SpaceTemplateImportItem `json:"items"`
-	CanImport              bool                      `json:"canImport"`
-	PreviewHash            string                    `json:"previewHash,omitempty"`
-	ValidationIssue        *ConfigurationIssue       `json:"validationIssue,omitempty"`
+	SourceSpaceID          string                      `json:"sourceSpaceId"`
+	SourceTemplateID       string                      `json:"sourceTemplateId"`
+	SourceTemplateRevision int64                       `json:"sourceTemplateRevision"`
+	ExpectedDraftRevision  int64                       `json:"expectedDraftRevision"`
+	Items                  []ProjectTemplateImportItem `json:"items"`
+	CanImport              bool                        `json:"canImport"`
+	PreviewHash            string                      `json:"previewHash,omitempty"`
+	ValidationIssue        *ConfigurationIssue         `json:"validationIssue,omitempty"`
 }
 
 const projectTemplateComponentsImported = "space.project_template_components_imported"
@@ -178,7 +178,7 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 	return draft, preview, nil
 }
 
-func projectTemplateImportAdded(items []SpaceTemplateImportItem) []map[string]string {
+func projectTemplateImportAdded(items []ProjectTemplateImportItem) []map[string]string {
 	var added []map[string]string
 	for _, item := range items {
 		if item.Action == "add" {
@@ -189,7 +189,7 @@ func projectTemplateImportAdded(items []SpaceTemplateImportItem) []map[string]st
 }
 
 func validateProjectTemplateImport(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState,
-	prior, merged projectTemplateContents, items []SpaceTemplateImportItem) ([]byte, error) {
+	prior, merged projectTemplateContents, items []ProjectTemplateImportItem) ([]byte, error) {
 	// Check the imported dependency closure by itself so existing draft errors
 	// cannot hide a broken imported component.
 	imported := projectTemplateImportSubset(merged, items)
@@ -197,7 +197,7 @@ func validateProjectTemplateImport(ctx context.Context, tx *sql.Tx, tenantID str
 		return nil, err
 	}
 	if err := merged.applyDraftEdits(SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision,
-		SpaceConfiguration: &merged.definition, SharedViews: &merged.views,
+		Definition: &merged.definition, SharedViews: &merged.views,
 		AutomationTemplates: &merged.config.AutomationTemplates}); err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func projectTemplateImportIssues(ctx context.Context, tx *sql.Tx, tenantID, spac
 			unexpected = err
 		}
 	}
-	if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, spaceID, contents.definition, add); err != nil {
+	if err := collectProjectTemplatePublicationIssues(ctx, tx, tenantID, spaceID, contents.definition, add); err != nil {
 		return nil, err
 	}
 	if err := collectProjectTemplateSectionIssues(ctx, tx, tenantID, spaceID, contents, add); err != nil {

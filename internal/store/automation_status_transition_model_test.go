@@ -119,37 +119,37 @@ func TestAutomationStatusTransitionPublication(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		valid  bool
-		change func(*SpaceConfiguration, *AutomationAction)
+		change func(*ProjectDefinition, *AutomationAction)
 	}{
-		{"direct edge with optional form", true, func(*SpaceConfiguration, *AutomationAction) {}},
-		{"implicit named default", false, func(_ *SpaceConfiguration, action *AutomationAction) { action.WorkflowID = "" }},
-		{"edge in a different workflow", false, func(_ *SpaceConfiguration, action *AutomationAction) { action.WorkflowID = "unbound" }},
-		{"node flow", false, func(config *SpaceConfiguration, _ *AutomationAction) {
-			config.Workflows[0].NodeFlow = &SpaceNodeFlow{}
+		{"direct edge with optional form", true, func(*ProjectDefinition, *AutomationAction) {}},
+		{"implicit named default", false, func(_ *ProjectDefinition, action *AutomationAction) { action.WorkflowID = "" }},
+		{"edge in a different workflow", false, func(_ *ProjectDefinition, action *AutomationAction) { action.WorkflowID = "unbound" }},
+		{"node flow", false, func(config *ProjectDefinition, _ *AutomationAction) {
+			config.Workflows[0].NodeFlow = &ProjectNodeFlow{}
 		}},
-		{"reverse edge", false, func(_ *SpaceConfiguration, action *AutomationAction) {
+		{"reverse edge", false, func(_ *ProjectDefinition, action *AutomationAction) {
 			action.FromStatusID, action.ToStatusID = action.ToStatusID, action.FromStatusID
 		}},
-		{"role required", false, func(config *SpaceConfiguration, _ *AutomationAction) {
+		{"role required", false, func(config *ProjectDefinition, _ *AutomationAction) {
 			config.Workflows[0].Transitions[0].RoleIDs = []string{"reviewer"}
 		}},
-		{"missing form", false, func(config *SpaceConfiguration, _ *AutomationAction) { config.Forms = nil }},
-		{"required field", false, func(config *SpaceConfiguration, _ *AutomationAction) { config.Forms[0].Fields[0].Required = true }},
-		{"conditionally required field", false, func(config *SpaceConfiguration, _ *AutomationAction) {
-			config.Forms[0].Fields[0].RequiredWhen = &SpaceFormCondition{FieldID: "flag", Equals: json.RawMessage("true")}
+		{"missing form", false, func(config *ProjectDefinition, _ *AutomationAction) { config.Forms = nil }},
+		{"required field", false, func(config *ProjectDefinition, _ *AutomationAction) { config.Forms[0].Fields[0].Required = true }},
+		{"conditionally required field", false, func(config *ProjectDefinition, _ *AutomationAction) {
+			config.Forms[0].Fields[0].RequiredWhen = &ProjectFormCondition{FieldID: "flag", Equals: json.RawMessage("true")}
 		}},
-		{"form role", false, func(config *SpaceConfiguration, _ *AutomationAction) {
+		{"form role", false, func(config *ProjectDefinition, _ *AutomationAction) {
 			config.Forms[0].RequiredRoleIDs = []string{"reviewer"}
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := SpaceConfiguration{
-				Types: []SpaceType{{ID: "issue", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow"}},
-				Workflows: []SpaceWorkflow{
-					{ID: "flow", Transitions: []SpaceWorkflowTransition{{From: "open", To: "closed", FormID: "close"}}},
-					{ID: "unbound", Transitions: []SpaceWorkflowTransition{{From: "open", To: "closed"}}},
+			config := ProjectDefinition{
+				Types: []ProjectWorkItemType{{ID: "issue", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow"}},
+				Workflows: []ProjectWorkflow{
+					{ID: "flow", Transitions: []ProjectWorkflowTransition{{From: "open", To: "closed", FormID: "close"}}},
+					{ID: "unbound", Transitions: []ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 				},
-				Forms: []SpaceForm{{ID: "close", TypeID: "issue", Context: "transition", Fields: []SpaceFormField{{FieldID: "comment"}}}},
+				Forms: []ProjectForm{{ID: "close", TypeID: "issue", Context: "transition", Fields: []ProjectFormField{{FieldID: "comment"}}}},
 			}
 			action := AutomationAction{Kind: automationTransitionStatus, WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"}
 			test.change(&config, &action)
@@ -165,17 +165,17 @@ func TestAutomationStatusTransitionPublication(t *testing.T) {
 }
 
 func TestAutomationStatusTransitionImportRewritesWorkflowReference(t *testing.T) {
-	sourceWorkflow := SpaceDefinitionRef{Kind: spaceDefinitionWorkflow, ID: "old-flow"}
-	sourceType := SpaceDefinitionRef{Kind: spaceDefinitionType, ID: "old-type"}
-	component := spaceImportComponent{Ref: SpaceDefinitionRef{Kind: projectTemplateComponentAutomation, ID: "rule"}, Definition: AutomationTemplate{
+	sourceWorkflow := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "old-flow"}
+	sourceType := ProjectTemplateImportReference{Kind: projectDefinitionType, ID: "old-type"}
+	component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: projectTemplateComponentAutomation, ID: "rule"}, Definition: AutomationTemplate{
 		Trigger: AutomationTrigger{TypeID: sourceType.ID}, Action: AutomationAction{Kind: automationTransitionStatus,
 			WorkflowID: sourceWorkflow.ID, FromStatusID: "open", ToStatusID: "closed"},
 	}}
-	collected := rewriteSpaceImportComponent(component, nil, "", "Rule")
+	collected := rewriteProjectImportComponent(component, nil, "", "Rule")
 	if !slices.Contains(collected.Dependencies, sourceWorkflow) {
 		t.Fatalf("missing action workflow import dependency: %+v", collected.Dependencies)
 	}
-	result := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{sourceWorkflow: "new-flow", sourceType: "new-type"}, "", "Rule")
+	result := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{sourceWorkflow: "new-flow", sourceType: "new-type"}, "", "Rule")
 	rule := result.Definition.(AutomationTemplate)
 	if rule.Trigger.TypeID != "new-type" || rule.Action.WorkflowID != "new-flow" || rule.Action.FromStatusID != "open" || rule.Action.ToStatusID != "closed" {
 		t.Fatalf("incorrectly remapped automation rule: %+v", rule)

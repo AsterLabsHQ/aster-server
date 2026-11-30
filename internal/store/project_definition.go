@@ -13,14 +13,14 @@ type ProjectDefinitionDraft struct {
 	Revision             int64                             `json:"revision"`
 	BaseProjectRevision  int64                             `json:"baseProjectRevision"`
 	RestoredFromRevision int64                             `json:"restoredFromRevision,omitempty"`
-	Configuration        SpaceConfiguration                `json:"configuration"`
+	Configuration        ProjectDefinition                 `json:"configuration"`
 	TemplateUpgrade      *ProjectDefinitionTemplateUpgrade `json:"templateUpgrade,omitempty"`
 }
 
 type SaveProjectDefinitionDraftInput struct {
-	Revision            int64              `json:"revision"`
-	BaseProjectRevision int64              `json:"baseProjectRevision"`
-	Configuration       SpaceConfiguration `json:"configuration"`
+	Revision            int64             `json:"revision"`
+	BaseProjectRevision int64             `json:"baseProjectRevision"`
+	Configuration       ProjectDefinition `json:"configuration"`
 }
 
 type PublishProjectDefinitionDraftInput struct {
@@ -55,7 +55,7 @@ func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, pro
 }
 
 // seedProjectDefinitionDraft starts a draft from the definition the project currently runs on.
-func seedProjectDefinitionDraft(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (SpaceConfiguration, error) {
+func seedProjectDefinitionDraft(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (ProjectDefinition, error) {
 	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 	definition.Revision = 0
 	return definition, err
@@ -82,7 +82,7 @@ func (s *Store) SaveProjectDefinitionDraft(ctx context.Context, actor Principal,
 	if input.Revision < 0 || input.BaseProjectRevision < 1 {
 		return ProjectDefinitionDraft{}, invalid("invalid_revision", "请提供项目配置及草稿的修订号")
 	}
-	if err := normalizeSpaceConfiguration(&input.Configuration); err != nil {
+	if err := normalizeProjectDefinition(&input.Configuration); err != nil {
 		return ProjectDefinitionDraft{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -139,8 +139,8 @@ func (scope configScope) persistProjectDefinitionDraft(ctx context.Context, draf
 	if err != nil {
 		return err
 	}
-	if len(snapshot) > maxSpaceConfigurationBytes {
-		return invalid("space_configuration_limit", "项目配置草稿超出 1 MiB 上限")
+	if len(snapshot) > maxProjectDefinitionBytes {
+		return invalid("project_definition_limit", "项目配置草稿超出 1 MiB 上限")
 	}
 	return scope.exec(ctx, `INSERT INTO project_definition_drafts
 		(tenant_id, project_id, revision, base_project_revision, snapshot, restored_from_revision)
@@ -302,14 +302,14 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 
 // checkProjectDefinitionLinkScope keeps every active cross-space relation of the project
 // satisfiable: the new definition must still define its type and workflows.
-func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, definition SpaceConfiguration) error {
+func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, definition ProjectDefinition) error {
 	endpoints, err := queryRows(ctx, scope.tx, scanCrossSpaceRelation, `SELECT `+crossSpaceRelationColumns+`
 		FROM cross_space_relations WHERE tenant_id = $1 AND state = 'active' AND (source_project_id = $2 OR target_project_id = $2)
 		ORDER BY id`, scope.args()...)
 	if err != nil {
 		return err
 	}
-	types := indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
+	types := indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 	for _, relation := range endpoints {
 		endpoint := relation.Source
 		if endpoint.ProjectID != scope.project {

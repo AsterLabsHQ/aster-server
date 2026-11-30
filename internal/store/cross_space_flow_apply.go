@@ -57,11 +57,11 @@ func loadAuthorizedCrossSpaceFlow(ctx context.Context, tx *sql.Tx, job crossSpac
 	return crossSpaceFlowWork{relation: relation, rule: rule}, "", nil
 }
 
-func crossSpaceFlowPinnedDefinition(pinned *recordFlowSnapshot, workflowID string) SpaceWorkflow {
+func crossSpaceFlowPinnedDefinition(pinned *recordFlowSnapshot, workflowID string) ProjectWorkflow {
 	if pinned == nil {
-		return SpaceWorkflow{}
+		return ProjectWorkflow{}
 	}
-	return SpaceWorkflow{ID: workflowID, Statuses: pinned.Statuses, Transitions: pinned.Transitions, NodeFlow: pinned.NodeFlow}
+	return ProjectWorkflow{ID: workflowID, Statuses: pinned.Statuses, Transitions: pinned.Transitions, NodeFlow: pinned.NodeFlow}
 }
 
 // The queue holds both project rows, the spaces, the job, and a shared relation
@@ -102,7 +102,7 @@ func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 	if err != nil {
 		return "", "", err
 	}
-	projectTarget := func(workflow SpaceWorkflow) CrossSpaceFlowWorkflow {
+	projectTarget := func(workflow ProjectWorkflow) CrossSpaceFlowWorkflow {
 		if work.rule.Mode == CrossSpaceFlowPrerequisite {
 			return projectCrossSpaceFlowPrerequisiteTarget(workflow)
 		}
@@ -128,7 +128,7 @@ func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 		return crossSpaceSyncSkipped, "workflow_not_authorized", nil
 	}
 	deliverableWake := work.rule.Mode == CrossSpaceFlowPrerequisite && targetPin != nil && targetPin.NodeFlow != nil &&
-		slices.ContainsFunc(targetPin.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+		slices.ContainsFunc(targetPin.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 			return node.ID == job.TargetNodeID && node.AutoCompleteOnDeliverables
 		})
 	// A prerequisite wake delegates no transition authority. The published

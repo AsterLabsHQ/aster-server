@@ -24,20 +24,20 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, relationID, slot = "mapped-view", "local-followup", "peer-followup"
-	mapped := func(id, kind string, mappings ...store.SpaceRelatedViewColumnMapping) store.SpaceRelatedViewColumn {
-		return store.SpaceRelatedViewColumn{Kind: "field", ID: id, Name: id, FieldKind: kind, Mappings: mappings}
+	mapped := func(id, kind string, mappings ...store.ProjectRelatedViewColumnMapping) store.ProjectRelatedViewColumn {
+		return store.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: id, FieldKind: kind, Mappings: mappings}
 	}
-	local := func(source, field string) store.SpaceRelatedViewColumnMapping {
-		return store.SpaceRelatedViewColumnMapping{SourceID: source, FieldID: field}
+	local := func(source, field string) store.ProjectRelatedViewColumnMapping {
+		return store.ProjectRelatedViewColumnMapping{SourceID: source, FieldID: field}
 	}
-	peer := func(key string) store.SpaceRelatedViewColumnMapping {
-		return store.SpaceRelatedViewColumnMapping{SourceID: "cross", FieldKey: key}
+	peer := func(key string) store.ProjectRelatedViewColumnMapping {
+		return store.ProjectRelatedViewColumnMapping{SourceID: "cross", FieldKey: key}
 	}
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "映射列", Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "映射列", Sources: []store.ProjectDetailRelatedViewSource{
 		{ID: "first", Name: "首选", RelationID: relationID, Direction: "outbound"},
 		{ID: "fallback", Name: "次选", RelationID: relationID, Direction: "outbound"},
 		{ID: "cross", Name: "交付", CrossSpaceFieldID: slot},
-	}, Columns: []store.SpaceRelatedViewColumn{
+	}, Columns: []store.ProjectRelatedViewColumn{
 		{Kind: "title"}, {Kind: "project"},
 		mapped("rank", "number", local("first", "effort-local"), peer("effort-key")),
 		mapped("priority", "select", local("first", "early"), local("fallback", "later"), peer("priority-key")),
@@ -46,39 +46,39 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		mapped("stages", "multi_select", peer("stages-key")),
 		mapped("window", "date_range", peer("window-key")),
 	}}
-	roles := []store.SpaceRole{
+	roles := []store.ProjectRoleDefinition{
 		{ID: "pick-reader", Key: "pick-reader", Name: "优先级查看人"},
 		{ID: "reviewer", Key: "reviewer", Name: "备注查看人"},
 	}
-	choices := func(id, key, suffix string) store.SpaceField {
-		return store.SpaceField{ID: id, Key: key, Name: id, Kind: "select", Options: []store.Option{
+	choices := func(id, key, suffix string) store.ProjectField {
+		return store.ProjectField{ID: id, Key: key, Name: id, Kind: "select", Options: []store.Option{
 			{ID: "urgent-" + suffix, Label: "加急"}, {ID: "normal-" + suffix, Label: "普通"},
 		}}
 	}
-	sourceConfig := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details", CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slot, Name: "对端", Contexts: []string{"detail"}}}},
-			{ID: "delivery", Key: "delivery", Name: "本地交付", RoleIDs: []string{"pick-reader", "reviewer"}, FieldBindings: []store.SpaceFieldBinding{
+	sourceConfig := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
+			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details", CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "对端", Contexts: []string{"detail"}}}},
+			{ID: "delivery", Key: "delivery", Name: "本地交付", RoleIDs: []string{"pick-reader", "reviewer"}, FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "effort-local"}, {FieldID: "early", ReadRoleIDs: []string{"pick-reader"}}, {FieldID: "later"}, {FieldID: "hidden-local", ReadRoleIDs: []string{"reviewer"}},
 			}},
 		},
 		Roles: roles,
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "effort-local", Key: "local-effort", Name: "投入", Kind: "number"},
 			choices("early", "early", "early"), choices("later", "later", "later"),
 			{ID: "hidden-local", Key: "hidden-local", Name: "备注", Kind: "text"},
 		},
 		Relations: []store.Relation{{ID: relationID, Name: "本地交付", ReverseName: "来源", SourceTypeID: "request", TargetTypeID: "delivery"}},
-		Forms: []store.SpaceForm{{ID: "details", Key: "details", Name: "需求详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "main", Name: "交付", RelatedViews: []store.SpaceDetailRelatedView{view}}}}}},
+		Forms: []store.ProjectForm{{ID: "details", Key: "details", Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "main", Name: "交付", RelatedViews: []store.ProjectDetailRelatedView{view}}}}}},
 	}
-	peerConfig := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "对端交付", RoleIDs: []string{"reviewer"}, FieldBindings: []store.SpaceFieldBinding{
+	peerConfig := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "对端交付", RoleIDs: []string{"reviewer"}, FieldBindings: []store.ProjectFieldBinding{
 			{FieldID: "effort-peer"}, {FieldID: "priority-peer"}, {FieldID: "note-peer", ReadRoleIDs: []string{"reviewer"}}, {FieldID: "remote-type-peer"},
 			{FieldID: "stages-peer"}, {FieldID: "window-peer"},
 		}}},
 		Roles: roles,
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "effort-peer", Key: "effort-key", Name: "预计投入", Kind: "number"},
 			choices("priority-peer", "priority-key", "peer"),
 			{ID: "note-peer", Key: "note-key", Name: "隐藏说明", Kind: "text"},
@@ -88,11 +88,11 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 			{ID: "window-peer", Key: "window-key", Name: "计划日期", Kind: "date_range"},
 		},
 	}
-	makeProject := func(name string, config store.SpaceConfiguration) store.Project {
+	makeProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")

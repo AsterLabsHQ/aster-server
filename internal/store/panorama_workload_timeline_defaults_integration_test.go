@@ -30,8 +30,8 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = policy
-	config.Types = append(config.Types, store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "默认视角项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []string{viewer.MemberID, scheduledMember, unplannedMember, unusedMember} {

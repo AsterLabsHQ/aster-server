@@ -20,7 +20,7 @@ type ProjectDefinitionPublishTypeImpact struct {
 	ArchivedRecordCount int64  `json:"archivedRecordCount"`
 }
 
-func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed SpaceConfiguration) (
+func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed ProjectDefinition) (
 	[]ProjectDefinitionPublishChange, []ProjectDefinitionPublishTypeImpact, error,
 ) {
 	changes, affectedTypes, affectedTaskResources := diffProjectDefinitions(previous, proposed)
@@ -61,20 +61,20 @@ func projectDefinitionImpact(ctx context.Context, scope configScope, previous, p
 	return changes, impacts, nil
 }
 
-func diffProjectDefinitions(previous, proposed SpaceConfiguration) ([]ProjectDefinitionPublishChange, map[string]bool, map[string]bool) {
-	oldCatalog := spaceSyncComponentIndex(spaceImportComponents(previous))
-	newCatalog := spaceSyncComponentIndex(spaceImportComponents(proposed))
+func diffProjectDefinitions(previous, proposed ProjectDefinition) ([]ProjectDefinitionPublishChange, map[string]bool, map[string]bool) {
+	oldCatalog := definitionComponentIndex(projectImportComponents(previous))
+	newCatalog := definitionComponentIndex(projectImportComponents(proposed))
 	changes := []ProjectDefinitionPublishChange{}
-	changed := make(map[SpaceDefinitionRef]bool)
-	recordChange := func(component spaceImportComponent, action string) {
+	changed := make(map[ProjectTemplateImportReference]bool)
+	recordChange := func(component projectImportComponent, action string) {
 		changed[component.Ref] = true
 		kind := component.Ref.Kind
 		switch kind {
-		case spaceDefinitionNodeResource:
+		case projectDefinitionNodeResource:
 			kind = "node_resource"
-		case spaceDefinitionTaskResource:
+		case projectDefinitionTaskResource:
 			kind = "task_resource"
-		case spaceDefinitionAggregateField:
+		case projectDefinitionAggregateField:
 			kind = "aggregate_field"
 		}
 		changes = append(changes, ProjectDefinitionPublishChange{Kind: kind, ID: component.Ref.ID, Name: component.Name, Action: action})
@@ -107,17 +107,17 @@ func diffProjectDefinitions(previous, proposed SpaceConfiguration) ([]ProjectDef
 	return changes, types, taskResources
 }
 
-func collectProjectDefinitionImpact(catalog map[SpaceDefinitionRef]spaceImportComponent, changed map[SpaceDefinitionRef]bool,
+func collectProjectDefinitionImpact(catalog map[ProjectTemplateImportReference]projectImportComponent, changed map[ProjectTemplateImportReference]bool,
 	types, taskResources map[string]bool,
 ) {
-	dependents := make(map[SpaceDefinitionRef][]SpaceDefinitionRef)
+	dependents := make(map[ProjectTemplateImportReference][]ProjectTemplateImportReference)
 	for ref, component := range catalog {
 		for _, dependency := range component.Dependencies {
 			dependents[dependency] = append(dependents[dependency], ref)
 		}
 	}
 	pending := slices.Collect(maps.Keys(changed))
-	seen := make(map[SpaceDefinitionRef]bool)
+	seen := make(map[ProjectTemplateImportReference]bool)
 	for i := 0; i < len(pending); i++ {
 		ref := pending[i]
 		if seen[ref] {
@@ -125,21 +125,21 @@ func collectProjectDefinitionImpact(catalog map[SpaceDefinitionRef]spaceImportCo
 		}
 		seen[ref] = true
 		switch value := catalog[ref].Definition.(type) {
-		case SpaceType:
+		case ProjectWorkItemType:
 			types[value.ID] = true
 			// Reaching a consuming type does not change that type's own definition.
 			if !changed[ref] {
 				continue
 			}
-		case SpaceForm:
+		case ProjectForm:
 			types[value.TypeID] = true
 		case Relation:
 			if changed[ref] {
 				types[value.SourceTypeID], types[value.TargetTypeID] = true, true
 			}
-		case SpaceRollup:
+		case ProjectRollup:
 			types[value.SourceTypeID] = true
-		case SpaceTaskResource:
+		case ProjectTaskResource:
 			types[value.TypeID], taskResources[value.ID] = true, true
 		}
 		pending = append(pending, dependents[ref]...)

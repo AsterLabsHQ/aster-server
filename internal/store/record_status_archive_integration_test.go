@@ -27,15 +27,15 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Transition: &store.WorkItemActionRule{RoleIDs: []string{"qa", "developer"}},
 		Archive:    &store.WorkItemActionRule{RoleIDs: []string{"qa"}},
 	}
-	definition.Types = append(definition.Types, store.SpaceType{ID: "step", Key: "step", Name: "交付工序", IsTask: true})
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "交付工序", IsTask: true})
 	definition.Workflows[0].Statuses[1].ArchiveOnEnter = true
-	definition.Workflows[0].Transitions = append(definition.Workflows[0].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
-	publish := func(config store.SpaceConfiguration) store.ProjectConfig {
+	definition.Workflows[0].Transitions = append(definition.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
+	publish := func(config store.ProjectDefinition) store.ProjectConfig {
 		t.Helper()
 		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
 		must(t, err)
@@ -176,17 +176,17 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	must(t, err)
 	const flowID, open, review, closed = "review-flow", "open", "review", "closed"
 	const allowedType, restrictedType = "routine", "requires-member"
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: allowedType, Key: allowedType, Name: "允许自动归档", WorkflowIDs: []string{flowID}, DefaultWorkflowID: flowID},
 			{ID: restrictedType, Key: restrictedType, Name: "仅成员归档", WorkflowIDs: []string{flowID}, DefaultWorkflowID: flowID,
 				ActionPolicy: &store.WorkItemActionPolicy{Archive: &store.WorkItemActionRule{ProjectEditors: true}}},
 		},
-		Workflows: []store.SpaceWorkflow{{ID: flowID, Key: flowID, Name: "验收流程", InitialStatusID: open,
+		Workflows: []store.ProjectWorkflow{{ID: flowID, Key: flowID, Name: "验收流程", InitialStatusID: open,
 			Statuses: []store.WorkflowStatus{{ID: open, Name: "待处理", Category: "todo"}, {ID: review, Name: "待验收", Category: "in_progress"},
 				{ID: closed, Name: "已完成", Category: "done", ArchiveOnEnter: true}},
-			Transitions: []store.SpaceWorkflowTransition{{From: open, To: review}, {From: review, To: closed}},
+			Transitions: []store.ProjectWorkflowTransition{{From: open, To: review}, {From: review, To: closed}},
 		}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "自动化归档", SpaceID: space.ID}, release.Revision)

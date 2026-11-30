@@ -16,9 +16,9 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	space, err := repo.CreateSpace(ctx, actor, "工作项运行空间")
 	must(t, err)
 	config := recordFlowTestConfiguration()
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, config)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, config)
 	must(t, err)
-	v1, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
+	v1, err := publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "采用流程项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
@@ -96,18 +96,18 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		TransitionValues: map[string]json.RawMessage{"effort": json.RawMessage("31")}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_transition_field")
 
-	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool {
+	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.ProjectFieldBinding) bool {
 		return binding.FieldID == "proof"
 	})
-	draft.Forms[0].Fields = []store.SpaceFormField{{FieldID: "handoff", Required: true}}
+	draft.Forms[0].Fields = []store.ProjectFormField{{FieldID: "handoff", Required: true}}
 	draft.Fields[5].Kind = "number"
 	draft.Workflows[1].Statuses[1].ID = "accepted-v2"
 	draft.Workflows[1].Transitions[0].To = "accepted-v2"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft)
 	must(t, err)
-	v2, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
+	v2, err := publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, 1, v2.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"proof": json.RawMessage(`"cannot use ordinary editing"`)}})
@@ -197,11 +197,11 @@ func exerciseTemplateFlowGuards(t *testing.T, repo *store.Store, admin, qa store
 	must(t, err)
 }
 
-func recordFlowTestConfiguration() store.SpaceConfiguration {
-	return store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+func recordFlowTestConfiguration() store.ProjectDefinition {
+	return store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "issue", Key: "issue", Name: "缺陷", RoleIDs: []string{"qa", "developer"}, WorkflowIDs: []string{"ordinary", "hotfix"}, DefaultWorkflowID: "ordinary",
-				FieldBindings: []store.SpaceFieldBinding{
+				FieldBindings: []store.ProjectFieldBinding{
 					{FieldID: "severity", Required: true, DefaultValue: json.RawMessage(`"high"`)},
 					{FieldID: "switch", DefaultValue: json.RawMessage("true")}, {FieldID: "effort", DefaultValue: json.RawMessage("8")},
 					{FieldID: "memo", DefaultValue: json.RawMessage(`"自动备注"`)}, {FieldID: "proof"}, {FieldID: "handoff"}, {FieldID: "phase"},
@@ -209,28 +209,28 @@ func recordFlowTestConfiguration() store.SpaceConfiguration {
 			{ID: "task", Key: "task", Name: "工序任务", IsTask: true, RoleIDs: []string{"developer"}},
 			{ID: "guarded-task", Key: "guarded-task", Name: "待授权任务", IsTask: true, RoleIDs: []string{"qa"}, WorkflowIDs: []string{"guarded-flow"}, DefaultWorkflowID: "guarded-flow"},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "severity", Key: "severity", Name: "紧急程度", Kind: "select", Options: []store.Option{{ID: "high", Label: "紧急"}}},
 			{ID: "switch", Key: "switch", Name: "需要回归", Kind: "boolean"}, {ID: "effort", Key: "effort", Name: "工时", Kind: "number"},
 			{ID: "memo", Key: "memo", Name: "备注", Kind: "text"}, {ID: "proof", Key: "proof", Name: "验证意见", Kind: "text"},
 			{ID: "handoff", Key: "handoff", Name: "交接", Kind: "text"}, {ID: "phase", Key: "phase", Name: "阶段", Kind: "text"},
 			{ID: "unbound", Key: "unbound", Name: "空间独有字段", Kind: "text"},
 		},
-		Roles: []store.SpaceRole{{ID: "qa", Key: "qa", Name: "测试"}, {ID: "developer", Key: "developer", Name: "开发", Multiple: true}, {ID: "unbound-role", Key: "unbound-role", Name: "空间独有角色"}},
-		Workflows: []store.SpaceWorkflow{
+		Roles: []store.ProjectRoleDefinition{{ID: "qa", Key: "qa", Name: "测试"}, {ID: "developer", Key: "developer", Name: "开发", Multiple: true}, {ID: "unbound-role", Key: "unbound-role", Name: "空间独有角色"}},
+		Workflows: []store.ProjectWorkflow{
 			{ID: "ordinary", Key: "ordinary", Name: "常规缺陷", InitialStatusID: "open", Statuses: []store.WorkflowStatus{
 				{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "closed"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 			{ID: "hotfix", Key: "hotfix", Name: "紧急修复", InitialStatusID: "triage", Statuses: []store.WorkflowStatus{
 				{ID: "triage", Name: "待测试", Category: "todo"}, {ID: "approved", Name: "获批", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "triage", To: "approved", RoleIDs: []string{"qa"}, FormID: "qa-form"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "triage", To: "approved", RoleIDs: []string{"qa"}, FormID: "qa-form"}}},
 			{ID: "unbound-flow", Key: "unbound-flow", Name: "空间独有流程", InitialStatusID: "draft", Statuses: []store.WorkflowStatus{{ID: "draft", Name: "未开始", Category: "todo"}}},
 			{ID: "guarded-flow", Key: "guarded-flow", Name: "任务处理", InitialStatusID: "queued", Statuses: []store.WorkflowStatus{
 				{ID: "queued", Name: "待处理", Category: "todo"}, {ID: "started", Name: "已开始", Category: "in_progress"}, {ID: "done", Name: "完成", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "queued", To: "started", RoleIDs: []string{"qa"}}, {From: "started", To: "done"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "queued", To: "started", RoleIDs: []string{"qa"}}, {From: "started", To: "done"}}},
 		},
-		Forms: []store.SpaceForm{
-			{ID: "qa-form", Key: "qa-form", Name: "测试确认", TypeID: "issue", Context: "transition", Fields: []store.SpaceFormField{{FieldID: "proof", Required: true}, {FieldID: "handoff", Required: true}}},
+		Forms: []store.ProjectForm{
+			{ID: "qa-form", Key: "qa-form", Name: "测试确认", TypeID: "issue", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "proof", Required: true}, {FieldID: "handoff", Required: true}}},
 			{ID: "unused-form", Key: "unused-form", Name: "待启用的表单", TypeID: "issue", Context: "transition"},
 		},
 	}

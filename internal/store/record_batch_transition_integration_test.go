@@ -33,20 +33,20 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 
 	const workflow, target = "hotfix", "closed"
 	const privateOld, privateNew = "private-batch-evidence-old", "private-batch-evidence-new"
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		BatchUpdate: &store.WorkItemActionRule{RoleIDs: []string{"developer"}},
 		Transition:  &store.WorkItemActionRule{Assignees: true},
 	}
 	definition.Workflows[1].Statuses[1].ArchiveOnEnter = true
-	definition.Types = append(definition.Types, store.SpaceType{ID: "delivery", Key: "delivery", Name: "节点交付",
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "delivery", Key: "delivery", Name: "节点交付",
 		RoleIDs: []string{"qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
-	definition.Workflows = append(definition.Workflows, store.SpaceWorkflow{
+	definition.Workflows = append(definition.Workflows, store.ProjectWorkflow{
 		ID: "delivery-flow", Key: "delivery-flow", Name: "节点交付", InitialStatusID: "queued",
 		Statuses: []store.WorkflowStatus{{ID: "queued", Name: "排队", Category: "todo"},
 			{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "完成", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []store.SpaceWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"qa"}}}},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.ProjectWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"qa"}}}},
 	})
 	publish := func() store.ProjectConfig {
 		t.Helper()

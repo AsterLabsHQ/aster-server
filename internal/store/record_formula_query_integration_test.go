@@ -23,16 +23,16 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "公式查询空间")
 	must(t, err)
 	definition := rollupFixture()
-	addField := func(field store.SpaceField) {
+	addField := func(field store.ProjectField) {
 		definition.Fields = append(definition.Fields, field)
-		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: field.ID})
 	}
 	addFormula := func(id, kind string, expression store.FormulaExpression) {
-		addField(store.SpaceField{ID: id, Key: id, Name: id, Kind: "formula",
+		addField(store.ProjectField{ID: id, Key: id, Name: id, Kind: "formula",
 			Formula: &store.FormulaDefinition{ResultKind: kind, Expression: expression}})
 	}
 	addFormula("score", "number", store.FormulaExpression{Op: "rollup", RollupID: "direct-amount"})
-	for _, field := range []store.SpaceField{
+	for _, field := range []store.ProjectField{
 		{ID: "marker", Key: "marker", Name: "查询标记", Kind: "text"},
 		{ID: "enabled", Key: "enabled", Name: "已启用", Kind: "boolean"},
 		{ID: "target-date", Key: "target-date", Name: "目标日期", Kind: "date"},
@@ -47,7 +47,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		ID: "sealed-participants", Name: "受限事项仅参与者可见", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "公式筛选和排序验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)

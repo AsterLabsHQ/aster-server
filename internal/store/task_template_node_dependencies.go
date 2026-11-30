@@ -28,7 +28,7 @@ func validateTaskTemplateNodeDependencyShape(template TaskTemplate) error {
 
 // Task and node IDs are local to their respective definitions. Keep their
 // namespaces separate when joining authored dependency graphs.
-func validateTaskTemplateNodeDependencies(template TaskTemplate, parent SpaceType, workflows map[string]SpaceWorkflow) (TaskTemplateItem, error) {
+func validateTaskTemplateNodeDependencies(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
 	workflow := workflows[template.ParentWorkflowID]
 	if (template.ParentWorkflowID != "" || len(template.NodeDependencies) != 0) &&
 		(workflow.NodeFlow == nil || !slices.Contains(parent.WorkflowIDs, workflow.ID)) {
@@ -37,7 +37,7 @@ func validateTaskTemplateNodeDependencies(template TaskTemplate, parent SpaceTyp
 	if len(template.NodeDependencies) == 0 && len(template.ScheduleRules) == 0 {
 		return TaskTemplateItem{}, nil
 	}
-	var nodes map[string]SpaceWorkflowNode
+	var nodes map[string]ProjectWorkflowNode
 	items := indexBy(template.Items, func(item TaskTemplateItem) string { return item.ID })
 	predecessors := make(map[string][]string)
 	schedulePredecessors := make(map[string][]string)
@@ -48,7 +48,7 @@ func validateTaskTemplateNodeDependencies(template TaskTemplate, parent SpaceTyp
 		}
 	}
 	if flow := workflow.NodeFlow; flow != nil {
-		nodes = indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+		nodes = indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 		for _, edge := range flow.Edges {
 			add("node:"+edge.To, "node:"+edge.From, true)
 		}

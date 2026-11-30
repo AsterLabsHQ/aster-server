@@ -140,24 +140,24 @@ func TestRichTextAndTagFieldValidation(t *testing.T) {
 	}
 }
 
-func TestRichTextAndTagSpaceDefaultsPreserveValues(t *testing.T) {
+func TestRichTextAndTagDefinitionDefaultsPreserveValues(t *testing.T) {
 	source := strings.Repeat("<", maxRichTextBytes)
 	converted, err := json.Marshal(source)
 	if err != nil || len(converted) <= 1<<16 {
 		t.Fatalf("expected a large JSON encoding of in-range source: %d / %v", len(converted), err)
 	}
-	config := SpaceConfiguration{
-		Types: []SpaceType{{ID: "task", Key: "task", Name: "事项", FieldBindings: []SpaceFieldBinding{
+	config := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "task", Key: "task", Name: "事项", FieldBindings: []ProjectFieldBinding{
 			{FieldID: "notes", Required: true, DefaultValue: converted},
 			{FieldID: "labels", Required: true, DefaultValue: json.RawMessage(` ["内测 标签", "QA", "qa"] `)},
 		}}},
-		Fields: []SpaceField{{ID: "notes", Key: "notes", Name: "说明", Kind: "rich_text"},
+		Fields: []ProjectField{{ID: "notes", Key: "notes", Name: "说明", Kind: "rich_text"},
 			{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"}},
 	}
-	if err := normalizeSpaceConfiguration(&config); err != nil {
+	if err := normalizeProjectDefinition(&config); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpacePublication(config); err != nil {
+	if err := validateProjectPublication(config); err != nil {
 		t.Fatal(err)
 	}
 	var actual string

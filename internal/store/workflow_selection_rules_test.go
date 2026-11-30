@@ -37,10 +37,10 @@ func TestWorkflowSelectionMatchesThePortableBusinessLineAndFieldConditions(t *te
 	kind.WorkflowSelectionRules = append(kind.WorkflowSelectionRules[:1], WorkflowSelectionRule{
 		ID: "delivery-fallback", WorkflowID: "fast", BusinessLineKey: "customer-delivery",
 	})
-	if err := normalizeSpaceConfiguration(&config); err != nil {
+	if err := normalizeProjectDefinition(&config); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpacePublication(config); err != nil {
+	if err := validateProjectPublication(config); err != nil {
 		t.Fatal(err)
 	}
 	normalized, err := json.Marshal(kind.WorkflowSelectionRules[1].Conditions)
@@ -72,58 +72,60 @@ func TestWorkflowSelectionMatchesThePortableBusinessLineAndFieldConditions(t *te
 func TestWorkflowSelectionValidationAndPublicationLocations(t *testing.T) {
 	config := workflowSelectionTestConfig()
 	config.Types[0].WorkflowSelectionRules[0].Conditions[0].Equals = json.RawMessage(` "\u0075rgent" `)
-	if err := normalizeSpaceConfiguration(&config); err != nil {
+	if err := normalizeProjectDefinition(&config); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(config.Types[0].WorkflowSelectionRules[0].Conditions[0].Equals); got != `"urgent"` {
 		t.Fatalf("condition was not normalized: %s", got)
 	}
-	if err := validateSpacePublication(config); err != nil {
+	if err := validateProjectPublication(config); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, tc := range []struct {
 		name   string
-		mutate func(*SpaceType)
+		mutate func(*ProjectWorkItemType)
 		code   string
 	}{
-		{"duplicate identifier", func(kind *SpaceType) { kind.WorkflowSelectionRules[1].ID = kind.WorkflowSelectionRules[0].ID }, "invalid_workflow_selection_rule"},
-		{"invalid portable business line", func(kind *SpaceType) { kind.WorkflowSelectionRules[0].BusinessLineKey = "invalid key" }, "invalid_workflow_selection_rule"},
-		{"missing business line and field conditions", func(kind *SpaceType) { kind.WorkflowSelectionRules[0].Conditions = nil }, "invalid_workflow_selection_rule"},
-		{"repeated field", func(kind *SpaceType) {
+		{"duplicate identifier", func(kind *ProjectWorkItemType) { kind.WorkflowSelectionRules[1].ID = kind.WorkflowSelectionRules[0].ID }, "invalid_workflow_selection_rule"},
+		{"invalid portable business line", func(kind *ProjectWorkItemType) { kind.WorkflowSelectionRules[0].BusinessLineKey = "invalid key" }, "invalid_workflow_selection_rule"},
+		{"missing business line and field conditions", func(kind *ProjectWorkItemType) { kind.WorkflowSelectionRules[0].Conditions = nil }, "invalid_workflow_selection_rule"},
+		{"repeated field", func(kind *ProjectWorkItemType) {
 			kind.WorkflowSelectionRules[0].Conditions[1] = kind.WorkflowSelectionRules[0].Conditions[0]
 		}, "invalid_workflow_selection_condition"},
-		{"wrong scalar", func(kind *SpaceType) { kind.WorkflowSelectionRules[0].Conditions[0].Equals = json.RawMessage(`100`) }, "invalid_workflow_selection_condition"},
+		{"wrong scalar", func(kind *ProjectWorkItemType) {
+			kind.WorkflowSelectionRules[0].Conditions[0].Equals = json.RawMessage(`100`)
+		}, "invalid_workflow_selection_condition"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := workflowSelectionTestConfig()
 			tc.mutate(&config.Types[0])
-			requireWorkflowSelectionValidationCode(t, normalizeSpaceConfiguration(&config), tc.code)
+			requireWorkflowSelectionValidationCode(t, normalizeProjectDefinition(&config), tc.code)
 		})
 	}
 
 	for _, tc := range []struct {
 		name   string
-		mutate func(*SpaceType)
+		mutate func(*ProjectWorkItemType)
 		code   string
 	}{
-		{"missing workflow", func(kind *SpaceType) { kind.WorkflowSelectionRules[0].WorkflowID = "missing" }, "invalid_workflow_selection_rule"},
-		{"unbound workflow", func(kind *SpaceType) { kind.WorkflowIDs = []string{"ordinary", "fast"} }, "invalid_workflow_selection_rule"},
-		{"restricted field", func(kind *SpaceType) { kind.FieldBindings[0].ReadGroupIDs = []string{"group"} }, "invalid_workflow_selection_condition"},
-		{"unknown option", func(kind *SpaceType) {
+		{"missing workflow", func(kind *ProjectWorkItemType) { kind.WorkflowSelectionRules[0].WorkflowID = "missing" }, "invalid_workflow_selection_rule"},
+		{"unbound workflow", func(kind *ProjectWorkItemType) { kind.WorkflowIDs = []string{"ordinary", "fast"} }, "invalid_workflow_selection_rule"},
+		{"restricted field", func(kind *ProjectWorkItemType) { kind.FieldBindings[0].ReadGroupIDs = []string{"group"} }, "invalid_workflow_selection_condition"},
+		{"unknown option", func(kind *ProjectWorkItemType) {
 			kind.WorkflowSelectionRules[0].Conditions[0].Equals = json.RawMessage(`"unknown"`)
 		}, "invalid_workflow_selection_condition"},
-		{"unbound field", func(kind *SpaceType) { kind.FieldBindings = kind.FieldBindings[:1] }, "invalid_workflow_selection_condition"},
+		{"unbound field", func(kind *ProjectWorkItemType) { kind.FieldBindings = kind.FieldBindings[:1] }, "invalid_workflow_selection_condition"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := workflowSelectionTestConfig()
 			tc.mutate(&config.Types[0])
-			if err := normalizeSpaceConfiguration(&config); err != nil {
+			if err := normalizeProjectDefinition(&config); err != nil {
 				t.Fatalf("validly structured draft cannot be repaired: %v", err)
 			}
 			var issue error
 			var location TemplatePublicationLocation
-			visitSpacePublicationIssues(config, func(err error, current TemplatePublicationLocation) bool {
+			visitProjectPublicationIssues(config, func(err error, current TemplatePublicationLocation) bool {
 				issue, location = err, current
 				return true
 			})
@@ -146,15 +148,15 @@ func requireWorkflowSelectionValidationCode(t *testing.T, err error, code string
 func TestWorkflowSelectionImportRewritesAndIsolatesRules(t *testing.T) {
 	config := workflowSelectionTestConfig()
 	config.Types[0].WorkflowSelectionRules[0].BusinessLineKey = "customer-delivery"
-	component := spaceImportComponents(config)[0]
-	field := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "classification"}
-	workflow := SpaceDefinitionRef{Kind: spaceDefinitionWorkflow, ID: "review"}
+	component := projectImportComponents(config)[0]
+	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "classification"}
+	workflow := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "review"}
 	if !slices.Contains(component.Dependencies, field) || !slices.Contains(component.Dependencies, workflow) {
 		t.Fatalf("missing workflow selection dependencies: %+v", component.Dependencies)
 	}
-	rewritten := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{
+	rewritten := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{
 		field: "copied-classification", workflow: "copied-review",
-	}, component.Key, component.Name).Definition.(SpaceType)
+	}, component.Key, component.Name).Definition.(ProjectWorkItemType)
 	first := rewritten.WorkflowSelectionRules[0]
 	if first.ID != "review-rule" || first.WorkflowID != "copied-review" || first.BusinessLineKey != "customer-delivery" || first.Conditions[0].FieldID != "copied-classification" ||
 		string(first.Conditions[0].Equals) != `"urgent"` || rewritten.WorkflowSelectionRules[1].ID != "fast-rule" {
@@ -169,14 +171,14 @@ func TestWorkflowSelectionImportRewritesAndIsolatesRules(t *testing.T) {
 func TestWorkflowSelectionForGeneratedTaskIgnoresUnreachableBusinessLine(t *testing.T) {
 	kind := workflowSelectionTestConfig().Types[0]
 	kind.WorkflowSelectionRules[0].BusinessLineKey = "incident"
-	kind.CrossSpaceFields = []SpaceCrossSpaceField{{
+	kind.CrossSpaceFields = []ProjectCrossSpaceFieldDefinition{{
 		ID: "review-source", Contexts: []string{"create"}, RequiredOnCreate: true, WorkflowIDs: []string{"review"},
 	}}
 	entry := TaskTemplateItem{InputFieldIDs: []string{"classification"}}
 	if taskTemplateRequiresCrossSpaceField(kind, entry, nil) {
 		t.Fatal("a generated task with no business line cannot reach the restricted workflow automatically")
 	}
-	kind.BusinessLineForm = &SpaceBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "incident"}
+	kind.BusinessLineForm = &ProjectBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "incident"}
 	if !taskTemplateRequiresCrossSpaceField(kind, entry, nil) {
 		t.Fatal("the available default line can route a generated task to the restricted workflow")
 	}
@@ -193,26 +195,26 @@ func TestWorkflowSelectionForGeneratedTaskIgnoresUnreachableBusinessLine(t *test
 	}
 }
 
-func workflowSelectionTestConfig() SpaceConfiguration {
-	workflow := func(id string) SpaceWorkflow {
-		return SpaceWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "start",
+func workflowSelectionTestConfig() ProjectDefinition {
+	workflow := func(id string) ProjectWorkflow {
+		return ProjectWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "start",
 			Statuses: []WorkflowStatus{{ID: "start", Name: "待开始", Category: "todo"}}}
 	}
-	return SpaceConfiguration{
-		Types: []SpaceType{{ID: "request", Key: "request", Name: "需求",
+	return ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求",
 			WorkflowIDs: []string{"ordinary", "review", "fast"}, DefaultWorkflowID: "ordinary",
-			FieldBindings: []SpaceFieldBinding{{FieldID: "classification"}, {FieldID: "requires-review"}},
+			FieldBindings: []ProjectFieldBinding{{FieldID: "classification"}, {FieldID: "requires-review"}},
 			WorkflowSelectionRules: []WorkflowSelectionRule{
-				{ID: "review-rule", WorkflowID: "review", Conditions: []SpaceFormCondition{
+				{ID: "review-rule", WorkflowID: "review", Conditions: []ProjectFormCondition{
 					{FieldID: "classification", Equals: json.RawMessage(`"urgent"`)}, {FieldID: "requires-review", Equals: json.RawMessage(`true`)},
 				}},
-				{ID: "fast-rule", WorkflowID: "fast", Conditions: []SpaceFormCondition{{FieldID: "classification", Equals: json.RawMessage(`"urgent"`)}}},
+				{ID: "fast-rule", WorkflowID: "fast", Conditions: []ProjectFormCondition{{FieldID: "classification", Equals: json.RawMessage(`"urgent"`)}}},
 			},
 		}},
-		Fields: []SpaceField{
+		Fields: []ProjectField{
 			{ID: "classification", Key: "classification", Name: "分类", Kind: "select", Options: []Option{{ID: "urgent", Label: "紧急"}}},
 			{ID: "requires-review", Key: "requires-review", Name: "需要审核", Kind: "boolean"},
 		},
-		Workflows: []SpaceWorkflow{workflow("ordinary"), workflow("review"), workflow("fast")},
+		Workflows: []ProjectWorkflow{workflow("ordinary"), workflow("review"), workflow("fast")},
 	}
 }

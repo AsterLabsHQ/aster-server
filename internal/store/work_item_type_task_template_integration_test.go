@@ -16,17 +16,17 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "停用子任务类型验收")
 	must(t, err)
-	definition := store.SpaceConfiguration{
+	definition := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "parent", Key: "parent", Name: "父事项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "path"}}},
+		Types: []store.ProjectWorkItemType{
+			{ID: "parent", Key: "parent", Name: "父事项", FieldBindings: []store.ProjectFieldBinding{{FieldID: "path"}}},
 			{ID: "enabled", Key: "enabled", Name: "启用任务", IsTask: true},
 			{ID: "disabled", Key: "disabled", Name: "停用任务", IsTask: true},
 		},
-		Fields: []store.SpaceField{{ID: "path", Key: "path", Name: "路线", Kind: "select",
+		Fields: []store.ProjectField{{ID: "path", Key: "path", Name: "路线", Kind: "select",
 			Options: []store.Option{{ID: "blocked", Label: "特定路线"}}}},
 	}
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	first := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "生成子任务", SpaceID: space.ID}, first.Revision)
 	must(t, err)
@@ -50,11 +50,11 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	}
 	prior, err := create(store.CreateRecordInput{Title: "存量父事项", TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true}})
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[2].Disabled = true
-	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
+	second := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 
 	catalog, err := repo.TaskTemplateCatalog(ctx, admin, project.ID)

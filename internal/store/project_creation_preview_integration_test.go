@@ -24,14 +24,14 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 		Name: "建项预检模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
+	definitions := sampleProjectDefinition()
 	definitions.Types[0].ReadGroupIDs = []string{group.ID}
 	modules := []store.Module{{ID: "preview-bugs", TypeID: "bug", Name: "缺陷入口", VisibleGroupIDs: []string{group.ID}}}
 	shared := []store.ProjectTemplateSharedView{{SourceID: "preview-view", ViewInput: store.ViewInput{
 		Name: "缺陷视图", TypeID: "bug", Mode: "list", Visibility: "shared",
 	}}}
 	draft, err := repo.SaveTemplateDraft(ctx, owner, identity.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: identity.Name, SpaceConfiguration: &definitions, Modules: &modules, SharedViews: &shared,
+		DraftRevision: 1, Name: identity.Name, Definition: &definitions, Modules: &modules, SharedViews: &shared,
 	})
 	must(t, err)
 	first, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
@@ -66,7 +66,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 
 	definitions.Fields[0].Name = "新版配置字段"
 	draft, err = repo.SaveTemplateDraft(ctx, owner, identity.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: identity.Name, SpaceConfiguration: &definitions,
+		DraftRevision: draft.DraftRevision, Name: identity.Name, Definition: &definitions,
 	})
 	must(t, err)
 	second, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

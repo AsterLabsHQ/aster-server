@@ -125,7 +125,7 @@ func explainTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string
 		issues = append(issues, detail)
 		seen[key] = true
 	}
-	if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, draft.SpaceID, contents.definition, add); err != nil {
+	if err := collectProjectTemplatePublicationIssues(ctx, tx, tenantID, draft.SpaceID, contents.definition, add); err != nil {
 		return nil, false, err
 	}
 	if err := collectProjectTemplateSectionIssues(ctx, tx, tenantID, draft.SpaceID, contents, add); err != nil {

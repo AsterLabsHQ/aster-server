@@ -31,7 +31,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID})
 		must(t, err)
-		definitions := sampleSpaceConfiguration()
+		definitions := sampleProjectDefinition()
 		definitions.Types[0].Name = typeName
 		draft, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
 			BaseProjectRevision: 1, Configuration: definitions,
@@ -128,8 +128,8 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	_, err = repo.PreviewProjectTemplateCapture(ctx, foreign, firstSource.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	original := preview(owner, firstSource.ID)
-	if original.SourceProjectConfigRevision != sourceConfig.Revision || original.SpaceConfiguration == nil ||
-		original.SpaceConfiguration.Types[0].Name != "已发布的缺陷" || len(original.Configuration.Modules) != 1 ||
+	if original.SourceProjectConfigRevision != sourceConfig.Revision || original.Definition == nil ||
+		original.Definition.Types[0].Name != "已发布的缺陷" || len(original.Configuration.Modules) != 1 ||
 		original.Configuration.Modules[0].DefaultViewID != shared.ID || len(original.SharedViews) != 1 ||
 		original.SharedViews[0].SourceID != shared.ID || original.SharedViews[0].Name != shared.Name {
 		t.Fatalf("capture preview included an unpublished or source-only object or lost a portable reference: %+v", original)
@@ -176,7 +176,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	draft, err := repo.TemplateDraft(ctx, owner, created.ID)
 	must(t, err)
 	if draft.ProjectID != firstSource.ID || draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision ||
-		!reflect.DeepEqual(draft.Configuration, fresh.Configuration) || !reflect.DeepEqual(draft.SpaceConfiguration, fresh.SpaceConfiguration) ||
+		!reflect.DeepEqual(draft.Configuration, fresh.Configuration) || !reflect.DeepEqual(draft.Definition, fresh.Definition) ||
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("saved draft diverged from preview: draft=%+v preview=%+v", draft, fresh)
 	}
@@ -199,7 +199,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	// A template's definition has no revision of its own; the draft revision tracks edits.
-	if draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision || !reflect.DeepEqual(draft.SpaceConfiguration, fresh.SpaceConfiguration) ||
+	if draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision || !reflect.DeepEqual(draft.Definition, fresh.Definition) ||
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("editing a template without recapture changed its origin: %+v", draft)
 	}
@@ -211,10 +211,10 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	first, err := repo.TemplateRelease(ctx, owner, created.ID, published.Revision)
 	must(t, err)
 	if first.SourceProjectID != firstSource.ID || first.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision ||
-		!reflect.DeepEqual(first.Configuration, fresh.Configuration) || !reflect.DeepEqual(first.SpaceConfiguration, fresh.SpaceConfiguration) ||
+		!reflect.DeepEqual(first.Configuration, fresh.Configuration) || !reflect.DeepEqual(first.Definition, fresh.Definition) ||
 		!reflect.DeepEqual(first.SharedViews, fresh.SharedViews) {
 		t.Fatalf("stored release did not preserve captured history: config changed=%v definition changed=%v views changed=%v",
-			!reflect.DeepEqual(first.Configuration, fresh.Configuration), !reflect.DeepEqual(first.SpaceConfiguration, fresh.SpaceConfiguration),
+			!reflect.DeepEqual(first.Configuration, fresh.Configuration), !reflect.DeepEqual(first.Definition, fresh.Definition),
 			!reflect.DeepEqual(first.SharedViews, fresh.SharedViews))
 	}
 	memberRelease, err := repo.TemplateRelease(ctx, spaceMember, created.ID, first.Revision)
@@ -255,7 +255,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	second, err := repo.PublishTemplateDraft(ctx, owner, created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	if second.Revision != first.Revision+1 || second.SourceProjectID != secondSource.ID || second.SourceProjectConfigRevision != secondFresh.SourceProjectConfigRevision ||
-		second.SpaceConfiguration == nil || second.SpaceConfiguration.Types[0].Name != "第二个项目定义" {
+		second.Definition == nil || second.Definition.Types[0].Name != "第二个项目定义" {
 		t.Fatalf("new immutable release lost recapture provenance: %+v", second)
 	}
 	stillFirst, err := repo.TemplateRelease(ctx, owner, created.ID, first.Revision)
@@ -268,7 +268,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	secondAsOtherAdmin, err := repo.TemplateRelease(ctx, otherAdmin, created.ID, second.Revision)
 	must(t, err)
 	if firstAsOtherAdmin.SourceProjectID != firstSource.ID || firstAsOtherAdmin.SourceProjectConfigRevision != first.SourceProjectConfigRevision ||
-		secondAsOtherAdmin.SourceProjectID != "" || secondAsOtherAdmin.SourceProjectConfigRevision != 0 || secondAsOtherAdmin.SpaceConfiguration == nil {
+		secondAsOtherAdmin.SourceProjectID != "" || secondAsOtherAdmin.SourceProjectConfigRevision != 0 || secondAsOtherAdmin.Definition == nil {
 		t.Fatalf("template administration exposed provenance without per-release source access: first=%+v second=%+v", firstAsOtherAdmin, secondAsOtherAdmin)
 	}
 	clone, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "使用采集首版的项目", SpaceID: space.ID,
@@ -300,7 +300,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		must(t, err)
 		if priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorRelease.SourceProjectID != firstSource.ID || priorRelease.SourceProjectConfigRevision != sourceConfig.Revision ||
-			priorDraft.SpaceConfiguration == nil || priorRelease.SpaceConfiguration == nil || len(priorRelease.SharedViews) != 1 {
+			priorDraft.Definition == nil || priorRelease.Definition == nil || len(priorRelease.SharedViews) != 1 {
 			t.Fatalf("independent capture lacked source provenance or portable contents before demotion: draft=%+v release=%+v", priorDraft, priorRelease)
 		}
 

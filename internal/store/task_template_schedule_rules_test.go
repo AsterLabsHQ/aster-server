@@ -39,13 +39,13 @@ func TestNormalizeTaskTemplateScheduleRules(t *testing.T) {
 }
 
 func TestTaskTemplateScheduleRulePublicationGraph(t *testing.T) {
-	parent := SpaceType{WorkflowIDs: []string{"delivery"}}
-	flow := SpaceNodeFlow{
-		Nodes:         []SpaceWorkflowNode{{ID: "before"}, {ID: "review"}, {ID: "ship", Milestone: true}},
-		Edges:         []SpaceNodeEdge{{From: "before", To: "review"}},
-		ScheduleRules: []SpaceNodeScheduleRule{{SourceNodeID: "review", TargetNodeID: "ship", SourceDate: "finish", TargetDate: "finish"}},
+	parent := ProjectWorkItemType{WorkflowIDs: []string{"delivery"}}
+	flow := ProjectNodeFlow{
+		Nodes:         []ProjectWorkflowNode{{ID: "before"}, {ID: "review"}, {ID: "ship", Milestone: true}},
+		Edges:         []ProjectNodeEdge{{From: "before", To: "review"}},
+		ScheduleRules: []ProjectNodeScheduleRule{{SourceNodeID: "review", TargetNodeID: "ship", SourceDate: "finish", TargetDate: "finish"}},
 	}
-	workflows := map[string]SpaceWorkflow{"delivery": {ID: "delivery", NodeFlow: &flow}}
+	workflows := map[string]ProjectWorkflow{"delivery": {ID: "delivery", NodeFlow: &flow}}
 	template := TaskTemplate{ParentWorkflowID: "delivery", Items: []TaskTemplateItem{{ID: "author"}, {ID: "deliver", DependsOn: []string{"author"}}}}
 	nodeToTask := TaskTemplateScheduleRule{Source: TaskTemplateScheduleEndpoint{NodeID: "ship"}, Target: TaskTemplateScheduleEndpoint{TaskItemID: "author"}, SourceDate: "finish", TargetDate: "start"}
 	taskToNode := TaskTemplateScheduleRule{Source: TaskTemplateScheduleEndpoint{TaskItemID: "deliver"}, Target: TaskTemplateScheduleEndpoint{NodeID: "before"}, SourceDate: "finish", TargetDate: "finish"}
@@ -76,7 +76,7 @@ func TestImportedTaskTemplateScheduleRulesKeepLocalIDs(t *testing.T) {
 		SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 2,
 	}}}
 	imported := rewriteImportedTemplateTasks(original, "imported", "导入任务模板", func(kind, id string) string {
-		if kind == spaceDefinitionWorkflow && id == "delivery" {
+		if kind == projectDefinitionWorkflow && id == "delivery" {
 			return "delivery-copy"
 		}
 		return id

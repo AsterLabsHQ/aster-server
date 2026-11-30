@@ -25,7 +25,7 @@ func (draft projectTemplateDraftState) preview(ctx context.Context, tx *sql.Tx, 
 		}
 	}
 	config, space, views := contents.preview(true)
-	return ProjectTemplateDraft{ProjectTemplateDraftSummary: draft.ProjectTemplateDraftSummary, Configuration: config, SpaceConfiguration: space, SharedViews: views}, nil
+	return ProjectTemplateDraft{ProjectTemplateDraftSummary: draft.ProjectTemplateDraftSummary, Configuration: config, Definition: space, SharedViews: views}, nil
 }
 
 type storedProjectTemplateRelease struct {
@@ -45,7 +45,7 @@ func (stored storedProjectTemplateRelease) preview(ctx context.Context, tx *sql.
 
 func (stored storedProjectTemplateRelease) previewContents(contents *projectTemplateContents, includeRestricted bool) ProjectTemplateRelease {
 	release := stored.ProjectTemplateRelease
-	release.Configuration, release.SpaceConfiguration, release.SharedViews = contents.preview(includeRestricted)
+	release.Configuration, release.Definition, release.SharedViews = contents.preview(includeRestricted)
 	return release
 }
 
@@ -242,7 +242,7 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 			return ProjectTemplateRelease{}, err
 		}
 		preview, definition, views := contents.preview(true)
-		return ProjectTemplateRelease{Template: metadata, Configuration: preview, SpaceConfiguration: definition, SharedViews: views}, tx.Commit()
+		return ProjectTemplateRelease{Template: metadata, Configuration: preview, Definition: definition, SharedViews: views}, tx.Commit()
 	}
 	root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, false, false)
 	if err != nil {

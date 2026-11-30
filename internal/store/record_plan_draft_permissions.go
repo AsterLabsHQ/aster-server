@@ -8,33 +8,33 @@ import (
 
 // A nil policy retains the ordinary plan permissions. An empty configured
 // policy intentionally reserves editing and publishing for project admins.
-type SpacePlanDraftPermissions struct {
+type ProjectPlanDraftPermissions struct {
 	EditRoleIDs    []string `json:"editRoleIds,omitempty"`
 	PublishRoleIDs []string `json:"publishRoleIds,omitempty"`
 }
 
-func normalizeSpacePlanDraftPermissions(flow *SpaceNodeFlow) error {
+func normalizeProjectPlanDraftPermissions(flow *ProjectNodeFlow) error {
 	policy := flow.PlanDraftPermissions
 	if policy == nil {
 		return nil
 	}
-	if !validSpaceIDs(policy.EditRoleIDs, 80) || !validSpaceIDs(policy.PublishRoleIDs, 80) {
+	if !validDefinitionIDs(policy.EditRoleIDs, 80) || !validDefinitionIDs(policy.PublishRoleIDs, 80) {
 		return invalid("invalid_plan_draft_permissions", "计划表草稿权限须使用有效且不重复的流程角色")
 	}
-	flow.PlanDraftPermissions = &SpacePlanDraftPermissions{
+	flow.PlanDraftPermissions = &ProjectPlanDraftPermissions{
 		EditRoleIDs: slices.Sorted(slices.Values(policy.EditRoleIDs)), PublishRoleIDs: slices.Sorted(slices.Values(policy.PublishRoleIDs)),
 	}
 	return nil
 }
 
-func validateSpacePlanDraftRoles(policy *SpacePlanDraftPermissions, boundRoles map[string]bool) error {
+func validateProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, boundRoles map[string]bool) error {
 	if policy != nil && (!planDraftRolesAllowed(policy.EditRoleIDs, boundRoles) || !planDraftRolesAllowed(policy.PublishRoleIDs, boundRoles)) {
 		return invalid("invalid_plan_draft_permissions", "计划表草稿角色须绑定到使用该流程的工作项类型")
 	}
 	return nil
 }
 
-func validateDefinedSpacePlanDraftRoles(policy *SpacePlanDraftPermissions, roles map[string]SpaceRole) error {
+func validateDefinedProjectPlanDraftRoles(policy *ProjectPlanDraftPermissions, roles map[string]ProjectRoleDefinition) error {
 	if policy == nil {
 		return nil
 	}
@@ -50,7 +50,7 @@ func planDraftRolesAllowed(roleIDs []string, boundRoles map[string]bool) bool {
 	return !slices.ContainsFunc(roleIDs, func(id string) bool { return !boundRoles[id] })
 }
 
-func configuredRecordPlanDraftPermissions(flow *recordFlowSnapshot) *SpacePlanDraftPermissions {
+func configuredRecordPlanDraftPermissions(flow *recordFlowSnapshot) *ProjectPlanDraftPermissions {
 	if flow == nil || flow.NodeFlow == nil {
 		return nil
 	}

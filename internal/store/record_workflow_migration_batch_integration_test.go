@@ -16,7 +16,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "批量流程升级空间")
 	must(t, err)
-	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, batchWorkflowMigrationConfiguration())
+	v1 := publishDefinitionFixture(t, repo, owner, space.ID, batchWorkflowMigrationConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "工作项流程迁移", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
@@ -59,15 +59,15 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	v2Config := v1.Configuration
 	graph := v2Config.Workflows[0].NodeFlow
 	graph.Nodes[1].ID, graph.Nodes[1].Name = "quality-review", "新版会签"
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{
 		ID: "validate-evidence", Name: "核对验证记录", Completion: "any", RoleIDs: []string{"lead"}, FormID: "evidence-form",
 	})
-	graph.Edges = []store.SpaceNodeEdge{{From: "intake", To: "validate-evidence"}, {From: "validate-evidence", To: "quality-review"}}
+	graph.Edges = []store.ProjectNodeEdge{{From: "intake", To: "validate-evidence"}, {From: "validate-evidence", To: "quality-review"}}
 	statusWorkflow := &v2Config.Workflows[1]
 	statusWorkflow.Statuses[1] = store.WorkflowStatus{ID: "validation", Name: "待验证", Category: "in_progress"}
-	statusWorkflow.Transitions = []store.SpaceWorkflowTransition{{From: "open", To: "validation"}, {From: "validation", To: "closed"}}
-	v2 := publishAccessPolicyRelease(t, repo, owner, space.ID, v2Config)
-	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, beforeAdoption.Revision, v2.Revision)
+	statusWorkflow.Transitions = []store.ProjectWorkflowTransition{{From: "open", To: "validation"}, {From: "validation", To: "closed"}}
+	v2 := publishDefinitionFixture(t, repo, owner, space.ID, v2Config)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, beforeAdoption.Revision, v2.Revision)
 	must(t, err)
 
 	input := store.RecordWorkflowMigrationInput{
@@ -190,38 +190,38 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}
 }
 
-func batchWorkflowMigrationConfiguration() store.SpaceConfiguration {
-	return store.SpaceConfiguration{
+func batchWorkflowMigrationConfiguration() store.ProjectDefinition {
+	return store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "delivery", Key: "delivery", Name: "交付事项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "evidence"}},
+		Types: []store.ProjectWorkItemType{
+			{ID: "delivery", Key: "delivery", Name: "交付事项", FieldBindings: []store.ProjectFieldBinding{{FieldID: "evidence"}},
 				RoleIDs: []string{"lead", "qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"},
 			{ID: "issue", Key: "issue", Name: "缺陷", WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow"},
 		},
-		Fields: []store.SpaceField{{ID: "evidence", Key: "evidence", Name: "验证记录", Kind: "text"}},
-		Roles: []store.SpaceRole{
+		Fields: []store.ProjectField{{ID: "evidence", Key: "evidence", Name: "验证记录", Kind: "text"}},
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "lead", Key: "lead", Name: "负责人"},
 			{ID: "qa", Key: "qa", Name: "验证人", Multiple: true},
 		},
-		Workflows: []store.SpaceWorkflow{
+		Workflows: []store.ProjectWorkflow{
 			{ID: "delivery-flow", Key: "delivery-flow", Name: "交付流程", InitialStatusID: "draft", Statuses: []store.WorkflowStatus{
 				{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "building", Name: "处理中", Category: "in_progress"},
 				{ID: "released", Name: "已交付", Category: "done"},
-			}, NodeFlow: &store.SpaceNodeFlow{
+			}, NodeFlow: &store.ProjectNodeFlow{
 				StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
-				Nodes: []store.SpaceWorkflowNode{
+				Nodes: []store.ProjectWorkflowNode{
 					{ID: "intake", Name: "受理", Completion: "any", RoleIDs: []string{"lead"}},
 					{ID: "review", Name: "会签", Completion: "all", RoleIDs: []string{"qa"}},
 				},
-				Edges: []store.SpaceNodeEdge{{From: "intake", To: "review"}},
+				Edges: []store.ProjectNodeEdge{{From: "intake", To: "review"}},
 			}},
 			{ID: "issue-flow", Key: "issue-flow", Name: "缺陷流程", InitialStatusID: "open", Statuses: []store.WorkflowStatus{
 				{ID: "open", Name: "待处理", Category: "todo"}, {ID: "reviewing", Name: "验证中", Category: "in_progress"},
 				{ID: "closed", Name: "已关闭", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "reviewing"}, {From: "reviewing", To: "closed"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "open", To: "reviewing"}, {From: "reviewing", To: "closed"}}},
 		},
-		Forms: []store.SpaceForm{{ID: "evidence-form", Key: "evidence-form", Name: "验证记录表单", TypeID: "delivery",
-			Context: "transition", Fields: []store.SpaceFormField{{FieldID: "evidence", Required: true}}}},
+		Forms: []store.ProjectForm{{ID: "evidence-form", Key: "evidence-form", Name: "验证记录表单", TypeID: "delivery",
+			Context: "transition", Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}}}},
 	}
 }
 
@@ -232,7 +232,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, owner, "流程分组空间")
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
-	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	v1 := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "流程分组项目", SpaceID: space.ID,
 	}, v1.Revision)
@@ -317,18 +317,18 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 		}
 	}
 
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{
 		ID: "new-review", Name: "新增评审", Completion: "any", RoleIDs: []string{"lead"},
-		Conclusion: &store.SpaceNodeConclusion{
+		Conclusion: &store.ProjectNodeConclusion{
 			Comment: store.NodeConclusionCommentNone,
-			Options: []store.SpaceNodeConclusionOption{
+			Options: []store.ProjectNodeConclusionOption{
 				{ID: "pass", Name: "通过", Outcome: store.NodeConclusionPassed},
 				{ID: "fail", Name: "未通过", Outcome: store.NodeConclusionFailed},
 			},
 			RequirePass: true,
 		},
 	})
-	graph.Edges = []store.SpaceNodeEdge{{From: "intake", To: "new-review"}}
+	graph.Edges = []store.ProjectNodeEdge{{From: "intake", To: "new-review"}}
 	v3, err := publishProjectDefinition(ctx, repo, owner, project.ID, definition)
 	must(t, err)
 	input = store.RecordWorkflowMigrationInput{ExpectedConfigRevision: v3.Revision, Records: records[2:3]}

@@ -9,12 +9,12 @@ import (
 	"slices"
 )
 
-const maxSpaceConfigurationBytes = 1 << 20
+const maxProjectDefinitionBytes = 1 << 20
 
 // loadProjectDefinition returns the definition a project configuration revision runs on. Every
 // revision stores its own copy: the project owns its definition and nothing upstream changes it.
-func loadProjectDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (SpaceConfiguration, error) {
-	var definition SpaceConfiguration
+func loadProjectDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (ProjectDefinition, error) {
+	var definition ProjectDefinition
 	var snapshot []byte
 	err := tx.QueryRowContext(ctx, `SELECT definition FROM project_config_revisions
 		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`, tenantID, projectID, revision).Scan(&snapshot)
@@ -33,9 +33,9 @@ func loadProjectDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID 
 
 // materializeProjectDefinition projects a definition onto the runtime read model of a project
 // configuration: types with their bound fields and default workflow, and the relations.
-func materializeProjectDefinition(definition SpaceConfiguration) ProjectConfig {
-	fields := indexBy(definition.Fields, func(field SpaceField) string { return field.ID })
-	workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
+	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
+	workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	config := ProjectConfig{Modules: []Module{}, Types: make([]Type, 0, len(definition.Types)), Relations: slices.Clone(definition.Relations)}
 	for _, kind := range definition.Types {
 		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled, Visibility: kind.Visibility,
@@ -60,16 +60,16 @@ func materializeProjectDefinition(definition SpaceConfiguration) ProjectConfig {
 	return config
 }
 
-// validateSpacePublicationInScope validates a definition before it is published, including its
+// validateProjectPublicationInScope validates a definition before it is published, including its
 // references to the space's permission groups.
-func validateSpacePublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft SpaceConfiguration) error {
-	if err := validateSpacePublication(draft); err != nil {
+func validateProjectPublicationInScope(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
+	if err := validateProjectPublication(draft); err != nil {
 		return err
 	}
 	return validateSpacePermissionGroupReferences(ctx, tx, tenantID, spaceID, draft)
 }
 
-func validateSpacePermissionGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft SpaceConfiguration) error {
+func validateSpacePermissionGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, draft ProjectDefinition) error {
 	if err := validateSpaceActionPolicyGroups(ctx, tx, tenantID, spaceID, draft); err != nil {
 		return err
 	}

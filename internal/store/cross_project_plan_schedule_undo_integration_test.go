@@ -16,8 +16,8 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "联合排期撤回")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "undo-task", Key: "undo-task", Name: "排期任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "undo-task", Key: "undo-task", Name: "排期任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

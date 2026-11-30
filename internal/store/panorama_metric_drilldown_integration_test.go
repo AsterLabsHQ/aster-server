@@ -26,12 +26,12 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, "来源空间 "+prefix)
 		must(t, err)
-		work := store.SpaceType{ID: "issue", Key: "issue", Name: "交付项", RoleIDs: []string{"review"}, FieldBindings: []store.SpaceFieldBinding{
+		work := store.ProjectWorkItemType{ID: "issue", Key: "issue", Name: "交付项", RoleIDs: []string{"review"}, FieldBindings: []store.ProjectFieldBinding{
 			{FieldID: "phase"}, {FieldID: "effort"}, {FieldID: "enabled"}, {FieldID: "secret", ReadRoleIDs: []string{"review"}},
 		}}
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{Revision: 1,
-			Types: []store.SpaceType{work, {ID: "private", Key: "private", Name: "私有交付项", Visibility: "participants"}},
-			Fields: []store.SpaceField{
+		release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{Revision: 1,
+			Types: []store.ProjectWorkItemType{work, {ID: "private", Key: "private", Name: "私有交付项", Visibility: "participants"}},
+			Fields: []store.ProjectField{
 				{ID: "phase", Key: "phase", Name: "阶段", Kind: "select", Options: []store.Option{
 					{ID: prefix + "-pending", Label: "待处理"}, {ID: prefix + "-done", Label: "已完成"},
 				}},
@@ -39,7 +39,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 				{ID: "enabled", Key: "enabled", Name: "已评审", Kind: "boolean"},
 				{ID: "secret", Key: "secret", Name: "内部记录", Kind: "text"},
 			},
-			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审者"}},
+			Roles: []store.ProjectRoleDefinition{{ID: "review", Key: "review", Name: "评审者"}},
 		})
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)

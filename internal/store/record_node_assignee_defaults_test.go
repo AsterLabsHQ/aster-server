@@ -8,7 +8,7 @@ import (
 )
 
 func TestNodeAssigneeDefaultUnionIsBoundedWithoutMutatingBindings(t *testing.T) {
-	node := SpaceWorkflowNode{AssigneeMode: NodeAssigneeModeDirect, AssigneeDefaults: &NodeAssigneeDefaults{
+	node := ProjectWorkflowNode{AssigneeMode: NodeAssigneeModeDirect, AssigneeDefaults: &NodeAssigneeDefaults{
 		Mode: NodeAssigneeDefaultsUnion,
 		Rules: []NodeAssigneeDefaultRule{
 			{BusinessLineKey: "delivery", BindingKey: "one"}, {BusinessLineKey: "delivery", BindingKey: "two"},

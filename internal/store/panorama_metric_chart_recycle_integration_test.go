@@ -21,8 +21,8 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	foreign := otherTenantAdmin(t, db)
 	space, err := repo.CreateSpace(ctx, owner, "指标图表回收空间")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{
-		Revision: 1, Types: []store.SpaceType{{ID: "work", Key: "work", Name: "工作项"}},
+	release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "指标图表回收来源", SpaceID: space.ID}, release.Revision)

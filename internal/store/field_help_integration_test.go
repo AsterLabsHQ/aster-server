@@ -23,10 +23,10 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	const currentHelp = "根据发布窗口选择处理顺序。"
 	const restrictedHelp = "仅验证人员填写的说明。"
 	const restrictedChildHelp = "填入可供验证的证据链接。"
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
 	definition.Fields[0].HelpText = strings.Repeat("字", 501)
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, definition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_help_text")
 
 	definition.Fields[0].HelpText = "  " + initialHelp + "\n"
@@ -34,7 +34,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	definition.Fields[1].Kind = "compound"
 	definition.Fields[1].Children = []store.CompoundFieldChild{{ID: "proof", Name: "证据网址", Kind: "url", HelpText: " " + restrictedChildHelp + " "}}
 	definition.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	first := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "已采用字段说明", SpaceID: space.ID}, first.Revision)
 	must(t, err)
@@ -86,12 +86,12 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		}
 	}
 	assertForms(initialHelp)
-	definition, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	definition, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	definition.Fields[0].HelpText = currentHelp
-	second := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	second := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	assertForms(initialHelp)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	assertForms(currentHelp)
 
@@ -105,7 +105,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		t.Helper()
 		definition.Fields[0].HelpText = helpText
 		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: draftRevision, Name: template.Name, SpaceConfiguration: &definition,
+			DraftRevision: draftRevision, Name: template.Name, Definition: &definition,
 		})
 		must(t, err)
 		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

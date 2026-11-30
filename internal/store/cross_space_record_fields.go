@@ -51,12 +51,12 @@ func checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx, actor Princi
 	if err != nil {
 		return err
 	}
-	kind, err := configuredSpaceType(definition, record.TypeID)
+	kind, err := configuredProjectType(definition, record.TypeID)
 	if err != nil {
 		return maskCrossSpaceLinkMissing(err)
 	}
 	if crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)[guard.FieldID] != relationID ||
-		!slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+		!slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
 			return field.ID == guard.FieldID && field.applies(crossSpaceFieldDetail, record.flowKey)
 		}) {
 		return crossSpaceLinkUnavailable()
@@ -188,7 +188,7 @@ func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Pri
 	return tx.Commit()
 }
 
-func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind SpaceType, workflowID string,
+func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind ProjectWorkItemType, workflowID string,
 	values map[string][]CrossSpaceFieldValue, expectedRevision *int64, attachment *resolvedCrossSpaceViewAttachment) ([]CreateCrossSpaceRecordLinkInput, error) {
 	var links []CreateCrossSpaceRecordLinkInput
 	if attachment != nil {
@@ -207,7 +207,7 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 	if expectedRevision != nil && *expectedRevision != snapshot.Revision {
 		return nil, conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新表单并重新选择")
 	}
-	fields := indexBy(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) string { return field.ID })
+	fields := indexBy(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) string { return field.ID })
 	bindings := crossSpaceFieldRelationIDs(snapshot.Bindings, kind.ID)
 	for id := range values {
 		if field, ok := fields[id]; !ok || !field.applies("create", workflowID) {
@@ -254,8 +254,8 @@ func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind 
 	return links, nil
 }
 
-func hasRequiredCrossSpaceField(kind SpaceType, workflowID string) bool {
-	return slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+func hasRequiredCrossSpaceField(kind ProjectWorkItemType, workflowID string) bool {
+	return slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
 		return field.RequiredOnCreate && field.applies("create", workflowID)
 	})
 }

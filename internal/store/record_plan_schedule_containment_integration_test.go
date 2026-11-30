@@ -20,10 +20,10 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "执行任务", IsTask: true},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "执行任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
 	)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点与任务联动排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)

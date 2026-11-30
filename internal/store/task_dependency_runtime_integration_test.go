@@ -21,7 +21,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	config.Types[0].IsTask = true
 	config.Types[1].IsTask = true
 	config.Workflows[0].NodeFlow.Nodes[1].FormID = "evidence-form"
-	v1 := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
+	v1 := publishDefinitionFixture(t, repo, actor, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "任务依赖运行项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
@@ -124,8 +124,8 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	v2Config := v1.Configuration
 	v2Config.Workflows[1].Name = "新版缺陷流程"
 	reviseWorkflow(&v2Config.Workflows[1])
-	v2 := publishAccessPolicyRelease(t, repo, actor, space.ID, v2Config)
-	adopted, err := adoptDefinition(ctx, repo, actor, project.ID, beforeAdoption.Revision, v2.Revision)
+	v2 := publishDefinitionFixture(t, repo, actor, space.ID, v2Config)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, beforeAdoption.Revision, v2.Revision)
 	must(t, err)
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,

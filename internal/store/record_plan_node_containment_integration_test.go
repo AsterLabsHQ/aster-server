@@ -19,11 +19,11 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "只读参考工序", IsTask: true,
+		store.ProjectWorkItemType{ID: "locked-task", Key: "locked-task", Name: "只读参考工序", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限工序", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限工序", IsTask: true, Visibility: "participants"},
 	)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "节点覆盖计划", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

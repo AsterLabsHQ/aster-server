@@ -26,11 +26,11 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	native := sampleSpaceConfiguration()
+	native := sampleProjectDefinition()
 	native.Revision = 1
-	native, err = saveSpaceDefinitionDraft(ctx, repo, sourceAdmin, source.ID, native)
+	native, err = saveDefinitionFixtureDraft(ctx, repo, sourceAdmin, source.ID, native)
 	must(t, err)
-	nativeRelease, err := publishSpaceDefinition(ctx, repo, sourceAdmin, source.ID, native.Revision)
+	nativeRelease, err := publishDefinitionFixtureDraft(ctx, repo, sourceAdmin, source.ID, native.Revision)
 	must(t, err)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sourceAdmin, store.CreateProjectInput{Name: "研发需求项目", SpaceID: source.ID}, nativeRelease.Revision)
 	must(t, err)
@@ -38,12 +38,12 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		Name: "交付生命周期模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
-	independent := sampleSpaceConfiguration()
+	independent := sampleProjectDefinition()
 	independent.Types[0].ReadGroupIDs = []string{group.ID}
 	saveTemplate := func(revision int64) store.ProjectTemplateDraft {
 		t.Helper()
 		draft, err := repo.SaveTemplateDraft(ctx, targetAdmin, template.ID, store.SaveProjectTemplateDraftInput{
-			Name: template.Name, DraftRevision: revision, SpaceConfiguration: &independent,
+			Name: template.Name, DraftRevision: revision, Definition: &independent,
 		})
 		must(t, err)
 		return draft

@@ -21,9 +21,9 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	app := store.Principal{TenantID: admin.TenantID, AppID: "comment-app", InstallationID: "comment-installation"}
 	space, err := repo.CreateSpace(ctx, admin, "评论验收空间")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "review", Key: "review", Name: "讨论工作项"},
 			{ID: "private", Key: "private", Name: "仅参与者可见", Visibility: "participants"},
 		},

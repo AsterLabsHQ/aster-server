@@ -9,20 +9,20 @@ import (
 
 func TestMergeTemplateUpgradeDefinitionConflicts(t *testing.T) {
 	makeContents := func(name string, restricted bool, retainedField bool) projectTemplateContents {
-		config := SpaceConfiguration{
-			Types: []SpaceType{{ID: "issue", Name: "Issue", FieldBindings: []SpaceFieldBinding{{FieldID: "severity"}}}},
-			Workflows: []SpaceWorkflow{{ID: "lifecycle", NodeFlow: &SpaceNodeFlow{
-				Nodes: []SpaceWorkflowNode{
+		config := ProjectDefinition{
+			Types: []ProjectWorkItemType{{ID: "issue", Name: "Issue", FieldBindings: []ProjectFieldBinding{{FieldID: "severity"}}}},
+			Workflows: []ProjectWorkflow{{ID: "lifecycle", NodeFlow: &ProjectNodeFlow{
+				Nodes: []ProjectWorkflowNode{
 					{ID: "review", Name: name, Restricted: restricted},
 					{ID: "finish", Name: "Finish"},
 				},
 			}}},
-			Fields: []SpaceField{{ID: "severity", Name: "Severity", Kind: "select",
+			Fields: []ProjectField{{ID: "severity", Name: "Severity", Kind: "select",
 				Options: []Option{{ID: "critical", Label: "Critical"}, {ID: "major", Label: "Major"}}}},
 		}
 		if retainedField {
-			config.Fields = append(config.Fields, SpaceField{ID: "legacy", Name: "Previously used field", Kind: "text"})
-			config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, SpaceFieldBinding{FieldID: "legacy"})
+			config.Fields = append(config.Fields, ProjectField{ID: "legacy", Name: "Previously used field", Kind: "text"})
+			config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, ProjectFieldBinding{FieldID: "legacy"})
 		}
 		return projectTemplateContentsFor(config, nil, nil, nil, nil, nil)
 	}
@@ -93,7 +93,7 @@ func TestMergeTemplateUpgradeOrderAndContent(t *testing.T) {
 		for _, id := range ids {
 			modules = append(modules, Module{ID: id, Name: id})
 		}
-		return projectTemplateContentsFor(SpaceConfiguration{}, modules, nil, nil, nil, nil)
+		return projectTemplateContentsFor(ProjectDefinition{}, modules, nil, nil, nil, nil)
 	}
 	base := makeContents("a", "b", "c")
 	local := makeContents("b", "a", "local", "c")

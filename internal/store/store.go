@@ -249,8 +249,8 @@ func redactUnscopedFieldMetadata(fields []Field) []Field {
 	return fields
 }
 
-func redactRestrictedDefinitionData(definition *SpaceConfiguration) {
-	redactSpaceNodeResources(definition)
+func redactRestrictedDefinitionData(definition *ProjectDefinition) {
+	redactProjectNodeResources(definition)
 	definition.TaskResources = nil
 	definition.AggregateFields = nil
 	definition.Workflows = slices.Clone(definition.Workflows)

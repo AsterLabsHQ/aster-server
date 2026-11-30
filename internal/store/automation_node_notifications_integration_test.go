@@ -26,11 +26,11 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	graph := configuration.Workflows[0].NodeFlow
 	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	graph.Nodes[1].AssigneeMode = store.NodeAssigneeModeRoleScope
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{
 		ID: "publish", Name: "受限发布", Completion: "any", RoleIDs: []string{"lead"}, Restricted: true,
 	})
-	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "review", To: "publish"})
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
+	graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "review", To: "publish"})
+	release := publishDefinitionFixture(t, repo, owner, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "节点通知配置", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -208,13 +208,13 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	migrating := create("完成后升级流程版本")
 	act(owner, migrating.ID, "intake", "confirm", "")
 	oldEvent := statusAutomationEventID(t, db, owner, project, read(migrating.ID), completed)
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
-	newRelease := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+	newRelease := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	config, err = adoptDefinition(ctx, repo, owner, project.ID, config.Revision, newRelease.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
 		RecordID: migrating.ID, ExpectedRevision: read(migrating.ID).Revision, TargetWorkflowID: "delivery-flow",

@@ -14,7 +14,7 @@ func recordNodeWorkTimeRequired() error {
 	return conflict(recordNodeWorkTimeRequiredCode, "完成此节点前须先登记本轮实际工时")
 }
 
-func (access recordAccess) requireRecordNodeWorkTime(ctx context.Context, recordID string, node SpaceWorkflowNode, attempt int) error {
+func (access recordAccess) requireRecordNodeWorkTime(ctx context.Context, recordID string, node ProjectWorkflowNode, attempt int) error {
 	if !node.RequireActualWorkTime {
 		return nil
 	}

@@ -19,7 +19,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	configuration := recordFlowTestConfiguration()
 	issue, child := &configuration.Types[0], &configuration.Types[2]
-	condition := []store.SpaceFormCondition{{FieldID: "switch", Equals: json.RawMessage(`true`)}}
+	condition := []store.ProjectFormCondition{{FieldID: "switch", Equals: json.RawMessage(`true`)}}
 	issue.CreateFormID = "issue-role-create"
 	issue.FieldBindings[3].WriteRoleIDs = []string{"qa"}
 	issue.WorkflowSelectionRules = []store.WorkflowSelectionRule{{ID: "urgent", WorkflowID: "hotfix", Conditions: condition}}
@@ -32,9 +32,9 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	child.CreateFormID = "task-role-create"
 	child.RoleDefaultRules = []store.RoleDefaultRule{{ID: "child-qa", RoleID: "qa", BindingKey: "quality-team"}}
 	configuration.Forms = append(configuration.Forms,
-		store.SpaceForm{ID: issue.CreateFormID, Key: issue.CreateFormID, Name: "缺陷创建", TypeID: issue.ID, Context: "create",
-			Fields: []store.SpaceFormField{{FieldID: "severity"}}, RequiredRoleIDs: []string{"qa"}},
-		store.SpaceForm{ID: child.CreateFormID, Key: child.CreateFormID, Name: "工序创建", TypeID: child.ID, Context: "create",
+		store.ProjectForm{ID: issue.CreateFormID, Key: issue.CreateFormID, Name: "缺陷创建", TypeID: issue.ID, Context: "create",
+			Fields: []store.ProjectFormField{{FieldID: "severity"}}, RequiredRoleIDs: []string{"qa"}},
+		store.ProjectForm{ID: child.CreateFormID, Key: child.CreateFormID, Name: "工序创建", TypeID: child.ID, Context: "create",
 			RequiredRoleIDs: []string{"qa"}},
 	)
 	taskTemplates := []store.TaskTemplate{{ID: "quality-pack", Name: "验证工序", ParentTypeID: issue.ID, Items: []store.TaskTemplateItem{
@@ -43,7 +43,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "可移植人员模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration, TaskTemplates: &taskTemplates,
+		DraftRevision: 1, Name: template.Name, Definition: &configuration, TaskTemplates: &taskTemplates,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

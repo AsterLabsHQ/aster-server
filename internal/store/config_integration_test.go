@@ -61,7 +61,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 			content.Relations[i].SourceMax = &one
 		}
 	}
-	_, err = publishLegacyConfig(ctx, repo, actor, store.DemoProjectID, content)
+	_, err = publishRuntimeTypeFixture(ctx, repo, actor, store.DemoProjectID, content)
 	requireStatus(t, err, http.StatusConflict)
 
 	source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
@@ -88,12 +88,12 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	requirement.Workflow.Transitions = []store.WorkflowTransition{
 		{From: "review", To: "development"}, {From: "development", To: "released"}, {From: "released", To: "backlog"},
 	}
-	published, err := publishLegacyConfig(ctx, repo, actor, source.ID, version1)
+	published, err := publishRuntimeTypeFixture(ctx, repo, actor, source.ID, version1)
 	must(t, err)
 	if published.Revision != 2 {
 		t.Fatalf("expected revision 2, got %d", published.Revision)
 	}
-	_, err = publishLegacyConfig(ctx, repo, actor, source.ID, version1)
+	_, err = publishRuntimeTypeFixture(ctx, repo, actor, source.ID, version1)
 	requireStatus(t, err, http.StatusConflict)
 	after, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
 	must(t, err)
@@ -120,7 +120,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
 	must(t, err)
 	cloneConfig.Types[0].Name = "冲刺"
-	_, err = publishLegacyConfig(ctx, repo, actor, clone.ID, cloneConfig)
+	_, err = publishRuntimeTypeFixture(ctx, repo, actor, clone.ID, cloneConfig)
 	must(t, err)
 	unchanged, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
@@ -159,7 +159,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}
 		config.Relations = []store.Relation{{ID: "purchase_source", Name: "供货方", ReverseName: "供货单",
 			SourceTypeID: "order", TargetTypeID: "supplier"}}
-		_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
+		_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 		must(t, err)
 		order, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "order", Title: "办公用品"}, "")
 		must(t, err)

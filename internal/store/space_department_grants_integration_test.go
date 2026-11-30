@@ -105,7 +105,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	}
 	group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{Name: "审核组", MemberIDs: []string{member.MemberID}})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "public-ticket", Key: "public-ticket", Name: "项目普通任务"},
 		{ID: "restricted-ticket", Key: "restricted-ticket", Name: "审核任务", ReadGroupIDs: []string{group.ID}},
 	}})

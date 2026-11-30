@@ -232,10 +232,10 @@ func normalizeOrganizationDirectory(input OrganizationDirectoryInput) ([]Organiz
 			return nil, invalidOrganizationDirectory("部门须有唯一有效的键、名称和上级部门键")
 		}
 		links += len(department.MemberIDs)
-		if links > maxOrganizationDepartmentLinks || !validSpaceIDs(department.MemberIDs, maxOrganizationDepartmentLinks) {
+		if links > maxOrganizationDepartmentLinks || !validDefinitionIDs(department.MemberIDs, maxOrganizationDepartmentLinks) {
 			return nil, invalidOrganizationDepartmentMembers("目录最多包含 10000 条成员关联，每个部门内的成员标识须有效且不重复")
 		}
-		department.MemberIDs = spaceList(slices.Clone(department.MemberIDs))
+		department.MemberIDs = sliceOrEmpty(slices.Clone(department.MemberIDs))
 		slices.Sort(department.MemberIDs)
 	}
 	if err := validateOrganizationDepartmentTree(departments); err != nil {

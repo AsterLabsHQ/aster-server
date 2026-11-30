@@ -22,7 +22,7 @@ type RecordForm struct {
 	ConditionValues                 map[string]json.RawMessage      `json:"conditionValues,omitempty"`
 	RequiredRoleIDs                 []string                        `json:"requiredRoleIds"`
 	CanAssignRoles                  bool                            `json:"canAssignRoles"`
-	RoleDefinitions                 []SpaceRole                     `json:"roleDefinitions,omitempty"`
+	RoleDefinitions                 []ProjectRoleDefinition         `json:"roleDefinitions,omitempty"`
 	Workflows                       []RecordFormWorkflow            `json:"workflows,omitempty"`
 	DefaultWorkflowID               string                          `json:"defaultWorkflowId,omitempty"`
 	WorkflowSelectionRules          []WorkflowSelectionRule         `json:"workflowSelectionRules,omitempty"`
@@ -38,14 +38,14 @@ type RecordForm struct {
 }
 
 type RecordBusinessLineCreateForm struct {
-	CreateMode                          string              `json:"createMode"`
-	RequiredWhen                        *SpaceFormCondition `json:"requiredWhen,omitempty"`
-	DirectoryRevision                   int64               `json:"directoryRevision"`
-	DefaultBusinessLineID               string              `json:"defaultBusinessLineId,omitempty"`
-	EffectiveDefaultRoutingKey          string              `json:"effectiveDefaultRoutingKey,omitempty"`
-	EffectiveDefaultAncestorRoutingKeys []string            `json:"effectiveDefaultAncestorRoutingKeys,omitempty"`
-	DefaultIssue                        string              `json:"defaultIssue,omitempty"`
-	Options                             []BusinessLine      `json:"options"`
+	CreateMode                          string                `json:"createMode"`
+	RequiredWhen                        *ProjectFormCondition `json:"requiredWhen,omitempty"`
+	DirectoryRevision                   int64                 `json:"directoryRevision"`
+	DefaultBusinessLineID               string                `json:"defaultBusinessLineId,omitempty"`
+	EffectiveDefaultRoutingKey          string                `json:"effectiveDefaultRoutingKey,omitempty"`
+	EffectiveDefaultAncestorRoutingKeys []string              `json:"effectiveDefaultAncestorRoutingKeys,omitempty"`
+	DefaultIssue                        string                `json:"defaultIssue,omitempty"`
+	Options                             []BusinessLine        `json:"options"`
 }
 
 type RecordFormWorkflow struct {
@@ -55,9 +55,9 @@ type RecordFormWorkflow struct {
 
 type RecordFormField struct {
 	Field
-	ReadOnly     bool                `json:"readOnly"`
-	DefaultValue json.RawMessage     `json:"defaultValue,omitempty"`
-	RequiredWhen *SpaceFormCondition `json:"requiredWhen,omitempty"`
+	ReadOnly     bool                  `json:"readOnly"`
+	DefaultValue json.RawMessage       `json:"defaultValue,omitempty"`
+	RequiredWhen *ProjectFormCondition `json:"requiredWhen,omitempty"`
 }
 
 func (s *Store) CreateRecordForm(ctx context.Context, actor Principal, projectID, typeID string) (RecordForm, error) {
@@ -214,7 +214,7 @@ func authorizeRecordForm(ctx context.Context, tx *sql.Tx, actor Principal, proje
 	return revision, canEdit, nil
 }
 
-func selectedDetailFormID(kind SpaceType, memberID string, assignments map[string][]string, businessLineKey string) string {
+func selectedDetailFormID(kind ProjectWorkItemType, memberID string, assignments map[string][]string, businessLineKey string) string {
 	for _, variant := range kind.DetailFormVariants {
 		if variant.BusinessLineKey != "" && variant.BusinessLineKey != businessLineKey {
 			continue
@@ -232,9 +232,9 @@ func selectedDetailFormID(kind SpaceType, memberID string, assignments map[strin
 	return kind.DetailFormID
 }
 
-func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind SpaceType, memberID string, record Record) (string, error) {
+func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind ProjectWorkItemType, memberID string, record Record) (string, error) {
 	var routingKey string
-	if record.BusinessLineID != "" && slices.ContainsFunc(kind.DetailFormVariants, func(variant SpaceDetailFormVariant) bool {
+	if record.BusinessLineID != "" && slices.ContainsFunc(kind.DetailFormVariants, func(variant ProjectDetailFormVariant) bool {
 		return variant.BusinessLineKey != ""
 	}) {
 		var err error
@@ -246,7 +246,7 @@ func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID
 	return selectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
 }
 
-func spaceRecordForm(config SpaceConfiguration, formID string) *SpaceForm {
+func definitionRecordForm(config ProjectDefinition, formID string) *ProjectForm {
 	if formID != "" {
 		for i := range config.Forms {
 			if config.Forms[i].ID == formID {
@@ -268,22 +268,22 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 		return RecordForm{}, err
 	}
 	var fields map[string]Field
-	var order []SpaceFormField
+	var order []ProjectFormField
 	var defaults map[string]json.RawMessage
-	var createRoleDefinitions []SpaceRole
+	var createRoleDefinitions []ProjectRoleDefinition
 	var hasNodeAssigneeBindings bool
-	var businessLineForm *SpaceBusinessLineForm
-	var detailLayout *SpaceDetailLayout
-	kind, err := configuredSpaceType(config, record.TypeID)
+	var businessLineForm *ProjectBusinessLineForm
+	var detailLayout *ProjectDetailLayout
+	kind, err := configuredProjectType(config, record.TypeID)
 	if err != nil {
 		return RecordForm{}, err
 	}
 	if err := populateCrossSpaceRecordForm(ctx, access, &result, record, kind, create, canEdit); err != nil {
 		return RecordForm{}, err
 	}
-	fields = spaceTypeFields(config, kind)
+	fields = projectTypeFields(config, kind)
 	var formID string
-	var roles []SpaceRole
+	var roles []ProjectRoleDefinition
 	if create {
 		businessLineForm = kind.BusinessLineForm
 		result.DefaultWorkflowID = kind.DefaultWorkflowID
@@ -293,14 +293,14 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 			result.RoleDefaultBusinessLineModes = kind.RoleDefaultBusinessLineModes
 			result.RoleAppearancePolicies = kind.RoleAppearancePolicies
 			if access.admin || len(kind.RoleDefaultRules)+len(kind.RoleAppearancePolicies) != 0 {
-				createRoleDefinitions = spaceWorkflowRoleDefinitions(config, kind)
+				createRoleDefinitions = projectWorkflowRoleDefinitions(config, kind)
 			}
 		}
-		workflows := indexBy(config.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+		workflows := indexBy(config.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 		for _, id := range kind.WorkflowIDs {
 			workflow := workflows[id]
 			result.Workflows = append(result.Workflows, RecordFormWorkflow{ID: workflow.ID, Name: workflow.Name})
-			if workflow.NodeFlow != nil && slices.ContainsFunc(workflow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+			if workflow.NodeFlow != nil && slices.ContainsFunc(workflow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 				return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect && node.AssigneeDefaults != nil
 			}) {
 				hasNodeAssigneeBindings = true
@@ -322,7 +322,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 	if canEdit && access.admin && len(roles) > 0 {
 		result.CanAssignRoles, result.RoleDefinitions = true, roles
 	}
-	if form := spaceRecordForm(config, formID); form != nil {
+	if form := definitionRecordForm(config, formID); form != nil {
 		result.ID, order = form.ID, form.Fields
 		result.RequiredRoleIDs = append(result.RequiredRoleIDs, form.RequiredRoleIDs...)
 		if !create {
@@ -330,7 +330,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 		}
 	} else {
 		for _, binding := range kind.FieldBindings {
-			order = append(order, SpaceFormField{FieldID: binding.FieldID})
+			order = append(order, ProjectFormField{FieldID: binding.FieldID})
 		}
 	}
 	readable, err := access.readableFieldIDs(ctx, record)
@@ -419,7 +419,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 	return result, nil
 }
 
-func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, form *RecordForm, policy SpaceBusinessLineForm,
+func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, form *RecordForm, policy ProjectBusinessLineForm,
 	defaults map[string]json.RawMessage, readable map[string]bool) error {
 	var spaceID string
 	if err := access.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`,
@@ -445,7 +445,7 @@ func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, fo
 	if line.ID != "" && len(form.RoleDefaultBusinessLineModes) != 0 {
 		result.EffectiveDefaultAncestorRoutingKeys = businessLineAncestorRoutingKeys(directory.Items, line)
 	}
-	if policy.CreateMode != spaceBusinessLineCreateHidden {
+	if policy.CreateMode != projectBusinessLineCreateHidden {
 		result.DefaultBusinessLineID = line.ID
 		for _, option := range directory.Items {
 			if option.EffectiveActive {
@@ -457,12 +457,12 @@ func populateBusinessLineCreateForm(ctx context.Context, access recordAccess, fo
 	return nil
 }
 
-func populateCreateFormRoleDefaults(ctx context.Context, access recordAccess, form *RecordForm, roles []SpaceRole,
+func populateCreateFormRoleDefaults(ctx context.Context, access recordAccess, form *RecordForm, roles []ProjectRoleDefinition,
 	defaults map[string]json.RawMessage, readable map[string]bool) error {
 	modes := form.RoleDefaultBusinessLineModes
 	form.RoleDefaultBusinessLineModes = nil
 	form.RoleDefaultRules = slices.DeleteFunc(slices.Clone(form.RoleDefaultRules), func(rule RoleDefaultRule) bool {
-		return slices.ContainsFunc(rule.Conditions, func(condition SpaceFormCondition) bool {
+		return slices.ContainsFunc(rule.Conditions, func(condition ProjectFormCondition) bool {
 			return !fieldReadableByID(readable, condition.FieldID)
 		})
 	})
@@ -506,13 +506,13 @@ func populateCreateFormRoleDefaults(ctx context.Context, access recordAccess, fo
 	return nil
 }
 
-func populateCreateFormRoleAppearance(form *RecordForm, roles []SpaceRole, defaults map[string]json.RawMessage, readable map[string]bool) {
+func populateCreateFormRoleAppearance(form *RecordForm, roles []ProjectRoleDefinition, defaults map[string]json.RawMessage, readable map[string]bool) {
 	policies := form.RoleAppearancePolicies
 	form.RoleAppearancePolicies = nil
 	for roleID, policy := range policies {
 		if policy.Mode == roleAppearanceConditional {
 			policy.Groups = slices.DeleteFunc(slices.Clone(policy.Groups), func(group RoleAppearanceGroup) bool {
-				return slices.ContainsFunc(group.Conditions, func(condition SpaceFormCondition) bool {
+				return slices.ContainsFunc(group.Conditions, func(condition ProjectFormCondition) bool {
 					return !fieldReadableByID(readable, condition.FieldID)
 				})
 			})
@@ -537,19 +537,19 @@ func populateCreateFormRoleAppearance(form *RecordForm, roles []SpaceRole, defau
 	}
 }
 
-func validateCreateFormFields(config SpaceConfiguration, kind SpaceType, values map[string]json.RawMessage) error {
+func validateCreateFormFields(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage) error {
 	return validateCreateFormFieldsWithInputs(config, kind, values, nil)
 }
 
-func validateCreateFormFieldsWithInputs(config SpaceConfiguration, kind SpaceType, values map[string]json.RawMessage, runtimeInputs []string) error {
-	form := spaceRecordForm(config, kind.CreateFormID)
+func validateCreateFormFieldsWithInputs(config ProjectDefinition, kind ProjectWorkItemType, values map[string]json.RawMessage, runtimeInputs []string) error {
+	form := definitionRecordForm(config, kind.CreateFormID)
 	if form == nil {
 		return nil
 	}
-	fields := spaceTypeFields(config, kind)
+	fields := projectTypeFields(config, kind)
 	for _, field := range form.Fields {
 		canBecomeRequired := field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)
-		if (field.Required || canBecomeRequired || spaceFormConditionMatches(field.RequiredWhen, values)) &&
+		if (field.Required || canBecomeRequired || projectFormConditionMatches(field.RequiredWhen, values)) &&
 			!slices.Contains(runtimeInputs, field.FieldID) && !recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
 			return invalid("create_form_required_field", "请填写创建表单的必填字段")
 		}
@@ -557,8 +557,8 @@ func validateCreateFormFieldsWithInputs(config SpaceConfiguration, kind SpaceTyp
 	return nil
 }
 
-func validateCreateFormRoles(config SpaceConfiguration, kind SpaceType, assignments map[string][]string, inactiveRoleIDs ...string) error {
-	form := spaceRecordForm(config, kind.CreateFormID)
+func validateCreateFormRoles(config ProjectDefinition, kind ProjectWorkItemType, assignments map[string][]string, inactiveRoleIDs ...string) error {
+	form := definitionRecordForm(config, kind.CreateFormID)
 	if form != nil {
 		for _, roleID := range form.RequiredRoleIDs {
 			if !slices.Contains(inactiveRoleIDs, roleID) && len(assignments[roleID]) == 0 {
@@ -574,8 +574,8 @@ func recordFormHasRequiredValue(field Field, value json.RawMessage) bool {
 	return len(value) > 0 && validateRecordFieldValue(field, value) == nil
 }
 
-func validateDetailFormEdit(config SpaceConfiguration, kind SpaceType, formID string, record Record, submitted, values map[string]json.RawMessage) error {
-	form := spaceRecordForm(config, formID)
+func validateDetailFormEdit(config ProjectDefinition, kind ProjectWorkItemType, formID string, record Record, submitted, values map[string]json.RawMessage) error {
+	form := definitionRecordForm(config, formID)
 	if form == nil || len(submitted) == 0 {
 		return nil
 	}
@@ -583,10 +583,10 @@ func validateDetailFormEdit(config SpaceConfiguration, kind SpaceType, formID st
 		_, sent := submitted[id]
 		return sent && !bytes.Equal(record.Values[id], values[id])
 	}
-	fields := spaceTypeFields(config, kind)
+	fields := projectTypeFields(config, kind)
 	for _, field := range form.Fields {
 		triggerChanged := field.RequiredWhen != nil && changed(field.RequiredWhen.FieldID)
-		if (changed(field.FieldID) || triggerChanged) && (field.Required || spaceFormConditionMatches(field.RequiredWhen, values)) &&
+		if (changed(field.FieldID) || triggerChanged) && (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
 			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
 			return invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段")
 		}
@@ -594,9 +594,9 @@ func validateDetailFormEdit(config SpaceConfiguration, kind SpaceType, formID st
 	return nil
 }
 
-func validateTaskTemplateCreateForms(config SpaceConfiguration, templates []TaskTemplate) error {
-	types := indexBy(config.Types, func(kind SpaceType) string { return kind.ID })
-	workflows := indexBy(config.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+func validateTaskTemplateCreateForms(config ProjectDefinition, templates []TaskTemplate) error {
+	types := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
+	workflows := indexBy(config.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	for _, template := range templates {
 		parent := types[template.ParentTypeID]
 		if _, err := validateTaskTemplateOwnerNodes(template, parent, workflows); err != nil {
@@ -614,8 +614,8 @@ func validateTaskTemplateCreateForms(config SpaceConfiguration, templates []Task
 	return nil
 }
 
-func validateTaskTemplateItemCreateForm(config SpaceConfiguration, workflows map[string]SpaceWorkflow, parent SpaceType, templateID string, entry TaskTemplateItem) error {
-	kind, err := configuredSpaceType(config, entry.TypeID)
+func validateTaskTemplateItemCreateForm(config ProjectDefinition, workflows map[string]ProjectWorkflow, parent ProjectWorkItemType, templateID string, entry TaskTemplateItem) error {
+	kind, err := configuredProjectType(config, entry.TypeID)
 	if err != nil {
 		return err
 	}
@@ -648,7 +648,7 @@ func validateTaskTemplateItemCreateForm(config SpaceConfiguration, workflows map
 			// Runtime inputs can change the selected flow, so the applied batch
 			// validates the initial status of the resulting record as well.
 			for _, rule := range kind.WorkflowSelectionRules {
-				if (rule.BusinessLineKey == "" || rule.BusinessLineKey == businessLineKey) && slices.ContainsFunc(rule.Conditions, func(condition SpaceFormCondition) bool {
+				if (rule.BusinessLineKey == "" || rule.BusinessLineKey == businessLineKey) && slices.ContainsFunc(rule.Conditions, func(condition ProjectFormCondition) bool {
 					return slices.Contains(entry.InputFieldIDs, condition.FieldID)
 				}) {
 					return nil
@@ -664,7 +664,7 @@ func validateTaskTemplateItemCreateForm(config SpaceConfiguration, workflows map
 	return nil
 }
 
-func taskTemplateRequiresCrossSpaceField(kind SpaceType, entry TaskTemplateItem, values map[string]json.RawMessage) bool {
+func taskTemplateRequiresCrossSpaceField(kind ProjectWorkItemType, entry TaskTemplateItem, values map[string]json.RawMessage) bool {
 	businessLineKey := generatedBusinessLineRoutingKey(kind)
 	primary := selectRecordCreationWorkflowForBusinessLine(kind, entry.WorkflowID, values, businessLineKey)
 	if hasRequiredCrossSpaceField(kind, primary) {
@@ -674,7 +674,7 @@ func taskTemplateRequiresCrossSpaceField(kind SpaceType, entry TaskTemplateItem,
 		return false
 	}
 	if !slices.ContainsFunc(kind.WorkflowSelectionRules, func(rule WorkflowSelectionRule) bool {
-		return (rule.BusinessLineKey == "" || rule.BusinessLineKey == businessLineKey) && slices.ContainsFunc(rule.Conditions, func(condition SpaceFormCondition) bool {
+		return (rule.BusinessLineKey == "" || rule.BusinessLineKey == businessLineKey) && slices.ContainsFunc(rule.Conditions, func(condition ProjectFormCondition) bool {
 			return slices.Contains(entry.InputFieldIDs, condition.FieldID)
 		})
 	}) {

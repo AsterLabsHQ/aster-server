@@ -71,7 +71,7 @@ func (s service) setSpaceMember(ctx kratoshttp.Context, actor store.Principal) e
 		return nil
 	}
 	if input.Role != "admin" && input.Role != "member" {
-		return writeError(ctx, http.StatusBadRequest, "invalid_space_role", "role must be admin or member")
+		return writeError(ctx, http.StatusBadRequest, "invalid_project_role_definition", "role must be admin or member")
 	}
 	vars := ctx.Vars()
 	member, err := s.storage.SetSpaceMember(ctx, actor, vars.Get("spaceId"), vars.Get("memberId"), input.Role)

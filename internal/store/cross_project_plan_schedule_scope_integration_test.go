@@ -18,8 +18,8 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "查询相连计划范围")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "scope-task", Key: "scope-task", Name: "排期任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "scope-task", Key: "scope-task", Name: "排期任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	create := func(title, kind string) (store.Project, store.Record) {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

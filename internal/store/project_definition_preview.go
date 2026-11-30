@@ -119,7 +119,7 @@ func (scope configScope) requireProjectDefinitionDraft(ctx context.Context, curr
 	return draft, err
 }
 
-func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft SpaceConfiguration) error {
+func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft ProjectDefinition) error {
 	preview.CanPublish = len(preview.Issues) == 0
 	if !preview.CanPublish {
 		return nil
@@ -127,7 +127,7 @@ func (preview *ProjectDefinitionPublishPreview) finalize(actor Principal, draft 
 	// Bind approval to the administrator, immutable draft input, and displayed impact.
 	encoded, err := json.Marshal(struct {
 		Tenant, Member string
-		Draft          SpaceConfiguration
+		Draft          ProjectDefinition
 		Preview        ProjectDefinitionPublishPreview
 		Upgrade        json.RawMessage `json:",omitempty"`
 	}{actor.TenantID, actor.MemberID, draft, *preview, preview.upgradeSnapshot})
@@ -203,14 +203,14 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 		scope.args()...).Scan(&spaceID); err != nil {
 		return plan, err
 	}
-	definitionErr := validateSpacePublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
+	definitionErr := validateProjectPublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
 	if definitionErr != nil {
 		primary, problem := templatePublicationProblem(definitionErr)
 		if !problem {
 			return plan, definitionErr
 		}
 		var diagnosticErr error
-		if err := collectSpaceTemplatePublicationIssues(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration,
+		if err := collectProjectTemplatePublicationIssues(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration,
 			func(err error, location TemplatePublicationLocation) {
 				if checked := preview.check(err, location); checked != nil && diagnosticErr == nil {
 					diagnosticErr = checked
@@ -292,7 +292,7 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 }
 
 func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, plan projectDefinitionPublication,
-	prior, target *SpaceConfiguration, preview *ProjectDefinitionPublishPreview) error {
+	prior, target *ProjectDefinition, preview *ProjectDefinitionPublishPreview) error {
 	previous, next := plan.previous, plan.next
 	checks := []func() error{
 		func() error { return scope.checkCompatibility(ctx, previous, next) },
@@ -321,7 +321,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 
 // checkDefinitionViews keeps the project's shared views valid: a definition change may not break
 // a view that the current definition supports.
-func (scope configScope) checkDefinitionViews(ctx context.Context, previous, next ProjectConfig, prior, target *SpaceConfiguration) error {
+func (scope configScope) checkDefinitionViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
 	views, err := queryRows(ctx, scope.tx, scanView, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND deleted_at IS NULL
 		ORDER BY id`, scope.args()...)

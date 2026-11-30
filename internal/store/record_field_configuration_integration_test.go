@@ -13,9 +13,9 @@ import (
 func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *store.Store, actor store.Principal) {
 	space, err := repo.CreateSpace(ctx, actor, "字段兼容性测试")
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, actor, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, actor, space.ID)
 	must(t, err)
-	draft.Fields = []store.SpaceField{
+	draft.Fields = []store.ProjectField{
 		{ID: "tags", Key: "tags", Name: "标签", Kind: "multi_select", Options: []store.Option{{ID: "used", Label: "已使用"}, {ID: "keep", Label: "保留"}}},
 		{ID: "day", Key: "day", Name: "日期", Kind: "date"},
 		{ID: "window", Key: "window", Name: "日期范围", Kind: "date_range"},
@@ -23,25 +23,25 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 		{ID: "source", Key: "source", Name: "链接", Kind: "url"},
 		{ID: "reviewer", Key: "reviewer", Name: "审核人", Kind: "member"},
 	}
-	tags := store.SpaceFieldBinding{FieldID: "tags", DefaultValue: json.RawMessage(`["used", "keep"]`)}
-	draft.Types = []store.SpaceType{
-		{ID: "work", Key: "work", Name: "工作项", FieldBindings: []store.SpaceFieldBinding{tags,
+	tags := store.ProjectFieldBinding{FieldID: "tags", DefaultValue: json.RawMessage(`["used", "keep"]`)}
+	draft.Types = []store.ProjectWorkItemType{
+		{ID: "work", Key: "work", Name: "工作项", FieldBindings: []store.ProjectFieldBinding{tags,
 			{FieldID: "day", DefaultValue: json.RawMessage(`"2024-02-29"`)},
 			{FieldID: "window", DefaultValue: json.RawMessage(`{"endDate":"2024-02-29","startDate":"2024-02-28"}`)},
 			{FieldID: "progress", DefaultValue: json.RawMessage(`99.999999999999999999`)},
 			{FieldID: "source", DefaultValue: json.RawMessage(`"https://example.com/results"`)},
 		}},
-		{ID: "task", Key: "task", Name: "子任务", IsTask: true, FieldBindings: []store.SpaceFieldBinding{{FieldID: "tags"}, {FieldID: "reviewer"}}},
+		{ID: "task", Key: "task", Name: "子任务", IsTask: true, FieldBindings: []store.ProjectFieldBinding{{FieldID: "tags"}, {FieldID: "reviewer"}}},
 	}
 	save := func() {
 		t.Helper()
-		draft, err = saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, draft)
+		draft, err = saveDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft)
 		must(t, err)
 	}
 	publish := func() definitionVersion {
 		t.Helper()
 		save()
-		release, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
@@ -49,8 +49,8 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 	must(t, err)
 	draft.Types[1].FieldBindings[1].DefaultValue = memberValue
 	save()
-	_, err = publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_field_default")
+	_, err = publishDefinitionFixtureDraft(ctx, repo, actor, space.ID, draft.Revision)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_field_default")
 	draft.Types[1].FieldBindings[1].DefaultValue = nil
 	first := publish()
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "结构化字段项目", SpaceID: space.ID}, first.Revision)
@@ -71,32 +71,32 @@ func exerciseTypedFieldConfiguration(t *testing.T, ctx context.Context, repo *st
 	config.TaskTemplates = []store.TaskTemplate{{ID: "pack", Name: "类型化任务", ParentTypeID: "work", Items: []store.TaskTemplateItem{
 		{ID: "child", TypeID: "task", Title: "执行", Values: map[string]json.RawMessage{"tags": json.RawMessage(`["keep"]`), "reviewer": memberValue}},
 	}}}
-	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "task_template_member_field_forbidden")
 	delete(config.TaskTemplates[0].Items[0].Values, "reviewer")
-	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
+	config, err = publishRuntimeTypeFixture(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	draft.Types[0].FieldBindings[0].Required = true
 	requiresTags := publish()
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, config.Revision, requiresTags.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, config.Revision, requiresTags.Revision)
 	requireDomainError(t, err, http.StatusConflict, "required_field_has_missing_values")
 	draft.Types[0].FieldBindings[0].Required = false
 	draft.Types[0].FieldBindings[0].DefaultValue = json.RawMessage(`["keep"]`)
 	draft.Fields[0].Options = draft.Fields[0].Options[1:]
 	noUsedOption := publish()
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, config.Revision, noUsedOption.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, config.Revision, noUsedOption.Revision)
 	requireDomainError(t, err, http.StatusConflict, "option_in_use")
 	draft.Types[0].FieldBindings = draft.Types[0].FieldBindings[1:]
 	withoutBinding := publish()
-	config, err = adoptDefinition(ctx, repo, actor, project.ID, config.Revision, withoutBinding.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, config.Revision, withoutBinding.Revision)
 	must(t, err)
-	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "tags"})
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "tags"})
 	reboundWithoutOption := publish()
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, config.Revision, reboundWithoutOption.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, config.Revision, reboundWithoutOption.Revision)
 	requireDomainError(t, err, http.StatusConflict, "historical_field_incompatible")
 	draft.Fields[0].Options = append(draft.Fields[0].Options, store.Option{ID: "used", Label: "已使用"})
 	compatible := publish()
-	_, err = adoptDefinition(ctx, repo, actor, project.ID, config.Revision, compatible.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, actor, project.ID, config.Revision, compatible.Revision)
 	must(t, err)
 
 }

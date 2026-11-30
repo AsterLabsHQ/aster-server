@@ -19,15 +19,15 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	config := batchWorkflowMigrationConfiguration()
 	graph := config.Workflows[0].NodeFlow
 	graph.Nodes = append(graph.Nodes,
-		store.SpaceWorkflowNode{ID: "finance", Name: "成本核对", Completion: "any", RoleIDs: []string{"lead"}},
-		store.SpaceWorkflowNode{ID: "release", Name: "发布", Completion: "any", RoleIDs: []string{"lead"}},
+		store.ProjectWorkflowNode{ID: "finance", Name: "成本核对", Completion: "any", RoleIDs: []string{"lead"}},
+		store.ProjectWorkflowNode{ID: "release", Name: "发布", Completion: "any", RoleIDs: []string{"lead"}},
 	)
-	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "finance"}, store.SpaceNodeEdge{From: "intake", To: "release"})
-	firstDateRule := store.SpaceNodeScheduleRule{
+	graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "intake", To: "finance"}, store.ProjectNodeEdge{From: "intake", To: "release"})
+	firstDateRule := store.ProjectNodeScheduleRule{
 		SourceNodeID: "finance", TargetNodeID: "release", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 2,
 	}
-	graph.ScheduleRules = []store.SpaceNodeScheduleRule{firstDateRule}
-	first := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	graph.ScheduleRules = []store.ProjectNodeScheduleRule{firstDateRule}
+	first := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "预设流程依赖项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	create := func(title string) store.Record {
@@ -51,21 +51,21 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	requireNodeState(t, started, "release", "active")
 	config = first.Configuration
 	graph = config.Workflows[0].NodeFlow
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"lead"}})
-	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "handoff"})
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"lead"}})
+	graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "intake", To: "handoff"})
 	unlinked := false
-	graph.ActivityDependencies = []store.SpaceNodeActivityDependency{
+	graph.ActivityDependencies = []store.ProjectNodeActivityDependency{
 		{TargetNodeID: "review", PredecessorNodeID: "finance", Kind: "finish_to_start", ScheduleLinked: &unlinked},
 		{TargetNodeID: "release", PredecessorNodeID: "review", Kind: "finish_to_finish"},
 		{TargetNodeID: "handoff", PredecessorNodeID: "release", Kind: "finish_to_start"},
 	}
 	secondDateRule := firstDateRule
 	secondDateRule.OffsetWorkdays = 4
-	graph.ScheduleRules = []store.SpaceNodeScheduleRule{secondDateRule}
-	second := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	graph.ScheduleRules = []store.ProjectNodeScheduleRule{secondDateRule}
+	second := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	projectConfig, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, projectConfig.Revision, second.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, projectConfig.Revision, second.Revision)
 	must(t, err)
 	assertPlanEdge := func(recordID, targetID, predecessorID, kind string, scheduleLinked bool) {
 		t.Helper()
@@ -90,11 +90,11 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	current := create("采用新版的实例")
 	for _, expected := range []struct {
 		recordID string
-		rule     store.SpaceNodeScheduleRule
+		rule     store.ProjectNodeScheduleRule
 	}{{oldActive.ID, firstDateRule}, {current.ID, secondDateRule}} {
 		flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, expected.recordID)
 		must(t, err)
-		if !slices.Equal(flow.NodeFlow.ScheduleRules, []store.SpaceNodeScheduleRule{expected.rule}) {
+		if !slices.Equal(flow.NodeFlow.ScheduleRules, []store.ProjectNodeScheduleRule{expected.rule}) {
 			t.Fatalf("work item did not preserve its pinned date rule: %+v", flow.NodeFlow.ScheduleRules)
 		}
 	}

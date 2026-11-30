@@ -23,16 +23,16 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	portfolio.RoleIDs = []string{"finance"}
 	definition.Types[2].FieldBindings[0].ReadRoleIDs = nil
 	definition.Fields = append(definition.Fields,
-		store.SpaceField{ID: "score", Key: "score", Name: "项目金额", Kind: "formula",
+		store.ProjectField{ID: "score", Key: "score", Name: "项目金额", Kind: "formula",
 			Formula: &store.FormulaDefinition{ResultKind: "number", Expression: store.FormulaExpression{Op: "rollup", RollupID: "direct-amount"}}},
-		store.SpaceField{ID: "category", Key: "category", Name: "项目分类", Kind: "select",
+		store.ProjectField{ID: "category", Key: "category", Name: "项目分类", Kind: "select",
 			Options: []store.Option{{ID: "ordinary", Label: "常规"}}},
-		store.SpaceField{ID: "contact", Key: "contact", Name: "项目联系人", Kind: "member"},
-		store.SpaceField{ID: "internal-number", Key: "internal-number", Name: "内部数字", Kind: "number"},
+		store.ProjectField{ID: "contact", Key: "contact", Name: "项目联系人", Kind: "member"},
+		store.ProjectField{ID: "internal-number", Key: "internal-number", Name: "内部数字", Kind: "number"},
 	)
-	portfolio.FieldBindings = []store.SpaceFieldBinding{{FieldID: "score"}, {FieldID: "category"}, {FieldID: "contact"},
+	portfolio.FieldBindings = []store.ProjectFieldBinding{{FieldID: "score"}, {FieldID: "category"}, {FieldID: "contact"},
 		{FieldID: "internal-number", ReadRoleIDs: []string{"finance"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "配置共享视图的来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

@@ -33,14 +33,14 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, prefix+"配置空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{
-			Revision: 1, Types: []store.SpaceType{
-				{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}, FieldBindings: []store.SpaceFieldBinding{
+		release := publishDefinitionFixture(t, repo, owner, space.ID, store.ProjectDefinition{
+			Revision: 1, Types: []store.ProjectWorkItemType{
+				{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}, FieldBindings: []store.ProjectFieldBinding{
 					{FieldID: "amount"}, {FieldID: "phase"}, {FieldID: "included"}, {FieldID: "secret", ReadRoleIDs: []string{"review"}},
 				}},
 				{ID: "private", Key: "private", Name: "受限记录", Visibility: "participants"},
 			},
-			Fields: []store.SpaceField{
+			Fields: []store.ProjectField{
 				{ID: "amount", Key: "amount", Name: "估算工时", Kind: "number"},
 				{ID: "phase", Key: "phase", Name: "处理阶段", Kind: "select", Options: []store.Option{
 					{ID: prefix + "-pending", Label: "待处理"}, {ID: prefix + "-done", Label: "完成"},
@@ -48,7 +48,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 				{ID: "included", Key: "included", Name: "是否纳入", Kind: "boolean"},
 				{ID: "secret", Key: "secret", Name: "受限数值", Kind: "number"},
 			},
-			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}},
+			Roles: []store.ProjectRoleDefinition{{ID: "review", Key: "review", Name: "评审"}},
 		})
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)

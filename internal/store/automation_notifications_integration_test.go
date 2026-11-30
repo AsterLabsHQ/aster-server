@@ -22,8 +22,8 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	foreign := permissionGroupFixture(t, db, repo, admin)
 	space, err := repo.CreateSpace(ctx, admin, "自动化通知")
 	must(t, err)
-	definitions := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
+	definitions := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definitions)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知规则", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, zhou, chen} {
@@ -191,13 +191,13 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		Name: "交付信息读取组", MemberIDs: []string{chen.MemberID},
 	})
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ReadGroupIDs = []string{group.ID}
-	restricted := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	restricted := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
 	must(t, err)
 	assertEmpty(zhou)
 	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou)
@@ -237,8 +237,8 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	space, err := repo.CreateSpace(ctx, admin, "排期通知")
 	must(t, err)
-	configuration := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	configuration := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "临期自动提醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "editor")

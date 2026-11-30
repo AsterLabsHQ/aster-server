@@ -121,14 +121,14 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
 
 	groups := []string{group.ID}
-	configuration := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{
+	configuration := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "restricted", Key: "restricted", Name: "审核工作项", ReadGroupIDs: groups},
 		{ID: "conditional", Key: "conditional", Name: "条件可见工作项", VisibilityRules: []store.WorkItemVisibilityRule{{ID: "reviewers", Name: "审核权限组可见", Match: "always", GroupIDs: groups}}},
-		{ID: "field-access", Key: "field-access", Name: "受限字段工作项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "private", ReadGroupIDs: groups, WriteGroupIDs: groups}},
+		{ID: "field-access", Key: "field-access", Name: "受限字段工作项", FieldBindings: []store.ProjectFieldBinding{{FieldID: "private", ReadGroupIDs: groups, WriteGroupIDs: groups}},
 			ActionPolicy: &store.WorkItemActionPolicy{Archive: &store.WorkItemActionRule{GroupIDs: groups}}},
 		{ID: "global-access", Key: "global-access", Name: "租户权限组工作项", ReadGroupIDs: []string{globalGroup.ID}},
-	}, Fields: []store.SpaceField{{ID: "private", Key: "private", Name: "审核说明", Kind: "text"}}}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
+	}, Fields: []store.ProjectField{{ID: "private", Key: "private", Name: "审核说明", Kind: "text"}}}
+	release := publishDefinitionFixture(t, repo, owner, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部门继承实际权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, subject := range []store.Principal{inherited, explicit} {

@@ -24,7 +24,7 @@ func invalidTaskTemplateOwnerNode() error {
 	return invalid("invalid_task_template_owner_node", "模板子任务须归属父工作项所绑定流程中的人工节点")
 }
 
-func validateTaskTemplateOwnerNodes(template TaskTemplate, parent SpaceType, workflows map[string]SpaceWorkflow) (TaskTemplateItem, error) {
+func validateTaskTemplateOwnerNodes(template TaskTemplate, parent ProjectWorkItemType, workflows map[string]ProjectWorkflow) (TaskTemplateItem, error) {
 	workflow := workflows[template.ParentWorkflowID]
 	var humanNodes map[string]bool
 	if workflow.NodeFlow != nil && slices.Contains(parent.WorkflowIDs, workflow.ID) {
@@ -126,7 +126,7 @@ func checkTaskTemplateReplayNodeAccess(ctx context.Context, access recordAccess,
 		if flow == nil || flow.NodeFlow == nil {
 			return recordNodeTaskNotFound()
 		}
-		nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+		nodes := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 		for _, nodeID := range scheduleRuleNodes {
 			if nodes[nodeID].ID == "" {
 				return recordNodeTaskNotFound()

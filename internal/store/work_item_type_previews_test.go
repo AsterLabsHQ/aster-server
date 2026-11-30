@@ -7,22 +7,22 @@ import (
 )
 
 func TestTemplateSimulationRejectsDisabledTypeAndAutomaticTaskTarget(t *testing.T) {
-	flow := SpaceWorkflow{ID: "flow", Key: "flow", Name: "流程", InitialStatusID: "todo",
+	flow := ProjectWorkflow{ID: "flow", Key: "flow", Name: "流程", InitialStatusID: "todo",
 		Statuses:    []WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"}},
-		Transitions: []SpaceWorkflowTransition{{From: "todo", To: "done"}}}
-	kind := func(id string, disabled bool, fields ...string) SpaceType {
-		bindings := make([]SpaceFieldBinding, 0, len(fields))
+		Transitions: []ProjectWorkflowTransition{{From: "todo", To: "done"}}}
+	kind := func(id string, disabled bool, fields ...string) ProjectWorkItemType {
+		bindings := make([]ProjectFieldBinding, 0, len(fields))
 		for _, field := range fields {
-			bindings = append(bindings, SpaceFieldBinding{FieldID: field})
+			bindings = append(bindings, ProjectFieldBinding{FieldID: field})
 		}
-		return SpaceType{ID: id, Key: id, Name: id, Disabled: disabled, FieldBindings: bindings, RoleIDs: []string{},
+		return ProjectWorkItemType{ID: id, Key: id, Name: id, Disabled: disabled, FieldBindings: bindings, RoleIDs: []string{},
 			WorkflowIDs: []string{flow.ID}, DefaultWorkflowID: flow.ID}
 	}
-	contents := templateContentsFromDefinition(t, SpaceConfiguration{
-		Fields: []SpaceField{{ID: "path", Key: "path", Name: "路径", Kind: "select",
+	contents := templateContentsFromDefinition(t, ProjectDefinition{
+		Fields: []ProjectField{{ID: "path", Key: "path", Name: "路径", Kind: "select",
 			Options: []Option{{ID: "blocked", Label: "阻断"}, {ID: "ordinary", Label: "普通"}}}},
-		Types:     []SpaceType{kind("parent", false, "path"), kind("disabled-child", true), kind("enabled-child", false)},
-		Workflows: []SpaceWorkflow{flow},
+		Types:     []ProjectWorkItemType{kind("parent", false, "path"), kind("disabled-child", true), kind("enabled-child", false)},
+		Workflows: []ProjectWorkflow{flow},
 	}, []TaskTemplate{
 		{ID: "fallback", Name: "默认工序", ParentTypeID: "parent", DefaultOnCreate: true,
 			Items: []TaskTemplateItem{{TypeID: "enabled-child"}}},

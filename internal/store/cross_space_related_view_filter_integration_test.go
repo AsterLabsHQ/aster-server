@@ -27,8 +27,8 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		return filter
 	}
 	secretEmpty := leaf(privateKey, "text", "is_empty", "")
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "交付物", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "交付物", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "urgent", Name: "加急交付", CrossSpaceFieldID: slot, CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{
 				leaf(priorityKey, "select", "eq", `"加急"`), secretEmpty,
 			}}},
@@ -43,11 +43,11 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 			}}},
 		},
 	}
-	sourceConfig := store.SpaceConfiguration{
-		Revision: 1, Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求", DetailFormID: "details",
-			CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}}},
-		Forms: []store.SpaceForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "links", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view}}}}}},
+	sourceConfig := store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求", DetailFormID: "details",
+			CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}}},
+		Forms: []store.ProjectForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "links", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view}}}}}},
 	}
 	sourceSpace, err := repo.CreateSpace(ctx, admin, "过滤来源")
 	must(t, err)
@@ -61,16 +61,16 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		must(t, err)
 		return project
 	}
-	sourceRelease := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, sourceConfig)
+	sourceRelease := publishDefinitionFixture(t, repo, admin, sourceSpace.ID, sourceConfig)
 	source := createProject("需求项目", sourceSpace.ID, sourceRelease.Revision)
-	peerDefinition := func(suffix string, revision int64) store.SpaceConfiguration {
-		return store.SpaceConfiguration{
+	peerDefinition := func(suffix string, revision int64) store.ProjectDefinition {
+		return store.ProjectDefinition{
 			Revision: revision,
-			Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付物", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority-" + suffix}, {FieldID: "labels-" + suffix},
+			Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付物", RoleIDs: []string{"reviewer"},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority-" + suffix}, {FieldID: "labels-" + suffix},
 					{FieldID: "secret-" + suffix, ReadRoleIDs: []string{"reviewer"}}}}},
-			Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "复核人"}},
-			Fields: []store.SpaceField{
+			Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "复核人"}},
+			Fields: []store.ProjectField{
 				{ID: "priority-" + suffix, Key: priorityKey, Name: "优先级", Kind: "select", Options: []store.Option{
 					{ID: "rush-" + suffix, Label: "加急"}, {ID: "normal-" + suffix, Label: "一般"}, {ID: "hold-" + suffix, Label: "冻结"},
 				}},
@@ -82,7 +82,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 			},
 		}
 	}
-	firstRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition("north", 1))
+	firstRelease := publishDefinitionFixture(t, repo, admin, peerSpace.ID, peerDefinition("north", 1))
 	// A relation connects two projects, so every linked delivery lives in the one peer project.
 	north := createProject("北区", peerSpace.ID, firstRelease.Revision)
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
@@ -236,9 +236,9 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 
 	beforeLabelChange := read(member, "", 1)
-	peerDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerSpace.ID)
+	peerDraft, err := definitionFixtureDraft(ctx, repo, admin, peerSpace.ID)
 	must(t, err)
-	fieldIndex := slices.IndexFunc(peerDraft.Fields, func(field store.SpaceField) bool { return field.Key == priorityKey })
+	fieldIndex := slices.IndexFunc(peerDraft.Fields, func(field store.ProjectField) bool { return field.Key == priorityKey })
 	optionIndex := slices.IndexFunc(peerDraft.Fields[fieldIndex].Options, func(option store.Option) bool { return option.Label == "加急" })
 	peerDraft.Fields[fieldIndex].Options[optionIndex].Label = "优先处理"
 	publishToProject(t, repo, admin, north, peerDraft)

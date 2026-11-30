@@ -18,35 +18,35 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 	const priorityColumn, rejectedTitle = "delivery-priority", "merge-window denied"
 	const siblingViewID, siblingSourceID = "same-edge-view", "selected"
 	filter := store.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "交付",
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "交付",
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {
 			Kind: "field", ID: priorityColumn, Name: "交付优先级", FieldKind: "select",
-			Mappings: []store.SpaceRelatedViewColumnMapping{
+			Mappings: []store.ProjectRelatedViewColumnMapping{
 				{SourceID: sourceID, FieldKey: "priority"}, {SourceID: "alternatives", FieldKey: "priority"},
 			},
 		}},
-		Collaborators: &store.SpaceRelatedViewCollaborators{},
+		Collaborators: &store.ProjectRelatedViewCollaborators{},
 		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 			{FieldID: priorityColumn, Operator: "eq", Value: json.RawMessage(`"紧急"`)},
 			{FieldID: "title", Operator: "ne", Value: json.RawMessage(`"` + rejectedTitle + `"`)},
 		}}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: sourceID, Name: "紧急交付", CrossSpaceFieldID: slotID, CrossSpaceFilter: &filter},
 			{ID: "alternatives", Name: "分支条件", CrossSpaceFieldID: slotID,
 				CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{Any: []store.CrossSpaceRelatedViewFilter{filter}}},
 		},
 	}
-	siblingView := store.SpaceDetailRelatedView{ID: siblingViewID, Name: "同关系合并",
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {
+	siblingView := store.ProjectDetailRelatedView{ID: siblingViewID, Name: "同关系合并",
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {
 			Kind: "field", ID: priorityColumn, Name: "交付优先级", FieldKind: "select",
-			Mappings: []store.SpaceRelatedViewColumnMapping{
+			Mappings: []store.ProjectRelatedViewColumnMapping{
 				{SourceID: "earlier", FieldKey: "review-priority"}, {SourceID: siblingSourceID, FieldKey: "priority"},
 			},
 		}},
 		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: priorityColumn, Operator: "eq", Value: json.RawMessage(`"紧急"`),
 		}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "earlier", Name: "评审优先级", CrossSpaceFieldID: slotID,
 				CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{
 					FieldKey: "review-enabled", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`),
@@ -58,23 +58,23 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		config := sampleSpaceConfiguration()
+		config := sampleProjectDefinition()
 		config.Revision = 1
 		config.Types[0].DetailFormID = "delivery-form"
-		config.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: slotID, Name: "交付关系", Contexts: []string{"detail"}}}
+		config.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付关系", Contexts: []string{"detail"}}}
 		config.Forms = append(config.Forms, crossSpaceViewDetailForm("delivery-form", view, siblingView))
 		config.Fields = append(config.Fields,
-			store.SpaceField{ID: "review-priority", Key: "review-priority", Name: "评审优先级", Kind: "select",
+			store.ProjectField{ID: "review-priority", Key: "review-priority", Name: "评审优先级", Kind: "select",
 				Options: []store.Option{{ID: "waiting", Label: "待处理"}}},
-			store.SpaceField{ID: "review-enabled", Key: "review-enabled", Name: "已进入评审", Kind: "boolean"},
+			store.ProjectField{ID: "review-enabled", Key: "review-enabled", Name: "已进入评审", Kind: "boolean"},
 		)
 		config.Types[0].FieldBindings = append(config.Types[0].FieldBindings,
-			store.SpaceFieldBinding{FieldID: "review-priority"}, store.SpaceFieldBinding{FieldID: "review-enabled"},
+			store.ProjectFieldBinding{FieldID: "review-priority"}, store.ProjectFieldBinding{FieldID: "review-enabled"},
 		)
 		if restrictWrite {
 			config.Types[0].FieldBindings[0].WriteRoleIDs = []string{"qa"}
 		}
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

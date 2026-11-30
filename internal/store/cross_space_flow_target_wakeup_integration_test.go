@@ -13,33 +13,33 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const flowID, gateID = "target-flow", "automatic-gate"
-	project := func(name string, config store.SpaceConfiguration, spaceID string, revision int64) (store.Project, int64) {
+	project := func(name string, config store.ProjectDefinition, spaceID string, revision int64) (store.Project, int64) {
 		t.Helper()
 		if spaceID == "" {
 			space, err := repo.CreateSpace(ctx, owner, name+"空间")
 			must(t, err)
 			spaceID = space.ID
 			config.Revision = 1
-			release := publishAccessPolicyRelease(t, repo, owner, spaceID, config)
+			release := publishDefinitionFixture(t, repo, owner, spaceID, config)
 			revision = release.Revision
 		}
 		item, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: spaceID}, revision)
 		must(t, err)
 		return item, revision
 	}
-	sourceConfig := sampleSpaceConfiguration()
+	sourceConfig := sampleProjectDefinition()
 	source1, release := project("来源甲", sourceConfig, "", 0)
 	source2, _ := project("来源乙", sourceConfig, source1.SpaceID, release)
-	targetConfig := sampleSpaceConfiguration()
+	targetConfig := sampleProjectDefinition()
 	targetConfig.Types[0].WorkflowIDs = append(targetConfig.Types[0].WorkflowIDs, flowID)
-	targetConfig.Workflows = append(targetConfig.Workflows, store.SpaceWorkflow{ID: flowID, Key: flowID, Name: "接收流程", InitialStatusID: "draft",
+	targetConfig.Workflows = append(targetConfig.Workflows, store.ProjectWorkflow{ID: flowID, Key: flowID, Name: "接收流程", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
 			{ID: "done", Name: "已完成", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []store.SpaceWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.ProjectWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
 				{ID: gateID, Name: "自动门禁", Completion: "automatic"},
 				{ID: "review", Name: "人工复核", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{gateID}}},
-			Edges: []store.SpaceNodeEdge{{From: "prepare", To: gateID}, {From: gateID, To: "review"}},
+			Edges: []store.ProjectNodeEdge{{From: "prepare", To: gateID}, {From: gateID, To: "review"}},
 		}})
 	target, _ := project("接收项目", targetConfig, "", 0)
 	// A relation connects two projects, so each source project has its own gate relation.
@@ -191,7 +191,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	act(receiver.ID, "prepare", "confirm", "")
 	before, err := repo.Config(ctx, owner, target.ID)
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, target.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, target.SpaceID)
 	must(t, err)
 	for i := range draft.Workflows {
 		if draft.Workflows[i].ID == flowID {
@@ -199,8 +199,8 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 			reviseWorkflow(&draft.Workflows[i])
 		}
 	}
-	v2 := publishAccessPolicyRelease(t, repo, owner, target.SpaceID, draft)
-	adopted, err := adoptDefinition(ctx, repo, owner, target.ID, before.Revision, v2.Revision)
+	v2 := publishDefinitionFixture(t, repo, owner, target.SpaceID, draft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, target.ID, before.Revision, v2.Revision)
 	must(t, err)
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: flow(receiver.ID).Revision}}}

@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-func effectiveInactiveRecordRoleIDs(kind SpaceType, overrides map[string]bool, businessLineKey string, values map[string]json.RawMessage) ([]string, error) {
+func effectiveInactiveRecordRoleIDs(kind ProjectWorkItemType, overrides map[string]bool, businessLineKey string, values map[string]json.RawMessage) ([]string, error) {
 	if len(overrides) > 80 {
 		return nil, invalidRecordRoleAppearanceOverride()
 	}
@@ -58,7 +58,7 @@ type RecordRoleAppearanceOption struct {
 	Active bool   `json:"active"`
 }
 
-func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess, record Record) ([]SpaceRole, map[string]RoleAppearancePolicy, error) {
+func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess, record Record) ([]ProjectRoleDefinition, map[string]RoleAppearancePolicy, error) {
 	if len(record.RoleDefinitions)+len(record.inactiveRoleIDs) == 0 {
 		return nil, nil, nil
 	}
@@ -70,7 +70,7 @@ func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess
 	if err != nil {
 		return nil, nil, err
 	}
-	kind, err := configuredSpaceType(definition, record.TypeID)
+	kind, err := configuredProjectType(definition, record.TypeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -101,7 +101,7 @@ func applyRecordRoleAppearance(ctx context.Context, access recordAccess, record 
 	if err != nil {
 		return nil, nil, err
 	}
-	roleByID := indexBy(roles, func(role SpaceRole) string { return role.ID })
+	roleByID := indexBy(roles, func(role ProjectRoleDefinition) string { return role.ID })
 	inactive := make(map[string]bool, len(record.inactiveRoleIDs))
 	for _, id := range record.inactiveRoleIDs {
 		inactive[id] = true
@@ -143,9 +143,9 @@ func validateInactiveRoleAssignments(assignments map[string][]string, inactive [
 
 // activeRecordRoles returns the record's active roles, or nil when it has none, so a record
 // read from a stored snapshot and one built in memory compare equal.
-func activeRecordRoles(roles []SpaceRole, inactive []string) []SpaceRole {
+func activeRecordRoles(roles []ProjectRoleDefinition, inactive []string) []ProjectRoleDefinition {
 	if len(inactive) > 0 {
-		roles = slices.DeleteFunc(slices.Clone(roles), func(role SpaceRole) bool {
+		roles = slices.DeleteFunc(slices.Clone(roles), func(role ProjectRoleDefinition) bool {
 			return slices.Contains(inactive, role.ID)
 		})
 	}
@@ -174,12 +174,12 @@ func readHistoricalRecordBusinessLineRoutingKey(ctx context.Context, tx *sql.Tx,
 	return key, err
 }
 
-func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, before Record, source *recordFlowSnapshot, target SpaceType) ([]string, error) {
-	var sourceRoles []SpaceRole
+func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, before Record, source *recordFlowSnapshot, target ProjectWorkItemType) ([]string, error) {
+	var sourceRoles []ProjectRoleDefinition
 	if source != nil {
 		sourceRoles = source.Roles
 	}
-	previousRoles := indexBy(sourceRoles, func(role SpaceRole) string { return role.ID })
+	previousRoles := indexBy(sourceRoles, func(role ProjectRoleDefinition) string { return role.ID })
 	needsRoutingKey := before.BusinessLineID != "" && slices.ContainsFunc(target.RoleIDs, func(id string) bool {
 		return previousRoles[id].ID == "" &&
 			slices.ContainsFunc(target.RoleAppearancePolicies[id].Groups, func(group RoleAppearanceGroup) bool {

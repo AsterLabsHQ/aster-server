@@ -24,18 +24,18 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "工作项导出")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{Assignees: true, RoleIDs: []string{"qa"}, GroupIDs: []string{group.ID}},
 	}
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
-	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "export-score"})
-	draft.Fields = append(draft.Fields, store.SpaceField{ID: "export-score", Key: "export-score", Name: "估算分数", Kind: "number"})
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "export-score"})
+	draft.Fields = append(draft.Fields, store.ProjectField{ID: "export-score", Key: "export-score", Name: "估算分数", Kind: "number"})
 	draft.Types[1].Visibility = "participants"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "导出权限测试", SpaceID: space.ID}, release.Revision)
 	must(t, err)

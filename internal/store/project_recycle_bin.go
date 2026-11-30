@@ -86,7 +86,7 @@ func (s *Store) ProjectRecycleBin(ctx context.Context, actor Principal, input Re
 	if err != nil {
 		return ProjectRecycleBinPage{}, err
 	}
-	page := ProjectRecycleBinPage{Items: spaceList(items)}
+	page := ProjectRecycleBinPage{Items: sliceOrEmpty(items)}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]

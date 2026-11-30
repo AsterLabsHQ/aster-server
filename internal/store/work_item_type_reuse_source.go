@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 )
 
-func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Principal, item workItemTypeReuseState) (string, int64, SpaceConfiguration, error) {
+func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Principal, item workItemTypeReuseState) (string, int64, ProjectDefinition, error) {
 	var space string
 	var revision int64
 	var canReadRestricted bool
-	var definition SpaceConfiguration
+	var definition ProjectDefinition
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return "", 0, definition, err
 	}
@@ -68,9 +68,9 @@ func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Principa
 	if err != nil {
 		return "", 0, definition, err
 	}
-	var portable SpaceConfiguration
+	var portable ProjectDefinition
 	for _, component := range closure {
-		appendSpaceImportComponent(&portable, component)
+		appendProjectImportComponent(&portable, component)
 	}
 	if !canReadRestricted {
 		if err := authorizeProjectTemplateUse(ctx, tx, actor, CreateProjectInput{SpaceID: space},
@@ -109,18 +109,18 @@ func (scope configScope) lockWorkItemTypeReuseEndpoints(ctx context.Context, ite
 	return err
 }
 
-func workItemTypeReuseClosure(definition SpaceConfiguration, typeID string) ([]spaceImportComponent, error) {
-	components := spaceImportComponents(definition)
-	index := spaceSyncComponentIndex(components)
-	root := SpaceDefinitionRef{Kind: spaceDefinitionType, ID: typeID}
+func workItemTypeReuseClosure(definition ProjectDefinition, typeID string) ([]projectImportComponent, error) {
+	components := projectImportComponents(definition)
+	index := definitionComponentIndex(components)
+	root := ProjectTemplateImportReference{Kind: projectDefinitionType, ID: typeID}
 	if _, ok := index[root]; !ok {
 		return nil, missing("work_item_type_reuse_source_type_missing", "来源版本不包含要复用的工作项类型")
 	}
-	_, selected, err := spaceImportSelection(index, []SpaceDefinitionRef{root})
+	_, selected, err := projectImportSelection(index, []ProjectTemplateImportReference{root})
 	if err != nil {
 		return nil, err
 	}
-	result := make([]spaceImportComponent, 0, len(selected))
+	result := make([]projectImportComponent, 0, len(selected))
 	for _, component := range components {
 		if !selected[component.Ref] {
 			continue

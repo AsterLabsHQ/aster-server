@@ -12,14 +12,14 @@ var workflowMigrationTestTime = time.Unix(17, 0).UTC()
 
 func TestRecordWorkflowMigrationCarriesCompletedApprovalAndBranchWithoutCastingVotes(t *testing.T) {
 	previous := workflowMigrationTestFlow("start", "review", "fallback")
-	previous.NodeFlow.Edges = []SpaceNodeEdge{
-		{From: "start", To: "review", Condition: &SpaceNodeCondition{FieldID: "needed", Equals: json.RawMessage("true")}},
+	previous.NodeFlow.Edges = []ProjectNodeEdge{
+		{From: "start", To: "review", Condition: &ProjectNodeCondition{FieldID: "needed", Equals: json.RawMessage("true")}},
 		{From: "start", To: "fallback", Otherwise: true},
 	}
 	target := workflowMigrationTestFlow("start", "approved-review", "fallback")
-	target.NodeFlow.Edges = []SpaceNodeEdge{
+	target.NodeFlow.Edges = []ProjectNodeEdge{
 		{From: "start", To: "fallback", Otherwise: true},
-		{From: "start", To: "approved-review", Condition: &SpaceNodeCondition{FieldID: "needed", Equals: json.RawMessage("true")}},
+		{From: "start", To: "approved-review", Condition: &ProjectNodeCondition{FieldID: "needed", Equals: json.RawMessage("true")}},
 	}
 	old := workflowMigrationTestTime.Add(-time.Hour)
 	votes := []RecordNodeVote{{MemberID: "alice", ConfirmedAt: old}}
@@ -140,13 +140,13 @@ func TestRecordWorkflowMigrationRestartsChangedApprovalAndArchivesNodeToStatus(t
 
 func workflowMigrationTestFlow(ids ...string) recordFlowSnapshot {
 	flow := recordFlowSnapshot{
-		NodeFlow: &SpaceNodeFlow{StartNodeID: ids[0]},
-		Roles:    []SpaceRole{{ID: "qa", Key: "qa"}},
+		NodeFlow: &ProjectNodeFlow{StartNodeID: ids[0]},
+		Roles:    []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
 	}
 	for i, id := range ids {
-		flow.NodeFlow.Nodes = append(flow.NodeFlow.Nodes, SpaceWorkflowNode{ID: id, Name: id, Completion: "any", RoleIDs: []string{"qa"}})
+		flow.NodeFlow.Nodes = append(flow.NodeFlow.Nodes, ProjectWorkflowNode{ID: id, Name: id, Completion: "any", RoleIDs: []string{"qa"}})
 		if i > 0 {
-			flow.NodeFlow.Edges = append(flow.NodeFlow.Edges, SpaceNodeEdge{From: ids[i-1], To: id})
+			flow.NodeFlow.Edges = append(flow.NodeFlow.Edges, ProjectNodeEdge{From: ids[i-1], To: id})
 		}
 	}
 	return flow

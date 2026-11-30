@@ -33,7 +33,7 @@ func (guard CrossSpaceRelatedViewGuard) Validate() error {
 
 type crossSpaceResolvedRelatedView struct {
 	configured      configuredDetailLinkView
-	source          SpaceDetailRelatedViewSource
+	source          ProjectDetailRelatedViewSource
 	bindingRevision int64
 	relation        CrossSpaceRelation
 	selection       crossSpaceLinkSelection
@@ -68,7 +68,7 @@ func resolveCrossSpaceLinkWriteView(ctx context.Context, tx *sql.Tx, actor Princ
 }
 
 func resolveConfiguredCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView,
-	source SpaceDetailRelatedViewSource) (crossSpaceResolvedRelatedView, error) {
+	source ProjectDetailRelatedViewSource) (crossSpaceResolvedRelatedView, error) {
 	if source.CrossSpaceFieldID == "" {
 		return crossSpaceResolvedRelatedView{}, recordLinkViewUnavailable()
 	}
@@ -286,8 +286,8 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 	return page, nil
 }
 
-func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind SpaceType, fieldID string) (int64, CrossSpaceRelation, error) {
-	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind ProjectWorkItemType, fieldID string) (int64, CrossSpaceRelation, error) {
+	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool {
 		return field.ID == fieldID && field.applies(crossSpaceFieldDetail, anchor.flowKey)
 	}) {
 		return 0, CrossSpaceRelation{}, nil
@@ -310,7 +310,7 @@ func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkRead
 }
 
 func projectCrossSpaceRelatedViewLabels(ctx context.Context, tx *sql.Tx, tenantID string, items []CrossSpaceRecordLink,
-	columns []SpaceRelatedViewColumn) error {
+	columns []ProjectRelatedViewColumn) error {
 	var status, typeName bool
 	for _, column := range columns {
 		status = status || column.Kind == "status"

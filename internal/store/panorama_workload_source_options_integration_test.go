@@ -41,22 +41,22 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{ProjectEditors: true}}
 	const windowID, estimateID = "source-planning-window", "source-planning-minutes"
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: windowID, Key: windowID, Name: "来源排期区间", Kind: "date_range"},
-		store.SpaceField{ID: estimateID, Key: estimateID, Name: "来源排期分钟", Kind: "number"})
-	status := store.SpaceType{ID: "status-plan", Key: "status-plan", Name: "整体排期",
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: windowID}, {FieldID: estimateID}}, RoleIDs: []string{"lead"},
+		store.ProjectField{ID: windowID, Key: windowID, Name: "来源排期区间", Kind: "date_range"},
+		store.ProjectField{ID: estimateID, Key: estimateID, Name: "来源排期分钟", Kind: "number"})
+	status := store.ProjectWorkItemType{ID: "status-plan", Key: "status-plan", Name: "整体排期",
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: windowID}, {FieldID: estimateID}}, RoleIDs: []string{"lead"},
 		OverallSchedule: &store.WorkItemOverallSchedule{DateRangeFieldID: windowID, EstimateFieldID: estimateID, RoleIDs: []string{"lead"}}}
 	protected := status
 	protected.ID, protected.Key, protected.Name = "protected-plan", "protected-plan", "保密工时的计划"
 	protected.FieldBindings = slices.Clone(status.FieldBindings)
 	protected.FieldBindings[1].ReadGroupIDs = []string{group.ID}
 	config.Types = append(config.Types, status, protected,
-		store.SpaceType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true},
-		store.SpaceType{ID: "root-only", Key: "root-only", Name: "只用于展开普通任务"},
-		store.SpaceType{ID: "restricted-task", Key: "restricted-task", Name: "限权限组任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
-		store.SpaceType{ID: "participant-task", Key: "participant-task", Name: "限参与者任务", IsTask: true, Visibility: "participants"},
-		store.SpaceType{ID: "retired-task", Key: "retired-task", Name: "停用任务", IsTask: true, Disabled: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "root-only", Key: "root-only", Name: "只用于展开普通任务"},
+		store.ProjectWorkItemType{ID: "restricted-task", Key: "restricted-task", Name: "限权限组任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
+		store.ProjectWorkItemType{ID: "participant-task", Key: "participant-task", Name: "限参与者任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "retired-task", Key: "retired-task", Name: "停用任务", IsTask: true, Disabled: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "正式排期项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -137,11 +137,11 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, ordinary.ConfigRevision, newRelease.Revision)
+	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, ordinary.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	updated := read(reader)
 	if updated.ConfigRevision <= ordinary.ConfigRevision || !slices.ContainsFunc(assertKind(updated, "delivery", "node").Nodes,

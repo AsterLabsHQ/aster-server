@@ -18,17 +18,17 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "wbs-task", Key: "wbs-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "wbs-private", Key: "wbs-private", Name: "内部任务", IsTask: true, Visibility: "participants"},
-		store.SpaceType{ID: "wbs-flow-task", Key: "wbs-flow-task", Name: "带节点任务", IsTask: true,
+		store.ProjectWorkItemType{ID: "wbs-task", Key: "wbs-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "wbs-private", Key: "wbs-private", Name: "内部任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "wbs-flow-task", Key: "wbs-flow-task", Name: "带节点任务", IsTask: true,
 			RoleIDs: []string{"lead"}, WorkflowIDs: []string{"wbs-flow"}, DefaultWorkflowID: "wbs-flow"},
 	)
-	config.Workflows = append(config.Workflows, store.SpaceWorkflow{ID: "wbs-flow", Key: "wbs-flow", Name: "任务节点流程",
-		InitialStatusID: "draft", Statuses: config.Workflows[0].Statuses, NodeFlow: &store.SpaceNodeFlow{
+	config.Workflows = append(config.Workflows, store.ProjectWorkflow{ID: "wbs-flow", Key: "wbs-flow", Name: "任务节点流程",
+		InitialStatusID: "draft", Statuses: config.Workflows[0].Statuses, NodeFlow: &store.ProjectNodeFlow{
 			StartNodeID: "check", InProgressStatusID: "building", CompletedStatusID: "released",
-			Nodes: []store.SpaceWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"lead"}}},
+			Nodes: []store.ProjectWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"lead"}}},
 		}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

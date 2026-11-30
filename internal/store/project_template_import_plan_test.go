@@ -9,22 +9,22 @@ import (
 
 func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	source := projectTemplateImportPlanFixture(t)
-	targetRelease := &SpaceConfiguration{Revision: 7,
-		Types:  []SpaceType{{ID: "local", Key: "local", Name: "本地事项"}},
-		Fields: []SpaceField{{ID: "category", Key: "my_notes", Name: "本地备注", Kind: "text"}},
-		Roles:  []SpaceRole{{ID: "existing-engineer", Key: "engineer", Name: "工程师", Multiple: true}},
+	targetRelease := &ProjectDefinition{Revision: 7,
+		Types:  []ProjectWorkItemType{{ID: "local", Key: "local", Name: "本地事项"}},
+		Fields: []ProjectField{{ID: "category", Key: "my_notes", Name: "本地备注", Kind: "text"}},
+		Roles:  []ProjectRoleDefinition{{ID: "existing-engineer", Key: "engineer", Name: "工程师", Multiple: true}},
 	}
 	target := projectTemplateContents{definition: (*targetRelease), config: materializeProjectDefinition(*targetRelease), views: []ProjectTemplateSharedView{{SourceID: "delivery-view", ViewInput: ViewInput{Name: "本地列表", TypeID: "local", Visibility: "shared", Mode: "list"}}}}
 	target.config.Modules = append(target.config.Modules, Module{ID: "local-module", Name: "本地入口", TypeID: "local", DefaultViewID: "delivery-view"})
-	selections := []SpaceDefinitionRef{
+	selections := []ProjectTemplateImportReference{
 		{Kind: projectTemplateComponentModule, ID: "deliveries"},
 		{Kind: projectTemplateComponentTask, ID: "release-pack"},
 		{Kind: projectTemplateComponentAutomation, ID: "auto-task"},
 	}
-	categoryRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "category"}
-	viewRef := SpaceDefinitionRef{Kind: projectTemplateComponentSharedView, ID: "delivery-view"}
-	relationRef := SpaceDefinitionRef{Kind: spaceDefinitionRelation, ID: "delivers"}
-	workflowRef := SpaceDefinitionRef{Kind: spaceDefinitionWorkflow, ID: "task-flow"}
+	categoryRef := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "category"}
+	viewRef := ProjectTemplateImportReference{Kind: projectTemplateComponentSharedView, ID: "delivery-view"}
+	relationRef := ProjectTemplateImportReference{Kind: projectDefinitionRelation, ID: "delivers"}
+	workflowRef := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "task-flow"}
 	beforeSource, _ := source.snapshot()
 	beforeTarget, _ := target.snapshot()
 
@@ -32,8 +32,8 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byRef := indexSpaceImportPlanItems(items)
-	for _, ref := range []SpaceDefinitionRef{categoryRef, viewRef} {
+	byRef := indexProjectImportPlanItems(items)
+	for _, ref := range []ProjectTemplateImportReference{categoryRef, viewRef} {
 		if item := byRef[ref]; item.Selected || item.Action != "conflict" || item.ConflictReason != "id_in_use" {
 			t.Fatalf("expected an implicit dependency's ID conflict, got %+v", item)
 		}
@@ -45,17 +45,17 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 		t.Fatal("the task template did not select its condition field")
 	}
 
-	renames := []SpaceTemplateImportRename{
-		{SpaceDefinitionRef: categoryRef, TargetKey: "delivery_category", TargetName: "交付分类"},
-		{SpaceDefinitionRef: viewRef, TargetName: "新的交付看板"},
-		{SpaceDefinitionRef: relationRef, TargetName: "交付关联"},
-		{SpaceDefinitionRef: workflowRef, TargetKey: "production_flow", TargetName: "交付工序流"},
+	renames := []ProjectTemplateImportRename{
+		{ProjectTemplateImportReference: categoryRef, TargetKey: "delivery_category", TargetName: "交付分类"},
+		{ProjectTemplateImportReference: viewRef, TargetName: "新的交付看板"},
+		{ProjectTemplateImportReference: relationRef, TargetName: "交付关联"},
+		{ProjectTemplateImportReference: workflowRef, TargetKey: "production_flow", TargetName: "交付工序流"},
 	}
 	merged, items, err := planProjectTemplateImport(source, target, selections, renames)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byRef = indexSpaceImportPlanItems(items)
+	byRef = indexProjectImportPlanItems(items)
 	for _, item := range items {
 		if item.Action == "conflict" {
 			t.Fatalf("unresolved conflict: %+v", item)
@@ -94,7 +94,7 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 		len(subset.definition.Roles) != 1 || subset.definition.Roles[0].ID != "existing-engineer" {
 		t.Fatalf("invalid subset: %+v", subset)
 	}
-	if err := validateSpacePublication(subset.definition); err != nil {
+	if err := validateProjectPublication(subset.definition); err != nil {
 		t.Fatal(err)
 	}
 	if err := subset.validate(); err != nil {
@@ -117,7 +117,7 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 		t.Fatalf("repeat import changed merged contents: %v", err)
 	}
 	for _, item := range replayItems {
-		if item.Action != "reuse" || !reflect.DeepEqual(byRef[item.SpaceDefinitionRef].Dependencies, item.Dependencies) {
+		if item.Action != "reuse" || !reflect.DeepEqual(byRef[item.ProjectTemplateImportReference].Dependencies, item.Dependencies) {
 			t.Fatalf("repeat import changed the dependency preview: %+v", item)
 		}
 	}
@@ -130,19 +130,19 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 
 func projectTemplateImportPlanFixture(t *testing.T) projectTemplateContents {
 	t.Helper()
-	definition := spaceImportPlanFixture(t)
+	definition := projectImportPlanFixture(t)
 	definition.Types[0].FieldBindings[0].WriteRoleIDs = nil
-	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, SpaceFieldBinding{FieldID: "category"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, ProjectFieldBinding{FieldID: "category"})
 	definition.Types[1].IsTask = true
 	definition.Types[1].WorkflowIDs, definition.Types[1].DefaultWorkflowID = []string{"task-flow"}, "task-flow"
-	definition.Types[1].FieldBindings = []SpaceFieldBinding{{FieldID: "category"}, {FieldID: "task-notes"}}
+	definition.Types[1].FieldBindings = []ProjectFieldBinding{{FieldID: "category"}, {FieldID: "task-notes"}}
 	definition.Relations[0].TargetFieldID, definition.Relations[0].TargetOptionID = "category", "normal"
 	definition.Fields = append(definition.Fields,
-		SpaceField{ID: "category", Key: "category", Name: "交付分类", Kind: "select", Options: []Option{{ID: "normal", Label: "常规"}}},
-		SpaceField{ID: "task-notes", Key: "task_notes", Name: "工序备注", Kind: "text"})
-	definition.Workflows = append(definition.Workflows, SpaceWorkflow{ID: "task-flow", Key: "task_flow", Name: "任务流",
+		ProjectField{ID: "category", Key: "category", Name: "交付分类", Kind: "select", Options: []Option{{ID: "normal", Label: "常规"}}},
+		ProjectField{ID: "task-notes", Key: "task_notes", Name: "工序备注", Kind: "text"})
+	definition.Workflows = append(definition.Workflows, ProjectWorkflow{ID: "task-flow", Key: "task_flow", Name: "任务流",
 		InitialStatusID: "start", Statuses: []WorkflowStatus{{ID: "start", Name: "待处理", Category: "todo"}}})
-	if err := normalizeSpaceConfiguration(&definition); err != nil {
+	if err := normalizeProjectDefinition(&definition); err != nil {
 		t.Fatal(err)
 	}
 	release := &definition

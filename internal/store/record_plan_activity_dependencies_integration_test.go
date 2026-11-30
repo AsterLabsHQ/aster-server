@@ -18,14 +18,14 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "执行任务", IsTask: true},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"},
-		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "执行任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
 	)
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "流程节点依赖项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

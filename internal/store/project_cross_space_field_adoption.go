@@ -13,16 +13,16 @@ type crossSpaceFieldAdoption struct {
 
 // planCrossSpaceFieldAdoption keeps the project's cross-space field bindings that the new
 // definition still supports and drops those whose field it removed.
-func (scope configScope) planCrossSpaceFieldAdoption(ctx context.Context, target SpaceConfiguration) (*crossSpaceFieldAdoption, error) {
+func (scope configScope) planCrossSpaceFieldAdoption(ctx context.Context, target ProjectDefinition) (*crossSpaceFieldAdoption, error) {
 	current, err := loadCrossSpaceFieldBindings(ctx, scope.tx, scope.tenant, scope.project)
 	if err != nil || len(current.Bindings) == 0 {
 		return nil, err
 	}
 	plan := &crossSpaceFieldAdoption{PreviousRevision: current.Revision, Retained: []ProjectCrossSpaceFieldBinding{}}
-	types := indexBy(target.Types, func(kind SpaceType) string { return kind.ID })
+	types := indexBy(target.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 	for _, binding := range current.Bindings {
 		kind := types[binding.TypeID]
-		i := slices.IndexFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool { return field.ID == binding.FieldID })
+		i := slices.IndexFunc(kind.CrossSpaceFields, func(field ProjectCrossSpaceFieldDefinition) bool { return field.ID == binding.FieldID })
 		if i < 0 {
 			plan.Removed = true
 			continue

@@ -5,9 +5,9 @@ import (
 	"slices"
 )
 
-func planRecordWorkflowMigrationRoles(before Record, target []SpaceRole, mappings []RecordWorkflowMigrationRoleMapping) (map[string][]string, []RecordWorkflowMigrationRoleChange, error) {
-	oldRoles := indexBy(before.RoleDefinitions, func(role SpaceRole) string { return role.ID })
-	newRoles := indexBy(target, func(role SpaceRole) string { return role.ID })
+func planRecordWorkflowMigrationRoles(before Record, target []ProjectRoleDefinition, mappings []RecordWorkflowMigrationRoleMapping) (map[string][]string, []RecordWorkflowMigrationRoleChange, error) {
+	oldRoles := indexBy(before.RoleDefinitions, func(role ProjectRoleDefinition) string { return role.ID })
+	newRoles := indexBy(target, func(role ProjectRoleDefinition) string { return role.ID })
 	bySource := make(map[string]string, len(mappings))
 	for _, mapping := range mappings {
 		if len(before.RoleAssignments[mapping.SourceRoleID]) == 0 || newRoles[mapping.TargetRoleID].ID == "" || bySource[mapping.SourceRoleID] != "" {

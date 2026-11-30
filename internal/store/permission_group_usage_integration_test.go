@@ -40,14 +40,14 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	must(t, err)
 
 	const privatePolicyValue = "hidden-condition-payload-marker"
-	makeDefinition := func(typeName string) store.SpaceConfiguration {
-		return store.SpaceConfiguration{Revision: 1,
-			Fields: []store.SpaceField{
+	makeDefinition := func(typeName string) store.ProjectDefinition {
+		return store.ProjectDefinition{Revision: 1,
+			Fields: []store.ProjectField{
 				{ID: "report", Key: "report", Name: "报价记录", Kind: "text"},
 				{ID: "classification", Key: "classification", Name: "业务分类", Kind: "text"},
 			},
-			Types: []store.SpaceType{{ID: "order", Key: "order", Name: typeName, ReadGroupIDs: []string{group.ID},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "report", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}, {FieldID: "classification"}},
+			Types: []store.ProjectWorkItemType{{ID: "order", Key: "order", Name: typeName, ReadGroupIDs: []string{group.ID},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "report", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}, {FieldID: "classification"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "restricted-orders", Name: "限制订单可见性", Match: "all", GroupIDs: []string{group.ID},
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "classification", Operator: "equals", Value: json.RawMessage(`"` + privatePolicyValue + `"`)}},
 				}},
@@ -59,11 +59,11 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		}
 	}
 	shared := makeDefinition("共享发布的订单")
-	published := publishAccessPolicyRelease(t, repo, owner, space.ID, shared)
-	sharedDraft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	published := publishDefinitionFixture(t, repo, owner, space.ID, shared)
+	sharedDraft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	sharedDraft.Types[0].Name = "共享草稿中的订单"
-	sharedDraft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, sharedDraft)
+	sharedDraft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, sharedDraft)
 	must(t, err)
 
 	createProject := func(name string, mappings map[string]string) store.Project {
@@ -121,14 +121,14 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	templateDefinition := makeDefinition("模板发布的订单")
 	modules := []store.Module{{ID: "template-orders", TypeID: "order", Name: "模板订单入口", VisibleGroupIDs: []string{group.ID}}}
 	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &templateDefinition, Modules: &modules,
+		DraftRevision: 1, Name: template.Name, Definition: &templateDefinition, Modules: &modules,
 	})
 	must(t, err)
 	templateRelease, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	templateDefinition.Types[0].Name = "模板草稿中的订单"
 	templateDraft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: templateDraft.DraftRevision, Name: "待发布模板名称", SpaceConfiguration: &templateDefinition,
+		DraftRevision: templateDraft.DraftRevision, Name: "待发布模板名称", Definition: &templateDefinition,
 	})
 	must(t, err)
 

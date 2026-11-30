@@ -92,9 +92,9 @@ func pinnedAttachmentFormReachable(flow recordFlowSnapshot, status string, state
 	return false
 }
 
-func pinnedNodeAttachmentFormReachable(flow SpaceNodeFlow, state recordNodeState, blocked map[string]bool) bool {
+func pinnedNodeAttachmentFormReachable(flow ProjectNodeFlow, state recordNodeState, blocked map[string]bool) bool {
 	graph := compileRecordNodeGraph(flow)
-	nodes := indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	retained := state.currentAttempts()
 	for {
 		possible := make(map[string]bool, len(nodes))

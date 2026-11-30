@@ -102,9 +102,9 @@ func projectSpaceAuditFields(result map[string]any, input map[string]json.RawMes
 		case "showLateNodes", "active", "enabled", "initiatedHere":
 			addSpaceAuditValue[bool](result, key, raw, nil)
 		case "memberIds", "departmentIds", "adminDepartmentIds", "memberDepartmentIds":
-			addSpaceAuditValue(result, key, raw, func(values []string) bool { return validSpaceIDs(values, 1000) })
+			addSpaceAuditValue(result, key, raw, func(values []string) bool { return validDefinitionIDs(values, 1000) })
 		case "approverMemberIds":
-			addSpaceAuditValue(result, key, raw, func(values []string) bool { return validSpaceIDs(values, 50) })
+			addSpaceAuditValue(result, key, raw, func(values []string) bool { return validDefinitionIDs(values, 50) })
 		case "changedFields":
 			addSpaceAuditValue(result, key, raw, validSpaceAuditChangedFields)
 		}

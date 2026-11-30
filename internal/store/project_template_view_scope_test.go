@@ -29,7 +29,7 @@ func TestTemplateViewsRejectFixedScopeAndRecordLists(t *testing.T) {
 					t.Fatalf("expected invalid_template_shared_view, got %v", err)
 				}
 			}
-			draft := projectTemplateContents{definition: SpaceConfiguration{}}
+			draft := projectTemplateContents{definition: ProjectDefinition{}}
 			check(draft.applyDraftEdits(SaveProjectTemplateDraftInput{SharedViews: &views}))
 			check(validateProjectTemplateView(&views[0], viewCatalog{}, map[string]ViewInput{}))
 			snapshot, err := projectTemplateContents{views: views}.snapshot()
@@ -69,7 +69,7 @@ func TestTemplateViewsRejectProjectLocalAccess(t *testing.T) {
 					t.Fatalf("expected a nonportable template access error, got %v", err)
 				}
 			}
-			draft := projectTemplateContents{definition: SpaceConfiguration{}}
+			draft := projectTemplateContents{definition: ProjectDefinition{}}
 			check(draft.applyDraftEdits(SaveProjectTemplateDraftInput{SharedViews: &views}))
 			check(validateProjectTemplateView(&views[0], viewCatalog{}, nil))
 			stored := projectTemplateContents{views: views}

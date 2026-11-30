@@ -14,26 +14,26 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const graph, automatic, review = "review-flow", "auto-check", "review"
-	config := sampleSpaceConfiguration()
+	config := sampleProjectDefinition()
 	config.Revision = 1
 	config.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "private-origin", Name: "来源隐私",
 		Match: "all", Participants: true, Conditions: []store.WorkItemVisibilityCondition{
 			{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)},
 		}}}
-	config.Workflows[0].Transitions = append(config.Workflows[0].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
+	config.Workflows[0].Transitions = append(config.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, graph)
-	config.Workflows = append(config.Workflows, store.SpaceWorkflow{ID: graph, Key: graph, Name: "复核流程", InitialStatusID: "open",
+	config.Workflows = append(config.Workflows, store.ProjectWorkflow{ID: graph, Key: graph, Name: "复核流程", InitialStatusID: "open",
 		Statuses: []store.WorkflowStatus{{ID: "open", Name: "待开始", Category: "todo"},
 			{ID: "running", Name: "处理中", Category: "in_progress"}, {ID: "closed", Name: "已结束", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: automatic, InProgressStatusID: "running", CompletedStatusID: "closed",
-			Nodes: []store.SpaceWorkflowNode{{ID: automatic, Name: "自动检查", Completion: "automatic"},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: automatic, InProgressStatusID: "running", CompletedStatusID: "closed",
+			Nodes: []store.ProjectWorkflowNode{{ID: automatic, Name: "自动检查", Completion: "automatic"},
 				{ID: review, Name: "人工复核", Completion: "any", RoleIDs: []string{"qa"}}},
-			Edges: []store.SpaceNodeEdge{{From: automatic, To: review}}}})
+			Edges: []store.ProjectNodeEdge{{From: automatic, To: review}}}})
 	project := func(name string) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result

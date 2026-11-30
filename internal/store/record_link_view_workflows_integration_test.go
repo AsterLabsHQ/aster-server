@@ -21,30 +21,30 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	must(t, err)
 	const formID, viewID, sourceID, relationID = "request-detail", "issues", "primary", "followup"
 	const ordinary, urgent, urgentViewID = "standard-flow", "urgent-flow", "urgent-issues"
-	workflow := func(id, name string) store.SpaceWorkflow {
-		return store.SpaceWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "todo",
+	workflow := func(id, name string) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "todo",
 			Statuses: []store.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}}}
 	}
 	filter := store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
-	configuration := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	configuration := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: formID},
 			{ID: "issue", Key: "issue", Name: "缺陷", WorkflowIDs: []string{ordinary, urgent}, DefaultWorkflowID: ordinary,
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "review"}, {FieldID: "rush"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "review"}, {FieldID: "rush"}},
 				WorkflowSelectionRules: []store.WorkflowSelectionRule{{ID: "rush", WorkflowID: urgent,
-					Conditions: []store.SpaceFormCondition{{FieldID: "rush", Equals: json.RawMessage("true")}}}},
+					Conditions: []store.ProjectFormCondition{{FieldID: "rush", Equals: json.RawMessage("true")}}}},
 			},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
 			{ID: "rush", Key: "rush", Name: "加急", Kind: "boolean"},
 		},
-		Workflows: []store.SpaceWorkflow{workflow(ordinary, "常规流程"), workflow(urgent, "加急流程")},
+		Workflows: []store.ProjectWorkflow{workflow(ordinary, "常规流程"), workflow(urgent, "加急流程")},
 		Relations: []store.Relation{{ID: relationID, Name: "关联缺陷", ReverseName: "来源需求", SourceTypeID: "request", TargetTypeID: "issue"}},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{{
-				ID: viewID, Name: "常规缺陷", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "常规流程", RelationID: relationID, Direction: "outbound",
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{{
+				ID: viewID, Name: "常规缺陷", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "常规流程", RelationID: relationID, Direction: "outbound",
 					WorkflowIDs: []string{ordinary}, Filter: &filter}},
 			}}}}},
 		}},
@@ -55,7 +55,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	urgentView.Sources = slices.Clone(urgentView.Sources)
 	urgentView.Sources[0].Name, urgentView.Sources[0].WorkflowIDs = "加急流程", []string{urgent}
 	tab.RelatedViews = append(tab.RelatedViews, urgentView)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "按流程筛选关联的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

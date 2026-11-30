@@ -20,15 +20,15 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Fields = append(definition.Fields,
-		store.SpaceField{ID: "allow_run", Key: "allow_run", Name: "允许处理", Kind: "boolean"},
-		store.SpaceField{ID: "stop", Key: "stop", Name: "停止循环", Kind: "boolean"},
-		store.SpaceField{ID: "secret_stop", Key: "secret_stop", Name: "内部停止标记", Kind: "boolean"},
+		store.ProjectField{ID: "allow_run", Key: "allow_run", Name: "允许处理", Kind: "boolean"},
+		store.ProjectField{ID: "stop", Key: "stop", Name: "停止循环", Kind: "boolean"},
+		store.ProjectField{ID: "secret_stop", Key: "secret_stop", Name: "内部停止标记", Kind: "boolean"},
 	)
 	definition.Types[1].RoleIDs = []string{"qa"}
-	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{
+	definition.Types[1].FieldBindings = []store.ProjectFieldBinding{
 		{FieldID: "evidence"}, {FieldID: "allow_run"}, {FieldID: "stop"}, {FieldID: "secret_stop", ReadRoleIDs: []string{"qa"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "日期循环验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -306,9 +306,9 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	definition := batchWorkflowMigrationConfiguration()
 	graph := definition.Workflows[0].NodeFlow
 	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}})
-	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "handoff"})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}})
+	graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "intake", To: "handoff"})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点循环日期验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)

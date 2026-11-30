@@ -18,27 +18,27 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
 	must(t, err)
-	save := func(name string, definitions store.SpaceConfiguration) store.ProjectTemplateDraft {
+	save := func(name string, definitions store.ProjectDefinition) store.ProjectTemplateDraft {
 		t.Helper()
 		template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 			Name: name, SpaceID: space.ID, DraftOnly: true,
 		})
 		must(t, err)
 		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: 1, Name: name, SpaceConfiguration: &definitions,
+			DraftRevision: 1, Name: name, Definition: &definitions,
 		})
 		must(t, err)
 		return draft
 	}
-	statusDefinitions := sampleSpaceConfiguration()
+	statusDefinitions := sampleProjectDefinition()
 	statusDefinitions.Types[0].CreateFormID = "simulation-create"
 	statusDefinitions.Types[0].FieldBindings[1].ReadRoleIDs = []string{"developer"}
 	statusDefinitions.Types[0].FieldBindings[1].WriteRoleIDs = []string{"developer"}
 	// A visible field in the initial sample controls whether evidence is required.
-	statusDefinitions.Forms = append(statusDefinitions.Forms, store.SpaceForm{
+	statusDefinitions.Forms = append(statusDefinitions.Forms, store.ProjectForm{
 		ID: "simulation-create", Key: "simulation-create", Name: "模拟创建", TypeID: "bug", Context: "create",
-		RequiredRoleIDs: []string{"qa"}, Fields: []store.SpaceFormField{{FieldID: "priority"}, {
-			FieldID: "evidence", RequiredWhen: &store.SpaceFormCondition{FieldID: "priority", Equals: json.RawMessage(`"normal"`)},
+		RequiredRoleIDs: []string{"qa"}, Fields: []store.ProjectFormField{{FieldID: "priority"}, {
+			FieldID: "evidence", RequiredWhen: &store.ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"normal"`)},
 		}},
 	})
 	statusDraft := save("状态流模拟", statusDefinitions)

@@ -176,7 +176,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 		}
 	}
 	draft.Types[1].ActionPolicy = makePolicy(foreignGroup.ID)
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	// Group references are checked against the project's space when the definition is published.
 	invalidTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "拒绝其他空间的授权组", SpaceID: space.ID})
@@ -186,7 +186,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	saved.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	saved.Types[1].ActionPolicy = makePolicy(group.ID)
 	saved.Types[4].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, saved)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, saved)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "按租户组授权编辑", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, outsider} {
@@ -288,10 +288,10 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 	if after := actionPolicyCounts(t, db, admin.TenantID, project.ID); after != before {
 		t.Fatalf("inactive group mutated project events or records: %v -> %v", before, after)
 	}
-	later, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	later, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	later.Types[1].Name = "停用权限组的稳定引用"
-	_ = publishAccessPolicyRelease(t, repo, admin, space.ID, later)
+	_ = publishDefinitionFixture(t, repo, admin, space.ID, later)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	if config.Revision != 1 {
@@ -373,17 +373,17 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *sto
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "数据授权撤权并发")
 	must(t, err)
-	draft := store.SpaceConfiguration{
+	draft := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "field-restricted", Key: "field-restricted", Name: "字段受限", FieldBindings: []store.SpaceFieldBinding{
+		Types: []store.ProjectWorkItemType{
+			{ID: "field-restricted", Key: "field-restricted", Name: "字段受限", FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "amount", WriteGroupIDs: []string{fieldGroup.ID}},
 			}},
 			{ID: "type-restricted", Key: "type-restricted", Name: "类型受限", ReadGroupIDs: []string{typeGroup.ID}},
 		},
-		Fields: []store.SpaceField{{ID: "amount", Key: "amount", Name: "金额", Kind: "number"}},
+		Fields: []store.ProjectField{{ID: "amount", Key: "amount", Name: "金额", Kind: "number"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "数据授权撤权并发", SpaceID: space.ID}, release.Revision)
 	must(t, err)

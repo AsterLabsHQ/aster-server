@@ -33,12 +33,12 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	originNodes[0].AssigneeMode, originNodes[0].RoleIDs = store.NodeAssigneeModeDirect, nil
 	originNodes[2].Restricted = true
 	originNodes[4].Completion, originNodes[4].RoleIDs, originNodes[4].ReturnToNodeIDs = "automatic", nil, nil
-	originRelease := publishAccessPolicyRelease(t, repo, sender, sourceSpace.ID, origin)
+	originRelease := publishDefinitionFixture(t, repo, sender, sourceSpace.ID, origin)
 	destination := nodeFlowConfiguration()
 	destinationNodes := destination.Workflows[0].NodeFlow.Nodes
 	destinationNodes[0].RoleIDs = []string{"lead", "qa"}
 	destinationNodes[1].AssigneeMode, destinationNodes[1].RoleIDs = store.NodeAssigneeModeDirect, nil
-	targetRelease := publishAccessPolicyRelease(t, repo, receiver, targetSpace.ID, destination)
+	targetRelease := publishDefinitionFixture(t, repo, receiver, targetSpace.ID, destination)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "节点同步来源项目", SpaceID: sourceSpace.ID}, originRelease.Revision)
 	must(t, err)
 	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "节点同步接收项目", SpaceID: targetSpace.ID}, targetRelease.Revision)
@@ -241,7 +241,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("reconfirming consent lost existing rule IDs or mappings: %+v", confirmed)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "受理源单"
 	publishToProject(t, repo, sender, sourceProject, draft)
@@ -251,7 +251,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	grant.ExpectedRevision = regranted.Grant.Revision
 	_, err = repo.SetCrossSpaceNodeSyncGrant(ctx, sender, sourceSpace.ID, relation.ID, forward, grant)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_node_sync_definition_revision")
-	draft, err = spaceDefinitionDraft(ctx, repo, receiver, targetSpace.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, receiver, targetSpace.ID)
 	must(t, err)
 	for i := range draft.Roles {
 		if draft.Roles[i].ID == "qa" {
@@ -281,7 +281,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 			t.Fatalf("re-pinning changed rule identity or target: %+v", repinned.Rule.Rules)
 		}
 	}
-	draft, err = spaceDefinitionDraft(ctx, repo, receiver, targetSpace.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, receiver, targetSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].RoleIDs = []string{"lead"}
 	draft.Workflows[0].NodeFlow.Nodes[1].Restricted = true
@@ -290,7 +290,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	if changedTarget.Effective || !changedTarget.Grant.Current {
 		t.Fatalf("obsolete target rules stayed effective or invalidated source consent: %+v", changedTarget)
 	}
-	draft, err = spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = store.NodeAssigneeModeDirect
 	draft.Workflows[0].NodeFlow.Nodes[1].RoleIDs = nil
@@ -307,7 +307,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	if !revisedGrant.Grant.Current || revisedGrant.Grant.Revision != regranted.Grant.Revision+1 {
 		t.Fatalf("new source grant did not pin the revised mode: %+v", revisedGrant)
 	}
-	draft, err = spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Types[0].Disabled = true
 	publishToProject(t, repo, sender, sourceProject, draft)

@@ -17,15 +17,15 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "计划日期规则")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Workflows[0].NodeFlow.ScheduleRules = []store.SpaceNodeScheduleRule{{
+	config.Workflows[0].NodeFlow.ScheduleRules = []store.ProjectNodeScheduleRule{{
 		SourceNodeID: "build", SourceDate: "finish", TargetNodeID: "verify", TargetDate: "start", OffsetWorkdays: 1,
 	}}
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
-		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
 	)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "计划日期规则", SpaceID: space.ID}, release.Revision)
 	must(t, err)

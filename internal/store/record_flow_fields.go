@@ -9,16 +9,16 @@ import (
 	"slices"
 )
 
-func configuredSpaceType(config SpaceConfiguration, typeID string) (SpaceType, error) {
-	index := slices.IndexFunc(config.Types, func(kind SpaceType) bool { return kind.ID == typeID })
+func configuredProjectType(config ProjectDefinition, typeID string) (ProjectWorkItemType, error) {
+	index := slices.IndexFunc(config.Types, func(kind ProjectWorkItemType) bool { return kind.ID == typeID })
 	if index < 0 {
-		return SpaceType{}, invalid("unknown_type", "请选择项目采用的工作项类型")
+		return ProjectWorkItemType{}, invalid("unknown_type", "请选择项目采用的工作项类型")
 	}
 	return config.Types[index], nil
 }
 
-func spaceTypeFields(config SpaceConfiguration, kind SpaceType) map[string]Field {
-	fields := indexBy(config.Fields, func(field SpaceField) string { return field.ID })
+func projectTypeFields(config ProjectDefinition, kind ProjectWorkItemType) map[string]Field {
+	fields := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
 	result := make(map[string]Field, len(kind.FieldBindings))
 	for _, binding := range kind.FieldBindings {
 		result[binding.FieldID] = binding.asProjectField(fields[binding.FieldID])
@@ -26,12 +26,12 @@ func spaceTypeFields(config SpaceConfiguration, kind SpaceType) map[string]Field
 	return result
 }
 
-func recordDefaults(values map[string]json.RawMessage, config SpaceConfiguration, kind SpaceType) (map[string]json.RawMessage, error) {
+func recordDefaults(values map[string]json.RawMessage, config ProjectDefinition, kind ProjectWorkItemType) (map[string]json.RawMessage, error) {
 	return recordDefaultsWithInputs(values, config, kind, nil)
 }
 
-func recordDefaultsWithInputs(values map[string]json.RawMessage, config SpaceConfiguration, kind SpaceType, runtimeInputs []string) (map[string]json.RawMessage, error) {
-	fields := spaceTypeFields(config, kind)
+func recordDefaultsWithInputs(values map[string]json.RawMessage, config ProjectDefinition, kind ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
+	fields := projectTypeFields(config, kind)
 	result := make(map[string]json.RawMessage, len(values))
 	for id, value := range values {
 		field, exists := fields[id]
@@ -100,18 +100,18 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	values := maps.Clone(before.Values)
 	members := make(map[string]struct{})
 	var currentFields map[string]Field
-	var detailConfig *SpaceConfiguration
-	var detailType SpaceType
+	var detailConfig *ProjectDefinition
+	var detailType ProjectWorkItemType
 	if input.Values != nil || form != nil {
 		definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
 			return nil, nil, err
 		}
-		kind, err := configuredSpaceType(definition, before.TypeID)
+		kind, err := configuredProjectType(definition, before.TypeID)
 		if err != nil {
 			return nil, nil, err
 		}
-		currentFields = spaceTypeFields(definition, kind)
+		currentFields = projectTypeFields(definition, kind)
 		detailConfig, detailType = &definition, kind
 	}
 	scope := configScope{tx: tx, tenant: tenantID, project: projectID}

@@ -63,19 +63,19 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	assertRelatedViewDefaultsHTTPAuthoring(t, published.Configuration)
 	capture := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
 		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
-	if capture.SpaceConfiguration == nil {
+	if capture.Definition == nil {
 		t.Fatalf("capture did not supply the project definition: %+v", capture)
 	}
-	assertRelatedViewDefaultsHTTPAuthoring(t, *capture.SpaceConfiguration)
+	assertRelatedViewDefaultsHTTPAuthoring(t, *capture.Definition)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
 		store.CreateTemplateInput{ProjectID: project.ID, Name: "交付视图模板", DraftOnly: true,
 			CapturePreviewHash: capture.PreviewHash}, http.StatusCreated)
 	templatePath := templates + "/" + template.ID + "/draft"
 	definition := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
-	if definition.SpaceConfiguration == nil {
+	if definition.Definition == nil {
 		t.Fatalf("captured template lacks its own definition: %+v", definition)
 	}
-	assertRelatedViewDefaultsHTTPAuthoring(t, *definition.SpaceConfiguration)
+	assertRelatedViewDefaultsHTTPAuthoring(t, *definition.Definition)
 	version := configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templatePath+":publish", admin,
 		map[string]int64{"draftRevision": definition.DraftRevision}, http.StatusOK)
 	templateProject := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
@@ -545,68 +545,68 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 	}
 }
 
-func relatedViewDefaultsHTTPConfiguration(revision int64) store.SpaceConfiguration {
+func relatedViewDefaultsHTTPConfiguration(revision int64) store.ProjectDefinition {
 	const sourceID = "delivery-records"
-	column := func(id, name, kind, fieldID string) store.SpaceRelatedViewColumn {
-		return store.SpaceRelatedViewColumn{Kind: "field", ID: id, Name: name, FieldKind: kind,
-			Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: sourceID, FieldID: fieldID}}}
+	column := func(id, name, kind, fieldID string) store.ProjectRelatedViewColumn {
+		return store.ProjectRelatedViewColumn{Kind: "field", ID: id, Name: name, FieldKind: kind,
+			Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: fieldID}}}
 	}
-	source := store.SpaceDetailRelatedViewSource{ID: sourceID, Name: "交付工作项", TypeID: "delivery"}
-	public := store.SpaceDetailRelatedView{ID: "default-deliveries", Name: "就绪交付", Sources: []store.SpaceDetailRelatedViewSource{source},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, column("state", "阶段", "select", "phase"),
+	source := store.ProjectDetailRelatedViewSource{ID: sourceID, Name: "交付工作项", TypeID: "delivery"}
+	public := store.ProjectDetailRelatedView{ID: "default-deliveries", Name: "就绪交付", Sources: []store.ProjectDetailRelatedViewSource{source},
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, column("state", "阶段", "select", "phase"),
 			column("queue", "分组", "select", "lane"), column("priority", "优先级", "number", "rank"),
 			column("review", "内部评审映射", "text", "private-review")},
-		Collaborators: &store.SpaceRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
+		Collaborators: &store.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
 		DefaultOperations: &store.RecordRelatedViewOperations{SortColumnID: "priority", SortDirection: "desc", GroupColumnID: "queue",
 			Filter: &store.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
 	}
-	private := store.SpaceDetailRelatedView{ID: "restricted-review", Name: "内部审核视图", Sources: []store.SpaceDetailRelatedViewSource{source},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, column("review", "内部评审映射", "text", "private-review")},
+	private := store.ProjectDetailRelatedView{ID: "restricted-review", Name: "内部审核视图", Sources: []store.ProjectDetailRelatedViewSource{source},
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, column("review", "内部评审映射", "text", "private-review")},
 		DefaultOperations: &store.RecordRelatedViewOperations{
 			Filter: &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"private-ready-marker"`)}},
 	}
-	guarded := store.SpaceDetailRelatedView{ID: "guarded-deliveries", Name: "关联交付", Collaborators: &store.SpaceRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
-		Sources: []store.SpaceDetailRelatedViewSource{{ID: "followups", Name: "关联交付附件", RelationID: "delivery-followups", Direction: "outbound",
+	guarded := store.ProjectDetailRelatedView{ID: "guarded-deliveries", Name: "关联交付", Collaborators: &store.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}},
+		Sources: []store.ProjectDetailRelatedViewSource{{ID: "followups", Name: "关联交付附件", RelationID: "delivery-followups", Direction: "outbound",
 			Filter: &store.RecordQueryFilter{FieldID: "lane", Operator: "eq", Value: json.RawMessage(`"a"`)},
 		}},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"},
-			{Kind: "field", ID: "state", Name: "阶段", FieldKind: "select", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "followups", FieldID: "phase"}}},
-			{Kind: "field", ID: "queue", Name: "分组", FieldKind: "select", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "followups", FieldID: "lane"}}},
-			{Kind: "field", ID: "private-decision", Name: "内部关联判定", FieldKind: "text", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "followups", FieldID: "private-review"}}},
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"},
+			{Kind: "field", ID: "state", Name: "阶段", FieldKind: "select", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "phase"}}},
+			{Kind: "field", ID: "queue", Name: "分组", FieldKind: "select", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "lane"}}},
+			{Kind: "field", ID: "private-decision", Name: "内部关联判定", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "followups", FieldID: "private-review"}}},
 		},
 		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "state", Operator: "eq", Value: json.RawMessage(`"就绪"`)}},
 	}
-	return store.SpaceConfiguration{Revision: revision,
-		Types: []store.SpaceType{
+	return store.ProjectDefinition{Revision: revision,
+		Types: []store.ProjectWorkItemType{
 			{ID: "delivery", Key: "delivery", Name: "交付", DetailFormID: "delivery-detail", RoleIDs: []string{"reviewer", "review-reader"},
 				WorkflowIDs: []string{},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"},
 					{FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
 			},
 			{ID: "delivery-attachment", Key: "delivery-attachment", Name: "交付附件", RoleIDs: []string{"review-reader"}, WorkflowIDs: []string{},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "private-review", ReadRoleIDs: []string{"review-reader"}}},
 			},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "视图评审人"}, {ID: "review-reader", Key: "review-reader", Name: "内部评审读取人"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "视图评审人"}, {ID: "review-reader", Key: "review-reader", Name: "内部评审读取人"}},
+		Fields: []store.ProjectField{
 			{ID: "phase", Key: "phase", Name: "阶段", Kind: "select", Options: []store.Option{{ID: "ready", Label: "就绪"}, {ID: "waiting", Label: "待处理"}}},
 			{ID: "lane", Key: "lane", Name: "分组", Kind: "select", Options: []store.Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}},
 			{ID: "rank", Key: "rank", Name: "优先级", Kind: "number"},
 			{ID: "private-review", Key: "private-review", Name: "内部评审", Kind: "text"},
 		},
 		Relations: []store.Relation{{ID: "delivery-followups", Name: "后续交付", ReverseName: "来源交付", SourceTypeID: "delivery", TargetTypeID: "delivery-attachment"}},
-		Workflows: []store.SpaceWorkflow{},
-		Forms: []store.SpaceForm{{ID: "delivery-detail", Key: "delivery-detail", Name: "详情", Context: "detail", TypeID: "delivery",
-			Fields: []store.SpaceFormField{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"}, {FieldID: "private-review"}},
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "delivery", Name: "交付",
-				Groups:       []store.SpaceDetailGroup{{ID: "details", Name: "详情", FieldIDs: []string{"phase", "lane", "rank", "private-review"}}},
-				RelatedViews: []store.SpaceDetailRelatedView{public, private, guarded},
+		Workflows: []store.ProjectWorkflow{},
+		Forms: []store.ProjectForm{{ID: "delivery-detail", Key: "delivery-detail", Name: "详情", Context: "detail", TypeID: "delivery",
+			Fields: []store.ProjectFormField{{FieldID: "phase"}, {FieldID: "lane"}, {FieldID: "rank"}, {FieldID: "private-review"}},
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "delivery", Name: "交付",
+				Groups:       []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情", FieldIDs: []string{"phase", "lane", "rank", "private-review"}}},
+				RelatedViews: []store.ProjectDetailRelatedView{public, private, guarded},
 			}}},
 		}},
 	}
 }
 
-func assertRelatedViewDefaultsHTTPAuthoring(t *testing.T, config store.SpaceConfiguration) {
+func assertRelatedViewDefaultsHTTPAuthoring(t *testing.T, config store.ProjectDefinition) {
 	t.Helper()
 	if len(config.Forms) != 1 || config.Forms[0].DetailLayout == nil || len(config.Forms[0].DetailLayout.Tabs) != 1 ||
 		len(config.Forms[0].DetailLayout.Tabs[0].RelatedViews) != 3 {

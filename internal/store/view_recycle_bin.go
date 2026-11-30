@@ -68,7 +68,7 @@ func scanViewRecycleBinEntry(row scanner) (ViewRecycleBinEntry, error) {
 }
 
 func paginateViewRecycleBin(items []ViewRecycleBinEntry, limit int, scope string) (ViewRecycleBinPage, error) {
-	page := ViewRecycleBinPage{Items: spaceList(items)}
+	page := ViewRecycleBinPage{Items: sliceOrEmpty(items)}
 	if len(items) <= limit {
 		return page, nil
 	}

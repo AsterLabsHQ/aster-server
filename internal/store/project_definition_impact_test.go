@@ -7,25 +7,25 @@ import (
 )
 
 func TestProjectDefinitionImpactTracksStableIDsAndDependents(t *testing.T) {
-	previous := SpaceConfiguration{
-		Types: []SpaceType{
+	previous := ProjectDefinition{
+		Types: []ProjectWorkItemType{
 			{ID: "review", WorkflowIDs: []string{"flow"}},
 			{ID: "project"}, {ID: "asset"}, {ID: "task"}, {ID: "unrelated"},
 		},
-		Fields: []SpaceField{{ID: "risk", Name: "Risk"}, {ID: "unused", Name: "Old field"}},
-		Workflows: []SpaceWorkflow{{ID: "flow", NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{
+		Fields: []ProjectField{{ID: "risk", Name: "Risk"}, {ID: "unused", Name: "Old field"}},
+		Workflows: []ProjectWorkflow{{ID: "flow", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{
 			ID: "validate", ResourceID: "risk",
 		}}}}},
-		Forms:         []SpaceForm{{ID: "handoff", TypeID: "project", Fields: []SpaceFormField{{FieldID: "risk"}}}},
+		Forms:         []ProjectForm{{ID: "handoff", TypeID: "project", Fields: []ProjectFormField{{FieldID: "risk"}}}},
 		Relations:     []Relation{{ID: "assets", Name: "Assets", SourceTypeID: "project", TargetTypeID: "asset"}},
-		NodeResources: []SpaceNodeResource{{ID: "risk", Name: "Risk check", FormID: "handoff"}},
-		TaskResources: []SpaceTaskResource{{ID: "prep", Name: "Prepare", TypeID: "task"}},
+		NodeResources: []ProjectNodeResource{{ID: "risk", Name: "Risk check", FormID: "handoff"}},
+		TaskResources: []ProjectTaskResource{{ID: "prep", Name: "Prepare", TypeID: "task"}},
 	}
 	proposed := previous
-	proposed.Fields = []SpaceField{{ID: "new", Name: "New field"}, {ID: "risk", Name: "Risk level"}}
+	proposed.Fields = []ProjectField{{ID: "new", Name: "New field"}, {ID: "risk", Name: "Risk level"}}
 	proposed.Relations = []Relation{{ID: "assets", Name: "Related assets", SourceTypeID: "project", TargetTypeID: "asset"}}
-	proposed.NodeResources = []SpaceNodeResource{{ID: "risk", Name: "Risk confirmation", FormID: "handoff"}}
-	proposed.TaskResources = []SpaceTaskResource{{ID: "prep", Name: "Prepare task", TypeID: "task"}}
+	proposed.NodeResources = []ProjectNodeResource{{ID: "risk", Name: "Risk confirmation", FormID: "handoff"}}
+	proposed.TaskResources = []ProjectTaskResource{{ID: "prep", Name: "Prepare task", TypeID: "task"}}
 	changes, types, resources := diffProjectDefinitions(previous, proposed)
 	want := []ProjectDefinitionPublishChange{
 		{Kind: "field", ID: "new", Name: "New field", Action: "added"},
@@ -42,8 +42,8 @@ func TestProjectDefinitionImpactTracksStableIDsAndDependents(t *testing.T) {
 }
 
 func TestProjectDefinitionImpactIgnoresRevisionAndCatalogOrder(t *testing.T) {
-	previous := SpaceConfiguration{Revision: 1, Types: []SpaceType{{ID: "a"}, {ID: "b"}}}
-	proposed := SpaceConfiguration{Revision: 2, Types: []SpaceType{{ID: "b"}, {ID: "a"}}}
+	previous := ProjectDefinition{Revision: 1, Types: []ProjectWorkItemType{{ID: "a"}, {ID: "b"}}}
+	proposed := ProjectDefinition{Revision: 2, Types: []ProjectWorkItemType{{ID: "b"}, {ID: "a"}}}
 	changes, types, resources := diffProjectDefinitions(previous, proposed)
 	if len(changes)+len(types)+len(resources) != 0 {
 		t.Fatalf("catalog order or revision created changes: changes=%+v types=%v task resources=%v", changes, types, resources)

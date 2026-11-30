@@ -41,12 +41,12 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration,
+		DraftRevision: 1, Name: template.Name, Definition: &configuration,
 	})
 	must(t, err)
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, target.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, target.ID, configuration)
 	dev := "developer"
 	must(t, err)
 	input := definitionProjectInput(t, repo, admin, "父子业务线协作项目", target.ID, release.Revision)
@@ -156,10 +156,10 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	assertRoles(replay, "zhou", editor.MemberID, "zhou")
 }
 
-func businessLineRoleDefaultModesTestConfiguration() store.SpaceConfiguration {
+func businessLineRoleDefaultModesTestConfiguration() store.ProjectDefinition {
 	config := recordFlowTestConfiguration()
 	issue, task := &config.Types[0], &config.Types[1]
-	issue.BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "optional"}
+	issue.BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "optional"}
 	issue.RoleIDs = append(issue.RoleIDs, "unbound-role")
 	issue.RoleDefaultBusinessLineModes = map[string]string{"qa": "nearest", "developer": "union"}
 	issue.RoleDefaultRules = []store.RoleDefaultRule{
@@ -169,7 +169,7 @@ func businessLineRoleDefaultModesTestConfiguration() store.SpaceConfiguration {
 		{ID: "parent-first-owner", RoleID: "qa", BusinessLineKey: "middle", BindingKey: "parent-owner"},
 		{ID: "parent-second-owner", RoleID: "qa", BusinessLineKey: "middle", BindingKey: "global-owner"},
 		{ID: "child-owner", RoleID: "qa", BusinessLineKey: "leaf", BindingKey: "child-owner",
-			Conditions: []store.SpaceFormCondition{{FieldID: "switch", Equals: json.RawMessage("true")}}},
+			Conditions: []store.ProjectFormCondition{{FieldID: "switch", Equals: json.RawMessage("true")}}},
 		{ID: "legacy-generic", RoleID: "unbound-role", BindingKey: "global-owner"},
 		{ID: "legacy-direct", RoleID: "unbound-role", BusinessLineKey: "leaf", BindingKey: "child-owner"},
 	}
@@ -180,7 +180,7 @@ func businessLineRoleDefaultModesTestConfiguration() store.SpaceConfiguration {
 		{ID: "child-team", RoleID: "developer", BusinessLineKey: "leaf", BindingKey: "child-team"},
 	}
 	issue.RoleDefaultRules = append(issue.RoleDefaultRules, teamRules...)
-	task.BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "leaf"}
+	task.BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "leaf"}
 	task.RoleDefaultBusinessLineModes = map[string]string{"developer": "union"}
 	task.RoleDefaultRules = slices.Clone(teamRules)
 	return config

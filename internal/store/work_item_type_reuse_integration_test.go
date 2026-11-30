@@ -24,7 +24,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Target", SpaceID: space.ID})
 	must(t, err)
-	sourceConfig, err := publishProjectDefinition(ctx, repo, actor, source.ID, sampleSpaceConfiguration())
+	sourceConfig, err := publishProjectDefinition(ctx, repo, actor, source.ID, sampleProjectDefinition())
 	must(t, err)
 	input := store.CreateWorkItemTypeReuseInput{SourceProjectID: source.ID, SourceTypeID: "bug"}
 	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, input)
@@ -62,17 +62,17 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_read_only")
 	draft, err = repo.ProjectDefinitionDraft(ctx, actor, target.ID)
 	must(t, err)
-	localFlow := sampleSpaceConfiguration().Workflows[0]
+	localFlow := sampleProjectDefinition().Workflows[0]
 	localFlow.ID, localFlow.Key = "local-flow", "local-flow"
 	draft.Configuration.Workflows = append(draft.Configuration.Workflows, localFlow)
-	draft.Configuration.Types = append(draft.Configuration.Types, store.SpaceType{
+	draft.Configuration.Types = append(draft.Configuration.Types, store.ProjectWorkItemType{
 		ID: "local-change", Key: "local-change", Name: "Local change", WorkflowIDs: []string{localFlow.ID}, DefaultWorkflowID: localFlow.ID,
 	})
 	localDraft, err := repo.SaveProjectDefinitionDraft(ctx, actor, target.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration})
 	must(t, err)
 
-	sourceConfig, err = editProjectDefinition(ctx, repo, actor, source.ID, func(def *store.SpaceConfiguration) {
+	sourceConfig, err = editProjectDefinition(ctx, repo, actor, source.ID, func(def *store.ProjectDefinition) {
 		for i := range def.Workflows {
 			if def.Workflows[i].ID == "regular" {
 				reviseWorkflow(&def.Workflows[i])
@@ -107,7 +107,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	}
 	localRecord, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: "local-change", Title: "Local record"}, "")
 	must(t, err)
-	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *store.ProjectDefinition) {
 		for i := range def.Workflows {
 			if def.Workflows[i].ID == localFlow.ID {
 				reviseWorkflow(&def.Workflows[i])
@@ -167,7 +167,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	if detached.State != "detached" || detached.DetachedAt == nil || detached.TargetTypeID != link.TargetTypeID {
 		t.Fatalf("detach lost the local definition identity: %+v", detached)
 	}
-	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *store.SpaceConfiguration) {
+	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *store.ProjectDefinition) {
 		for i := range def.Types {
 			if def.Types[i].ID == link.TargetTypeID {
 				def.Types[i].Name = "Local ownership"
@@ -195,7 +195,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	target, err := createProjectInOwnSpace(repo, ctx, targetAdmin, store.CreateProjectInput{Name: "Target"})
 	must(t, err)
-	_, err = publishProjectDefinition(ctx, repo, sourceAdmin, source.ID, sampleSpaceConfiguration())
+	_, err = publishProjectDefinition(ctx, repo, sourceAdmin, source.ID, sampleProjectDefinition())
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, sourceAdmin, store.CreateTemplateInput{ProjectID: source.ID, Name: "Reusable template"})
 	must(t, err)
@@ -231,10 +231,10 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, sourceAdmin, template.ID)
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	reviseWorkflow(&definition.Workflows[0])
 	draft, err = repo.SaveTemplateDraft(ctx, sourceAdmin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: template.Name, SpaceConfiguration: &definition})
+		DraftRevision: draft.DraftRevision, Name: template.Name, Definition: &definition})
 	must(t, err)
 	publish := store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision, AutoUpgradeUnfinished: true}
 	release, err := repo.PublishTemplateDraft(ctx, sourceAdmin, template.ID, publish)

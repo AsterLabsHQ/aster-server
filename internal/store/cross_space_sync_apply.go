@@ -96,7 +96,7 @@ type crossSpaceSyncRecord struct {
 	link            crossSpaceLinkRecord
 	projectRevision int64
 	fields          map[string]Field
-	workflow        SpaceWorkflow
+	workflow        ProjectWorkflow
 }
 
 func newCrossSpaceSyncAccess(tx *sql.Tx, actor Principal, projectID string, writing bool) recordAccess {
@@ -133,13 +133,13 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	if endpoint.ProjectID != access.projectID {
 		return result, invisibleRecord()
 	}
-	kind, err := configuredSpaceType(definition, record.TypeID)
+	kind, err := configuredProjectType(definition, record.TypeID)
 	if err != nil || kind.Disabled || !slices.Contains(kind.WorkflowIDs, record.flowKey) {
 		return result, invisibleRecord()
 	}
 	result.link = record
 	if !fields {
-		index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == record.flowKey })
+		index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == record.flowKey })
 		if index < 0 {
 			return result, invisibleRecord()
 		}
@@ -150,7 +150,7 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	if err != nil {
 		return result, err
 	}
-	result.fields = spaceTypeFields(definition, kind)
+	result.fields = projectTypeFields(definition, kind)
 	for id, field := range result.fields {
 		policy, exists := policies[id]
 		if !exists || field.hasReadRestrictions() || field.hasWriteRestrictions() ||

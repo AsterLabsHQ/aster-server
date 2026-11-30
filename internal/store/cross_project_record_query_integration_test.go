@@ -25,15 +25,15 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
 		if restricted {
 			draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 		}
 		draft.Types[1].Visibility = "participants"
-		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+		draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
@@ -130,16 +130,16 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	if len(result.Items) != 1 || result.Items[0].ID != secondKeep.ID || len(result.Items[0].Values) != 0 {
 		t.Fatalf("hidden value contributed to a filter or projection: %+v", result)
 	}
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, first.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, first.SpaceID)
 	must(t, err)
 	draft.Fields[1].Name = "第二版验证意见"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, first.SpaceID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, first.SpaceID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, first.SpaceID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, first.SpaceID, draft.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, first.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, first.ID, config.Revision, release.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, first.ID, config.Revision, release.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

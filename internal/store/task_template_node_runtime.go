@@ -46,7 +46,7 @@ func validateTaskTemplateParentWorkflow(ctx context.Context, access recordAccess
 	if flow == nil || flow.NodeFlow == nil {
 		return conflict("task_template_parent_workflow_mismatch", "父工作项实际采用的版本不包含任务模板所需的节点流程")
 	}
-	nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	for _, edge := range template.NodeDependencies {
 		if _, exists := nodes[edge.NodeID]; !exists {
 			return conflict("task_template_parent_node_not_found", "父工作项实际采用的流程版本缺少任务模板所需的节点")
@@ -64,7 +64,7 @@ func validateTaskTemplateParentWorkflow(ctx context.Context, access recordAccess
 	return nil
 }
 
-func authorizeTaskTemplateScheduleRuleNode(ctx context.Context, access recordAccess, parent Record, node SpaceWorkflowNode) error {
+func authorizeTaskTemplateScheduleRuleNode(ctx context.Context, access recordAccess, parent Record, node ProjectWorkflowNode) error {
 	if node.Restricted && node.Completion != automaticNodeCompletion {
 		return validateRecordTaskOwnerNode(ctx, access, parent, node.ID, false)
 	}

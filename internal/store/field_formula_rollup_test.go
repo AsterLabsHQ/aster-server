@@ -23,28 +23,28 @@ func TestRollupFormulaPublication(t *testing.T) {
 		{"invalid status category", "tasks", "closed", rollupStatusCount, "project", "number", "invalid_formula"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			definition := SpaceConfiguration{Types: []SpaceType{
+			definition := ProjectDefinition{Types: []ProjectWorkItemType{
 				{ID: "project", Key: "project", Name: "Project"},
-				{ID: "task", Key: "task", Name: "Task", IsTask: true, FieldBindings: []SpaceFieldBinding{{FieldID: "estimate"}}},
-			}, Fields: []SpaceField{
+				{ID: "task", Key: "task", Name: "Task", IsTask: true, FieldBindings: []ProjectFieldBinding{{FieldID: "estimate"}}},
+			}, Fields: []ProjectField{
 				{ID: "estimate", Key: "estimate", Name: "Estimate", Kind: "number"},
 				{ID: "total", Key: "total", Name: "Total", Kind: formulaFieldKind, Formula: &FormulaDefinition{
 					ResultKind: test.resultKind, Expression: FormulaExpression{Op: "rollup", RollupID: test.rollupID, StatusCategory: test.category},
 				}},
-			}, Rollups: []SpaceRollup{{ID: "tasks", Name: "Tasks", SourceTypeID: "project", Operation: test.operation,
-				Path: []SpaceRollupHop{{Kind: rollupChildrenHop, TypeID: "task"}}}},
+			}, Rollups: []ProjectRollup{{ID: "tasks", Name: "Tasks", SourceTypeID: "project", Operation: test.operation,
+				Path: []ProjectRollupHop{{Kind: rollupChildrenHop, TypeID: "task"}}}},
 			}
 			if test.operation == rollupSum {
 				definition.Rollups[0].FieldID = "estimate"
 			}
 			for i := range definition.Types {
 				if definition.Types[i].ID == test.boundType {
-					definition.Types[i].FieldBindings = append(definition.Types[i].FieldBindings, SpaceFieldBinding{FieldID: "total"})
+					definition.Types[i].FieldBindings = append(definition.Types[i].FieldBindings, ProjectFieldBinding{FieldID: "total"})
 				}
 			}
-			err := normalizeSpaceConfiguration(&definition)
+			err := normalizeProjectDefinition(&definition)
 			if err == nil {
-				err = validateSpacePublication(definition)
+				err = validateProjectPublication(definition)
 			}
 			if (err != nil && test.want == "") || formulaTestErrCode(err) != test.want {
 				t.Fatalf("publication = %v, want code %q", err, test.want)

@@ -37,14 +37,14 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config,
+		DraftRevision: 1, Name: template.Name, Definition: &config,
 	})
 	must(t, err)
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, target.ID, config)
 	must(t, err)
-	if !slices.ContainsFunc(release.Configuration.Forms, func(form store.SpaceForm) bool {
+	if !slices.ContainsFunc(release.Configuration.Forms, func(form store.ProjectForm) bool {
 		return form.ID == "line-detail" && form.DetailLayout != nil && len(form.DetailLayout.Tabs) == 3
 	}) {
 		t.Fatal("import and release discarded the authored detail layout")
@@ -130,8 +130,8 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	}
 	appForm := assertForm(app, routed, "line-detail", "evidence", "summary")
 	wantPublic := &store.RecordDetailLayout{Tabs: []store.RecordDetailTab{
-		{ID: "overview", Name: "概况", Groups: []store.SpaceDetailGroup{{ID: "main", Name: "摘要", FieldIDs: []string{"summary"}}}},
-		{ID: "verification", Name: "复核", Groups: []store.SpaceDetailGroup{{ID: "main", Name: "材料", FieldIDs: []string{"evidence"}}}},
+		{ID: "overview", Name: "概况", Groups: []store.ProjectDetailLayoutGroup{{ID: "main", Name: "摘要", FieldIDs: []string{"summary"}}}},
+		{ID: "verification", Name: "复核", Groups: []store.ProjectDetailLayoutGroup{{ID: "main", Name: "材料", FieldIDs: []string{"evidence"}}}},
 	}}
 	if !appForm.Fields[0].ReadOnly || !reflect.DeepEqual(lineForm.DetailLayout, wantPublic) || !reflect.DeepEqual(appForm.DetailLayout, wantPublic) {
 		t.Fatalf("layout read granted a hidden field or changed order/writability: %+v / %+v", lineForm, appForm)
@@ -184,51 +184,51 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	assertForm(editor, moved, "default-detail", "summary")
 }
 
-func detailFormRoutingTestConfiguration() store.SpaceConfiguration {
-	detail := func(id string, fields ...store.SpaceFormField) store.SpaceForm {
-		return store.SpaceForm{ID: id, Key: id, Name: id, TypeID: "issue", Context: "detail", Fields: fields}
+func detailFormRoutingTestConfiguration() store.ProjectDefinition {
+	detail := func(id string, fields ...store.ProjectFormField) store.ProjectForm {
+		return store.ProjectForm{ID: id, Key: id, Name: id, TypeID: "issue", Context: "detail", Fields: fields}
 	}
-	summary := store.SpaceFormField{FieldID: "summary"}
-	evidence := store.SpaceFormField{FieldID: "evidence", Required: true}
-	secret := store.SpaceFormField{FieldID: "secret"}
-	tab := func(id, name, groupName string, ids ...string) store.SpaceDetailTab {
-		return store.SpaceDetailTab{ID: id, Name: name,
-			Groups: []store.SpaceDetailGroup{{ID: "main", Name: groupName, FieldIDs: ids}}}
+	summary := store.ProjectFormField{FieldID: "summary"}
+	evidence := store.ProjectFormField{FieldID: "evidence", Required: true}
+	secret := store.ProjectFormField{FieldID: "secret"}
+	tab := func(id, name, groupName string, ids ...string) store.ProjectDetailLayoutTab {
+		return store.ProjectDetailLayoutTab{ID: id, Name: name,
+			Groups: []store.ProjectDetailLayoutGroup{{ID: "main", Name: groupName, FieldIDs: ids}}}
 	}
 	line := detail("line-detail", evidence, summary, secret)
-	line.DetailLayout = &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{
+	line.DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{
 		tab("overview", "概况", "摘要", "summary"), tab("verification", "复核", "材料", "evidence"),
 		tab("private", "内部标签", "内部组", "secret"),
 	}}
 	qaLine := detail("qa-line-detail", summary, secret, evidence)
-	qaLine.DetailLayout = &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{
+	qaLine.DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{
 		tab("overview", "概况", "摘要", "summary"), tab("verification", "复核", "资料", "secret", "evidence"),
 	}}
-	return store.SpaceConfiguration{
+	return store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{{
+		Types: []store.ProjectWorkItemType{{
 			ID: "issue", Key: "issue", Name: "事项", RoleIDs: []string{"qa", "observer"},
-			FieldBindings: []store.SpaceFieldBinding{
+			FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "summary"}, {FieldID: "evidence"},
 				{FieldID: "secret", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"}},
 			},
 			DetailFormID: "default-detail",
-			DetailFormVariants: []store.SpaceDetailFormVariant{
+			DetailFormVariants: []store.ProjectDetailFormVariant{
 				{FormID: "qa-line-detail", BusinessLineKey: "review", RoleIDs: []string{"qa", "observer"}},
 				{FormID: "line-detail", BusinessLineKey: "review"},
 				{FormID: "qa-detail", RoleIDs: []string{"qa"}},
 			},
 		}},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"},
 			{ID: "evidence", Key: "evidence", Name: "凭据", Kind: "text"},
 			{ID: "secret", Key: "secret", Name: "内部说明", Kind: "text"},
 		},
-		Roles: []store.SpaceRole{
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "qa", Key: "qa", Name: "复核人"},
 			{ID: "observer", Key: "observer", Name: "观察人"},
 		},
-		Forms: []store.SpaceForm{
+		Forms: []store.ProjectForm{
 			detail("default-detail", summary),
 			qaLine,
 			line,

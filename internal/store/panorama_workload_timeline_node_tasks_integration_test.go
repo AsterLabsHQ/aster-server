@@ -31,9 +31,9 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
 	nodes[1].DefaultScheduleMode, nodes[1].Restricted = store.NodeScheduleModeDynamic, true
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
-		store.SpaceType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
+		store.ProjectWorkItemType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "任务明细与排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)

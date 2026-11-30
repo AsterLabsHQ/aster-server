@@ -47,18 +47,18 @@ func TestAggregateFieldDraftTransport(t *testing.T) {
 		name, path string
 		server     http.Handler
 		body       func(string) string
-		received   func() *store.SpaceConfiguration
+		received   func() *store.ProjectDefinition
 	}{
 		{"project", "/open/v1/projects/project/definition-draft", signedInTestServer(t, definition),
 			func(value string) string {
 				return `{"revision":0,"baseProjectRevision":1,"configuration":` + value + `}`
 			},
-			func() *store.SpaceConfiguration { return &definition.save.Configuration }},
+			func() *store.ProjectDefinition { return &definition.save.Configuration }},
 		{"template", "/open/v1/templates/tpl/draft", signedInTestServer(t, template),
 			func(value string) string {
-				return `{"name":"制作","draftRevision":1,"spaceConfiguration":` + value + `}`
+				return `{"name":"制作","draftRevision":1,"definition":` + value + `}`
 			},
-			func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},
+			func() *store.ProjectDefinition { return template.draft.Definition }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, malformed := range []string{
@@ -166,7 +166,7 @@ func TestSpaceMemberInputs(t *testing.T) {
 		status   int
 		contains string
 	}{
-		{`{"role":"editor"}`, 400, "invalid_space_role"},
+		{`{"role":"editor"}`, 400, "invalid_project_role_definition"},
 		{`{"role":"member"}`, 200, ""},
 	} {
 		req := httptest.NewRequest(http.MethodPut, space+"/members/other", strings.NewReader(tc.body))

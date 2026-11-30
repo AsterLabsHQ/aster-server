@@ -19,28 +19,28 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	draft := nodeFlowConfiguration()
 	labels := []store.Option{{ID: "alpha", Label: "First Label"}, {ID: "beta", Label: "Second Label"}}
 	draft.Fields = append(draft.Fields,
-		store.SpaceField{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"},
-		store.SpaceField{ID: "review-team", Key: "review-team", Name: "参考成员", Kind: "multi_member"},
-		store.SpaceField{ID: "labels", Key: "labels", Name: "标签", Kind: "multi_select", Options: labels},
-		store.SpaceField{ID: "private-labels", Key: "private-labels", Name: "受限标签", Kind: "multi_select", Options: []store.Option{{ID: "staff", Label: "Hidden Label"}}},
-		store.SpaceField{ID: "due-date", Key: "due-date", Name: "截止日", Kind: "date"},
-		store.SpaceField{ID: "window", Key: "window", Name: "日期范围", Kind: "date_range"},
-		store.SpaceField{ID: "completion", Key: "completion", Name: "完成度", Kind: "percentage"},
-		store.SpaceField{ID: "resource-url", Key: "resource-url", Name: "链接", Kind: "url"})
+		store.ProjectField{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"},
+		store.ProjectField{ID: "review-team", Key: "review-team", Name: "参考成员", Kind: "multi_member"},
+		store.ProjectField{ID: "labels", Key: "labels", Name: "标签", Kind: "multi_select", Options: labels},
+		store.ProjectField{ID: "private-labels", Key: "private-labels", Name: "受限标签", Kind: "multi_select", Options: []store.Option{{ID: "staff", Label: "Hidden Label"}}},
+		store.ProjectField{ID: "due-date", Key: "due-date", Name: "截止日", Kind: "date"},
+		store.ProjectField{ID: "window", Key: "window", Name: "日期范围", Kind: "date_range"},
+		store.ProjectField{ID: "completion", Key: "completion", Name: "完成度", Kind: "percentage"},
+		store.ProjectField{ID: "resource-url", Key: "resource-url", Name: "链接", Kind: "url"})
 	for _, field := range []string{"contact", "review-team", "labels", "due-date", "window", "completion", "resource-url"} {
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field})
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: field})
 	}
-	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "private-labels", ReadRoleIDs: []string{"lead"}})
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "private-labels", ReadRoleIDs: []string{"lead"}})
 	draft.Types[0].WorkflowIDs = append(draft.Types[0].WorkflowIDs, "status-flow")
-	draft.Types = append(draft.Types, store.SpaceType{ID: "private-record", Key: "private-record", Name: "仅参与人员可见", Visibility: "participants",
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: "contact"}}})
-	draft.Forms[0].Fields = append(draft.Forms[0].Fields, store.SpaceFormField{FieldID: "contact"})
-	draft.Forms = append(draft.Forms, store.SpaceForm{ID: "status-form", Key: "status-form", Name: "状态表单", TypeID: "delivery", Context: "transition",
-		Fields: []store.SpaceFormField{{FieldID: "review-team"}}})
-	draft.Workflows = append(draft.Workflows, store.SpaceWorkflow{ID: "status-flow", Key: "status-flow", Name: "状态流转", InitialStatusID: "intended",
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "private-record", Key: "private-record", Name: "仅参与人员可见", Visibility: "participants",
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: "contact"}}})
+	draft.Forms[0].Fields = append(draft.Forms[0].Fields, store.ProjectFormField{FieldID: "contact"})
+	draft.Forms = append(draft.Forms, store.ProjectForm{ID: "status-form", Key: "status-form", Name: "状态表单", TypeID: "delivery", Context: "transition",
+		Fields: []store.ProjectFormField{{FieldID: "review-team"}}})
+	draft.Workflows = append(draft.Workflows, store.ProjectWorkflow{ID: "status-flow", Key: "status-flow", Name: "状态流转", InitialStatusID: "intended",
 		Statuses:    []store.WorkflowStatus{{ID: "intended", Name: "预备", Category: "todo"}, {ID: "passed", Name: "通过", Category: "done"}},
-		Transitions: []store.SpaceWorkflowTransition{{From: "intended", To: "passed", FormID: "status-form"}}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		Transitions: []store.ProjectWorkflowTransition{{From: "intended", To: "passed", FormID: "status-form"}}})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型字段运行时", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, id := range []string{removedMember, reader.MemberID} {
@@ -190,7 +190,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 		{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"},
 		{ID: "labels", Key: "labels", Name: "标签", Kind: "multi_select", Options: []store.Option{{ID: "tag", Label: "Tag"}}},
 	}}}
-	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"zhou"`), "labels": json.RawMessage(`["tag"]`),
@@ -220,20 +220,20 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 	must(t, err)
 	draft := nodeFlowConfiguration()
 	draft.Fields = append(draft.Fields,
-		store.SpaceField{ID: "old-staff", Key: "old-staff", Name: "人员编码", Kind: "member"},
-		store.SpaceField{ID: "old-text", Key: "old-text", Name: "引用", Kind: "text"},
-		store.SpaceField{ID: "old-choices", Key: "old-choices", Name: "候选", Kind: "multi_select", Options: []store.Option{{ID: "outside", Label: "Outside"}}})
-	formFields := []store.SpaceFormField{{FieldID: "old-staff", Required: true}, {FieldID: "old-text"}, {FieldID: "old-choices"}}
+		store.ProjectField{ID: "old-staff", Key: "old-staff", Name: "人员编码", Kind: "member"},
+		store.ProjectField{ID: "old-text", Key: "old-text", Name: "引用", Kind: "text"},
+		store.ProjectField{ID: "old-choices", Key: "old-choices", Name: "候选", Kind: "multi_select", Options: []store.Option{{ID: "outside", Label: "Outside"}}})
+	formFields := []store.ProjectFormField{{FieldID: "old-staff", Required: true}, {FieldID: "old-text"}, {FieldID: "old-choices"}}
 	for _, field := range formFields {
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field.FieldID})
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: field.FieldID})
 	}
 	draft.Types[0].WorkflowIDs = append(draft.Types[0].WorkflowIDs, "status-flow")
 	draft.Forms[0].Fields = append(draft.Forms[0].Fields, formFields...)
-	draft.Forms = append(draft.Forms, store.SpaceForm{ID: "status-form", Key: "status-form", Name: "状态表单", TypeID: "delivery", Context: "transition", Fields: formFields})
-	draft.Workflows = append(draft.Workflows, store.SpaceWorkflow{ID: "status-flow", Key: "status-flow", Name: "状态流转", InitialStatusID: "pending",
+	draft.Forms = append(draft.Forms, store.ProjectForm{ID: "status-form", Key: "status-form", Name: "状态表单", TypeID: "delivery", Context: "transition", Fields: formFields})
+	draft.Workflows = append(draft.Workflows, store.ProjectWorkflow{ID: "status-flow", Key: "status-flow", Name: "状态流转", InitialStatusID: "pending",
 		Statuses:    []store.WorkflowStatus{{ID: "pending", Name: "待处理", Category: "todo"}, {ID: "passed", Name: "已通过", Category: "done"}},
-		Transitions: []store.SpaceWorkflowTransition{{From: "pending", To: "passed", FormID: "status-form"}}})
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		Transitions: []store.ProjectWorkflowTransition{{From: "pending", To: "passed", FormID: "status-form"}}})
+	first := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "固定表单兼容", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, "zhou", "editor")
@@ -246,7 +246,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		return record
 	}
 	node, status, retired := create("delivery-flow"), create("status-flow"), create("delivery-flow")
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Fields {
 		field := &draft.Fields[i]
@@ -259,8 +259,8 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 			field.Kind, field.Options = "multi_member", nil
 		}
 	}
-	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
+	second := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	for _, record := range []*store.Record{&node, &status, &retired} {
 		*record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
@@ -306,14 +306,14 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		})
 	}
 	// The remaining old node form has no live field kind after unbinding.
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool { return binding.FieldID == "old-staff" })
+	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.ProjectFieldBinding) bool { return binding.FieldID == "old-staff" })
 	for i := range draft.Forms {
-		draft.Forms[i].Fields = slices.DeleteFunc(draft.Forms[i].Fields, func(field store.SpaceFormField) bool { return field.FieldID == "old-staff" })
+		draft.Forms[i].Fields = slices.DeleteFunc(draft.Forms[i].Fields, func(field store.ProjectFormField) bool { return field.FieldID == "old-staff" })
 	}
-	third := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, adopted.Revision, third.Revision)
+	third := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, adopted.Revision, third.Revision)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, retired.ID, "intake", store.RecordNodeActionInput{
 		Revision: retired.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},

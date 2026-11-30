@@ -61,7 +61,7 @@ func compareTaskTemplateScheduleRules(a, b TaskTemplateScheduleRule) int {
 }
 
 func validateTaskTemplateScheduleRuleGraph(rules []TaskTemplateScheduleRule, items map[string]TaskTemplateItem,
-	nodes map[string]SpaceWorkflowNode, predecessors map[string][]string) (TaskTemplateItem, error) {
+	nodes map[string]ProjectWorkflowNode, predecessors map[string][]string) (TaskTemplateItem, error) {
 	validEndpoint := func(endpoint TaskTemplateScheduleEndpoint, date string) bool {
 		if endpoint.TaskItemID != "" {
 			return items[endpoint.TaskItemID].ID != ""

@@ -56,7 +56,7 @@ func visitRelatedViewCrossAnchorOperands(filter *CrossSpaceRelatedViewFilter, vi
 	}
 }
 
-func relatedViewAnchorOperandIDs(sources []SpaceDetailRelatedViewSource) []string {
+func relatedViewAnchorOperandIDs(sources []ProjectDetailRelatedViewSource) []string {
 	ids := make(map[string]bool)
 	for _, source := range sources {
 		visitRelatedViewLocalAnchorOperands(source.Filter, func(filter *RecordQueryFilter) { ids[filter.AnchorFieldID] = true })
@@ -65,7 +65,7 @@ func relatedViewAnchorOperandIDs(sources []SpaceDetailRelatedViewSource) []strin
 	return slices.Sorted(maps.Keys(ids))
 }
 
-func validateRelatedViewAnchorOperands(source SpaceDetailRelatedViewSource, anchorFields map[string]bool, fields map[string]SpaceField) error {
+func validateRelatedViewAnchorOperands(source ProjectDetailRelatedViewSource, anchorFields map[string]bool, fields map[string]ProjectField) error {
 	valid := func(id, kind string) bool {
 		return anchorFields[id] && supportsRelatedViewAnchorKind(kind) && fields[id].Kind == kind
 	}
@@ -82,8 +82,8 @@ func validateRelatedViewAnchorOperands(source SpaceDetailRelatedViewSource, anch
 	return nil
 }
 
-func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, view SpaceDetailRelatedView,
-) (SpaceDetailRelatedView, string, error) {
+func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, record Record, view ProjectDetailRelatedView,
+) (ProjectDetailRelatedView, string, error) {
 	ids := relatedViewAnchorOperandIDs(view.Sources)
 	if len(ids) == 0 {
 		return view, "", nil
@@ -99,15 +99,15 @@ func resolveRelatedViewAnchorOperands(ctx context.Context, access recordAccess, 
 			WHERE (tenant_id,project_id,type_id) = ($1,$2,$3) AND id = ANY($4::text[])`,
 			access.actor.TenantID, access.projectID, record.TypeID, ids)
 		if err != nil {
-			return SpaceDetailRelatedView{}, "", err
+			return ProjectDetailRelatedView{}, "", err
 		}
 		if err := access.lockRecordVisibilityGroups(ctx, groups); err != nil {
-			return SpaceDetailRelatedView{}, "", err
+			return ProjectDetailRelatedView{}, "", err
 		}
 	}
 	visible, err := readRelatedViewAnchorFieldValues(ctx, access, record.ID, ids)
 	if err != nil {
-		return SpaceDetailRelatedView{}, "", err
+		return ProjectDetailRelatedView{}, "", err
 	}
 	values := make(map[string]json.RawMessage, len(visible))
 	for _, item := range visible {

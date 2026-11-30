@@ -24,15 +24,15 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	finance := group("财务组权限验收", "zhou", "chen")
 	space, err := repo.CreateSpace(ctx, admin, "分组数据权限验收")
 	must(t, err)
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "shot", Key: "shot", Name: "镜头"},
-			{ID: "asset", Key: "asset", Name: "资产", IsTask: true, FieldBindings: []store.SpaceFieldBinding{{FieldID: "budget"}}},
+			{ID: "asset", Key: "asset", Name: "资产", IsTask: true, FieldBindings: []store.ProjectFieldBinding{{FieldID: "budget"}}},
 		},
-		Fields: []store.SpaceField{{ID: "budget", Key: "budget", Name: "报价", Kind: "number"}},
+		Fields: []store.ProjectField{{ID: "budget", Key: "budget", Name: "报价", Kind: "number"}},
 	}
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	first := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "分组数据权限验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -133,10 +133,10 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 		}
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ReadGroupIDs = []string{"unknown-permission-group"}
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	// Group references are checked against the project's space when the definition is published.
 	invalidTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "拒绝未知权限组", SpaceID: space.ID})
@@ -144,11 +144,11 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 	_, err = publishProjectDefinition(ctx, repo, admin, invalidTarget.ID, draft)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_permission_group_references")
 	draft.Types[0].ReadGroupIDs = []string{shotTeam.ID}
-	draft.Types[0].FieldBindings = []store.SpaceFieldBinding{{FieldID: "budget", DefaultValue: json.RawMessage("80")}}
+	draft.Types[0].FieldBindings = []store.ProjectFieldBinding{{FieldID: "budget", DefaultValue: json.RawMessage("80")}}
 	draft.Types[1].FieldBindings[0].ReadGroupIDs = []string{finance.ID}
 	draft.Types[1].FieldBindings[0].WriteGroupIDs = []string{shotTeam.ID}
-	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
+	second := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	exerciseAuthorizedTemplatePreview(t, repo, admin, zhou, chen, project.ID, space.ID, adopted)
 	for _, job := range []*store.WebhookJob{oldShotLease, oldBudgetLease} {

@@ -52,15 +52,15 @@ func TestWorkflowStatusArchiveValidationAndPersistence(t *testing.T) {
 			workflow := testStatusArchiveWorkflow()
 			workflow.InitialStatusID = tc.initialID
 			workflow.Statuses[tc.statusIndex].ArchiveOnEnter = true
-			spaceFlow := SpaceWorkflow{InitialStatusID: workflow.InitialStatusID, Statuses: workflow.Statuses}
+			spaceFlow := ProjectWorkflow{InitialStatusID: workflow.InitialStatusID, Statuses: workflow.Statuses}
 			for _, edge := range workflow.Transitions {
-				spaceFlow.Transitions = append(spaceFlow.Transitions, SpaceWorkflowTransition{From: edge.From, To: edge.To})
+				spaceFlow.Transitions = append(spaceFlow.Transitions, ProjectWorkflowTransition{From: edge.From, To: edge.To})
 			}
 			if tc.withNodeFlow {
-				spaceFlow.NodeFlow = &SpaceNodeFlow{}
+				spaceFlow.NodeFlow = &ProjectNodeFlow{}
 			}
 			wantStatusID := workflow.Statuses[tc.statusIndex].ID
-			location, err := validateSpaceWorkflowGraph(spaceFlow, TemplatePublicationLocation{Section: "workflows", ID: "primary"})
+			location, err := validateProjectWorkflowGraph(spaceFlow, TemplatePublicationLocation{Section: "workflows", ID: "primary"})
 			var domain *Error
 			if !errors.As(err, &domain) || domain.Code != "invalid_workflow_status_archive" || location.ItemID != wantStatusID {
 				t.Fatalf("invalid archive setting located at %+v, error %v", location, err)
@@ -76,14 +76,14 @@ func TestWorkflowStatusArchiveValidationAndPersistence(t *testing.T) {
 
 func TestTemplateSimulationStopsAfterStatusArchives(t *testing.T) {
 	workflow := testStatusArchiveWorkflow()
-	transitions := make([]SpaceWorkflowTransition, 0, len(workflow.Transitions))
+	transitions := make([]ProjectWorkflowTransition, 0, len(workflow.Transitions))
 	for _, transition := range workflow.Transitions {
-		transitions = append(transitions, SpaceWorkflowTransition{From: transition.From, To: transition.To})
+		transitions = append(transitions, ProjectWorkflowTransition{From: transition.From, To: transition.To})
 	}
-	contents := templateContentsFromDefinition(t, SpaceConfiguration{
-		Types: []SpaceType{{ID: "issue", Key: "issue", Name: "事项", FieldBindings: []SpaceFieldBinding{}, RoleIDs: []string{},
+	contents := templateContentsFromDefinition(t, ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "事项", FieldBindings: []ProjectFieldBinding{}, RoleIDs: []string{},
 			WorkflowIDs: []string{"archive"}, DefaultWorkflowID: "archive"}},
-		Workflows: []SpaceWorkflow{{ID: "archive", Key: "archive", Name: "归档流程", InitialStatusID: workflow.InitialStatusID,
+		Workflows: []ProjectWorkflow{{ID: "archive", Key: "archive", Name: "归档流程", InitialStatusID: workflow.InitialStatusID,
 			Statuses: workflow.Statuses, Transitions: transitions}},
 	}, nil)
 	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "issue"}

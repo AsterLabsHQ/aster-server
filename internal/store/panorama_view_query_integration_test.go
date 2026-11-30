@@ -18,17 +18,17 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 
-	newSource := func(name string) (store.Project, store.SpaceConfiguration) {
+	newSource := func(name string) (store.Project, store.ProjectDefinition) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
 		draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 		draft.Types[1].Visibility = "participants"
-		draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
+		draft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 		must(t, err)
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
@@ -172,10 +172,10 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 		t.Fatalf("expected three globally matching rows, got %+v", items)
 	}
 	secondDraft.Workflows[0].Statuses[0].Name = "当前新版待处理"
-	renamed := publishAccessPolicyRelease(t, repo, owner, second.SpaceID, secondDraft)
+	renamed := publishDefinitionFixture(t, repo, owner, second.SpaceID, secondDraft)
 	secondConfig, err := repo.Config(ctx, owner, second.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, owner, second.ID, secondConfig.Revision, renamed.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, second.ID, secondConfig.Revision, renamed.Revision)
 	must(t, err)
 	if items := query(viewer, store.PanoramaViewQueryInput{Search: "Alpha"}).Items; len(items) != 1 || items[0].StatusName != "待处理" {
 		t.Fatalf("existing status label was not read from the pinned workflow: %+v", items)
@@ -194,10 +194,10 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 
 	firstDraft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"qa"}
-	published := publishAccessPolicyRelease(t, repo, owner, first.SpaceID, firstDraft)
+	published := publishDefinitionFixture(t, repo, owner, first.SpaceID, firstDraft)
 	config, err := repo.Config(ctx, owner, first.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, owner, first.ID, config.Revision, published.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, first.ID, config.Revision, published.Revision)
 	must(t, err)
 	if items := query(viewer, store.PanoramaViewQueryInput{}).Items; len(items) != 0 {
 		t.Fatalf("newly restricted saved filter still selected a source: %+v", items)

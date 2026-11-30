@@ -30,10 +30,10 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		config.Types[0].ActionPolicy = policy
 		config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
 		config.Types = append(config.Types,
-			store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "任务", IsTask: true, ActionPolicy: policy},
-			store.SpaceType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "参与者任务", IsTask: true, ActionPolicy: policy, Visibility: "participants"},
-			store.SpaceType{ID: "personal-task", Key: "personal-task", Name: "仅本人任务", IsTask: true})
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+			store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "任务", IsTask: true, ActionPolicy: policy},
+			store.ProjectWorkItemType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "参与者任务", IsTask: true, ActionPolicy: policy, Visibility: "participants"},
+			store.ProjectWorkItemType{ID: "personal-task", Key: "personal-task", Name: "仅本人任务", IsTask: true})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		return space, release.Revision
 	}
 	home, homeRelease := createSpace("定位空间", true)

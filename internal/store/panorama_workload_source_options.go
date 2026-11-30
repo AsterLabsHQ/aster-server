@@ -66,12 +66,12 @@ func (s *Store) PanoramaWorkloadSourceOptions(ctx context.Context, actor Princip
 	return result, tx.Commit()
 }
 
-func projectPanoramaWorkloadSourceOptions(types []Type, definition *SpaceConfiguration, admin bool, groups []string) []PanoramaWorkloadSourceOption {
-	var definitions map[string]SpaceType
-	var workflows map[string]SpaceWorkflow
+func projectPanoramaWorkloadSourceOptions(types []Type, definition *ProjectDefinition, admin bool, groups []string) []PanoramaWorkloadSourceOption {
+	var definitions map[string]ProjectWorkItemType
+	var workflows map[string]ProjectWorkflow
 	if definition != nil {
-		definitions = indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
-		workflows = indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+		definitions = indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
+		workflows = indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	}
 	options := make([]PanoramaWorkloadSourceOption, 0, len(types))
 	for _, kind := range types {
@@ -103,7 +103,7 @@ func projectPanoramaWorkloadSourceOptions(types []Type, definition *SpaceConfigu
 	return options
 }
 
-func panoramaWorkloadSourceNodes(kind SpaceType, workflows map[string]SpaceWorkflow, admin bool) ([]PanoramaWorkloadSourceNode, bool) {
+func panoramaWorkloadSourceNodes(kind ProjectWorkItemType, workflows map[string]ProjectWorkflow, admin bool) ([]PanoramaWorkloadSourceNode, bool) {
 	byID := make(map[string]PanoramaWorkloadSourceNode)
 	hasNodeSchedule := false
 	for _, workflowID := range kind.WorkflowIDs {

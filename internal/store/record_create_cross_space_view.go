@@ -218,7 +218,7 @@ func populateCrossSpaceViewCreateOption(ctx context.Context, tx *sql.Tx, actor P
 	if err != nil {
 		return false, err
 	}
-	kind, err := configuredSpaceType(definition, option.TypeID)
+	kind, err := configuredProjectType(definition, option.TypeID)
 	if err != nil {
 		return false, err
 	}

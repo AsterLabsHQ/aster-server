@@ -105,21 +105,21 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 
 	space, err := repo.CreateSpace(ctx, owner, "幂等键的版本模板空间")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	_, err = publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	direct := store.CreateProjectInput{Name: "从空间发布版本建项", SpaceID: space.ID, IdempotencyKey: "release-source"}
+	direct := store.CreateProjectInput{Name: "空白项目", SpaceID: space.ID, IdempotencyKey: "blank-project"}
 	project := create(owner, direct)
 	if create(owner, direct) != project {
-		t.Fatal("release creation did not replay")
+		t.Fatal("blank project creation did not replay")
 	}
 	draft.Types[0].Name = "版本二缺陷"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	_, err = publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
 	must(t, err)

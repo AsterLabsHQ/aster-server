@@ -15,11 +15,11 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	const forward, reverse = store.CrossSpaceSyncSourceToTarget, store.CrossSpaceSyncTargetToSource
 	const alice, bob, sourceOnly = "chen", "zhou", "fang"
 
-	newProject := func(name string, config store.SpaceConfiguration) (store.Project, int64) {
+	newProject := func(name string, config store.ProjectDefinition) (store.Project, int64) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)

@@ -145,8 +145,8 @@ func TestProjectTemplateDefinitionDraftRoutes(t *testing.T) {
 	}{
 		{http.MethodPost, templates, `{"name":"Captured","projectId":"source","draftOnly":true}`, http.StatusCreated},
 		{http.MethodPost, templates, `{"name":"Blank","spaceId":"space","draftOnly":true}`, http.StatusCreated},
-		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"spaceConfiguration":{"fields":[],"Fields":[]}}`, http.StatusBadRequest},
-		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"spaceConfiguration":{"fields":[{"id":"quantity","key":"quantity","name":"Quantity","kind":"number"}],"types":[{"id":"issue","key":"issue","name":"Issue","workflowSelectionRules":[{"id":"choose","workflowId":"flow","businessLineKey":"portfolio"}],"roleDefaultRules":[{"id":"assign","roleId":"owner","bindingKey":"portfolio-owner","businessLineKey":"portfolio"}]}]}}`, http.StatusOK},
+		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"definition":{"fields":[],"Fields":[]}}`, http.StatusBadRequest},
+		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"definition":{"fields":[{"id":"quantity","key":"quantity","name":"Quantity","kind":"number"}],"types":[{"id":"issue","key":"issue","name":"Issue","workflowSelectionRules":[{"id":"choose","workflowId":"flow","businessLineKey":"portfolio"}],"roleDefaultRules":[{"id":"assign","roleId":"owner","bindingKey":"portfolio-owner","businessLineKey":"portfolio"}]}]}}`, http.StatusOK},
 	} {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
 		request.Header.Set("Content-Type", "application/json")
@@ -158,11 +158,11 @@ func TestProjectTemplateDefinitionDraftRoutes(t *testing.T) {
 	}
 	created, saved := data.newTemplate, data.draft
 	if !created.DraftOnly || created.SpaceID != "space" ||
-		saved.DraftRevision != 1 || saved.SpaceConfiguration == nil || len(saved.SpaceConfiguration.Fields) != 1 || len(saved.SpaceConfiguration.Types) != 1 ||
-		saved.SpaceConfiguration.Fields[0].ID != "quantity" {
+		saved.DraftRevision != 1 || saved.Definition == nil || len(saved.Definition.Fields) != 1 || len(saved.Definition.Types) != 1 ||
+		saved.Definition.Fields[0].ID != "quantity" {
 		t.Fatalf("template definition commands were not forwarded: %+v / %+v", created, saved)
 	}
-	kind := saved.SpaceConfiguration.Types[0]
+	kind := saved.Definition.Types[0]
 	if len(kind.WorkflowSelectionRules) != 1 || kind.WorkflowSelectionRules[0].BusinessLineKey != "portfolio" ||
 		len(kind.RoleDefaultRules) != 1 || kind.RoleDefaultRules[0].BusinessLineKey != "portfolio" {
 		t.Fatalf("business line routing rules were not forwarded: %+v", kind)
@@ -183,14 +183,14 @@ func TestBusinessLineFormTemplateDraftTransport(t *testing.T) {
 		{`{"createMode":"optional","unknown":false}`, http.StatusBadRequest},
 		{`{"createMode":"optional","requiredWhen":{"fieldId":"urgent","equals":true},"defaultRoutingKey":"delivery"}`, http.StatusOK},
 	} {
-		payload := `{"name":"Configured","draftRevision":1,"spaceConfiguration":{"types":[{"id":"issue","key":"issue","name":"Issue","businessLineForm":` +
+		payload := `{"name":"Configured","draftRevision":1,"definition":{"types":[{"id":"issue","key":"issue","name":"Issue","businessLineForm":` +
 			tc.form + `}]}}`
 		response := serveBusinessLineRequest(server, http.MethodPut, path, "", payload)
-		if response.Code != tc.status || (tc.status == http.StatusBadRequest && data.draft.SpaceConfiguration != nil) {
+		if response.Code != tc.status || (tc.status == http.StatusBadRequest && data.draft.Definition != nil) {
 			t.Fatalf("policy %s returned %d: %s", tc.form, response.Code, response.Body)
 		}
 	}
-	policy := data.draft.SpaceConfiguration.Types[0].BusinessLineForm
+	policy := data.draft.Definition.Types[0].BusinessLineForm
 	if policy == nil || policy.CreateMode != "optional" || policy.DefaultRoutingKey != "delivery" ||
 		policy.RequiredWhen == nil || policy.RequiredWhen.FieldID != "urgent" || string(policy.RequiredWhen.Equals) != "true" {
 		t.Fatalf("business line policy did not reach the store: %+v", policy)

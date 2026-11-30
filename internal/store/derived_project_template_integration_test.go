@@ -21,10 +21,10 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	otherSpace, err := repo.CreateSpace(ctx, owner, "其他空间")
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
+	definitions := sampleProjectDefinition()
 	definitions.Revision = 1
-	definitions.Types = append(definitions.Types, store.SpaceType{ID: "repair-task", Key: "repair-task", Name: "修复工序", IsTask: true})
-	base := publishAccessPolicyRelease(t, repo, owner, space.ID, definitions)
+	definitions.Types = append(definitions.Types, store.ProjectWorkItemType{ID: "repair-task", Key: "repair-task", Name: "修复工序", IsTask: true})
+	base := publishDefinitionFixture(t, repo, owner, space.ID, definitions)
 	source, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
 		Name: "基准模板", SpaceID: space.ID, DraftOnly: true}, base.Revision)
 	must(t, err)
@@ -93,11 +93,11 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	draft, err := repo.TemplateDraft(ctx, owner, variant.ID)
 	must(t, err)
 	// A template's definition has no revision of its own; the draft revision tracks edits.
-	if draft.DraftRevision != 1 || draft.SpaceConfiguration == nil || draft.SpaceConfiguration.Revision != 0 {
+	if draft.DraftRevision != 1 || draft.Definition == nil || draft.Definition.Revision != 0 {
 		t.Fatalf("derivative retained a source scope or revision: %+v", draft)
 	}
-	historicalDefinitions := *first.SpaceConfiguration
-	if !reflect.DeepEqual(*draft.SpaceConfiguration, historicalDefinitions) ||
+	historicalDefinitions := *first.Definition
+	if !reflect.DeepEqual(*draft.Definition, historicalDefinitions) ||
 		!reflect.DeepEqual(draft.Configuration.Modules, first.Configuration.Modules) ||
 		!reflect.DeepEqual(draft.Configuration.TaskTemplates, first.Configuration.TaskTemplates) ||
 		!reflect.DeepEqual(draft.Configuration.AutomationTemplates, first.Configuration.AutomationTemplates) ||
@@ -125,9 +125,9 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(currentVariant, draft) {
 		t.Fatal("source draft edit changed the derivative draft")
 	}
-	draft.SpaceConfiguration.Types[0].Name = "紧急缺陷"
+	draft.Definition.Types[0].Name = "紧急缺陷"
 	draft, err = repo.SaveTemplateDraft(ctx, owner, variant.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: draft.Name, SpaceConfiguration: draft.SpaceConfiguration,
+		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: draft.Definition,
 	})
 	must(t, err)
 	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, variant.ID, draft.DraftRevision)
@@ -156,7 +156,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	copyDraft, err := repo.TemplateDraft(ctx, owner, copy.ID)
 	must(t, err)
-	if copyDraft.SpaceConfiguration == nil || copyDraft.SpaceConfiguration.Types[0].Name != "紧急缺陷" ||
+	if copyDraft.Definition == nil || copyDraft.Definition.Types[0].Name != "紧急缺陷" ||
 		!reflect.DeepEqual(copyDraft.Configuration.AutomationTemplates, variantRelease.Configuration.AutomationTemplates) {
 		t.Fatalf("derivation from an independent template lost data: %+v", copyDraft)
 	}

@@ -18,8 +18,8 @@ type RoleAppearancePolicy struct {
 }
 
 type RoleAppearanceGroup struct {
-	BusinessLineKey string               `json:"businessLineKey,omitempty"`
-	Conditions      []SpaceFormCondition `json:"conditions,omitempty"`
+	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
+	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
 }
 
 func normalizeRoleAppearancePolicies(policies map[string]RoleAppearancePolicy) error {
@@ -55,13 +55,13 @@ func validRoleAppearanceMode(mode string) bool {
 	return mode == roleAppearanceAlways || mode == roleAppearanceManual || mode == roleAppearanceConditional
 }
 
-func validateRoleAppearancePolicy(roleID string, policy RoleAppearancePolicy, fields map[string]SpaceField, bound, restricted, roles map[string]bool) error {
+func validateRoleAppearancePolicy(roleID string, policy RoleAppearancePolicy, fields map[string]ProjectField, bound, restricted, roles map[string]bool) error {
 	if !roles[roleID] {
 		return invalid("invalid_role_appearance_policy", "角色出现策略须使用此工作项类型已绑定的角色")
 	}
 	for _, group := range policy.Groups {
 		for _, condition := range group.Conditions {
-			if err := validateSpaceFormCondition(&condition, fields, bound, restricted); err != nil {
+			if err := validateProjectFormCondition(&condition, fields, bound, restricted); err != nil {
 				return invalid("invalid_role_appearance_condition", "角色出现条件须使用此工作项类型公开可读的布尔或单选字段及有效选项")
 			}
 		}
@@ -81,7 +81,7 @@ func rewriteRoleAppearancePolicies(policies map[string]RoleAppearancePolicy, rew
 			group := &policy.Groups[i]
 			group.Conditions = rewriteRuleFieldConditions(group.Conditions, rewrite)
 		}
-		result[rewrite(spaceDefinitionRole, roleID)] = policy
+		result[rewrite(projectDefinitionRole, roleID)] = policy
 	}
 	return result
 }

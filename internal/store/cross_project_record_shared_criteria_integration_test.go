@@ -21,19 +21,19 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, "共享查询 "+suffix)
 		must(t, err)
-		config := store.SpaceConfiguration{Revision: 1,
-			Types: []store.SpaceType{
+		config := store.ProjectDefinition{Revision: 1,
+			Types: []store.ProjectWorkItemType{
 				{ID: "ticket-" + suffix, Key: "ticket", Name: "发布任务", RoleIDs: []string{analyst},
-					FieldBindings: []store.SpaceFieldBinding{{FieldID: "state-" + suffix}, {FieldID: "points-" + suffix}, {FieldID: "score-" + suffix}, {FieldID: "private"},
+					FieldBindings: []store.ProjectFieldBinding{{FieldID: "state-" + suffix}, {FieldID: "points-" + suffix}, {FieldID: "score-" + suffix}, {FieldID: "private"},
 						{FieldID: "flag-" + suffix}},
 					VisibilityRules: []store.WorkItemVisibilityRule{{ID: "private-participants", Name: "仅参与人", Match: "all", Participants: true,
 						Conditions: []store.WorkItemVisibilityCondition{{FieldID: "private", Operator: "equals", Value: json.RawMessage(`true`)}},
 					}},
 				},
-				{ID: "note-" + suffix, Key: "note", Name: "发布备注", FieldBindings: []store.SpaceFieldBinding{{FieldID: "state-" + suffix}}},
+				{ID: "note-" + suffix, Key: "note", Name: "发布备注", FieldBindings: []store.ProjectFieldBinding{{FieldID: "state-" + suffix}}},
 			},
-			Roles: []store.SpaceRole{{ID: analyst, Key: analyst, Name: "分析员"}},
-			Fields: []store.SpaceField{
+			Roles: []store.ProjectRoleDefinition{{ID: analyst, Key: analyst, Name: "分析员"}},
+			Fields: []store.ProjectField{
 				{ID: "state-" + suffix, Key: "stage", Name: "发布状态", Kind: "select", Options: []store.Option{
 					{ID: "ready-" + suffix, Label: "发布就绪"}, {ID: "later-" + suffix, Label: "延期发布"},
 				}},
@@ -48,7 +48,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 		if flagKind == "text" {
 			config.Types[0].FieldBindings[4].ReadRoleIDs = []string{analyst}
 		}
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享查询项目 " + suffix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
@@ -170,13 +170,13 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, second.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, second.SpaceID)
 	must(t, err)
 	draft.Fields[0].Options[0].Label = "等待复核"
-	release := publishAccessPolicyRelease(t, repo, admin, second.SpaceID, draft)
+	release := publishDefinitionFixture(t, repo, admin, second.SpaceID, draft)
 	secondConfig, err := repo.Config(ctx, admin, second.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, second.ID, secondConfig.Revision, release.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, second.ID, secondConfig.Revision, release.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

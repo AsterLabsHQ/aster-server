@@ -212,7 +212,7 @@ func fieldReferenceValues(field Field, value json.RawMessage, single, multiple s
 
 func parseFieldIDList(raw json.RawMessage) ([]string, error) {
 	var ids []string
-	if json.Unmarshal(raw, &ids) != nil || ids == nil || !validSpaceIDs(ids, 100) {
+	if json.Unmarshal(raw, &ids) != nil || ids == nil || !validDefinitionIDs(ids, 100) {
 		return nil, invalid("invalid_field_value", "多值字段需要由最多 100 个不同标识组成的数组")
 	}
 	return ids, nil

@@ -18,32 +18,32 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "跨项目节点启动")
 	must(t, err)
 	const flowID = "handoff"
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "handoff-record", Key: "handoff-record", Name: "交接单", RoleIDs: []string{"lead"},
 				WorkflowIDs: []string{flowID}, DefaultWorkflowID: flowID},
 			{ID: "handoff-task", Key: "handoff-task", Name: "交接任务", IsTask: true},
 		},
-		Roles: []store.SpaceRole{{ID: "lead", Key: "lead", Name: "负责人"}},
-		Workflows: []store.SpaceWorkflow{{
+		Roles: []store.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
+		Workflows: []store.ProjectWorkflow{{
 			ID: flowID, Key: flowID, Name: "交接流程", InitialStatusID: "todo",
 			Statuses: []store.WorkflowStatus{
 				{ID: "todo", Name: "待办", Category: "todo"},
 				{ID: "in_progress", Name: "进行中", Category: "in_progress"},
 				{ID: "done", Name: "完成", Category: "done"},
 			},
-			NodeFlow: &store.SpaceNodeFlow{
+			NodeFlow: &store.ProjectNodeFlow{
 				StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-				Nodes: []store.SpaceWorkflowNode{
+				Nodes: []store.ProjectWorkflowNode{
 					{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"lead"}},
 					{ID: "deliver", Name: "交付", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"prepare"}},
 				},
-				Edges: []store.SpaceNodeEdge{{From: "prepare", To: "deliver"}},
+				Edges: []store.ProjectNodeEdge{{From: "prepare", To: "deliver"}},
 			},
 		}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

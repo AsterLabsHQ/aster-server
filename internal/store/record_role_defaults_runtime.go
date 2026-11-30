@@ -47,7 +47,7 @@ func (access recordAccess) checkExpectedRoleDefaultsRevision(ctx context.Context
 	return nil
 }
 
-func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind SpaceType, explicit map[string][]string, record *Record, businessLineKey string, ancestorRoutingKeys ...string) error {
+func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind ProjectWorkItemType, explicit map[string][]string, record *Record, businessLineKey string, ancestorRoutingKeys ...string) error {
 	if len(kind.RoleDefaultRules) == 0 {
 		return nil
 	}
@@ -58,10 +58,10 @@ func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind Spa
 	return applyRecordRoleDefaultsFromBindings(kind, explicit, record, defaults.bindings, businessLineKey, ancestorRoutingKeys...)
 }
 
-func applyRecordRoleDefaultsFromBindings(kind SpaceType, explicit map[string][]string, record *Record, bindings map[string][]string,
+func applyRecordRoleDefaultsFromBindings(kind ProjectWorkItemType, explicit map[string][]string, record *Record, bindings map[string][]string,
 	businessLineKey string, ancestorRoutingKeys ...string,
 ) error {
-	roles := indexBy(record.RoleDefinitions, func(role SpaceRole) string { return role.ID })
+	roles := indexBy(record.RoleDefinitions, func(role ProjectRoleDefinition) string { return role.ID })
 	lineDistance := make(map[string]int, len(ancestorRoutingKeys)+1)
 	lineDistance[businessLineKey] = 0
 	for i, key := range ancestorRoutingKeys {

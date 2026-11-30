@@ -41,7 +41,7 @@ func loadCrossSpaceNodeSyncDirections(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 func persistCrossSpaceNodeSyncDirection(ctx context.Context, tx *sql.Tx, tenantID, relationID string, state CrossSpaceNodeSyncDirection) error {
-	grants, err := json.Marshal(spaceList(state.Grant.scopes))
+	grants, err := json.Marshal(sliceOrEmpty(state.Grant.scopes))
 	if err != nil {
 		return err
 	}

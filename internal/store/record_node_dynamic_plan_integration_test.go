@@ -24,9 +24,9 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	config.Roles[0].Multiple = true
 	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "open-task", Key: "open-task", Name: "开放工序", IsTask: true},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限工序", IsTask: true, Visibility: "participants"})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "open-task", Key: "open-task", Name: "开放工序", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限工序", IsTask: true, Visibility: "participants"})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "动态分配交付", SpaceID: space.ID}, release.Revision)
 	must(t, err)

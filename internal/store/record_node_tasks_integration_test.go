@@ -26,11 +26,11 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	alternate.ID, alternate.Key, alternate.Name = "alternate-flow", "alternate-flow", "替代流程"
 	config.Workflows = append(config.Workflows, alternate)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, alternate.ID)
-	config.Types = append(config.Types, store.SpaceType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "参与者任务", IsTask: true, Visibility: "participants"},
-		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "创建者任务", IsTask: true,
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "参与者任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "locked-task", Key: "locked-task", Name: "创建者任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "节点任务归属", SpaceID: space.ID}, release.Revision)
 	must(t, err)

@@ -9,24 +9,24 @@ import (
 func TestWorkItemOverallScheduleValidatesDraftAndPublication(t *testing.T) {
 	for _, test := range []struct {
 		name   string
-		change func(*SpaceConfiguration)
+		change func(*ProjectDefinition)
 	}{
-		{"missing date field", func(config *SpaceConfiguration) { config.Types[0].OverallSchedule.DateRangeFieldID = "" }},
-		{"wrong date kind", func(config *SpaceConfiguration) { config.Fields[0].Kind = "date" }},
-		{"wrong estimate kind", func(config *SpaceConfiguration) { config.Fields[1].Kind = "percentage" }},
-		{"unbound estimate", func(config *SpaceConfiguration) { config.Types[0].FieldBindings = config.Types[0].FieldBindings[:1] }},
-		{"missing roles", func(config *SpaceConfiguration) { config.Types[0].OverallSchedule.RoleIDs = nil }},
-		{"duplicate roles", func(config *SpaceConfiguration) { config.Types[0].OverallSchedule.RoleIDs = []string{"owner", "owner"} }},
-		{"unbound role", func(config *SpaceConfiguration) { config.Types[0].RoleIDs = []string{"owner"} }},
-		{"undefined role", func(config *SpaceConfiguration) { config.Roles = config.Roles[:1] }},
-		{"task-owned native schedule", func(config *SpaceConfiguration) { config.Types[0].IsTask = true }},
+		{"missing date field", func(config *ProjectDefinition) { config.Types[0].OverallSchedule.DateRangeFieldID = "" }},
+		{"wrong date kind", func(config *ProjectDefinition) { config.Fields[0].Kind = "date" }},
+		{"wrong estimate kind", func(config *ProjectDefinition) { config.Fields[1].Kind = "percentage" }},
+		{"unbound estimate", func(config *ProjectDefinition) { config.Types[0].FieldBindings = config.Types[0].FieldBindings[:1] }},
+		{"missing roles", func(config *ProjectDefinition) { config.Types[0].OverallSchedule.RoleIDs = nil }},
+		{"duplicate roles", func(config *ProjectDefinition) { config.Types[0].OverallSchedule.RoleIDs = []string{"owner", "owner"} }},
+		{"unbound role", func(config *ProjectDefinition) { config.Types[0].RoleIDs = []string{"owner"} }},
+		{"undefined role", func(config *ProjectDefinition) { config.Roles = config.Roles[:1] }},
+		{"task-owned native schedule", func(config *ProjectDefinition) { config.Types[0].IsTask = true }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := workItemOverallScheduleFixture()
 			test.change(&config)
-			requireOverallScheduleError(t, normalizeSpaceConfiguration(&config), "invalid_work_item_overall_schedule")
+			requireOverallScheduleError(t, normalizeProjectDefinition(&config), "invalid_work_item_overall_schedule")
 			var issues []string
-			visitSpacePublicationIssues(config, func(err error, _ TemplatePublicationLocation) bool {
+			visitProjectPublicationIssues(config, func(err error, _ TemplatePublicationLocation) bool {
 				var issue *Error
 				if errors.As(err, &issue) {
 					issues = append(issues, issue.Code)
@@ -55,7 +55,7 @@ func TestWorkItemOverallScheduleRejectsMaterializedTask(t *testing.T) {
 
 func TestWorkItemOverallScheduleMaterializationAndCompatibility(t *testing.T) {
 	definition := workItemOverallScheduleFixture()
-	if err := normalizeSpaceConfiguration(&definition); err != nil {
+	if err := normalizeProjectDefinition(&definition); err != nil {
 		t.Fatal(err)
 	}
 	managed := materializeProjectDefinition(definition)
@@ -71,16 +71,16 @@ func TestWorkItemOverallScheduleMaterializationAndCompatibility(t *testing.T) {
 func TestWorkItemOverallScheduleComponentImportAndSchemaPermissions(t *testing.T) {
 	config := workItemOverallScheduleFixture()
 	original := config.Types[0].OverallSchedule
-	component := spaceImportComponents(config)[0]
-	mapped := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{
+	component := projectImportComponents(config)[0]
+	mapped := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{
 		{Kind: "field", ID: "window"}:  "target-window",
 		{Kind: "field", ID: "minutes"}: "target-minutes",
 		{Kind: "role", ID: "owner"}:    "target-owner",
 		{Kind: "role", ID: "reviewer"}: "target-reviewer",
 	}, component.Key, component.Name)
-	assertOverallSchedule(t, mapped.Definition.(SpaceType).OverallSchedule, "target-window", "target-minutes", []string{"target-owner", "target-reviewer"})
+	assertOverallSchedule(t, mapped.Definition.(ProjectWorkItemType).OverallSchedule, "target-window", "target-minutes", []string{"target-owner", "target-reviewer"})
 	assertOverallSchedule(t, original, "window", "minutes", []string{"reviewer", "owner"})
-	for _, ref := range []SpaceDefinitionRef{
+	for _, ref := range []ProjectTemplateImportReference{
 		{Kind: "field", ID: "target-window"}, {Kind: "field", ID: "target-minutes"},
 		{Kind: "role", ID: "target-owner"}, {Kind: "role", ID: "target-reviewer"},
 	} {
@@ -100,14 +100,14 @@ func TestWorkItemOverallScheduleComponentImportAndSchemaPermissions(t *testing.T
 	assertOverallSchedule(t, readable.Types[0].OverallSchedule, "window", "minutes", []string{"reviewer", "owner"})
 }
 
-func workItemOverallScheduleFixture() SpaceConfiguration {
-	return SpaceConfiguration{
-		Types: []SpaceType{{ID: "delivery", Key: "delivery", Name: "Delivery",
-			RoleIDs: []string{"owner", "reviewer"}, FieldBindings: []SpaceFieldBinding{{FieldID: "window"}, {FieldID: "minutes"}},
+func workItemOverallScheduleFixture() ProjectDefinition {
+	return ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "Delivery",
+			RoleIDs: []string{"owner", "reviewer"}, FieldBindings: []ProjectFieldBinding{{FieldID: "window"}, {FieldID: "minutes"}},
 			OverallSchedule: &WorkItemOverallSchedule{DateRangeFieldID: "window", EstimateFieldID: "minutes", RoleIDs: []string{"reviewer", "owner"}}}},
-		Fields: []SpaceField{{ID: "window", Key: "window", Name: "Window", Kind: "date_range"},
+		Fields: []ProjectField{{ID: "window", Key: "window", Name: "Window", Kind: "date_range"},
 			{ID: "minutes", Key: "minutes", Name: "Minutes", Kind: "number"}},
-		Roles: []SpaceRole{{ID: "owner", Key: "owner", Name: "Owner"}, {ID: "reviewer", Key: "reviewer", Name: "Reviewer"}},
+		Roles: []ProjectRoleDefinition{{ID: "owner", Key: "owner", Name: "Owner"}, {ID: "reviewer", Key: "reviewer", Name: "Reviewer"}},
 	}
 }
 

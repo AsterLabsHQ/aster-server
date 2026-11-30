@@ -94,7 +94,7 @@ func (query *recordRollupQuery) bind(value any) string {
 	return "$" + strconv.Itoa(len(query.args))
 }
 
-func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []SpaceRollupHop) *recordRollupQuery {
+func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []ProjectRollupHop) *recordRollupQuery {
 	query := &recordRollupQuery{
 		args:     []any{access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin},
 		terminal: "rollup_origin",
@@ -134,7 +134,7 @@ func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []Space
 	return query
 }
 
-func calculateRecordRollup(ctx context.Context, access recordAccess, recordID string, definition SpaceRollup) (json.RawMessage, error) {
+func calculateRecordRollup(ctx context.Context, access recordAccess, recordID string, definition ProjectRollup) (json.RawMessage, error) {
 	results, err := calculateRecordRollups(ctx, access, []string{recordID}, definition, false)
 	if err != nil {
 		return nil, err
@@ -156,7 +156,7 @@ type calculatedRecordRollup struct {
 	withheld bool
 }
 
-func calculateRecordRollups(ctx context.Context, access recordAccess, recordIDs []string, definition SpaceRollup, strictMeasure bool) ([]calculatedRecordRollup, error) {
+func calculateRecordRollups(ctx context.Context, access recordAccess, recordIDs []string, definition ProjectRollup, strictMeasure bool) ([]calculatedRecordRollup, error) {
 	query := buildRecordRollupPath(access, recordIDs, definition.Path)
 	aggregate, err := query.aggregate(definition, strictMeasure)
 	if err != nil {
@@ -193,7 +193,7 @@ func calculateRecordRollups(ctx context.Context, access recordAccess, recordIDs 
 	}, statement, query.args...)
 }
 
-func (query *recordRollupQuery) aggregate(definition SpaceRollup, strictMeasure bool) (string, error) {
+func (query *recordRollupQuery) aggregate(definition ProjectRollup, strictMeasure bool) (string, error) {
 	terminalRecords := ` FROM ` + query.terminal + ` terminal
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, terminal.id)`
 	switch definition.Operation {

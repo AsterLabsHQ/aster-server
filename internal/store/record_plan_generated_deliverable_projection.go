@@ -98,9 +98,9 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 	if err != nil {
 		return err
 	}
-	var definitions map[string]SpaceWorkflowNode
+	var definitions map[string]ProjectWorkflowNode
 	if flow != nil && flow.NodeFlow != nil {
-		definitions = indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+		definitions = indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	}
 	nodeAllowed := make(map[string]bool)
 	for _, item := range items {

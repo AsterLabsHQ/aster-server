@@ -123,7 +123,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 		{
 			"/open/v1/templates/configured/draft",
 			func(trigger string) string {
-				return `{"name":"Template","draftRevision":1,"spaceConfiguration":{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]},"automationTemplates":[` +
+				return `{"name":"Template","draftRevision":1,"definition":{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]},"automationTemplates":[` +
 					preset(trigger) + `]}`
 			},
 			func(data *deadlineAutomationTestStore) store.AutomationTrigger {
@@ -274,7 +274,7 @@ func TestAutomationPresetsAreNotDefinitionMembers(t *testing.T) {
 	const definitions = `{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[],"automationTemplates":[]}`
 	server := signedInTestServer(t, &deadlineAutomationTestStore{})
 	for _, input := range []struct{ path, body string }{
-		{"/open/v1/templates/configured/draft", `{"name":"Template","draftRevision":1,"spaceConfiguration":` + definitions + `}`},
+		{"/open/v1/templates/configured/draft", `{"name":"Template","draftRevision":1,"definition":` + definitions + `}`},
 		{"/open/v1/projects/project/definition-draft", `{"revision":0,"baseProjectRevision":1,"configuration":` + definitions + `}`},
 	} {
 		t.Run(input.path, func(t *testing.T) {

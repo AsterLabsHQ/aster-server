@@ -41,14 +41,14 @@ func TestRelatedViewSourceAnchorFilterConfigurationRoutes(t *testing.T) {
 		name, path string
 		data       Store
 		body       func(string) string
-		saved      func() *store.SpaceConfiguration
+		saved      func() *store.ProjectDefinition
 	}{
 		{"template", "/open/v1/templates/tpl/draft", template, func(value string) string {
-			return `{"draftRevision":1,"name":"制作","spaceConfiguration":` + value + `}`
-		}, func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},
+			return `{"draftRevision":1,"name":"制作","definition":` + value + `}`
+		}, func() *store.ProjectDefinition { return template.draft.Definition }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project, func(value string) string {
 			return `{"revision":0,"baseProjectRevision":4,"configuration":` + value + `}`
-		}, func() *store.SpaceConfiguration { return &project.save.Configuration }},
+		}, func() *store.ProjectDefinition { return &project.save.Configuration }},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			server := signedInTestServer(t, route.data)

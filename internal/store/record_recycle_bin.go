@@ -74,7 +74,7 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 	if err != nil {
 		return RecordRecycleBinPage{}, err
 	}
-	page := RecordRecycleBinPage{Items: spaceList(items)}
+	page := RecordRecycleBinPage{Items: sliceOrEmpty(items)}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]

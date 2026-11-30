@@ -20,19 +20,19 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].Visibility = "participants"
-	protected := store.SpaceFieldBinding{FieldID: "evidence", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"},
+	protected := store.ProjectFieldBinding{FieldID: "evidence", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"},
 		DefaultValue: json.RawMessage(`"project-configured-default"`)}
 	config.Types[0].FieldBindings[1] = protected
-	config.Forms[0].Fields = append(config.Forms[0].Fields, store.SpaceFormField{FieldID: "evidence"})
+	config.Forms[0].Fields = append(config.Forms[0].Fields, store.ProjectFormField{FieldID: "evidence"})
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "visible", Key: "visible", Name: "公开工作项"},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "私有子任务", IsTask: true, Visibility: "participants",
-			FieldBindings: []store.SpaceFieldBinding{protected}, RoleIDs: []string{"qa"}},
+		store.ProjectWorkItemType{ID: "visible", Key: "visible", Name: "公开工作项"},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "私有子任务", IsTask: true, Visibility: "participants",
+			FieldBindings: []store.ProjectFieldBinding{protected}, RoleIDs: []string{"qa"}},
 	)
 	config.Relations = []store.Relation{{ID: "visible-delivery", Name: "关联受理", ReverseName: "受理关联", SourceTypeID: "visible", TargetTypeID: "delivery"}}
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, config)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, config)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工作项权限验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -48,7 +48,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		Items: []store.TaskTemplateItem{{ID: "proof", Title: "交付确认", TypeID: "private-task",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"template-protected-value"`)}}},
 	}}
-	_, err = publishLegacyConfig(ctx, repo, owner, project.ID, projectConfig)
+	_, err = publishRuntimeTypeFixture(ctx, repo, owner, project.ID, projectConfig)
 	must(t, err)
 
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "受限工作项",
@@ -167,21 +167,21 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	t.Run("retired form field keeps its policy", func(t *testing.T) {
 		pinned, err := repo.CreateRecord(ctx, owner, project.ID, create, "")
 		must(t, err)
-		newDraft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+		newDraft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 		must(t, err)
-		newDraft.Types[0].FieldBindings = slices.DeleteFunc(newDraft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool {
+		newDraft.Types[0].FieldBindings = slices.DeleteFunc(newDraft.Types[0].FieldBindings, func(binding store.ProjectFieldBinding) bool {
 			return binding.FieldID == "evidence"
 		})
 		for i := range newDraft.Forms {
-			newDraft.Forms[i].Fields = []store.SpaceFormField{{FieldID: "extended", Required: true}}
+			newDraft.Forms[i].Fields = []store.ProjectFormField{{FieldID: "extended", Required: true}}
 		}
-		newDraft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, newDraft)
+		newDraft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, newDraft)
 		must(t, err)
-		newRelease, err := publishSpaceDefinition(ctx, repo, owner, space.ID, newDraft.Revision)
+		newRelease, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, newDraft.Revision)
 		must(t, err)
 		current, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
-		_, err = adoptDefinition(ctx, repo, owner, project.ID, current.Revision, newRelease.Revision)
+		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, current.Revision, newRelease.Revision)
 		must(t, err)
 		_, err = repo.ActOnRecordNode(ctx, lead, project.ID, pinned.ID, "intake", store.RecordNodeActionInput{
 			Revision: pinned.Revision, Attempt: 1, Action: "confirm",

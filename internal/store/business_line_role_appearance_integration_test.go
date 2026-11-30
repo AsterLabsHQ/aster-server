@@ -30,12 +30,12 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 
 	config := recordFlowTestConfiguration()
 	issue, task := &config.Types[0], &config.Types[1]
-	issue.BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "optional"}
+	issue.BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "optional"}
 	issue.CreateFormID = "appearance-create"
 	issue.RoleAppearancePolicies = map[string]store.RoleAppearancePolicy{
 		"qa": {Mode: "conditional", Groups: []store.RoleAppearanceGroup{{
 			BusinessLineKey: "review",
-			Conditions:      []store.SpaceFormCondition{{FieldID: "switch", Equals: json.RawMessage("true")}},
+			Conditions:      []store.ProjectFormCondition{{FieldID: "switch", Equals: json.RawMessage("true")}},
 		}}},
 		"developer": {Mode: "manual"},
 	}
@@ -44,14 +44,14 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		{ID: "developer-default", RoleID: "developer", BindingKey: "dev-team"},
 	}
 	issue.RoleDefaultRules = roleRules
-	task.BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "review"}
+	task.BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "review"}
 	task.RoleIDs = append(task.RoleIDs, "qa")
 	task.RoleAppearancePolicies = map[string]store.RoleAppearancePolicy{
 		"qa":        {Mode: "conditional", Groups: []store.RoleAppearanceGroup{{BusinessLineKey: "review"}}},
 		"developer": {Mode: "manual"},
 	}
 	task.RoleDefaultRules = slices.Clone(roleRules)
-	config.Forms = append(config.Forms, store.SpaceForm{ID: "appearance-create", Key: "appearance-create",
+	config.Forms = append(config.Forms, store.ProjectForm{ID: "appearance-create", Key: "appearance-create",
 		Name: "按条件启用角色", TypeID: "issue", Context: "create", RequiredRoleIDs: []string{"qa"}})
 
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
@@ -59,7 +59,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config,
+		DraftRevision: 1, Name: template.Name, Definition: &config,
 	})
 	must(t, err)
 	simulation, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
@@ -73,7 +73,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	}
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, target.ID, config)
 	roleID, fieldID := "qa", "switch"
 	must(t, err)
 	input := definitionProjectInput(t, repo, admin, "按条件参与项目", target.ID, release.Revision)

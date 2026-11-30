@@ -26,12 +26,12 @@ func loadCrossSpaceFlowCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 	return projectCrossSpaceFlowCatalog(revision, definition, kind, endpoint), nil
 }
 
-func projectCrossSpaceFlowCatalog(revision int64, definition SpaceConfiguration, kind SpaceType, endpoint CrossSpaceRelationEndpoint) crossSpaceFlowCatalog {
+func projectCrossSpaceFlowCatalog(revision int64, definition ProjectDefinition, kind ProjectWorkItemType, endpoint CrossSpaceRelationEndpoint) crossSpaceFlowCatalog {
 	if kind.ID == "" || kind.ID != endpoint.TypeID || kind.Disabled {
 		return crossSpaceFlowCatalog{}
 	}
 	catalog := crossSpaceFlowCatalog{revision: revision}
-	workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	for _, id := range kind.WorkflowIDs {
 		workflow, exists := workflows[id]
 		if !exists || (len(endpoint.WorkflowIDs) > 0 && !slices.Contains(endpoint.WorkflowIDs, id)) {
@@ -50,12 +50,12 @@ func projectCrossSpaceFlowCatalog(revision int64, definition SpaceConfiguration,
 	return catalog
 }
 
-func projectCrossSpaceFlowWorkflow(workflow SpaceWorkflow, target bool) CrossSpaceFlowWorkflow {
+func projectCrossSpaceFlowWorkflow(workflow ProjectWorkflow, target bool) CrossSpaceFlowWorkflow {
 	result := CrossSpaceFlowWorkflow{ID: workflow.ID, Name: workflow.Name}
 	if workflow.NodeFlow != nil {
 		for _, node := range workflow.NodeFlow.Nodes {
 			if crossSpaceFlowAutomaticNode(node) || (!target && !node.Restricted &&
-				(node.Completion != automaticNodeCompletion || validSpaceAutomaticNode(node))) {
+				(node.Completion != automaticNodeCompletion || validProjectAutomaticNode(node))) {
 				result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: node.Completion == automaticNodeCompletion})
 			}
 		}
@@ -77,20 +77,20 @@ func projectCrossSpaceFlowWorkflow(workflow SpaceWorkflow, target bool) CrossSpa
 	return result
 }
 
-func projectCrossSpaceFlowPrerequisiteTarget(workflow SpaceWorkflow) CrossSpaceFlowWorkflow {
+func projectCrossSpaceFlowPrerequisiteTarget(workflow ProjectWorkflow) CrossSpaceFlowWorkflow {
 	if workflow.NodeFlow == nil {
 		return projectCrossSpaceFlowWorkflow(workflow, false)
 	}
 	result := CrossSpaceFlowWorkflow{ID: workflow.ID, Name: workflow.Name}
 	for _, node := range workflow.NodeFlow.Nodes {
-		result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: validSpaceAutomaticNode(node)})
+		result.Nodes = append(result.Nodes, CrossSpaceFlowItem{ID: node.ID, Name: node.Name, Automatic: validProjectAutomaticNode(node)})
 	}
 	return result
 }
 
 func resolveCrossSpaceFlowGrant(ids []string, catalog crossSpaceFlowCatalog) ([]string, []CrossSpaceFlowWorkflow, error) {
 	badGrant := invalid("invalid_cross_space_flow_grant", "请选择关系范围内包含可联动状态或节点的流程")
-	if len(ids) == 0 || !validSpaceIDs(ids, 80) {
+	if len(ids) == 0 || !validDefinitionIDs(ids, 80) {
 		return nil, nil, badGrant
 	}
 	ids = slices.Clone(ids)

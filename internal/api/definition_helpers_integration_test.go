@@ -24,13 +24,13 @@ func (d definitionDraftHTTP) read() store.ProjectDefinitionDraft {
 }
 
 // input addresses the given draft state with a replacement definition.
-func (d definitionDraftHTTP) input(draft store.ProjectDefinitionDraft, definition store.SpaceConfiguration) store.SaveProjectDefinitionDraftInput {
+func (d definitionDraftHTTP) input(draft store.ProjectDefinitionDraft, definition store.ProjectDefinition) store.SaveProjectDefinitionDraftInput {
 	definition.Revision = 0
 	return store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition}
 }
 
 // save replaces the current draft with the definition.
-func (d definitionDraftHTTP) save(definition store.SpaceConfiguration) store.ProjectDefinitionDraft {
+func (d definitionDraftHTTP) save(definition store.ProjectDefinition) store.ProjectDefinitionDraft {
 	d.h.t.Helper()
 	return configurationHTTPDecode[store.ProjectDefinitionDraft](d.h, http.MethodPut, d.path, d.auth, d.input(d.read(), definition), http.StatusOK)
 }
@@ -42,7 +42,7 @@ func (d definitionDraftHTTP) publish(draft store.ProjectDefinitionDraft) store.P
 }
 
 // createDefinedProject creates a blank project over HTTP and publishes the definition as its own.
-func (h configurationHTTP) createDefinedProject(auth string, input store.CreateProjectInput, definition store.SpaceConfiguration) store.Project {
+func (h configurationHTTP) createDefinedProject(auth string, input store.CreateProjectInput, definition store.ProjectDefinition) store.Project {
 	h.t.Helper()
 	project := configurationHTTPDecode[store.Project](h, http.MethodPost, "/open/v1/projects", auth, input, http.StatusCreated)
 	draft := h.definitionDraft(auth, project.ID)
@@ -51,7 +51,7 @@ func (h configurationHTTP) createDefinedProject(auth string, input store.CreateP
 }
 
 // createDefinedProject creates a blank project in the store and publishes the definition as its own.
-func createDefinedProject(ctx context.Context, repo *store.Store, actor store.Principal, input store.CreateProjectInput, definition store.SpaceConfiguration) (store.Project, error) {
+func createDefinedProject(ctx context.Context, repo *store.Store, actor store.Principal, input store.CreateProjectInput, definition store.ProjectDefinition) (store.Project, error) {
 	project, err := repo.CreateProject(ctx, actor, input)
 	if err != nil {
 		return store.Project{}, err

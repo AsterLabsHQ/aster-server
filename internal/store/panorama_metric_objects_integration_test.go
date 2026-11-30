@@ -28,9 +28,9 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		must(t, err)
 		config := nodeFlowConfiguration()
 		config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
-		config.Types = append(config.Types, store.SpaceType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
-			store.SpaceType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"})
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		config.Types = append(config.Types, store.ProjectWorkItemType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
+			store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")

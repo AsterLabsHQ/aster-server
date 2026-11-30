@@ -16,8 +16,8 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 	author := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "登记上限验证")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: "entry", Key: "entry", Name: "日常事务"}}})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: "entry", Key: "entry", Name: "日常事务"}}})
 	type destination struct{ projectID, recordID string }
 	create := func(name string) destination {
 		t.Helper()

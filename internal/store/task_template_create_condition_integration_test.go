@@ -21,16 +21,16 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "按资产分类选择工序")
 	must(t, err)
-	parent := store.SpaceType{ID: "asset", Key: "asset", Name: "资产", CreateFormID: "asset-create", FieldBindings: []store.SpaceFieldBinding{
+	parent := store.ProjectWorkItemType{ID: "asset", Key: "asset", Name: "资产", CreateFormID: "asset-create", FieldBindings: []store.ProjectFieldBinding{
 		{FieldID: "category", DefaultValue: json.RawMessage(`"character"`)},
 		{FieldID: "clearance", DefaultValue: json.RawMessage(`"restricted"`), ReadGroupIDs: []string{group.ID}},
 		{FieldID: "direction", DefaultValue: json.RawMessage(`"special"`)},
 		{FieldID: "note"},
 	}}
-	definition := store.SpaceConfiguration{
-		Types: []store.SpaceType{parent, {ID: "scene", Key: "scene", Name: "场景"}, {ID: "task", Key: "task", Name: "工序", IsTask: true},
+	definition := store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{parent, {ID: "scene", Key: "scene", Name: "场景"}, {ID: "task", Key: "task", Name: "工序", IsTask: true},
 			{ID: "hidden-task", Key: "hidden_task", Name: "仅权限组可读工序", IsTask: true, ReadGroupIDs: []string{group.ID}}},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "category", Key: "category", Name: "资产分类", Kind: "select", Options: []store.Option{
 				{ID: "character", Label: "角色"}, {ID: "prop", Label: "道具"}, {ID: "background", Label: "背景"},
 			}},
@@ -40,8 +40,8 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 			{ID: "direction", Key: "direction", Name: "方向", Kind: "select", Options: []store.Option{{ID: "special", Label: "特殊"}}},
 			{ID: "note", Key: "note", Name: "说明", Kind: "text"},
 		},
-		Forms: []store.SpaceForm{{ID: "asset-create", Key: "asset_create", Name: "资产录入", TypeID: "asset", Context: "create",
-			Fields: []store.SpaceFormField{{FieldID: "note"}}}},
+		Forms: []store.ProjectForm{{ID: "asset-create", Key: "asset_create", Name: "资产录入", TypeID: "asset", Context: "create",
+			Fields: []store.ProjectFormField{{FieldID: "note"}}}},
 	}
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		SpaceID: space.ID, Name: "资产工序模板", DraftOnly: true,
@@ -64,7 +64,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 	}
 	tasks[4].DefaultOnCreate = true
 	draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		Name: draft.Name, DraftRevision: draft.DraftRevision, SpaceConfiguration: &definition, TaskTemplates: &tasks,
+		Name: draft.Name, DraftRevision: draft.DraftRevision, Definition: &definition, TaskTemplates: &tasks,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

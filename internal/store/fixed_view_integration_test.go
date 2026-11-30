@@ -22,7 +22,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, admin, space.ID, reader.MemberID, "member")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, rollupFixture())
+	release := publishDefinitionFixture(t, repo, admin, space.ID, rollupFixture())
 	projectInput := store.CreateProjectInput{Name: "固定范围", SpaceID: space.ID}
 	project, err := createProjectFromDefinition(ctx, repo, admin, projectInput, release.Revision)
 	must(t, err)

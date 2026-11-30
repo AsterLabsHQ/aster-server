@@ -13,9 +13,9 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "角色指派与子任务流程")
 	must(t, err)
-	initialDraft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, taskTemplateRoleWorkflowConfiguration())
+	initialDraft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, taskTemplateRoleWorkflowConfiguration())
 	must(t, err)
-	firstRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, initialDraft.Revision)
+	firstRelease, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, initialDraft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付任务角色映射", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
@@ -118,26 +118,26 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	})
 }
 
-func taskTemplateRoleWorkflowConfiguration() store.SpaceConfiguration {
-	workflow := func(id, name, initial, category, final string) store.SpaceWorkflow {
-		return store.SpaceWorkflow{ID: id, Key: id, Name: name, InitialStatusID: initial,
+func taskTemplateRoleWorkflowConfiguration() store.ProjectDefinition {
+	workflow := func(id, name, initial, category, final string) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: initial,
 			Statuses:    []store.WorkflowStatus{{ID: initial, Name: "初始", Category: category}, {ID: final, Name: "完成", Category: "done"}},
-			Transitions: []store.SpaceWorkflowTransition{{From: initial, To: final}},
+			Transitions: []store.ProjectWorkflowTransition{{From: initial, To: final}},
 		}
 	}
-	return store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	return store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "deliverable", Key: "deliverable", Name: "交付项", RoleIDs: []string{"builders", "reviewer", "coordinator"}},
 			{ID: "task", Key: "task", Name: "通用交付任务", IsTask: true, WorkflowIDs: []string{"standard", "verification", "already-started"}, DefaultWorkflowID: "standard"},
 			{ID: "unrelated", Key: "unrelated", Name: "不适用角色及流程的工作项", RoleIDs: []string{"other-role"}, WorkflowIDs: []string{"foreign-workflow"}, DefaultWorkflowID: "foreign-workflow"},
 		},
-		Roles: []store.SpaceRole{
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "builders", Key: "builders", Name: "多人实施", Multiple: true},
 			{ID: "reviewer", Key: "reviewer", Name: "验收"},
 			{ID: "coordinator", Key: "coordinator", Name: "协调"},
 			{ID: "other-role", Key: "other-role", Name: "其他类型才配置的角色"},
 		},
-		Workflows: []store.SpaceWorkflow{
+		Workflows: []store.ProjectWorkflow{
 			workflow("standard", "常规流程", "ready", "todo", "completed"),
 			workflow("verification", "验收流程", "review-ready", "todo", "verified"),
 			workflow("already-started", "已开始流程", "started", "in_progress", "resolved"),
@@ -276,50 +276,50 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 	config store.ProjectConfig, pinnedChild store.Record, currentRoles map[string][]string) {
 	t.Helper()
 	ctx := t.Context()
-	publish := func(edit func(*store.SpaceConfiguration)) definitionVersion {
+	publish := func(edit func(*store.ProjectDefinition)) definitionVersion {
 		t.Helper()
-		current, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+		current, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		draft := taskTemplateRoleWorkflowConfiguration()
 		draft.Revision = current.Revision
 		edit(&draft)
-		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+		draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
 	for _, test := range []struct {
 		code string
-		edit func(*store.SpaceConfiguration)
+		edit func(*store.ProjectDefinition)
 	}{
-		{"invalid_task_template_assignee_role", func(draft *store.SpaceConfiguration) {
+		{"invalid_task_template_assignee_role", func(draft *store.ProjectDefinition) {
 			draft.Types[0].RoleIDs = []string{"builders", "coordinator"}
 		}},
-		{"invalid_task_template_workflow", func(draft *store.SpaceConfiguration) {
+		{"invalid_task_template_workflow", func(draft *store.ProjectDefinition) {
 			draft.Types[1].WorkflowIDs = []string{"standard", "already-started"}
 		}},
-		{"invalid_task_template_dependency", func(draft *store.SpaceConfiguration) {
+		{"invalid_task_template_dependency", func(draft *store.ProjectDefinition) {
 			draft.Workflows[1].Statuses[0].Category = "in_progress"
 		}},
 	} {
 		release := publish(test.edit)
-		preview, err := previewDefinition(ctx, repo, admin, project.ID, release.Revision)
+		preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, release.Revision)
 		must(t, err)
-		if !hasReleaseIssue(preview, test.code) {
+		if !hasDefinitionPublicationIssue(preview, test.code) {
 			t.Fatalf("adoption preview did not report %s: %+v", test.code, preview.Issues)
 		}
-		_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
+		_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 		requireDomainError(t, err, http.StatusConflict, test.code)
 	}
-	newRelease := publish(func(draft *store.SpaceConfiguration) {
+	newRelease := publish(func(draft *store.ProjectDefinition) {
 		draft.Types[1].DefaultWorkflowID = "already-started"
 		workflow := &draft.Workflows[1]
 		workflow.InitialStatusID = "review-ready-v2"
 		workflow.Statuses[0].ID = workflow.InitialStatusID
 		workflow.Transitions[0].From = workflow.InitialStatusID
 	})
-	_, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
+	_, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
 	oldChild, err := repo.Record(ctx, admin, project.ID, pinnedChild.ID)
 	must(t, err)

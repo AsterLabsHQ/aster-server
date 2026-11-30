@@ -23,8 +23,8 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	single := 1
-	definitions := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	definitions := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "asset", Key: "asset", Name: "资产", RoleIDs: []string{"modeler", "rigger"}},
 			{ID: "model", Key: "model", Name: "建模任务", IsTask: true,
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "model-access", Name: "资产建模角色可见", Match: "always",
@@ -34,7 +34,7 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 					RelatedParticipants: []store.WorkItemRelatedParticipant{{RelationID: "asset_rigs", Direction: "reverse", RoleIDs: []string{"rigger"}},
 						{RelationID: "model_rigs", Direction: "reverse"}}}}},
 		},
-		Roles: []store.SpaceRole{{ID: "modeler", Key: "modeler", Name: "建模负责人"}, {ID: "rigger", Key: "rigger", Name: "绑定负责人"}},
+		Roles: []store.ProjectRoleDefinition{{ID: "modeler", Key: "modeler", Name: "建模负责人"}, {ID: "rigger", Key: "rigger", Name: "绑定负责人"}},
 		Relations: []store.Relation{
 			{ID: "asset_models", Name: "建模资产工序", ReverseName: "建模所属资产", SourceTypeID: "asset", TargetTypeID: "model"},
 			{ID: "asset_rigs", Name: "绑定资产工序", ReverseName: "绑定所属资产", SourceTypeID: "asset", TargetTypeID: "rig", SourceMax: &single},
@@ -51,7 +51,7 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 		}},
 	}
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions, TaskTemplates: &pack,
+		DraftRevision: 1, Name: template.Name, Definition: &definitions, TaskTemplates: &pack,
 	})
 	must(t, err)
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

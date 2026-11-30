@@ -30,9 +30,9 @@ func workTimeTrackingAllowsNode(mode string) bool {
 	return mode == WorkTimeTrackingNode || mode == WorkTimeTrackingAll
 }
 
-func validateSpaceNodeWorkTime(node SpaceWorkflowNode) error {
+func validateProjectNodeWorkTime(node ProjectWorkflowNode) error {
 	if node.RequireActualWorkTime && (node.Completion == automaticNodeCompletion || node.Milestone || node.TimeTrackingDisabled) {
-		return invalid("invalid_space_node_work_time", "仅允许登记工时的手动非里程碑节点可要求填写实际工时")
+		return invalid("invalid_project_node_work_time", "仅允许登记工时的手动非里程碑节点可要求填写实际工时")
 	}
 	return nil
 }

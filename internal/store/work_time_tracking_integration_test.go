@@ -16,14 +16,14 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].WorkTimeTracking = "not-a-mode"
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, definition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_time_tracking")
 	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingNode
 	definition.Workflows[0].NodeFlow.Nodes[1].TimeTrackingDisabled = true
 	definition.Types = append(definition.Types,
-		store.SpaceType{ID: "task", Key: "task", Name: "子任务", IsTask: true, WorkTimeTracking: store.WorkTimeTrackingWorkItem},
-		store.SpaceType{ID: "notes", Key: "notes", Name: "资料", WorkTimeTracking: store.WorkTimeTrackingDisabled})
-	firstRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		store.ProjectWorkItemType{ID: "task", Key: "task", Name: "子任务", IsTask: true, WorkTimeTracking: store.WorkTimeTrackingWorkItem},
+		store.ProjectWorkItemType{ID: "notes", Key: "notes", Name: "资料", WorkTimeTracking: store.WorkTimeTrackingDisabled})
+	firstRelease := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "项目工时规则", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
@@ -92,7 +92,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	_, err = logTime(fromTemplate.ID, templateItem.ID, "build", "template-node")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
 
-	next, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	next, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range next.Types {
 		if next.Types[i].ID == "delivery" {
@@ -100,12 +100,12 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 		}
 	}
 	next.Workflows[0].NodeFlow.Nodes[1].TimeTrackingDisabled = false
-	secondRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, next)
+	secondRelease := publishDefinitionFixture(t, repo, admin, space.ID, next)
 	_, err = logTime(project.ID, item.ID, "", "before-adoption")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
 	base, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, base.Revision, secondRelease.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, base.Revision, secondRelease.Revision)
 	must(t, err)
 	assertScope(project.ID, "delivery", store.WorkTimeTrackingAll)
 	_, err = logTime(project.ID, item.ID, "", "after-adoption")

@@ -305,7 +305,7 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	}
 	if event.Type == recordRolesChangedEvent {
 		var roles []string
-		if event.Resource.Revision < 1 || json.Unmarshal(public["roleIds"], &roles) != nil || len(roles) == 0 || !validSpaceIDs(roles, 80) {
+		if event.Resource.Revision < 1 || json.Unmarshal(public["roleIds"], &roles) != nil || len(roles) == 0 || !validDefinitionIDs(roles, 80) {
 			return SubscriptionEvent{}, errors.New("invalid role assignment change event data")
 		}
 	}

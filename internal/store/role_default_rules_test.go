@@ -8,23 +8,23 @@ import (
 )
 
 func TestRoleDefaultRuleImportRewritesReferencesAndPreservesBindingKey(t *testing.T) {
-	original := SpaceType{
+	original := ProjectWorkItemType{
 		ID: "request", Key: "request", Name: "需求",
 		RoleDefaultRules: []RoleDefaultRule{
 			{ID: "rule", RoleID: "lead", BindingKey: "project-leads", WorkflowID: "review", BusinessLineKey: "customer-delivery",
-				Conditions: []SpaceFormCondition{{FieldID: "classification", Equals: json.RawMessage(`"urgent"`)}}},
+				Conditions: []ProjectFormCondition{{FieldID: "classification", Equals: json.RawMessage(`"urgent"`)}}},
 		},
 	}
-	component := spaceImportComponents(SpaceConfiguration{Types: []SpaceType{original}})[0]
-	field := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: "classification"}
-	role := SpaceDefinitionRef{Kind: spaceDefinitionRole, ID: "lead"}
-	workflow := SpaceDefinitionRef{Kind: spaceDefinitionWorkflow, ID: "review"}
-	if !slices.Equal(component.Dependencies, []SpaceDefinitionRef{role, workflow, field}) {
+	component := projectImportComponents(ProjectDefinition{Types: []ProjectWorkItemType{original}})[0]
+	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "classification"}
+	role := ProjectTemplateImportReference{Kind: projectDefinitionRole, ID: "lead"}
+	workflow := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "review"}
+	if !slices.Equal(component.Dependencies, []ProjectTemplateImportReference{role, workflow, field}) {
 		t.Fatalf("missing rule dependencies in component import: %+v", component.Dependencies)
 	}
-	rewritten := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{
+	rewritten := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{
 		field: "import-classification", role: "import-lead", workflow: "import-review",
-	}, component.Key, component.Name).Definition.(SpaceType)
+	}, component.Key, component.Name).Definition.(ProjectWorkItemType)
 	rule := rewritten.RoleDefaultRules[0]
 	if rule.ID != "rule" || rule.BindingKey != "project-leads" || rule.BusinessLineKey != "customer-delivery" || rule.RoleID != "import-lead" ||
 		rule.WorkflowID != "import-review" || rule.Conditions[0].FieldID != "import-classification" ||
@@ -38,9 +38,9 @@ func TestRoleDefaultRuleImportRewritesReferencesAndPreservesBindingKey(t *testin
 }
 
 func TestRoleDefaultsMatchThePortableBusinessLineAndPreserveExplicitChoices(t *testing.T) {
-	kind := SpaceType{RoleDefaultRules: []RoleDefaultRule{
+	kind := ProjectWorkItemType{RoleDefaultRules: []RoleDefaultRule{
 		{ID: "escalated", RoleID: "lead", BindingKey: "incident-lead", WorkflowID: "review", BusinessLineKey: "customer-delivery",
-			Conditions: []SpaceFormCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}},
+			Conditions: []ProjectFormCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}},
 		{ID: "delivery", RoleID: "lead", BindingKey: "delivery-lead", BusinessLineKey: "customer-delivery"},
 		{ID: "ordinary", RoleID: "lead", BindingKey: "standard-lead"},
 	}}
@@ -63,7 +63,7 @@ func TestRoleDefaultsMatchThePortableBusinessLineAndPreserveExplicitChoices(t *t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := Record{
-				RoleDefinitions: []SpaceRole{{ID: "lead"}},
+				RoleDefinitions: []ProjectRoleDefinition{{ID: "lead"}},
 				RoleAssignments: tc.explicit,
 				WorkflowID:      tc.workflow,
 				Values:          map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},

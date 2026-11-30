@@ -48,7 +48,7 @@ func normalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 	return nil
 }
 
-func validateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *SpaceConfiguration) error {
+func validateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *ProjectDefinition) error {
 	if err := normalizeAutomationTemplates(templates); err != nil || len(templates) == 0 {
 		return err
 	}
@@ -69,7 +69,7 @@ func automationTemplateError(id string, err error) error {
 	return err
 }
 
-func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *SpaceConfiguration) ([]AutomationTemplate, error) {
+func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]AutomationTemplate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+automationRuleColumns+automationCurrentRuleFrom+
 		`WHERE h.tenant_id = $1 AND h.project_id = $2 AND NOT EXISTS (
 			SELECT 1 FROM automation_template_activations a

@@ -127,7 +127,7 @@ func normalizeRecordVisibility(visibility string) (string, error) {
 }
 
 func normalizeFieldAccessRoles(read, write []string) ([]string, []string, error) {
-	if !validSpaceIDs(read, 80) || !validSpaceIDs(write, 80) {
+	if !validDefinitionIDs(read, 80) || !validDefinitionIDs(write, 80) {
 		return nil, nil, invalid("invalid_field_access_roles", "字段读写角色无效、重复或超出上限")
 	}
 	return slices.Sorted(slices.Values(read)), slices.Sorted(slices.Values(write)), nil
@@ -139,7 +139,7 @@ func configText(value string, max int) bool {
 
 // normalizeConfigWithCatalog normalizes a configuration materialized from definition, the
 // project's own definition, and validates its project content against it.
-func normalizeConfigWithCatalog(config ProjectConfig, definition *SpaceConfiguration) (ProjectConfig, error) {
+func normalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinition) (ProjectConfig, error) {
 	if config.Types == nil {
 		config.Types = []Type{}
 	}
@@ -154,9 +154,9 @@ func normalizeConfigWithCatalog(config ProjectConfig, definition *SpaceConfigura
 	}
 	typeIDs := make(map[string]Type, len(config.Types))
 	typeKeys := make(map[string]bool, len(config.Types))
-	var rollups map[string]SpaceRollup
+	var rollups map[string]ProjectRollup
 	if definition != nil {
-		rollups = indexBy(definition.Rollups, func(rollup SpaceRollup) string { return rollup.ID })
+		rollups = indexBy(definition.Rollups, func(rollup ProjectRollup) string { return rollup.ID })
 	}
 	for index := range config.Types {
 		kind := &config.Types[index]

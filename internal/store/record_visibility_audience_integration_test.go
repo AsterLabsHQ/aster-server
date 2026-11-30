@@ -23,12 +23,12 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "关联权限链路")
 	must(t, err)
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{
 				ID: "note", Key: "note", Name: "条目",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "inherits"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "inherits"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{
 					ID: "use-parent", Name: "跟随父项或来源", Match: "all",
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "inherits", Operator: "equals", Value: json.RawMessage(`true`)}},
@@ -39,13 +39,13 @@ func TestRelatedRecordVisibilityPathsOnPostgres(t *testing.T) {
 			},
 			{ID: "source", Key: "source", Name: "来源", ReadGroupIDs: []string{group.ID}},
 		},
-		Fields: []store.SpaceField{{ID: "inherits", Key: "inherits", Name: "继承权限", Kind: "boolean"}},
+		Fields: []store.ProjectField{{ID: "inherits", Key: "inherits", Name: "继承权限", Kind: "boolean"}},
 		Relations: []store.Relation{
 			{ID: "parent", Name: "父项", ReverseName: "子项", SourceTypeID: "note", TargetTypeID: "note"},
 			{ID: "source-way", Name: "来源", ReverseName: "条目", SourceTypeID: "note", TargetTypeID: "source"},
 		},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联权限链路", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "editor")

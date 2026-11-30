@@ -20,39 +20,39 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	space, err := repo.CreateSpace(ctx, admin, "实例关联视图设置")
 	must(t, err)
-	newView := func(id string, rule *store.SpaceRelatedViewCollaborators) store.SpaceDetailRelatedView {
-		return store.SpaceDetailRelatedView{ID: id, Name: id, Collaborators: rule,
-			Sources: []store.SpaceDetailRelatedViewSource{{ID: "all", Name: "交付", TypeID: "delivery"}},
-			Columns: []store.SpaceRelatedViewColumn{
+	newView := func(id string, rule *store.ProjectRelatedViewCollaborators) store.ProjectDetailRelatedView {
+		return store.ProjectDetailRelatedView{ID: id, Name: id, Collaborators: rule,
+			Sources: []store.ProjectDetailRelatedViewSource{{ID: "all", Name: "交付", TypeID: "delivery"}},
+			Columns: []store.ProjectRelatedViewColumn{
 				{Kind: "title"},
 				{Kind: "field", ID: "secret", Name: "内部备注", FieldKind: "text",
-					Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "all", FieldID: "private-note"}}},
+					Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "all", FieldID: "private-note"}}},
 			},
 		}
 	}
 	const sharedView, secretOperand = "shared-view", "private-saved-operand"
-	shared := newView(sharedView, &store.SpaceRelatedViewCollaborators{AnyMember: true})
+	shared := newView(sharedView, &store.ProjectRelatedViewCollaborators{AnyMember: true})
 	shared.DefaultOperations = &store.RecordRelatedViewOperations{
 		Filter:       &store.RecordQueryFilter{FieldID: "title", Operator: "contains", Value: json.RawMessage(`"ready"`)},
 		SortColumnID: "title",
 	}
-	viewList := []store.SpaceDetailRelatedView{
+	viewList := []store.ProjectDetailRelatedView{
 		shared,
-		newView("creator-view", &store.SpaceRelatedViewCollaborators{Creator: true}),
-		newView("role-view", &store.SpaceRelatedViewCollaborators{RoleIDs: []string{"reviewer"}}),
-		newView("admin-view", &store.SpaceRelatedViewCollaborators{}),
+		newView("creator-view", &store.ProjectRelatedViewCollaborators{Creator: true}),
+		newView("role-view", &store.ProjectRelatedViewCollaborators{RoleIDs: []string{"reviewer"}}),
+		newView("admin-view", &store.ProjectRelatedViewCollaborators{}),
 		newView("disabled-view", nil),
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "anchor", Key: "anchor", Name: "锚点", DetailFormID: "detail", RoleIDs: []string{"reviewer"}},
 			{ID: "delivery", Key: "delivery", Name: "交付", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}}}},
 		},
-		Roles:  []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "审核人"}},
-		Fields: []store.SpaceField{{ID: "private-note", Key: "private-note", Name: "内部备注", Kind: "text"}},
-		Forms: []store.SpaceForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "details", Name: "详情", RelatedViews: viewList}}}}},
+		Roles:  []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "审核人"}},
+		Fields: []store.ProjectField{{ID: "private-note", Key: "private-note", Name: "内部备注", Kind: "text"}},
+		Forms: []store.ProjectForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "details", Name: "详情", RelatedViews: viewList}}}}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "实际工作项", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -231,11 +231,11 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("unsafe or incomplete settings audit: %s", audited)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.SortDirection = "desc"
-	revised := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, initial.ConfigRevision, revised.Revision)
+	revised := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, initial.ConfigRevision, revised.Revision)
 	must(t, err)
 	fresh := get(creator, sharedView)
 	if fresh.ConfigRevision <= initial.ConfigRevision || fresh.Revision != 0 || fresh.HasOverride {

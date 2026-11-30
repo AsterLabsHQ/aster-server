@@ -32,12 +32,12 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	teamPolicy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = teamPolicy
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: "dates", Key: "dates", Name: "排期区间", Kind: "date_range"},
-		store.SpaceField{ID: "minutes", Key: "minutes", Name: "预计分钟", Kind: "number"})
+		store.ProjectField{ID: "dates", Key: "dates", Name: "排期区间", Kind: "date_range"},
+		store.ProjectField{ID: "minutes", Key: "minutes", Name: "预计分钟", Kind: "number"})
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "时间轴任务", IsTask: true, ActionPolicy: teamPolicy},
-		store.SpaceType{ID: "timeline-work", Key: "timeline-work", Name: "状态流程排期", ActionPolicy: teamPolicy, RoleIDs: []string{"lead"},
-			FieldBindings:   []store.SpaceFieldBinding{{FieldID: "dates"}, {FieldID: "minutes"}},
+		store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "时间轴任务", IsTask: true, ActionPolicy: teamPolicy},
+		store.ProjectWorkItemType{ID: "timeline-work", Key: "timeline-work", Name: "状态流程排期", ActionPolicy: teamPolicy, RoleIDs: []string{"lead"},
+			FieldBindings:   []store.ProjectFieldBinding{{FieldID: "dates"}, {FieldID: "minutes"}},
 			OverallSchedule: &store.WorkItemOverallSchedule{DateRangeFieldID: "dates", EstimateFieldID: "minutes", RoleIDs: []string{"lead"}}})
 	nestedFlow := config.Workflows[0]
 	nestedFlow.ID, nestedFlow.Key, nestedFlow.Name = "task-node-flow", "task-node-flow", "任务内部节点流程"
@@ -48,10 +48,10 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	}
 	nestedFlow.NodeFlow = &nestedGraph
 	config.Workflows = append(config.Workflows, nestedFlow)
-	config.Types = append(config.Types, store.SpaceType{ID: "timeline-nested", Key: "timeline-nested", Name: "有内部节点的任务",
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "timeline-nested", Key: "timeline-nested", Name: "有内部节点的任务",
 		IsTask: true, ActionPolicy: teamPolicy, RoleIDs: []string{"lead", "developer", "qa"},
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: "extended"}}, WorkflowIDs: []string{nestedFlow.ID}, DefaultWorkflowID: nestedFlow.ID})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: "extended"}}, WorkflowIDs: []string{nestedFlow.ID}, DefaultWorkflowID: nestedFlow.ID})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "同屏排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")

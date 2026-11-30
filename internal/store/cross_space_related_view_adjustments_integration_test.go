@@ -20,12 +20,12 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	peer, err := repo.CreateSpace(ctx, admin, "交付空间")
 	must(t, err)
 	const viewID, sourceID, slotID = "linked-deliveries", "deliveries", "peer-deliveries"
-	mainRelease := publishAccessPolicyRelease(t, repo, admin, main.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: "bug", Key: "bug", Name: "需求", DetailFormID: "delivery-detail",
-			CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}}},
-		Forms: []store.SpaceForm{crossSpaceViewDetailForm("delivery-detail", store.SpaceDetailRelatedView{
-			ID: viewID, Name: "待交付", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "待交付", CrossSpaceFieldID: slotID,
+	mainRelease := publishDefinitionFixture(t, repo, admin, main.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: "bug", Key: "bug", Name: "需求", DetailFormID: "delivery-detail",
+			CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "交付", Contexts: []string{"detail"}}}}},
+		Forms: []store.ProjectForm{crossSpaceViewDetailForm("delivery-detail", store.ProjectDetailRelatedView{
+			ID: viewID, Name: "待交付", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "待交付", CrossSpaceFieldID: slotID,
 				CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{FieldKey: "progress", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"可交付"`)}}},
 		})},
 	})
@@ -40,10 +40,10 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	mainProject := makeProject(main.ID, "客户需求", mainRelease.Revision)
 	makePeer := func(field, suffix string, draftRevision int64) (store.Project, int64) {
 		t.Helper()
-		release := publishAccessPolicyRelease(t, repo, admin, peer.ID, store.SpaceConfiguration{
+		release := publishDefinitionFixture(t, repo, admin, peer.ID, store.ProjectDefinition{
 			Revision: draftRevision,
-			Types:    []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []store.SpaceFieldBinding{{FieldID: field}}}},
-			Fields: []store.SpaceField{{ID: field, Key: "progress", Name: "交付进度", Kind: "select",
+			Types:    []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付", FieldBindings: []store.ProjectFieldBinding{{FieldID: field}}}},
+			Fields: []store.ProjectField{{ID: field, Key: "progress", Name: "交付进度", Kind: "select",
 				Options: []store.Option{{ID: "waiting-" + suffix, Label: "待确认"}, {ID: "ready-" + suffix, Label: "可交付"}}}},
 		})
 		return makeProject(peer.ID, "交付-"+suffix, release.Revision), release.Configuration.Revision

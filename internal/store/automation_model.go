@@ -178,7 +178,7 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 	checkWorkflow := !executing || (!isAutomationNodeDeadline(trigger) && trigger.EventType != automationDwellEventType &&
 		trigger.EventType != automationCollectionEventType &&
 		!(action.Kind == automationSendNotification && action.Recipient == automationNotificationNodeAssignees))
-	var definition *SpaceConfiguration
+	var definition *ProjectDefinition
 	if action.Kind == "create_record" || (!executing && action.Kind == automationTransitionStatus) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
 			collectionFiltersNeedWorkflows(trigger.Collection))) {
@@ -291,7 +291,7 @@ func validateAutomationNodeIDs(trigger AutomationTrigger) error {
 	if !isAutomationNodeDeadline(trigger) && !isAutomationNodeDwell(trigger) {
 		return invalidAutomationDefinition("只有节点计划日期和节点停留触发器可以选择多个节点")
 	}
-	if trigger.NodeID != "" || len(trigger.NodeIDs) < 1 || len(trigger.NodeIDs) > maxSpaceNodeFlowNodes {
+	if trigger.NodeID != "" || len(trigger.NodeIDs) < 1 || len(trigger.NodeIDs) > maxProjectNodeFlowNodes {
 		return invalidAutomationDefinition("节点列表须包含 1 至 50 个节点，且不能与单节点筛选同时配置")
 	}
 	seen := make(map[string]bool, len(trigger.NodeIDs))
@@ -392,7 +392,7 @@ func validAutomationTimeZone(name string) bool {
 	return err == nil
 }
 
-func validateAutomationReferences(kinds map[string]Type, definition *SpaceConfiguration,
+func validateAutomationReferences(kinds map[string]Type, definition *ProjectDefinition,
 	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
 	if err := validateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, conditions, action, true); err != nil {
 		return err
@@ -403,7 +403,7 @@ func validateAutomationReferences(kinds map[string]Type, definition *SpaceConfig
 	return nil
 }
 
-func validateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, definition *SpaceConfiguration,
+func validateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, definition *ProjectDefinition,
 	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction, checkWorkflow bool) error {
 	source := kinds[trigger.TypeID]
 	if source.ID == "" || source.Visibility == participantsRecordVisibility || len(source.ReadGroupIDs) != 0 {
@@ -511,10 +511,10 @@ func validAutomationConditionReferences(fields map[string]Field, conditions []Au
 	return true
 }
 
-func validateAutomationDwellStatus(definition *SpaceConfiguration, source Type, trigger AutomationTrigger) error {
+func validateAutomationDwellStatus(definition *ProjectDefinition, source Type, trigger AutomationTrigger) error {
 	var workflowIDs []string
 	if definition != nil {
-		kind, err := configuredSpaceType(*definition, source.ID)
+		kind, err := configuredProjectType(*definition, source.ID)
 		if err != nil {
 			return err
 		}
@@ -538,13 +538,13 @@ func validateAutomationDwellStatus(definition *SpaceConfiguration, source Type, 
 	return invalidAutomationDefinition("请选择该工作项类型状态工作流中的未完成状态")
 }
 
-func validateAutomationWorkflowTrigger(definition *SpaceConfiguration, source Type, trigger AutomationTrigger) error {
+func validateAutomationWorkflowTrigger(definition *ProjectDefinition, source Type, trigger AutomationTrigger) error {
 	if trigger.StatusID == "" && trigger.NodeID == "" && trigger.NodeIDs == nil && trigger.WorkflowID == "" {
 		return nil
 	}
 	var workflowIDs []string
 	if definition != nil {
-		kind, err := configuredSpaceType(*definition, source.ID)
+		kind, err := configuredProjectType(*definition, source.ID)
 		if err != nil {
 			return err
 		}
@@ -569,9 +569,9 @@ func validateAutomationWorkflowTrigger(definition *SpaceConfiguration, source Ty
 	return invalidAutomationDefinition("触发配置须引用工作项类型可用的状态、节点或节点流")
 }
 
-func automationWorkflowContainsTriggerNodes(flow *SpaceNodeFlow, trigger AutomationTrigger) bool {
+func automationWorkflowContainsTriggerNodes(flow *ProjectNodeFlow, trigger AutomationTrigger) bool {
 	containsNode := func(id string) bool {
-		return slices.ContainsFunc(flow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == id })
+		return slices.ContainsFunc(flow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == id })
 	}
 	if trigger.NodeID != "" {
 		return containsNode(trigger.NodeID)
@@ -597,7 +597,7 @@ func automationConditionFieldKind(kind string) bool {
 	}
 }
 
-func validateAutomationCreation(definition *SpaceConfiguration, target Type, values map[string]json.RawMessage) error {
+func validateAutomationCreation(definition *ProjectDefinition, target Type, values map[string]json.RawMessage) error {
 	if definition == nil {
 		for _, field := range target.Fields {
 			if field.Required && !recordFormHasRequiredValue(field, values[field.ID]) {
@@ -607,7 +607,7 @@ func validateAutomationCreation(definition *SpaceConfiguration, target Type, val
 		return nil
 	}
 	config := *definition
-	kind, err := configuredSpaceType(config, target.ID)
+	kind, err := configuredProjectType(config, target.ID)
 	if err != nil {
 		return err
 	}

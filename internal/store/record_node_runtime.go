@@ -172,7 +172,7 @@ func (access recordAccess) prepareRecordNodeAction(ctx context.Context, configRe
 	if err != nil {
 		return nil, err
 	}
-	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == nodeID })
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
 	if nodeIndex < 0 {
 		return nil, missing("node_not_found", "节点不存在")
 	}
@@ -372,7 +372,7 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return false, err
 	}
-	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == identity.nodeID })
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == identity.nodeID })
 	if nodeIndex < 0 || flow.NodeFlow.Nodes[nodeIndex].AutoCompleteOnDeliverables || !crossSpaceFlowAutomaticNode(flow.NodeFlow.Nodes[nodeIndex]) {
 		return false, conflict("node_attempt_conflict", "此节点未配置为可联动的自动节点")
 	}
@@ -514,7 +514,7 @@ func validateRecordNodeAction(input RecordNodeActionInput) error {
 	return nil
 }
 
-func canBusinessLineDelegateNodeAction(role string, node SpaceWorkflowNode) bool {
+func canBusinessLineDelegateNodeAction(role string, node ProjectWorkflowNode) bool {
 	return role == businessLineNodeSuperAdmin || (role == businessLineNodeAdmin && !node.Restricted)
 }
 
@@ -572,14 +572,14 @@ func recordNodeAssigneeRequired() error {
 	return &Error{Code: "node_assignee_required", Message: "当前成员须分配为此节点的负责人", Status: 403}
 }
 
-func recordNodeOwnerRequired(node SpaceWorkflowNode) error {
+func recordNodeOwnerRequired(node ProjectWorkflowNode) error {
 	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
 		return recordNodeRoleRequired()
 	}
 	return recordNodeAssigneeRequired()
 }
 
-func recordNodeOwnerUnassigned(node SpaceWorkflowNode) error {
+func recordNodeOwnerUnassigned(node ProjectWorkflowNode) error {
 	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
 		return recordNodeRoleUnassigned()
 	}
@@ -588,7 +588,7 @@ func recordNodeOwnerUnassigned(node SpaceWorkflowNode) error {
 
 // checkRecordNodeConfirmation decides whether a vote completes the node, including the overall
 // conclusion of a review node. Overrides skip the vote count but still choose a conclusion.
-func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node SpaceWorkflowNode, memberID string, eligible map[string]bool,
+func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node ProjectWorkflowNode, memberID string, eligible map[string]bool,
 	input RecordNodeActionInput, overriding bool, now time.Time) (alreadyConfirmed, complete bool, conclusion *RecordNodeConclusion, err error) {
 	votesComplete := true
 	if !overriding {
@@ -628,7 +628,7 @@ func recordNodeReviewOpinionChange(attempt RecordNodeAttempt, memberID string, i
 }
 
 func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAccess, configRevision int64,
-	input RecordNodeActionInput, form *RecordTransitionForm, node SpaceWorkflowNode, eligible map[string]bool,
+	input RecordNodeActionInput, form *RecordTransitionForm, node ProjectWorkflowNode, eligible map[string]bool,
 	graph recordNodeGraph, state *recordNodeState, current map[string]int, index int) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	attempt := &state.Attempts[index]
@@ -695,7 +695,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 	return nil
 }
 
-func (mutation *recordNodeMutation) returnTo(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, input RecordNodeActionInput, node SpaceWorkflowNode,
+func (mutation *recordNodeMutation) returnTo(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, input RecordNodeActionInput, node ProjectWorkflowNode,
 	graph recordNodeGraph, delegationRole string, state *recordNodeState, current map[string]int, index int) error {
 	if err := graph.markReturn(state, current, index, node, actor.MemberID, input); err != nil {
 		return err

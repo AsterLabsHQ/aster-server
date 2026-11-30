@@ -33,13 +33,13 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{{
-		ID: "urgent-hotfix", WorkflowID: "hotfix", Conditions: []store.SpaceFormCondition{
+		ID: "urgent-hotfix", WorkflowID: "hotfix", Conditions: []store.ProjectFormCondition{
 			{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)},
 		},
 	}}
-	definition.Types = append(definition.Types, store.SpaceType{ID: "repair-task", Key: "repair-task", Name: "修复工序", IsTask: true})
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "repair-task", Key: "repair-task", Name: "修复工序", IsTask: true})
 	modules := []store.Module{{ID: "bugs", TypeID: "bug", Name: "缺陷导航", DefaultViewID: "bug-view"}}
 	views := []store.ProjectTemplateSharedView{{SourceID: "bug-view", ViewInput: store.ViewInput{
 		Name: "打开的缺陷", TypeID: "bug", Mode: "list", Visibility: "shared", StatusID: "open",
@@ -54,7 +54,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}}
 	source := createDraft(sourceSpace.ID, "研发模板")
 	sourceDraft, err := repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: source.Name, SpaceConfiguration: &definition, Modules: &modules,
+		DraftRevision: 1, Name: source.Name, Definition: &definition, Modules: &modules,
 		TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automations,
 	})
 	must(t, err)
@@ -71,29 +71,29 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 
 	priority := definition.Fields[0]
 	priority.ID = "local-priority"
-	localDefinition := store.SpaceConfiguration{Fields: []store.SpaceField{priority,
+	localDefinition := store.ProjectDefinition{Fields: []store.ProjectField{priority,
 		{ID: "evidence", Key: "evidence", Name: "本地评分", Kind: "number"}}}
 	target := createDraft(targetSpace.ID, "组合草稿")
 	unfinished := []store.Module{{ID: "future", TypeID: "future-type", Name: "待定义模块"}}
 	before, err := repo.SaveTemplateDraft(ctx, owner, target.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: target.Name, SpaceConfiguration: &localDefinition, Modules: &unfinished,
+		DraftRevision: 1, Name: target.Name, Definition: &localDefinition, Modules: &unfinished,
 	})
 	must(t, err)
-	spaceBefore, err := spaceDefinitionDraft(ctx, repo, owner, targetSpace.ID)
+	spaceBefore, err := definitionFixtureDraft(ctx, repo, owner, targetSpace.ID)
 	must(t, err)
 	input := store.ProjectTemplateImportInput{
 		SourceTemplateID: source.ID, SourceTemplateRevision: first.Revision, ExpectedDraftRevision: before.DraftRevision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "module", ID: "bugs"}, {Kind: "taskTemplate", ID: "repair-pack"}, {Kind: "relation", ID: "issue_requirement"},
+		Selections: []store.ProjectTemplateImportReference{{Kind: "module", ID: "bugs"}, {Kind: "taskTemplate", ID: "repair-pack"}, {Kind: "relation", ID: "issue_requirement"},
 			{Kind: "automationTemplate", ID: "fill-evidence"}},
 	}
 	blocked, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
-	if blocked.CanImport || blocked.PreviewHash != "" || !slices.ContainsFunc(blocked.Items, func(item store.SpaceTemplateImportItem) bool {
+	if blocked.CanImport || blocked.PreviewHash != "" || !slices.ContainsFunc(blocked.Items, func(item store.ProjectTemplateImportItem) bool {
 		return item.Kind == "field" && item.ID == "evidence" && item.Action == "conflict" && !item.Selected
 	}) {
 		t.Fatalf("expected dependency conflict: %+v", blocked)
 	}
-	input.Renames = []store.SpaceTemplateImportRename{{SpaceDefinitionRef: store.SpaceDefinitionRef{Kind: "field", ID: "evidence"},
+	input.Renames = []store.ProjectTemplateImportRename{{ProjectTemplateImportReference: store.ProjectTemplateImportReference{Kind: "field", ID: "evidence"},
 		TargetKey: "validation-text", TargetName: "导入验证意见"}}
 	preview, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
@@ -168,27 +168,27 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	must(t, saved.err)
 	requireDomainError(t, stale.err, http.StatusConflict, "stale_template_draft")
 	result := saved.draft
-	if result.DraftRevision != before.DraftRevision+1 || result.SpaceConfiguration.Revision != 0 ||
+	if result.DraftRevision != before.DraftRevision+1 || result.Definition.Revision != 0 ||
 		len(result.Configuration.Modules) != 2 || !reflect.DeepEqual(result.Configuration.Modules[0], unfinished[0]) ||
 		result.Configuration.Modules[1].Name != "缺陷导航" || len(result.SharedViews) != 1 ||
 		result.Configuration.Modules[1].DefaultViewID != result.SharedViews[0].SourceID ||
 		len(result.Configuration.TaskTemplates) != 1 || len(result.Configuration.AutomationTemplates) != 1 {
 		t.Fatalf("saved wrong version, dependencies, or existing config: %+v", result)
 	}
-	if len(result.SpaceConfiguration.Fields) != 3 {
-		t.Fatalf("expected one imported field alongside the two target fields: %+v", result.SpaceConfiguration.Fields)
+	if len(result.Definition.Fields) != 3 {
+		t.Fatalf("expected one imported field alongside the two target fields: %+v", result.Definition.Fields)
 	}
-	importedField := result.SpaceConfiguration.Fields[2]
+	importedField := result.Definition.Fields[2]
 	importedCondition := result.Configuration.TaskTemplates[0].CreateCondition
-	workflowRules := result.SpaceConfiguration.Types[0].WorkflowSelectionRules
+	workflowRules := result.Definition.Types[0].WorkflowSelectionRules
 	if importedField.Key != "validation-text" || importedField.ID == "evidence" ||
-		result.SpaceConfiguration.Types[0].FieldBindings[0].FieldID != priority.ID ||
+		result.Definition.Types[0].FieldBindings[0].FieldID != priority.ID ||
 		len(workflowRules) != 1 || workflowRules[0].ID != "urgent-hotfix" || workflowRules[0].WorkflowID != "hotfix" ||
 		len(workflowRules[0].Conditions) != 1 || workflowRules[0].Conditions[0].FieldID != priority.ID ||
 		string(workflowRules[0].Conditions[0].Equals) != `"urgent"` ||
 		importedCondition == nil || *importedCondition != (store.TaskTemplateCreateCondition{FieldID: priority.ID, OptionID: "urgent", Priority: 10}) ||
 		string(result.Configuration.AutomationTemplates[0].Action.Values[importedField.ID]) != `"待验证"` {
-		t.Fatalf("wrong rewritten field links: %+v", result.SpaceConfiguration)
+		t.Fatalf("wrong rewritten field links: %+v", result.Definition)
 	}
 	input.ExpectedDraftRevision = result.DraftRevision
 	reuse, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
@@ -200,7 +200,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}
 	newBlocker := input
 	newBlocker.SourceTemplateRevision = updated.Revision
-	newBlocker.Selections = []store.SpaceDefinitionRef{{Kind: "taskTemplate", ID: "alternate-repair-pack"}}
+	newBlocker.Selections = []store.ProjectTemplateImportReference{{Kind: "taskTemplate", ID: "alternate-repair-pack"}}
 	blocked, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, newBlocker)
 	must(t, err)
 	if blocked.CanImport || blocked.PreviewHash != "" || blocked.ValidationIssue == nil || blocked.ValidationIssue.Code != "duplicate_task_template_create_condition" {
@@ -217,54 +217,54 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}
 
 	second := createDraft(targetSpace.ID, "同空间迭代模板")
-	secondDefinition := store.SpaceConfiguration{
-		Types:  []store.SpaceType{{ID: "cycle", Key: "cycle", Name: "迭代", FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority"}}}},
-		Fields: []store.SpaceField{definition.Fields[0]},
+	secondDefinition := store.ProjectDefinition{
+		Types:  []store.ProjectWorkItemType{{ID: "cycle", Key: "cycle", Name: "迭代", FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority"}}}},
+		Fields: []store.ProjectField{definition.Fields[0]},
 	}
 	secondDraft, err := repo.SaveTemplateDraft(ctx, owner, second.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: second.Name, SpaceConfiguration: &secondDefinition,
+		DraftRevision: 1, Name: second.Name, Definition: &secondDefinition,
 	})
 	must(t, err)
 	secondRelease, err := repo.PublishTemplateDraft(ctx, owner, second.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: second.ID, SourceTemplateRevision: secondRelease.Revision, ExpectedDraftRevision: result.DraftRevision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "cycle"}},
+		Selections: []store.ProjectTemplateImportReference{{Kind: "type", ID: "cycle"}},
 	}
 	preview, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
 	combined, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash)
 	must(t, err)
-	if len(combined.SpaceConfiguration.Types) != 4 || combined.SpaceConfiguration.Types[3].FieldBindings[0].FieldID != priority.ID {
-		t.Fatalf("second source failed to reuse the common field: %+v", combined.SpaceConfiguration)
+	if len(combined.Definition.Types) != 4 || combined.Definition.Types[3].FieldBindings[0].FieldID != priority.ID {
+		t.Fatalf("second source failed to reuse the common field: %+v", combined.Definition)
 	}
-	spaceAfter, err := spaceDefinitionDraft(ctx, repo, owner, targetSpace.ID)
+	spaceAfter, err := definitionFixtureDraft(ctx, repo, owner, targetSpace.ID)
 	must(t, err)
 	if !reflect.DeepEqual(spaceAfter, spaceBefore) {
-		t.Fatal("template import modified the space definition draft")
+		t.Fatal("template import modified the fixture definition draft")
 	}
 	firstAfter, err := repo.TemplateRelease(ctx, owner, source.ID, first.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(first, firstAfter) {
 		t.Fatal("template import modified the historical release")
 	}
-	spaceRelease := publishAccessPolicyRelease(t, repo, owner, sourceSpace.ID, store.SpaceConfiguration{
-		Revision: 1, Fields: []store.SpaceField{definition.Fields[0]},
+	fixtureRelease := publishDefinitionFixture(t, repo, owner, sourceSpace.ID, store.ProjectDefinition{
+		Revision: 1, Fields: []store.ProjectField{definition.Fields[0]},
 	})
 	reference, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
-		SpaceID: sourceSpace.ID, Name: "引用空间版本的模板", DraftOnly: true}, spaceRelease.Revision)
+		SpaceID: sourceSpace.ID, Name: "从定义创建的模板", DraftOnly: true}, fixtureRelease.Revision)
 	must(t, err)
 	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraftRevision(t, repo, owner, reference.ID)})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: reference.ID, SourceTemplateRevision: referenceRelease.Revision, ExpectedDraftRevision: combined.DraftRevision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "field", ID: "priority"}},
+		Selections: []store.ProjectTemplateImportReference{{Kind: "field", ID: "priority"}},
 	}
 	preview, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
 	if !preview.CanImport ||
 		len(preview.Items) != 1 || preview.Items[0].Action != "reuse" || preview.Items[0].TargetID != priority.ID {
-		t.Fatalf("published reference template could not supply its fixed space definition: %+v", preview)
+		t.Fatalf("published reference template could not supply its fixed project definition: %+v", preview)
 	}
 	_, err = repo.TemplateRelease(ctx, owner, target.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")

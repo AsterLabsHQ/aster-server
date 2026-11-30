@@ -297,7 +297,7 @@ func normalizeCrossProjectRecordSourceQuery(query *RecordQueryInput) error {
 }
 
 func normalizeCrossProjectRecordSharedCriteria(shared CrossProjectRecordSharedCriteria) (CrossProjectRecordSharedCriteria, error) {
-	if !validSpaceIDs(shared.TypeKeys, 80) {
+	if !validDefinitionIDs(shared.TypeKeys, 80) {
 		return CrossProjectRecordSharedCriteria{}, invalid("invalid_cross_project_record_query", "共享类型键须有效且不重复，最多 80 项")
 	}
 	var validSearch bool

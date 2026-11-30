@@ -37,7 +37,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 	if err != nil || flow == nil || flow.NodeFlow == nil || after.Status == flow.NodeFlow.CompletedStatusID {
 		return nil, err
 	}
-	var candidates []SpaceWorkflowNode
+	var candidates []ProjectWorkflowNode
 	for _, node := range flow.NodeFlow.Nodes {
 		if node.AssigneeDefaults != nil && editableRecordNodeAssignees(node, after, *flow, nodeInactive, true) &&
 			nodeAssigneeDefaultInputsChanged(node, before, after, beforeLineKey, afterLineKey) {
@@ -51,7 +51,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 	if err != nil {
 		return nil, err
 	}
-	candidates = slices.DeleteFunc(candidates, func(node SpaceWorkflowNode) bool { return len(stored[node.ID]) != 0 })
+	candidates = slices.DeleteFunc(candidates, func(node ProjectWorkflowNode) bool { return len(stored[node.ID]) != 0 })
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -63,7 +63,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 		candidateState = &state
 	}
 	current := candidateState.currentAttempts()
-	candidates = slices.DeleteFunc(candidates, func(node SpaceWorkflowNode) bool {
+	candidates = slices.DeleteFunc(candidates, func(node ProjectWorkflowNode) bool {
 		index, exists := current[node.ID]
 		return exists && !editableRecordNodeAssignees(node, after, *flow, candidateState.Attempts[index].State, true)
 	})
@@ -74,7 +74,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 		}
 		// A roster can reveal which pinned rule matched. Skip the full policy
 		// when any condition field is no longer publicly readable.
-		candidates = slices.DeleteFunc(candidates, func(node SpaceWorkflowNode) bool {
+		candidates = slices.DeleteFunc(candidates, func(node ProjectWorkflowNode) bool {
 			return nodeAssigneeDefaultsUseRestrictedField(node, fields)
 		})
 	}
@@ -86,7 +86,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 		}
 	}
 	var bindings map[string][]string
-	if slices.ContainsFunc(candidates, func(node SpaceWorkflowNode) bool { return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect }) {
+	if slices.ContainsFunc(candidates, func(node ProjectWorkflowNode) bool { return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect }) {
 		snapshot, err := access.loadRecordRoleDefaults(ctx)
 		if err != nil {
 			return nil, err
@@ -106,7 +106,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 	return planned, nil
 }
 
-func nodeAssigneeDefaultInputsChanged(node SpaceWorkflowNode, before, after Record, beforeLineKey, afterLineKey string) bool {
+func nodeAssigneeDefaultInputsChanged(node ProjectWorkflowNode, before, after Record, beforeLineKey, afterLineKey string) bool {
 	if beforeLineKey != afterLineKey && nodeAssigneeDefaultsUseBusinessLine(node) {
 		return true
 	}
@@ -131,19 +131,19 @@ func nodeAssigneeDefaultInputsChanged(node SpaceWorkflowNode, before, after Reco
 	return usesRoleScope && fallback != nil && slices.ContainsFunc(fallback.RoleIDs, roleMembersChanged)
 }
 
-func nodeAssigneeDefaultsUseBusinessLine(node SpaceWorkflowNode) bool {
+func nodeAssigneeDefaultsUseBusinessLine(node ProjectWorkflowNode) bool {
 	return slices.ContainsFunc(node.AssigneeDefaults.Rules, func(rule NodeAssigneeDefaultRule) bool {
 		return rule.BusinessLineKey != ""
 	})
 }
 
-func nodeAssigneeDefaultsUseConditionFields(node SpaceWorkflowNode) bool {
+func nodeAssigneeDefaultsUseConditionFields(node ProjectWorkflowNode) bool {
 	return slices.ContainsFunc(node.AssigneeDefaults.Rules, func(rule NodeAssigneeDefaultRule) bool {
 		return len(rule.Conditions) != 0
 	})
 }
 
-func nodeAssigneeDefaultsUseRestrictedField(node SpaceWorkflowNode, fields map[string]recordFieldAccess) bool {
+func nodeAssigneeDefaultsUseRestrictedField(node ProjectWorkflowNode, fields map[string]recordFieldAccess) bool {
 	for _, rule := range node.AssigneeDefaults.Rules {
 		for _, condition := range rule.Conditions {
 			field, exists := fields[condition.FieldID]

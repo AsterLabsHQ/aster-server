@@ -25,15 +25,15 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Fields = append(definition.Fields,
-		store.SpaceField{ID: "eligible", Key: "eligible", Name: "需要提醒", Kind: "boolean"},
-		store.SpaceField{ID: "sealed", Key: "sealed", Name: "仅参与者可见", Kind: "boolean"},
+		store.ProjectField{ID: "eligible", Key: "eligible", Name: "需要提醒", Kind: "boolean"},
+		store.ProjectField{ID: "sealed", Key: "sealed", Name: "仅参与者可见", Kind: "boolean"},
 	)
-	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{{FieldID: "eligible"}, {FieldID: "sealed"}}
+	definition.Types[1].FieldBindings = []store.ProjectFieldBinding{{FieldID: "eligible"}, {FieldID: "sealed"}}
 	definition.Types[1].VisibilityRules = []store.WorkItemVisibilityRule{{
 		ID: "sealed-no-application", Name: "封存后仅参与人员可见", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
-	published := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	published := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "筛选未关闭事项并提醒", SpaceID: space.ID}, published.Revision)
 	must(t, err)

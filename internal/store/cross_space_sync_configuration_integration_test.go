@@ -28,24 +28,24 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, receiver, target.ID, sender.MemberID, "member")
 	must(t, err)
-	sourceDraft := sampleSpaceConfiguration()
+	sourceDraft := sampleProjectDefinition()
 	sourceDraft.Revision = 1
-	sourceDraft.Fields = append(sourceDraft.Fields, store.SpaceField{ID: "sender-secret", Key: "sender-secret", Name: "发送方受限字段", Kind: "text"})
-	sourceDraft.Types[0].FieldBindings = append(sourceDraft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "sender-secret", ReadRoleIDs: []string{"qa"}})
-	sourceRelease := publishAccessPolicyRelease(t, repo, sender, source.ID, sourceDraft)
-	targetDraft := sampleSpaceConfiguration()
+	sourceDraft.Fields = append(sourceDraft.Fields, store.ProjectField{ID: "sender-secret", Key: "sender-secret", Name: "发送方受限字段", Kind: "text"})
+	sourceDraft.Types[0].FieldBindings = append(sourceDraft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "sender-secret", ReadRoleIDs: []string{"qa"}})
+	sourceRelease := publishDefinitionFixture(t, repo, sender, source.ID, sourceDraft)
+	targetDraft := sampleProjectDefinition()
 	targetDraft.Revision = 1
 	targetDraft.Fields = append(targetDraft.Fields,
-		store.SpaceField{ID: "incoming-title", Key: "incoming-title", Name: "接收文本", Kind: "text"},
-		store.SpaceField{ID: "incoming-tier", Key: "incoming-tier", Name: "接收优先级", Kind: "select",
+		store.ProjectField{ID: "incoming-title", Key: "incoming-title", Name: "接收文本", Kind: "text"},
+		store.ProjectField{ID: "incoming-tier", Key: "incoming-tier", Name: "接收优先级", Kind: "select",
 			Options: []store.Option{{ID: "fast", Label: "快"}, {ID: "standard", Label: "常规"}}},
-		store.SpaceField{ID: "receiver-secret", Key: "receiver-secret", Name: "接收方受限字段", Kind: "text"},
+		store.ProjectField{ID: "receiver-secret", Key: "receiver-secret", Name: "接收方受限字段", Kind: "text"},
 	)
 	targetDraft.Types[0].FieldBindings = append(targetDraft.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "incoming-title"}, store.SpaceFieldBinding{FieldID: "incoming-tier"},
-		store.SpaceFieldBinding{FieldID: "receiver-secret", WriteRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: "incoming-title"}, store.ProjectFieldBinding{FieldID: "incoming-tier"},
+		store.ProjectFieldBinding{FieldID: "receiver-secret", WriteRoleIDs: []string{"qa"}},
 	)
-	targetRelease := publishAccessPolicyRelease(t, repo, receiver, target.ID, targetDraft)
+	targetRelease := publishDefinitionFixture(t, repo, receiver, target.ID, targetDraft)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "同步来源项目", SpaceID: source.ID}, sourceRelease.Revision)
 	must(t, err)
 	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "同步接收项目", SpaceID: target.ID}, targetRelease.Revision)
@@ -204,7 +204,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("explicit re-enable against the latest grant failed: %+v", forward)
 	}
 	// A field that became restricted in the published source definition must stop being exportable.
-	sourceDraft, err = spaceDefinitionDraft(ctx, repo, sender, source.ID)
+	sourceDraft, err = definitionFixtureDraft(ctx, repo, sender, source.ID)
 	must(t, err)
 	for i := range sourceDraft.Types[0].FieldBindings {
 		if sourceDraft.Types[0].FieldBindings[i].FieldID == "priority" {

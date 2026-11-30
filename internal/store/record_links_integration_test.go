@@ -17,9 +17,9 @@ func createLinkTestProject(t *testing.T, repo *store.Store, owner store.Principa
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, name)
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types = append(draft.Types, store.SpaceType{ID: "private-case", Key: "private-case", Name: "仅参与者案件",
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "private-case", Key: "private-case", Name: "仅参与者案件",
 		Visibility: "participants", RoleIDs: []string{"qa"}})
 	draft.Relations = append(draft.Relations,
 		store.Relation{ID: "aa_private", Name: "受限案件", ReverseName: "关联缺陷", SourceTypeID: "bug", TargetTypeID: "private-case"},
@@ -27,7 +27,7 @@ func createLinkTestProject(t *testing.T, repo *store.Store, owner store.Principa
 		store.Relation{ID: "yy_related", Name: "类似缺陷", ReverseName: "被关联缺陷", SourceTypeID: "bug", TargetTypeID: "bug"},
 		store.Relation{ID: "zz_secondary", Name: "次要缺陷", ReverseName: "次要关联", SourceTypeID: "bug", TargetTypeID: "bug"},
 	)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	return project
@@ -375,17 +375,17 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids='{}'::text[]
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, project.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, project.SpaceID)
 	must(t, err)
 	for i := range draft.Types {
 		if draft.Types[i].ID == "private-case" {
 			draft.Types[i].Visibility = "project"
 		}
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
+	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
 	refreshed := assertPublicFeed(4)
 	assertEvent(refreshed.Items[3], selectorLink, "work_item.linked", "", memberActor)

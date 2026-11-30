@@ -38,7 +38,7 @@ func requireCrossSpaceRelatedViewWriteFilter(ctx context.Context, tx *sql.Tx, ac
 	return requireRelatedViewWriteFilter(ctx, anchor, view, targets)
 }
 
-func hasRelatedViewWriteFilter(view SpaceDetailRelatedView) bool {
+func hasRelatedViewWriteFilter(view ProjectDetailRelatedView) bool {
 	return view.Collaborators != nil || (view.DefaultOperations != nil && view.DefaultOperations.Filter != nil)
 }
 
@@ -82,7 +82,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 	return nil
 }
 
-func (query *relatedViewSQL) matchedRelatedViewRows(candidates string, definitions []SpaceRelatedViewColumn, filter *RecordQueryFilter) (string, error) {
+func (query *relatedViewSQL) matchedRelatedViewRows(candidates string, definitions []ProjectRelatedViewColumn, filter *RecordQueryFilter) (string, error) {
 	operations := RecordRelatedViewOperations{Filter: filter}
 	columns, err := operations.columns(configuredRelatedViewColumns(definitions))
 	if err != nil {

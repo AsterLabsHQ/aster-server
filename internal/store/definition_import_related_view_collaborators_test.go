@@ -8,30 +8,30 @@ import (
 )
 
 func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
-	source := spaceImportPlanFixture(t)
+	source := projectImportPlanFixture(t)
 	source.Workflows[0].Transitions[0].FormID = ""
 	source.Types[0].DetailFormID = "verification"
 	source.Types[0].RoleIDs = append(source.Types[0].RoleIDs, "lead")
 	source.Types[1].RoleIDs = []string{"peer"}
 	source.Roles = append(source.Roles,
-		SpaceRole{ID: "lead", Key: "lead", Name: "项目负责人"},
-		SpaceRole{ID: "peer", Key: "peer", Name: "交付方"},
+		ProjectRoleDefinition{ID: "lead", Key: "lead", Name: "项目负责人"},
+		ProjectRoleDefinition{ID: "peer", Key: "peer", Name: "交付方"},
 	)
-	views := make([]SpaceDetailRelatedView, 3)
+	views := make([]ProjectDetailRelatedView, 3)
 	for i, id := range []string{"team", "administrators", "disabled"} {
-		views[i] = SpaceDetailRelatedView{ID: id, Name: id,
-			Sources: []SpaceDetailRelatedViewSource{{ID: "local", Name: "本项目", TypeID: "deliverable"}},
-			Columns: []SpaceRelatedViewColumn{{Kind: "title"}},
+		views[i] = ProjectDetailRelatedView{ID: id, Name: id,
+			Sources: []ProjectDetailRelatedViewSource{{ID: "local", Name: "本项目", TypeID: "deliverable"}},
+			Columns: []ProjectRelatedViewColumn{{Kind: "title"}},
 		}
 	}
-	views[0].Collaborators = &SpaceRelatedViewCollaborators{AnyMember: true, Creator: true, RoleIDs: []string{"lead", "engineer"}}
-	views[1].Collaborators = &SpaceRelatedViewCollaborators{}
+	views[0].Collaborators = &ProjectRelatedViewCollaborators{AnyMember: true, Creator: true, RoleIDs: []string{"lead", "engineer"}}
+	views[1].Collaborators = &ProjectRelatedViewCollaborators{}
 	source.Forms[0].Context = "detail"
-	source.Forms[0].DetailLayout = &SpaceDetailLayout{Tabs: []SpaceDetailTab{{ID: "overview", Name: "概况",
-		Groups: []SpaceDetailGroup{{ID: "evidence", Name: "证据", FieldIDs: []string{"evidence"}}}, RelatedViews: views,
+	source.Forms[0].DetailLayout = &ProjectDetailLayout{Tabs: []ProjectDetailLayoutTab{{ID: "overview", Name: "概况",
+		Groups: []ProjectDetailLayoutGroup{{ID: "evidence", Name: "证据", FieldIDs: []string{"evidence"}}}, RelatedViews: views,
 	}}}
-	mustPlan(t, normalizeSpaceConfiguration(&source))
-	mustPlan(t, validateSpacePublication(source))
+	mustPlan(t, normalizeProjectDefinition(&source))
+	mustPlan(t, validateProjectPublication(source))
 	sourceLayout := source.Forms[0].DetailLayout
 	if got := sourceLayout.Tabs[0].RelatedViews[0].Collaborators.RoleIDs; !slices.Equal(got, []string{"engineer", "lead"}) {
 		t.Fatalf("collaborator role order was not canonical: %v", got)
@@ -52,13 +52,13 @@ func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
 			layout := sourceLayout.clone()
 			changed.Forms[0].DetailLayout = layout
 			layout.Tabs[0].RelatedViews[0].Collaborators.RoleIDs = probe.roles
-			err := normalizeSpaceConfiguration(&changed)
+			err := normalizeProjectDefinition(&changed)
 			if !probe.draft {
 				mustPlan(t, err)
-				err = validateSpacePublication(changed)
+				err = validateProjectPublication(changed)
 			}
 			var domain *Error
-			if !errors.As(err, &domain) || domain.Code != "invalid_space_related_view_collaborators" {
+			if !errors.As(err, &domain) || domain.Code != "invalid_project_related_view_collaborators" {
 				t.Fatalf("expected collaborator configuration error, got %v", err)
 			}
 		})
@@ -67,20 +67,20 @@ func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
 	clone.Tabs[0].RelatedViews[0].Collaborators.RoleIDs[0] = "changed"
 	clone.Tabs[0].RelatedViews[1].Collaborators.AnyMember = true
 
-	formRef := SpaceDefinitionRef{Kind: spaceDefinitionForm, ID: "verification"}
-	engineer := SpaceDefinitionRef{Kind: spaceDefinitionRole, ID: "engineer"}
-	lead := SpaceDefinitionRef{Kind: spaceDefinitionRole, ID: "lead"}
-	selections := []SpaceDefinitionRef{formRef}
-	renames := []SpaceTemplateImportRename{{SpaceDefinitionRef: engineer, TargetKey: "assembly", TargetName: "装配工程师"}}
-	target := SpaceConfiguration{Revision: 1}
+	formRef := ProjectTemplateImportReference{Kind: projectDefinitionForm, ID: "verification"}
+	engineer := ProjectTemplateImportReference{Kind: projectDefinitionRole, ID: "engineer"}
+	lead := ProjectTemplateImportReference{Kind: projectDefinitionRole, ID: "lead"}
+	selections := []ProjectTemplateImportReference{formRef}
+	renames := []ProjectTemplateImportRename{{ProjectTemplateImportReference: engineer, TargetKey: "assembly", TargetName: "装配工程师"}}
+	target := ProjectDefinition{Revision: 1}
 	_, imported, items, err := planDefinitionImport(source, target, selections, renames)
 	mustPlan(t, err)
-	byRef := indexSpaceImportPlanItems(items)
+	byRef := indexProjectImportPlanItems(items)
 	if !slices.Contains(byRef[formRef].Dependencies, engineer) || !slices.Contains(byRef[formRef].Dependencies, lead) ||
 		byRef[engineer].TargetID == "" || byRef[engineer].TargetID == engineer.ID || byRef[lead].TargetID == "" {
 		t.Fatalf("selected form did not import collaborator role dependencies: %+v", items)
 	}
-	assertPolicies := func(config SpaceConfiguration, expectedRoles []string) {
+	assertPolicies := func(config ProjectDefinition, expectedRoles []string) {
 		t.Helper()
 		if len(config.Forms) != 1 || config.Forms[0].DetailLayout == nil {
 			t.Fatalf("missing imported detail form: %+v", config.Forms)
@@ -89,20 +89,20 @@ func TestRelatedViewCollaboratorTemplatePolicies(t *testing.T) {
 		if len(relatedViews) != 3 {
 			t.Fatalf("missing related views: %+v", relatedViews)
 		}
-		expected := &SpaceRelatedViewCollaborators{AnyMember: true, Creator: true, RoleIDs: expectedRoles}
+		expected := &ProjectRelatedViewCollaborators{AnyMember: true, Creator: true, RoleIDs: expectedRoles}
 		if !reflect.DeepEqual(relatedViews[0].Collaborators, expected) ||
-			!reflect.DeepEqual(relatedViews[1].Collaborators, &SpaceRelatedViewCollaborators{}) || relatedViews[2].Collaborators != nil {
+			!reflect.DeepEqual(relatedViews[1].Collaborators, &ProjectRelatedViewCollaborators{}) || relatedViews[2].Collaborators != nil {
 			t.Fatalf("unexpected collaborator policies: team=%+v admin=%+v disabled=%+v",
 				relatedViews[0].Collaborators, relatedViews[1].Collaborators, relatedViews[2].Collaborators)
 		}
-		mustPlan(t, validateSpacePublication(config))
+		mustPlan(t, validateProjectPublication(config))
 	}
 	remappedRoles := []string{byRef[engineer].TargetID, byRef[lead].TargetID}
 	slices.Sort(remappedRoles)
 	assertPolicies(imported, remappedRoles)
 	assertPolicies(source, []string{"engineer", "lead"})
 
-	toTemplate := func(config SpaceConfiguration) projectTemplateContents {
+	toTemplate := func(config ProjectDefinition) projectTemplateContents {
 		return projectTemplateContents{definition: config, config: materializeProjectDefinition(config)}
 	}
 	template, templateItems, err := planProjectTemplateImport(toTemplate(source), toTemplate(target), selections, renames)

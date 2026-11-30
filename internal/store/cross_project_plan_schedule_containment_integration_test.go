@@ -22,9 +22,9 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	flow.Nodes, flow.Edges = flow.Nodes[:1], nil
 	flow.Nodes[0].Restricted = true
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "plan", Key: "plan", Name: "协作计划"},
-		store.SpaceType{ID: "step", Key: "step", Name: "工序", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "plan", Key: "plan", Name: "协作计划"},
+		store.ProjectWorkItemType{ID: "step", Key: "step", Name: "工序", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project := func(name string) store.Project {
 		t.Helper()
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

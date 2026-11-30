@@ -22,7 +22,7 @@ type projectTemplateImportTestStore struct {
 func (s *projectTemplateImportTestStore) PreviewProjectTemplateImport(_ context.Context, actor store.Principal, target string, input store.ProjectTemplateImportInput) (store.ProjectTemplateImportPreview, error) {
 	s.actor, s.target, s.input = actor, target, input
 	s.calls++
-	return store.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []store.SpaceTemplateImportItem{}}, nil
+	return store.ProjectTemplateImportPreview{SourceTemplateID: input.SourceTemplateID, Items: []store.ProjectTemplateImportItem{}}, nil
 }
 
 func (s *projectTemplateImportTestStore) ImportProjectTemplate(_ context.Context, actor store.Principal, target string, input store.ProjectTemplateImportInput, hash string) (store.ProjectTemplateDraft, error) {

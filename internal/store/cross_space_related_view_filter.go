@@ -249,7 +249,7 @@ func crossSpaceRelatedViewFilterClause(filter *CrossSpaceRelatedViewFilter, memb
 	return " AND " + predicate, nil
 }
 
-func crossSpaceRelatedViewReadScope(source SpaceDetailRelatedViewSource, member string, bind func(any) string) (string, error) {
+func crossSpaceRelatedViewReadScope(source ProjectDetailRelatedViewSource, member string, bind func(any) string) (string, error) {
 	filter, err := crossSpaceRelatedViewFilterPredicate(source.CrossSpaceFilter, bind, member, "project.admin")
 	if err != nil {
 		return "", err
@@ -261,7 +261,7 @@ func crossSpaceRelatedViewReadScope(source SpaceDetailRelatedViewSource, member 
 	return clause, nil
 }
 
-func crossSpaceRelatedViewReadClause(source SpaceDetailRelatedViewSource, member string, args *[]any) (string, error) {
+func crossSpaceRelatedViewReadClause(source ProjectDetailRelatedViewSource, member string, args *[]any) (string, error) {
 	return crossSpaceRelatedViewReadScope(source, member, func(value any) string {
 		*args = append(*args, value)
 		return "$" + strconv.Itoa(len(*args))

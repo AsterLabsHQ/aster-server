@@ -37,13 +37,13 @@ type workflowUpgradeCandidate struct {
 
 type workflowUpgradeFlowKey struct{ typeID, workflowID string }
 
-func workflowUpgradeScope(scope configScope, actor Principal, definition SpaceConfiguration, revision int64, role string,
+func workflowUpgradeScope(scope configScope, actor Principal, definition ProjectDefinition, revision int64, role string,
 	write bool) recordWorkflowMigrationScope {
 	access := newRecordAccess(scope.tx, actor, scope.project)
 	access.admin, access.projectEditor, access.writing = role == "admin", role == "editor", write
 	return recordWorkflowMigrationScope{access: access, definition: definition, config: revision,
-		kinds: indexBy(definition.Types, func(kind SpaceType) string { return kind.ID }),
-		flows: indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })}
+		kinds: indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID }),
+		flows: indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })}
 }
 
 func listWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMigrationScope, targetRevision int64,
@@ -121,8 +121,8 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 	return selected, outcomes, nil
 }
 
-func workflowUpgradeRemovedActiveNode(current recordNodeState, target []SpaceWorkflowNode) bool {
-	ids := indexBy(target, func(node SpaceWorkflowNode) string { return node.ID })
+func workflowUpgradeRemovedActiveNode(current recordNodeState, target []ProjectWorkflowNode) bool {
+	ids := indexBy(target, func(node ProjectWorkflowNode) string { return node.ID })
 	for id, index := range current.currentAttempts() {
 		if current.Attempts[index].State == nodeActive && ids[id].ID == "" {
 			return true
@@ -136,7 +136,7 @@ func workflowUpgradeConfirmation(id, code, message string) RecordWorkflowMigrati
 		Issues: []ConfigurationIssue{{Code: code, Message: message}}}
 }
 
-func (scope configScope) countProjectWorkflowUpgrade(ctx context.Context, actor Principal, definition SpaceConfiguration,
+func (scope configScope) countProjectWorkflowUpgrade(ctx context.Context, actor Principal, definition ProjectDefinition,
 	revision int64, role string) (ProjectWorkflowUpgradeCounts, error) {
 	runtime := workflowUpgradeScope(scope, actor, definition, revision, role, false)
 	var counts ProjectWorkflowUpgradeCounts
@@ -305,7 +305,7 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, acto
 				continue
 			}
 			item := RecordWorkflowMigrationOutcome{RecordID: entry.item.RecordID, Status: "needs_confirmation",
-				Issues: spaceList(entry.item.Issues)}
+				Issues: sliceOrEmpty(entry.item.Issues)}
 			if entry.canMigrate() {
 				eligible = append(eligible, entry)
 				item.Status = "upgraded"
@@ -319,7 +319,7 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, acto
 		}
 	}
 	for _, item := range outcomes {
-		issues, err := json.Marshal(spaceList(item.Issues))
+		issues, err := json.Marshal(sliceOrEmpty(item.Issues))
 		if err != nil {
 			return err
 		}
@@ -335,14 +335,14 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, acto
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, target, candidates[len(candidates)-1].id)
 }
 
-func sameTypeWorkflowUpgradeTarget(previous, latest SpaceConfiguration, typeID string) (bool, error) {
-	find := func(definition SpaceConfiguration) (SpaceType, bool) {
+func sameTypeWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID string) (bool, error) {
+	find := func(definition ProjectDefinition) (ProjectWorkItemType, bool) {
 		for _, kind := range definition.Types {
 			if kind.ID == typeID {
 				return kind, true
 			}
 		}
-		return SpaceType{}, false
+		return ProjectWorkItemType{}, false
 	}
 	before, exists := find(previous)
 	after, stillExists := find(latest)

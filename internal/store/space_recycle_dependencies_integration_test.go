@@ -12,14 +12,14 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
-	definition.Types = append(definition.Types, store.SpaceType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
 	createSpace := func(name string) (store.Space, definitionVersion) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
-		return space, publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+		return space, publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	}
 	type endpoint struct {
 		projectID string

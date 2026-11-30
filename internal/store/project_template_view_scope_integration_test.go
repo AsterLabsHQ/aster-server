@@ -14,8 +14,8 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "固定视图模板隔离空间")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, store.SpaceConfiguration{
-		Revision: 1, Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求"}},
+	release := publishDefinitionFixture(t, repo, actor, space.ID, store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求"}},
 	})
 	source, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
 		Name: "包含来源清单的项目", SpaceID: space.ID}, release.Revision)

@@ -17,8 +17,8 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].IsTask = true
-	config.Types = append(config.Types, store.SpaceType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

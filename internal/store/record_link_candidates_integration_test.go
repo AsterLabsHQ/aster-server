@@ -18,11 +18,11 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "关联视图候选空间")
 	must(t, err)
 	const sourceID = "primary"
-	makeForm := func(id, kind, direction string, filter *store.RecordQueryFilter) store.SpaceForm {
-		return store.SpaceForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: kind,
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "association", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{{
-				ID: "association", Name: "待跟踪", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本项目事项", RelationID: "followup", Direction: direction, Filter: filter}},
+	makeForm := func(id, kind, direction string, filter *store.RecordQueryFilter) store.ProjectForm {
+		return store.ProjectForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: kind,
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "association", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{{
+				ID: "association", Name: "待跟踪", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本项目事项", RelationID: "followup", Direction: direction, Filter: filter}},
 			}}}}},
 		}
 	}
@@ -30,23 +30,23 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 		{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)},
 		{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"include"`)},
 	}}
-	config := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	config := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "request-detail"},
 			{ID: "issue", Key: "issue", Name: "缺陷", DetailFormID: "issue-detail", Visibility: "participants", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "category"}, {FieldID: "review"}, {FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "category"}, {FieldID: "review"}, {FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}}}},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
+		Fields: []store.ProjectField{
 			{ID: "category", Key: "category", Name: "分类", Kind: "select", Options: []store.Option{{ID: "open", Label: "待跟踪"}, {ID: "closed", Label: "已结束"}}},
 			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
 			{ID: "private-note", Key: "private-note", Name: "评审人备注", Kind: "text"},
 		},
 		Relations: []store.Relation{{ID: "followup", Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
 			TargetFieldID: "category", TargetOptionID: "open"}},
-		Forms: []store.SpaceForm{makeForm("request-detail", "request", "outbound", filter), makeForm("issue-detail", "issue", "inbound", nil)},
+		Forms: []store.ProjectForm{makeForm("request-detail", "request", "outbound", filter), makeForm("issue-detail", "issue", "inbound", nil)},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联候选", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
@@ -137,11 +137,11 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
 	_, err = repo.ListRecordLinkCandidates(ctx, app, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	changedDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	changedDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	changedDraft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Name = "待跟踪新版本"
-	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, changedDraft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
+	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, changedDraft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
 	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
@@ -159,34 +159,34 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "可调整候选空间")
 	must(t, err)
 	const viewID, sourceID, relationID = "adjustable-issues", "primary", "followup"
-	view := func(id string, filter store.RecordQueryFilter) store.SpaceDetailRelatedView {
-		return store.SpaceDetailRelatedView{ID: id, Name: id, Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: &filter}}}
+	view := func(id string, filter store.RecordQueryFilter) store.ProjectDetailRelatedView {
+		return store.ProjectDetailRelatedView{ID: id, Name: id, Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: &filter}}}
 	}
-	config := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	config := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "request-detail"},
 			{ID: "issue", Key: "issue", Name: "缺陷", Visibility: "participants", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "category"}, {FieldID: "review", WriteRoleIDs: []string{"reviewer"}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "category"}, {FieldID: "review", WriteRoleIDs: []string{"reviewer"}}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "review-participants", Name: "通过评审限参与者", Match: "all", Participants: true,
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "review", Operator: "equals", Value: json.RawMessage(`"include"`)}}}}},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审"}},
+		Fields: []store.ProjectField{
 			{ID: "category", Key: "category", Name: "分类", Kind: "select", Options: []store.Option{{ID: "open", Label: "待跟踪"}, {ID: "closed", Label: "已结束"}}},
 			{ID: "review", Key: "review", Name: "评审", Kind: "text"},
 		},
 		Relations: []store.Relation{{ID: relationID, Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
 			TargetFieldID: "category", TargetOptionID: "open"}},
-		Forms: []store.SpaceForm{{ID: "request-detail", Key: "request-detail", Name: "需求详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{
+		Forms: []store.ProjectForm{{ID: "request-detail", Key: "request-detail", Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{
 				view(viewID, store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}),
 				view("selector-conflict", store.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"closed"`)}),
 				view("text-contains", store.RecordQueryFilter{FieldID: "review", Operator: "contains", Value: json.RawMessage(`"include"`)}),
 			}}}},
 		}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "可调整关联候选", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

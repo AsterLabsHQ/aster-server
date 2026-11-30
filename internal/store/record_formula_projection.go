@@ -13,7 +13,7 @@ const formulaRollupProjectionPageSize = 100
 // pages or several records in the same transaction.
 type recordFormulaAccess struct {
 	byType  map[string][]Field
-	rollups map[string]SpaceRollup
+	rollups map[string]ProjectRollup
 }
 
 func (access recordAccess) formulaFields(ctx context.Context) (map[string][]Field, error) {
@@ -268,7 +268,7 @@ func readableFormulaRollupRefs(fields []Field, requested *[]string, canRead func
 	return refs
 }
 
-func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[string]SpaceRollup, error) {
+func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[string]ProjectRollup, error) {
 	cache := access.formulaAccess
 	if cache != nil && cache.rollups != nil {
 		return cache.rollups, nil
@@ -282,8 +282,8 @@ func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[st
 	if err != nil {
 		return nil, err
 	}
-	definitions := make(map[string]SpaceRollup)
-	definitions = indexBy(definition.Rollups, func(rollup SpaceRollup) string { return rollup.ID })
+	definitions := make(map[string]ProjectRollup)
+	definitions = indexBy(definition.Rollups, func(rollup ProjectRollup) string { return rollup.ID })
 	if cache != nil {
 		cache.rollups = definitions
 	}

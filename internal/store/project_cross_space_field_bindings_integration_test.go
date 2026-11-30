@@ -19,16 +19,16 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "跨空间字段来源")
 	must(t, err)
 	peer := createLinkTestProject(t, repo, admin, "跨空间字段目标")
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{
 		{ID: "upstream", Name: "上游工作", Contexts: []string{"detail", "create"}, RequiredOnCreate: true, WorkflowIDs: []string{"regular"}},
 		{ID: "downstream", Name: "交付工作", Contexts: []string{"detail"}, WorkflowIDs: []string{"regular"}},
 		{ID: "any-flow", Name: "通用工作", Contexts: []string{"create"}},
 	}
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "使用关联字段", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -94,20 +94,20 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	}
 
 	draft.Types[0].CrossSpaceFields[0].WorkflowIDs = nil
-	broadened := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	preview, err := previewDefinition(ctx, repo, admin, project.ID, broadened.Revision)
+	broadened := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, broadened.Revision)
 	must(t, err)
 	if len(preview.Issues) != 1 || preview.Issues[0].Code != "cross_space_field_binding_incompatible" {
 		t.Fatalf("workflow broadening did not block incompatible grant: %+v", preview)
 	}
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, broadened.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, saved.ConfigRevision, broadened.Revision)
 	requireDomainError(t, err, http.StatusConflict, "cross_space_field_binding_incompatible")
 
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].CrossSpaceFields = draft.Types[0].CrossSpaceFields[1:]
-	withoutField := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, withoutField.Revision)
+	withoutField := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, saved.ConfigRevision, withoutField.Revision)
 	must(t, err)
 	current, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
 	must(t, err)

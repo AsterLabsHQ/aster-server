@@ -39,10 +39,10 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		configuration := sampleSpaceConfiguration()
+		configuration := sampleProjectDefinition()
 		configuration.Revision = 1
 		configuration.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project

@@ -22,7 +22,7 @@ func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.P
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, name)
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	limit := 1
 	draft.Relations[0].SourceMax, draft.Relations[0].TargetMax = &limit, &limit
@@ -30,7 +30,7 @@ func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.P
 		store.Relation{ID: replacementInboundRelation, Name: "负责缺陷", ReverseName: "负责缺陷的事项",
 			SourceTypeID: "bug", TargetTypeID: "bug", SourceMax: &limit, TargetMax: &limit},
 		store.Relation{ID: "many", Name: "关联多条", ReverseName: "被多条关联", SourceTypeID: "bug", TargetTypeID: "bug"})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
@@ -310,17 +310,17 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "editor")
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, project.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, project.SpaceID)
 	must(t, err)
 	for i := range draft.Types {
 		if draft.Types[i].ID == "requirement" {
 			draft.Types[i].Visibility = "participants"
 		}
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
+	release := publishDefinitionFixture(t, repo, admin, project.SpaceID, draft)
 	config, err = repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")

@@ -20,21 +20,21 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	const relationID, viewID, sourceID = "plan-artifact", "artifacts", "primary"
 	config := nodeFlowConfiguration()
 	config.Types[0].DetailFormID = "delivery-detail"
-	config.Types = append(config.Types, store.SpaceType{ID: "artifact", Key: "artifact", Name: "交付物"})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "artifact", Key: "artifact", Name: "交付物"})
 	config.Relations = append(config.Relations, store.Relation{
 		ID: relationID, Name: "计划交付物", ReverseName: "交付计划", SourceTypeID: "delivery", TargetTypeID: "artifact",
 	})
-	config.Forms = append(config.Forms, store.SpaceForm{ID: "delivery-detail", Key: "delivery-detail", Name: "交付详情", TypeID: "delivery", Context: "detail",
-		DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "outputs", Name: "交付",
-			RelatedViews: []store.SpaceDetailRelatedView{{ID: viewID, Name: "交付物",
-				Sources: []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "计划交付物", RelationID: relationID, Direction: "outbound"}},
-				Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}}}},
+	config.Forms = append(config.Forms, store.ProjectForm{ID: "delivery-detail", Key: "delivery-detail", Name: "交付详情", TypeID: "delivery", Context: "detail",
+		DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "outputs", Name: "交付",
+			RelatedViews: []store.ProjectDetailRelatedView{{ID: viewID, Name: "交付物",
+				Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "计划交付物", RelationID: relationID, Direction: "outbound"}},
+				Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}}}},
 		}}},
 	})
 	flow := config.Workflows[0].NodeFlow
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
-	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{Relations: []store.SpacePlanDeliverableRelation{{RelationID: relationID, Direction: "outbound"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	flow.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{Relations: []store.ProjectPlanDeliverableRelation{{RelationID: relationID, Direction: "outbound"}}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "计划交付物项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {

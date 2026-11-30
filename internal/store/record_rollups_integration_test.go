@@ -11,38 +11,38 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func rollupFixture() store.SpaceConfiguration {
-	viaGate := []store.SpaceRollupHop{{RelationID: "portfolio-gates", Direction: "forward"}, {RelationID: "work-gates", Direction: "reverse"}}
-	direct := []store.SpaceRollupHop{{RelationID: "portfolio-work", Direction: "forward"}}
-	return store.SpaceConfiguration{
+func rollupFixture() store.ProjectDefinition {
+	viaGate := []store.ProjectRollupHop{{RelationID: "portfolio-gates", Direction: "forward"}, {RelationID: "work-gates", Direction: "reverse"}}
+	direct := []store.ProjectRollupHop{{RelationID: "portfolio-work", Direction: "forward"}}
+	return store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "portfolio", Key: "portfolio", Name: "组合"},
 			{ID: "gate", Key: "gate", Name: "审批入口", Visibility: "participants"},
 			{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"finance"}, WorkflowIDs: []string{"delivery"}, DefaultWorkflowID: "delivery",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "amount", ReadRoleIDs: []string{"finance"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "amount", ReadRoleIDs: []string{"finance"}}}},
 			{ID: "task", Key: "task", Name: "子任务", IsTask: true},
 			{ID: "other-task", Key: "other-task", Name: "其他子任务", IsTask: true},
 		},
-		Fields: []store.SpaceField{{ID: "amount", Key: "amount", Name: "金额", Kind: "number"}},
-		Roles:  []store.SpaceRole{{ID: "finance", Key: "finance", Name: "财务"}},
-		Workflows: []store.SpaceWorkflow{{ID: "delivery", Key: "delivery", Name: "交付", InitialStatusID: "waiting",
+		Fields: []store.ProjectField{{ID: "amount", Key: "amount", Name: "金额", Kind: "number"}},
+		Roles:  []store.ProjectRoleDefinition{{ID: "finance", Key: "finance", Name: "财务"}},
+		Workflows: []store.ProjectWorkflow{{ID: "delivery", Key: "delivery", Name: "交付", InitialStatusID: "waiting",
 			Statuses: []store.WorkflowStatus{{ID: "waiting", Name: "未开始", Category: "todo"}, {ID: "doing", Name: "进行中", Category: "in_progress"},
 				{ID: "finished", Name: "已完成", Category: "done"}},
-			Transitions: []store.SpaceWorkflowTransition{{From: "waiting", To: "doing"}, {From: "waiting", To: "finished"}},
+			Transitions: []store.ProjectWorkflowTransition{{From: "waiting", To: "doing"}, {From: "waiting", To: "finished"}},
 		}},
 		Relations: []store.Relation{
 			{ID: "portfolio-gates", Name: "组合的入口", ReverseName: "入口的组合", SourceTypeID: "portfolio", TargetTypeID: "gate"},
 			{ID: "work-gates", Name: "工作的入口", ReverseName: "入口的工作", SourceTypeID: "work", TargetTypeID: "gate"},
 			{ID: "portfolio-work", Name: "组合的工作", ReverseName: "工作的组合", SourceTypeID: "portfolio", TargetTypeID: "work"},
 		},
-		Rollups: []store.SpaceRollup{
+		Rollups: []store.ProjectRollup{
 			{ID: "visible-count", Name: "关联工作数", SourceTypeID: "portfolio", Path: viaGate, Operation: "count"},
 			{ID: "visible-amount", Name: "关联金额", SourceTypeID: "portfolio", Path: viaGate, Operation: "sum", FieldID: "amount"},
 			{ID: "visible-status", Name: "关联状态分类", SourceTypeID: "portfolio", Path: viaGate, Operation: "status_counts"},
 			{ID: "direct-count", Name: "直接工作数", SourceTypeID: "portfolio", Path: direct, Operation: "count"},
 			{ID: "direct-amount", Name: "直接金额", SourceTypeID: "portfolio", Path: direct, Operation: "sum", FieldID: "amount"},
-			{ID: "children-count", Name: "子任务数量", SourceTypeID: "portfolio", Path: []store.SpaceRollupHop{{Kind: "children", TypeID: "task"}}, Operation: "count"},
+			{ID: "children-count", Name: "子任务数量", SourceTypeID: "portfolio", Path: []store.ProjectRollupHop{{Kind: "children", TypeID: "task"}}, Operation: "count"},
 		},
 	}
 }
@@ -52,34 +52,34 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "工作汇总")
 	must(t, err)
-	var draft store.SpaceConfiguration
+	var draft store.ProjectDefinition
 	for _, invalid := range []struct {
 		code   string
-		change func(*store.SpaceConfiguration)
+		change func(*store.ProjectDefinition)
 	}{
-		{"invalid_space_rollup_path", func(input *store.SpaceConfiguration) {
-			input.Rollups[0].Path = []store.SpaceRollupHop{{RelationID: "work-gates", Direction: "reverse"}}
+		{"invalid_project_rollup_path", func(input *store.ProjectDefinition) {
+			input.Rollups[0].Path = []store.ProjectRollupHop{{RelationID: "work-gates", Direction: "reverse"}}
 		}},
-		{"invalid_space_rollup_path", func(input *store.SpaceConfiguration) {
-			input.Rollups[0].Path = []store.SpaceRollupHop{{Kind: "children", TypeID: "work"}}
+		{"invalid_project_rollup_path", func(input *store.ProjectDefinition) {
+			input.Rollups[0].Path = []store.ProjectRollupHop{{Kind: "children", TypeID: "work"}}
 		}},
-		{"invalid_space_rollup_field", func(input *store.SpaceConfiguration) {
-			input.Rollups[1].Path = []store.SpaceRollupHop{{RelationID: "portfolio-gates", Direction: "forward"}}
+		{"invalid_project_rollup_field", func(input *store.ProjectDefinition) {
+			input.Rollups[1].Path = []store.ProjectRollupHop{{RelationID: "portfolio-gates", Direction: "forward"}}
 		}},
 	} {
 		input := rollupFixture()
 		input.Revision = max(1, draft.Revision)
 		invalid.change(&input)
-		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, input)
+		draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, input)
 		must(t, err)
-		_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+		_, err = publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 		requireDomainError(t, err, http.StatusBadRequest, invalid.code)
 	}
 	config := rollupFixture()
 	config.Revision = draft.Revision
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	first, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	first, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "权限汇总工作台", SpaceID: space.ID}, first.Revision)
@@ -191,23 +191,23 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	_, err = repo.RecordRollups(ctx, writeOnlyApp, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Rollups[0].Name = "按当前关联汇总"
 	draft.Workflows[0].Statuses[1].Category = "done"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	second, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	second, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	if get(member, root.ID).ConfigRevision != 1 {
 		t.Fatal("publishing a space revision silently changed a project rollup")
 	}
-	preview, err := previewDefinition(ctx, repo, admin, project.ID, second.Revision)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, second.Revision)
 	must(t, err)
 	if !slices.Contains(preview.UpdatedTypeIDs, "portfolio") || len(preview.Issues) != 0 {
 		t.Fatalf("preview omitted a rollup-only source type change: %+v", preview)
 	}
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	newWork := work("按新版状态分类", "", false)
 	changeStatus(newWork, "doing")

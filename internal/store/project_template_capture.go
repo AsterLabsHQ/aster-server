@@ -15,7 +15,7 @@ type ProjectTemplateCapturePreview struct {
 	PreviewHash                 string                      `json:"previewHash"`
 	SpaceID                     string                      `json:"spaceId"`
 	Configuration               ProjectConfig               `json:"configuration"`
-	SpaceConfiguration          *SpaceConfiguration         `json:"spaceConfiguration,omitempty"`
+	Definition                  *ProjectDefinition          `json:"definition,omitempty"`
 	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
 }
 
@@ -48,7 +48,7 @@ func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Princip
 	config, definition, views := portable.preview(true)
 	result := ProjectTemplateCapturePreview{
 		ProjectID: projectID, SourceProjectConfigRevision: contents.sourceProjectConfigRevision, PreviewHash: hash,
-		SpaceID: template.SpaceID, Configuration: config, SpaceConfiguration: definition, SharedViews: views,
+		SpaceID: template.SpaceID, Configuration: config, Definition: definition, SharedViews: views,
 	}
 	return result, tx.Commit()
 }

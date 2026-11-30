@@ -27,8 +27,8 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		return store.FormulaExpression{Op: "literal", Kind: "number", Value: json.RawMessage(value)}
 	}
 	formula := func(id string, expression store.FormulaExpression) {
-		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: id})
-		definition.Fields = append(definition.Fields, store.SpaceField{ID: id, Key: id, Name: id, Kind: "formula",
+		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: id})
+		definition.Fields = append(definition.Fields, store.ProjectField{ID: id, Key: id, Name: id, Kind: "formula",
 			Formula: &store.FormulaDefinition{ResultKind: "number", Expression: expression}})
 	}
 	formula("related-count", rollup("visible-count"))
@@ -44,7 +44,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition,
+		DraftRevision: 1, Name: template.Name, Definition: &definition,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

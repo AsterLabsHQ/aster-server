@@ -184,7 +184,7 @@ func normalizeCrossSpaceRelationInput(spaceID string, input *CreateCrossSpaceRel
 	}
 	for _, endpoint := range []*CrossSpaceRelationEndpoint{&input.Source, &input.Target} {
 		if !configIdentifier.MatchString(endpoint.SpaceID) || !configIdentifier.MatchString(endpoint.ProjectID) ||
-			!configIdentifier.MatchString(endpoint.TypeID) || !validSpaceIDs(endpoint.WorkflowIDs, 80) {
+			!configIdentifier.MatchString(endpoint.TypeID) || !validDefinitionIDs(endpoint.WorkflowIDs, 80) {
 			return invalid("invalid_cross_space_relation_endpoint", "请选择有效的空间、项目、工作项类型及流程范围")
 		}
 		endpoint.WorkflowIDs = slices.Clone(endpoint.WorkflowIDs)
@@ -198,54 +198,54 @@ func validateCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor P
 	return err
 }
 
-func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint, lockGroups bool) (int64, SpaceConfiguration, SpaceType, error) {
+func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint, lockGroups bool) (int64, ProjectDefinition, ProjectWorkItemType, error) {
 	space, err := spaceAccess(ctx, tx, actor, endpoint.SpaceID, false)
 	if err != nil {
-		return 0, SpaceConfiguration{}, SpaceType{}, err
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, err
 	}
 	revision, definition, kind, err := readCrossSpaceEndpointDefinition(ctx, tx, actor.TenantID, endpoint)
 	if err != nil {
-		return 0, SpaceConfiguration{}, SpaceType{}, err
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, err
 	}
 	if space.Role != "admin" && len(kind.ReadGroupIDs) != 0 {
 		allowed, err := matchesPermissionGroup(ctx, tx, actor, permissionGroupScope{spaceID: endpoint.SpaceID}, kind.ReadGroupIDs, lockGroups)
 		if err != nil {
-			return 0, SpaceConfiguration{}, SpaceType{}, err
+			return 0, ProjectDefinition{}, ProjectWorkItemType{}, err
 		}
 		if !allowed {
-			return 0, SpaceConfiguration{}, SpaceType{}, crossSpaceRelationDefinitionNotFound()
+			return 0, ProjectDefinition{}, ProjectWorkItemType{}, crossSpaceRelationDefinitionNotFound()
 		}
 	}
 	if slices.ContainsFunc(endpoint.WorkflowIDs, func(id string) bool { return !slices.Contains(kind.WorkflowIDs, id) }) {
-		return 0, SpaceConfiguration{}, SpaceType{}, crossSpaceRelationDefinitionNotFound()
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, crossSpaceRelationDefinitionNotFound()
 	}
 	if kind.Disabled {
-		return 0, SpaceConfiguration{}, SpaceType{}, conflict(workItemTypeDisabledCode, "跨空间关系的一端工作项类型已停用，请启用并发布后重试")
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, conflict(workItemTypeDisabledCode, "跨空间关系的一端工作项类型已停用，请启用并发布后重试")
 	}
 	return revision, definition, kind, nil
 }
 
 // Callers must authorize access separately. Synchronization only uses a remote
 // snapshot to recheck data the endpoint administrator explicitly granted.
-func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint CrossSpaceRelationEndpoint) (int64, SpaceConfiguration, SpaceType, error) {
+func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint CrossSpaceRelationEndpoint) (int64, ProjectDefinition, ProjectWorkItemType, error) {
 	var revision int64
 	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionRevisionSQL("project.tenant_id", "project.id", "project.current_config_revision")+`
 		FROM active_projects project
 		WHERE (project.tenant_id, project.space_id, project.id) = ($1, $2, $3)`,
 		tenantID, endpoint.SpaceID, endpoint.ProjectID).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, SpaceConfiguration{}, SpaceType{}, crossSpaceRelationDefinitionNotFound()
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, crossSpaceRelationDefinitionNotFound()
 	}
 	if err != nil {
-		return 0, SpaceConfiguration{}, SpaceType{}, err
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, err
 	}
 	definition, err := loadProjectDefinition(ctx, tx, tenantID, endpoint.ProjectID, revision)
 	if err != nil {
-		return 0, SpaceConfiguration{}, SpaceType{}, err
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, err
 	}
-	index := slices.IndexFunc(definition.Types, func(kind SpaceType) bool { return kind.ID == endpoint.TypeID })
+	index := slices.IndexFunc(definition.Types, func(kind ProjectWorkItemType) bool { return kind.ID == endpoint.TypeID })
 	if index < 0 {
-		return 0, SpaceConfiguration{}, SpaceType{}, crossSpaceRelationDefinitionNotFound()
+		return 0, ProjectDefinition{}, ProjectWorkItemType{}, crossSpaceRelationDefinitionNotFound()
 	}
 	return revision, definition, definition.Types[index], nil
 }

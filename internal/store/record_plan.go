@@ -11,16 +11,16 @@ import (
 )
 
 type RecordPlan struct {
-	RecordID                    string                            `json:"recordId"`
-	RecordRevision              int64                             `json:"recordRevision"`
-	CanEdit                     bool                              `json:"canEdit"`
-	CanPublishDirect            *bool                             `json:"canPublishDirect,omitempty"`
-	Settings                    RecordPlanSettings                `json:"settings"`
-	Rows                        []RecordPlanRow                   `json:"rows"`
-	Truncated                   bool                              `json:"truncated,omitempty"`
-	DateRules                   []RecordPlanDateRule              `json:"dateRules,omitempty"`
-	DateRulesOverridden         bool                              `json:"dateRulesOverridden,omitempty"`
-	CrossProjectDateRulePresets []SpaceCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
+	RecordID                    string                              `json:"recordId"`
+	RecordRevision              int64                               `json:"recordRevision"`
+	CanEdit                     bool                                `json:"canEdit"`
+	CanPublishDirect            *bool                               `json:"canPublishDirect,omitempty"`
+	Settings                    RecordPlanSettings                  `json:"settings"`
+	Rows                        []RecordPlanRow                     `json:"rows"`
+	Truncated                   bool                                `json:"truncated,omitempty"`
+	DateRules                   []RecordPlanDateRule                `json:"dateRules,omitempty"`
+	DateRulesOverridden         bool                                `json:"dateRulesOverridden,omitempty"`
+	CrossProjectDateRulePresets []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
 }
 
 type RecordPlanRow struct {
@@ -140,7 +140,7 @@ func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, reco
 	if err := projectGeneratedPlanDeliverables(ctx, access, root, flow, rows); err != nil {
 		return RecordPlan{}, err
 	}
-	var crossProjectPresets []SpaceCrossProjectDateRulePreset
+	var crossProjectPresets []ProjectCrossProjectDateRulePreset
 	if flow != nil && flow.NodeFlow != nil {
 		crossProjectPresets = slices.Clone(flow.NodeFlow.CrossProjectDateRulePresets)
 	}
@@ -161,7 +161,7 @@ func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, reco
 func recordPlanRowID(recordID string) string { return "record:" + recordID }
 
 func projectRecordPlanNodeDateAccess(ctx context.Context, access recordAccess, root Record, flow recordFlowSnapshot, rows []RecordPlanRow) error {
-	definitions := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	definitions := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	var delegated, checkedDelegation bool
 	for i := range rows {
 		row := &rows[i]
@@ -361,7 +361,7 @@ func projectRecordPlanActivities(ctx context.Context, access recordAccess, root 
 	}
 	var explicitAssignees map[string][]string
 	var editors []string
-	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 		return node.AssigneeMode == NodeAssigneeModeDirect || node.AssigneeMode == NodeAssigneeModeRoleScope
 	}) {
 		explicitAssignees, err = loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID, access.projectID, root.ID)

@@ -33,11 +33,11 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Types[0].FieldBindings[1].ReadGroupIDs = []string{source.ID}
 	modules := []store.Module{{ID: "bugs", TypeID: "bug", Name: "缺陷入口", VisibleGroupIDs: []string{moduleGroup.ID}}}
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules,
+		DraftRevision: 1, Name: template.Name, Definition: &definition, Modules: &modules,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
@@ -154,7 +154,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	unchanged, err := repo.TemplateRelease(ctx, owner, template.ID, release.Revision)
 	must(t, err)
 	if !slices.Equal(unchanged.Configuration.Modules[0].VisibleGroupIDs, []string{moduleGroup.ID}) ||
-		!slices.Equal(unchanged.SpaceConfiguration.Types[0].FieldBindings[1].ReadGroupIDs, []string{source.ID}) {
+		!slices.Equal(unchanged.Definition.Types[0].FieldBindings[1].ReadGroupIDs, []string{source.ID}) {
 		t.Fatalf("project creation changed the published source template: %+v", unchanged)
 	}
 }

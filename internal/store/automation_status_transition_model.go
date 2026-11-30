@@ -59,13 +59,13 @@ func automationCollectionCanMatchStatusTransition(filters []AutomationCollection
 	return true
 }
 
-func validateAutomationStatusTransition(source Type, definition *SpaceConfiguration, action AutomationAction) error {
+func validateAutomationStatusTransition(source Type, definition *ProjectDefinition, action AutomationAction) error {
 	invalidEdge := func() error {
 		return invalidAutomationDefinition("请选择触发工作项类型的状态流程和允许直接流转的状态，流转须省略角色要求和必填表单内容")
 	}
 	var workflowIDs []string
 	if definition != nil {
-		kind, err := configuredSpaceType(*definition, source.ID)
+		kind, err := configuredProjectType(*definition, source.ID)
 		if err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func validateAutomationStatusTransition(source Type, definition *SpaceConfigurat
 	if !slices.Contains(workflowIDs, action.WorkflowID) {
 		return invalidEdge()
 	}
-	index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == action.WorkflowID })
+	index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == action.WorkflowID })
 	if index < 0 || definition.Workflows[index].NodeFlow != nil {
 		return invalidEdge()
 	}
@@ -99,9 +99,9 @@ func validateAutomationStatusTransition(source Type, definition *SpaceConfigurat
 		if edge.FormID == "" {
 			return nil
 		}
-		form := spaceRecordForm(*definition, edge.FormID)
+		form := definitionRecordForm(*definition, edge.FormID)
 		if form != nil && form.Context == "transition" && form.TypeID == source.ID && len(form.RequiredRoleIDs) == 0 &&
-			!slices.ContainsFunc(form.Fields, func(field SpaceFormField) bool { return field.Required || field.RequiredWhen != nil }) {
+			!slices.ContainsFunc(form.Fields, func(field ProjectFormField) bool { return field.Required || field.RequiredWhen != nil }) {
 			return nil
 		}
 	}

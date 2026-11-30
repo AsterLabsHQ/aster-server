@@ -25,7 +25,7 @@ func planDeliverableConclusionUnmet() error {
 }
 
 // planDeliverableConclusionIDs lists required bindings by the conclusion their deliverable must reach.
-func planDeliverableConclusionIDs(plan *SpacePlanDeliverables, requirement string) []string {
+func planDeliverableConclusionIDs(plan *ProjectPlanDeliverables, requirement string) []string {
 	ids := []string{}
 	if plan == nil {
 		return ids
@@ -38,7 +38,7 @@ func planDeliverableConclusionIDs(plan *SpacePlanDeliverables, requirement strin
 	return ids
 }
 
-func requiredPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
+func requiredPlanDeliverableIDs(plan *ProjectPlanDeliverables) []string {
 	if plan == nil {
 		return nil
 	}
@@ -53,7 +53,7 @@ func requiredPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
 
 // conditionalPlanDeliverableIDs lists required bindings that are generated only when their
 // conditions matched. Such a binding gates completion only once it has been generated.
-func conditionalPlanDeliverableIDs(plan *SpacePlanDeliverables) []string {
+func conditionalPlanDeliverableIDs(plan *ProjectPlanDeliverables) []string {
 	if plan == nil {
 		return []string{}
 	}
@@ -92,7 +92,7 @@ func checkTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantI
 	if err != nil {
 		return automationCause{}, err
 	}
-	index := slices.IndexFunc(definition.Types, func(kind SpaceType) bool { return kind.ID == source.TypeID })
+	index := slices.IndexFunc(definition.Types, func(kind ProjectWorkItemType) bool { return kind.ID == source.TypeID })
 	if index < 0 {
 		return automationCause{}, nil
 	}
@@ -102,18 +102,18 @@ func checkTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantI
 // Evaluate the pinned prerequisites even if the acting member cannot read a
 // deliverable. The result exposes neither its identity nor the failed binding.
 func requirePlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record,
-	nodeID string, plan *SpacePlanDeliverables) error {
+	nodeID string, plan *ProjectPlanDeliverables) error {
 	return requirePlanDeliverablesCompletedWithStatuses(ctx, tx, tenantID, projectID, source, nodeID, plan, nil)
 }
 
 func requirePlanDeliverablesCompletedWithStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record,
-	nodeID string, plan *SpacePlanDeliverables, plannedCategories map[string]string) error {
+	nodeID string, plan *ProjectPlanDeliverables, plannedCategories map[string]string) error {
 	_, err := checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, nodeID, plan, plannedCategories, false)
 	return err
 }
 
 func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, projectID string, source Record,
-	nodeID string, plan *SpacePlanDeliverables, plannedCategories map[string]string, collectCause bool) (automationCause, error) {
+	nodeID string, plan *ProjectPlanDeliverables, plannedCategories map[string]string, collectCause bool) (automationCause, error) {
 	required := requiredPlanDeliverableIDs(plan)
 	if len(required) == 0 {
 		return automationCause{}, nil

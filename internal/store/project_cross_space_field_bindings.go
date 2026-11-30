@@ -228,7 +228,7 @@ func populateCrossSpaceFieldBindingOptions(ctx context.Context, tx *sql.Tx, acto
 	}
 	type catalogKey struct{ spaceID, projectID, typeID string }
 	catalogs := make(map[catalogKey][]CrossSpaceCandidateField)
-	sourceFields := indexBy(definition.Fields, func(field SpaceField) string { return field.ID })
+	sourceFields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	for _, kind := range definition.Types {
 		sourceCatalog := publicCrossSpaceCandidateFields(sourceFields, kind)
 		for _, field := range kind.CrossSpaceFields {
@@ -274,13 +274,13 @@ func crossSpaceCandidateFieldCatalog(ctx context.Context, tx *sql.Tx, actor Prin
 	if err != nil {
 		return nil, err
 	}
-	fields := indexBy(definition.Fields, func(field SpaceField) string { return field.ID })
+	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	return publicCrossSpaceCandidateFields(fields, kind), nil
 }
 
-func readCrossSpaceCandidateDefinition(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) (SpaceConfiguration, SpaceType, error) {
+func readCrossSpaceCandidateDefinition(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) (ProjectDefinition, ProjectWorkItemType, error) {
 	if _, _, err := projectAccess(ctx, tx, actor, endpoint.ProjectID, false); err != nil {
-		return SpaceConfiguration{}, SpaceType{}, err
+		return ProjectDefinition{}, ProjectWorkItemType{}, err
 	}
 	// Binding writes already hold the relation lock when reading this catalog.
 	_, definition, kind, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, false)
@@ -293,7 +293,7 @@ func unavailableCrossSpaceCandidateDefinition(err error) bool {
 		failure.Code == workItemTypeDisabledCode)
 }
 
-func publicCrossSpaceCandidateFields(fields map[string]SpaceField, kind SpaceType) []CrossSpaceCandidateField {
+func publicCrossSpaceCandidateFields(fields map[string]ProjectField, kind ProjectWorkItemType) []CrossSpaceCandidateField {
 	var catalog []CrossSpaceCandidateField
 	for _, binding := range kind.FieldBindings {
 		field := fields[binding.FieldID]
@@ -305,7 +305,7 @@ func publicCrossSpaceCandidateFields(fields map[string]SpaceField, kind SpaceTyp
 	return catalog
 }
 
-func projectCrossSpaceFields(definition *SpaceConfiguration) []ProjectCrossSpaceField {
+func projectCrossSpaceFields(definition *ProjectDefinition) []ProjectCrossSpaceField {
 	fields := []ProjectCrossSpaceField{}
 	for _, kind := range definition.Types {
 		for _, field := range kind.CrossSpaceFields {
@@ -315,7 +315,7 @@ func projectCrossSpaceFields(definition *SpaceConfiguration) []ProjectCrossSpace
 	return fields
 }
 
-func crossSpaceFieldBindingOption(projectID string, kind SpaceType, field SpaceCrossSpaceField, relation CrossSpaceRelation) (ProjectCrossSpaceFieldBindingOption, bool) {
+func crossSpaceFieldBindingOption(projectID string, kind ProjectWorkItemType, field ProjectCrossSpaceFieldDefinition, relation CrossSpaceRelation) (ProjectCrossSpaceFieldBindingOption, bool) {
 	endpoint, name, limit := relation.Source, relation.Name, relation.SourceMax
 	if relation.Target.ProjectID == projectID {
 		endpoint, name, limit = relation.Target, relation.ReverseName, relation.TargetMax
@@ -329,7 +329,7 @@ func crossSpaceFieldBindingOption(projectID string, kind SpaceType, field SpaceC
 	}, true
 }
 
-func crossSpaceFieldCoveredByEndpoint(kind SpaceType, field SpaceCrossSpaceField, endpoint CrossSpaceRelationEndpoint) bool {
+func crossSpaceFieldCoveredByEndpoint(kind ProjectWorkItemType, field ProjectCrossSpaceFieldDefinition, endpoint CrossSpaceRelationEndpoint) bool {
 	if len(endpoint.WorkflowIDs) == 0 {
 		return true
 	}

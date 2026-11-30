@@ -32,8 +32,8 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	must(t, err)
 
 	definition := recordFlowTestConfiguration()
-	definition.Fields = append(definition.Fields, store.SpaceField{ID: "phase_two", Key: "phase_two", Name: "第二阶段", Kind: "text"})
-	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "phase_two"})
+	definition.Fields = append(definition.Fields, store.ProjectField{ID: "phase_two", Key: "phase_two", Name: "第二阶段", Kind: "text"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "phase_two"})
 	for i := range definition.Types[0].FieldBindings {
 		binding := &definition.Types[0].FieldBindings[i]
 		switch binding.FieldID {
@@ -43,8 +43,8 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 			binding.WriteGroupIDs = []string{group.ID}
 		}
 	}
-	definition.Forms[0].Fields = append(definition.Forms[0].Fields, store.SpaceFormField{FieldID: "memo"})
-	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	definition.Forms[0].Fields = append(definition.Forms[0].Fields, store.ProjectFormField{FieldID: "memo"})
+	first := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "可迁移审计项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
@@ -67,17 +67,17 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	}
 	active := create(map[string]json.RawMessage{"phase": value, "phase_two": value})
 	archived := create(map[string]json.RawMessage{"phase": value, "phase_two": value})
-	adopt := func(previous int64, update func(*store.SpaceConfiguration)) store.ProjectConfig {
+	adopt := func(previous int64, update func(*store.ProjectDefinition)) store.ProjectConfig {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+		draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 		must(t, err)
 		update(&draft)
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		adopted, err := adoptDefinition(ctx, repo, owner, project.ID, previous, release.Revision)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
+		adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, previous, release.Revision)
 		must(t, err)
 		return adopted
 	}
-	second := adopt(start.Revision, func(draft *store.SpaceConfiguration) {
+	second := adopt(start.Revision, func(draft *store.ProjectDefinition) {
 		for i := range draft.Fields {
 			if draft.Fields[i].ID == "handoff" || draft.Fields[i].ID == "proof" {
 				draft.Fields[i].Kind = "number"
@@ -89,7 +89,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 				binding.ReadGroupIDs = nil
 			}
 		}
-		draft.Forms[0].Fields = []store.SpaceFormField{{FieldID: "proof", Required: true}, {FieldID: "handoff", Required: true}}
+		draft.Forms[0].Fields = []store.ProjectFormField{{FieldID: "proof", Required: true}, {FieldID: "handoff", Required: true}}
 	})
 	approved := "approved"
 	finish := func(record store.Record, answers map[string]json.RawMessage) store.Record {
@@ -130,8 +130,8 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 		return result
 	}
 	active, archived = migrate(active, second.Revision), migrate(archived, second.Revision)
-	current := adopt(second.Revision, func(draft *store.SpaceConfiguration) {
-		draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool {
+	current := adopt(second.Revision, func(draft *store.ProjectDefinition) {
+		draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.ProjectFieldBinding) bool {
 			return binding.FieldID == "phase" || binding.FieldID == "phase_two"
 		})
 		for i := range draft.Types[0].FieldBindings {
@@ -145,7 +145,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 			}
 		}
 		draft.Forms[0].ID, draft.Forms[0].Key, draft.Forms[0].Name = "latest-review", "latest-review", "当前审批表单"
-		draft.Forms[0].Fields = append(draft.Forms[0].Fields, store.SpaceFormField{FieldID: "memo"})
+		draft.Forms[0].Fields = append(draft.Forms[0].Fields, store.ProjectFormField{FieldID: "memo"})
 		draft.Workflows[1].Transitions[0].FormID = "latest-review"
 	})
 	newer = finish(newer, map[string]json.RawMessage{"proof": json.RawMessage("18"), "handoff": json.RawMessage("22")})
@@ -299,8 +299,8 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	nodeFlow := definition.Workflows[0].NodeFlow
 	nodeFlow.Nodes, nodeFlow.Edges = nodeFlow.Nodes[:1], nil
 	definition.Forms = definition.Forms[:1]
-	definition.Forms[0].Fields = []store.SpaceFormField{{FieldID: "evidence", Required: true}}
-	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	definition.Forms[0].Fields = []store.ProjectFormField{{FieldID: "evidence", Required: true}}
+	first := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点表单历史项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
@@ -310,7 +310,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Types[0].FieldBindings[1].ReadGroupIDs = nil
 	for i := range draft.Fields {
@@ -318,8 +318,8 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 			draft.Fields[i].Kind = "number"
 		}
 	}
-	second := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, owner, project.ID, config.Revision, second.Revision)
+	second := publishDefinitionFixture(t, repo, owner, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	const answer = `"node-only audit evidence"`
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "intake", store.RecordNodeActionInput{

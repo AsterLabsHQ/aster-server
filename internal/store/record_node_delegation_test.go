@@ -20,7 +20,7 @@ func TestBusinessLineNodeActionScope(t *testing.T) {
 		{"super_admin", false, true},
 		{"super_admin", true, true},
 	} {
-		if got := canBusinessLineDelegateNodeAction(item.role, SpaceWorkflowNode{Restricted: item.restricted}); got != item.allowed {
+		if got := canBusinessLineDelegateNodeAction(item.role, ProjectWorkflowNode{Restricted: item.restricted}); got != item.allowed {
 			t.Errorf("role %q with restricted=%t has permission %t, want %t", item.role, item.restricted, got, item.allowed)
 		}
 	}
@@ -56,8 +56,8 @@ func TestBusinessLineNodeOverridePreservesRecordedVotes(t *testing.T) {
 		State: nodeActive,
 		Votes: []RecordNodeVote{{MemberID: "existing-voter", ConfirmedAt: now}},
 	}
-	edges := []SpaceNodeEdge{
-		{From: "review", To: "publish", Condition: &SpaceNodeCondition{FieldID: "approved", Equals: json.RawMessage("true")}},
+	edges := []ProjectNodeEdge{
+		{From: "review", To: "publish", Condition: &ProjectNodeCondition{FieldID: "approved", Equals: json.RawMessage("true")}},
 		{From: "review", To: "revise", Otherwise: true},
 	}
 	attempt.finish(edges, map[string]json.RawMessage{"approved": json.RawMessage("true")}, now)
@@ -70,12 +70,12 @@ func TestBusinessLineNodeOverridePreservesRecordedVotes(t *testing.T) {
 }
 
 func TestBusinessLineDelegatedReturnPreservesRestrictedAttempts(t *testing.T) {
-	graph := compileRecordNodeGraph(SpaceNodeFlow{
+	graph := compileRecordNodeGraph(ProjectNodeFlow{
 		StartNodeID: "start",
-		Nodes: []SpaceWorkflowNode{
+		Nodes: []ProjectWorkflowNode{
 			{ID: "start"}, {ID: "target"}, {ID: "source"}, {ID: "parallel", Restricted: true}, {ID: "outside", Restricted: true},
 		},
-		Edges: []SpaceNodeEdge{
+		Edges: []ProjectNodeEdge{
 			{From: "start", To: "target"}, {From: "start", To: "outside"},
 			{From: "target", To: "source"}, {From: "target", To: "parallel"},
 		},

@@ -22,12 +22,12 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	configuration := nodeFlowConfiguration()
 	configuration.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
 	configuration.Types = append(configuration.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
 	)
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, configuration)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, configuration)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "计划查询项目", SpaceID: space.ID}, release.Revision)
@@ -63,14 +63,14 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	}
 	// Adopt a newer node title; historical work items retain their pinned flow
 	// and its actual attempts.
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	newRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	newRelease, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, newRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, newRelease.Revision)
 	must(t, err)
 	plan, err := repo.RecordPlan(ctx, viewer, project.ID, root.ID)
 	must(t, err)

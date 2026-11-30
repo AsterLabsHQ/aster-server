@@ -18,10 +18,10 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "选择式模板复用")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types = append(draft.Types, store.SpaceType{ID: "task", Key: "task", Name: "处理任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+	draft.Types = append(draft.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "处理任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 	source, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部分复用来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, editor.MemberID, "editor")
@@ -155,7 +155,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "定制模板无样本", SpaceID: space.ID, TemplateID: template.ID, IncludeSampleData: true})
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
-	_, err = createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "空间发布无样本", SpaceID: space.ID, IncludeSampleData: true}, release.Revision)
+	_, err = createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "项目定义无样本数据", SpaceID: space.ID, IncludeSampleData: true}, release.Revision)
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
 }
 

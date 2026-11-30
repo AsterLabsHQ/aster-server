@@ -14,7 +14,7 @@ func TestConfigurationJSONAllowsNestedFormula(t *testing.T) {
 		expression = `{"op":"add","args":[` + expression + `,` + literal + `]}`
 	}
 	configuration := func(expression string) []byte {
-		return []byte(`{"spaceConfiguration":{"fields":[{"id":"total","kind":"formula","formula":` +
+		return []byte(`{"definition":{"fields":[{"id":"total","kind":"formula","formula":` +
 			`{"resultKind":"number","expression":` + expression + `}}]}}`)
 	}
 	if err := validateConfigurationJSON(configuration(expression)); err != nil {
@@ -40,7 +40,7 @@ func TestFormulaRollupLeafStrictJSON(t *testing.T) {
 			return validateConfigurationJSON([]byte(`{"fields":` + fields + `}`))
 		}},
 		{"template draft", func(fields string) error {
-			return validateTemplateDraftJSON([]byte(`{"spaceConfiguration":{"fields":` + fields + `}}`))
+			return validateTemplateDraftJSON([]byte(`{"definition":{"fields":` + fields + `}}`))
 		}},
 		{"project definition draft", func(fields string) error {
 			return validateProjectDefinitionDraftJSON([]byte(`{"configuration":{"fields":` + fields + `}}`))

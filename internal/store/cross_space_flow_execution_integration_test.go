@@ -16,10 +16,10 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
-		draft.Workflows[0].Transitions = append(draft.Workflows[0].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+		draft.Workflows[0].Transitions = append(draft.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
+		release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 		item, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return item

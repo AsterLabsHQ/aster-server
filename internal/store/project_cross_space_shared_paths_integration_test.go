@@ -26,19 +26,19 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 		Name: "路线图读者", MemberIDs: []string{admin.MemberID},
 	})
 	must(t, err)
-	viaDraft := sampleSpaceConfiguration()
+	viaDraft := sampleProjectDefinition()
 	viaDraft.Revision = 1
 	viaDraft.Types[0].Name = "路线图"
 	viaDraft.Types[0].ReadGroupIDs = []string{group.ID}
-	viaRelease := publishAccessPolicyRelease(t, repo, admin, via.ID, viaDraft)
+	viaRelease := publishDefinitionFixture(t, repo, admin, via.ID, viaDraft)
 	viaProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "路线图项目", SpaceID: via.ID}, viaRelease.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, viaProject.ID, otherAdmin.MemberID, "viewer")
 	must(t, err)
-	sourceDraft := sampleSpaceConfiguration()
+	sourceDraft := sampleProjectDefinition()
 	sourceDraft.Revision = 1
-	sourceDraft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "iteration", Name: "规划迭代", Contexts: []string{"create", "detail"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, source.ID, sourceDraft)
+	sourceDraft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: "iteration", Name: "规划迭代", Contexts: []string{"create", "detail"}}}
+	release := publishDefinitionFixture(t, repo, admin, source.ID, sourceDraft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "需求项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)

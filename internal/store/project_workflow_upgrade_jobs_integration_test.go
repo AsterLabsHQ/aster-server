@@ -20,8 +20,8 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	graph := definition.Workflows[0].NodeFlow
 	graph.Nodes = graph.Nodes[:3]
 	graph.Nodes[0].FormID, graph.Nodes[2].FormID = "", ""
-	graph.Edges = []store.SpaceNodeEdge{{From: "intake", To: "build"}, {From: "build", To: "verify"}}
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, definition)
+	graph.Edges = []store.ProjectNodeEdge{{From: "intake", To: "build"}, {From: "build", To: "verify"}}
+	release := publishDefinitionFixture(t, repo, actor, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "缺陷流程", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 

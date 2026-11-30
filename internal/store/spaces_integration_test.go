@@ -73,7 +73,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, owner, fixtureID)
 	must(t, err)
 	config.Types = []store.Type{{ID: "type", Key: "type", Name: "事项"}}
-	_, err = publishLegacyConfig(ctx, repo, owner, fixtureID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, owner, fixtureID, config)
 	must(t, err)
 	entryInput := store.CreateRecordInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
 	entry, err := repo.CreateRecord(ctx, owner, fixtureID, entryInput, "fixture-create")
@@ -134,7 +134,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, "outside", "member")
 	requireSpaceError(t, err, http.StatusNotFound, "tenant_member_not_found")
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "viewer")
-	requireSpaceError(t, err, http.StatusBadRequest, "invalid_space_role")
+	requireSpaceError(t, err, http.StatusBadRequest, "invalid_project_role_definition")
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, editor, space.ID, viewer.MemberID, "admin")

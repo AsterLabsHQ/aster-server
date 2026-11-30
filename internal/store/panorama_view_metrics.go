@@ -116,7 +116,7 @@ func normalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "仅工作项个人或团队工作量可纳入直接子任务")
 	}
 	if input.TeamIDs != nil {
-		if !panoramaMetricIsTeamWorkload(input.Object) || len(input.TeamIDs) == 0 || !validSpaceIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
+		if !panoramaMetricIsTeamWorkload(input.Object) || len(input.TeamIDs) == 0 || !validDefinitionIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
 			slices.ContainsFunc(input.TeamIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "团队工作量须使用 1 至 20 个不同且有效的团队标识")
 		}

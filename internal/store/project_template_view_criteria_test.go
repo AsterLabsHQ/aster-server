@@ -8,21 +8,21 @@ import (
 )
 
 func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
-	definition := spaceImportPlanFixture(t)
+	definition := projectImportPlanFixture(t)
 	formulaID, selectID := "delivery-total", "category"
 	rollupID := definition.Rollups[0].ID
 	definition.Fields = append(definition.Fields,
-		SpaceField{ID: formulaID, Key: formulaID, Name: "交付物汇总", Kind: "formula",
+		ProjectField{ID: formulaID, Key: formulaID, Name: "交付物汇总", Kind: "formula",
 			Formula: &FormulaDefinition{ResultKind: "number", Expression: FormulaExpression{Op: "rollup", RollupID: rollupID}}},
-		SpaceField{ID: selectID, Key: selectID, Name: "类别", Kind: "select", Options: []Option{{ID: "normal", Label: "常规"}}},
+		ProjectField{ID: selectID, Key: selectID, Name: "类别", Kind: "select", Options: []Option{{ID: "normal", Label: "常规"}}},
 	)
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
-		SpaceFieldBinding{FieldID: formulaID}, SpaceFieldBinding{FieldID: selectID})
+		ProjectFieldBinding{FieldID: formulaID}, ProjectFieldBinding{FieldID: selectID})
 	release := &definition
-	viewRef := SpaceDefinitionRef{Kind: projectTemplateComponentSharedView, ID: "criteria-view"}
-	formulaRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: formulaID}
-	selectRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: selectID}
-	rollupRef := SpaceDefinitionRef{Kind: spaceDefinitionRollup, ID: rollupID}
+	viewRef := ProjectTemplateImportReference{Kind: projectTemplateComponentSharedView, ID: "criteria-view"}
+	formulaRef := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: formulaID}
+	selectRef := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: selectID}
+	rollupRef := ProjectTemplateImportReference{Kind: projectDefinitionRollup, ID: rollupID}
 	original := ProjectTemplateSharedView{SourceID: viewRef.ID, ViewInput: ViewInput{
 		Name: "筛选交付物", Visibility: "shared", Mode: "list", TypeID: "request",
 		FormulaSort: &RecordFormulaSort{FieldID: formulaID, Direction: "desc"},
@@ -35,18 +35,18 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 		}},
 	}}
 	source := projectTemplateContents{definition: (*release), config: materializeProjectDefinition(*release), views: []ProjectTemplateSharedView{original}}
-	target := projectTemplateContents{definition: SpaceConfiguration{Revision: 1}}
-	renames := []SpaceTemplateImportRename{
-		{SpaceDefinitionRef: formulaRef, TargetKey: "new-total", TargetName: "总交付数量"},
-		{SpaceDefinitionRef: selectRef, TargetKey: "delivery-category", TargetName: "交付类别"},
-		{SpaceDefinitionRef: rollupRef, TargetName: "交付数"},
+	target := projectTemplateContents{definition: ProjectDefinition{Revision: 1}}
+	renames := []ProjectTemplateImportRename{
+		{ProjectTemplateImportReference: formulaRef, TargetKey: "new-total", TargetName: "总交付数量"},
+		{ProjectTemplateImportReference: selectRef, TargetKey: "delivery-category", TargetName: "交付类别"},
+		{ProjectTemplateImportReference: rollupRef, TargetName: "交付数"},
 	}
-	merged, changes, err := planProjectTemplateImport(source, target, []SpaceDefinitionRef{viewRef}, renames)
+	merged, changes, err := planProjectTemplateImport(source, target, []ProjectTemplateImportReference{viewRef}, renames)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byRef := indexSpaceImportPlanItems(changes)
-	for _, ref := range []SpaceDefinitionRef{formulaRef, selectRef, {Kind: spaceDefinitionField, ID: "evidence"}} {
+	byRef := indexProjectImportPlanItems(changes)
+	for _, ref := range []ProjectTemplateImportReference{formulaRef, selectRef, {Kind: projectDefinitionField, ID: "evidence"}} {
 		if !slices.Contains(byRef[viewRef].Dependencies, ref) {
 			t.Fatalf("view import is missing a direct dependency %v: %+v", ref, byRef[viewRef])
 		}
@@ -64,7 +64,7 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 		imported.Filter.All[1].Any[0].Operator != "eq" || string(imported.Filter.All[1].Any[0].Value) != `"normal"` {
 		t.Fatalf("imported view lost criteria meaning: %+v", imported)
 	}
-	if err := validateSpacePublication(merged.definition); err != nil {
+	if err := validateProjectPublication(merged.definition); err != nil {
 		t.Fatalf("imported definitions are invalid: %v", err)
 	}
 	if err := merged.validate(); err != nil {
@@ -106,13 +106,13 @@ func TestTemplateViewRejectsConcreteMemberFilter(t *testing.T) {
 }
 
 func TestTemplateViewProjectionHidesProtectedFormulaDependencies(t *testing.T) {
-	definition := spaceImportPlanFixture(t)
+	definition := projectImportPlanFixture(t)
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
-		SpaceFieldBinding{FieldID: "private-base", ReadRoleIDs: []string{"engineer"}},
-		SpaceFieldBinding{FieldID: "intermediate"}, SpaceFieldBinding{FieldID: "local-score"}, SpaceFieldBinding{FieldID: "rollup-score"})
+		ProjectFieldBinding{FieldID: "private-base", ReadRoleIDs: []string{"engineer"}},
+		ProjectFieldBinding{FieldID: "intermediate"}, ProjectFieldBinding{FieldID: "local-score"}, ProjectFieldBinding{FieldID: "rollup-score"})
 	definition.Types[1].RoleIDs = []string{"engineer"}
-	definition.Types[1].FieldBindings = []SpaceFieldBinding{{FieldID: "private-base", ReadRoleIDs: []string{"engineer"}}}
-	definition.Fields = append(definition.Fields, SpaceField{ID: "private-base", Key: "private-base", Name: "内部值", Kind: "number"})
+	definition.Types[1].FieldBindings = []ProjectFieldBinding{{FieldID: "private-base", ReadRoleIDs: []string{"engineer"}}}
+	definition.Fields = append(definition.Fields, ProjectField{ID: "private-base", Key: "private-base", Name: "内部值", Kind: "number"})
 	for _, formula := range []struct{ id, op, dependency string }{
 		{"intermediate", "field", "private-base"},
 		{"local-score", "field", "intermediate"},
@@ -124,7 +124,7 @@ func TestTemplateViewProjectionHidesProtectedFormulaDependencies(t *testing.T) {
 		} else {
 			expr.RollupID = formula.dependency
 		}
-		definition.Fields = append(definition.Fields, SpaceField{ID: formula.id, Kind: "formula",
+		definition.Fields = append(definition.Fields, ProjectField{ID: formula.id, Kind: "formula",
 			Formula: &FormulaDefinition{ResultKind: "number", Expression: expr}})
 	}
 	definition.Rollups[0].Operation, definition.Rollups[0].FieldID = "sum", "private-base"

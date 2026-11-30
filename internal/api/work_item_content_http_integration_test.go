@@ -84,7 +84,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 
 	capture := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
 		firstPath+"/template-capture-preview", admin, nil, http.StatusOK)
-	if capture.SpaceConfiguration == nil || len(capture.SpaceConfiguration.Types) != 2 || capture.PreviewHash == "" {
+	if capture.Definition == nil || len(capture.Definition.Types) != 2 || capture.PreviewHash == "" {
 		t.Fatalf("capture omitted its authored content definitions: %+v", capture)
 	}
 	const templates = "/open/v1/templates"
@@ -95,7 +95,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	templateDraft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
 	templateRelease := configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", admin,
 		map[string]int64{"draftRevision": templateDraft.DraftRevision}, http.StatusOK)
-	if templateRelease.SpaceConfiguration == nil {
+	if templateRelease.Definition == nil {
 		t.Fatalf("captured template did not publish its own definitions: %+v", templateRelease)
 	}
 	second := makeProject(store.CreateProjectInput{Name: "短片第二季", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
@@ -172,38 +172,38 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 }
 
-func contentProductionDefinition(revision int64, help string) store.SpaceConfiguration {
+func contentProductionDefinition(revision int64, help string) store.ProjectDefinition {
 	role := "production-supervisor"
-	taskFields := []store.SpaceFormField{{FieldID: contentStageID}, {FieldID: contentNoteID}, {FieldID: "confidential"}}
-	detailView := store.SpaceDetailRelatedView{
+	taskFields := []store.ProjectFormField{{FieldID: contentStageID}, {FieldID: contentNoteID}, {FieldID: "confidential"}}
+	detailView := store.ProjectDetailRelatedView{
 		ID: contentViewID, Name: "资产制作任务",
-		Sources: []store.SpaceDetailRelatedViewSource{{ID: contentSourceID, Name: "制作任务", RelationID: contentRelation, Direction: "outbound"}},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "status"},
+		Sources: []store.ProjectDetailRelatedViewSource{{ID: contentSourceID, Name: "制作任务", RelationID: contentRelation, Direction: "outbound"}},
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "status"},
 			{Kind: "field", ID: contentStageCol, Name: "工序", FieldKind: "select",
-				Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: contentSourceID, FieldID: contentStageID}}},
+				Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: contentSourceID, FieldID: contentStageID}}},
 			{Kind: "field", ID: contentNoteCol, Name: "内部评审", FieldKind: "text",
-				Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: contentSourceID, FieldID: contentNoteID}}},
+				Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: contentSourceID, FieldID: contentNoteID}}},
 		},
 		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: contentStageCol, Operator: "eq", Value: json.RawMessage(`"建模"`),
 		}},
-		Collaborators: &store.SpaceRelatedViewCollaborators{Creator: true},
+		Collaborators: &store.ProjectRelatedViewCollaborators{Creator: true},
 	}
-	return store.SpaceConfiguration{
+	return store.ProjectDefinition{
 		Revision: revision,
-		Types: []store.SpaceType{
-			{ID: contentAssetType, Key: contentAssetType, Name: "资产", FieldBindings: []store.SpaceFieldBinding{{FieldID: "asset-family", Required: true}},
+		Types: []store.ProjectWorkItemType{
+			{ID: contentAssetType, Key: contentAssetType, Name: "资产", FieldBindings: []store.ProjectFieldBinding{{FieldID: "asset-family", Required: true}},
 				RoleIDs: []string{}, WorkflowIDs: []string{contentFlowID}, DefaultWorkflowID: contentFlowID, DetailFormID: "asset-detail"},
 			{ID: contentTaskType, Key: contentTaskType, Name: "制作任务", RoleIDs: []string{role},
 				WorkflowIDs: []string{contentFlowID}, DefaultWorkflowID: contentFlowID, CreateFormID: "task-create", DetailFormID: "task-detail",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: contentStageID, Required: true},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: contentStageID, Required: true},
 					{FieldID: contentNoteID, ReadRoleIDs: []string{role}}, {FieldID: "confidential"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "confidential-work", Name: "仅保密制作任务参与者可见", Match: "all", Participants: true,
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "confidential", Operator: "equals", Value: json.RawMessage(`true`)}},
 				}},
 			},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "asset-family", Key: "asset-family", Name: "资产类别", Kind: "select",
 				Options: []store.Option{{ID: "character", Label: "角色"}, {ID: "prop", Label: "道具"}}},
 			{ID: contentStageID, Key: contentStageKey, Name: "制作工序", HelpText: help, Kind: "select",
@@ -211,22 +211,22 @@ func contentProductionDefinition(revision int64, help string) store.SpaceConfigu
 			{ID: contentNoteID, Key: contentNoteID, Name: "主管评审意见", HelpText: contentNoteHelp, Kind: "text"},
 			{ID: "confidential", Key: "confidential", Name: "保密任务", Kind: "boolean"},
 		},
-		Roles: []store.SpaceRole{{ID: role, Key: role, Name: "制作主管"}},
+		Roles: []store.ProjectRoleDefinition{{ID: role, Key: role, Name: "制作主管"}},
 		Relations: []store.Relation{{ID: contentRelation, Name: "资产的制作任务", ReverseName: "制作任务所属资产",
 			SourceTypeID: contentAssetType, TargetTypeID: contentTaskType}},
-		Workflows: []store.SpaceWorkflow{{ID: contentFlowID, Key: contentFlowID, Name: "制作流程", InitialStatusID: "planned",
+		Workflows: []store.ProjectWorkflow{{ID: contentFlowID, Key: contentFlowID, Name: "制作流程", InitialStatusID: "planned",
 			Statuses: []store.WorkflowStatus{{ID: "planned", Name: "待制作", Category: "todo"},
 				{ID: "in-production", Name: "制作中", Category: "in_progress"}, {ID: "accepted", Name: "验收通过", Category: "done"}},
-			Transitions: []store.SpaceWorkflowTransition{{From: "planned", To: "in-production"}, {From: "in-production", To: "accepted"}},
+			Transitions: []store.ProjectWorkflowTransition{{From: "planned", To: "in-production"}, {From: "in-production", To: "accepted"}},
 		}},
-		Forms: []store.SpaceForm{
+		Forms: []store.ProjectForm{
 			{ID: "task-create", Key: "task-create", Name: "制作任务创建", TypeID: contentTaskType, Context: "create", Fields: taskFields},
 			{ID: "task-detail", Key: "task-detail", Name: "制作任务详情", TypeID: contentTaskType, Context: "detail", Fields: slices.Clone(taskFields)},
 			{ID: "asset-detail", Key: "asset-detail", Name: "资产详情", TypeID: contentAssetType, Context: "detail",
-				Fields: []store.SpaceFormField{{FieldID: "asset-family"}},
-				DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "production", Name: "制作",
-					Groups:       []store.SpaceDetailGroup{{ID: "asset-data", Name: "资产信息", FieldIDs: []string{"asset-family"}}},
-					RelatedViews: []store.SpaceDetailRelatedView{detailView},
+				Fields: []store.ProjectFormField{{FieldID: "asset-family"}},
+				DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "production", Name: "制作",
+					Groups:       []store.ProjectDetailLayoutGroup{{ID: "asset-data", Name: "资产信息", FieldIDs: []string{"asset-family"}}},
+					RelatedViews: []store.ProjectDetailRelatedView{detailView},
 				}}},
 			},
 		},

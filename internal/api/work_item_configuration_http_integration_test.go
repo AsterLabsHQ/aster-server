@@ -92,24 +92,24 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		t.Fatalf("blank project did not start with an empty definition: %+v", initial)
 	}
 	engineeringConfig := workItemDeliveryDefinition("engineering", "研发任务", "填写这项研发任务的交付状态。")
-	engineeringConfig.Fields = append(engineeringConfig.Fields, store.SpaceField{ID: groupReviewFieldID, Key: groupReviewFieldID,
+	engineeringConfig.Fields = append(engineeringConfig.Fields, store.ProjectField{ID: groupReviewFieldID, Key: groupReviewFieldID,
 		Name: "评审组结果", Kind: "select", Options: []store.Option{{ID: "review-complete", Label: "内部通过"}}})
 	engineeringConfig.Types[0].FieldBindings = append(engineeringConfig.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: groupReviewFieldID, ReadGroupIDs: []string{reviewGroup.ID}})
-	engineeringConfig.Types = append(engineeringConfig.Types, store.SpaceType{ID: groupReviewTypeID, Key: groupReviewTypeID,
-		Name: "受限评审事项", ReadGroupIDs: []string{reviewGroup.ID}, FieldBindings: []store.SpaceFieldBinding{}, RoleIDs: []string{},
+		store.ProjectFieldBinding{FieldID: groupReviewFieldID, ReadGroupIDs: []string{reviewGroup.ID}})
+	engineeringConfig.Types = append(engineeringConfig.Types, store.ProjectWorkItemType{ID: groupReviewTypeID, Key: groupReviewTypeID,
+		Name: "受限评审事项", ReadGroupIDs: []string{reviewGroup.ID}, FieldBindings: []store.ProjectFieldBinding{}, RoleIDs: []string{},
 		WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
 	engineeringConfig.Fields = append(engineeringConfig.Fields,
-		store.SpaceField{ID: releasePackageFieldID, Key: "release-channel", Name: "发布通道",
+		store.ProjectField{ID: releasePackageFieldID, Key: "release-channel", Name: "发布通道",
 			Kind: "select", Options: []store.Option{{ID: "package-ready", Label: "预生产"}, {ID: "package-waiting", Label: "待分配"}}},
-		store.SpaceField{ID: releasePackageRankID, Key: releasePackageRankKey, Name: "内部打包顺序", Kind: "number"})
-	engineeringConfig.Workflows = append(engineeringConfig.Workflows, store.SpaceWorkflow{ID: "package-flow", Key: "package-flow", Name: "发布包流程",
+		store.ProjectField{ID: releasePackageRankID, Key: releasePackageRankKey, Name: "内部打包顺序", Kind: "number"})
+	engineeringConfig.Workflows = append(engineeringConfig.Workflows, store.ProjectWorkflow{ID: "package-flow", Key: "package-flow", Name: "发布包流程",
 		InitialStatusID: "package-queued", Statuses: []store.WorkflowStatus{
 			{ID: "package-queued", Name: "待打包", Category: "todo"}, {ID: "package-complete", Name: "打包完毕", Category: "done"},
-		}, Transitions: []store.SpaceWorkflowTransition{{From: "package-queued", To: "package-complete"}}})
-	engineeringConfig.Types = append(engineeringConfig.Types, store.SpaceType{ID: releasePackageTypeID, Key: releasePackageTypeID, Name: "发布包",
+		}, Transitions: []store.ProjectWorkflowTransition{{From: "package-queued", To: "package-complete"}}})
+	engineeringConfig.Types = append(engineeringConfig.Types, store.ProjectWorkItemType{ID: releasePackageTypeID, Key: releasePackageTypeID, Name: "发布包",
 		RoleIDs: []string{}, WorkflowIDs: []string{"package-flow"}, DefaultWorkflowID: "package-flow",
-		FieldBindings: []store.SpaceFieldBinding{
+		FieldBindings: []store.ProjectFieldBinding{
 			{FieldID: releasePackageFieldID}, {FieldID: "private-engineering"}, {FieldID: groupReviewFieldID, ReadGroupIDs: []string{reviewGroup.ID}},
 			{FieldID: releasePackageRankID, ReadGroupIDs: []string{reviewGroup.ID}},
 		},
@@ -125,38 +125,38 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		store.CreateTemplateInput{Name: "发布模板", SpaceID: operations.ID, DraftOnly: true}, http.StatusCreated)
 	templateDraftPath := templates + "/" + template.ID + "/draft"
 	templateDraft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, adminAuth, nil, http.StatusOK)
-	if templateDraft.SpaceConfiguration == nil || len(templateDraft.SpaceConfiguration.Types) != 0 {
+	if templateDraft.Definition == nil || len(templateDraft.Definition.Types) != 0 {
 		t.Fatal("blank template did not start with its own empty definition draft")
 	}
 	operationsConfig := workItemDeliveryDefinition("operations", "发布检查", "填写发布检查的交付状态。")
-	for _, field := range []store.SpaceField{
+	for _, field := range []store.ProjectField{
 		{ID: operationsApprovalFieldID, Key: operationsApprovalFieldKey, Name: "发布批准状态", Kind: "select",
 			Options: []store.Option{{ID: "approval-ready", Label: "发布就绪"}, {ID: "approval-waiting", Label: "暂缓"}}},
 		{ID: operationsRolloutFieldID, Key: operationsRolloutFieldKey, Name: "上线准备状态", Kind: "select",
 			Options: []store.Option{{ID: "rollout-open", Label: "可上线"}, {ID: "rollout-hold", Label: "暂停上线"}}},
 	} {
 		operationsConfig.Fields = append(operationsConfig.Fields, field)
-		operationsConfig.Types[0].FieldBindings = append(operationsConfig.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+		operationsConfig.Types[0].FieldBindings = append(operationsConfig.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: field.ID})
 		for i := range operationsConfig.Forms {
-			operationsConfig.Forms[i].Fields = append(operationsConfig.Forms[i].Fields, store.SpaceFormField{FieldID: field.ID})
+			operationsConfig.Forms[i].Fields = append(operationsConfig.Forms[i].Fields, store.ProjectFormField{FieldID: field.ID})
 		}
 	}
 	const templateViewID, templateSourceID = "ready-release-checks", "typed-operations"
-	operationsConfig.Forms[1].DetailLayout = &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{
+	operationsConfig.Forms[1].DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{
 		ID: "checks", Name: "发布事项",
-		Groups: []store.SpaceDetailGroup{{ID: "fields", Name: "详情", FieldIDs: []string{
+		Groups: []store.ProjectDetailLayoutGroup{{ID: "fields", Name: "详情", FieldIDs: []string{
 			"state-operations", "notes-operations", "private-operations", "rank-operations", operationsApprovalFieldID, operationsRolloutFieldID,
 		}}},
-		RelatedViews: []store.SpaceDetailRelatedView{{
-			ID: templateViewID, Name: "就绪检查", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-			Sources: []store.SpaceDetailRelatedViewSource{{
+		RelatedViews: []store.ProjectDetailRelatedView{{
+			ID: templateViewID, Name: "就绪检查", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+			Sources: []store.ProjectDetailRelatedViewSource{{
 				ID: templateSourceID, Name: "已就绪的发布检查", TypeID: "ticket-operations",
 				Filter: &store.RecordQueryFilter{FieldID: "state-operations", Operator: "eq", Value: json.RawMessage(`"done-operations"`)},
 			}},
 		}},
 	}}}
 	templateDraft = configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodPut, templateDraftPath, adminAuth,
-		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, SpaceConfiguration: &operationsConfig}, http.StatusOK)
+		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, Definition: &operationsConfig}, http.StatusOK)
 	templateRelease := configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", adminAuth,
 		map[string]int64{"draftRevision": templateDraft.DraftRevision}, http.StatusOK)
 	second := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, adminAuth,
@@ -345,19 +345,19 @@ const workItemQueryTypeKey = "delivery-ticket"
 const workItemQueryChoiceKey = "readiness"
 const workItemQueryChoiceLabel = "可交付"
 
-func workItemDeliveryDefinition(namespace, ticketName, help string) store.SpaceConfiguration {
+func workItemDeliveryDefinition(namespace, ticketName, help string) store.ProjectDefinition {
 	ticket, state, notes, private, rank := "ticket-"+namespace, "state-"+namespace, "notes-"+namespace, "private-"+namespace, "rank-"+namespace
-	return store.SpaceConfiguration{
+	return store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{{ID: ticket, Key: ticket, Name: ticketName,
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: state, Required: true}, {FieldID: notes, ReadRoleIDs: []string{"review-lead"}}, {FieldID: private}, {FieldID: rank}},
+		Types: []store.ProjectWorkItemType{{ID: ticket, Key: ticket, Name: ticketName,
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: state, Required: true}, {FieldID: notes, ReadRoleIDs: []string{"review-lead"}}, {FieldID: private}, {FieldID: rank}},
 			RoleIDs:       []string{"review-lead"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
 			CreateFormID: "ticket-create", DetailFormID: "ticket-detail",
 			VisibilityRules: []store.WorkItemVisibilityRule{{ID: "private-tickets", Name: "保密任务", Match: "all", Participants: true,
 				Conditions: []store.WorkItemVisibilityCondition{{FieldID: private, Operator: "equals", Value: json.RawMessage(`true`)}},
 			}},
 		}},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: state, Key: "delivery-state", Name: "交付状态", HelpText: help, Kind: "select", Options: []store.Option{
 				{ID: "done-" + namespace, Label: "发布就绪"}, {ID: "later-" + namespace, Label: "暂缓"},
 			}},
@@ -365,36 +365,36 @@ func workItemDeliveryDefinition(namespace, ticketName, help string) store.SpaceC
 			{ID: private, Key: "private-review", Name: "保密交付", Kind: "boolean"},
 			{ID: rank, Key: "priority-" + namespace, Name: "交付顺序", Kind: "number"},
 		},
-		Roles:     []store.SpaceRole{{ID: "review-lead", Key: "review-lead", Name: "评审负责人"}},
+		Roles:     []store.ProjectRoleDefinition{{ID: "review-lead", Key: "review-lead", Name: "评审负责人"}},
 		Relations: []store.Relation{},
-		Workflows: []store.SpaceWorkflow{{ID: "delivery-flow", Key: "delivery-flow", Name: "交付流程", InitialStatusID: "queued",
+		Workflows: []store.ProjectWorkflow{{ID: "delivery-flow", Key: "delivery-flow", Name: "交付流程", InitialStatusID: "queued",
 			Statuses:    []store.WorkflowStatus{{ID: "queued", Name: "待处理", Category: "todo"}, {ID: "released", Name: "已交付", Category: "done"}},
-			Transitions: []store.SpaceWorkflowTransition{{From: "queued", To: "released"}},
+			Transitions: []store.ProjectWorkflowTransition{{From: "queued", To: "released"}},
 		}},
-		Forms: []store.SpaceForm{
-			{ID: "ticket-create", Key: "ticket-create", Name: "新建交付工作项", TypeID: ticket, Context: "create", Fields: []store.SpaceFormField{{FieldID: state}, {FieldID: notes}, {FieldID: private}, {FieldID: rank}}},
-			{ID: "ticket-detail", Key: "ticket-detail", Name: "交付工作项详情", TypeID: ticket, Context: "detail", Fields: []store.SpaceFormField{{FieldID: state}, {FieldID: notes}, {FieldID: private}, {FieldID: rank}}},
+		Forms: []store.ProjectForm{
+			{ID: "ticket-create", Key: "ticket-create", Name: "新建交付工作项", TypeID: ticket, Context: "create", Fields: []store.ProjectFormField{{FieldID: state}, {FieldID: notes}, {FieldID: private}, {FieldID: rank}}},
+			{ID: "ticket-detail", Key: "ticket-detail", Name: "交付工作项详情", TypeID: ticket, Context: "detail", Fields: []store.ProjectFormField{{FieldID: state}, {FieldID: notes}, {FieldID: private}, {FieldID: rank}}},
 		},
 	}
 }
 
-func addWorkItemDeliveryRelationshipView(config *store.SpaceConfiguration) {
+func addWorkItemDeliveryRelationshipView(config *store.ProjectDefinition) {
 	const slot, relation = "external-deliveries", "feature-deliveries"
 	urgent := config.Workflows[0]
 	urgent.ID, urgent.Key, urgent.Name = "urgent-delivery-flow", "urgent-delivery-flow", "紧急交付流程"
 	config.Workflows = append(config.Workflows, urgent)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, urgent.ID)
-	config.Types = append(config.Types, store.SpaceType{ID: "feature", Key: "feature", Name: "发布需求",
-		FieldBindings: []store.SpaceFieldBinding{}, RoleIDs: []string{}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
-		DetailFormID: "feature-detail", CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: slot, Name: "发布检查", Contexts: []string{"detail"}}}})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "feature", Key: "feature", Name: "发布需求",
+		FieldBindings: []store.ProjectFieldBinding{}, RoleIDs: []string{}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
+		DetailFormID: "feature-detail", CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "发布检查", Contexts: []string{"detail"}}}})
 	config.Relations = append(config.Relations, store.Relation{ID: relation, Name: "研发交付", ReverseName: "需求", SourceTypeID: "feature", TargetTypeID: "ticket-engineering"})
-	config.AggregateFields = []store.SpaceAggregateField{{ID: "delivery-status", Key: "delivery-status", Name: "交付状态", FieldKind: "select",
-		Mappings: []store.SpaceAggregateFieldMapping{{TypeID: "ticket-engineering", FieldID: "state-engineering"},
+	config.AggregateFields = []store.ProjectAggregateField{{ID: "delivery-status", Key: "delivery-status", Name: "交付状态", FieldKind: "select",
+		Mappings: []store.ProjectAggregateFieldMapping{{TypeID: "ticket-engineering", FieldID: "state-engineering"},
 			{AnchorTypeID: "feature", CrossSpaceFieldID: slot, FieldKey: "delivery-state"}},
 	}}
-	view := store.SpaceDetailRelatedView{ID: "delivery-checklist", Name: "发布检查列表",
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "project"}, {Kind: "aggregate", AggregateFieldID: "delivery-status"}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: "delivery-checklist", Name: "发布检查列表",
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "project"}, {Kind: "aggregate", AggregateFieldID: "delivery-status"}},
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "engineering", Name: "研发任务", RelationID: relation, Direction: "outbound",
 				WorkflowIDs: []string{"delivery-flow"},
 				Filter:      &store.RecordQueryFilter{FieldID: "state-engineering", Operator: "eq", Value: json.RawMessage(`"done-engineering"`)}},
@@ -402,15 +402,15 @@ func addWorkItemDeliveryRelationshipView(config *store.SpaceConfiguration) {
 				CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{FieldKey: "delivery-state", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"发布就绪"`)}},
 		},
 	}
-	typedView := store.SpaceDetailRelatedView{ID: workItemConfigurationTypedViewID, Name: "研发交付清单",
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "project"}},
-		Sources: []store.SpaceDetailRelatedViewSource{view.Sources[0],
+	typedView := store.ProjectDetailRelatedView{ID: workItemConfigurationTypedViewID, Name: "研发交付清单",
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "project"}},
+		Sources: []store.ProjectDetailRelatedViewSource{view.Sources[0],
 			{ID: workItemConfigurationTypedSourceID, Name: "按类型取研发任务", TypeID: "ticket-engineering",
 				WorkflowIDs: []string{"delivery-flow"}, Filter: view.Sources[0].Filter}},
 	}
-	config.Forms = append(config.Forms, store.SpaceForm{ID: "feature-detail", Key: "feature-detail", Name: "需求详情", Context: "detail",
-		TypeID: "feature", Fields: []store.SpaceFormField{}, DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{
-			{ID: "delivery", Name: "交付", Groups: []store.SpaceDetailGroup{}, RelatedViews: []store.SpaceDetailRelatedView{view, typedView}},
+	config.Forms = append(config.Forms, store.ProjectForm{ID: "feature-detail", Key: "feature-detail", Name: "需求详情", Context: "detail",
+		TypeID: "feature", Fields: []store.ProjectFormField{}, DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{
+			{ID: "delivery", Name: "交付", Groups: []store.ProjectDetailLayoutGroup{}, RelatedViews: []store.ProjectDetailRelatedView{view, typedView}},
 		}},
 	})
 }

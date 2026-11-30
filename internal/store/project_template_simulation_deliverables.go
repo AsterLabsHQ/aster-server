@@ -19,8 +19,8 @@ func invalidTemplateSimulationDeliverables() error {
 }
 
 func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) error {
-	if len(input.CompletedNodeDeliverableIDs) > maxSpaceNodeFlowNodes ||
-		!validSpaceIDs(input.CompletedTaskDeliverableIDs, maxPlanDeliverableSlots) ||
+	if len(input.CompletedNodeDeliverableIDs) > maxProjectNodeFlowNodes ||
+		!validDefinitionIDs(input.CompletedTaskDeliverableIDs, maxPlanDeliverableSlots) ||
 		!validTemplateSimulationDeliverableOutcomes(input.TaskDeliverableOutcomes, input.CompletedTaskDeliverableIDs) {
 		return invalidTemplateSimulationDeliverables()
 	}
@@ -31,7 +31,7 @@ func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) e
 	}
 	count := len(input.CompletedTaskDeliverableIDs)
 	for id, completed := range input.CompletedNodeDeliverableIDs {
-		if !configIdentifier.MatchString(id) || completed == nil || !validSpaceIDs(completed, maxPlanDeliverableSlots) {
+		if !configIdentifier.MatchString(id) || completed == nil || !validDefinitionIDs(completed, maxPlanDeliverableSlots) {
 			return invalidTemplateSimulationDeliverables()
 		}
 		count += len(completed)
@@ -42,9 +42,9 @@ func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) e
 	return nil
 }
 
-func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, input TemplateSimulationInput,
+func loadTemplateSimulationDeliverables(kind ProjectWorkItemType, flow *ProjectNodeFlow, input TemplateSimulationInput,
 	creationValues map[string]json.RawMessage) (templateSimulationDeliverables, error) {
-	var task *SpacePlanDeliverables
+	var task *ProjectPlanDeliverables
 	if kind.IsTask {
 		task = kind.PlanDeliverables
 	}
@@ -55,7 +55,7 @@ func loadTemplateSimulationDeliverables(kind SpaceType, flow *SpaceNodeFlow, inp
 		if flow == nil {
 			return templateSimulationDeliverables{}, invalidTemplateSimulationDeliverables()
 		}
-		nodes := indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+		nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 		for id, completed := range input.CompletedNodeDeliverableIDs {
 			node, exists := nodes[id]
 			if !exists || !validTemplateSimulationDeliverableBindings(node.PlanDeliverables, completed) {
@@ -80,14 +80,14 @@ func validTemplateSimulationDeliverableOutcomes(outcomes map[string]string, comp
 	return true
 }
 
-func (deliverables templateSimulationDeliverables) nodeBlock(node SpaceWorkflowNode) error {
+func (deliverables templateSimulationDeliverables) nodeBlock(node ProjectWorkflowNode) error {
 	return templateSimulationDeliverablesBlock(node.PlanDeliverables, deliverables.nodesCompleted[node.ID],
 		deliverables.nodeOutcomes[node.ID], deliverables.creationValues)
 }
 
-func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids []string) bool {
+func validTemplateSimulationDeliverableBindings(plan *ProjectPlanDeliverables, ids []string) bool {
 	for _, id := range ids {
-		if plan == nil || !slices.ContainsFunc(plan.Generate, func(binding SpacePlanDeliverableGeneration) bool { return binding.ID == id }) {
+		if plan == nil || !slices.ContainsFunc(plan.Generate, func(binding ProjectPlanDeliverableGeneration) bool { return binding.ID == id }) {
 			return false
 		}
 	}
@@ -96,7 +96,7 @@ func validTemplateSimulationDeliverableBindings(plan *SpacePlanDeliverables, ids
 
 // templateSimulationDeliverablesBlock mirrors the runtime gate: an unfinished required deliverable
 // blocks first, then a finished one whose conclusion does not meet its requirement.
-func templateSimulationDeliverablesBlock(plan *SpacePlanDeliverables, completed []string, outcomes map[string]string,
+func templateSimulationDeliverablesBlock(plan *ProjectPlanDeliverables, completed []string, outcomes map[string]string,
 	creationValues map[string]json.RawMessage) error {
 	if plan == nil {
 		return nil

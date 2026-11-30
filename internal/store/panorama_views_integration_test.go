@@ -26,10 +26,10 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	first := createLinkTestProject(t, repo, owner, "可读来源")
 	secondSpace, err := repo.CreateSpace(ctx, owner, "受限来源空间")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
-	secondRelease := publishAccessPolicyRelease(t, repo, owner, secondSpace.ID, draft)
+	secondRelease := publishDefinitionFixture(t, repo, owner, secondSpace.ID, draft)
 	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "受限来源", SpaceID: secondSpace.ID}, secondRelease.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, viewer} {
@@ -152,10 +152,10 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	first := createLinkTestProject(t, repo, owner, "保留的来源")
 	secondSpace, err := repo.CreateSpace(ctx, owner, "待移除来源空间")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].ReadGroupIDs = []string{group.ID}
-	release := publishAccessPolicyRelease(t, repo, owner, secondSpace.ID, draft)
+	release := publishDefinitionFixture(t, repo, owner, secondSpace.ID, draft)
 	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
 		Name: "待移除的来源", SpaceID: secondSpace.ID}, release.Revision)
 	must(t, err)

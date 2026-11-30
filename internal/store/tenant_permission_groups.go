@@ -222,7 +222,7 @@ func createPermissionGroup(ctx context.Context, tx *sql.Tx, actor Principal, spa
 	group := TenantPermissionGroup{
 		TenantPermissionGroupSummary: TenantPermissionGroupSummary{ID: uuid.NewString(), Name: name, Revision: 1, Active: true, SpaceID: spaceID},
 		MemberIDs:                    members,
-		DepartmentIDs:                spaceList(departments),
+		DepartmentIDs:                sliceOrEmpty(departments),
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tenant_permission_groups (tenant_id, id, name, revision, active, space_id)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6::text, ''))`, actor.TenantID, group.ID, group.Name, group.Revision, group.Active, spaceID); err != nil {
@@ -275,10 +275,10 @@ func normalizePermissionGroupInput(name string, members []string) (string, []str
 	if !utf8.ValidString(name) || !configText(name, 120) {
 		return "", nil, invalid("invalid_permission_group_name", "权限组名称须为 1 至 120 字")
 	}
-	if !validSpaceIDs(members, 1000) {
+	if !validDefinitionIDs(members, 1000) {
 		return "", nil, invalid("invalid_permission_group_members", "权限组最多包含 1000 个有效且不重复的成员标识")
 	}
-	normalized := spaceList(slices.Clone(members))
+	normalized := sliceOrEmpty(slices.Clone(members))
 	slices.Sort(normalized)
 	return name, normalized, nil
 }
@@ -287,10 +287,10 @@ func normalizePermissionGroupDepartments(input *[]string) ([]string, error) {
 	if input == nil {
 		return nil, nil
 	}
-	if !validSpaceIDs(*input, 1000) {
+	if !validDefinitionIDs(*input, 1000) {
 		return nil, invalid("invalid_permission_group_departments", "权限组最多包含 1000 个有效且不重复的部门标识")
 	}
-	departments := spaceList(slices.Clone(*input))
+	departments := sliceOrEmpty(slices.Clone(*input))
 	for _, id := range departments {
 		parsed, err := uuid.Parse(id)
 		if err != nil || parsed.String() != id {

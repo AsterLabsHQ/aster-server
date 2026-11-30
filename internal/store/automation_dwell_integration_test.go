@@ -20,10 +20,10 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{{FieldID: "evidence"}}
+	definition.Types[1].FieldBindings = []store.ProjectFieldBinding{{FieldID: "evidence"}}
 	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
-		store.SpaceWorkflowTransition{From: "reviewing", To: "open"})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		store.ProjectWorkflowTransition{From: "reviewing", To: "open"})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "停留自动化验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -232,14 +232,14 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	act("review", 2, "confirm", "")
 	next(time.Now().Add(duration+time.Second), false)
 
-	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[1].Name = "缺陷流程新版"
 	reviseWorkflow(&nextDraft.Workflows[1])
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, nextRelease.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	if !assertPreview(preview("status-dwell", record.ID, "")).Equal(secondAt) {
 		t.Fatal("adopting a release restarted an in-flight record's clock")

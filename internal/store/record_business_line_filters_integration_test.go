@@ -31,13 +31,13 @@ func TestRecordQueryBusinessLineFiltersAndExportOnPostgres(t *testing.T) {
 		Items: []store.BusinessLineDefinition{{ID: "other", Name: "其他空间相同标识", Active: true, RoutingKey: "delivery"}},
 	})
 	must(t, err)
-	config, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	config, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	config.Types = []store.SpaceType{
+	config.Types = []store.ProjectWorkItemType{
 		{ID: "issue", Key: "issue", Name: "事项"},
 		{ID: "limited", Key: "limited", Name: "参与者事项", Visibility: "participants"},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "筛选项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")

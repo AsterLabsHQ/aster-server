@@ -21,9 +21,9 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	config := nodeFlowConfiguration()
 	flow := config.Workflows[0].NodeFlow
 	flow.Nodes, flow.Edges = flow.Nodes[:2], flow.Edges[:1]
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
-	config.Types = append(config.Types, store.SpaceType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享计划项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {

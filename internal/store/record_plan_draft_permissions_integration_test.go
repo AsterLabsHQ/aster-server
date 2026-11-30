@@ -16,10 +16,10 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	space, err := repo.CreateSpace(ctx, admin, "草稿权限")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "task", Key: "task", Name: "任务", IsTask: true})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
 	flow := config.Workflows[0].NodeFlow
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "排期发布权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {

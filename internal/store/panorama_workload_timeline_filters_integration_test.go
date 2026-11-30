@@ -20,13 +20,13 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "节点排期筛选")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	for _, node := range []*store.SpaceWorkflowNode{&config.Workflows[0].NodeFlow.Nodes[0], &config.Workflows[0].NodeFlow.Nodes[1]} {
+	for _, node := range []*store.ProjectWorkflowNode{&config.Workflows[0].NodeFlow.Nodes[0], &config.Workflows[0].NodeFlow.Nodes[1]} {
 		node.DefaultScheduleMode = store.NodeScheduleModeDynamic
 	}
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types[0].ActionPolicy = policy
-	config.Types = append(config.Types, store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	for _, member := range []string{highRows, tied, pinned, missing} {
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member, "member")
 		must(t, err)
@@ -80,7 +80,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	excluded := ordinary(first.ID, old.ID, pinned, "被节点来源限制的普通任务", schedule(500))
 	retained := ordinary(second.ID, other.ID, highRows, "未筛选来源的普通任务", schedule(20))
 	blank := ordinary(second.ID, other.ID, missing, "没有分钟可排序", nil)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	graph := draft.Workflows[0].NodeFlow
 	graph.Nodes[0].Name = "新版受理"
@@ -93,10 +93,10 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 			graph.Edges[i].To = "assemble"
 		}
 	}
-	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	projectConfig, err := repo.Config(ctx, admin, first.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, first.ID, projectConfig.Revision, updatedRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, first.ID, projectConfig.Revision, updatedRelease.Revision)
 	must(t, err)
 	newItem := parent(first.ID, pinned, "固定新版节点定义", 30, 0)
 	filter := store.PanoramaWorkloadTimelineNodeFilter{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}

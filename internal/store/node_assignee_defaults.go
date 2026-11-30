@@ -14,11 +14,11 @@ type NodeAssigneeDefaults struct {
 }
 
 type NodeAssigneeDefaultRule struct {
-	ID              string               `json:"id"`
-	BusinessLineKey string               `json:"businessLineKey,omitempty"`
-	Conditions      []SpaceFormCondition `json:"conditions,omitempty"`
-	BindingKey      string               `json:"bindingKey,omitempty"`
-	RoleIDs         []string             `json:"roleIds,omitempty"`
+	ID              string                 `json:"id"`
+	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
+	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
+	BindingKey      string                 `json:"bindingKey,omitempty"`
+	RoleIDs         []string               `json:"roleIds,omitempty"`
 }
 
 type NodeAssigneeDefaultSource struct {
@@ -26,7 +26,7 @@ type NodeAssigneeDefaultSource struct {
 	RoleIDs    []string `json:"roleIds,omitempty"`
 }
 
-func normalizeNodeAssigneeDefaults(node *SpaceWorkflowNode) error {
+func normalizeNodeAssigneeDefaults(node *ProjectWorkflowNode) error {
 	defaults := node.AssigneeDefaults
 	if defaults == nil {
 		return nil
@@ -39,7 +39,7 @@ func normalizeNodeAssigneeDefaults(node *SpaceWorkflowNode) error {
 		len(defaults.Rules) > 40 || (len(defaults.Rules) == 0 && defaults.Fallback == nil) {
 		return invalid("invalid_node_assignee_defaults", "请选择默认人员匹配方式，并配置统一默认来源或最多 40 条条件规则")
 	}
-	defaults.Rules = spaceList(defaults.Rules)
+	defaults.Rules = sliceOrEmpty(defaults.Rules)
 	seen := make(map[string]bool, len(defaults.Rules))
 	for i := range defaults.Rules {
 		rule := &defaults.Rules[i]
@@ -62,32 +62,32 @@ func normalizeNodeAssigneeDefaults(node *SpaceWorkflowNode) error {
 	return nil
 }
 
-func validateNodeAssigneeDefaultSource(node SpaceWorkflowNode, bindingKey string, roleIDs []string) error {
+func validateNodeAssigneeDefaultSource(node ProjectWorkflowNode, bindingKey string, roleIDs []string) error {
 	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect {
 		if configIdentifier.MatchString(bindingKey) && len(roleIDs) == 0 {
 			return nil
 		}
 		return invalid("invalid_node_assignee_default_source", "直接分配节点须填写项目默认人员映射键")
 	}
-	if bindingKey == "" && len(roleIDs) > 0 && validSpaceIDs(roleIDs, 80) &&
+	if bindingKey == "" && len(roleIDs) > 0 && validDefinitionIDs(roleIDs, 80) &&
 		!slices.ContainsFunc(roleIDs, func(id string) bool { return !slices.Contains(node.RoleIDs, id) }) {
 		return nil
 	}
 	return invalid("invalid_node_assignee_default_source", "角色范围节点须从节点候选角色中选择默认人员来源")
 }
 
-func validateNodeAssigneeDefaultConditions(node SpaceWorkflowNode, fields map[string]SpaceField, bound, restricted map[string]bool) error {
+func validateNodeAssigneeDefaultConditions(node ProjectWorkflowNode, fields map[string]ProjectField, bound, restricted map[string]bool) error {
 	if node.AssigneeDefaults == nil {
 		return nil
 	}
 	for _, rule := range node.AssigneeDefaults.Rules {
 		for _, condition := range rule.Conditions {
 			if bound == nil {
-				edgeCondition := SpaceNodeCondition(condition)
-				if err := validateSpaceNodeConditionReference(&edgeCondition, fields); err != nil {
+				edgeCondition := ProjectNodeCondition(condition)
+				if err := validateProjectNodeConditionReference(&edgeCondition, fields); err != nil {
 					return invalid("invalid_node_assignee_default_condition", "默认人员条件须引用已定义的布尔或单选字段及有效值")
 				}
-			} else if err := validateSpaceFormCondition(&condition, fields, bound, restricted); err != nil {
+			} else if err := validateProjectFormCondition(&condition, fields, bound, restricted); err != nil {
 				return invalid("invalid_node_assignee_default_condition", "默认人员条件须使用工作项类型公开可读的布尔或单选字段及有效值")
 			}
 		}

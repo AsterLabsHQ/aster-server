@@ -3,11 +3,11 @@ package store
 import "testing"
 
 func TestTaskTemplateOwnerNodesPublication(t *testing.T) {
-	definition := SpaceConfiguration{
-		Types: []SpaceType{{ID: "parent", WorkflowIDs: []string{"delivery", "status-only"}}, {ID: "task", IsTask: true}},
-		Workflows: []SpaceWorkflow{
-			{ID: "delivery", NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: "review", Completion: "any"}, {ID: "sync", Completion: automaticNodeCompletion}}}},
-			{ID: "unbound", NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: "review", Completion: "any"}}}},
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "parent", WorkflowIDs: []string{"delivery", "status-only"}}, {ID: "task", IsTask: true}},
+		Workflows: []ProjectWorkflow{
+			{ID: "delivery", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "any"}, {ID: "sync", Completion: automaticNodeCompletion}}}},
+			{ID: "unbound", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "any"}}}},
 			{ID: "status-only"},
 		},
 	}
@@ -41,7 +41,7 @@ func TestTaskTemplateOwnerNodesPublication(t *testing.T) {
 	}
 	for _, workflowID := range []string{"status-only", "unbound"} {
 		template := TaskTemplate{ParentWorkflowID: workflowID, Items: []TaskTemplateItem{{ID: "item", OwnerNodeID: "review"}}}
-		workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+		workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 		item, err := validateTaskTemplateOwnerNodes(template, definition.Types[0], workflows)
 		assertTaskTemplateNodeIssue(t, err, "invalid_task_template_owner_node")
 		if item.ID != "item" {
@@ -54,10 +54,10 @@ func TestTaskTemplateOwnerNodeSurvivesWorkflowImportRemap(t *testing.T) {
 	template := TaskTemplate{ParentTypeID: "source-type", ParentWorkflowID: "source-workflow",
 		Items: []TaskTemplateItem{{ID: "review-item", TypeID: "task", OwnerNodeID: "review"}, {ID: "unbound-item", TypeID: "task"}}}
 	imported := rewriteImportedTemplateTasks(template, "copied", "复制的任务模板", func(kind, id string) string {
-		if kind == spaceDefinitionWorkflow && id == "source-workflow" {
+		if kind == projectDefinitionWorkflow && id == "source-workflow" {
 			return "target-workflow"
 		}
-		if kind == spaceDefinitionType && id == "source-type" {
+		if kind == projectDefinitionType && id == "source-type" {
 			return "target-type"
 		}
 		return id

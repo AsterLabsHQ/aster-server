@@ -27,23 +27,23 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 		{ID: "working", Name: "处理中", Category: "in_progress"},
 		{ID: "accepted", Name: "完成", Category: "done"},
 	}
-	automaticNode := func(id, name string) store.SpaceWorkflowNode {
-		return store.SpaceWorkflowNode{ID: id, Name: name, Completion: "automatic", AutoCompleteOnDeliverables: true,
-			PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{
+	automaticNode := func(id, name string) store.ProjectWorkflowNode {
+		return store.ProjectWorkflowNode{ID: id, Name: name, Completion: "automatic", AutoCompleteOnDeliverables: true,
+			PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
 				{ID: id + "-evidence", TargetTypeID: "artifact", Title: name + "交付件", RequireCompletion: true},
 			}}}
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: reviewType, Key: reviewType, Name: "评审", WorkflowIDs: []string{reviewFlow}, DefaultWorkflowID: reviewFlow},
 			{ID: "artifact", Key: "artifact", Name: "交付件", WorkflowIDs: []string{"artifact-flow"}, DefaultWorkflowID: "artifact-flow"},
 		},
-		Workflows: []store.SpaceWorkflow{
+		Workflows: []store.ProjectWorkflow{
 			{ID: reviewFlow, Key: reviewFlow, Name: "自动评审", InitialStatusID: "pending", Statuses: statuses,
-				NodeFlow: &store.SpaceNodeFlow{StartNodeID: firstNode, InProgressStatusID: "working", CompletedStatusID: "accepted",
-					Nodes: []store.SpaceWorkflowNode{automaticNode(firstNode, "验证"), automaticNode(secondNode, "交接")},
-					Edges: []store.SpaceNodeEdge{{From: firstNode, To: secondNode}}}},
+				NodeFlow: &store.ProjectNodeFlow{StartNodeID: firstNode, InProgressStatusID: "working", CompletedStatusID: "accepted",
+					Nodes: []store.ProjectWorkflowNode{automaticNode(firstNode, "验证"), automaticNode(secondNode, "交接")},
+					Edges: []store.ProjectNodeEdge{{From: firstNode, To: secondNode}}}},
 			{ID: "artifact-flow", Key: "artifact-flow", Name: "即刻交付", InitialStatusID: "accepted", Statuses: statuses[2:]},
 		},
 	})

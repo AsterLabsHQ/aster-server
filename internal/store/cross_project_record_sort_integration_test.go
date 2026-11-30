@@ -19,47 +19,47 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "可以读取排序分数"})
 	must(t, err)
-	makeProject := func(name string, fields []store.SpaceField, types ...store.SpaceType) store.Project {
+	makeProject := func(name string, fields []store.ProjectField, types ...store.ProjectWorkItemType) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: types, Fields: fields})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1, Types: types, Fields: fields})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
 		return project
 	}
-	scalars := []store.SpaceField{
+	scalars := []store.ProjectField{
 		{ID: "sort-text", Key: "sort-text", Name: "名称", Kind: "text"},
 		{ID: "sort-day", Key: "sort-day", Name: "日期", Kind: "date"},
 		{ID: "sort-bool", Key: "sort-bool", Name: "开关", Kind: "boolean"},
 		{ID: "sort-url", Key: "sort-url", Name: "链接", Kind: "url"},
 		{ID: "sort-pct", Key: "sort-pct", Name: "比例", Kind: "percentage"},
 	}
-	kind := func(id, key string, fields ...string) store.SpaceType {
-		result := store.SpaceType{ID: id, Key: key, Name: id}
+	kind := func(id, key string, fields ...string) store.ProjectWorkItemType {
+		result := store.ProjectWorkItemType{ID: id, Key: key, Name: id}
 		for _, field := range fields {
-			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field})
+			result.FieldBindings = append(result.FieldBindings, store.ProjectFieldBinding{FieldID: field})
 		}
 		for _, field := range scalars {
-			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+			result.FieldBindings = append(result.FieldBindings, store.ProjectFieldBinding{FieldID: field.ID})
 		}
 		return result
 	}
 	protectedKind := kind("protected-local", "protected", "team-effort")
 	protectedKind.FieldBindings[0].ReadGroupIDs = []string{group.ID}
 	first := makeProject("排序映射与公式", append(slices.Clone(scalars),
-		store.SpaceField{ID: "effort-a", Key: "effort-local", Name: "投入", Kind: "number"},
-		store.SpaceField{ID: "team-effort", Key: "team-effort", Name: "组内投入", Kind: "number"},
-		store.SpaceField{ID: "points", Key: "points", Name: "筛选输入", Kind: "number"},
-		store.SpaceField{ID: "computed", Key: "computed", Name: "筛选公式", Kind: "formula", Formula: &store.FormulaDefinition{
+		store.ProjectField{ID: "effort-a", Key: "effort-local", Name: "投入", Kind: "number"},
+		store.ProjectField{ID: "team-effort", Key: "team-effort", Name: "组内投入", Kind: "number"},
+		store.ProjectField{ID: "points", Key: "points", Name: "筛选输入", Kind: "number"},
+		store.ProjectField{ID: "computed", Key: "computed", Name: "筛选公式", Kind: "formula", Formula: &store.FormulaDefinition{
 			ResultKind: "number", Expression: store.FormulaExpression{Op: "field", FieldID: "points"},
 		}},
 	), kind("issue-local", "issue", "effort-a", "points", "computed"), protectedKind)
 	second := makeProject("排序字段同名与不兼容", append(slices.Clone(scalars),
-		store.SpaceField{ID: "effort-b", Key: "effort", Name: "预算", Kind: "number"},
-		store.SpaceField{ID: "text-effort", Key: "text-effort", Name: "文字预算", Kind: "text"},
+		store.ProjectField{ID: "effort-b", Key: "effort", Name: "预算", Kind: "number"},
+		store.ProjectField{ID: "text-effort", Key: "text-effort", Name: "文字预算", Kind: "text"},
 	), kind("task-local", "task", "effort-b"), kind("text-local", "other", "text-effort"))
 	create := func(project store.Project, id, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()

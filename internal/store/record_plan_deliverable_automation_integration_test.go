@@ -15,14 +15,14 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	must(t, err)
 	configuration := nodeFlowConfiguration()
 	configuration.Types = append(configuration.Types,
-		store.SpaceType{ID: "trigger", Key: "trigger", Name: "触发项"},
-		store.SpaceType{ID: "artifact", Key: "artifact", Name: "受限交付件",
+		store.ProjectWorkItemType{ID: "trigger", Key: "trigger", Name: "触发项"},
+		store.ProjectWorkItemType{ID: "artifact", Key: "artifact", Name: "受限交付件",
 			ActionPolicy: &store.WorkItemActionPolicy{Create: &store.WorkItemActionRule{}}},
 	)
-	configuration.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{
-		Generate: []store.SpacePlanDeliverableGeneration{{ID: "packet", TargetTypeID: "artifact", Title: "自动化交付物"}},
+	configuration.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{
+		Generate: []store.ProjectPlanDeliverableGeneration{{ID: "packet", TargetTypeID: "artifact", Title: "自动化交付物"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化交付物权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))

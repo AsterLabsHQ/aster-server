@@ -15,11 +15,11 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "自定义任务与表单")
 	must(t, err)
-	publish := func(config store.SpaceConfiguration) definitionVersion {
+	publish := func(config store.ProjectDefinition) definitionVersion {
 		t.Helper()
-		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+		saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
@@ -138,7 +138,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		t.Fatal("ordinary project editor received a restricted review field value")
 	}
 
-	newDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	newDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	newDraft.Workflows[1].InitialStatusID = "review-queue-v2"
 	newDraft.Workflows[1].Statuses[0].ID = "review-queue-v2"
@@ -149,7 +149,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		}
 	}
 	v2 := publish(newDraft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
 	updatedDetail, err := repo.RecordDetailForm(ctx, reviewer, project.ID, qa.ID)
 	must(t, err)
@@ -180,46 +180,46 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 }
 
-func customTaskFormConfiguration() store.SpaceConfiguration {
-	return store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+func customTaskFormConfiguration() store.ProjectDefinition {
+	return store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "deliverable", Key: "deliverable", Name: "交付件"},
 			{ID: "build-task", Key: "build-task", Name: "实施子任务", IsTask: true,
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "build-hours", Required: true, DefaultValue: json.RawMessage("8")}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "build-hours", Required: true, DefaultValue: json.RawMessage("8")}},
 				RoleIDs:       []string{"builder"}, WorkflowIDs: []string{"build-flow"}, DefaultWorkflowID: "build-flow", CreateFormID: "build-create"},
 			{ID: "qa-task", Key: "qa-task", Name: "审验子任务", IsTask: true,
-				FieldBindings: []store.SpaceFieldBinding{
+				FieldBindings: []store.ProjectFieldBinding{
 					{FieldID: "evidence-needed", DefaultValue: json.RawMessage("true")},
 					{FieldID: "finding", ReadRoleIDs: []string{"reviewer"}, WriteRoleIDs: []string{"reviewer"}},
 				}, RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow", CreateFormID: "qa-create",
-				DetailFormID: "qa-detail", DetailFormVariants: []store.SpaceDetailFormVariant{{FormID: "qa-detail-reviewer", RoleIDs: []string{"reviewer"}}}},
+				DetailFormID: "qa-detail", DetailFormVariants: []store.ProjectDetailFormVariant{{FormID: "qa-detail-reviewer", RoleIDs: []string{"reviewer"}}}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "build-hours", Key: "build-hours", Name: "工时", Kind: "number"},
 			{ID: "evidence-needed", Key: "evidence-needed", Name: "是否需要证据", Kind: "boolean"},
 			{ID: "finding", Key: "finding", Name: "审验发现", Kind: "text"},
 		},
-		Roles: []store.SpaceRole{{ID: "builder", Key: "builder", Name: "实施人"}, {ID: "reviewer", Key: "reviewer", Name: "审验人"}},
-		Workflows: []store.SpaceWorkflow{
+		Roles: []store.ProjectRoleDefinition{{ID: "builder", Key: "builder", Name: "实施人"}, {ID: "reviewer", Key: "reviewer", Name: "审验人"}},
+		Workflows: []store.ProjectWorkflow{
 			{ID: "build-flow", Key: "build-flow", Name: "实施节点流", InitialStatusID: "build-queue", Statuses: []store.WorkflowStatus{
 				{ID: "build-queue", Name: "待实施", Category: "todo"}, {ID: "build-active", Name: "实施中", Category: "in_progress"},
 				{ID: "build-finished", Name: "已实施", Category: "done"},
-			}, NodeFlow: &store.SpaceNodeFlow{StartNodeID: "implement", InProgressStatusID: "build-active", CompletedStatusID: "build-finished",
-				Nodes: []store.SpaceWorkflowNode{{ID: "implement", Name: "实施", Completion: "any", RoleIDs: []string{"builder"}}}}},
+			}, NodeFlow: &store.ProjectNodeFlow{StartNodeID: "implement", InProgressStatusID: "build-active", CompletedStatusID: "build-finished",
+				Nodes: []store.ProjectWorkflowNode{{ID: "implement", Name: "实施", Completion: "any", RoleIDs: []string{"builder"}}}}},
 			{ID: "review-flow", Key: "review-flow", Name: "审验状态流", InitialStatusID: "review-queue", Statuses: []store.WorkflowStatus{
 				{ID: "review-queue", Name: "待审验", Category: "todo"}, {ID: "reviewed", Name: "已审验", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "review-queue", To: "reviewed", RoleIDs: []string{"reviewer"}}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "review-queue", To: "reviewed", RoleIDs: []string{"reviewer"}}}},
 		},
-		Forms: []store.SpaceForm{
+		Forms: []store.ProjectForm{
 			{ID: "build-create", Key: "build-create", Name: "实施创建表单", TypeID: "build-task", Context: "create",
-				Fields: []store.SpaceFormField{{FieldID: "build-hours", Required: true}}},
+				Fields: []store.ProjectFormField{{FieldID: "build-hours", Required: true}}},
 			{ID: "qa-create", Key: "qa-create", Name: "审验创建表单", TypeID: "qa-task", Context: "create", RequiredRoleIDs: []string{"reviewer"},
-				Fields: []store.SpaceFormField{{FieldID: "evidence-needed"},
-					{FieldID: "finding", RequiredWhen: &store.SpaceFormCondition{FieldID: "evidence-needed", Equals: json.RawMessage("true")}}}},
+				Fields: []store.ProjectFormField{{FieldID: "evidence-needed"},
+					{FieldID: "finding", RequiredWhen: &store.ProjectFormCondition{FieldID: "evidence-needed", Equals: json.RawMessage("true")}}}},
 			{ID: "qa-detail", Key: "qa-detail", Name: "审验详情", TypeID: "qa-task", Context: "detail",
-				Fields: []store.SpaceFormField{{FieldID: "evidence-needed"}}},
+				Fields: []store.ProjectFormField{{FieldID: "evidence-needed"}}},
 			{ID: "qa-detail-reviewer", Key: "qa-detail-reviewer", Name: "审验人详情", TypeID: "qa-task", Context: "detail",
-				Fields: []store.SpaceFormField{{FieldID: "evidence-needed"}, {FieldID: "finding"}}},
+				Fields: []store.ProjectFormField{{FieldID: "evidence-needed"}, {FieldID: "finding"}}},
 		},
 	}
 }

@@ -55,7 +55,7 @@ func (s *Store) PanoramaMetricChartRecycleBin(ctx context.Context, actor Princip
 	if err != nil {
 		return PanoramaMetricChartRecycleBinPage{}, err
 	}
-	page := PanoramaMetricChartRecycleBinPage{Items: spaceList(items)}
+	page := PanoramaMetricChartRecycleBinPage{Items: sliceOrEmpty(items)}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]

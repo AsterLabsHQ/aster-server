@@ -20,24 +20,24 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, prefix+" 来源")
 		must(t, err)
-		fields := []store.SpaceField{
+		fields := []store.ProjectField{
 			{ID: prefix + "-estimate", Key: prefix + "-estimate", Name: "预计工时", Kind: "number"},
 			{ID: prefix + "-phase", Key: prefix + "-phase", Name: "处理阶段", Kind: "select",
 				Options: []store.Option{{ID: prefix + "-queued", Label: "待处理"}, {ID: prefix + "-done", Label: "已完成"}}},
 			{ID: prefix + "-description", Key: prefix + "-description", Name: "说明", Kind: "text"},
 			{ID: prefix + "-secret", Key: prefix + "-secret", Name: "内部备注", Kind: "text"},
 		}
-		kind := store.SpaceType{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}}
+		kind := store.ProjectWorkItemType{ID: "work", Key: "work", Name: "工作项", RoleIDs: []string{"review"}}
 		if participants {
 			kind.Visibility = "participants"
 		}
 		for _, field := range fields {
-			kind.FieldBindings = append(kind.FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
+			kind.FieldBindings = append(kind.FieldBindings, store.ProjectFieldBinding{FieldID: field.ID})
 		}
 		kind.FieldBindings[3].ReadRoleIDs = []string{"review"}
-		draft := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{kind}, Fields: fields,
-			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}}}
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
+		draft := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{kind}, Fields: fields,
+			Roles: []store.ProjectRoleDefinition{{ID: "review", Key: "review", Name: "评审"}}}
+		release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, result.ID, reader.MemberID, "viewer")

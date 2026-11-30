@@ -31,7 +31,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	alternate.NodeFlow = &alternateGraph
 	config.Workflows = append(config.Workflows, alternate)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, alternate.ID)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "负责人各自填写排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -192,12 +192,12 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 
 	// Publishing a new mode affects new work items, but the live action policy
 	// still governs writes to an existing item with an older workflow snapshot.
-	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = ""
 	nextDraft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	retained := read(first)
 	if retained.ConfiguredMode != store.NodeScheduleModePerPerson || retained.CanEditOwn || retained.CanChangeMode {

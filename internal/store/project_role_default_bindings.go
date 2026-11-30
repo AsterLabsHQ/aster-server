@@ -146,12 +146,12 @@ func loadProjectRoleDefaultBindings(ctx context.Context, tx *sql.Tx, tenantID, p
 	return result, nil
 }
 
-func projectRoleDefaultKeyLimits(definition *SpaceConfiguration) map[string]int {
+func projectRoleDefaultKeyLimits(definition *ProjectDefinition) map[string]int {
 	limits := make(map[string]int)
 	if definition == nil {
 		return limits
 	}
-	roles := indexBy(definition.Roles, func(role SpaceRole) string { return role.ID })
+	roles := indexBy(definition.Roles, func(role ProjectRoleDefinition) string { return role.ID })
 	for _, kind := range definition.Types {
 		for _, rule := range kind.RoleDefaultRules {
 			if !roles[rule.RoleID].Multiple {

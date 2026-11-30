@@ -1,0 +1,123 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestProjectNodeResourcesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
+	source, err := repo.CreateSpace(ctx, owner, "审核资源库")
+	must(t, err)
+	_, err = repo.SetSpaceMember(ctx, owner, source.ID, editor.MemberID, "member")
+	must(t, err)
+
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+		Name: "审核流程资源模板", SpaceID: source.ID, DraftOnly: true,
+	})
+	must(t, err)
+	definition := recordFlowTestConfiguration()
+	definition.Workflows[0] = resourceNodeWorkflow("ordinary", "first-review", "常规审核")
+	definition.Workflows[1] = resourceNodeWorkflow("hotfix", "escalated-review", "紧急审核")
+	rule := store.ProjectNodeScheduleRule{
+		SourceNodeID: "first-review", TargetNodeID: "finish-review", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 2,
+	}
+	ordinary := definition.Workflows[0].NodeFlow
+	ordinary.Nodes = append(ordinary.Nodes, store.ProjectWorkflowNode{
+		ID: rule.TargetNodeID, Name: "归档审核", Completion: "any", RoleIDs: []string{"developer"},
+	})
+	ordinary.Edges = append(ordinary.Edges, store.ProjectNodeEdge{From: rule.SourceNodeID, To: rule.TargetNodeID})
+	ordinary.ScheduleRules = []store.ProjectNodeScheduleRule{rule}
+	definition.NodeResources = []store.ProjectNodeResource{{ID: "review", Key: "review", Name: "共享审核节点", Completion: "all", RoleIDs: []string{"qa"}, FormID: "qa-form"}}
+	invalidResourceDuration, invalidNodeDuration := 0, 367
+	definition.NodeResources[0].BaseDurationWorkdays = &invalidResourceDuration
+	_, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: 1, Name: template.Name, Definition: &definition,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_node_base_duration")
+	firstDuration := 3
+	definition.NodeResources[0].BaseDurationWorkdays = &firstDuration
+	standalone := &definition.Workflows[1].NodeFlow.Nodes[0]
+	standalone.ResourceID, standalone.BaseDurationWorkdays = "", &invalidNodeDuration
+	_, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: 1, Name: template.Name, Definition: &definition,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_node_base_duration")
+	standalone.ResourceID, standalone.BaseDurationWorkdays = "review", nil
+	save := func(revision int64) store.ProjectTemplateDraft {
+		t.Helper()
+		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+			DraftRevision: revision, Name: template.Name, Definition: &definition,
+		})
+		must(t, err)
+		return draft
+	}
+	publish := func(draft store.ProjectTemplateDraft) store.ProjectTemplateRelease {
+		t.Helper()
+		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		must(t, err)
+		return release
+	}
+	assertNode := func(config store.ProjectDefinition, workflowID, name, sharedID, completion, roleID, formID string, duration int) {
+		t.Helper()
+		for _, workflow := range config.Workflows {
+			if workflow.ID != workflowID {
+				continue
+			}
+			node := workflow.NodeFlow.Nodes[0]
+			if node.Name != name || node.ResourceID != sharedID || node.Completion != completion || node.FormID != formID ||
+				!slices.Equal(node.RoleIDs, []string{roleID}) || node.BaseDurationWorkdays == nil || *node.BaseDurationWorkdays != duration {
+				t.Fatalf("unexpected linked node after edit/projection: %+v", node)
+			}
+			return
+		}
+		t.Fatalf("workflow %q was omitted", workflowID)
+	}
+
+	definition.NodeResources[0].RoleIDs = []string{"undefined-role"}
+	draft := save(1)
+	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
+	must(t, err)
+	if preview.CanPublish || !slices.ContainsFunc(preview.Issues, func(issue store.TemplatePublicationIssue) bool {
+		return issue.Code == "invalid_project_node_resource" && issue.Location != nil &&
+			issue.Location.Section == "nodeResources" && issue.Location.ID == "review"
+	}) {
+		t.Fatalf("publication did not locate an invalid resource: %+v", preview.Issues)
+	}
+
+	definition.NodeResources[0].RoleIDs = []string{"qa"}
+	draft = save(draft.DraftRevision)
+	assertNode(*draft.Definition, "ordinary", "常规审核", "review", "all", "qa", "qa-form", firstDuration)
+	assertNode(*draft.Definition, "hotfix", "紧急审核", "review", "all", "qa", "qa-form", firstDuration)
+	first := publish(draft)
+	limited, err := repo.TemplateRelease(ctx, editor, template.ID, first.Revision)
+	must(t, err)
+	if len(limited.Definition.NodeResources) != 0 {
+		t.Fatalf("space member received the authoring library: %+v", limited.Definition.NodeResources)
+	}
+	assertNode(*limited.Definition, "ordinary", "常规审核", "", "all", "qa", "qa-form", firstDuration)
+
+	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+		Name: "采用首个审核模板", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
+	})
+	must(t, err)
+	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "旧流程实例", TypeID: "issue"}, "")
+	must(t, err)
+}
+
+func resourceNodeWorkflow(workflowID, nodeID, name string) store.ProjectWorkflow {
+	return store.ProjectWorkflow{ID: workflowID, Key: workflowID, Name: name, InitialStatusID: "todo",
+		Statuses: []store.WorkflowStatus{
+			{ID: "todo", Name: "待审核", Category: "todo"}, {ID: "active", Name: "审核中", Category: "in_progress"},
+			{ID: "closed", Name: "已审核", Category: "done"},
+		}, NodeFlow: &store.ProjectNodeFlow{
+			StartNodeID: nodeID, InProgressStatusID: "active", CompletedStatusID: "closed",
+			Nodes: []store.ProjectWorkflowNode{{ID: nodeID, ResourceID: "review", Name: name, Completion: "any", RoleIDs: []string{"developer"}}},
+		}}
+}

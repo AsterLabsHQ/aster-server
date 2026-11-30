@@ -8,13 +8,13 @@ import (
 )
 
 func TestTemplateSimulationUsesIndependentNodeAssignees(t *testing.T) {
-	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &SpaceNodeFlow{
+	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &ProjectNodeFlow{
 		StartNodeID: "intake", InProgressStatusID: "doing", CompletedStatusID: "done",
-		Nodes: []SpaceWorkflowNode{
+		Nodes: []ProjectWorkflowNode{
 			{ID: "intake", Completion: "any", AssigneeMode: NodeAssigneeModeDirect},
 			{ID: "review", Completion: "all", AssigneeMode: NodeAssigneeModeRoleScope, RoleIDs: []string{"reviewers"}},
 		},
-		Edges: []SpaceNodeEdge{{From: "intake", To: "review"}},
+		Edges: []ProjectNodeEdge{{From: "intake", To: "review"}},
 	}}
 	roles := map[string][]string{"reviewers": {"alice", "bob", "excluded"}}
 	assignments := map[string][]string{"intake": {"outsider"}, "review": {"alice", "bob"}}
@@ -45,15 +45,15 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 	flow := recordFlowSnapshot{
 		InitialStatusID: "todo",
 		Forms:           map[string]*RecordTransitionForm{"review": {ID: "review", Fields: []Field{choice}}},
-		NodeFlow: &SpaceNodeFlow{
+		NodeFlow: &ProjectNodeFlow{
 			StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
-			Nodes: []SpaceWorkflowNode{
+			Nodes: []ProjectWorkflowNode{
 				{ID: "review", Completion: "all", RoleIDs: []string{"lead", "reviewer"}, FormID: "review", RequireActualWorkTime: true},
 				{ID: "strict", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"review"}},
 				{ID: "basic", Completion: "any", RoleIDs: []string{"reviewer"}},
 			},
-			Edges: []SpaceNodeEdge{
-				{From: "review", To: "strict", Condition: &SpaceNodeCondition{FieldID: choice.ID, Equals: json.RawMessage("true")}},
+			Edges: []ProjectNodeEdge{
+				{From: "review", To: "strict", Condition: &ProjectNodeCondition{FieldID: choice.ID, Equals: json.RawMessage("true")}},
 				{From: "review", To: "basic", Otherwise: true},
 			},
 		},
@@ -132,13 +132,13 @@ func TestTemplateSimulationUsesSubmissionOnlyValuesForBranch(t *testing.T) {
 	field := Field{ID: "flag", Kind: "boolean", Required: true}
 	flow := recordFlowSnapshot{InitialStatusID: "todo", Forms: map[string]*RecordTransitionForm{
 		"review": {ID: "review", Fields: []Field{{ID: field.ID, Kind: field.Kind}}},
-	}, NodeFlow: &SpaceNodeFlow{StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
-		Nodes: []SpaceWorkflowNode{
+	}, NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
+		Nodes: []ProjectWorkflowNode{
 			{ID: "review", Completion: "any", RoleIDs: []string{"reviewer"}, FormID: "review"},
 			{ID: "match", Completion: "any", RoleIDs: []string{"reviewer"}},
 			{ID: "fallback", Completion: "any", RoleIDs: []string{"reviewer"}},
-		}, Edges: []SpaceNodeEdge{
-			{From: "review", To: "match", Condition: &SpaceNodeCondition{FieldID: field.ID, Equals: json.RawMessage("true")}},
+		}, Edges: []ProjectNodeEdge{
+			{From: "review", To: "match", Condition: &ProjectNodeCondition{FieldID: field.ID, Equals: json.RawMessage("true")}},
 			{From: "review", To: "fallback", Otherwise: true},
 		},
 	}}
@@ -157,16 +157,16 @@ func TestTemplateSimulationUsesSubmissionOnlyValuesForBranch(t *testing.T) {
 }
 
 func TestTemplateSimulationHonorsAuthoredNodeDependencies(t *testing.T) {
-	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &SpaceNodeFlow{
+	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &ProjectNodeFlow{
 		StartNodeID: "start", InProgressStatusID: "doing", CompletedStatusID: "done",
-		Nodes: []SpaceWorkflowNode{
+		Nodes: []ProjectWorkflowNode{
 			{ID: "start", Completion: "any", RoleIDs: []string{"role"}},
 			{ID: "verify", Completion: "any", RoleIDs: []string{"role"}},
 			{ID: "review", Completion: "any", RoleIDs: []string{"role"}},
 			{ID: "release", Completion: "any", RoleIDs: []string{"role"}},
 		},
-		Edges: []SpaceNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "review"}, {From: "start", To: "release"}},
-		ActivityDependencies: []SpaceNodeActivityDependency{
+		Edges: []ProjectNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "review"}, {From: "start", To: "release"}},
+		ActivityDependencies: []ProjectNodeActivityDependency{
 			{TargetNodeID: "review", PredecessorNodeID: "verify", Kind: taskDependencyFinishToStart},
 			{TargetNodeID: "release", PredecessorNodeID: "review", Kind: taskDependencyFinishToFinish},
 		},

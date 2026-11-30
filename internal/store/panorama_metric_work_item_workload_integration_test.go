@@ -33,9 +33,9 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	config.Roles[0].Multiple = true
 	const windowID, estimateID = "planning-window", "planning-minutes"
 	config.Fields = append(config.Fields,
-		store.SpaceField{ID: windowID, Key: windowID, Name: "交付区间", Kind: "date_range"},
-		store.SpaceField{ID: estimateID, Key: estimateID, Name: "工作量分钟", Kind: "number"})
-	statusFlow := store.SpaceWorkflow{ID: "release-status", Key: "release-status", Name: "状态流程", InitialStatusID: "todo",
+		store.ProjectField{ID: windowID, Key: windowID, Name: "交付区间", Kind: "date_range"},
+		store.ProjectField{ID: estimateID, Key: estimateID, Name: "工作量分钟", Kind: "number"})
+	statusFlow := store.ProjectWorkflow{ID: "release-status", Key: "release-status", Name: "状态流程", InitialStatusID: "todo",
 		Statuses: []store.WorkflowStatus{{ID: "todo", Name: "待开始", Category: "todo"}}}
 	mixedFlow := config.Workflows[0]
 	mixedFlow.ID, mixedFlow.Key, mixedFlow.Name = "release-nodes", "release-nodes", "节点流程"
@@ -48,8 +48,8 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	config.Workflows = append(config.Workflows, statusFlow, mixedFlow)
 	teamRule := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	overall := &store.WorkItemOverallSchedule{DateRangeFieldID: windowID, EstimateFieldID: estimateID, RoleIDs: []string{"lead", "developer", "qa"}}
-	statusType := store.SpaceType{ID: "release", Key: "release", Name: "发布事项", ActionPolicy: teamRule, OverallSchedule: overall,
-		FieldBindings: []store.SpaceFieldBinding{{FieldID: windowID}, {FieldID: estimateID}, {FieldID: "extended"}},
+	statusType := store.ProjectWorkItemType{ID: "release", Key: "release", Name: "发布事项", ActionPolicy: teamRule, OverallSchedule: overall,
+		FieldBindings: []store.ProjectFieldBinding{{FieldID: windowID}, {FieldID: estimateID}, {FieldID: "extended"}},
 		RoleIDs:       []string{"lead", "developer", "qa"}, WorkflowIDs: []string{statusFlow.ID, mixedFlow.ID}, DefaultWorkflowID: statusFlow.ID}
 	privateType := statusType
 	privateType.ID, privateType.Key, privateType.Name = "private-release", "private-release", "保密发布"
@@ -57,18 +57,18 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	privateType.FieldBindings[1].ReadGroupIDs = []string{privateGroup.ID}
 	privateType.WorkflowIDs = []string{statusFlow.ID}
 	config.Types = append(config.Types, statusType, privateType,
-		store.SpaceType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true, ActionPolicy: teamRule},
-		store.SpaceType{ID: "unshared-task", Key: "unshared-task", Name: "个人任务", IsTask: true})
+		store.ProjectWorkItemType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true, ActionPolicy: teamRule},
+		store.ProjectWorkItemType{ID: "unshared-task", Key: "unshared-task", Name: "个人任务", IsTask: true})
 	overall.EstimateFieldID = windowID
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_overall_schedule")
 	overall.EstimateFieldID = estimateID
-	statusTypeIndex := slices.IndexFunc(config.Types, func(kind store.SpaceType) bool { return kind.ID == statusType.ID })
+	statusTypeIndex := slices.IndexFunc(config.Types, func(kind store.ProjectWorkItemType) bool { return kind.ID == statusType.ID })
 	config.Types[statusTypeIndex].IsTask = true
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_overall_schedule")
 	config.Types[statusTypeIndex].IsTask = false
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{Name: "带整体排期的项目模板", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{

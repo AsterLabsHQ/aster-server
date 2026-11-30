@@ -26,7 +26,7 @@ func resolvePanoramaPlanningTeamMembers(ctx context.Context, tx *sql.Tx, actor P
 	if actor.IsApplication() {
 		return nil, "", applicationOperationForbidden()
 	}
-	if !validSpaceIDs(teamIDs, 20) || slices.ContainsFunc(teamIDs, func(id string) bool { return !validPlanningTeamID(id) }) || homeSpaceID == "" {
+	if !validDefinitionIDs(teamIDs, 20) || slices.ContainsFunc(teamIDs, func(id string) bool { return !validPlanningTeamID(id) }) || homeSpaceID == "" {
 		return nil, "", planningTeamUnavailable()
 	}
 	if _, err := spaceAccess(ctx, tx, actor, homeSpaceID, false); err != nil {

@@ -14,31 +14,31 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const automaticID = "auto-check"
-	createProject := func(name string, config store.SpaceConfiguration) store.Project {
+	createProject := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
 		config.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
-	sourceConfig := sampleSpaceConfiguration()
-	sourceConfig.Workflows[0].Transitions = append(sourceConfig.Workflows[0].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
+	sourceConfig := sampleProjectDefinition()
+	sourceConfig.Workflows[0].Transitions = append(sourceConfig.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
 	source := createProject("自动节点触发来源", sourceConfig)
-	config := sampleSpaceConfiguration()
+	config := sampleProjectDefinition()
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, "node-flow")
-	config.Workflows = append(config.Workflows, store.SpaceWorkflow{ID: "node-flow", Key: "node-flow", Name: "自动接收流程", InitialStatusID: "draft",
+	config.Workflows = append(config.Workflows, store.ProjectWorkflow{ID: "node-flow", Key: "node-flow", Name: "自动接收流程", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"},
 			{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "已完成", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []store.SpaceWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.ProjectWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
 				{ID: automaticID, Name: "自动接收", Completion: "automatic"},
 				{ID: "verify", Name: "验证前置条件", RoleIDs: []string{"qa"}},
 				{ID: "review", Name: "人工复核", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{automaticID}}},
-			Edges:                []store.SpaceNodeEdge{{From: "prepare", To: automaticID}, {From: "prepare", To: "verify"}, {From: automaticID, To: "review"}},
-			ActivityDependencies: []store.SpaceNodeActivityDependency{{TargetNodeID: automaticID, PredecessorNodeID: "verify", Kind: "finish_to_finish"}},
+			Edges:                []store.ProjectNodeEdge{{From: "prepare", To: automaticID}, {From: "prepare", To: "verify"}, {From: automaticID, To: "review"}},
+			ActivityDependencies: []store.ProjectNodeActivityDependency{{TargetNodeID: automaticID, PredecessorNodeID: "verify", Kind: "finish_to_finish"}},
 		}})
 	target := createProject("自动节点触发接收", config)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{

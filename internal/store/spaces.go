@@ -195,7 +195,7 @@ func (s *Store) SpaceMemberCandidates(ctx context.Context, actor Principal, spac
 
 func (s *Store) SetSpaceMember(ctx context.Context, actor Principal, spaceID, memberID, role string) (SpaceMember, error) {
 	if role != "admin" && role != "member" {
-		return SpaceMember{}, invalid("invalid_space_role", "请选择空间管理员或成员")
+		return SpaceMember{}, invalid("invalid_project_role_definition", "请选择空间管理员或成员")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -203,7 +203,7 @@ type crossSpaceLinkSelection struct {
 }
 
 func crossSpaceLinkItems(ctx context.Context, tx *sql.Tx, actor Principal, anchor crossSpaceLinkRecord,
-	selection crossSpaceLinkSelection, afterID string, limit int, source *SpaceDetailRelatedViewSource) ([]CrossSpaceRecordLink, error) {
+	selection crossSpaceLinkSelection, afterID string, limit int, source *ProjectDetailRelatedViewSource) ([]CrossSpaceRecordLink, error) {
 	projects, identity, member := crossSpaceAccessibleProjects(actor)
 	args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, afterID, anchor.flowKey,
 		limit, selection.relationID, selection.direction}

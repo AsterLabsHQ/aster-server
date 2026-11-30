@@ -15,14 +15,14 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "停用周期自动化目标")
 	must(t, err)
-	definition := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "source", Key: "source", Name: "源事项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "eligible"}}},
+	definition := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
+			{ID: "source", Key: "source", Name: "源事项", FieldBindings: []store.ProjectFieldBinding{{FieldID: "eligible"}}},
 			{ID: "target", Key: "target", Name: "目标工作项"},
 		},
-		Fields: []store.SpaceField{{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"}},
+		Fields: []store.ProjectField{{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "周期自动化验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -61,13 +61,13 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	}
 	publish := func(disabled bool) {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+		draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		draft.Types[1].Disabled = disabled
-		next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		next := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 		config, err := repo.Config(ctx, admin, project.ID)
 		must(t, err)
-		_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, next.Revision)
+		_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, next.Revision)
 		must(t, err)
 	}
 	check(false)

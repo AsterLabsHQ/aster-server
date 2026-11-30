@@ -31,69 +31,69 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		{ID: "accepted", Name: "完成", Category: "done"},
 	}
 	proofStatuses := []store.WorkflowStatus{statuses[0], statuses[2]}
-	nodeWorkflow := func(id, name, start string, nodes []store.SpaceWorkflowNode, edges []store.SpaceNodeEdge) store.SpaceWorkflow {
-		return store.SpaceWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "pending", Statuses: statuses,
-			NodeFlow: &store.SpaceNodeFlow{StartNodeID: start, InProgressStatusID: "active", CompletedStatusID: "accepted", Nodes: nodes, Edges: edges}}
+	nodeWorkflow := func(id, name, start string, nodes []store.ProjectWorkflowNode, edges []store.ProjectNodeEdge) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "pending", Statuses: statuses,
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: start, InProgressStatusID: "active", CompletedStatusID: "accepted", Nodes: nodes, Edges: edges}}
 	}
-	manual := func(id, name string, returnNodes ...string) store.SpaceWorkflowNode {
-		return store.SpaceWorkflowNode{ID: id, Name: name, Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: returnNodes}
+	manual := func(id, name string, returnNodes ...string) store.ProjectWorkflowNode {
+		return store.ProjectWorkflowNode{ID: id, Name: name, Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: returnNodes}
 	}
-	automatic := func(generated ...store.SpacePlanDeliverableGeneration) store.SpaceWorkflowNode {
-		return store.SpaceWorkflowNode{ID: proofNode, Name: "交付物齐备", Completion: "automatic", AutoCompleteOnDeliverables: true,
-			PlanDeliverables: &store.SpacePlanDeliverables{Generate: generated}}
+	automatic := func(generated ...store.ProjectPlanDeliverableGeneration) store.ProjectWorkflowNode {
+		return store.ProjectWorkflowNode{ID: proofNode, Name: "交付物齐备", Completion: "automatic", AutoCompleteOnDeliverables: true,
+			PlanDeliverables: &store.ProjectPlanDeliverables{Generate: generated}}
 	}
-	parallelNodes := []store.SpaceWorkflowNode{manual("prepare", "准备材料")}
-	var parallelEdges []store.SpaceNodeEdge
+	parallelNodes := []store.ProjectWorkflowNode{manual("prepare", "准备材料")}
+	var parallelEdges []store.ProjectNodeEdge
 	for _, id := range []string{"proof-a", "proof-b", "proof-c"} {
-		node := automatic(store.SpacePlanDeliverableGeneration{ID: id, TargetTypeID: "artifact", WorkflowID: "instant-artifact-flow", Title: id, RequireCompletion: true})
+		node := automatic(store.ProjectPlanDeliverableGeneration{ID: id, TargetTypeID: "artifact", WorkflowID: "instant-artifact-flow", Title: id, RequireCompletion: true})
 		node.ID, node.Name = id, id
 		parallelNodes = append(parallelNodes, node)
-		parallelEdges = append(parallelEdges, store.SpaceNodeEdge{From: "prepare", To: id})
+		parallelEdges = append(parallelEdges, store.ProjectNodeEdge{From: "prepare", To: id})
 	}
 	parallelFlow := nodeWorkflow("parallel-flow", "并行交付", "prepare", parallelNodes, parallelEdges)
-	parallelFlow.NodeFlow.ActivityDependencies = []store.SpaceNodeActivityDependency{
+	parallelFlow.NodeFlow.ActivityDependencies = []store.ProjectNodeActivityDependency{
 		{TargetNodeID: "proof-a", PredecessorNodeID: "proof-b", Kind: "finish_to_finish"},
 	}
-	configuration := store.SpaceConfiguration{
+	configuration := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "review", Key: "review", Name: "评审事项", Visibility: "participants", RoleIDs: []string{"lead"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "needs-evidence"}}, WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow"},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "needs-evidence"}}, WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow"},
 			{ID: "instant-review", Key: "instant-review", Name: "即时评审", WorkflowIDs: []string{"instant-review-flow"}, DefaultWorkflowID: "instant-review-flow"},
 			{ID: "artifact", Key: "artifact", Name: "交付证据", WorkflowIDs: []string{"artifact-flow", "instant-artifact-flow"}, DefaultWorkflowID: "artifact-flow"},
 			{ID: "parallel-task", Key: "parallel-task", Name: "并行交付任务", IsTask: true, RoleIDs: []string{"lead"},
 				WorkflowIDs: []string{parallelFlow.ID}, DefaultWorkflowID: parallelFlow.ID,
-				PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{{
+				PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 					ID: "task-proof", TargetTypeID: "artifact", Title: "全任务交付证据", RequireCompletion: true,
 				}}}},
 		},
-		Fields: []store.SpaceField{{ID: "needs-evidence", Key: "needs_evidence", Name: "是否走证据复核节点", Kind: "boolean"}},
-		Roles:  []store.SpaceRole{{ID: "lead", Key: "lead", Name: "负责人"}},
-		Workflows: []store.SpaceWorkflow{
-			nodeWorkflow("review-flow", "评审流程", "prepare", []store.SpaceWorkflowNode{
+		Fields: []store.ProjectField{{ID: "needs-evidence", Key: "needs_evidence", Name: "是否走证据复核节点", Kind: "boolean"}},
+		Roles:  []store.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
+		Workflows: []store.ProjectWorkflow{
+			nodeWorkflow("review-flow", "评审流程", "prepare", []store.ProjectWorkflowNode{
 				manual("prepare", "准备材料"),
 				automatic(
-					store.SpacePlanDeliverableGeneration{ID: proofOne, TargetTypeID: "artifact", Title: "必需证据一", RequireCompletion: true},
-					store.SpacePlanDeliverableGeneration{ID: proofTwo, TargetTypeID: "artifact", Title: "必需证据二", RequireCompletion: true},
-					store.SpacePlanDeliverableGeneration{ID: optionalProof, TargetTypeID: "artifact", Title: "可选证据"},
+					store.ProjectPlanDeliverableGeneration{ID: proofOne, TargetTypeID: "artifact", Title: "必需证据一", RequireCompletion: true},
+					store.ProjectPlanDeliverableGeneration{ID: proofTwo, TargetTypeID: "artifact", Title: "必需证据二", RequireCompletion: true},
+					store.ProjectPlanDeliverableGeneration{ID: optionalProof, TargetTypeID: "artifact", Title: "可选证据"},
 				),
 				manual("handoff", "交接", proofNode),
-			}, []store.SpaceNodeEdge{
-				{From: "prepare", To: proofNode, Condition: &store.SpaceNodeCondition{FieldID: "needs-evidence", Equals: json.RawMessage("true")}},
+			}, []store.ProjectNodeEdge{
+				{From: "prepare", To: proofNode, Condition: &store.ProjectNodeCondition{FieldID: "needs-evidence", Equals: json.RawMessage("true")}},
 				{From: "prepare", To: "handoff", Otherwise: true},
 				{From: proofNode, To: "handoff"},
 			}),
-			nodeWorkflow("instant-review-flow", "即时评审流程", proofNode, []store.SpaceWorkflowNode{
-				automatic(store.SpacePlanDeliverableGeneration{ID: instantProof, TargetTypeID: "artifact", WorkflowID: "instant-artifact-flow",
+			nodeWorkflow("instant-review-flow", "即时评审流程", proofNode, []store.ProjectWorkflowNode{
+				automatic(store.ProjectPlanDeliverableGeneration{ID: instantProof, TargetTypeID: "artifact", WorkflowID: "instant-artifact-flow",
 					Title: "从已完成状态创建的证据", RequireCompletion: true}),
 			}, nil),
 			{ID: "artifact-flow", Key: "artifact-flow", Name: "证据状态流", InitialStatusID: "pending", Statuses: proofStatuses,
-				Transitions: []store.SpaceWorkflowTransition{{From: "pending", To: "accepted"}, {From: "accepted", To: "pending"}}},
+				Transitions: []store.ProjectWorkflowTransition{{From: "pending", To: "accepted"}, {From: "accepted", To: "pending"}}},
 			{ID: "instant-artifact-flow", Key: "instant-artifact-flow", Name: "即时证据状态流", InitialStatusID: "accepted", Statuses: []store.WorkflowStatus{statuses[2]}},
 			parallelFlow,
 		},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物状态联动项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
@@ -317,7 +317,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration,
+			DraftRevision: 1, Name: template.Name, Definition: &configuration,
 		})
 		must(t, err)
 		simulated, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{
@@ -355,28 +355,28 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const flowID, nodeID = "proof-flow", "proof-gate"
-	project := func(name string, config store.SpaceConfiguration) store.Project {
+	project := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
 		config.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		item, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return item
 	}
-	source := project("跨空间交付来源", sampleSpaceConfiguration())
-	targetConfig := sampleSpaceConfiguration()
+	source := project("跨空间交付来源", sampleProjectDefinition())
+	targetConfig := sampleProjectDefinition()
 	targetConfig.Types[0].WorkflowIDs = append(targetConfig.Types[0].WorkflowIDs, flowID)
 	targetConfig.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{Creator: true}}
 	targetConfig.Types[1].WorkflowIDs = []string{"regular"}
 	targetConfig.Types[1].DefaultWorkflowID = "regular"
-	targetConfig.Workflows = append(targetConfig.Workflows, store.SpaceWorkflow{ID: flowID, Key: flowID, Name: "交付验收流", InitialStatusID: "open",
+	targetConfig.Workflows = append(targetConfig.Workflows, store.ProjectWorkflow{ID: flowID, Key: flowID, Name: "交付验收流", InitialStatusID: "open",
 		Statuses: []store.WorkflowStatus{{ID: "open", Name: "待开始", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
 			{ID: "done", Name: "已完成", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: nodeID, InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []store.SpaceWorkflowNode{{ID: nodeID, Name: "交付验收", Completion: "automatic", AutoCompleteOnDeliverables: true,
-				PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{{
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: nodeID, InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.ProjectWorkflowNode{{ID: nodeID, Name: "交付验收", Completion: "automatic", AutoCompleteOnDeliverables: true,
+				PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 					ID: "evidence", TargetTypeID: "requirement", Title: "本地验收证据", RequireCompletion: true,
 				}}}}}},
 	})

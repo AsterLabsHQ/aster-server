@@ -30,27 +30,27 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
 	definition.Types[0].FieldBindings[1].ReadGroupIDs = []string{group.ID}
 	definition.Types[0].FieldBindings[1].WriteGroupIDs = []string{group.ID}
 	// Keeping a different type's same field bound must not mask this type's retirement.
-	definition.Types[1].FieldBindings = append(definition.Types[1].FieldBindings, store.SpaceFieldBinding{FieldID: "evidence"})
+	definition.Types[1].FieldBindings = append(definition.Types[1].FieldBindings, store.ProjectFieldBinding{FieldID: "evidence"})
 	for _, id := range []string{"unfilled", "no_form", "late_public"} {
-		definition.Fields = append(definition.Fields, store.SpaceField{ID: id, Key: id, Name: id, Kind: "text"})
+		definition.Fields = append(definition.Fields, store.ProjectField{ID: id, Key: id, Name: id, Kind: "text"})
 	}
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "unfilled", WriteGroupIDs: []string{group.ID}},
-		store.SpaceFieldBinding{FieldID: "no_form", ReadGroupIDs: []string{group.ID}},
-		store.SpaceFieldBinding{FieldID: "late_public", ReadGroupIDs: []string{group.ID}},
+		store.ProjectFieldBinding{FieldID: "unfilled", WriteGroupIDs: []string{group.ID}},
+		store.ProjectFieldBinding{FieldID: "no_form", ReadGroupIDs: []string{group.ID}},
+		store.ProjectFieldBinding{FieldID: "late_public", ReadGroupIDs: []string{group.ID}},
 	)
-	definition.Forms[0].Fields = append(definition.Forms[0].Fields, store.SpaceFormField{FieldID: "unfilled"})
-	definition.Forms = append(definition.Forms, store.SpaceForm{ID: "verify-second", Key: "verify-second", Name: "复核表单", TypeID: "bug",
-		Context: "transition", Fields: []store.SpaceFormField{{FieldID: "unfilled"}},
+	definition.Forms[0].Fields = append(definition.Forms[0].Fields, store.ProjectFormField{FieldID: "unfilled"})
+	definition.Forms = append(definition.Forms, store.ProjectForm{ID: "verify-second", Key: "verify-second", Name: "复核表单", TypeID: "bug",
+		Context: "transition", Fields: []store.ProjectFormField{{FieldID: "unfilled"}},
 	})
 	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
-		store.SpaceWorkflowTransition{From: "closed", To: "open", FormID: "verify-second"})
-	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+		store.ProjectWorkflowTransition{From: "closed", To: "open", FormID: "verify-second"})
+	first := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "带历史定义的项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, inspector.MemberID, "admin")
@@ -80,24 +80,24 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	regular := create("regular", true)
 	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, true)
 	must(t, err)
-	adopt := func(update func(*store.SpaceConfiguration), previous int64) store.ProjectConfig {
+	adopt := func(update func(*store.ProjectDefinition), previous int64) store.ProjectConfig {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
+		draft, err := definitionFixtureDraft(ctx, repo, owner, space.ID)
 		must(t, err)
 		update(&draft)
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		config, err := adoptDefinition(ctx, repo, owner, project.ID, previous, release.Revision)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, draft)
+		config, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, previous, release.Revision)
 		must(t, err)
 		return config
 	}
-	second := adopt(func(draft *store.SpaceConfiguration) {
+	second := adopt(func(draft *store.ProjectDefinition) {
 		for i := range draft.Types[0].FieldBindings {
 			if draft.Types[0].FieldBindings[i].FieldID == "late_public" {
 				draft.Types[0].FieldBindings[i].ReadGroupIDs = nil
 			}
 		}
 	}, start.Revision)
-	current := adopt(func(draft *store.SpaceConfiguration) {
+	current := adopt(func(draft *store.ProjectDefinition) {
 		draft.Types[0].FieldBindings = draft.Types[0].FieldBindings[:1]
 		draft.Forms = nil
 		for i := range draft.Workflows[1].Transitions {
@@ -237,8 +237,8 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	if inactive.Active || !reflect.DeepEqual(verified.Items, inactive.Items) {
 		t.Fatalf("inactivation changed the configuration references: %+v", inactive)
 	}
-	current = adopt(func(draft *store.SpaceConfiguration) {
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "no_form"})
+	current = adopt(func(draft *store.ProjectDefinition) {
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "no_form"})
 	}, current.Revision)
 	if rebound := list(owner, 0, ""); len(rebound.Items) != len(inactive.Items)-1 ||
 		slices.ContainsFunc(rebound.Items, func(ref store.PermissionGroupHistoricalReference) bool { return ref.FieldID == "no_form" }) {

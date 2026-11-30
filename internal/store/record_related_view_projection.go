@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-func projectDetailRelatedRows(ctx context.Context, anchor crossSpaceLinkReadAnchor, definitions []SpaceRelatedViewColumn,
+func projectDetailRelatedRows(ctx context.Context, anchor crossSpaceLinkReadAnchor, definitions []ProjectRelatedViewColumn,
 	rows []detailRelatedRow) ([]RecordRelatedViewItem, []RecordRelatedViewColumn, error) {
 	items, err := projectDetailRelatedSummaries(ctx, anchor, rows)
 	if err != nil {
@@ -26,7 +26,7 @@ func projectDetailRelatedRows(ctx context.Context, anchor crossSpaceLinkReadAnch
 	return items, columns, nil
 }
 
-func relatedViewColumnDescriptor(column SpaceRelatedViewColumn, position int) RecordRelatedViewColumn {
+func relatedViewColumnDescriptor(column ProjectRelatedViewColumn, position int) RecordRelatedViewColumn {
 	if column.Kind == "field" {
 		return RecordRelatedViewColumn{ID: column.ID, Kind: column.Kind, Name: column.Name, Position: position, FieldKind: column.FieldKind}
 	}
@@ -34,7 +34,7 @@ func relatedViewColumnDescriptor(column SpaceRelatedViewColumn, position int) Re
 	return RecordRelatedViewColumn{ID: column.Kind, Kind: column.Kind, Name: name, Position: position}
 }
 
-func configuredRelatedViewColumns(definitions []SpaceRelatedViewColumn) []RecordRelatedViewColumn {
+func configuredRelatedViewColumns(definitions []ProjectRelatedViewColumn) []RecordRelatedViewColumn {
 	columns := make([]RecordRelatedViewColumn, len(definitions))
 	for i, column := range definitions {
 		columns[i] = relatedViewColumnDescriptor(column, i)
@@ -96,7 +96,7 @@ type detailRelatedCells struct {
 	fieldKinds []string
 }
 
-func collectDetailRelatedCells(columns []SpaceRelatedViewColumn, items []RecordRelatedViewItem) detailRelatedCells {
+func collectDetailRelatedCells(columns []ProjectRelatedViewColumn, items []RecordRelatedViewItem) detailRelatedCells {
 	var selected detailRelatedCells
 	for position, item := range items {
 		// When a row matches multiple sources, the first readable mapping in view
@@ -121,7 +121,7 @@ func collectDetailRelatedCells(columns []SpaceRelatedViewColumn, items []RecordR
 	return selected
 }
 
-func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns []SpaceRelatedViewColumn,
+func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns []ProjectRelatedViewColumn,
 	items []RecordRelatedViewItem) (map[string]bool, error) {
 	selected := collectDetailRelatedCells(columns, items)
 	readable := make(map[string]bool)

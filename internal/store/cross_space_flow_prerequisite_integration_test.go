@@ -15,17 +15,17 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	const direction = store.CrossSpaceSyncSourceToTarget
 	const unmet = "cross_space_flow_prerequisite_unmet"
-	project := func(name string, config store.SpaceConfiguration) store.Project {
+	project := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
 		config.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}
-	sourceConfig := sampleSpaceConfiguration()
+	sourceConfig := sampleProjectDefinition()
 	sourceConfig.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "private-origin", Name: "来源隐私",
 		Match: "all", Participants: true, Conditions: []store.WorkItemVisibilityCondition{
 			{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)},
@@ -33,10 +33,10 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	sourceConfig.Workflows[0].Statuses = append(sourceConfig.Workflows[0].Statuses,
 		store.WorkflowStatus{ID: "queued", Name: "待交付", Category: "in_progress"})
 	sourceConfig.Workflows[0].Transitions = append(sourceConfig.Workflows[0].Transitions,
-		store.SpaceWorkflowTransition{From: "open", To: "queued"}, store.SpaceWorkflowTransition{From: "queued", To: "closed"},
-		store.SpaceWorkflowTransition{From: "closed", To: "open"})
-	targetConfig := sampleSpaceConfiguration()
-	targetConfig.Workflows[0].Transitions = append(targetConfig.Workflows[0].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
+		store.ProjectWorkflowTransition{From: "open", To: "queued"}, store.ProjectWorkflowTransition{From: "queued", To: "closed"},
+		store.ProjectWorkflowTransition{From: "closed", To: "open"})
+	targetConfig := sampleProjectDefinition()
+	targetConfig.Workflows[0].Transitions = append(targetConfig.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
 	source, target := project("前置判断来源", sourceConfig), project("前置判断接收", targetConfig)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "状态前置关联", ReverseName: "状态前置来源",

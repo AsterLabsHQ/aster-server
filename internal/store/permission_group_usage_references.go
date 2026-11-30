@@ -31,7 +31,7 @@ func loadPermissionGroupUsageReferences(ctx context.Context, tx *sql.Tx, tenantI
 			WHERE (tenant_id,project_id,revision)=($1,$2,$3)`, tenantID, source.ID, source.Revision).Scan(&snapshot); err != nil {
 			return nil, err
 		}
-		var config SpaceConfiguration
+		var config ProjectDefinition
 		if err := json.Unmarshal(snapshot, &config); err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ type permissionGroupUsageCollector struct {
 	references []PermissionGroupUsageReference
 }
 
-func (c *permissionGroupUsageCollector) addDefinition(definition SpaceConfiguration, modules []Module) {
+func (c *permissionGroupUsageCollector) addDefinition(definition ProjectDefinition, modules []Module) {
 	fieldNames := make(map[string]string, len(definition.Fields))
 	for _, field := range definition.Fields {
 		fieldNames[field.ID] = field.Name

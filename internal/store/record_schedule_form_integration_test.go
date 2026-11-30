@@ -17,12 +17,12 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "private-parent", Key: "private-parent", Name: "受限父项", Visibility: "participants"},
-		store.SpaceType{ID: "locked-parent", Key: "locked-parent", Name: "只读父项",
+		store.ProjectWorkItemType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-parent", Key: "private-parent", Name: "受限父项", Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "locked-parent", Key: "locked-parent", Name: "只读父项",
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
 	)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "表单联动", SpaceID: space.ID}, release.Revision)
 	must(t, err)

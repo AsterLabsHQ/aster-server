@@ -55,16 +55,16 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	const projects, spaces, templates = "/open/v1/projects", "/open/v1/spaces", "/open/v1/templates"
 	const viewID, fallback = "default-deliveries", "固定交付视图"
 	const marker, changedMarker = "private-view-title-marker", "changed-view-title-marker"
-	nameParts := func(prefix string) []store.SpaceRelatedViewNamePart {
-		return []store.SpaceRelatedViewNamePart{{Text: prefix}, {RecordTitle: true}, {Text: " / "}, {FieldID: "phase"},
+	nameParts := func(prefix string) []store.ProjectRelatedViewNamePart {
+		return []store.ProjectRelatedViewNamePart{{Text: prefix}, {RecordTitle: true}, {Text: " / "}, {FieldID: "phase"},
 			{Text: " / "}, {FieldID: "private-review"}}
 	}
-	setTitle := func(config store.SpaceConfiguration, prefix string) store.SpaceConfiguration {
+	setTitle := func(config store.ProjectDefinition, prefix string) store.ProjectDefinition {
 		view := &config.Forms[0].DetailLayout.Tabs[0].RelatedViews[0]
 		view.Name, view.NameTemplate = fallback, nameParts(prefix)
 		return config
 	}
-	assertDefinition := func(config *store.SpaceConfiguration, prefix string) {
+	assertDefinition := func(config *store.ProjectDefinition, prefix string) {
 		t.Helper()
 		if config == nil || len(config.Forms) != 1 || config.Forms[0].DetailLayout == nil ||
 			len(config.Forms[0].DetailLayout.Tabs) != 1 || len(config.Forms[0].DetailLayout.Tabs[0].RelatedViews) == 0 {
@@ -86,7 +86,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	project := createProject("工作项目", "", 0)
 	projectPath := projects + "/" + project.ID
 	definitionDraft := h.definitionDraft(admin, project.ID)
-	saveTitle := func(config store.SpaceConfiguration, prefix string) store.ProjectDefinitionDraft {
+	saveTitle := func(config store.ProjectDefinition, prefix string) store.ProjectDefinitionDraft {
 		t.Helper()
 		draft := definitionDraft.save(setTitle(config, prefix))
 		assertDefinition(&draft.Configuration, prefix)
@@ -167,7 +167,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)
 	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
 		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
-	assertDefinition(preview.SpaceConfiguration, projectV1)
+	assertDefinition(preview.Definition, projectV1)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
 		store.CreateTemplateInput{ProjectID: project.ID, Name: "标题配置模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
@@ -182,17 +182,17 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			map[string]int64{"draftRevision": draft.DraftRevision}, http.StatusOK)
 	}
 	captured := readTemplate()
-	assertDefinition(captured.SpaceConfiguration, projectV1)
+	assertDefinition(captured.Definition, projectV1)
 	templateFirst := publishTemplate(captured)
 	oldTemplateProject := createProject("模板旧版项目", template.ID, templateFirst.Revision)
 	oldTemplateAnchor := createAnchor(oldTemplateProject.ID, "模板交付", marker)
 	assertRuntime(oldTemplateProject.ID, oldTemplateAnchor, allowedAuth, projectV1+"模板交付 / 就绪 / "+marker)
 
 	templateDraft := readTemplate()
-	changed := setTitle(*templateDraft.SpaceConfiguration, templateV2)
+	changed := setTitle(*templateDraft.Definition, templateV2)
 	savedTemplate := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodPut, templatePath, admin,
-		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, SpaceConfiguration: &changed}, http.StatusOK)
-	assertDefinition(savedTemplate.SpaceConfiguration, templateV2)
+		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, Definition: &changed}, http.StatusOK)
+	assertDefinition(savedTemplate.Definition, templateV2)
 	templateSecond := publishTemplate(savedTemplate)
 	newTemplateProject := createProject("模板新版项目", template.ID, templateSecond.Revision)
 	assertRuntime(newTemplateProject.ID, createAnchor(newTemplateProject.ID, "模板交付", marker), allowedAuth, templateV2+"模板交付 / 就绪 / "+marker)

@@ -67,13 +67,13 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Fields = append(definition.Fields,
-		store.SpaceField{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"},
-		store.SpaceField{ID: "sealed", Key: "sealed", Name: "限制可见", Kind: "boolean"},
+		store.ProjectField{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"},
+		store.ProjectField{ID: "sealed", Key: "sealed", Name: "限制可见", Kind: "boolean"},
 	)
-	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{{FieldID: "eligible"}, {FieldID: "sealed"}}
+	definition.Types[1].FieldBindings = []store.ProjectFieldBinding{{FieldID: "eligible"}, {FieldID: "sealed"}}
 	definition.Types[1].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "sealed-items", Name: "限制可见性", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "周期条件筛选验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)

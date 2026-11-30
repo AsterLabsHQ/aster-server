@@ -8,16 +8,16 @@ import (
 )
 
 func TestTaskTemplateNodeDependenciesPublication(t *testing.T) {
-	definition := SpaceConfiguration{
-		Types: []SpaceType{{ID: "parent", WorkflowIDs: []string{"delivery", "status-only"}}, {ID: "task", IsTask: true}},
-		Workflows: []SpaceWorkflow{{ID: "delivery", NodeFlow: &SpaceNodeFlow{
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "parent", WorkflowIDs: []string{"delivery", "status-only"}}, {ID: "task", IsTask: true}},
+		Workflows: []ProjectWorkflow{{ID: "delivery", NodeFlow: &ProjectNodeFlow{
 			StartNodeID: "start",
-			Nodes:       []SpaceWorkflowNode{{ID: "start"}, {ID: "audit"}, {ID: "supervise"}, {ID: "ship"}},
-			Edges:       []SpaceNodeEdge{{From: "start", To: "audit"}, {From: "audit", To: "supervise"}, {From: "start", To: "ship"}},
-			ActivityDependencies: []SpaceNodeActivityDependency{{
+			Nodes:       []ProjectWorkflowNode{{ID: "start"}, {ID: "audit"}, {ID: "supervise"}, {ID: "ship"}},
+			Edges:       []ProjectNodeEdge{{From: "start", To: "audit"}, {From: "audit", To: "supervise"}, {From: "start", To: "ship"}},
+			ActivityDependencies: []ProjectNodeActivityDependency{{
 				TargetNodeID: "ship", PredecessorNodeID: "supervise", Kind: taskDependencyFinishToFinish,
 			}},
-		}}, {ID: "unbound", NodeFlow: &SpaceNodeFlow{}}, {ID: "status-only"}},
+		}}, {ID: "unbound", NodeFlow: &ProjectNodeFlow{}}, {ID: "status-only"}},
 	}
 	base := TaskTemplate{ID: "pack", Name: "交付工序", ParentTypeID: "parent", ParentWorkflowID: "delivery",
 		Items: []TaskTemplateItem{
@@ -86,13 +86,13 @@ func TestTaskTemplateNodeDependenciesPublication(t *testing.T) {
 
 func TestTaskTemplateNodeDependencyScheduleRules(t *testing.T) {
 	unlinked := false
-	parent := SpaceType{WorkflowIDs: []string{"delivery"}}
-	flow := SpaceNodeFlow{
-		Nodes:         []SpaceWorkflowNode{{ID: "start"}, {ID: "review"}, {ID: "parallel"}},
-		Edges:         []SpaceNodeEdge{{From: "start", To: "review"}, {From: "start", To: "parallel"}},
-		ScheduleRules: []SpaceNodeScheduleRule{{SourceNodeID: "parallel", TargetNodeID: "review", SourceDate: "finish", TargetDate: "start"}},
+	parent := ProjectWorkItemType{WorkflowIDs: []string{"delivery"}}
+	flow := ProjectNodeFlow{
+		Nodes:         []ProjectWorkflowNode{{ID: "start"}, {ID: "review"}, {ID: "parallel"}},
+		Edges:         []ProjectNodeEdge{{From: "start", To: "review"}, {From: "start", To: "parallel"}},
+		ScheduleRules: []ProjectNodeScheduleRule{{SourceNodeID: "parallel", TargetNodeID: "review", SourceDate: "finish", TargetDate: "start"}},
 	}
-	workflows := map[string]SpaceWorkflow{"delivery": {ID: "delivery", NodeFlow: &flow}}
+	workflows := map[string]ProjectWorkflow{"delivery": {ID: "delivery", NodeFlow: &flow}}
 	reviewBeforeTask := TaskTemplateNodeDependency{
 		TaskItemID: "review-task", NodeID: "review", Direction: taskTemplateNodeBeforeTask, Kind: taskDependencyFinishToStart,
 	}
@@ -106,7 +106,7 @@ func TestTaskTemplateNodeDependencyScheduleRules(t *testing.T) {
 		assertTaskTemplateNodeIssue(t, err, code)
 	}
 
-	flow.ActivityDependencies = []SpaceNodeActivityDependency{
+	flow.ActivityDependencies = []ProjectNodeActivityDependency{
 		{TargetNodeID: "parallel", PredecessorNodeID: "review", Kind: taskDependencyFinishToFinish},
 	}
 	template.NodeDependencies = []TaskTemplateNodeDependency{reviewBeforeTask}
@@ -119,7 +119,7 @@ func TestTaskTemplateNodeDependencyScheduleRules(t *testing.T) {
 	check("task_template_schedule_rule_cycle")
 	template.NodeDependencies[1].ScheduleLinked = &unlinked
 	check("")
-	flow.ActivityDependencies = []SpaceNodeActivityDependency{
+	flow.ActivityDependencies = []ProjectNodeActivityDependency{
 		{TargetNodeID: "review", PredecessorNodeID: "parallel", Kind: taskDependencyFinishToFinish, ScheduleLinked: &unlinked},
 	}
 	check("task_template_node_dependency_cycle")
@@ -131,7 +131,7 @@ func TestTaskTemplateNodeDependencyScheduleRules(t *testing.T) {
 	check("task_template_schedule_rule_cycle")
 	template.Items[1].ScheduleExcludedPredecessorIDs = []string{"review-task"}
 	check("")
-	flow.ActivityDependencies = []SpaceNodeActivityDependency{
+	flow.ActivityDependencies = []ProjectNodeActivityDependency{
 		{TargetNodeID: "review", PredecessorNodeID: "parallel", Kind: taskDependencyFinishToFinish, ScheduleLinked: &unlinked},
 	}
 	check("task_template_node_dependency_cycle")
@@ -169,17 +169,17 @@ func TestTaskTemplateNodeDependencyDraftShape(t *testing.T) {
 }
 
 func TestTaskTemplateDateRulesPublication(t *testing.T) {
-	parent := SpaceType{ID: "parent", WorkflowIDs: []string{"delivery"}}
-	flow := &SpaceNodeFlow{
-		Nodes: []SpaceWorkflowNode{{ID: "start"}, {ID: "audit"}, {ID: "ship"}},
-		Edges: []SpaceNodeEdge{{From: "start", To: "audit"}, {From: "start", To: "ship"}},
-		ScheduleRules: []SpaceNodeScheduleRule{{
+	parent := ProjectWorkItemType{ID: "parent", WorkflowIDs: []string{"delivery"}}
+	flow := &ProjectNodeFlow{
+		Nodes: []ProjectWorkflowNode{{ID: "start"}, {ID: "audit"}, {ID: "ship"}},
+		Edges: []ProjectNodeEdge{{From: "start", To: "audit"}, {From: "start", To: "ship"}},
+		ScheduleRules: []ProjectNodeScheduleRule{{
 			SourceNodeID: "ship", TargetNodeID: "audit", SourceDate: "finish", TargetDate: "start",
 		}},
 	}
-	definition := SpaceConfiguration{
-		Types:     []SpaceType{parent, {ID: "task", IsTask: true}},
-		Workflows: []SpaceWorkflow{{ID: "delivery", NodeFlow: flow}},
+	definition := ProjectDefinition{
+		Types:     []ProjectWorkItemType{parent, {ID: "task", IsTask: true}},
+		Workflows: []ProjectWorkflow{{ID: "delivery", NodeFlow: flow}},
 	}
 	template := TaskTemplate{ID: "pack", Name: "交付工序", ParentTypeID: parent.ID, ParentWorkflowID: "delivery",
 		Items: []TaskTemplateItem{{ID: "package", Title: "打包", TypeID: "task"}},
@@ -231,13 +231,13 @@ func TestTaskTemplateImportRewritesParentWorkflowScope(t *testing.T) {
 	unlinked := false
 	rule := TaskTemplateNodeDependency{TaskItemID: "item", NodeID: "node", Direction: taskTemplateTaskBeforeNode, Kind: taskDependencyFinishToFinish, ScheduleLinked: &unlinked}
 	template := TaskTemplate{ID: "pack", ParentTypeID: "parent", ParentWorkflowID: "delivery", NodeDependencies: []TaskTemplateNodeDependency{rule}}
-	component := spaceImportComponent{Ref: SpaceDefinitionRef{Kind: projectTemplateComponentTask, ID: template.ID}, Definition: template}
-	workflow := SpaceDefinitionRef{Kind: spaceDefinitionWorkflow, ID: "delivery"}
-	source := rewriteSpaceImportComponent(component, nil, "", "工序")
+	component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: projectTemplateComponentTask, ID: template.ID}, Definition: template}
+	workflow := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "delivery"}
+	source := rewriteProjectImportComponent(component, nil, "", "工序")
 	if !slices.Contains(source.Dependencies, workflow) {
 		t.Fatalf("parent workflow is missing from component dependencies: %+v", source.Dependencies)
 	}
-	result := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{workflow: "alternate-delivery"}, "", "工序")
+	result := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{workflow: "alternate-delivery"}, "", "工序")
 	imported := result.Definition.(TaskTemplate)
 	if imported.ParentWorkflowID != "alternate-delivery" || !reflect.DeepEqual(imported.NodeDependencies, []TaskTemplateNodeDependency{rule}) {
 		t.Fatalf("parent workflow or workflow-local IDs were not rewritten correctly: %+v", imported)

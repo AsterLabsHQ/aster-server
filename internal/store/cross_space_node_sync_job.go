@@ -19,7 +19,7 @@ type crossSpaceNodeSyncSnapshot struct {
 	MemberIDs       []string                     `json:"-"`
 	Schedule        *Schedule                    `json:"-"`
 	Assignment      crossSpaceNodeSyncAssignment `json:"-"`
-	sourceNode      SpaceWorkflowNode
+	sourceNode      ProjectWorkflowNode
 	explicitMembers []string
 }
 

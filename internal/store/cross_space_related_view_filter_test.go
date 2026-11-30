@@ -12,8 +12,8 @@ func TestCrossSpaceRelatedViewPortableFilterValidation(t *testing.T) {
 		{FieldKey: "severity", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"Needs review"`)},
 		{FieldKey: "label", FieldKind: "multi_select", Operator: "contains", Value: json.RawMessage(`"待复核"`)},
 	}}
-	source := SpaceDetailRelatedViewSource{ID: "remote", Name: "交付物", CrossSpaceFieldID: "deliveries", CrossSpaceFilter: &valid}
-	if err := normalizeSpaceRelatedViewSource(&source); err != nil {
+	source := ProjectDetailRelatedViewSource{ID: "remote", Name: "交付物", CrossSpaceFieldID: "deliveries", CrossSpaceFilter: &valid}
+	if err := normalizeProjectRelatedViewSource(&source); err != nil {
 		t.Fatal(err)
 	}
 	if string(source.CrossSpaceFilter.All[0].Value) != "1e3" || string(source.CrossSpaceFilter.All[1].Value) != `"Needs review"` {
@@ -49,9 +49,9 @@ func TestCrossSpaceRelatedViewPortableFilterValidation(t *testing.T) {
 		})
 	}
 	source.CrossSpaceFieldID, source.RelationID, source.Direction = "", "local", recordLinkOutbound
-	err := normalizeSpaceRelatedViewSource(&source)
+	err := normalizeProjectRelatedViewSource(&source)
 	var domain *Error
-	if !errors.As(err, &domain) || domain.Code != "invalid_space_related_view_sources" {
+	if !errors.As(err, &domain) || domain.Code != "invalid_project_related_view_sources" {
 		t.Fatalf("local source with portable filter escaped validation: %v", err)
 	}
 }

@@ -22,10 +22,10 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	otherAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, owner, "项目定义影响预检")
 	must(t, err)
-	reference := store.SpaceType{ID: "reference", Key: "reference", Name: "独立参考资料"}
+	reference := store.ProjectWorkItemType{ID: "reference", Key: "reference", Name: "独立参考资料"}
 	definition := nodeFlowConfiguration()
 	definition.Types = append(definition.Types, reference)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
@@ -52,7 +52,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	must(t, err)
 	changed := projectLocalDefinitionFixture("按新审批规则交付")
 	changed.Types = append(changed.Types, reference)
-	changed.Fields = slices.DeleteFunc(changed.Fields, func(field store.SpaceField) bool { return field.ID == "unbound" })
+	changed.Fields = slices.DeleteFunc(changed.Fields, func(field store.ProjectField) bool { return field.ID == "unbound" })
 	draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, target.ID, store.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: changed,
 	})
@@ -220,7 +220,7 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, owner, "项目定义预检问题")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, nodeFlowConfiguration())
+	release := publishDefinitionFixture(t, repo, owner, space.ID, nodeFlowConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "待修复项目定义", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, owner, "外部依赖项目")

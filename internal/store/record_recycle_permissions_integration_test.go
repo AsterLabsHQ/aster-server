@@ -32,13 +32,13 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	const creatorType, groupType, hiddenType, legacyType = "creator-recycle", "group-recycle", "hidden-recycle", "old-recycle"
 	draft := nodeFlowConfiguration()
 	draft.Types = append(draft.Types,
-		store.SpaceType{ID: creatorType, Key: creatorType, Name: "创建人可操作"},
-		store.SpaceType{ID: groupType, Key: groupType, Name: "权限组可恢复"},
-		store.SpaceType{ID: hiddenType, Key: hiddenType, Name: "仅参与人员可见", Visibility: "participants"},
-		store.SpaceType{ID: legacyType, Key: legacyType, Name: "未知配置的既有类型"},
-		store.SpaceType{ID: "private-child", Key: "private-child", Name: "受限子任务", Visibility: "participants", IsTask: true},
+		store.ProjectWorkItemType{ID: creatorType, Key: creatorType, Name: "创建人可操作"},
+		store.ProjectWorkItemType{ID: groupType, Key: groupType, Name: "权限组可恢复"},
+		store.ProjectWorkItemType{ID: hiddenType, Key: hiddenType, Name: "仅参与人员可见", Visibility: "participants"},
+		store.ProjectWorkItemType{ID: legacyType, Key: legacyType, Name: "未知配置的既有类型"},
+		store.ProjectWorkItemType{ID: "private-child", Key: "private-child", Name: "受限子任务", Visibility: "participants", IsTask: true},
 	)
-	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	initial := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "回收工作项权限", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	for _, member := range []struct {
@@ -98,7 +98,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	assertItems(list(admin, store.RecordPageQuery{}), legacy)
 
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Types {
 		kind := &draft.Types[i]
@@ -122,8 +122,8 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
+	second := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}))
 	_, err = repo.SetRecordArchived(ctx, editor, project.ID, mine.ID, mine.Revision, true)

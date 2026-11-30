@@ -17,15 +17,15 @@ func exerciseAutomationWorker(t *testing.T, db *sql.DB, repo *store.Store, admin
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "自动化运行测试")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].DetailFormID = "automation_detail"
-	draft.Forms = append(draft.Forms, store.SpaceForm{ID: "automation_detail", Key: "automation_detail", Name: "详情", TypeID: "bug", Context: "detail",
-		Fields: []store.SpaceFormField{{FieldID: "evidence", RequiredWhen: &store.SpaceFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}},
+	draft.Forms = append(draft.Forms, store.ProjectForm{ID: "automation_detail", Key: "automation_detail", Name: "详情", TypeID: "bug", Context: "detail",
+		Fields: []store.ProjectFormField{{FieldID: "evidence", RequiredWhen: &store.ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}},
 	})
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化运行", SpaceID: space.ID}, release.Revision)
 	must(t, err)

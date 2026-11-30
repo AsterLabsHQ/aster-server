@@ -23,26 +23,26 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	peerSpace, err := repo.CreateSpace(ctx, admin, "关联视图目标")
 	must(t, err)
-	sourceDefinition := sampleSpaceConfiguration()
+	sourceDefinition := sampleProjectDefinition()
 	sourceDefinition.Revision = 1
-	sourceDefinition.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: sourceField, Name: "目标", Contexts: []string{"detail"}}}
+	sourceDefinition.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: sourceField, Name: "目标", Contexts: []string{"detail"}}}
 	sourceDefinition.Types[0].DetailFormID = "detail"
-	sourceDefinition.Forms = append(sourceDefinition.Forms, store.SpaceForm{ID: "detail", Key: "detail", Name: "来源详情", TypeID: "bug", Context: "detail",
-		DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "links", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{
-			{ID: viewID, Name: "目标工作项", Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
-				Sources: []store.SpaceDetailRelatedViewSource{
+	sourceDefinition.Forms = append(sourceDefinition.Forms, store.ProjectForm{ID: "detail", Key: "detail", Name: "来源详情", TypeID: "bug", Context: "detail",
+		DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "links", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{
+			{ID: viewID, Name: "目标工作项", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
+				Sources: []store.ProjectDetailRelatedViewSource{
 					{ID: primaryCrossSpaceViewSource, Name: "目标工作项", CrossSpaceFieldID: sourceField},
 					{ID: "same-slot", Name: "目标工作项副本", CrossSpaceFieldID: sourceField},
 				}},
 		}}}},
 	})
-	peerDefinition := sampleSpaceConfiguration()
+	peerDefinition := sampleProjectDefinition()
 	peerDefinition.Revision = 1
-	peerDefinition.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
+	peerDefinition.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{
 		{ID: requiredField, Name: "来源", Contexts: []string{"create"}, WorkflowIDs: []string{"regular"}, RequiredOnCreate: true},
 	}
-	sourceRelease := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, sourceDefinition)
-	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition)
+	sourceRelease := publishDefinitionFixture(t, repo, admin, sourceSpace.ID, sourceDefinition)
+	peerRelease := publishDefinitionFixture(t, repo, admin, peerSpace.ID, peerDefinition)
 	createProject := func(space store.Space, name string, revision int64) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, revision)

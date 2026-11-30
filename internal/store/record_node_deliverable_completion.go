@@ -119,7 +119,7 @@ func reconcileOneDeliverableNodeFlow(ctx context.Context, access recordAccess, i
 		return false, err
 	}
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
-	definitions := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	definitions := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	current := state.currentAttempts()
 	for node, index := range graph.deliverableCompletionCandidates(definitions, state, current) {
 		cause, err := checkDeliverableAutomaticNode(ctx, access, before, node, state.Attempts[index], collectCause)
@@ -169,9 +169,9 @@ func reconcileOneDeliverableNodeFlow(ctx context.Context, access recordAccess, i
 
 // Each successful completion changes the ledger and may make an earlier
 // candidate ready. Callers restart from the pinned graph's first node after it.
-func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[string]SpaceWorkflowNode,
-	state recordNodeState, current map[string]int) iter.Seq2[SpaceWorkflowNode, int] {
-	return func(yield func(SpaceWorkflowNode, int) bool) {
+func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[string]ProjectWorkflowNode,
+	state recordNodeState, current map[string]int) iter.Seq2[ProjectWorkflowNode, int] {
+	return func(yield func(ProjectWorkflowNode, int) bool) {
 		for _, nodeID := range graph.ordered {
 			index, exists := current[nodeID]
 			node := definitions[nodeID]
@@ -186,7 +186,7 @@ func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[str
 	}
 }
 
-func checkDeliverableAutomaticNode(ctx context.Context, access recordAccess, before Record, node SpaceWorkflowNode,
+func checkDeliverableAutomaticNode(ctx context.Context, access recordAccess, before Record, node ProjectWorkflowNode,
 	attempt RecordNodeAttempt, collectCause bool) (automationCause, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	proofCause, err := checkPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before, node.ID, node.PlanDeliverables, nil, collectCause)

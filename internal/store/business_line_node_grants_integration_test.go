@@ -60,34 +60,34 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		t.Fatalf("operation grants unexpectedly rewrote the routing directory: %+v / %v", current, err)
 	}
 
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "事项", RoleIDs: []string{"lead", "qa"},
+		Types: []store.ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "事项", RoleIDs: []string{"lead", "qa"},
 			WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow", ActionPolicy: &store.WorkItemActionPolicy{
 				Update: &store.WorkItemActionRule{Creator: true},
 			},
-			FieldBindings: []store.SpaceFieldBinding{
+			FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "evidence"}, {FieldID: "private", WriteRoleIDs: []string{"qa"}},
 			}}},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "evidence", Key: "evidence", Name: "凭据", Kind: "text"},
 			{ID: "private", Key: "private", Name: "受限数据", Kind: "text"},
 		},
-		Roles: []store.SpaceRole{
+		Roles: []store.ProjectRoleDefinition{
 			{ID: "lead", Key: "lead", Name: "负责人"}, {ID: "qa", Key: "qa", Name: "会签人", Multiple: true},
 		},
-		Forms: []store.SpaceForm{{ID: "review-form", Key: "review-form", Name: "评审表单", TypeID: "issue", Context: "transition",
-			Fields: []store.SpaceFormField{{FieldID: "evidence", Required: true}, {FieldID: "private"}}}},
-		Workflows: []store.SpaceWorkflow{{ID: "review-flow", Key: "review-flow", Name: "评审流程", InitialStatusID: "draft",
+		Forms: []store.ProjectForm{{ID: "review-form", Key: "review-form", Name: "评审表单", TypeID: "issue", Context: "transition",
+			Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}, {FieldID: "private"}}}},
+		Workflows: []store.ProjectWorkflow{{ID: "review-flow", Key: "review-flow", Name: "评审流程", InitialStatusID: "draft",
 			Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"},
 				{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "已完成", Category: "done"}},
-			NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-				Nodes: []store.SpaceWorkflowNode{
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+				Nodes: []store.ProjectWorkflowNode{
 					{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"lead"}},
 					{ID: "verify", Name: "会签", Restricted: true, Completion: "all", RoleIDs: []string{"qa"},
 						FormID: "review-form", ReturnToNodeIDs: []string{"prepare"}},
 				},
-				Edges: []store.SpaceNodeEdge{{From: "prepare", To: "verify"}},
+				Edges: []store.ProjectNodeEdge{{From: "prepare", To: "verify"}},
 			}}},
 	}
 	guarded := config.Workflows[0]
@@ -97,7 +97,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	graph.Nodes[1].FormID = ""
 	guarded.NodeFlow = &graph
 	config.Workflows = append(config.Workflows, guarded)
-	config.Types = append(config.Types, store.SpaceType{
+	config.Types = append(config.Types, store.ProjectWorkItemType{
 		ID: "guarded", Key: "guarded", Name: "创建者流转事项", RoleIDs: []string{"lead", "qa"},
 		WorkflowIDs: []string{guarded.ID}, DefaultWorkflowID: guarded.ID,
 		ActionPolicy: &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{Creator: true}},
@@ -109,11 +109,11 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	returnGraph.Nodes[0].Restricted, returnGraph.Nodes[1].Restricted = true, false
 	returnFlow.NodeFlow = &returnGraph
 	config.Workflows = append(config.Workflows, returnFlow)
-	config.Types = append(config.Types, store.SpaceType{
+	config.Types = append(config.Types, store.ProjectWorkItemType{
 		ID: "guarded-return", Key: "guarded-return", Name: "受限退回事项", RoleIDs: []string{"lead", "qa"},
 		WorkflowIDs: []string{returnFlow.ID}, DefaultWorkflowID: returnFlow.ID,
 	})
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点授权项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, editor := range []store.Principal{lineAdmin, superAdmin, reviewer} {

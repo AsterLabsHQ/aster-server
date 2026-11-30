@@ -13,7 +13,7 @@ type panoramaNodePersonalPlanMode struct {
 }
 
 type panoramaNodePersonalPlanCandidate struct {
-	node         SpaceWorkflowNode
+	node         ProjectWorkflowNode
 	mode         panoramaNodePersonalPlanMode
 	baseline     *Schedule
 	owner        bool
@@ -66,7 +66,7 @@ func projectPanoramaNodePlans(ctx context.Context, access recordAccess, parent p
 			return nil, err
 		}
 	}
-	var ownerNodes []SpaceWorkflowNode
+	var ownerNodes []ProjectWorkflowNode
 	for _, candidate := range candidates {
 		if candidate.mode.mode != NodeScheduleModePerPerson && !candidate.knownEmpty {
 			ownerNodes = append(ownerNodes, candidate.node)
@@ -163,7 +163,7 @@ func loadPanoramaOwnNodeSchedule(ctx context.Context, access recordAccess, recor
 	return &entries[0].schedule, nil
 }
 
-func preparePanoramaNodePersonalPlanCandidates(ctx context.Context, access recordAccess, record Record, nodes []SpaceWorkflowNode,
+func preparePanoramaNodePersonalPlanCandidates(ctx context.Context, access recordAccess, record Record, nodes []ProjectWorkflowNode,
 	modes map[string]panoramaNodePersonalPlanMode, sets map[string][]string, workload, includeBlank bool,
 ) ([]panoramaNodePersonalPlanCandidate, error) {
 	var taskNodeIDs []string
@@ -263,10 +263,10 @@ func loadPanoramaCallerNodeTaskPlans(ctx context.Context, access recordAccess, r
 	return plans, rows.Err()
 }
 
-func loadPanoramaPlanAssigneeSets(ctx context.Context, access recordAccess, recordID string, nodes []SpaceWorkflowNode,
+func loadPanoramaPlanAssigneeSets(ctx context.Context, access recordAccess, recordID string, nodes []ProjectWorkflowNode,
 	modes map[string]panoramaNodePersonalPlanMode,
 ) (map[string][]string, error) {
-	if !slices.ContainsFunc(nodes, func(node SpaceWorkflowNode) bool {
+	if !slices.ContainsFunc(nodes, func(node ProjectWorkflowNode) bool {
 		return modes[node.ID].mode != "" && effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked
 	}) {
 		return nil, nil
@@ -278,7 +278,7 @@ type panoramaNodePlanEditors struct {
 	linked, manual []string
 }
 
-func (editors panoramaNodePlanEditors) owners(record Record, node SpaceWorkflowNode, explicit []string) []string {
+func (editors panoramaNodePlanEditors) owners(record Record, node ProjectWorkflowNode, explicit []string) []string {
 	relevant := editors.manual
 	if effectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
 		relevant = editors.linked
@@ -286,7 +286,7 @@ func (editors panoramaNodePlanEditors) owners(record Record, node SpaceWorkflowN
 	return slices.Sorted(maps.Keys(recordNodeAssigneesFromEditors(record.RoleAssignments, node, explicit, relevant)))
 }
 
-func loadPanoramaNodePlanEditors(ctx context.Context, access recordAccess, record Record, nodes []SpaceWorkflowNode,
+func loadPanoramaNodePlanEditors(ctx context.Context, access recordAccess, record Record, nodes []ProjectWorkflowNode,
 	sets map[string][]string,
 ) (panoramaNodePlanEditors, error) {
 	var linkedMembers, manualMembers []string
@@ -318,7 +318,7 @@ func loadPanoramaNodePlanEditors(ctx context.Context, access recordAccess, recor
 	return editors, nil
 }
 
-func loadPanoramaNodePersonalPlanModes(ctx context.Context, access recordAccess, recordID string, definitions []SpaceWorkflowNode, workload bool) (map[string]panoramaNodePersonalPlanMode, error) {
+func loadPanoramaNodePersonalPlanModes(ctx context.Context, access recordAccess, recordID string, definitions []ProjectWorkflowNode, workload bool) (map[string]panoramaNodePersonalPlanMode, error) {
 	var nodeIDs, configuredModes []string
 	for _, node := range definitions {
 		if recordNodeSupportsPersonalPlan(node) {

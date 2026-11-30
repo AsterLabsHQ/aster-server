@@ -20,13 +20,13 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	definition.Fields = append(definition.Fields, store.SpaceField{ID: "sealed", Key: "sealed", Name: "仅参与者可见", Kind: "boolean"})
-	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "sealed"})
+	definition.Fields = append(definition.Fields, store.ProjectField{ID: "sealed", Key: "sealed", Name: "仅参与者可见", Kind: "boolean"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "sealed"})
 	definition.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{
 		ID: "participants-for-sealed", Name: "封存时仅参与者可见", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "节点排期自动化", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -271,14 +271,14 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	pinned := newRecord("变更流程前保存节点排期")
 	setPlan(pinned.ID, 0, nodePlan("intake", due, due), nodePlan("review", replanned, replanned))
 	oldReview := putRule("pinned-review", "node_planned_due", "review")
-	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[1].ID = "quality-review"
 	nextDraft.Workflows[0].NodeFlow.Edges[0].To = "quality-review"
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, nextRelease.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, nextRelease.Revision)
 	must(t, err)
 	if got := preview(reopenRule.ID, pinned.ID, "intake"); got.ScheduledFor == nil || !got.ScheduledFor.Equal(due) {
 		t.Fatalf("adoption prematurely removed the pinned plan: %+v", got)

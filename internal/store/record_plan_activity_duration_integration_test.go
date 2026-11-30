@@ -23,8 +23,8 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	baseline := 2
 	flow.Nodes[0].BaseDurationWorkdays = &baseline
 	flow.Nodes[0].Restricted = true
-	config.Types = append(config.Types, store.SpaceType{ID: "step", Key: "step", Name: "工序", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "工序", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工期计划", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

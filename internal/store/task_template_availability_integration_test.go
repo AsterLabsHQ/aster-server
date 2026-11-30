@@ -20,17 +20,17 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "任务模板必填权限")
 	must(t, err)
-	protected := store.SpaceFieldBinding{FieldID: "proof", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}
+	protected := store.ProjectFieldBinding{FieldID: "proof", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}}
 	mandatory := protected
 	mandatory.Required = true
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "parent", Key: "parent", Name: "父工作项"},
-			{ID: "required-child", Key: "required-child", Name: "必填证据子任务", IsTask: true, FieldBindings: []store.SpaceFieldBinding{mandatory}},
-			{ID: "optional-child", Key: "optional-child", Name: "选填证据子任务", IsTask: true, FieldBindings: []store.SpaceFieldBinding{protected}},
+			{ID: "required-child", Key: "required-child", Name: "必填证据子任务", IsTask: true, FieldBindings: []store.ProjectFieldBinding{mandatory}},
+			{ID: "optional-child", Key: "optional-child", Name: "选填证据子任务", IsTask: true, FieldBindings: []store.ProjectFieldBinding{protected}},
 		},
-		Fields: []store.SpaceField{{ID: "proof", Key: "proof", Name: "受限证据", Kind: "text"}},
+		Fields: []store.ProjectField{{ID: "proof", Key: "proof", Name: "受限证据", Kind: "text"}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "任务模板可用性检查", SpaceID: space.ID}, release.Revision)

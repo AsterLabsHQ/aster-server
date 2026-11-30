@@ -220,9 +220,9 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 		Name: "可以批量归档", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
-	definition := store.SpaceConfiguration{
+	definition := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "parent", Key: "parent", Name: "母工作项"},
 			{ID: "hidden", Key: "hidden", Name: "仅参与人子任务", IsTask: true, Visibility: "participants"},
 			{ID: "restricted-child", Key: "restricted-child", Name: "仅创建人归档子任务", IsTask: true,
@@ -245,7 +245,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 		},
 		Relations: []store.Relation{{ID: "audience", Name: "从属记录", ReverseName: "授权记录", SourceTypeID: "audience-anchor", TargetTypeID: "dependent-audience"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量生命周期权限验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")

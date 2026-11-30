@@ -13,7 +13,7 @@ const (
 	projectTemplateComponentAutomation = "automationTemplate"
 )
 
-func planProjectTemplateImport(source, target projectTemplateContents, selections []SpaceDefinitionRef, renames []SpaceTemplateImportRename) (projectTemplateContents, []SpaceTemplateImportItem, error) {
+func planProjectTemplateImport(source, target projectTemplateContents, selections []ProjectTemplateImportReference, renames []ProjectTemplateImportRename) (projectTemplateContents, []ProjectTemplateImportItem, error) {
 	targetComponents := projectTemplateImportComponents(target)
 	added, _, items, err := planTemplateImportComponents(projectTemplateImportComponents(source), targetComponents, selections, renames)
 	if err != nil {
@@ -24,26 +24,26 @@ func planProjectTemplateImport(source, target projectTemplateContents, selection
 
 // projectTemplateImportSubset isolates the imported graph, including dependencies reused by ID.
 // Publication checks can validate the import while the rest of the target remains a work in progress.
-func projectTemplateImportSubset(merged projectTemplateContents, items []SpaceTemplateImportItem) projectTemplateContents {
-	selected := make(map[SpaceDefinitionRef]bool, len(items))
+func projectTemplateImportSubset(merged projectTemplateContents, items []ProjectTemplateImportItem) projectTemplateContents {
+	selected := make(map[ProjectTemplateImportReference]bool, len(items))
 	for _, item := range items {
 		if item.Action == "add" || item.Action == "reuse" {
-			selected[SpaceDefinitionRef{Kind: item.Kind, ID: item.TargetID}] = true
+			selected[ProjectTemplateImportReference{Kind: item.Kind, ID: item.TargetID}] = true
 		}
 	}
 	components := projectTemplateImportComponents(merged)
-	components = slices.DeleteFunc(components, func(component spaceImportComponent) bool { return !selected[component.Ref] })
+	components = slices.DeleteFunc(components, func(component projectImportComponent) bool { return !selected[component.Ref] })
 	subset := projectTemplateContentsFromComponents(merged, components)
 	// Project-wide numbering is validated on the merged draft, outside the selected component graph.
 	subset.config.RecordNumberSeries = nil
 	return subset
 }
 
-func projectTemplateImportComponents(contents projectTemplateContents) []spaceImportComponent {
-	components := spaceImportComponents(contents.definition)
+func projectTemplateImportComponents(contents projectTemplateContents) []projectImportComponent {
+	components := projectImportComponents(contents.definition)
 	add := func(kind, id, name string, definition any) {
-		component := spaceImportComponent{Ref: SpaceDefinitionRef{Kind: kind, ID: id}, Definition: definition}
-		components = append(components, rewriteSpaceImportComponent(component, nil, "", name))
+		component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: kind, ID: id}, Definition: definition}
+		components = append(components, rewriteProjectImportComponent(component, nil, "", name))
 	}
 	for _, module := range contents.config.Modules {
 		add(projectTemplateComponentModule, module.ID, module.Name, module)
@@ -60,8 +60,8 @@ func projectTemplateImportComponents(contents projectTemplateContents) []spaceIm
 	return components
 }
 
-func projectTemplateContentsFromComponents(target projectTemplateContents, components []spaceImportComponent) projectTemplateContents {
-	result := projectTemplateContents{definition: SpaceConfiguration{Revision: target.definition.Revision}}
+func projectTemplateContentsFromComponents(target projectTemplateContents, components []projectImportComponent) projectTemplateContents {
+	result := projectTemplateContents{definition: ProjectDefinition{Revision: target.definition.Revision}}
 	result.definition.initializeLists()
 	existingTasks := indexBy(target.config.TaskTemplates, func(template TaskTemplate) string { return template.ID })
 	existingResources := taskResourceIndex(&target.definition)
@@ -79,7 +79,7 @@ func projectTemplateContentsFromComponents(target projectTemplateContents, compo
 		case AutomationTemplate:
 			result.config.AutomationTemplates = append(result.config.AutomationTemplates, value)
 		default:
-			appendSpaceImportComponent(&result.definition, component)
+			appendProjectImportComponent(&result.definition, component)
 		}
 	}
 	config := materializeProjectDefinition(result.definition)
@@ -94,7 +94,7 @@ func projectTemplateContentsFromComponents(target projectTemplateContents, compo
 
 // Linked fields are absent from the import comparison, but a broken link in a
 // destination draft must retain its last effective values for detachment.
-func restoreMissingTaskResourceFallbacks(pack *TaskTemplate, existing TaskTemplate, resources map[string]SpaceTaskResource) {
+func restoreMissingTaskResourceFallbacks(pack *TaskTemplate, existing TaskTemplate, resources map[string]ProjectTaskResource) {
 	priorItems := indexBy(existing.Items, func(item TaskTemplateItem) string { return item.ID })
 	for i := range pack.Items {
 		item := &pack.Items[i]
@@ -114,23 +114,23 @@ func restoreMissingTaskResourceFallbacks(pack *TaskTemplate, existing TaskTempla
 
 func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string, rewrite func(kind, id string) string) ProjectTemplateSharedView {
 	view.SourceID, view.Name = id, name
-	view.TypeID = rewrite(spaceDefinitionType, view.TypeID)
-	view.GroupFieldID = rewrite(spaceDefinitionField, view.GroupFieldID)
+	view.TypeID = rewrite(projectDefinitionType, view.TypeID)
+	view.GroupFieldID = rewrite(projectDefinitionField, view.GroupFieldID)
 	if view.Columns != nil {
 		columns := slices.Clone(*view.Columns)
 		for i, column := range columns {
 			switch column {
 			case "__status", "__assignees", "__schedule", "__type":
 			default:
-				columns[i] = rewrite(spaceDefinitionField, column)
+				columns[i] = rewrite(projectDefinitionField, column)
 			}
 		}
 		view.Columns = &columns
 	}
-	view.Filter = cloneRecordFilter(view.Filter, func(id string) string { return rewrite(spaceDefinitionField, id) })
+	view.Filter = cloneRecordFilter(view.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort
-		sort.FieldID = rewrite(spaceDefinitionField, sort.FieldID)
+		sort.FieldID = rewrite(projectDefinitionField, sort.FieldID)
 		view.FormulaSort = &sort
 	}
 	return view
@@ -138,28 +138,28 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 
 func rewriteImportedTemplateTasks(task TaskTemplate, id, name string, rewrite func(kind, id string) string) TaskTemplate {
 	task.ID, task.Name = id, name
-	task.ParentTypeID = rewrite(spaceDefinitionType, task.ParentTypeID)
-	task.ParentWorkflowID = rewrite(spaceDefinitionWorkflow, task.ParentWorkflowID)
+	task.ParentTypeID = rewrite(projectDefinitionType, task.ParentTypeID)
+	task.ParentWorkflowID = rewrite(projectDefinitionWorkflow, task.ParentWorkflowID)
 	task.NodeDependencies = normalizeTaskTemplateNodeDependencies(task.NodeDependencies)
 	// Date rule endpoints are local to the imported task template or its workflow.
 	task.ScheduleRules = slices.Clone(task.ScheduleRules)
 	if task.CreateCondition != nil {
 		condition := *task.CreateCondition
-		condition.FieldID = rewrite(spaceDefinitionField, condition.FieldID)
+		condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
 		task.CreateCondition = &condition
 	}
 	task.Items = slices.Clone(task.Items)
 	for i := range task.Items {
 		item := &task.Items[i]
-		item.AssigneeRoleID = rewrite(spaceDefinitionRole, item.AssigneeRoleID)
+		item.AssigneeRoleID = rewrite(projectDefinitionRole, item.AssigneeRoleID)
 		if item.ResourceID != "" {
-			item.ResourceID = rewrite(spaceDefinitionTaskResource, item.ResourceID)
+			item.ResourceID = rewrite(projectDefinitionTaskResource, item.ResourceID)
 			stripLinkedTaskResourceFields(item)
 		} else {
-			item.TypeID = rewrite(spaceDefinitionType, item.TypeID)
-			item.WorkflowID = rewrite(spaceDefinitionWorkflow, item.WorkflowID)
+			item.TypeID = rewrite(projectDefinitionType, item.TypeID)
+			item.WorkflowID = rewrite(projectDefinitionWorkflow, item.WorkflowID)
 			item.Values = rewriteImportedTemplateFieldValues(item.Values, rewrite)
-			item.InputFieldIDs = rewriteSpaceImportReferences(item.InputFieldIDs, spaceDefinitionField, rewrite)
+			item.InputFieldIDs = rewriteProjectImportReferences(item.InputFieldIDs, projectDefinitionField, rewrite)
 		}
 		item.DependsOn = slices.Clone(item.DependsOn)
 		item.ScheduleExcludedPredecessorIDs = slices.Clone(item.ScheduleExcludedPredecessorIDs)
@@ -170,7 +170,7 @@ func rewriteImportedTemplateTasks(task TaskTemplate, id, name string, rewrite fu
 		item.InitialLinks = slices.Clone(item.InitialLinks)
 		for j := range item.InitialLinks {
 			link := &item.InitialLinks[j]
-			link.RelationID = rewrite(spaceDefinitionRelation, link.RelationID)
+			link.RelationID = rewrite(projectDefinitionRelation, link.RelationID)
 		}
 	}
 	return task
@@ -178,9 +178,9 @@ func rewriteImportedTemplateTasks(task TaskTemplate, id, name string, rewrite fu
 
 func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string, rewrite func(kind, id string) string) AutomationTemplate {
 	rule.ID, rule.Name = id, name
-	rule.Trigger.TypeID = rewrite(spaceDefinitionType, rule.Trigger.TypeID)
-	rule.Trigger.FieldID = rewrite(spaceDefinitionField, rule.Trigger.FieldID)
-	rule.Trigger.WorkflowID = rewrite(spaceDefinitionWorkflow, rule.Trigger.WorkflowID)
+	rule.Trigger.TypeID = rewrite(projectDefinitionType, rule.Trigger.TypeID)
+	rule.Trigger.FieldID = rewrite(projectDefinitionField, rule.Trigger.FieldID)
+	rule.Trigger.WorkflowID = rewrite(projectDefinitionWorkflow, rule.Trigger.WorkflowID)
 	rule.Trigger.NodeIDs = slices.Clone(rule.Trigger.NodeIDs)
 	if rule.Trigger.Deadline != nil {
 		deadline := *rule.Trigger.Deadline
@@ -201,17 +201,17 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 		for i := range collection.Filters {
 			filter := &collection.Filters[i]
 			if filter.WorkflowID != "" {
-				filter.WorkflowID = rewrite(spaceDefinitionWorkflow, filter.WorkflowID)
+				filter.WorkflowID = rewrite(projectDefinitionWorkflow, filter.WorkflowID)
 			}
 			if filter.FieldID != "" {
-				filter.FieldID = rewrite(spaceDefinitionField, filter.FieldID)
+				filter.FieldID = rewrite(projectDefinitionField, filter.FieldID)
 			}
 		}
 		rule.Trigger.Collection = &collection
 	}
 	rule.Conditions = rewriteImportedAutomationConditions(rule.Conditions, rewrite)
-	rule.Action.TypeID = rewrite(spaceDefinitionType, rule.Action.TypeID)
-	rule.Action.WorkflowID = rewrite(spaceDefinitionWorkflow, rule.Action.WorkflowID)
+	rule.Action.TypeID = rewrite(projectDefinitionType, rule.Action.TypeID)
+	rule.Action.WorkflowID = rewrite(projectDefinitionWorkflow, rule.Action.WorkflowID)
 	rule.Action.Values = rewriteImportedTemplateFieldValues(rule.Action.Values, rewrite)
 	return rule
 }
@@ -220,7 +220,7 @@ func rewriteImportedAutomationConditions(conditions []AutomationCondition, rewri
 	result := slices.Clone(conditions)
 	for i := range result {
 		condition := &result[i]
-		condition.FieldID = rewrite(spaceDefinitionField, condition.FieldID)
+		condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
 		condition.Equals = slices.Clone(condition.Equals)
 	}
 	return result
@@ -233,7 +233,7 @@ func rewriteImportedTemplateFieldValues(values map[string]json.RawMessage, rewri
 	result := make(map[string]json.RawMessage, len(values))
 	// Dependency ordering contributes to the preview digest and must be reproducible.
 	for _, id := range slices.Sorted(maps.Keys(values)) {
-		result[rewrite(spaceDefinitionField, id)] = slices.Clone(values[id])
+		result[rewrite(projectDefinitionField, id)] = slices.Clone(values[id])
 	}
 	return result
 }

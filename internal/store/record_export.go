@@ -46,7 +46,7 @@ func normalizeRecordExport(input *RecordExportInput) (RecordQueryInput, error) {
 	if input.Columns == nil {
 		input.Columns = []string{"__title"}
 	}
-	if len(input.Columns) == 0 || !validSpaceIDs(input.Columns, 84) {
+	if len(input.Columns) == 0 || !validDefinitionIDs(input.Columns, 84) {
 		return RecordQueryInput{}, invalid("invalid_record_export", "请选择 1 至 84 个不同的导出列")
 	}
 	var query RecordQueryInput

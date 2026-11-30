@@ -28,21 +28,21 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, receiver, target.ID, member.MemberID, "member")
 	must(t, err)
-	origin := sampleSpaceConfiguration()
+	origin := sampleProjectDefinition()
 	origin.Revision = 1
 	origin.Types[0].WorkflowIDs = append(origin.Types[0].WorkflowIDs, "node-flow")
-	origin.Workflows = append(origin.Workflows, store.SpaceWorkflow{ID: "node-flow", Key: "node-flow", Name: "节点反馈", InitialStatusID: "draft",
+	origin.Workflows = append(origin.Workflows, store.ProjectWorkflow{ID: "node-flow", Key: "node-flow", Name: "节点反馈", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
 			{ID: "done", Name: "已完成", Category: "done"}},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []store.SpaceWorkflowNode{{ID: "prepare", Name: "公开准备", RoleIDs: []string{"qa"}},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+			Nodes: []store.ProjectWorkflowNode{{ID: "prepare", Name: "公开准备", RoleIDs: []string{"qa"}},
 				{ID: "confined-node", Name: "受限评审", RoleIDs: []string{"qa"}, Restricted: true}},
-			Edges: []store.SpaceNodeEdge{{From: "prepare", To: "confined-node"}},
+			Edges: []store.ProjectNodeEdge{{From: "prepare", To: "confined-node"}},
 		}})
-	originRelease := publishAccessPolicyRelease(t, repo, sender, source.ID, origin)
-	destination := sampleSpaceConfiguration()
+	originRelease := publishDefinitionFixture(t, repo, sender, source.ID, origin)
+	destination := sampleProjectDefinition()
 	destination.Revision = 1
-	targetRelease := publishAccessPolicyRelease(t, repo, receiver, target.ID, destination)
+	targetRelease := publishDefinitionFixture(t, repo, receiver, target.ID, destination)
 	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "流程联动来源项目", SpaceID: source.ID}, originRelease.Revision)
 	must(t, err)
 	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "流程联动接收项目", SpaceID: target.ID}, targetRelease.Revision)
@@ -171,7 +171,7 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	}
 	setNodeRestriction := func(nodeID string, restricted bool) {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, sender, source.ID)
+		draft, err := definitionFixtureDraft(ctx, repo, sender, source.ID)
 		must(t, err)
 		for _, workflow := range draft.Workflows {
 			if workflow.ID == "node-flow" {

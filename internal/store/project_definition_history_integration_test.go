@@ -68,7 +68,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	}
 	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
 	must(t, err)
-	draft.Configuration = sampleSpaceConfiguration()
+	draft.Configuration = sampleProjectDefinition()
 	draft.Configuration.Types[0].Name = "原始缺陷"
 	firstDraft := save(draft, draft.BaseProjectRevision)
 	firstConfig, err := publish(firstDraft, "")
@@ -81,7 +81,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	draft.Configuration.Types[0].Name = "重命名的缺陷"
 	retainedOption := store.Option{ID: "triage", Label: "待分流"}
 	draft.Configuration.Fields[0].Options = append(draft.Configuration.Fields[0].Options, retainedOption)
-	draft.Configuration.Fields = append(draft.Configuration.Fields, store.SpaceField{ID: "triage-note", Key: "triage-note", Name: "分流附注", Kind: "text"})
+	draft.Configuration.Fields = append(draft.Configuration.Fields, store.ProjectField{ID: "triage-note", Key: "triage-note", Name: "分流附注", Kind: "text"})
 	secondDraft := save(draft, draft.BaseProjectRevision)
 	secondConfig, err := publish(secondDraft, "")
 	must(t, err)
@@ -123,21 +123,21 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 		seen[change.Kind+"/"+change.ID] = true
 		switch change.Kind + "/" + change.ID {
 		case "type/bug":
-			var before, after store.SpaceType
+			var before, after store.ProjectWorkItemType
 			must(t, json.Unmarshal(change.Before, &before))
 			must(t, json.Unmarshal(change.After, &after))
 			if change.Action != "updated" || before.Name != "原始缺陷" || after.Name != "重命名的缺陷" {
 				t.Fatalf("type diff lost the before/after definitions: %+v", change)
 			}
 		case "field/priority":
-			var before, after store.SpaceField
+			var before, after store.ProjectField
 			must(t, json.Unmarshal(change.Before, &before))
 			must(t, json.Unmarshal(change.After, &after))
 			if change.Action != "updated" || slices.Contains(before.Options, retainedOption) || !slices.Contains(after.Options, retainedOption) {
 				t.Fatalf("field diff lost an option change: %+v", change)
 			}
 		case "field/triage-note":
-			var after store.SpaceField
+			var after store.ProjectField
 			must(t, json.Unmarshal(change.After, &after))
 			if change.Action != "added" || after.Kind != "text" || (len(change.Before) > 0 && string(change.Before) != "null") {
 				t.Fatalf("added field diff included the wrong snapshots: %+v", change)
@@ -274,7 +274,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	for _, previous := range []struct {
 		item       store.Record
 		revision   int64
-		definition store.SpaceConfiguration
+		definition store.ProjectDefinition
 	}{{firstRecord, first, oldDefinition.Configuration}, {secondRecord, second, newDefinition.Configuration}} {
 		item, err := repo.Record(ctx, owner, project.ID, previous.item.ID)
 		must(t, err)

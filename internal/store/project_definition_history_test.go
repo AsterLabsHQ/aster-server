@@ -6,15 +6,15 @@ import (
 )
 
 func TestCompareProjectDefinitionHistoryValuesFollowDirection(t *testing.T) {
-	previous := SpaceConfiguration{
+	previous := ProjectDefinition{
 		Revision:      1,
-		Fields:        []SpaceField{{ID: "check", Name: "Old check", Kind: "text"}},
-		NodeResources: []SpaceNodeResource{{ID: "check", Name: "Review"}},
+		Fields:        []ProjectField{{ID: "check", Name: "Old check", Kind: "text"}},
+		NodeResources: []ProjectNodeResource{{ID: "check", Name: "Review"}},
 	}
-	next := SpaceConfiguration{
+	next := ProjectDefinition{
 		Revision:      2,
-		Fields:        []SpaceField{{ID: "check", Name: "New check", Kind: "text"}},
-		TaskResources: []SpaceTaskResource{{ID: "check", Name: "New task", TypeID: "task"}},
+		Fields:        []ProjectField{{ID: "check", Name: "New check", Kind: "text"}},
+		TaskResources: []ProjectTaskResource{{ID: "check", Name: "New task", TypeID: "task"}},
 	}
 	changes, err := compareProjectDefinitionHistory(previous, next)
 	if err != nil || len(changes) != 3 {
@@ -26,7 +26,7 @@ func TestCompareProjectDefinitionHistoryValuesFollowDirection(t *testing.T) {
 		task.Kind != "task_resource" || task.Action != "added" || len(task.Before) != 0 || len(task.After) == 0 {
 		t.Fatalf("unexpected ordered comparison: %+v", changes)
 	}
-	var before, after SpaceField
+	var before, after ProjectField
 	if err := json.Unmarshal(field.Before, &before); err != nil {
 		t.Fatal(err)
 	}

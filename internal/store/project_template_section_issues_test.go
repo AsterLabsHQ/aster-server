@@ -7,7 +7,7 @@ import (
 )
 
 func TestCollectProjectTemplateSectionIssues(t *testing.T) {
-	release := &SpaceConfiguration{Types: []SpaceType{
+	release := &ProjectDefinition{Types: []ProjectWorkItemType{
 		{ID: "parent", Key: "parent", Name: "父工作项"},
 		{ID: "child", Key: "child", Name: "工序", IsTask: true},
 	}}

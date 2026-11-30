@@ -16,7 +16,7 @@ type projectTemplateSnapshot struct {
 	AutomationTemplates []AutomationTemplate   `json:"automationTemplates,omitempty"`
 	RecordNumberSeries  []RecordNumberSeries   `json:"recordNumberSeries,omitzero"`
 	SharedViews         []templateViewSnapshot `json:"sharedViews,omitempty"`
-	Definition          SpaceConfiguration     `json:"definition"`
+	Definition          ProjectDefinition      `json:"definition"`
 }
 
 type templateViewSnapshot struct {
@@ -24,7 +24,7 @@ type templateViewSnapshot struct {
 	SourceID string `json:"sourceId,omitempty"`
 }
 
-func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *SpaceConfiguration) ([]templateViewSnapshot, error) {
+func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *ProjectDefinition) ([]templateViewSnapshot, error) {
 	views, err := queryRows(ctx, tx, scanView, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
 		ORDER BY settings->>'name', id`, tenantID, projectID)
@@ -127,7 +127,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // Like restricted draft defaults and formula bodies, criteria on protected
 // fields belong to the template management projection. Hide the whole view so
 // its preview cannot be mistaken for a wider, unfiltered view.
-func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *SpaceConfiguration) []templateViewSnapshot {
+func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
 		return view.Filter != nil || view.FormulaSort != nil
 	}) {
@@ -168,11 +168,11 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 	return visible
 }
 
-func templateViewRollupReadability(definition *SpaceConfiguration, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
+func templateViewRollupReadability(definition *ProjectDefinition, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
 	readable := make(map[string]bool)
 	if definition != nil {
 		definition := definition
-		readableTypes := make(map[string]SpaceType)
+		readableTypes := make(map[string]ProjectWorkItemType)
 		for _, kind := range definition.Types {
 			if projectType, exists := types[kind.ID]; exists && len(projectType.ReadGroupIDs) == 0 {
 				readableTypes[kind.ID] = kind

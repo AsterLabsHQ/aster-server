@@ -23,12 +23,12 @@ type definitionVersion struct {
 	Revision      int64
 	DraftRevision int64
 	PublishedAt   time.Time
-	Configuration store.SpaceConfiguration
+	Configuration store.ProjectDefinition
 }
 
 type definitionBook struct {
 	mu        sync.Mutex
-	draft     store.SpaceConfiguration
+	draft     store.ProjectDefinition
 	versions  []definitionVersion
 	templates map[int64]store.Template // version revision -> published template carrying it
 }
@@ -38,60 +38,60 @@ var (
 	definitionSpaces sync.Map // tenant/project -> space
 )
 
-// bookFor returns the space's definition book. Like a new space draft, an empty book starts at
+// bookFor returns the space's definition book. An empty definition book starts at
 // draft revision 1 with empty definition collections.
 func bookFor(actor store.Principal, spaceID string) *definitionBook {
-	book, _ := definitionBooks.LoadOrStore(actor.TenantID+"/"+spaceID, &definitionBook{draft: store.SpaceConfiguration{
-		Revision: 1, Types: []store.SpaceType{}, Fields: []store.SpaceField{}, Roles: []store.SpaceRole{},
-		Relations: []store.Relation{}, Workflows: []store.SpaceWorkflow{}, Forms: []store.SpaceForm{},
+	book, _ := definitionBooks.LoadOrStore(actor.TenantID+"/"+spaceID, &definitionBook{draft: store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{}, Fields: []store.ProjectField{}, Roles: []store.ProjectRoleDefinition{},
+		Relations: []store.Relation{}, Workflows: []store.ProjectWorkflow{}, Forms: []store.ProjectForm{},
 	}})
 	return book.(*definitionBook)
 }
 
-func cloneDefinition(definition store.SpaceConfiguration) store.SpaceConfiguration {
+func cloneDefinition(definition store.ProjectDefinition) store.ProjectDefinition {
 	encoded, err := json.Marshal(definition)
 	if err != nil {
 		panic(err)
 	}
-	var clone store.SpaceConfiguration
+	var clone store.ProjectDefinition
 	if err := json.Unmarshal(encoded, &clone); err != nil {
 		panic(err)
 	}
 	return clone
 }
 
-// spaceDefinitionDraft returns the definition the test is authoring for spaceID.
-func spaceDefinitionDraft(_ context.Context, _ *store.Store, actor store.Principal, spaceID string) (store.SpaceConfiguration, error) {
+// definitionFixtureDraft returns the definition the test is authoring for spaceID.
+func definitionFixtureDraft(_ context.Context, _ *store.Store, actor store.Principal, spaceID string) (store.ProjectDefinition, error) {
 	book := bookFor(actor, spaceID)
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	return cloneDefinition(book.draft), nil
 }
 
-// saveSpaceDefinitionDraft replaces the authored definition, normalizing it like a draft save.
-func saveSpaceDefinitionDraft(_ context.Context, _ *store.Store, actor store.Principal, spaceID string, draft store.SpaceConfiguration) (store.SpaceConfiguration, error) {
+// saveDefinitionFixtureDraft replaces the authored definition, normalizing it like a draft save.
+func saveDefinitionFixtureDraft(_ context.Context, _ *store.Store, actor store.Principal, spaceID string, draft store.ProjectDefinition) (store.ProjectDefinition, error) {
 	book := bookFor(actor, spaceID)
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	if draft.Revision != book.draft.Revision {
-		return store.SpaceConfiguration{}, &store.Error{Code: "stale_space_draft_revision", Message: "stale draft", Status: 409}
+		return store.ProjectDefinition{}, &store.Error{Code: "stale_definition_fixture_revision", Message: "stale draft", Status: 409}
 	}
 	draft = cloneDefinition(draft)
 	if err := store.NormalizeDefinitionForTest(&draft); err != nil {
-		return store.SpaceConfiguration{}, err
+		return store.ProjectDefinition{}, err
 	}
 	draft.Revision = book.draft.Revision + 1
 	book.draft = draft
 	return cloneDefinition(draft), nil
 }
 
-// publishSpaceDefinition validates the authored definition and records it as the next version.
-func publishSpaceDefinition(_ context.Context, _ *store.Store, actor store.Principal, spaceID string, draftRevision int64) (definitionVersion, error) {
+// publishDefinitionFixtureDraft validates the authored definition and records it as the next version.
+func publishDefinitionFixtureDraft(_ context.Context, _ *store.Store, actor store.Principal, spaceID string, draftRevision int64) (definitionVersion, error) {
 	book := bookFor(actor, spaceID)
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	if draftRevision != book.draft.Revision {
-		return definitionVersion{}, &store.Error{Code: "stale_space_draft_revision", Message: "stale draft", Status: 409}
+		return definitionVersion{}, &store.Error{Code: "stale_definition_fixture_revision", Message: "stale draft", Status: 409}
 	}
 	definition := cloneDefinition(book.draft)
 	if err := store.ValidateDefinitionForTest(&definition); err != nil {
@@ -115,27 +115,27 @@ func definitionVersionAt(actor store.Principal, spaceID string, revision int64) 
 	return version, nil
 }
 
-func publishAccessPolicyRelease(t *testing.T, repo *store.Store, actor store.Principal, spaceID string, draft store.SpaceConfiguration) definitionVersion {
+func publishDefinitionFixture(t *testing.T, repo *store.Store, actor store.Principal, spaceID string, draft store.ProjectDefinition) definitionVersion {
 	t.Helper()
-	current, err := spaceDefinitionDraft(t.Context(), repo, actor, spaceID)
+	current, err := definitionFixtureDraft(t.Context(), repo, actor, spaceID)
 	must(t, err)
 	draft.Revision = current.Revision
-	saved, err := saveSpaceDefinitionDraft(t.Context(), repo, actor, spaceID, draft)
+	saved, err := saveDefinitionFixtureDraft(t.Context(), repo, actor, spaceID, draft)
 	must(t, err)
-	version, err := publishSpaceDefinition(t.Context(), repo, actor, spaceID, saved.Revision)
+	version, err := publishDefinitionFixtureDraft(t.Context(), repo, actor, spaceID, saved.Revision)
 	must(t, err)
 	return version
 }
 
 // reviseWorkflow changes a workflow's published flow by renaming its first status, so work items
 // pinned to the earlier flow have a new flow to migrate to.
-func reviseWorkflow(workflow *store.SpaceWorkflow) {
+func reviseWorkflow(workflow *store.ProjectWorkflow) {
 	workflow.Statuses = slices.Clone(workflow.Statuses)
 	workflow.Statuses[0].Name += "（新版）"
 }
 
 // editProjectDefinition changes the project's current definition and publishes the change.
-func editProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, edit func(*store.SpaceConfiguration)) (store.ProjectConfig, error) {
+func editProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, edit func(*store.ProjectDefinition)) (store.ProjectConfig, error) {
 	draft, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
@@ -145,11 +145,11 @@ func editProjectDefinition(ctx context.Context, repo *store.Store, actor store.P
 	return publishProjectDefinition(ctx, repo, actor, projectID, definition)
 }
 
-// publishToProject records the definition as the space book's next version and publishes it to
+// publishToProject records the definition as the definition book's next version and publishes it to
 // the project, returning the project's new configuration revision.
-func publishToProject(t *testing.T, repo *store.Store, actor store.Principal, project store.Project, draft store.SpaceConfiguration) store.ProjectConfig {
+func publishToProject(t *testing.T, repo *store.Store, actor store.Principal, project store.Project, draft store.ProjectDefinition) store.ProjectConfig {
 	t.Helper()
-	publishAccessPolicyRelease(t, repo, actor, project.SpaceID, draft)
+	publishDefinitionFixture(t, repo, actor, project.SpaceID, draft)
 	config, err := publishProjectDefinition(t.Context(), repo, actor, project.ID, draft)
 	must(t, err)
 	return config
@@ -157,7 +157,7 @@ func publishToProject(t *testing.T, repo *store.Store, actor store.Principal, pr
 
 // publishProjectDefinition saves and publishes definition as the project's own definition, based on
 // the project's current configuration revision.
-func publishProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, definition store.SpaceConfiguration) (store.ProjectConfig, error) {
+func publishProjectDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, definition store.ProjectDefinition) (store.ProjectConfig, error) {
 	current, err := repo.ProjectDefinitionDraft(ctx, actor, projectID)
 	if err != nil {
 		return store.ProjectConfig{}, err
@@ -235,8 +235,8 @@ func definitionTemplate(ctx context.Context, repo *store.Store, actor store.Prin
 	return template, nil
 }
 
-// adoptDefinition publishes a definition version of the project's space as the project's own.
-func adoptDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, expectedRevision, revision int64) (store.ProjectConfig, error) {
+// publishDefinitionFixtureToProject publishes a definition version of the project's space as the project's own.
+func publishDefinitionFixtureToProject(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, expectedRevision, revision int64) (store.ProjectConfig, error) {
 	space, ok := definitionSpaces.Load(actor.TenantID + "/" + projectID)
 	if !ok {
 		return store.ProjectConfig{}, fmt.Errorf("project %s was not created from a definition version", projectID)
@@ -255,30 +255,30 @@ func adoptDefinition(ctx context.Context, repo *store.Store, actor store.Princip
 	return publishProjectDefinition(ctx, repo, actor, projectID, version.Configuration)
 }
 
-func sampleSpaceConfiguration() store.SpaceConfiguration {
-	return store.SpaceConfiguration{
-		Types: []store.SpaceType{
+func sampleProjectDefinition() store.ProjectDefinition {
+	return store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
 			{ID: "bug", Key: "bug", Name: "  缺陷  ",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority", Required: true, DefaultValue: json.RawMessage(`"urgent"`)}, {FieldID: "evidence"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority", Required: true, DefaultValue: json.RawMessage(`"urgent"`)}, {FieldID: "evidence"}},
 				RoleIDs:       []string{"developer", "qa"}, WorkflowIDs: []string{"regular", "hotfix"}, DefaultWorkflowID: "regular"},
 			{ID: "requirement", Key: "requirement", Name: "需求",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority", DefaultValue: json.RawMessage(`"normal"`)}}, RoleIDs: []string{"developer"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority", DefaultValue: json.RawMessage(`"normal"`)}}, RoleIDs: []string{"developer"}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []store.Option{{ID: "urgent", Label: "紧急"}, {ID: "normal", Label: "普通"}}},
 			{ID: "evidence", Key: "evidence", Name: "验证意见", Kind: "text"},
 		},
-		Roles:     []store.SpaceRole{{ID: "developer", Key: "developer", Name: "开发", Multiple: true}, {ID: "qa", Key: "qa", Name: "质量确认"}},
+		Roles:     []store.ProjectRoleDefinition{{ID: "developer", Key: "developer", Name: "开发", Multiple: true}, {ID: "qa", Key: "qa", Name: "质量确认"}},
 		Relations: []store.Relation{{ID: "issue_requirement", Name: "关联需求", ReverseName: "关联缺陷", SourceTypeID: "bug", TargetTypeID: "requirement", TargetFieldID: "priority", TargetOptionID: "urgent"}},
-		Workflows: []store.SpaceWorkflow{
+		Workflows: []store.ProjectWorkflow{
 			{ID: "regular", Key: "regular", Name: "常规处理", InitialStatusID: "open", Statuses: []store.WorkflowStatus{
 				{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "closed"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 			{ID: "hotfix", Key: "hotfix", Name: "紧急修复", InitialStatusID: "open", Statuses: []store.WorkflowStatus{
 				{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已通过", Category: "done"},
-			}, Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "closed", RoleIDs: []string{"qa"}, FormID: "verify"}}},
+			}, Transitions: []store.ProjectWorkflowTransition{{From: "open", To: "closed", RoleIDs: []string{"qa"}, FormID: "verify"}}},
 		},
-		Forms: []store.SpaceForm{{ID: "verify", Key: "verify", Name: "验证表单", TypeID: "bug", Context: "transition", Fields: []store.SpaceFormField{{FieldID: "evidence", Required: true}}}},
+		Forms: []store.ProjectForm{{ID: "verify", Key: "verify", Name: "验证表单", TypeID: "bug", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}}}},
 	}
 }
 
@@ -299,9 +299,9 @@ type definitionPreview struct {
 	ReenabledTypeIDs []string
 }
 
-// previewDefinition saves a definition version of the project's space as the project's draft and
+// previewDefinitionFixturePublication saves a definition version of the project's space as the project's draft and
 // previews publishing it.
-func previewDefinition(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, revision int64) (definitionPreview, error) {
+func previewDefinitionFixturePublication(ctx context.Context, repo *store.Store, actor store.Principal, projectID string, revision int64) (definitionPreview, error) {
 	space, ok := definitionSpaces.Load(actor.TenantID + "/" + projectID)
 	if !ok {
 		return definitionPreview{}, fmt.Errorf("project %s was not created from a definition version", projectID)
@@ -365,7 +365,7 @@ func previewDefinition(ctx context.Context, repo *store.Store, actor store.Princ
 	return preview, nil
 }
 
-func hasReleaseIssue(preview definitionPreview, code string) bool {
+func hasDefinitionPublicationIssue(preview definitionPreview, code string) bool {
 	return slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == code })
 }
 
@@ -388,7 +388,7 @@ func createTemplateFromDefinition(ctx context.Context, repo *store.Store, actor 
 	}
 	definition := cloneDefinition(version.Configuration)
 	saved, err := repo.SaveTemplateDraft(ctx, actor, template.ID, store.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision,
-		Name: draft.Name, Description: draft.Description, SpaceConfiguration: &definition})
+		Name: draft.Name, Description: draft.Description, Definition: &definition})
 	if err != nil {
 		return store.Template{}, err
 	}

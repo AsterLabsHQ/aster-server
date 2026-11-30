@@ -8,7 +8,7 @@ import (
 )
 
 func normalizePermissionGroupIDs(ids []string) ([]string, error) {
-	if !validSpaceIDs(ids, 80) {
+	if !validDefinitionIDs(ids, 80) {
 		return nil, invalid("invalid_permission_group_references", "权限组须使用有效且不重复的标识，最多 80 个")
 	}
 	return slices.Sorted(slices.Values(ids)), nil
@@ -37,9 +37,9 @@ func validatePermissionGroupReferences(ctx context.Context, tx *sql.Tx, tenantID
 	return existing == len(unique), err
 }
 
-func validateSpaceReadWriteGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, configuration SpaceConfiguration) error {
+func validateSpaceReadWriteGroupReferences(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, configuration ProjectDefinition) error {
 	var ids []string
-	visitSpaceReadWriteGroupReferences(configuration, func(_ SpaceType, _, _ string, sourceIDs []string) {
+	visitSpaceReadWriteGroupReferences(configuration, func(_ ProjectWorkItemType, _, _ string, sourceIDs []string) {
 		ids = append(ids, sourceIDs...)
 	})
 	valid, err := validatePermissionGroupReferences(ctx, tx, tenantID, spaceID, ids)
@@ -49,7 +49,7 @@ func validateSpaceReadWriteGroupReferences(ctx context.Context, tx *sql.Tx, tena
 	return err
 }
 
-func visitSpaceReadWriteGroupReferences(configuration SpaceConfiguration, visit func(kind SpaceType, itemID, itemName string, ids []string)) {
+func visitSpaceReadWriteGroupReferences(configuration ProjectDefinition, visit func(kind ProjectWorkItemType, itemID, itemName string, ids []string)) {
 	for _, kind := range configuration.Types {
 		visit(kind, "", "", kind.ReadGroupIDs)
 		for _, rule := range kind.VisibilityRules {

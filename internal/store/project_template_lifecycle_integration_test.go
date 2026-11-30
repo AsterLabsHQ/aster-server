@@ -19,11 +19,11 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "模板生命周期")
 	must(t, err)
-	configuration := sampleSpaceConfiguration()
+	configuration := sampleProjectDefinition()
 	configuration.Revision = 1
 	configuration.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	configuration.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"内部验证默认内容"`)
-	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
+	v1 := publishDefinitionFixture(t, repo, owner, space.ID, configuration)
 	newSource := func(name string, release int64, moduleName string) (store.Project, store.ProjectConfig, store.SavedView) {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
@@ -131,8 +131,8 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	assertListed(spaceMember, 1, first.Name)
 	viewerPreview, err := repo.TemplateRelease(ctx, spaceMember, template.ID, first.Revision)
 	must(t, err)
-	if viewerPreview.SpaceConfiguration == nil || viewerPreview.SpaceConfiguration.Types[0].FieldBindings[1].DefaultValue != nil ||
-		first.SpaceConfiguration == nil || first.SpaceConfiguration.Types[0].FieldBindings[1].DefaultValue == nil {
+	if viewerPreview.Definition == nil || viewerPreview.Definition.Types[0].FieldBindings[1].DefaultValue != nil ||
+		first.Definition == nil || first.Definition.Types[0].FieldBindings[1].DefaultValue == nil {
 		t.Fatal("managed preview did not apply restricted default visibility")
 	}
 	_, err = repo.TemplateRelease(ctx, projectOnly, template.ID, first.Revision)
@@ -150,10 +150,10 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		return project
 	}
 	oldProject := create(latestRequest)
-	configuration, err = spaceDefinitionDraft(ctx, repo, owner, space.ID)
+	configuration, err = definitionFixtureDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	configuration.Types[0].Name = "第二版缺陷"
-	v2 := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
+	v2 := publishDefinitionFixture(t, repo, owner, space.ID, configuration)
 	secondSource, _, secondView := newSource("其次来源", v2.Revision, "第二版模块")
 	wrongSpaceProject := create(store.CreateProjectInput{Name: "不同项目空间"})
 	secondDraftInput := store.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision, Name: "模板第二版", Description: "同空间重新捕获", ProjectID: wrongSpaceProject.ID}
@@ -243,11 +243,11 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	projects, err := repo.Projects(ctx, owner)
 	must(t, err)
 	for _, clone := range []struct {
-		project      store.Project
-		version      int64
-		spaceVersion int64
-		module       string
-		originalView string
+		project         store.Project
+		version         int64
+		fixtureRevision int64
+		module          string
+		originalView    string
 	}{
 		{oldProject, 1, v1.Revision, "首版模块", firstView.ID}, {explicit, 1, v1.Revision, "首版模块", firstView.ID},
 		{latest, 2, v2.Revision, "第二版模块", secondView.ID},

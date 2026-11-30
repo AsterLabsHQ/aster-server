@@ -19,18 +19,18 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
-		draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"}}}
+		draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"}}}
 		draft.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"Ready by default"`)
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "platform"})
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "platform"})
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{
 			FieldID: "approval", DefaultValue: json.RawMessage(`"approved"`), WriteRoleIDs: []string{"qa"},
 		})
-		draft.Fields = append(draft.Fields, store.SpaceField{ID: "platform", Key: "platform", Name: "平台", Kind: "multi_select",
+		draft.Fields = append(draft.Fields, store.ProjectField{ID: "platform", Key: "platform", Name: "平台", Kind: "multi_select",
 			Options: []store.Option{{ID: "ios", Label: "iOS"}, {ID: "android", Label: "Android"}},
-		}, store.SpaceField{ID: "approval", Key: "approval", Name: "审批结果", Kind: "text"})
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		}, store.ProjectField{ID: "approval", Key: "approval", Name: "审批结果", Kind: "text"})
+		release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
@@ -141,11 +141,11 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	original, err := link(editor, source, anchor, target, ios)
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, target.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, target.SpaceID)
 	must(t, err)
 	draft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"qa"}
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, target.SpaceID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, target.ID, 1, nextRelease.Revision)
+	nextRelease := publishDefinitionFixture(t, repo, admin, target.SpaceID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, target.ID, 1, nextRelease.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{admin, editor, app} {
 		preview(actor, "", nil)

@@ -20,42 +20,42 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 	const viewID = "issues"
 	const emptyViewID = "missing-review"
 	const sourceID = "primary"
-	columns := []store.SpaceRelatedViewColumn{{Kind: "title"},
-		{Kind: "field", ID: "customer-summary", Name: "客户摘要", FieldKind: "text", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "public-note"}}},
-		{Kind: "field", ID: "private-note", Name: "复核备注", FieldKind: "text", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "private-note"}}},
+	columns := []store.ProjectRelatedViewColumn{{Kind: "title"},
+		{Kind: "field", ID: "customer-summary", Name: "客户摘要", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "public-note"}}},
+		{Kind: "field", ID: "private-note", Name: "复核备注", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: sourceID, FieldID: "private-note"}}},
 	}
 	filter := &store.RecordQueryFilter{Any: []store.RecordQueryFilter{
 		{FieldID: "public-note", Operator: "eq", Value: json.RawMessage(`"公开"`)},
 		{FieldID: "private-note", Operator: "eq", Value: json.RawMessage(`"仅复核人"`)},
 	}}
-	source := func(filter *store.RecordQueryFilter) []store.SpaceDetailRelatedViewSource {
-		return []store.SpaceDetailRelatedViewSource{{ID: sourceID, Name: "需求关联缺陷", RelationID: "fixes", Direction: "outbound", Filter: filter}}
+	source := func(filter *store.RecordQueryFilter) []store.ProjectDetailRelatedViewSource {
+		return []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "需求关联缺陷", RelationID: "fixes", Direction: "outbound", Filter: filter}}
 	}
-	config := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	config := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "req-detail"},
 			{ID: "issue", Key: "issue", Name: "缺陷", WorkflowIDs: []string{"verify"}, DefaultWorkflowID: "verify",
-				RoleIDs: []string{"reviewer"}, FieldBindings: []store.SpaceFieldBinding{
+				RoleIDs: []string{"reviewer"}, FieldBindings: []store.ProjectFieldBinding{
 					{FieldID: "public-note"}, {FieldID: "private-note", ReadRoleIDs: []string{"reviewer"}},
 				}},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "复核人"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "复核人"}},
+		Fields: []store.ProjectField{
 			{ID: "public-note", Key: "public-note", Name: "外部备注", Kind: "text"},
 			{ID: "private-note", Key: "private-note", Name: "复核备注", Kind: "text"},
 		},
-		Workflows: []store.SpaceWorkflow{{ID: "verify", Key: "verify", Name: "复核流程", InitialStatusID: "open",
+		Workflows: []store.ProjectWorkflow{{ID: "verify", Key: "verify", Name: "复核流程", InitialStatusID: "open",
 			Statuses: []store.WorkflowStatus{{ID: "open", Name: "原版待检", Category: "todo"}},
 		}},
 		Relations: []store.Relation{{ID: "fixes", Name: "涉及缺陷", ReverseName: "所属需求", SourceTypeID: "request", TargetTypeID: "issue"}},
-		Forms: []store.SpaceForm{{ID: "req-detail", Key: "req-detail", Name: "需求详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "issues-tab", Name: "缺陷", RelatedViews: []store.SpaceDetailRelatedView{
+		Forms: []store.ProjectForm{{ID: "req-detail", Key: "req-detail", Name: "需求详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "issues-tab", Name: "缺陷", RelatedViews: []store.ProjectDetailRelatedView{
 				{ID: viewID, Name: "关联缺陷", Sources: source(filter), Columns: columns},
 				{ID: emptyViewID, Name: "待补复核备注", Sources: source(&store.RecordQueryFilter{FieldID: "private-note", Operator: "is_empty"}), Columns: columns},
 			}}}},
 		}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关系布局验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{reviewer, viewer} {
@@ -122,18 +122,18 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		t.Fatalf("ordinary relation query changed its projection: %+v", ordinary)
 	}
 
-	next, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	next, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	next.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns = []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "status"}}
+	next.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns = []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "status"}}
 	next.Workflows[0].Statuses[0].Name = "新版待检"
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, next)
+	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, next)
 	stillFirst, err := repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor, Limit: 1})
 	must(t, err)
 	if len(stillFirst.Items) != 1 || stillFirst.Items[0].Record.ID == first.Items[0].Record.ID || len(stillFirst.ViewColumns) != 2 ||
 		string(stillFirst.Items[0].Record.Values["customer-summary"]) != `"公开"` || stillFirst.NextCursor != "" {
 		t.Fatalf("an unadopted release changed the cursor or projection: %+v", stillFirst)
 	}
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, first.ConfigRevision, newRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, first.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

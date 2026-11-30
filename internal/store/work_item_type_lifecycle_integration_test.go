@@ -16,9 +16,9 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, admin, "配置类型生命周期")
 	must(t, err)
-	initialDraft := sampleSpaceConfiguration()
+	initialDraft := sampleProjectDefinition()
 	initialDraft.Revision = 1
-	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, initialDraft)
+	initial := publishDefinitionFixture(t, repo, admin, space.ID, initialDraft)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
@@ -62,14 +62,14 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 
 	publish := func(disabled bool) definitionVersion {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+		draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		for i := range draft.Types {
 			if draft.Types[i].ID == "bug" {
 				draft.Types[i].Disabled = disabled
 			}
 		}
-		return publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		return publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	}
 	checkSchema := func(disabled bool, revision int64) {
 		t.Helper()
@@ -82,7 +82,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	}
 	adopt := func(release definitionVersion, revision int64) store.ProjectConfig {
 		t.Helper()
-		preview, err := previewDefinition(ctx, repo, admin, project.ID, release.Revision)
+		preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, release.Revision)
 		must(t, err)
 		if preview.ProjectRevision != revision || len(preview.Issues) != 0 || len(preview.RemovedTypeIDs) != 0 ||
 			!slices.Equal(preview.UpdatedTypeIDs, []string{"bug"}) {
@@ -92,7 +92,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 			!release.Configuration.Types[0].Disabled && !slices.Equal(preview.ReenabledTypeIDs, []string{"bug"}) {
 			t.Fatalf("adoption did not explain the direction of the change: %+v", preview)
 		}
-		config, err := adoptDefinition(ctx, repo, admin, project.ID, revision, release.Revision)
+		config, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, revision, release.Revision)
 		must(t, err)
 		return config
 	}
@@ -102,7 +102,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	before, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{})
 	must(t, err)
 	if len(before.Items) != 0 {
-		t.Fatalf("publishing a space draft changed a current project: %+v", before)
+		t.Fatalf("publishing a fixture changed a project's active definition: %+v", before)
 	}
 	config := adopt(disabled, 1)
 	checkSchema(true, config.Revision)

@@ -18,17 +18,17 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = repo.SetSpaceMember(ctx, admin, space.ID, editor.MemberID, "member")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].FieldBindings[1] = store.SpaceFieldBinding{
+	draft.Types[0].FieldBindings[1] = store.ProjectFieldBinding{
 		FieldID: "evidence", DefaultValue: json.RawMessage(`"internal default"`),
 		ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"},
 	}
 	draft.Types[1].Visibility = "participants"
 	draft.Relations[0].TargetFieldID, draft.Relations[0].TargetOptionID = "", ""
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "可见范围", SpaceID: space.ID}, release.Revision)
@@ -152,13 +152,13 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	t.Helper()
 	space, err := repo.CreateSpace(ctx, admin, "历史表单权限")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	draft.Workflows[1].Transitions[0].RoleIDs = []string{"qa", "developer"}
-	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+	saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	first, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
+	first, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "历史表单权限", SpaceID: space.ID}, first.Revision)
@@ -174,13 +174,13 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	}, "")
 	must(t, err)
 	saved.Types[0].FieldBindings[1].ReadRoleIDs = nil
-	updated, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, saved)
+	updated, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, saved)
 	must(t, err)
-	second, err := publishSpaceDefinition(ctx, repo, admin, space.ID, updated.Revision)
+	second, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, updated.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	closed := "closed"
 	answer := json.RawMessage(`"pinned form answer"`)
@@ -190,14 +190,14 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	updated.Fields[1].Kind = "number"
 	updated.Workflows[1].Statuses[1].Category = "in_progress"
-	updated.Workflows[1].Transitions = append(updated.Workflows[1].Transitions, store.SpaceWorkflowTransition{
+	updated.Workflows[1].Transitions = append(updated.Workflows[1].Transitions, store.ProjectWorkflowTransition{
 		From: "closed", To: "open", RoleIDs: []string{"developer"},
 	})
-	updated, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, updated)
+	updated, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, updated)
 	must(t, err)
-	third, err := publishSpaceDefinition(ctx, repo, admin, space.ID, updated.Revision)
+	third, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, updated.Revision)
 	must(t, err)
-	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, third.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, third.Revision)
 	must(t, err)
 	record, err = repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": answer},

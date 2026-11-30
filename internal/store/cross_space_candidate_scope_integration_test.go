@@ -18,12 +18,12 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
-		draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{
+		draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{
 			ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"},
 		}}
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)

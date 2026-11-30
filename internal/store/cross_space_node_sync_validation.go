@@ -26,9 +26,9 @@ func loadCrossSpaceNodeSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID str
 	if kind.Disabled {
 		return crossSpaceNodeSyncCatalog{revision: revision}, nil
 	}
-	resolveSpaceNodeResources(&definition)
-	roles := indexBy(definition.Roles, func(role SpaceRole) string { return role.ID })
-	workflows := indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })
+	resolveProjectNodeResources(&definition)
+	roles := indexBy(definition.Roles, func(role ProjectRoleDefinition) string { return role.ID })
+	workflows := indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })
 	var nodes []CrossSpaceNodeSyncCatalogNode
 	byRef := make(map[CrossSpaceNodeSyncNodeRef]CrossSpaceNodeSyncCatalogNode)
 	for _, workflowID := range kind.WorkflowIDs {

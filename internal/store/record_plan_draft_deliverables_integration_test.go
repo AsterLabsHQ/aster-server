@@ -16,17 +16,17 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "交付物共享草稿")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "artifact", Key: "artifact", Name: "交付件"})
-	config.Fields = append(config.Fields, store.SpaceField{ID: "review-note", Key: "review_note", Name: "审阅说明", Kind: "text"})
-	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "review-note"})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "artifact", Key: "artifact", Name: "交付件"})
+	config.Fields = append(config.Fields, store.ProjectField{ID: "review-note", Key: "review_note", Name: "审阅说明", Kind: "text"})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "review-note"})
 	one := 1
 	config.Relations = append(config.Relations, store.Relation{ID: "artifact-link", Name: "关联交付件", ReverseName: "来源工作项",
 		SourceTypeID: "delivery", TargetTypeID: "artifact", SourceMax: &one, TargetMax: &one})
-	port := store.SpacePlanDeliverableRelation{RelationID: "artifact-link", Direction: "outbound"}
+	port := store.ProjectPlanDeliverableRelation{RelationID: "artifact-link", Direction: "outbound"}
 	flow := config.Workflows[0].NodeFlow
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
-	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{FieldIDs: []string{"evidence", "review-note"}, Relations: []store.SpacePlanDeliverableRelation{port}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	flow.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{FieldIDs: []string{"evidence", "review-note"}, Relations: []store.ProjectPlanDeliverableRelation{port}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
@@ -92,7 +92,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	}
 	draft := stage(editor, 0, store.RecordPlanDraftDeliverables{Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}})
 	draft = stage(admin, draft.Revision, store.RecordPlanDraftDeliverables{
-		Fields: map[string]json.RawMessage{"review-note": json.RawMessage(`"可交付"`)}, Links: []store.RecordPlanDraftDeliverableLink{{SpacePlanDeliverableRelation: port, TargetIDs: []string{replacement.ID}}},
+		Fields: map[string]json.RawMessage{"review-note": json.RawMessage(`"可交付"`)}, Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{replacement.ID}}},
 	})
 	if len(draft.Changes) != 1 || len(draft.Changes[0].Deliverables.Fields) != 2 {
 		t.Fatalf("draft did not merge independent fields: %+v", draft)
@@ -117,7 +117,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if len(links.Items) != 1 || links.Items[0].Record.ID != replacement.ID {
 		t.Fatalf("cardinality-limited replacement did not update the relationship: %+v", links.Items)
 	}
-	staged := stage(editor, result.Revision, store.RecordPlanDraftDeliverables{Links: []store.RecordPlanDraftDeliverableLink{{SpacePlanDeliverableRelation: port, TargetIDs: []string{stagedTarget.ID}}}})
+	staged := stage(editor, result.Revision, store.RecordPlanDraftDeliverables{Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{stagedTarget.ID}}}})
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, stagedTarget.ID, stagedTarget.Revision, true)
 	must(t, err)
 	hidden, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
@@ -136,14 +136,14 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	const relationID, readyRelationID, fieldID = "source-deliverable", "ready-deliverable", "delivery-class"
-	config.Types = append(config.Types, store.SpaceType{ID: "source", Key: "source", Name: "交付来源", RoleIDs: []string{"lead"}})
-	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: fieldID})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "source", Key: "source", Name: "交付来源", RoleIDs: []string{"lead"}})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: fieldID})
 	config.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "source-lead", Name: "仅交付来源负责人", Match: "always",
 		RelatedParticipants: []store.WorkItemRelatedParticipant{
 			{RelationID: relationID, Direction: "reverse", RoleIDs: []string{"lead"}},
 			{RelationID: readyRelationID, Direction: "reverse", RoleIDs: []string{"lead"}},
 		}}}
-	config.Fields = append(config.Fields, store.SpaceField{ID: fieldID, Key: fieldID, Name: "交付分类", Kind: "select",
+	config.Fields = append(config.Fields, store.ProjectField{ID: fieldID, Key: fieldID, Name: "交付分类", Kind: "select",
 		Options: []store.Option{{ID: "ready", Label: "可交付"}, {ID: "draft", Label: "待确认"}}})
 	one := 1
 	config.Relations = []store.Relation{
@@ -152,12 +152,12 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 		{ID: readyRelationID, Name: "可交付工作项", ReverseName: "已确认交付来源", SourceTypeID: "source",
 			TargetTypeID: "delivery", TargetMax: &one, TargetFieldID: fieldID, TargetOptionID: "ready"},
 	}
-	port := store.SpacePlanDeliverableRelation{RelationID: relationID, Direction: "inbound"}
-	readyPort := store.SpacePlanDeliverableRelation{RelationID: readyRelationID, Direction: "inbound"}
+	port := store.ProjectPlanDeliverableRelation{RelationID: relationID, Direction: "inbound"}
+	readyPort := store.ProjectPlanDeliverableRelation{RelationID: readyRelationID, Direction: "inbound"}
 	flow := config.Workflows[0].NodeFlow
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{PublishRoleIDs: []string{"lead"}}
-	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{FieldIDs: []string{fieldID, "evidence"}, Relations: []store.SpacePlanDeliverableRelation{port, readyPort}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{PublishRoleIDs: []string{"lead"}}
+	flow.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{FieldIDs: []string{fieldID, "evidence"}, Relations: []store.ProjectPlanDeliverableRelation{port, readyPort}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付关联权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "editor")
@@ -192,7 +192,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 		return published.Revision
 	}
 	revision := publish(0, &store.RecordPlanDraftDeliverables{
-		Links: []store.RecordPlanDraftDeliverableLink{{SpacePlanDeliverableRelation: port, TargetIDs: []string{next.ID}}},
+		Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{next.ID}}},
 	})
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", store.Link{RelationID: relationID, SourceID: next.ID, TargetID: root.ID})
 	before, err := repo.Record(ctx, publisher, project.ID, root.ID)
@@ -201,8 +201,8 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, publisher, project.ID, root.ID, store.UpdateRecordInput{Revision: before.Revision, Values: ready})
 	requireDomainError(t, err, http.StatusConflict, "relation_filter_conflict")
 	revision = publish(revision, &store.RecordPlanDraftDeliverables{Fields: ready, Links: []store.RecordPlanDraftDeliverableLink{
-		{SpacePlanDeliverableRelation: port, TargetIDs: []string{}},
-		{SpacePlanDeliverableRelation: readyPort, TargetIDs: []string{first.ID}},
+		{ProjectPlanDeliverableRelation: port, TargetIDs: []string{}},
+		{ProjectPlanDeliverableRelation: readyPort, TargetIDs: []string{first.ID}},
 	}})
 	after, err := repo.Record(ctx, publisher, project.ID, root.ID)
 	must(t, err)
@@ -215,7 +215,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	must(t, err)
 	unavailable := stageAndPreview(revision, &store.RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`"不可写入"`)},
-		Links:  []store.RecordPlanDraftDeliverableLink{{SpacePlanDeliverableRelation: readyPort, TargetIDs: []string{stranger.ID}}},
+		Links:  []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: readyPort, TargetIDs: []string{stranger.ID}}},
 	})
 	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, unavailable)
 	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")

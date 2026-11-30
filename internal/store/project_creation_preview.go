@@ -43,7 +43,7 @@ type ProjectCreationPreview struct {
 type ProjectCreationDependencies struct {
 	PermissionGroups          []TenantPermissionGroupSummary      `json:"permissionGroups"`
 	PermissionGroupBindings   []ProjectCreationGroupBinding       `json:"permissionGroupBindings,omitempty"`
-	Roles                     []SpaceRole                         `json:"roles"`
+	Roles                     []ProjectRoleDefinition             `json:"roles"`
 	RoleDefaultBindingKeys    []string                            `json:"roleDefaultBindingKeys,omitempty"`
 	BusinessLineRouting       *ProjectCreationBusinessLineRouting `json:"businessLineRouting,omitempty"`
 	CrossSpaceFields          []ProjectCrossSpaceField            `json:"crossSpaceFields,omitempty"`
@@ -75,7 +75,7 @@ type ProjectCreationGroupBinding struct {
 // the template's definition, after any permission group mappings, and the selected parts.
 type projectCreationPlan struct {
 	config           ProjectConfig
-	definition       *SpaceConfiguration
+	definition       *ProjectDefinition
 	sharedViews      []templateViewSnapshot
 	templateRevision int64
 	sourceGroupIDs   []string
@@ -200,7 +200,7 @@ func authorizeProjectTemplateUse(ctx context.Context, tx *sql.Tx, actor Principa
 	}
 	fullConfig, fullDefinition, fullViews := contents.preview(true)
 	config, definition, views := contents.preview(false)
-	visible := ProjectTemplateRelease{Configuration: config, SpaceConfiguration: definition, SharedViews: views}
+	visible := ProjectTemplateRelease{Configuration: config, Definition: definition, SharedViews: views}
 	if err := visible.filterMemberVisibility(ctx, tx, actor, input.SpaceID); err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func authorizeProjectTemplateUse(ctx context.Context, tx *sql.Tx, actor Principa
 	visible.Configuration.Modules = slices.Clone(visible.Configuration.Modules)
 	fullViews = selectProjectTemplateParts(&fullConfig, fullViews, input.TemplateParts)
 	visible.SharedViews = selectProjectTemplateParts(&visible.Configuration, visible.SharedViews, input.TemplateParts)
-	if !sameDefinition(fullConfig, visible.Configuration) || !sameDefinition(fullDefinition, visible.SpaceConfiguration) ||
+	if !sameDefinition(fullConfig, visible.Configuration) || !sameDefinition(fullDefinition, visible.Definition) ||
 		!sameDefinition(fullViews, visible.SharedViews) {
 		return &Error{Code: "project_template_full_use_forbidden", Message: "需要空间管理员权限才能复制此模板包含的受限配置", Status: 403}
 	}
@@ -245,7 +245,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 		return ProjectCreationPreview{}, err
 	}
 	preview := ProjectCreationPreview{SpaceID: input.SpaceID, Summary: summarizeTemplateConfiguration(plan.config, plan.definition, len(plan.sharedViews)),
-		Dependencies: ProjectCreationDependencies{PermissionGroups: groups.targets, PermissionGroupBindings: groups.bindings, Roles: []SpaceRole{}},
+		Dependencies: ProjectCreationDependencies{PermissionGroups: groups.targets, PermissionGroupBindings: groups.bindings, Roles: []ProjectRoleDefinition{}},
 		Issues:       groups.issues, CanCreate: !groups.blocked}
 	if input.TemplateID != "" && input.TemplateID != "blank" {
 		preview.TemplateID = input.TemplateID
@@ -257,7 +257,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 		preview.TemplateParts = &parts
 	}
 	if plan.definition != nil {
-		preview.Dependencies.Roles = spaceList(plan.definition.Roles)
+		preview.Dependencies.Roles = sliceOrEmpty(plan.definition.Roles)
 		preview.Dependencies.RoleDefaultBindingKeys = slices.Sorted(maps.Keys(projectRoleDefaultKeyLimits(plan.definition)))
 		preview.Dependencies.CrossSpaceFields = projectCrossSpaceFields(plan.definition)
 		routing, ambiguousDefault, err := previewProjectBusinessLineRouting(ctx, tx, actor.TenantID, input.SpaceID, *plan.definition)
@@ -311,7 +311,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 		Input                   CreateProjectInput
 		Preview                 ProjectCreationPreview
 		Configuration           ProjectConfig
-		Definition              *SpaceConfiguration
+		Definition              *ProjectDefinition
 		SharedViews             []templateViewSnapshot
 		DateRuleBindingVersions []projectDateRuleBindingVersion `json:",omitempty"`
 	}{actor.TenantID, actor.MemberID, input, preview, plan.config, plan.definition, plan.sharedViews, bindingVersions})
@@ -323,7 +323,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 	return preview, nil
 }
 
-func previewProjectBusinessLineRouting(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, config SpaceConfiguration) (*ProjectCreationBusinessLineRouting, bool, error) {
+func previewProjectBusinessLineRouting(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, config ProjectDefinition) (*ProjectCreationBusinessLineRouting, bool, error) {
 	linesByKey := make(map[string][]string)
 	defaultKeys := make(map[string]bool)
 	for _, kind := range config.Types {
@@ -392,7 +392,7 @@ func previewProjectBusinessLineRouting(ctx context.Context, tx *sql.Tx, tenantID
 	return result, ambiguousDefault, nil
 }
 
-func summarizeTemplateConfiguration(config ProjectConfig, definition *SpaceConfiguration, sharedViews int) TemplateConfigurationSummary {
+func summarizeTemplateConfiguration(config ProjectConfig, definition *ProjectDefinition, sharedViews int) TemplateConfigurationSummary {
 	summary := TemplateConfigurationSummary{WorkItemTypes: len(config.Types), Relationships: len(config.Relations),
 		Modules: len(config.Modules), TaskTemplates: len(config.TaskTemplates), SharedViews: sharedViews,
 		AutomationTemplates: len(config.AutomationTemplates)}

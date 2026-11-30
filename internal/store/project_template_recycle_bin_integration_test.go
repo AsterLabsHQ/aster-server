@@ -26,9 +26,9 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 		Name: "Lifecycle template", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	draft, err := repo.SaveTemplateDraft(ctx, owner, tpl.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: tpl.Name, SpaceConfiguration: &definition,
+		DraftRevision: 1, Name: tpl.Name, Definition: &definition,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
@@ -49,9 +49,9 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	otherSpace, err := repo.CreateSpace(ctx, owner, "Linked template scope")
 	must(t, err)
 	definition.Revision = 1
-	otherDraft, err := saveSpaceDefinitionDraft(ctx, repo, owner, otherSpace.ID, definition)
+	otherDraft, err := saveDefinitionFixtureDraft(ctx, repo, owner, otherSpace.ID, definition)
 	must(t, err)
-	_, err = publishSpaceDefinition(ctx, repo, owner, otherSpace.ID, otherDraft.Revision)
+	_, err = publishDefinitionFixtureDraft(ctx, repo, owner, otherSpace.ID, otherDraft.Revision)
 	must(t, err)
 
 	deleted, err := repo.DeleteTemplate(ctx, owner, tpl.ID, tpl.LifecycleRevision)

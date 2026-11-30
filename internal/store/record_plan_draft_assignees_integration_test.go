@@ -22,9 +22,9 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	flow.Nodes[0].AssigneeMode, flow.Nodes[0].RoleIDs = store.NodeAssigneeModeDirect, nil
 	flow.Nodes[1].AssigneeMode = store.NodeAssigneeModeRoleScope
 	flow.Nodes[4].AssigneeMode, flow.Nodes[4].RoleIDs, flow.Nodes[4].Restricted = store.NodeAssigneeModeDirect, nil, true
-	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
-	config.Types = append(config.Types, store.SpaceType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.PlanDraftPermissions = &store.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "草稿负责人", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {

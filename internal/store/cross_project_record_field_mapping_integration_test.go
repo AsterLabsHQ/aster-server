@@ -15,37 +15,37 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	choose := func(id, key, name string) store.SpaceField {
-		return store.SpaceField{ID: id, Key: key, Name: name, Kind: "select", Options: []store.Option{{ID: id + "-ready", Label: "发布就绪"}, {ID: id + "-later", Label: "未就绪"}}}
+	choose := func(id, key, name string) store.ProjectField {
+		return store.ProjectField{ID: id, Key: key, Name: name, Kind: "select", Options: []store.Option{{ID: id + "-ready", Label: "发布就绪"}, {ID: id + "-later", Label: "未就绪"}}}
 	}
-	kind := func(id, key string, fields ...string) store.SpaceType {
-		result := store.SpaceType{ID: id, Key: key, Name: id}
+	kind := func(id, key string, fields ...string) store.ProjectWorkItemType {
+		result := store.ProjectWorkItemType{ID: id, Key: key, Name: id}
 		for _, field := range fields {
-			result.FieldBindings = append(result.FieldBindings, store.SpaceFieldBinding{FieldID: field})
+			result.FieldBindings = append(result.FieldBindings, store.ProjectFieldBinding{FieldID: field})
 		}
 		return result
 	}
-	makeProject := func(name string, definition store.SpaceConfiguration) store.Project {
+	makeProject := func(name string, definition store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		definition.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
 		return project
 	}
-	first := makeProject("沿用共享字段键", store.SpaceConfiguration{
-		Types: []store.SpaceType{kind("ticket-a", "ticket-key", "same-a")}, Fields: []store.SpaceField{choose("same-a", "stage", "发布状态")},
+	first := makeProject("沿用共享字段键", store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{kind("ticket-a", "ticket-key", "same-a")}, Fields: []store.ProjectField{choose("same-a", "stage", "发布状态")},
 	})
 	const reviewer = "restricted-reviewer"
 	guarded := kind("guarded-b", "private-key", "same-b", "work-b", "protected-b")
 	guarded.RoleIDs = []string{reviewer}
 	guarded.FieldBindings[2].ReadRoleIDs = []string{reviewer}
-	second := makeProject("按项目和类型映射", store.SpaceConfiguration{
-		Types: []store.SpaceType{
+	second := makeProject("按项目和类型映射", store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
 			kind("task-b", "task-key", "same-b", "work-b"),
 			kind("release-b", "release-key", "same-b", "work-b", "release-state-b"),
 			kind("absent-b", "missing-key", "same-b", "work-b"),
@@ -53,12 +53,12 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 			kind("unbound-b", "unbound-key", "same-b"),
 			guarded,
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			choose("same-b", "stage", "共享键字段"), choose("work-b", "work-stage", "任务阶段"),
 			choose("release-state-b", "release-stage", "发布阶段"), choose("protected-b", "restricted-stage", "受限阶段"),
 			{ID: "number-b", Key: "numeric-stage", Name: "数字阶段", Kind: "number"},
 		},
-		Roles: []store.SpaceRole{{ID: reviewer, Key: reviewer, Name: "审核员"}},
+		Roles: []store.ProjectRoleDefinition{{ID: reviewer, Key: reviewer, Name: "审核员"}},
 	})
 	create := func(project store.Project, kind, title string, selections map[string]string) store.Record {
 		t.Helper()

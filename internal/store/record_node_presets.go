@@ -7,7 +7,7 @@ import (
 
 // A published preset becomes an editable instance edge. Runtime always uses
 // these rows, even after an instance removes or retypes one of its presets.
-func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow SpaceNodeFlow) error {
+func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow ProjectNodeFlow) error {
 	if len(flow.ActivityDependencies) == 0 {
 		return nil
 	}
@@ -29,7 +29,7 @@ func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	return err
 }
 
-func presetNodeStartBlocks(flow SpaceNodeFlow, state recordNodeState, current map[string]int) map[string]bool {
+func presetNodeStartBlocks(flow ProjectNodeFlow, state recordNodeState, current map[string]int) map[string]bool {
 	var blocked map[string]bool
 	for _, edge := range flow.ActivityDependencies {
 		if edge.Kind == taskDependencyFinishToStart && !presetNodeCompleted(state, current, edge.PredecessorNodeID) {

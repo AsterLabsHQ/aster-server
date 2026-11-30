@@ -9,7 +9,7 @@ import (
 
 // Default rules select a roster before membership and record visibility are applied.
 // A matching rule with an empty roster still counts as a match.
-func resolveNodeAssigneeDefaults(node SpaceWorkflowNode, record Record, businessLineKey string, bindings map[string][]string) ([]string, error) {
+func resolveNodeAssigneeDefaults(node ProjectWorkflowNode, record Record, businessLineKey string, bindings map[string][]string) ([]string, error) {
 	mode := effectiveNodeAssigneeMode(node)
 	defaults := node.AssigneeDefaults
 	if defaults == nil || node.Completion == automaticNodeCompletion || (mode != NodeAssigneeModeDirect && mode != NodeAssigneeModeRoleScope) {
@@ -56,7 +56,7 @@ func (access recordAccess) planRecordNodeAssigneeDefaults(ctx context.Context, f
 		return nil, nil
 	}
 	var bindings map[string][]string
-	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool {
 		return node.AssigneeDefaults != nil && effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect
 	}) {
 		snapshot, err := access.loadRecordRoleDefaults(ctx)

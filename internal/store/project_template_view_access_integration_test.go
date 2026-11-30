@@ -21,8 +21,8 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		Name: "只授予本项目的视图协作组", MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
-		Revision: 1, Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求"}},
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "request", Key: "request", Name: "需求"}},
 	})
 	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{
 		Name: "可升级共享视图模板", SpaceID: space.ID, DraftOnly: true}, release.Revision)

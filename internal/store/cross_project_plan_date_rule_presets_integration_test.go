@@ -30,10 +30,10 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
 	definition.Types = append(definition.Types,
-		store.SpaceType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true},
-		store.SpaceType{ID: "private-owner", Key: "private-owner", Name: "私有上级", ReadGroupIDs: []string{privateGroup.ID}},
+		store.ProjectWorkItemType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-owner", Key: "private-owner", Name: "私有上级", ReadGroupIDs: []string{privateGroup.ID}},
 	)
-	presets := []store.SpaceCrossProjectDateRulePreset{
+	presets := []store.ProjectCrossProjectDateRulePreset{
 		{ID: "a-build", PeerKey: "upstream", NodeID: "build", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 		{ID: "b-ship", PeerKey: "upstream", NodeID: "ship", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "finish", OffsetWorkdays: 1},
 		{ID: "c-handoff", PeerKey: "downstream", NodeID: "ship", Direction: "local_to_peer", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 1},
@@ -42,7 +42,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	publish := func() store.ProjectTemplateRelease {
 		t.Helper()
 		draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: draft.DraftRevision, Name: draft.Name, SpaceConfiguration: &definition,
+			DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definition,
 		})
 		must(t, err)
 		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

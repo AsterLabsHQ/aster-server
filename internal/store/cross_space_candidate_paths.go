@@ -13,7 +13,7 @@ type crossSpacePathEndpointSQL struct {
 	project, record, space, kind, workflow, draft, fresh string
 }
 
-func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, kind SpaceType,
+func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, kind ProjectWorkItemType,
 	bindings map[string]string, queriedRelation string, values map[string][]CrossSpaceFieldValue) ([]byte, error) {
 	if len(values) == 0 {
 		return nil, nil

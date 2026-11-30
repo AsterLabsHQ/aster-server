@@ -258,7 +258,7 @@ func writeCrossSpaceNodeSyncTarget(ctx context.Context, access recordAccess, job
 	}
 	authority := &crossSpaceNodeSyncWriteAuthority{
 		nodeID: rule.Target.NodeID, workflowID: rule.Target.WorkflowID, roleID: rule.TargetRoleID,
-		before: spaceList(target.MemberIDs), members: spaceList(source.MemberIDs), recordRevision: record.Revision,
+		before: sliceOrEmpty(target.MemberIDs), members: sliceOrEmpty(source.MemberIDs), recordRevision: record.Revision,
 	}
 	if membersChanged {
 		authority.recordRevision++
@@ -302,7 +302,7 @@ func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess,
 	members []string, phase string) (*recordFlowSnapshot, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	unavailable := &Error{Code: "target_assignees_unavailable", Message: "部分人员不能在目标节点担任负责人", Status: 403}
-	if !validSpaceIDs(members, maxRecordNodeAssignees) {
+	if !validDefinitionIDs(members, maxRecordNodeAssignees) {
 		return nil, unavailable
 	}
 	if len(members) > 0 {
@@ -315,7 +315,7 @@ func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess,
 		}
 	}
 	if rule.TargetRoleID != "" {
-		index := slices.IndexFunc(record.RoleDefinitions, func(role SpaceRole) bool { return role.ID == rule.TargetRoleID })
+		index := slices.IndexFunc(record.RoleDefinitions, func(role ProjectRoleDefinition) bool { return role.ID == rule.TargetRoleID })
 		if index < 0 || (!record.RoleDefinitions[index].Multiple && len(members) > 1) {
 			return nil, unavailable
 		}
@@ -328,7 +328,7 @@ func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess,
 	if flow == nil || flow.NodeFlow == nil {
 		return nil, invisibleRecord()
 	}
-	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == rule.Target.NodeID })
+	index := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == rule.Target.NodeID })
 	if index < 0 {
 		return nil, invisibleRecord()
 	}

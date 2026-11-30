@@ -17,10 +17,10 @@ func TestCrossSpaceStatusArchivesTargetOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
-		definition := sampleSpaceConfiguration()
+		definition := sampleProjectDefinition()
 		definition.Revision = 1
 		definition.Workflows[0].Statuses[1].ArchiveOnEnter = archive
-		release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+		release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result

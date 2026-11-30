@@ -40,27 +40,27 @@ func (f crossScopeCauseFixture) release(t *testing.T, name string) (string, int6
 	must(t, err)
 	statuses := []store.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"},
 		{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "完成", Category: "done"}}
-	release := publishAccessPolicyRelease(t, f.Store, f.owner, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, f.Store, f.owner, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: causeReviewKind, Key: causeReviewKind, Name: "验收", WorkflowIDs: []string{causeReviewFlow}, DefaultWorkflowID: causeReviewFlow, RoleIDs: []string{"lead"}},
 			{ID: causeReviewTask, Key: causeReviewTask, Name: "验收任务", IsTask: true, WorkflowIDs: []string{causeReviewFlow}, DefaultWorkflowID: causeReviewFlow, RoleIDs: []string{"lead"}},
 			{ID: causePlanKind, Key: causePlanKind, Name: "计划"},
 			{ID: causeTaskKind, Key: causeTaskKind, Name: "部署", IsTask: true, WorkflowIDs: []string{causeTaskFlow}, DefaultWorkflowID: causeTaskFlow},
 			{ID: causeProofKind, Key: causeProofKind, Name: "验收凭证", WorkflowIDs: []string{causeTaskFlow}, DefaultWorkflowID: causeTaskFlow},
 		},
-		Roles: []store.SpaceRole{{ID: "lead", Key: "lead", Name: "负责人"}},
-		Workflows: []store.SpaceWorkflow{
+		Roles: []store.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
+		Workflows: []store.ProjectWorkflow{
 			{ID: causeReviewFlow, Key: causeReviewFlow, Name: "验收流", InitialStatusID: "todo", Statuses: statuses,
-				NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-					Nodes: []store.SpaceWorkflowNode{
+				NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+					Nodes: []store.ProjectWorkflowNode{
 						{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"lead"}},
 						{ID: causeProofNode, Name: "验收", Completion: "automatic", AutoCompleteOnDeliverables: true,
-							PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{
+							PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
 								{ID: "verification-proof", TargetTypeID: causeProofKind, Title: "验收凭证", RequireCompletion: true},
 							}}},
-					}, Edges: []store.SpaceNodeEdge{{From: "prepare", To: causeProofNode}}}},
+					}, Edges: []store.ProjectNodeEdge{{From: "prepare", To: causeProofNode}}}},
 			{ID: causeTaskFlow, Key: causeTaskFlow, Name: "交付状态流", InitialStatusID: "active", Statuses: statuses[1:],
-				Transitions: []store.SpaceWorkflowTransition{{From: "active", To: "done"}, {From: "done", To: "active"}}},
+				Transitions: []store.ProjectWorkflowTransition{{From: "active", To: "done"}, {From: "done", To: "active"}}},
 		},
 	})
 	return space.ID, release.Revision

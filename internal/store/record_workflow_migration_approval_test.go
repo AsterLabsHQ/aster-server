@@ -6,7 +6,7 @@ import (
 )
 
 func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
-	for _, node := range []SpaceWorkflowNode{
+	for _, node := range []ProjectWorkflowNode{
 		{ID: "unanimous", Name: "会签", Completion: "all"},
 		{ID: "restricted", Name: "指定负责人审批", Completion: "any", Restricted: true},
 	} {
@@ -19,7 +19,7 @@ func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
 		})
 	}
 
-	source := SpaceWorkflowNode{ID: "review", Completion: "any"}
+	source := ProjectWorkflowNode{ID: "review", Completion: "any"}
 	target := source
 	target.Restricted = true
 	if compatibleRecordWorkflowMigrationApproval(recordFlowSnapshot{}, recordFlowSnapshot{}, source, target, RecordNodeAttempt{}) {

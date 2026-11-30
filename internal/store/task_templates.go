@@ -99,7 +99,7 @@ func (s *Store) TaskTemplateCatalog(ctx context.Context, principal Principal, pr
 	if err != nil {
 		return TaskTemplateCatalog{}, err
 	}
-	var definition *SpaceConfiguration
+	var definition *ProjectDefinition
 	for i := range items {
 		if condition := items[i].CreateCondition; condition != nil {
 			allowed, err := access.canReadTaskTemplateSelector(ctx, Record{TypeID: items[i].ParentTypeID}, condition.FieldID, false)
@@ -181,19 +181,19 @@ func hasDisabledTaskTemplateTarget(template TaskTemplate, disabled map[string]bo
 	return slices.ContainsFunc(template.Items, func(item TaskTemplateItem) bool { return disabled[item.TypeID] })
 }
 
-func hasBlockedTaskTemplateInput(definition SpaceConfiguration, entry TaskTemplateItem, presets map[string]json.RawMessage, allowed []string) bool {
-	var formFields map[string]SpaceFormField
+func hasBlockedTaskTemplateInput(definition ProjectDefinition, entry TaskTemplateItem, presets map[string]json.RawMessage, allowed []string) bool {
+	var formFields map[string]ProjectFormField
 	values := make(map[string]json.RawMessage, len(presets))
-	kind, err := configuredSpaceType(definition, entry.TypeID)
+	kind, err := configuredProjectType(definition, entry.TypeID)
 	if err != nil {
 		return true
 	}
-	fields := spaceTypeFields(definition, kind)
+	fields := projectTypeFields(definition, kind)
 	for _, binding := range kind.FieldBindings {
 		values[binding.FieldID] = binding.DefaultValue
 	}
-	if form := spaceRecordForm(definition, kind.CreateFormID); form != nil {
-		formFields = indexBy(form.Fields, func(field SpaceFormField) string { return field.FieldID })
+	if form := definitionRecordForm(definition, kind.CreateFormID); form != nil {
+		formFields = indexBy(form.Fields, func(field ProjectFormField) string { return field.FieldID })
 	}
 	maps.Copy(values, presets)
 	return slices.ContainsFunc(entry.InputFieldIDs, func(id string) bool {
@@ -205,7 +205,7 @@ func hasBlockedTaskTemplateInput(definition SpaceConfiguration, entry TaskTempla
 		}
 		field, formField := fields[id], formFields[id]
 		condition := formField.RequiredWhen
-		requiredByCondition := condition != nil && !slices.Contains(allowed, condition.FieldID) && spaceFormConditionMatches(condition, values)
+		requiredByCondition := condition != nil && !slices.Contains(allowed, condition.FieldID) && projectFormConditionMatches(condition, values)
 		return (field.Required || formField.Required || requiredByCondition) && !recordFormHasRequiredValue(field, values[id])
 	})
 }

@@ -22,7 +22,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	other.ID, other.Key, other.Name = "other-element-flow", "other-element-flow", "另一场评审"
 	config.Workflows = append(config.Workflows, other)
 	config.Types[1].WorkflowIDs = append(config.Types[1].WorkflowIDs, other.ID)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审要素流程绑定", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
@@ -111,7 +111,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	}
 	assertBlocked(migrationInput(child.ID, other.ID))
 
-	projectConfig, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+	projectConfig, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
 		definition.Workflows[1].NodeFlow.Nodes[0].Name = "新版部门结论"
 		// The parent's workflow changes too, so the parent has a new flow version to migrate to.
 		for i := range definition.Workflows {

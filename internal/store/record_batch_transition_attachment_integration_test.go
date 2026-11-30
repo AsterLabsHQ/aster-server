@@ -18,10 +18,10 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	qa := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, owner, "批量流转附件表单空间")
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
 	definition.Fields[1].Kind = "attachment"
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量流转附件表单", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, qa.MemberID, "editor")

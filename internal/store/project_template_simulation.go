@@ -66,7 +66,7 @@ type TemplateSimulationResult struct {
 	Statuses        []WorkflowStatus               `json:"statuses"`
 	Values          map[string]json.RawMessage     `json:"values"`
 	RoleAssignments map[string][]string            `json:"roleAssignments"`
-	RoleDefinitions []SpaceRole                    `json:"roleDefinitions"`
+	RoleDefinitions []ProjectRoleDefinition        `json:"roleDefinitions"`
 	Transitions     []RecordFlowTransition         `json:"transitions"`
 	NodeFlow        *RecordNodeFlow                `json:"nodeFlow,omitempty"`
 	Steps           []TemplateSimulationStepResult `json:"steps"`
@@ -85,7 +85,7 @@ func validateDefinitionSimulationInput(input TemplateSimulationInput) error {
 		return invalid("invalid_template_node_assignee_bindings", "样例人员映射最多支持 200 个映射键")
 	}
 	for key, members := range input.NodeAssigneeBindings {
-		if !configIdentifier.MatchString(key) || members == nil || !validSpaceIDs(members, maxProjectRoleDefaultMembers) {
+		if !configIdentifier.MatchString(key) || members == nil || !validDefinitionIDs(members, maxProjectRoleDefaultMembers) {
 			return invalid("invalid_template_node_assignee_bindings", "样例映射键须有效，每个映射最多包含 50 个不同的样例成员")
 		}
 	}
@@ -148,16 +148,16 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	}
 	fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
 	definition := contents.definition
-	if err := validateSpacePublication(definition); err != nil {
+	if err := validateProjectPublication(definition); err != nil {
 		return TemplateSimulationResult{}, err
 	}
-	spaceKind, err := configuredSpaceType(definition, kind.ID)
+	spaceKind, err := configuredProjectType(definition, kind.ID)
 	if err != nil {
 		return TemplateSimulationResult{}, err
 	}
-	fields = spaceTypeFields(definition, spaceKind)
+	fields = projectTypeFields(definition, spaceKind)
 	record := Record{ID: templateSimulationRecordID, TypeID: kind.ID, Revision: 1,
-		RoleDefinitions: spaceWorkflowRoleDefinitions(definition, spaceKind)}
+		RoleDefinitions: projectWorkflowRoleDefinitions(definition, spaceKind)}
 	var creationErr error
 	if kind.Disabled {
 		creationErr = workItemTypeDisabled()
@@ -216,9 +216,9 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 		taskTemplateID, creationErr = checkSimulatedTaskTemplateTargets(record, contents.config)
 	}
 	result := TemplateSimulationResult{DraftRevision: input.DraftRevision, TypeID: kind.ID, WorkflowID: workflowID, BusinessLineID: selection.id,
-		TaskTemplateID: taskTemplateID, Mode: "status", Statuses: spaceList(flow.Statuses), Values: map[string]json.RawMessage{},
-		RoleDefinitions: spaceList(record.RoleDefinitions), RoleAssignments: map[string][]string{},
-		Transitions: spaceList(record.FlowTransitions), Steps: []TemplateSimulationStepResult{}}
+		TaskTemplateID: taskTemplateID, Mode: "status", Statuses: sliceOrEmpty(flow.Statuses), Values: map[string]json.RawMessage{},
+		RoleDefinitions: sliceOrEmpty(record.RoleDefinitions), RoleAssignments: map[string][]string{},
+		Transitions: sliceOrEmpty(record.FlowTransitions), Steps: []TemplateSimulationStepResult{}}
 	var nodeState recordNodeState
 	if flow.NodeFlow != nil {
 		result.Mode = "node"
@@ -281,7 +281,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	return result, nil
 }
 
-func templateSimulationNodeAssignees(flow *SpaceNodeFlow, record Record, businessLineKey string, explicit, bindings map[string][]string) (map[string][]string, error) {
+func templateSimulationNodeAssignees(flow *ProjectNodeFlow, record Record, businessLineKey string, explicit, bindings map[string][]string) (map[string][]string, error) {
 	if err := validateTemplateSimulationNodeAssignees(flow, record.RoleAssignments, explicit); err != nil {
 		return nil, err
 	}
@@ -328,8 +328,8 @@ func checkSimulatedTaskTemplateTargets(record Record, config ProjectConfig) (str
 	return template.ID, nil
 }
 
-func prepareTemplateSimulationRecord(record *Record, definition SpaceConfiguration, kind SpaceType, input TemplateSimulationInput) error {
-	roles := indexBy(record.RoleDefinitions, func(role SpaceRole) string { return role.ID })
+func prepareTemplateSimulationRecord(record *Record, definition ProjectDefinition, kind ProjectWorkItemType, input TemplateSimulationInput) error {
+	roles := indexBy(record.RoleDefinitions, func(role ProjectRoleDefinition) string { return role.ID })
 	assignments, err := normalizeRecordRoles(input.RoleAssignments)
 	if err != nil {
 		return err

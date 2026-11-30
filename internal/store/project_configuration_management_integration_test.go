@@ -20,7 +20,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	project, err := repo.CreateProject(ctx, projectAdmin, store.CreateProjectInput{Name: "配置权限项目", SpaceID: space.ID})
 	must(t, err)
 
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Types[1].Visibility = "participants"
 	config, err := publishProjectDefinition(ctx, repo, spaceAdmin, project.ID, definition)
 	must(t, err)

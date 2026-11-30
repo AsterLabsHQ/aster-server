@@ -10,11 +10,11 @@ func TestAutomationDwellDefinition(t *testing.T) {
 	const typeID = "issue"
 	statuses := []WorkflowStatus{{ID: "review", Category: "in_progress"}, {ID: "closed", Category: "done"}}
 	kinds := map[string]Type{typeID: {ID: typeID, Workflow: defaultWorkflow(), Fields: []Field{{ID: "marker", Kind: "text"}}}}
-	definition := &SpaceConfiguration{
-		Types: []SpaceType{{ID: typeID, WorkflowIDs: []string{"status-flow", "node-flow"}}},
-		Workflows: []SpaceWorkflow{
+	definition := &ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: typeID, WorkflowIDs: []string{"status-flow", "node-flow"}}},
+		Workflows: []ProjectWorkflow{
 			{ID: "status-flow", Statuses: statuses},
-			{ID: "node-flow", Statuses: statuses, NodeFlow: &SpaceNodeFlow{Nodes: []SpaceWorkflowNode{{ID: "build"}}}},
+			{ID: "node-flow", Statuses: statuses, NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "build"}}}},
 		},
 	}
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}

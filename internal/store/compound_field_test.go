@@ -88,17 +88,17 @@ func TestCompoundMemberReferencesAreScopedToTheChildAndCount(t *testing.T) {
 	}
 }
 
-func TestCompoundFieldSpaceDefaults(t *testing.T) {
-	field := SpaceField{ID: "deliverables", Key: "deliverables", Name: "交付物", Kind: compoundFieldKind, CompoundLayout: "form",
+func TestCompoundFieldDefinitionDefaults(t *testing.T) {
+	field := ProjectField{ID: "deliverables", Key: "deliverables", Name: "交付物", Kind: compoundFieldKind, CompoundLayout: "form",
 		Children: []CompoundFieldChild{{ID: "caption", Name: "说明", Kind: "text", Required: true}, {ID: "owner", Name: "负责人", Kind: "member"}}}
 	defaultValue := json.RawMessage(`[ {"caption":"交付说明"} ]`)
-	binding := SpaceFieldBinding{FieldID: field.ID, Required: true, DefaultValue: defaultValue}
-	kind := SpaceType{ID: "work", Key: "work", Name: "工作项", FieldBindings: []SpaceFieldBinding{binding}}
-	configuration := SpaceConfiguration{Types: []SpaceType{kind}, Fields: []SpaceField{field}}
-	if err := normalizeSpaceConfiguration(&configuration); err != nil {
+	binding := ProjectFieldBinding{FieldID: field.ID, Required: true, DefaultValue: defaultValue}
+	kind := ProjectWorkItemType{ID: "work", Key: "work", Name: "工作项", FieldBindings: []ProjectFieldBinding{binding}}
+	configuration := ProjectDefinition{Types: []ProjectWorkItemType{kind}, Fields: []ProjectField{field}}
+	if err := normalizeProjectDefinition(&configuration); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpaceBoundDefault(field, binding); err != nil {
+	if err := validateProjectBoundDefault(field, binding); err != nil {
 		t.Fatal(err)
 	}
 	values, err := recordDefaults(nil, configuration, configuration.Types[0])
@@ -106,7 +106,7 @@ func TestCompoundFieldSpaceDefaults(t *testing.T) {
 		t.Fatalf("work item lost compound default: %s %v", values[field.ID], err)
 	}
 	binding.DefaultValue = json.RawMessage(`[{"caption":"说明","owner":"cross-project-identity"}]`)
-	if err := validateSpaceBoundDefault(field, binding); err == nil {
+	if err := validateProjectBoundDefault(field, binding); err == nil {
 		t.Fatal("configured default could migrate concrete member identities into projects")
 	}
 }

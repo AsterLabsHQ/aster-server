@@ -23,21 +23,21 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	definition := batchWorkflowMigrationConfiguration()
 	graph := definition.Workflows[0].NodeFlow
 	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
-	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{"intake"}})
-	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "handoff"})
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{"intake"}})
+	graph.Edges = append(graph.Edges, store.ProjectNodeEdge{From: "intake", To: "handoff"})
 	otherFlow := definition.Workflows[0]
 	otherFlow.ID, otherFlow.Key, otherFlow.Name = "other-flow", "other-flow", "同名节点的其他流程"
 	definition.Workflows = append(definition.Workflows, otherFlow)
 	definition.Types[0].WorkflowIDs = append(definition.Types[0].WorkflowIDs, otherFlow.ID)
 	definition.Fields = append(definition.Fields,
-		store.SpaceField{ID: "launch", Key: "launch", Name: "计划上线", Kind: "date"},
-		store.SpaceField{ID: "private_launch", Key: "private_launch", Name: "内部日期", Kind: "date"},
+		store.ProjectField{ID: "launch", Key: "launch", Name: "计划上线", Kind: "date"},
+		store.ProjectField{ID: "private_launch", Key: "private_launch", Name: "内部日期", Kind: "date"},
 	)
 	definition.Types[1].RoleIDs = []string{"qa"}
-	definition.Types[1].FieldBindings = []store.SpaceFieldBinding{
+	definition.Types[1].FieldBindings = []store.ProjectFieldBinding{
 		{FieldID: "evidence"}, {FieldID: "launch"}, {FieldID: "private_launch", ReadRoleIDs: []string{"qa"}},
 	}
-	firstRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+	firstRelease := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "流程筛选验收", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
@@ -206,7 +206,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		t.Fatal("fixture did not invalidate the previous completed review")
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Workflows {
 		flow := &draft.Workflows[i]
@@ -219,12 +219,12 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			}
 		}
 		flow.Statuses = append(flow.Statuses, store.WorkflowStatus{ID: "waived", Name: "已豁免", Category: "done"})
-		flow.Transitions = append(flow.Transitions, store.SpaceWorkflowTransition{From: "reviewing", To: "waived"})
+		flow.Transitions = append(flow.Transitions, store.ProjectWorkflowTransition{From: "reviewing", To: "waived"})
 	}
-	secondRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	secondRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, secondRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, secondRelease.Revision)
 	must(t, err)
 	fresh := createIssue("新流程版本重用了相同状态标识", day, true)
 	put("negative-v2-status", newRule("issue", "15:00", launch, map[string]any{

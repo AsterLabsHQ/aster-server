@@ -27,21 +27,21 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			space, err := repo.CreateSpace(ctx, admin, tc.name)
 			must(t, err)
 			config := nodeFlowConfiguration()
-			config.Types = append(config.Types, store.SpaceType{ID: "step", Key: "step", Name: "上游工序", IsTask: true})
+			config.Types = append(config.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "上游工序", IsTask: true})
 			config.Fields[1].Kind = "attachment"
-			config.Workflows[0].NodeFlow = &store.SpaceNodeFlow{
+			config.Workflows[0].NodeFlow = &store.ProjectNodeFlow{
 				StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
-				Nodes: []store.SpaceWorkflowNode{
+				Nodes: []store.ProjectWorkflowNode{
 					{ID: "intake", Name: "选择审核路径", Completion: "any", RoleIDs: []string{"lead"}, FormID: "routing-form"},
 					{ID: "verify", Name: "证据审核", Completion: "any", RoleIDs: []string{"lead"}, FormID: "verification-form"},
 					{ID: "quick", Name: "快速检查", Completion: "any", RoleIDs: []string{"lead"}},
 				},
-				Edges: []store.SpaceNodeEdge{
-					{From: "intake", To: "verify", Condition: &store.SpaceNodeCondition{FieldID: "extended", Equals: json.RawMessage(`true`)}},
+				Edges: []store.ProjectNodeEdge{
+					{From: "intake", To: "verify", Condition: &store.ProjectNodeCondition{FieldID: "extended", Equals: json.RawMessage(`true`)}},
 					{From: "intake", To: "quick", Otherwise: true},
 				},
 			}
-			release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+			release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 			createProject := func(name string) store.Project {
 				t.Helper()
 				project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
@@ -74,22 +74,22 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 				requireNodeState(t, waiting, "verify", "skipped")
 			}
 
-			config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+			config, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 			must(t, err)
-			evidence := slices.IndexFunc(config.Fields, func(field store.SpaceField) bool { return field.ID == "evidence" })
+			evidence := slices.IndexFunc(config.Fields, func(field store.ProjectField) bool { return field.ID == "evidence" })
 			if evidence < 0 {
 				t.Fatal("published draft no longer contains the evidence field")
 			}
 			config.Fields[evidence].Kind = "text"
-			candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-			preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
+			candidate := publishDefinitionFixture(t, repo, admin, space.ID, config)
+			preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, candidate.Revision)
 			must(t, err)
 			const blockedCode = "pinned_attachment_field_in_use"
 			blocked := slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == blockedCode })
 			if blocked != tc.proofNeeded {
 				t.Fatalf("preview disagreed with the settled branch (needs proof=%t): %+v", tc.proofNeeded, preview)
 			}
-			_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+			_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 			if tc.proofNeeded {
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
 			} else {

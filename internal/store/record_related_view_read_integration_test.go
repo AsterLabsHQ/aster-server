@@ -18,49 +18,49 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, relationID, fieldSlot = "children", "local-edge", "deliveries"
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "交付和缺陷", Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "交付和缺陷", Sources: []store.ProjectDetailRelatedViewSource{
 		{ID: "local-a", Name: "待跟踪缺陷", RelationID: relationID, Direction: "outbound",
 			Filter: &store.RecordQueryFilter{FieldID: "relevant", Operator: "eq", Value: json.RawMessage(`true`)}},
 		{ID: "local-b", Name: "已分类缺陷", RelationID: relationID, Direction: "outbound",
 			Filter: &store.RecordQueryFilter{FieldID: "priority-id", Operator: "is_set"}},
 		{ID: "external", Name: "交付工作项", CrossSpaceFieldID: fieldSlot},
-	}, Columns: []store.SpaceRelatedViewColumn{
+	}, Columns: []store.ProjectRelatedViewColumn{
 		{Kind: "title"}, {Kind: "project"}, {Kind: "status"},
-		{Kind: "field", ID: "memo", Name: "授权备注", FieldKind: "text", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "external", FieldKey: "peer-secret"}}},
-		{Kind: "field", ID: "obsolete", Name: "错类型字段", FieldKind: "text", Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "external", FieldKey: "peer-priority"}}},
-		{Kind: "field", ID: "priority", Name: "统一优先级", FieldKind: "select", Mappings: []store.SpaceRelatedViewColumnMapping{
+		{Kind: "field", ID: "memo", Name: "授权备注", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "external", FieldKey: "peer-secret"}}},
+		{Kind: "field", ID: "obsolete", Name: "错类型字段", FieldKind: "text", Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "external", FieldKey: "peer-priority"}}},
+		{Kind: "field", ID: "priority", Name: "统一优先级", FieldKind: "select", Mappings: []store.ProjectRelatedViewColumnMapping{
 			{SourceID: "local-a", FieldID: "priority-id"}, {SourceID: "local-b", FieldID: "priority-id"}, {SourceID: "external", FieldKey: "peer-priority"},
 		}},
 	}}
-	local := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	local := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "request", Key: "request", Name: "需求", DetailFormID: "details",
-				CrossSpaceFields: []store.SpaceCrossSpaceField{{ID: fieldSlot, Name: "交付字段", Contexts: []string{"detail"}}}},
-			{ID: "bug", Key: "bug", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority-id"}, {FieldID: "relevant"}}},
+				CrossSpaceFields: []store.ProjectCrossSpaceFieldDefinition{{ID: fieldSlot, Name: "交付字段", Contexts: []string{"detail"}}}},
+			{ID: "bug", Key: "bug", Name: "缺陷", FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority-id"}, {FieldID: "relevant"}}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "priority-id", Key: "priority-key", Name: "缺陷级别", Kind: "select", Options: []store.Option{{ID: "p0-local", Label: "本地 P0"}}},
 			{ID: "relevant", Key: "relevant", Name: "要跟踪", Kind: "boolean"},
 		},
 		Relations: []store.Relation{{ID: relationID, Name: "缺陷", ReverseName: "来源需求", SourceTypeID: "request", TargetTypeID: "bug"}},
-		Forms: []store.SpaceForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "tab", Name: "关系", RelatedViews: []store.SpaceDetailRelatedView{view}}}},
+		Forms: []store.ProjectForm{{ID: "details", Key: "details", Name: "详情", Context: "detail", TypeID: "request",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "tab", Name: "关系", RelatedViews: []store.ProjectDetailRelatedView{view}}}},
 		}},
 	}
-	remote := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付件", Visibility: "participants", RoleIDs: []string{"reviewer"},
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: "priority-actual"}, {FieldID: "secret-actual", ReadRoleIDs: []string{"reviewer"}}}}},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
-		Fields: []store.SpaceField{
+	remote := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付件", Visibility: "participants", RoleIDs: []string{"reviewer"},
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "priority-actual"}, {FieldID: "secret-actual", ReadRoleIDs: []string{"reviewer"}}}}},
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
+		Fields: []store.ProjectField{
 			{ID: "priority-actual", Key: "peer-priority", Name: "对端交付优先级", Kind: "select", Options: []store.Option{{ID: "rush-remote", Label: "对端加急"}}},
 			{ID: "secret-actual", Key: "peer-secret", Name: "内部备注", Kind: "text"},
 		},
 	}
-	makeProject := func(name string, definition store.SpaceConfiguration) store.Project {
+	makeProject := func(name string, definition store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
@@ -172,13 +172,13 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		!slices.Equal(appPage.Items[0].SourceIDs, []string{"local-a", "local-b"}) {
 		t.Fatalf("read-only application obtained a participant row or lost a public row: %+v", appPage)
 	}
-	peerDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerProject.SpaceID)
+	peerDraft, err := definitionFixtureDraft(ctx, repo, admin, peerProject.SpaceID)
 	must(t, err)
 	peerDraft.Fields[0].Name = "交付优先级新版本"
-	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerProject.SpaceID, peerDraft)
+	peerRelease := publishDefinitionFixture(t, repo, admin, peerProject.SpaceID, peerDraft)
 	peerConfig, err := repo.Config(ctx, admin, peerProject.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
 	must(t, err)
 	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

@@ -38,7 +38,7 @@ func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 
 func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types []Type) (viewCatalog, error) {
 	byType := indexBy(types, func(kind Type) string { return kind.ID })
-	var definition *SpaceConfiguration
+	var definition *ProjectDefinition
 	for _, view := range views {
 		kind, ok := byType[view.TypeID]
 		if !ok || view.StatusID == "" || workflowHasStatus(kind.Workflow, view.StatusID) {
@@ -59,7 +59,7 @@ func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, byType, definition)
 }
 
-func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types map[string]Type, definition *SpaceConfiguration) (viewCatalog, error) {
+func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types map[string]Type, definition *ProjectDefinition) (viewCatalog, error) {
 	result := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(definition)}
 	var withAssignee bool
 	var lineIDs []string
@@ -115,11 +115,11 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 	return result, nil
 }
 
-func viewWorkflowStatuses(definition *SpaceConfiguration) map[string]map[string]bool {
+func viewWorkflowStatuses(definition *ProjectDefinition) map[string]map[string]bool {
 	if definition == nil {
 		return nil
 	}
-	workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	result := make(map[string]map[string]bool, len(definition.Types))
 	for _, kind := range definition.Types {
 		statusIDs := map[string]bool{}

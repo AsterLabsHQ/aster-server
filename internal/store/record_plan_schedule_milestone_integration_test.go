@@ -17,17 +17,17 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "里程碑联合排期验收")
 	must(t, err)
 	config := nodeFlowConfiguration()
-	config.Types = append(config.Types, store.SpaceType{ID: "joint-task", Key: "joint-task", Name: "交付事项", IsTask: true})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "joint-task", Key: "joint-task", Name: "交付事项", IsTask: true})
 	flow := config.Workflows[0].NodeFlow
 	flow.StartNodeID = "prepare"
-	flow.Nodes = []store.SpaceWorkflowNode{
+	flow.Nodes = []store.ProjectWorkflowNode{
 		{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"developer"}, Restricted: true},
 		{ID: "review", Name: "发布评审", Completion: "any", RoleIDs: []string{"lead"}, Milestone: true},
 		{ID: "publish", Name: "发布", Completion: "any", RoleIDs: []string{"lead"}},
 		{ID: "validation", Name: "另一验收截止日", Completion: "any", RoleIDs: []string{"lead"}, Milestone: true},
 	}
-	flow.Edges = []store.SpaceNodeEdge{{From: "prepare", To: "review"}, {From: "review", To: "publish"}, {From: "prepare", To: "validation"}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	flow.Edges = []store.ProjectNodeEdge{{From: "prepare", To: "review"}, {From: "review", To: "publish"}, {From: "prepare", To: "validation"}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审前后联合排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

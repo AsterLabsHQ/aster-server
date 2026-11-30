@@ -27,25 +27,25 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)
 	definition := nodeFlowConfiguration()
-	definition.Types = append(definition.Types, store.SpaceType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true})
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true})
 	workflow := definition.Workflows[0].ID
-	definition.Workflows[0].NodeFlow.CrossProjectDateRulePresets = []store.SpaceCrossProjectDateRulePreset{
+	definition.Workflows[0].NodeFlow.CrossProjectDateRulePresets = []store.ProjectCrossProjectDateRulePreset{
 		{ID: "handoff", PeerKey: "downstream", NodeID: "ship", Direction: "local_to_peer", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 1},
 		{ID: "input", PeerKey: "upstream", NodeID: "build", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 	}
 	const independentWorkflow = "independent-delivery"
-	definition.Workflows = append(definition.Workflows, store.SpaceWorkflow{
+	definition.Workflows = append(definition.Workflows, store.ProjectWorkflow{
 		ID: independentWorkflow, Key: independentWorkflow, Name: "独立交付", InitialStatusID: "open",
 		Statuses: []store.WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}},
 	})
 	definition.Types[0].WorkflowIDs = append(definition.Types[0].WorkflowIDs, independentWorkflow)
 	definition.Types[0].DefaultWorkflowID = independentWorkflow
-	definition.Types[0].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "optional", DefaultRoutingKey: "coordinated"}
+	definition.Types[0].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "optional", DefaultRoutingKey: "coordinated"}
 	definition.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{
 		{ID: "coordinated-delivery", WorkflowID: workflow, BusinessLineKey: "coordinated"},
 	}
 	draft, err = repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: draft.Name, SpaceConfiguration: &definition,
+		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definition,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

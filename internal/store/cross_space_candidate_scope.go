@@ -225,7 +225,7 @@ func normalizeCrossSpaceCandidateClause(statuses []string, title string) ([]stri
 	for i, id := range statuses {
 		statuses[i] = strings.TrimSpace(id)
 	}
-	if !validSpaceIDs(statuses, 24) {
+	if !validDefinitionIDs(statuses, 24) {
 		return nil, "", invalidCrossSpaceCandidateScope("每组最多排除 24 个有效且不重复的状态标识")
 	}
 	if len(statuses) == 0 {

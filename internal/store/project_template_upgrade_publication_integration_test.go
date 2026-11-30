@@ -16,13 +16,13 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "首版模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	definition := store.SpaceConfiguration{Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "工单"}}}
+	definition := store.ProjectDefinition{Types: []store.ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "工单"}}}
 	views := []store.ProjectTemplateSharedView{{SourceID: "queue-view", ViewInput: store.ViewInput{
 		Name: "模板队列", Visibility: "shared", TypeID: "issue", Mode: "list",
 	}}}
 	modules := []store.Module{{ID: "queue", TypeID: "issue", Name: "处理队列", DefaultViewID: "queue-view"}}
 	firstDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules, SharedViews: &views,
+		DraftRevision: 1, Name: template.Name, Definition: &definition, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
 	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: firstDraft.DraftRevision})
@@ -35,7 +35,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 	}
 	definition.Types[0].Name, views[0].Name, modules[0].Name = "服务工单", "模板分派队列", "分派队列"
 	secondDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: firstDraft.DraftRevision, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules, SharedViews: &views,
+		DraftRevision: firstDraft.DraftRevision, Name: template.Name, Definition: &definition, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
 	second, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})

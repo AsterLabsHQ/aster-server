@@ -79,7 +79,7 @@ type relatedViewMappingParams struct {
 	kinds   []string
 }
 
-func (query *relatedViewSQL) mappings(definitions []SpaceRelatedViewColumn) string {
+func (query *relatedViewSQL) mappings(definitions []ProjectRelatedViewColumn) string {
 	var params relatedViewMappingParams
 	for _, column := range definitions {
 		for _, mapping := range column.Mappings {
@@ -103,9 +103,9 @@ const relatedViewMappingJoin = ` JOIN field_defs field ON (field.tenant_id,field
 	AND ((mapping.field_id <> '' AND field.id = mapping.field_id) OR (mapping.field_key <> '' AND field.key = mapping.field_key))`
 
 func discoverRelatedViewOperationColumns(ctx context.Context, query relatedViewSQL, candidates string,
-	definitions []SpaceRelatedViewColumn, hasSources bool) ([]RecordRelatedViewColumn, error) {
+	definitions []ProjectRelatedViewColumn, hasSources bool) ([]RecordRelatedViewColumn, error) {
 	readable := make(map[string]bool)
-	if hasSources && slices.ContainsFunc(definitions, func(column SpaceRelatedViewColumn) bool { return len(column.Mappings) != 0 }) {
+	if hasSources && slices.ContainsFunc(definitions, func(column ProjectRelatedViewColumn) bool { return len(column.Mappings) != 0 }) {
 		mappings := query.mappings(definitions)
 		ids, err := queryRows(ctx, query.anchor.access.tx, func(row scanner) (string, error) {
 			var id string
@@ -149,7 +149,7 @@ func relatedViewBuiltinValue(column string) string {
 }
 
 func (query *relatedViewSQL) mappedCandidates(candidates string, columns []relatedViewOperationColumn,
-	definitions []SpaceRelatedViewColumn) string {
+	definitions []ProjectRelatedViewColumn) string {
 	for _, column := range columns {
 		if column.mapped {
 			candidates += query.mappings(definitions)

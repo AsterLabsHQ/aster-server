@@ -297,7 +297,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		space, err := repo.CreateSpace(ctx, admin, "回收站流程空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
+		release := publishDefinitionFixture(t, repo, admin, space.ID, nodeFlowConfiguration())
 		create := func(name string) (store.Project, store.Record) {
 			t.Helper()
 			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{

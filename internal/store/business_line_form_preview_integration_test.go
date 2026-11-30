@@ -14,11 +14,11 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "业务线表单空间")
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, actor, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, actor, space.ID)
 	must(t, err)
-	draft.Types = []store.SpaceType{{ID: "ticket", Key: "ticket", Name: "交付事项",
-		BusinessLineForm: &store.SpaceBusinessLineForm{CreateMode: "required", DefaultRoutingKey: "default-delivery"}}}
-	release := publishAccessPolicyRelease(t, repo, actor, space.ID, draft)
+	draft.Types = []store.ProjectWorkItemType{{ID: "ticket", Key: "ticket", Name: "交付事项",
+		BusinessLineForm: &store.ProjectBusinessLineForm{CreateMode: "required", DefaultRoutingKey: "default-delivery"}}}
+	release := publishDefinitionFixture(t, repo, actor, space.ID, draft)
 	input := definitionProjectInput(t, repo, actor, "使用业务线默认配置", space.ID, release.Revision)
 	preview := func(wantIDs []string, wantIssue string) store.ProjectCreationPreview {
 		t.Helper()

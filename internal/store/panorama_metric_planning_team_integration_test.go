@@ -34,7 +34,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	config.Roles[0].Multiple = true
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{permissionGroup.ID}}}
 	config.Types[0].ActionPolicy = policy
-	config.Types = append(config.Types, store.SpaceType{ID: "planning-task", Key: "planning-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "planning-task", Key: "planning-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
 	createSource := func(name string, admitAnalyst bool) (store.Space, store.Project) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
@@ -46,7 +46,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 			_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")
 			must(t, err)
 		}
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{first, second, analyst, outsider} {

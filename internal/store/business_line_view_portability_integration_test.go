@@ -26,8 +26,8 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		{ID: "source-line", Name: "同名标识的独立业务", RoutingKey: "other", Active: true},
 	}})
 	must(t, err)
-	config := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "事项"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, source.ID, config)
+	config := store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "事项"}}}
+	release := publishDefinitionFixture(t, repo, admin, source.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "来源视图项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)
@@ -60,7 +60,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	must(t, err)
 	selection := store.ProjectTemplateImportInput{
 		SourceTemplateID: template.ID, SourceTemplateRevision: template.Revision, ExpectedDraftRevision: 1,
-		Selections: []store.SpaceDefinitionRef{{Kind: "sharedView", ID: shared.ID}},
+		Selections: []store.ProjectTemplateImportReference{{Kind: "sharedView", ID: shared.ID}},
 	}
 	preflight, err := repo.PreviewProjectTemplateImport(ctx, admin, destination.ID, selection)
 	must(t, err)

@@ -335,7 +335,7 @@ type recordCreation struct {
 	isTask                   bool
 	configRevision           int64
 	flow                     *recordFlowSnapshot
-	taskDeliverables         *SpacePlanDeliverables
+	taskDeliverables         *ProjectPlanDeliverables
 	deliverableBudget        *int
 	crossSpaceLinks          []CreateCrossSpaceRecordLinkInput
 	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
@@ -396,7 +396,7 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 	if err != nil {
 		return recordCreation{}, err
 	}
-	kind, err := configuredSpaceType(definition, input.TypeID)
+	kind, err := configuredProjectType(definition, input.TypeID)
 	if err != nil {
 		return recordCreation{}, err
 	}
@@ -404,7 +404,7 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 		creation.taskDeliverables = kind.PlanDeliverables
 	}
 	if len(input.RoleAssignments) > 0 {
-		roles := spaceWorkflowRoleDefinitions(definition, kind)
+		roles := projectWorkflowRoleDefinitions(definition, kind)
 		result.RoleAssignments, err = validateRecordRoles(ctx, tx, principal, projectID, roles, input.RoleAssignments)
 		if err != nil {
 			return recordCreation{}, err
@@ -417,7 +417,7 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 	if err != nil {
 		return recordCreation{}, err
 	}
-	fields := spaceTypeFields(definition, kind)
+	fields := projectTypeFields(definition, kind)
 	members := make(map[string]struct{})
 	for id, value := range input.Values {
 		collectNewFieldMembers(members, fields[id], nil, value)

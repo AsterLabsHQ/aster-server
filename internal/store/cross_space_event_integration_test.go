@@ -170,7 +170,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	must(t, err)
 	setVisibility := func(project store.Project, bugVisibility string) {
 		t.Helper()
-		draft, err := spaceDefinitionDraft(ctx, repo, owner, project.SpaceID)
+		draft, err := definitionFixtureDraft(ctx, repo, owner, project.SpaceID)
 		must(t, err)
 		for index := range draft.Types {
 			switch draft.Types[index].ID {
@@ -180,10 +180,10 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 				draft.Types[index].Visibility = "project"
 			}
 		}
-		release := publishAccessPolicyRelease(t, repo, owner, project.SpaceID, draft)
+		release := publishDefinitionFixture(t, repo, owner, project.SpaceID, draft)
 		current, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
-		_, err = adoptDefinition(ctx, repo, owner, project.ID, current.Revision, release.Revision)
+		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, current.Revision, release.Revision)
 		must(t, err)
 	}
 	for _, project := range []store.Project{source, target} {

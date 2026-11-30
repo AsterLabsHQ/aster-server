@@ -42,14 +42,14 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		}},
 	}
 	config.TaskTemplates[1].DefaultOnCreate = true
-	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "duplicate_default_task_template")
 	config.TaskTemplates[1].DefaultOnCreate = false
 	config.TaskTemplates[1].Items[1].InputFieldIDs = []string{"evidence", "evidence"}
-	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	_, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_input_fields")
 	config.TaskTemplates[1].Items[1].InputFieldIDs = []string{"evidence"}
-	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	config, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
 
 	counts := func() [6]int {
@@ -211,7 +211,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 			pack.DefaultOnCreate = pack.ID == "with-evidence"
 		}
 	}
-	_, err = publishLegacyConfig(ctx, repo, admin, clone.ID, clonedConfig)
+	_, err = publishRuntimeTypeFixture(ctx, repo, admin, clone.ID, clonedConfig)
 	must(t, err)
 	cloneFile, err := repo.UploadWorkItemAttachment(ctx, admin, clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	must(t, err)
@@ -262,15 +262,15 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "任务模板可见性发布空间")
 	must(t, err)
-	publish := func(config store.SpaceConfiguration) definitionVersion {
+	publish := func(config store.ProjectDefinition) definitionVersion {
 		t.Helper()
-		draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
+		draft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, config)
 		must(t, err)
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
-	first := publish(store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{
+	first := publish(store.ProjectDefinition{Revision: 1, Types: []store.ProjectWorkItemType{
 		{ID: "parent", Key: "parent", Name: "公开父项"},
 		{ID: "child", Key: "child", Name: "可收紧权限的子项", IsTask: true},
 	}})
@@ -281,7 +281,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	config.TaskTemplates = []store.TaskTemplate{{ID: "child-pack", Name: "子任务模板", ParentTypeID: "parent", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "child", TypeID: "child", Title: "当前可见子任务"}},
 	}}
-	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	config, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "子项权限应用", "editor", scopes)
@@ -318,7 +318,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, child.ID, archivedChild.Revision, false)
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Types {
 		if draft.Types[i].ID == "child" {
@@ -326,7 +326,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 		}
 	}
 	second := publish(draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	catalog, err = repo.TaskTemplateCatalog(ctx, app, project.ID)
 	must(t, err)

@@ -17,27 +17,27 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 
-	field := func(id, key, kind string, options ...store.Option) store.SpaceField {
-		return store.SpaceField{ID: id, Key: key, Kind: kind, Name: key, Options: options}
+	field := func(id, key, kind string, options ...store.Option) store.ProjectField {
+		return store.ProjectField{ID: id, Key: key, Kind: kind, Name: key, Options: options}
 	}
-	kind := func(id, stageID, checksID string) store.SpaceType {
-		return store.SpaceType{ID: id, Key: id + "-key", Name: id, FieldBindings: []store.SpaceFieldBinding{{FieldID: stageID}, {FieldID: checksID}}}
+	kind := func(id, stageID, checksID string) store.ProjectWorkItemType {
+		return store.ProjectWorkItemType{ID: id, Key: id + "-key", Name: id, FieldBindings: []store.ProjectFieldBinding{{FieldID: stageID}, {FieldID: checksID}}}
 	}
-	project := func(name string, configuration store.SpaceConfiguration) store.Project {
+	project := func(name string, configuration store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		configuration.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, result.ID, member.MemberID, "viewer")
 		must(t, err)
 		return result
 	}
-	native := project("共享选项名称", store.SpaceConfiguration{
-		Types: []store.SpaceType{kind("item-a", "stage-a", "checks-a")},
-		Fields: []store.SpaceField{
+	native := project("共享选项名称", store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{kind("item-a", "stage-a", "checks-a")},
+		Fields: []store.ProjectField{
 			field("stage-a", "stage", "select", store.Option{ID: "native-ready", Label: "Ready"}),
 			field("checks-a", "checks", "multi_select", store.Option{ID: "native-build", Label: "Build"}, store.Option{ID: "native-hold", Label: "Hold"}),
 		},
@@ -46,15 +46,15 @@ func TestCrossProjectRecordOptionMappingsOnPostgres(t *testing.T) {
 	restricted := kind("restricted-b", "stage-b", "checks-b")
 	restricted.RoleIDs = []string{reviewers}
 	restricted.FieldBindings[1].ReadRoleIDs = []string{reviewers}
-	mapped := project("本地选项名称", store.SpaceConfiguration{
-		Types: []store.SpaceType{kind("task-b", "stage-b", "checks-b"), kind("release-b", "stage-b", "checks-b"), kind("literal-b", "stage-b", "checks-b"), restricted},
-		Fields: []store.SpaceField{
+	mapped := project("本地选项名称", store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{kind("task-b", "stage-b", "checks-b"), kind("release-b", "stage-b", "checks-b"), kind("literal-b", "stage-b", "checks-b"), restricted},
+		Fields: []store.ProjectField{
 			field("stage-b", "work-stage", "select", store.Option{ID: "local-ready", Label: "可发布"},
 				store.Option{ID: "local-wait", Label: "搁置"}, store.Option{ID: "literal-ready", Label: "Ready"}),
 			field("checks-b", "work-checks", "multi_select", store.Option{ID: "local-build", Label: "开发"},
 				store.Option{ID: "literal-build", Label: "Build"}, store.Option{ID: "literal-hold", Label: "Hold"}),
 		},
-		Roles: []store.SpaceRole{{ID: reviewers, Key: reviewers, Name: "审核员"}},
+		Roles: []store.ProjectRoleDefinition{{ID: reviewers, Key: reviewers, Name: "审核员"}},
 	})
 	create := func(project store.Project, kind, name, stageField, stageOption, checksField string, checks ...string) store.Record {
 		t.Helper()

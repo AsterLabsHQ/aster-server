@@ -22,13 +22,13 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types[0].IsTask = true
-	config.Types[0].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "optional"}
+	config.Types[0].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "optional"}
 	config.Types[0].RoleDefaultRules = []store.RoleDefaultRule{{ID: "qa-default", RoleID: "qa", BindingKey: "qa"}}
 	config.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "private", Name: "私有交付", Match: "all", Participants: true,
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"private"`)}},
 	}}
 	rules := []store.NodeAssigneeDefaultRule{
-		{ID: "extended", BindingKey: "extended", Conditions: []store.SpaceFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}},
+		{ID: "extended", BindingKey: "extended", Conditions: []store.ProjectFormCondition{{FieldID: "extended", Equals: json.RawMessage(`true`)}}},
 		{ID: "shipping", BusinessLineKey: "shipping", BindingKey: "shipping"},
 	}
 	graph := config.Workflows[0].NodeFlow
@@ -46,7 +46,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	}
 	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs = store.NodeAssigneeModeDirect, nil
 	graph.Nodes[4].AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsFirstMatch, Fallback: &store.NodeAssigneeDefaultSource{BindingKey: "normal"}}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	projectInput := definitionProjectInput(t, repo, owner, "默认负责人项目", space.ID, release.Revision)
 	preview, err := previewProjectInOwnSpace(repo, ctx, owner, projectInput)
 	must(t, err)

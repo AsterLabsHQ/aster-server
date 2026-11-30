@@ -12,7 +12,7 @@ import (
 const maxRelatedViewNameRunes = 120
 
 func invalidRelatedViewNameTemplate(message string) error {
-	return invalid("invalid_space_related_view_name_template", message)
+	return invalid("invalid_project_related_view_name_template", message)
 }
 
 func validRelatedViewNameText(text string) bool {
@@ -20,7 +20,7 @@ func validRelatedViewNameText(text string) bool {
 		!strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
 }
 
-func validateRelatedViewNameTemplate(parts []SpaceRelatedViewNamePart) error {
+func validateRelatedViewNameTemplate(parts []ProjectRelatedViewNamePart) error {
 	if parts == nil {
 		return nil
 	}
@@ -49,7 +49,7 @@ func supportsRelatedViewNameField(kind string) bool {
 	return supportsRelatedViewAnchorKind(kind) || kind == "select" || kind == "multi_select"
 }
 
-func resolveRelatedViewName(view SpaceDetailRelatedView, title string, fieldValue func(string) string) string {
+func resolveRelatedViewName(view ProjectDetailRelatedView, title string, fieldValue func(string) string) string {
 	if len(view.NameTemplate) == 0 {
 		return view.Name
 	}
@@ -119,7 +119,7 @@ func readRelatedViewName(ctx context.Context, anchor crossSpaceLinkReadAnchor, v
 		if err != nil {
 			return "", err
 		}
-		fields := spaceTypeFields(view.config, view.anchorType)
+		fields := projectTypeFields(view.config, view.anchorType)
 		values = make(map[string]string, len(visible))
 		for _, item := range visible {
 			if field := fields[item.id]; field.Kind == item.kind {

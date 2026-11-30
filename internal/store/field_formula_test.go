@@ -95,16 +95,16 @@ func TestFieldFormulaPublicationAndReadOnly(t *testing.T) {
 }
 
 func TestFieldFormulaImportRewritesDependencies(t *testing.T) {
-	field := SpaceField{ID: "total", Key: "total", Name: "Total", Kind: formulaFieldKind,
+	field := ProjectField{ID: "total", Key: "total", Name: "Total", Kind: formulaFieldKind,
 		Formula: &FormulaDefinition{ResultKind: "number", Expression: formulaTestOp("multiply", formulaTestRef("qty"), formulaTestRef("price"))}}
-	config := SpaceConfiguration{Fields: []SpaceField{field}}
-	component := spaceImportComponents(config)[0]
-	want := []SpaceDefinitionRef{{Kind: "field", ID: "qty"}, {Kind: "field", ID: "price"}}
+	config := ProjectDefinition{Fields: []ProjectField{field}}
+	component := projectImportComponents(config)[0]
+	want := []ProjectTemplateImportReference{{Kind: "field", ID: "qty"}, {Kind: "field", ID: "price"}}
 	if !reflect.DeepEqual(component.Dependencies, want) {
 		t.Fatalf("dependencies: %+v", component.Dependencies)
 	}
-	changed := rewriteSpaceImportComponent(component, map[SpaceDefinitionRef]string{want[0]: "adjusted"}, field.Key, field.Name)
-	if changed.Definition.(SpaceField).Formula.Expression.Args[0].FieldID != "adjusted" || field.Formula.Expression.Args[0].FieldID != "qty" {
+	changed := rewriteProjectImportComponent(component, map[ProjectTemplateImportReference]string{want[0]: "adjusted"}, field.Key, field.Name)
+	if changed.Definition.(ProjectField).Formula.Expression.Args[0].FieldID != "adjusted" || field.Formula.Expression.Args[0].FieldID != "qty" {
 		t.Fatalf("expression was not independently rewritten: %+v", changed)
 	}
 }

@@ -21,7 +21,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, admin, "供应商报价复合字段")
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	phase := store.CompoundFieldChild{ID: "phase", Name: "阶段", Kind: "select", Options: []store.Option{{ID: "open", Label: "可选"}, {ID: "hold", Label: "保留"}}}
 	initialChildren := []store.CompoundFieldChild{
@@ -30,27 +30,27 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		{ID: "tax", Name: "税费", Kind: "number"},
 		phase,
 	}
-	draft.Fields = []store.SpaceField{{ID: "bids", Key: "bids", Name: "报价明细", Kind: "compound", Children: initialChildren}}
-	draft.Roles = []store.SpaceRole{{ID: "lead", Key: "lead", Name: "审核人"}}
-	draft.Types = []store.SpaceType{{ID: "purchase", Key: "purchase", Name: "采购事项", RoleIDs: []string{"lead"},
-		WorkflowIDs: []string{"buy"}, DefaultWorkflowID: "buy", FieldBindings: []store.SpaceFieldBinding{
+	draft.Fields = []store.ProjectField{{ID: "bids", Key: "bids", Name: "报价明细", Kind: "compound", Children: initialChildren}}
+	draft.Roles = []store.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "审核人"}}
+	draft.Types = []store.ProjectWorkItemType{{ID: "purchase", Key: "purchase", Name: "采购事项", RoleIDs: []string{"lead"},
+		WorkflowIDs: []string{"buy"}, DefaultWorkflowID: "buy", FieldBindings: []store.ProjectFieldBinding{
 			{FieldID: "bids", ReadRoleIDs: []string{"lead"}, WriteRoleIDs: []string{"lead"}},
 		},
 	}}
-	draft.Workflows = []store.SpaceWorkflow{{ID: "buy", Key: "buy", Name: "采购审批", InitialStatusID: "todo",
+	draft.Workflows = []store.ProjectWorkflow{{ID: "buy", Key: "buy", Name: "采购审批", InitialStatusID: "todo",
 		Statuses:    []store.WorkflowStatus{{ID: "todo", Name: "待审批", Category: "todo"}, {ID: "done", Name: "已通过", Category: "done"}},
-		Transitions: []store.SpaceWorkflowTransition{{From: "todo", To: "done", RoleIDs: []string{"lead"}, FormID: "review"}},
+		Transitions: []store.ProjectWorkflowTransition{{From: "todo", To: "done", RoleIDs: []string{"lead"}, FormID: "review"}},
 	}}
-	draft.Forms = []store.SpaceForm{{ID: "review", Key: "review", Name: "审核报价", TypeID: "purchase", Context: "transition",
-		Fields: []store.SpaceFormField{{FieldID: "bids", Required: true}},
+	draft.Forms = []store.ProjectForm{{ID: "review", Key: "review", Name: "审核报价", TypeID: "purchase", Context: "transition",
+		Fields: []store.ProjectFormField{{FieldID: "bids", Required: true}},
 	}}
 	publish := func(children []store.CompoundFieldChild) definitionVersion {
 		t.Helper()
 		draft.Fields[0].Children = children
-		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+		saved, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
 		draft = saved
-		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+		release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
@@ -156,12 +156,12 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			version := publish(change(check.edit))
-			preview, err := previewDefinition(ctx, repo, admin, project.ID, version.Revision)
+			preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, version.Revision)
 			must(t, err)
 			if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == "compound_field_in_use" }) {
 				t.Fatalf("compatibility preview accepted a destructive change: %+v", preview)
 			}
-			_, err = adoptDefinition(ctx, repo, admin, project.ID, before.Revision, version.Revision)
+			_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, before.Revision, version.Revision)
 			requireDomainError(t, err, http.StatusConflict, "compound_field_in_use")
 			if !reflect.DeepEqual(before, getConfig()) {
 				t.Fatal("rejected adoption changed the active configuration")
@@ -175,12 +175,12 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		return append(fields, store.CompoundFieldChild{ID: "terms", Name: "商务条款", Kind: "text"})
 	})
 	allowed := publish(allowedChildren)
-	preview, err := previewDefinition(ctx, repo, admin, project.ID, allowed.Revision)
+	preview, err := previewDefinitionFixturePublication(ctx, repo, admin, project.ID, allowed.Revision)
 	must(t, err)
 	if len(preview.Issues) != 0 || !slices.Contains(preview.UpdatedTypeIDs, "purchase") {
 		t.Fatalf("add, rename and reorder did not appear as a compatible definition update: %+v", preview)
 	}
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, before.Revision, allowed.Revision)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, before.Revision, allowed.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(adopted.Types[0].Fields[0].Children, allowedChildren) {
 		t.Fatalf("adopted field lost child definitions or order: %+v", adopted.Types[0].Fields[0])
@@ -250,10 +250,10 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	draft.Forms = nil
 	draft.Workflows[0].Transitions[0].FormID = ""
 	unbound := publish(allowedChildren)
-	unboundConfig, err := adoptDefinition(ctx, repo, admin, project.ID, adopted.Revision, unbound.Revision)
+	unboundConfig, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, adopted.Revision, unbound.Revision)
 	must(t, err)
 	draft.Types[0] = originalType
-	draft.Forms = []store.SpaceForm{originalForm}
+	draft.Forms = []store.ProjectForm{originalForm}
 	draft.Workflows[0].Transitions[0] = originalTransition
 	incompatibleChildren := slices.Clone(allowedChildren)
 	for i := range incompatibleChildren {
@@ -263,6 +263,6 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		}
 	}
 	rebound := publish(incompatibleChildren)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, unboundConfig.Revision, rebound.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, unboundConfig.Revision, rebound.Revision)
 	requireDomainError(t, err, http.StatusConflict, "historical_field_incompatible")
 }

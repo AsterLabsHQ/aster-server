@@ -25,9 +25,9 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 		Name: "独立同名类型", SpaceID: target.SpaceID, DraftOnly: true,
 	})
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
+	definitions := sampleProjectDefinition()
 	draft, err := repo.SaveTemplateDraft(ctx, admin, copyTemplate.ID, store.SaveProjectTemplateDraftInput{
-		Name: copyTemplate.Name, DraftRevision: 1, SpaceConfiguration: &definitions,
+		Name: copyTemplate.Name, DraftRevision: 1, Definition: &definitions,
 	})
 	must(t, err)
 	released, err := repo.PublishTemplateDraft(ctx, admin, copyTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

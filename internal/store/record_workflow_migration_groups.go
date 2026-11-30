@@ -111,7 +111,7 @@ func (groups *recordWorkflowMigrationGroups) add(entry recordWorkflowMigrationEn
 	existing := groups.items[key]
 	if existing == nil {
 		group.ID = key
-		group.Targets = spaceList(group.Targets)
+		group.Targets = sliceOrEmpty(group.Targets)
 		existing, groups.items[key] = &group, &group
 	} else {
 		existing.Targets = slices.DeleteFunc(existing.Targets, func(candidate RecordWorkflowMigrationOption) bool {
@@ -185,7 +185,7 @@ func applyWorkflowMigrationStatusGroup(groups *recordWorkflowMigrationGroups, en
 
 func applyWorkflowMigrationRoleGroups(groups *recordWorkflowMigrationGroups, entry *recordWorkflowMigrationEntry,
 	input *RecordWorkflowMigrationRecordInput) error {
-	roleOptions := indexBy(entry.flow.Roles, func(role SpaceRole) string { return role.ID })
+	roleOptions := indexBy(entry.flow.Roles, func(role ProjectRoleDefinition) string { return role.ID })
 	for _, roleID := range slices.Sorted(maps.Keys(entry.before.RoleAssignments)) {
 		memberCount := len(entry.before.RoleAssignments[roleID])
 		if memberCount == 0 {
@@ -230,7 +230,7 @@ func (scope recordWorkflowMigrationScope) applyWorkflowMigrationNodeGroups(ctx c
 		return false, nil
 	}
 	targetNodes := indexBy(entry.item.TargetNodes, func(target RecordWorkflowMigrationOption) string { return target.ID })
-	if !slices.ContainsFunc(source.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return targetNodes[node.ID].ID == "" }) {
+	if !slices.ContainsFunc(source.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return targetNodes[node.ID].ID == "" }) {
 		return false, nil
 	}
 	state, err := loadRecordNodeState(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, entry.before.ID, source.NodeFlow.Nodes)

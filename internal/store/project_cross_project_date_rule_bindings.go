@@ -206,7 +206,7 @@ func normalizeProjectCrossProjectDateRuleBindings(projectID string, bindings []P
 	return result, nil
 }
 
-func projectCrossProjectDateRuleSlots(definition *SpaceConfiguration) []ProjectCrossProjectDateRuleSlot {
+func projectCrossProjectDateRuleSlots(definition *ProjectDefinition) []ProjectCrossProjectDateRuleSlot {
 	keys := make(map[ProjectCrossProjectDateRuleSlot]bool)
 	if definition != nil {
 		for _, workflow := range definition.Workflows {
@@ -218,7 +218,7 @@ func projectCrossProjectDateRuleSlots(definition *SpaceConfiguration) []ProjectC
 			}
 		}
 	}
-	return spaceList(slices.SortedFunc(maps.Keys(keys), compareProjectCrossProjectDateRuleSlots))
+	return sliceOrEmpty(slices.SortedFunc(maps.Keys(keys), compareProjectCrossProjectDateRuleSlots))
 }
 
 func validateProjectCrossProjectDateRuleBindingSlots(bindings []ProjectCrossProjectDateRuleBinding, slots []ProjectCrossProjectDateRuleSlot) error {

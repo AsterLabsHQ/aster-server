@@ -12,24 +12,24 @@ import (
 
 const actionPolicyDenied = "record_action_forbidden"
 
-func actionPolicyConfiguration() store.SpaceConfiguration {
+func actionPolicyConfiguration() store.ProjectDefinition {
 	draft := nodeFlowConfiguration()
 	draft.Types = append(draft.Types,
-		store.SpaceType{ID: "issue", Key: "issue", Name: "状态审核项", RoleIDs: []string{"lead", "developer", "qa"},
-			WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow", FieldBindings: []store.SpaceFieldBinding{
+		store.ProjectWorkItemType{ID: "issue", Key: "issue", Name: "状态审核项", RoleIDs: []string{"lead", "developer", "qa"},
+			WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow", FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "extended"}, {FieldID: "evidence", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"}},
 			}},
-		store.SpaceType{ID: "open-entry", Key: "open-entry", Name: "沿用默认动作权限"},
-		store.SpaceType{ID: "guarded-task", Key: "guarded-task", Name: "限制创建的子任务", IsTask: true},
-		store.SpaceType{ID: "private-entry", Key: "private-entry", Name: "仅对参与人员可见", Visibility: "participants"},
-		store.SpaceType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通子任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "open-entry", Key: "open-entry", Name: "沿用默认动作权限"},
+		store.ProjectWorkItemType{ID: "guarded-task", Key: "guarded-task", Name: "限制创建的子任务", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-entry", Key: "private-entry", Name: "仅对参与人员可见", Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通子任务", IsTask: true},
 	)
-	draft.Workflows = append(draft.Workflows, store.SpaceWorkflow{ID: "issue-flow", Key: "issue-flow", Name: "状态审核流", InitialStatusID: "opened",
+	draft.Workflows = append(draft.Workflows, store.ProjectWorkflow{ID: "issue-flow", Key: "issue-flow", Name: "状态审核流", InitialStatusID: "opened",
 		Statuses:    []store.WorkflowStatus{{ID: "opened", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"}},
-		Transitions: []store.SpaceWorkflowTransition{{From: "opened", To: "closed", RoleIDs: []string{"qa"}, FormID: "issue-close"}},
+		Transitions: []store.ProjectWorkflowTransition{{From: "opened", To: "closed", RoleIDs: []string{"qa"}, FormID: "issue-close"}},
 	})
-	draft.Forms = append(draft.Forms, store.SpaceForm{ID: "issue-close", Key: "issue-close", Name: "提交审核证据", Context: "transition", TypeID: "issue",
-		Fields: []store.SpaceFormField{{FieldID: "evidence", Required: true}},
+	draft.Forms = append(draft.Forms, store.ProjectForm{ID: "issue-close", Key: "issue-close", Name: "提交审核证据", Context: "transition", TypeID: "issue",
+		Fields: []store.ProjectFormField{{FieldID: "evidence", Required: true}},
 	})
 	return draft
 }
@@ -59,9 +59,9 @@ func exerciseActionPolicyValidation(t *testing.T, repo *store.Store, admin store
 			must(t, err)
 			draft := actionPolicyConfiguration()
 			draft.Types[1].ActionPolicy = &check.policy
-			draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
+			draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
 			if err == nil {
-				_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+				_, err = publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 			}
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
 		})
@@ -89,7 +89,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
 	space, err := repo.CreateSpace(ctx, admin, "类型动作权限")
 	must(t, err)
-	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, actionPolicyConfiguration())
+	initial := publishDefinitionFixture(t, repo, admin, space.ID, actionPolicyConfiguration())
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型动作约束", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{creator, reviewer, roleEditor, assignee} {
@@ -119,7 +119,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		{ID: "first", TypeID: "ordinary-task", Title: "先创建普通子任务"},
 		{ID: "restricted", TypeID: "guarded-task", Title: "然后创建受限子任务", DependsOn: []string{"first"}},
 	}}}
-	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
+	config, err = publishRuntimeTypeFixture(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "动作权限应用", "editor", scopes)
@@ -145,7 +145,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("policy-free type did not retain its legacy automation behavior: %+v", preview)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{RoleIDs: []string{"qa"}}}
 	draft.Types[1].ActionPolicy = &store.WorkItemActionPolicy{
@@ -156,7 +156,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	draft.Types[3].ActionPolicy = &store.WorkItemActionPolicy{Create: &store.WorkItemActionRule{}}
 	draft.Types[4].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{ProjectEditors: true}}
-	restricted := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	restricted := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	beforeAdoption, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	var priorPolicy *store.WorkItemActionPolicy
@@ -166,9 +166,9 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		}
 	}
 	if priorPolicy != nil {
-		t.Fatal("publishing a space release changed a project before it adopted")
+		t.Fatal("publishing a fixture changed a project's active definition")
 	}
-	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, restricted.Revision)
+	config, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, restricted.Revision)
 	must(t, err)
 	issueType := slices.IndexFunc(config.Types, func(kind store.Type) bool { return kind.ID == "issue" })
 	if issueType < 0 || config.Types[issueType].ActionPolicy == nil || !config.Types[issueType].ActionPolicy.Update.Creator {
@@ -340,12 +340,12 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	assertForbidden(err)
 	assertUnchanged(before)
 	makeRecord(app, "open-entry", "省略动作规则保留应用旧行为")
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[1].ActionPolicy.Create.Applications = true
 	draft.Types[1].ActionPolicy.Update.Applications = true
-	appEnabled := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, appEnabled.Revision)
+	appEnabled := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, appEnabled.Revision)
 	must(t, err)
 	_, err = repo.CreateRecordForm(ctx, app, project.ID, "issue")
 	must(t, err)

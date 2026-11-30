@@ -218,7 +218,7 @@ func restrictedRecordPlanScheduleNodeIDs(flow *recordFlowSnapshot, rowIDs []stri
 	if flow == nil || flow.NodeFlow == nil {
 		return nil
 	}
-	byID := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	byID := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	var nodeIDs []string
 	for _, rowID := range rowIDs {
 		endpoint, _ := parsePlanActivityEndpoint(rowID)

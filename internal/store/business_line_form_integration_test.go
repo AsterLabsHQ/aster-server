@@ -32,19 +32,19 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	}
 	firstDirectory := saveDirectory(0)
 	config := recordFlowTestConfiguration()
-	config.Types[0].BusinessLineForm = &store.SpaceBusinessLineForm{
+	config.Types[0].BusinessLineForm = &store.ProjectBusinessLineForm{
 		CreateMode: "optional", DefaultRoutingKey: "incident",
-		RequiredWhen: &store.SpaceFormCondition{FieldID: "switch", Equals: json.RawMessage(`true`)},
+		RequiredWhen: &store.ProjectFormCondition{FieldID: "switch", Equals: json.RawMessage(`true`)},
 	}
 	config.Types[0].CreateFormID = "line-form"
-	config.Forms = append(config.Forms, store.SpaceForm{ID: "line-form", Key: "line-form", Name: "填写事项",
-		TypeID: "issue", Context: "create", Fields: []store.SpaceFormField{{FieldID: "severity"}}})
+	config.Forms = append(config.Forms, store.ProjectForm{ID: "line-form", Key: "line-form", Name: "填写事项",
+		TypeID: "issue", Context: "create", Fields: []store.ProjectFormField{{FieldID: "severity"}}})
 	config.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{
 		{ID: "incident-flow", WorkflowID: "hotfix", BusinessLineKey: "incident"},
 	}
-	config.Types[1].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "incident"}
-	config.Types[2].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "required"}
-	config.Types = append(config.Types, store.SpaceType{ID: "legacy", Key: "legacy", Name: "普通旧类型"})
+	config.Types[1].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "hidden", DefaultRoutingKey: "incident"}
+	config.Types[2].BusinessLineForm = &store.ProjectBusinessLineForm{CreateMode: "required"}
+	config.Types = append(config.Types, store.ProjectWorkItemType{ID: "legacy", Key: "legacy", Name: "普通旧类型"})
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
 		Name: "可复用业务线表单", SpaceID: space.ID, DraftOnly: true,
 	})
@@ -55,7 +55,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		Items: []store.TaskTemplateItem{{ID: "build", Title: "自动执行", TypeID: "task"}},
 	}}
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		Name: template.Name, DraftRevision: 1, SpaceConfiguration: &config, TaskTemplates: &taskTemplates,
+		Name: template.Name, DraftRevision: 1, Definition: &config, TaskTemplates: &taskTemplates,
 	})
 	must(t, err)
 	preview, err := repo.SimulateTemplateDraft(ctx, admin, template.ID, store.TemplateSimulationInput{

@@ -53,7 +53,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 				return Template{}, err
 			}
 		} else {
-			var definition SpaceConfiguration
+			var definition ProjectDefinition
 			definition.initializeLists()
 			contents = projectTemplateContentsFor(definition, []Module{}, nil, nil, nil, nil)
 		}

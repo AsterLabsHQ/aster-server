@@ -34,7 +34,7 @@ func (input CreateRecordInput) businessLineChoice() createBusinessLineChoice {
 }
 
 func resolveProjectCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	policy *SpaceBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
+	policy *ProjectBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
 	if choice.lineID == "" && !choice.skipDefault && choice.expectedRevision == nil &&
 		(policy == nil || policy.DefaultRoutingKey == "") {
 		return createBusinessLineSelection{}, requireCreateBusinessLine(policy, values)
@@ -47,9 +47,9 @@ func resolveProjectCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 func resolveSpaceCreateBusinessLine(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
-	policy *SpaceBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
-	if policy != nil && policy.CreateMode == spaceBusinessLineCreateHidden && (choice.lineID != "" || choice.skipDefault) {
-		return createBusinessLineSelection{}, &Error{Status: 403, Code: "business_line_create_field_hidden", Message: "当前创建表单由空间配置业务线"}
+	policy *ProjectBusinessLineForm, values map[string]json.RawMessage, choice createBusinessLineChoice, write bool) (createBusinessLineSelection, error) {
+	if policy != nil && policy.CreateMode == projectBusinessLineCreateHidden && (choice.lineID != "" || choice.skipDefault) {
+		return createBusinessLineSelection{}, &Error{Status: 403, Code: "business_line_create_field_hidden", Message: "当前创建表单由项目配置业务线"}
 	}
 	if choice.skipDefault && (choice.lineID != "" || policy == nil || policy.DefaultRoutingKey == "") {
 		return createBusinessLineSelection{}, invalid("invalid_business_line_default_choice", "仅在使用可见的业务线默认值时可以选择不采用默认值")
@@ -161,20 +161,20 @@ func createBusinessLineDefaultError(code string) error {
 	return conflict(code, "业务线默认规则尚未匹配到已启用的业务线")
 }
 
-func requireCreateBusinessLine(policy *SpaceBusinessLineForm, values map[string]json.RawMessage) error {
+func requireCreateBusinessLine(policy *ProjectBusinessLineForm, values map[string]json.RawMessage) error {
 	if policy.required(values) {
 		return invalid("business_line_required", "请填写业务线")
 	}
 	return nil
 }
 
-func generatedRecordNeedsBusinessLine(policy *SpaceBusinessLineForm, values map[string]json.RawMessage, runtimeFields []string) bool {
+func generatedRecordNeedsBusinessLine(policy *ProjectBusinessLineForm, values map[string]json.RawMessage, runtimeFields []string) bool {
 	return policy != nil && policy.DefaultRoutingKey == "" &&
 		(requireCreateBusinessLine(policy, values) != nil ||
 			(policy.RequiredWhen != nil && slices.Contains(runtimeFields, policy.RequiredWhen.FieldID)))
 }
 
-func generatedBusinessLineRoutingKey(kind SpaceType) string {
+func generatedBusinessLineRoutingKey(kind ProjectWorkItemType) string {
 	if kind.BusinessLineForm != nil {
 		return kind.BusinessLineForm.DefaultRoutingKey
 	}

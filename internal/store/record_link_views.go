@@ -24,8 +24,8 @@ type recordLinkView struct {
 	anchorRevision     int64
 	anchorOperandState string
 	counterpartTypeID  string
-	definition         SpaceDetailRelatedView
-	source             SpaceDetailRelatedViewSource
+	definition         ProjectDetailRelatedView
+	source             ProjectDetailRelatedViewSource
 	fields             map[string]Field
 }
 
@@ -68,9 +68,9 @@ type configuredDetailLinkView struct {
 	anchorRevision     int64
 	anchorTitle        string
 	anchorOperandState string
-	definition         SpaceDetailRelatedView
-	config             SpaceConfiguration
-	anchorType         SpaceType
+	definition         ProjectDetailRelatedView
+	config             ProjectDefinition
+	anchorType         ProjectWorkItemType
 }
 
 func recordLinkViewUnavailable() error {
@@ -81,13 +81,13 @@ func validRelatedViewSource(viewID, sourceID string) bool {
 	return (viewID == "" && sourceID == "") || (configIdentifier.MatchString(viewID) && configIdentifier.MatchString(sourceID))
 }
 
-func (view configuredDetailLinkView) source(sourceID string) (SpaceDetailRelatedViewSource, error) {
+func (view configuredDetailLinkView) source(sourceID string) (ProjectDetailRelatedViewSource, error) {
 	for _, source := range view.definition.Sources {
 		if source.ID == sourceID {
 			return source, nil
 		}
 	}
-	return SpaceDetailRelatedViewSource{}, recordLinkViewUnavailable()
+	return ProjectDetailRelatedViewSource{}, recordLinkViewUnavailable()
 }
 
 func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID string) (configuredDetailLinkView, error) {
@@ -100,7 +100,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 		return configuredDetailLinkView{}, err
 	}
 	config := definition
-	kind, err := configuredSpaceType(config, record.TypeID)
+	kind, err := configuredProjectType(config, record.TypeID)
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
@@ -108,7 +108,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
-	form := spaceRecordForm(config, formID)
+	form := definitionRecordForm(config, formID)
 	if form == nil || form.DetailLayout == nil {
 		return configuredDetailLinkView{}, recordLinkViewUnavailable()
 	}
@@ -117,7 +117,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 			if view.ID == viewID {
 				if slices.ContainsFunc(view.Columns, isRelatedViewAggregateColumn) {
 					relations := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
-					view, err = resolveSpaceRelatedViewAggregateColumns(view, kind.ID, relations, spaceAggregateFieldsByID(config.AggregateFields))
+					view, err = resolveProjectRelatedViewAggregateColumns(view, kind.ID, relations, projectAggregateFieldsByID(config.AggregateFields))
 					if err != nil {
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
@@ -148,7 +148,7 @@ func resolveRecordLinkView(ctx context.Context, access recordAccess, recordID st
 	return projectConfiguredLocalLinkView(configured, source)
 }
 
-func projectConfiguredLocalLinkView(configured configuredDetailLinkView, source SpaceDetailRelatedViewSource) (*recordLinkView, error) {
+func projectConfiguredLocalLinkView(configured configuredDetailLinkView, source ProjectDetailRelatedViewSource) (*recordLinkView, error) {
 	config := configured.config
 	if source.CrossSpaceFieldID != "" || source.TypeID != "" {
 		return nil, recordLinkViewUnavailable()
@@ -161,23 +161,23 @@ func projectConfiguredLocalLinkView(configured configuredDetailLinkView, source 
 	return projectLocalDetailReadScope(configured, source, counterpart)
 }
 
-func projectLocalDetailReadScope(configured configuredDetailLinkView, source SpaceDetailRelatedViewSource, typeID string) (*recordLinkView, error) {
+func projectLocalDetailReadScope(configured configuredDetailLinkView, source ProjectDetailRelatedViewSource, typeID string) (*recordLinkView, error) {
 	config := configured.config
-	counterpartKind, err := configuredSpaceType(config, typeID)
+	counterpartKind, err := configuredProjectType(config, typeID)
 	if err != nil {
 		return nil, err
 	}
 	return &recordLinkView{formID: configured.formID, anchorRevision: configured.anchorRevision, counterpartTypeID: typeID,
-		anchorOperandState: configured.anchorOperandState, definition: configured.definition, source: source, fields: spaceTypeFields(config, counterpartKind)}, nil
+		anchorOperandState: configured.anchorOperandState, definition: configured.definition, source: source, fields: projectTypeFields(config, counterpartKind)}, nil
 }
 
-func relatedViewColumnMapping(column SpaceRelatedViewColumn, sourceID string) SpaceRelatedViewColumnMapping {
+func relatedViewColumnMapping(column ProjectRelatedViewColumn, sourceID string) ProjectRelatedViewColumnMapping {
 	for _, mapping := range column.Mappings {
 		if mapping.SourceID == sourceID {
 			return mapping
 		}
 	}
-	return SpaceRelatedViewColumnMapping{}
+	return ProjectRelatedViewColumnMapping{}
 }
 
 func projectRecordLinkView(ctx context.Context, access recordAccess, view recordLinkView, items []RecordLinkItem) ([]RecordLinkViewColumn, error) {

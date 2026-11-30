@@ -18,45 +18,45 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	const kind, formID, viewID, relationID = "issue", "issue-detail", "issue-view", "related-issues"
 	const related, direct, restricted = "related", "direct", "restricted"
 	const ordinary, urgent, reviewer = "ordinary", "urgent", "reviewer"
-	workflow := func(id, name string) store.SpaceWorkflow {
-		return store.SpaceWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "todo",
+	workflow := func(id, name string) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "todo",
 			Statuses: []store.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}}}
 	}
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "缺陷汇总", Sources: []store.SpaceDetailRelatedViewSource{
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "缺陷汇总", Sources: []store.ProjectDetailRelatedViewSource{
 		{ID: related, Name: "已关联", RelationID: relationID, Direction: "outbound"},
 		{ID: direct, Name: "同项目常规缺陷", TypeID: kind, WorkflowIDs: []string{ordinary},
 			Filter: &store.RecordQueryFilter{FieldID: "include", Operator: "eq", Value: json.RawMessage(`true`)}},
 		{ID: restricted, Name: "内部缺陷", TypeID: kind, WorkflowIDs: []string{ordinary},
 			Filter: &store.RecordQueryFilter{FieldID: "internal", Operator: "eq", Value: json.RawMessage(`true`)}},
-	}, Columns: []store.SpaceRelatedViewColumn{
+	}, Columns: []store.ProjectRelatedViewColumn{
 		{Kind: "title"}, {Kind: "status"},
-		{Kind: "field", ID: "rank", Name: "顺序", FieldKind: "number", Mappings: []store.SpaceRelatedViewColumnMapping{
+		{Kind: "field", ID: "rank", Name: "顺序", FieldKind: "number", Mappings: []store.ProjectRelatedViewColumnMapping{
 			{SourceID: related, FieldID: "rank-value"}, {SourceID: direct, FieldID: "rank-value"},
 		}},
-		{Kind: "field", ID: "internal-mark", Name: "内部标记", FieldKind: "boolean", Mappings: []store.SpaceRelatedViewColumnMapping{
+		{Kind: "field", ID: "internal-mark", Name: "内部标记", FieldKind: "boolean", Mappings: []store.ProjectRelatedViewColumnMapping{
 			{SourceID: direct, FieldID: "internal"}, {SourceID: restricted, FieldID: "internal"},
 		}},
 	}}
-	config := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{{ID: kind, Key: kind, Name: "缺陷", DetailFormID: formID, Visibility: "participants",
+	config := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{{ID: kind, Key: kind, Name: "缺陷", DetailFormID: formID, Visibility: "participants",
 			WorkflowIDs: []string{ordinary, urgent}, DefaultWorkflowID: ordinary, RoleIDs: []string{reviewer},
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: "rank-value"}, {FieldID: "include"}, {FieldID: "internal", ReadRoleIDs: []string{reviewer}}},
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "rank-value"}, {FieldID: "include"}, {FieldID: "internal", ReadRoleIDs: []string{reviewer}}},
 		}},
-		Workflows: []store.SpaceWorkflow{workflow(ordinary, "常规流程"), workflow(urgent, "加急流程")},
-		Roles:     []store.SpaceRole{{ID: reviewer, Key: reviewer, Name: "评审人"}},
-		Fields: []store.SpaceField{
+		Workflows: []store.ProjectWorkflow{workflow(ordinary, "常规流程"), workflow(urgent, "加急流程")},
+		Roles:     []store.ProjectRoleDefinition{{ID: reviewer, Key: reviewer, Name: "评审人"}},
+		Fields: []store.ProjectField{
 			{ID: "rank-value", Key: "rank", Name: "顺序值", Kind: "number"},
 			{ID: "include", Key: "include", Name: "纳入汇总", Kind: "boolean"},
 			{ID: "internal", Key: "internal", Name: "内部标记", Kind: "boolean"},
 		},
 		Relations: []store.Relation{{ID: relationID, Name: "关联缺陷", ReverseName: "来源缺陷", SourceTypeID: kind, TargetTypeID: kind}},
-		Forms: []store.SpaceForm{{ID: formID, Key: formID, Name: "缺陷详情", Context: "detail", TypeID: kind,
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related-tab", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view}}}},
+		Forms: []store.ProjectForm{{ID: formID, Key: formID, Name: "缺陷详情", Context: "detail", TypeID: kind,
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related-tab", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{view}}}},
 		}},
 	}
 	space, err := repo.CreateSpace(ctx, admin, "类型来源工作空间")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")

@@ -10,18 +10,18 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-func reviewConclusionConfiguration() store.SpaceConfiguration {
+func reviewConclusionConfiguration() store.ProjectDefinition {
 	configuration := nodeFlowConfiguration()
 	flow := configuration.Workflows[0].NodeFlow
-	conclusion := &store.SpaceNodeConclusion{
-		Options: []store.SpaceNodeConclusionOption{
+	conclusion := &store.ProjectNodeConclusion{
+		Options: []store.ProjectNodeConclusionOption{
 			{ID: "go", Name: "Go", Outcome: store.NodeConclusionPassed},
 			{ID: "risk", Name: "Go with risk", Outcome: store.NodeConclusionPassed},
 			{ID: "nogo", Name: "Not go", Outcome: store.NodeConclusionFailed},
 		},
 		Comment: store.NodeConclusionCommentOptional,
 		Overall: store.NodeConclusionOverallRule,
-		Rules: []store.SpaceNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"},
+		Rules: []store.ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"},
 			Comparison: store.NodeConclusionMoreThan, Percent: 50}},
 		FallbackOptionID: "go",
 		RequirePass:      true,
@@ -43,12 +43,12 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 
 	invalid := reviewConclusionConfiguration()
 	invalid.Workflows[0].NodeFlow.Nodes[2].Conclusion.FallbackOptionID = "later"
-	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, invalid)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_conclusion")
+	_, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, invalid)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_node_conclusion")
 
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, reviewConclusionConfiguration())
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, reviewConclusionConfiguration())
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审结论项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -263,33 +263,33 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 		Grants: []store.BusinessLineNodeGrant{{MemberID: delegate.MemberID, Role: "super_admin"}}})
 	must(t, err)
 
-	conclusion := &store.SpaceNodeConclusion{
-		Options: []store.SpaceNodeConclusionOption{
+	conclusion := &store.ProjectNodeConclusion{
+		Options: []store.ProjectNodeConclusionOption{
 			{ID: "go", Name: "通过", Outcome: store.NodeConclusionPassed},
 			{ID: "risk", Name: "有风险通过", Outcome: store.NodeConclusionPassed},
 			{ID: "nogo", Name: "不通过", Outcome: store.NodeConclusionFailed},
 		},
 		Comment: store.NodeConclusionCommentRequired, Overall: store.NodeConclusionOverallIndependent, RequirePass: true,
 	}
-	config := store.SpaceConfiguration{
+	config := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{{ID: "requirement", Key: "requirement", Name: "需求", RoleIDs: []string{"lead", "qa"},
+		Types: []store.ProjectWorkItemType{{ID: "requirement", Key: "requirement", Name: "需求", RoleIDs: []string{"lead", "qa"},
 			WorkflowIDs: []string{"review-flow"}, DefaultWorkflowID: "review-flow"}},
-		Roles: []store.SpaceRole{{ID: "lead", Key: "lead", Name: "负责人"}, {ID: "qa", Key: "qa", Name: "评审人", Multiple: true}},
-		NodeResources: []store.SpaceNodeResource{{ID: "tech-review", Key: "tech-review", Name: "技术评审",
+		Roles: []store.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}, {ID: "qa", Key: "qa", Name: "评审人", Multiple: true}},
+		NodeResources: []store.ProjectNodeResource{{ID: "tech-review", Key: "tech-review", Name: "技术评审",
 			Completion: "all", RoleIDs: []string{"qa"}, Conclusion: conclusion}},
-		Workflows: []store.SpaceWorkflow{{ID: "review-flow", Key: "review-flow", Name: "需求评审", InitialStatusID: "draft",
+		Workflows: []store.ProjectWorkflow{{ID: "review-flow", Key: "review-flow", Name: "需求评审", InitialStatusID: "draft",
 			Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"},
 				{ID: "active", Name: "评审中", Category: "in_progress"}, {ID: "done", Name: "已评审", Category: "done"}},
-			NodeFlow: &store.SpaceNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
-				Nodes: []store.SpaceWorkflowNode{
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
+				Nodes: []store.ProjectWorkflowNode{
 					{ID: "prepare", Name: "准备材料", Completion: "any", RoleIDs: []string{"lead"}},
 					{ID: "review", Name: "技术评审", ResourceID: "tech-review", ReturnToNodeIDs: []string{"prepare"}},
 				},
-				Edges: []store.SpaceNodeEdge{{From: "prepare", To: "review"}},
+				Edges: []store.ProjectNodeEdge{{From: "prepare", To: "review"}},
 			}}},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "评审资源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, chen, delegate} {

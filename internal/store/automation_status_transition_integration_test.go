@@ -20,15 +20,15 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		{ID: "open", Name: "待处理", Category: "todo"}, {ID: "review", Name: "待验收", Category: "in_progress"},
 		{ID: "parked", Name: "搁置", Category: "in_progress"}, {ID: "closed", Name: "已关闭", Category: "done"},
 	}
-	flow := func(id string) store.SpaceWorkflow {
-		return store.SpaceWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "open", Statuses: statuses, Transitions: []store.SpaceWorkflowTransition{
+	flow := func(id string) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "open", Statuses: statuses, Transitions: []store.ProjectWorkflowTransition{
 			{From: "open", To: "review"}, {From: "review", To: "closed"}, {From: "review", To: "parked"}, {From: "parked", To: "closed"},
 			{From: "parked", To: "review"},
 		}}
 	}
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types:     []store.SpaceType{{ID: kind, Key: kind, Name: "事项", WorkflowIDs: []string{workflow, alternate}, DefaultWorkflowID: workflow}},
-		Workflows: []store.SpaceWorkflow{flow(workflow), flow(alternate)},
+	first := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types:     []store.ProjectWorkItemType{{ID: kind, Key: kind, Name: "事项", WorkflowIDs: []string{workflow, alternate}, DefaultWorkflowID: workflow}},
+		Workflows: []store.ProjectWorkflow{flow(workflow), flow(alternate)},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "直接流转验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
@@ -86,15 +86,15 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	// Existing records keep the valid edge even after the latest version removes it.
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Workflows {
 		if draft.Workflows[i].ID == workflow {
-			draft.Workflows[i].Transitions = []store.SpaceWorkflowTransition{{From: "open", To: "review"}, {From: "review", To: "parked"}, {From: "parked", To: "closed"}}
+			draft.Workflows[i].Transitions = []store.ProjectWorkflowTransition{{From: "open", To: "review"}, {From: "review", To: "parked"}, {From: "parked", To: "closed"}}
 		}
 	}
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
+	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
 	if actual := read(ready.ID); actual.WorkflowID != workflow {
 		t.Fatalf("existing record lost its workflow pin: %+v", actual)
@@ -203,26 +203,26 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "状态流转运行权限")
 	must(t, err)
 	statuses := []store.WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"}}
-	flow := func(id string, edge store.SpaceWorkflowTransition) store.SpaceWorkflow {
+	flow := func(id string, edge store.ProjectWorkflowTransition) store.ProjectWorkflow {
 		edge.From, edge.To = "open", "closed"
-		return store.SpaceWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "open", Statuses: statuses, Transitions: []store.SpaceWorkflowTransition{edge}}
+		return store.ProjectWorkflow{ID: id, Key: id, Name: id, InitialStatusID: "open", Statuses: statuses, Transitions: []store.ProjectWorkflowTransition{edge}}
 	}
-	first := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	first := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "plan", Key: "plan", Name: "计划"},
 			{ID: "role-issue", Key: "role-issue", Name: "角色门禁", WorkflowIDs: []string{"role-flow"}, DefaultWorkflowID: "role-flow", RoleIDs: []string{"approver"}},
-			{ID: "form-issue", Key: "form-issue", Name: "表单门禁", WorkflowIDs: []string{"form-flow"}, DefaultWorkflowID: "form-flow", FieldBindings: []store.SpaceFieldBinding{{FieldID: "note"}}},
+			{ID: "form-issue", Key: "form-issue", Name: "表单门禁", WorkflowIDs: []string{"form-flow"}, DefaultWorkflowID: "form-flow", FieldBindings: []store.ProjectFieldBinding{{FieldID: "note"}}},
 			{ID: "acl-issue", Key: "acl-issue", Name: "操作权限", WorkflowIDs: []string{"routine"}, DefaultWorkflowID: "routine"},
 			{ID: "task", Key: "task", Name: "任务", IsTask: true, WorkflowIDs: []string{"routine"}, DefaultWorkflowID: "routine"},
 		},
-		Roles:  []store.SpaceRole{{ID: "approver", Key: "approver", Name: "审批人"}},
-		Fields: []store.SpaceField{{ID: "note", Key: "note", Name: "关闭意见", Kind: "text"}},
-		Forms: []store.SpaceForm{{ID: "close-note", Key: "close-note", Name: "关闭意见表单", TypeID: "form-issue", Context: "transition",
-			Fields: []store.SpaceFormField{{FieldID: "note", Required: true}}}},
-		Workflows: []store.SpaceWorkflow{
-			flow("routine", store.SpaceWorkflowTransition{}), flow("role-flow", store.SpaceWorkflowTransition{RoleIDs: []string{"approver"}}),
-			flow("form-flow", store.SpaceWorkflowTransition{FormID: "close-note"}),
+		Roles:  []store.ProjectRoleDefinition{{ID: "approver", Key: "approver", Name: "审批人"}},
+		Fields: []store.ProjectField{{ID: "note", Key: "note", Name: "关闭意见", Kind: "text"}},
+		Forms: []store.ProjectForm{{ID: "close-note", Key: "close-note", Name: "关闭意见表单", TypeID: "form-issue", Context: "transition",
+			Fields: []store.ProjectFormField{{FieldID: "note", Required: true}}}},
+		Workflows: []store.ProjectWorkflow{
+			flow("routine", store.ProjectWorkflowTransition{}), flow("role-flow", store.ProjectWorkflowTransition{RoleIDs: []string{"approver"}}),
+			flow("form-flow", store.ProjectWorkflowTransition{FormID: "close-note"}),
 		},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "状态自动化权限验收", SpaceID: space.ID}, first.Revision)
@@ -260,11 +260,11 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	makerule("acl-issue", "routine")
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i, definition := range draft.Workflows {
 		if definition.ID == "role-flow" || definition.ID == "form-flow" {
-			draft.Workflows[i].Transitions = []store.SpaceWorkflowTransition{{From: "open", To: "closed"}}
+			draft.Workflows[i].Transitions = []store.ProjectWorkflowTransition{{From: "open", To: "closed"}}
 		}
 	}
 	for i, definition := range draft.Types {
@@ -272,8 +272,8 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 			draft.Types[i].ActionPolicy = &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{Creator: true}}
 		}
 	}
-	current := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, current.Revision)
+	current := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, config.Revision, current.Revision)
 	must(t, err)
 	makerule("role-issue", "role-flow")
 	makerule("form-issue", "form-flow")
@@ -325,21 +325,21 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	const reviewFlow, evidenceFlow, proofNode = "review-flow", "evidence-flow", "verify"
 	statuses := []store.WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
 		{ID: "closed", Name: "已关闭", Category: "done"}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: reviewKind, Key: reviewKind, Name: "评审", WorkflowIDs: []string{reviewFlow}, DefaultWorkflowID: reviewFlow},
 			{ID: evidenceKind, Key: evidenceKind, Name: "凭证", WorkflowIDs: []string{evidenceFlow}, DefaultWorkflowID: evidenceFlow},
 		},
-		Workflows: []store.SpaceWorkflow{
+		Workflows: []store.ProjectWorkflow{
 			{ID: reviewFlow, Key: reviewFlow, Name: "评审流程", InitialStatusID: "open", Statuses: statuses,
-				NodeFlow: &store.SpaceNodeFlow{StartNodeID: proofNode, InProgressStatusID: "active", CompletedStatusID: "closed",
-					Nodes: []store.SpaceWorkflowNode{{ID: proofNode, Name: "验证", Completion: "automatic", AutoCompleteOnDeliverables: true,
-						PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{{
+				NodeFlow: &store.ProjectNodeFlow{StartNodeID: proofNode, InProgressStatusID: "active", CompletedStatusID: "closed",
+					Nodes: []store.ProjectWorkflowNode{{ID: proofNode, Name: "验证", Completion: "automatic", AutoCompleteOnDeliverables: true,
+						PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 							ID: "verification-evidence", TargetTypeID: evidenceKind, Title: "评审凭证", RequireCompletion: true,
 						}}}}}}},
 			{ID: evidenceFlow, Key: evidenceFlow, Name: "凭证流程", InitialStatusID: "open", Statuses: []store.WorkflowStatus{statuses[0], statuses[2]},
-				Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "closed"}}},
+				Transitions: []store.ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 		},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "状态自动化因果验收", SpaceID: space.ID}, release.Revision)

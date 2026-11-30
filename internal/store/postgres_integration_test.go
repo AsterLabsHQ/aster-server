@@ -339,7 +339,7 @@ func TestProjectModelOnPostgres(t *testing.T) {
 	t.Run("field access policies survive retirement and validate pinned routes", func(t *testing.T) {
 		exerciseRecordAccessPolicyAdoption(t, repo, actor)
 	})
-	t.Run("space release adoption checks task creation forms", func(t *testing.T) {
+	t.Run("publishing a fixture definition checks task creation forms", func(t *testing.T) {
 		exerciseTaskCreateFormAdoption(t, ctx, repo, actor)
 	})
 	t.Run("automation rule configuration is scoped and revision gated", func(t *testing.T) {

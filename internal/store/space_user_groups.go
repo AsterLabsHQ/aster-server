@@ -58,7 +58,7 @@ func (s *Store) SpaceUserGroups(ctx context.Context, actor Principal, spaceID st
 	if err != nil {
 		return SpaceUserGroupDirectory{}, err
 	}
-	return SpaceUserGroupDirectory{SystemGroups: []SpaceSystemUserGroup{admins, members}, CustomGroups: spaceList(groups),
+	return SpaceUserGroupDirectory{SystemGroups: []SpaceSystemUserGroup{admins, members}, CustomGroups: sliceOrEmpty(groups),
 		DepartmentGrantRevision: departmentGrants.Revision}, tx.Commit()
 }
 

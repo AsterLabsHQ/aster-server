@@ -10775,7 +10775,7 @@ components:
               additionalProperties: true
               description: Approved metadata specific to the configuration event.
       unevaluatedProperties: false
-    SpaceConfiguration:
+    ProjectDefinition:
       allOf:
         - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
         - type: object
@@ -10790,21 +10790,21 @@ components:
       required: [types, fields, roles, relations, workflows, forms]
       properties:
         revision: { type: integer, format: int64, minimum: 0 }
-        types: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/SpaceWorkItemType' } }
-        fields: { type: array, maxItems: 320, items: { $ref: '#/components/schemas/SpaceField' } }
-        roles: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/SpaceRoleDefinition' } }
+        types: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/ProjectWorkItemType' } }
+        fields: { type: array, maxItems: 320, items: { $ref: '#/components/schemas/ProjectField' } }
+        roles: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/ProjectRoleDefinition' } }
         relations: { type: array, maxItems: 150, items: { $ref: '#/components/schemas/Relation' } }
-        workflows: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/SpaceWorkflow' } }
-        forms: { type: array, maxItems: 240, items: { $ref: '#/components/schemas/SpaceForm' } }
-        rollups: { type: array, maxItems: 40, items: { $ref: '#/components/schemas/SpaceRollup' } }
+        workflows: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/ProjectWorkflow' } }
+        forms: { type: array, maxItems: 240, items: { $ref: '#/components/schemas/ProjectForm' } }
+        rollups: { type: array, maxItems: 40, items: { $ref: '#/components/schemas/ProjectRollup' } }
         aggregateFields:
           type: array
           maxItems: 80
           description: Reusable mappings for detail related views, published with and resolved from this definition revision. IDs and keys are unique within the catalog.
-          items: { $ref: '#/components/schemas/SpaceAggregateField' }
-        nodeResources: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/SpaceNodeResource' } }
-        taskResources: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/SpaceTaskResource' } }
-    SpaceNodeResource:
+          items: { $ref: '#/components/schemas/ProjectAggregateField' }
+        nodeResources: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/ProjectNodeResource' } }
+        taskResources: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/ProjectTaskResource' } }
+    ProjectNodeResource:
       type: object
       additionalProperties: false
       required: [id, key, name, roleIds]
@@ -10828,9 +10828,9 @@ components:
           maximum: 366
           description: Optional baseline copied to attached nodes in each published definition.
         conclusion:
-          $ref: '#/components/schemas/SpaceNodeConclusion'
+          $ref: '#/components/schemas/ProjectNodeConclusion'
           description: Optional review conclusions copied to attached nodes in each published definition.
-    SpaceTaskResource:
+    ProjectTaskResource:
       type: object
       additionalProperties: false
       required: [id, key, name, typeId]
@@ -10851,7 +10851,7 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
-    SpaceRollup:
+    ProjectRollup:
       type: object
       additionalProperties: false
       required: [id, name, sourceTypeId, path, operation]
@@ -11609,7 +11609,7 @@ components:
         skippedCount: { type: integer, minimum: 0 }
         startedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }
-    SpaceCrossSpaceField:
+    ProjectCrossSpaceFieldDefinition:
       type: object
       additionalProperties: false
       required: [id, name, contexts]
@@ -11631,14 +11631,14 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
           description: Workflows of this work item type where the field applies. Omission means all workflows.
-    SpaceWorkItemType:
+    ProjectWorkItemType:
       type: object
       additionalProperties: false
       required: [id, key, name, fieldBindings, roleIds, workflowIds]
       if: { required: [isTask], properties: { isTask: { const: true } } }
       then: { not: { required: [overallSchedule] } }
       properties:
-        planDeliverables: { $ref: '#/components/schemas/SpacePlanDeliverables' }
+        planDeliverables: { $ref: '#/components/schemas/ProjectPlanDeliverables' }
         id: { $ref: '#/components/schemas/Id' }
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -11666,7 +11666,7 @@ components:
         fieldBindings:
           type: array
           maxItems: 80
-          items: { $ref: '#/components/schemas/SpaceFieldBinding' }
+          items: { $ref: '#/components/schemas/ProjectFieldBinding' }
         roleIds:
           type: array
           maxItems: 80
@@ -11686,11 +11686,11 @@ components:
           type: array
           maxItems: 40
           description: Portable cross-space field definitions. Project bindings supply the live relation IDs.
-          items: { $ref: '#/components/schemas/SpaceCrossSpaceField' }
+          items: { $ref: '#/components/schemas/ProjectCrossSpaceFieldDefinition' }
         createFormId:
           $ref: '#/components/schemas/Id'
           description: Optional form of context create belonging to this type.
-        businessLineForm: { $ref: '#/components/schemas/SpaceBusinessLineForm' }
+        businessLineForm: { $ref: '#/components/schemas/ProjectBusinessLineForm' }
         detailFormId:
           $ref: '#/components/schemas/Id'
           description: Optional fallback form of context detail belonging to this type.
@@ -11717,7 +11717,7 @@ components:
                 maxItems: 80
                 uniqueItems: true
                 items: { $ref: '#/components/schemas/Id' }
-    SpaceBusinessLineForm:
+    ProjectBusinessLineForm:
       type: object
       additionalProperties: false
       required: [createMode]
@@ -11728,7 +11728,7 @@ components:
           enum: [optional, required, hidden]
           description: Optional permits an unassigned record unless a condition requires a line. Required always needs a line. Hidden prevents an explicit choice and can still use a configured default.
         requiredWhen:
-          $ref: '#/components/schemas/SpaceFormCondition'
+          $ref: '#/components/schemas/ProjectFormCondition'
           description: Require a line when this publicly readable bound boolean or single-select field matches its effective value. Applies only to optional mode.
         defaultRoutingKey:
           $ref: '#/components/schemas/Id'
@@ -11935,7 +11935,7 @@ components:
           uniqueItems: true
           description: Allow eligible active project members who belong to any of these active tenant groups and meet project access and record visibility requirements.
           items: { $ref: '#/components/schemas/Id' }
-    SpaceField:
+    ProjectField:
       type: object
       additionalProperties: false
       required: [id, key, name, kind]
@@ -11957,7 +11957,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/CompoundFieldMetadataRule'
         - $ref: '#/components/schemas/FormulaFieldMetadataRule'
-    SpaceFieldBinding:
+    ProjectFieldBinding:
       type: object
       additionalProperties: false
       required: [fieldId]
@@ -11985,7 +11985,7 @@ components:
         writeGroupIds:
           $ref: '#/components/schemas/PermissionGroupIds'
           description: Active tenant groups allowed to write the field. When both write lists are empty, field writes inherit record edit access and still require field read access.
-    SpaceRoleDefinition:
+    ProjectRoleDefinition:
       type: object
       additionalProperties: false
       required: [id, key, name]
@@ -11994,7 +11994,7 @@ components:
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
         multiple: { type: boolean, default: false }
-    SpaceWorkflow:
+    ProjectWorkflow:
       type: object
       additionalProperties: false
       required: [id, key, name, initialStatusId, statuses, transitions]
@@ -12013,11 +12013,11 @@ components:
         transitions:
           type: array
           maxItems: 500
-          items: { $ref: '#/components/schemas/SpaceWorkflowTransition' }
+          items: { $ref: '#/components/schemas/ProjectWorkflowTransition' }
         nodeFlow:
-          $ref: '#/components/schemas/SpaceNodeFlow'
+          $ref: '#/components/schemas/ProjectNodeFlow'
           description: When present, publish with no direct status transitions. The graph drives work item status.
-    SpaceNodeFlow:
+    ProjectNodeFlow:
       type: object
       additionalProperties: false
       required: [startNodeId, inProgressStatusId, completedStatusId, nodes, edges]
@@ -12025,23 +12025,23 @@ components:
         startNodeId: { type: string, pattern: '^[a-zA-Z0-9_.-]{0,128}$' }
         inProgressStatusId: { type: string, pattern: '^[a-zA-Z0-9_.-]{0,128}$' }
         completedStatusId: { type: string, pattern: '^[a-zA-Z0-9_.-]{0,128}$' }
-        nodes: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/SpaceWorkflowNode' } }
-        edges: { type: array, maxItems: 250, items: { $ref: '#/components/schemas/SpaceNodeEdge' } }
+        nodes: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ProjectWorkflowNode' } }
+        edges: { type: array, maxItems: 250, items: { $ref: '#/components/schemas/ProjectNodeEdge' } }
         activityDependencies:
           type: array
           maxItems: 250
           description: Authored defaults between nodes of this workflow. Publication checks the combined graph for cycles. Creation copies these defaults to the work item plan where authorized edits may change the instance.
-          items: { $ref: '#/components/schemas/SpaceNodeActivityDependency' }
+          items: { $ref: '#/components/schemas/ProjectNodeActivityDependency' }
         scheduleRules:
           type: array
           maxItems: 250
           description: Default date-only constraints within the workflow. Publication validates node references and cycles. Work item plans inherit the pinned rules until explicitly overridden.
-          items: { $ref: '#/components/schemas/SpaceNodeScheduleRule' }
+          items: { $ref: '#/components/schemas/ProjectNodeScheduleRule' }
         crossProjectDateRulePresets:
           type: array
           maxItems: 80
           description: Portable date-only constraints between local workflow nodes and up to 16 distinct peer keys. Apply the pinned presets after the corresponding activities exist.
-          items: { $ref: '#/components/schemas/SpaceCrossProjectDateRulePreset' }
+          items: { $ref: '#/components/schemas/ProjectCrossProjectDateRulePreset' }
         planDraftPermissions:
           type: object
           additionalProperties: false
@@ -12049,7 +12049,7 @@ components:
           properties:
             editRoleIds: { type: array, uniqueItems: true, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
             publishRoleIds: { type: array, uniqueItems: true, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
-    SpaceCrossProjectDateRulePreset:
+    ProjectCrossProjectDateRulePreset:
       type: object
       additionalProperties: false
       required: [id, peerKey, nodeId, direction, sourceDate, targetDate]
@@ -12067,7 +12067,7 @@ components:
         sourceDate: { $ref: '#/components/schemas/PlanRuleDateEndpoint' }
         targetDate: { $ref: '#/components/schemas/PlanRuleDateEndpoint' }
         offsetWorkdays: { $ref: '#/components/schemas/PlanRuleWorkdayOffset' }
-    SpaceNodeScheduleRule:
+    ProjectNodeScheduleRule:
       type: object
       additionalProperties: false
       required: [sourceNodeId, sourceDate, targetNodeId, targetDate]
@@ -12077,7 +12077,7 @@ components:
         targetNodeId: { $ref: '#/components/schemas/Id' }
         targetDate: { $ref: '#/components/schemas/PlanRuleDateEndpoint' }
         offsetWorkdays: { $ref: '#/components/schemas/PlanRuleWorkdayOffset' }
-    SpaceNodeActivityDependency:
+    ProjectNodeActivityDependency:
       type: object
       additionalProperties: false
       required: [targetNodeId, predecessorNodeId, kind]
@@ -12089,7 +12089,7 @@ components:
           type: boolean
           default: true
           description: Whether new instances include this dependency in plan date calculations. Enabled values may be omitted from stored definitions. The workflow gate always applies.
-    SpaceNodeConclusion:
+    ProjectNodeConclusion:
       type: object
       additionalProperties: false
       required: [options]
@@ -12102,7 +12102,7 @@ components:
           type: array
           minItems: 2
           maxItems: 10
-          items: { $ref: '#/components/schemas/SpaceNodeConclusionOption' }
+          items: { $ref: '#/components/schemas/ProjectNodeConclusionOption' }
           description: Option IDs are unique. At least one option has a passed or neutral outcome.
         comment: { type: string, enum: [none, optional, required], default: optional, description: Whether owners add a completion comment of up to 1000 characters. }
         overall:
@@ -12114,7 +12114,7 @@ components:
           minItems: 1
           maxItems: 10
           description: Rule mode only. Evaluated in order; the first matching rule decides the overall conclusion.
-          items: { $ref: '#/components/schemas/SpaceNodeConclusionRule' }
+          items: { $ref: '#/components/schemas/ProjectNodeConclusionRule' }
         fallbackOptionId:
           $ref: '#/components/schemas/Id'
           description: Rule mode only. The overall conclusion when no rule matches.
@@ -12124,7 +12124,7 @@ components:
           description: >-
             When the overall conclusion has a failed outcome, the confirmation is recorded but the node stays active with a blocked conclusion.
             Owners may then confirm again with a different conclusion, or the node can be returned or overridden.
-    SpaceNodeConclusionOption:
+    ProjectNodeConclusionOption:
       type: object
       additionalProperties: false
       required: [id, name, outcome]
@@ -12132,7 +12132,7 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 40 }
         outcome: { type: string, enum: [passed, failed, neutral], description: Shown as passed, not passed or completed once the node completes. }
-    SpaceNodeConclusionRule:
+    ProjectNodeConclusionRule:
       type: object
       additionalProperties: false
       required: [optionId, whenOptionIds, comparison, percent]
@@ -12155,7 +12155,7 @@ components:
         decidedAt: { type: string, format: date-time }
         decidedByMemberId: { $ref: '#/components/schemas/Id' }
         blocked: { type: boolean, description: A failed overall conclusion that keeps a requirePass node active. }
-    SpaceWorkflowNode:
+    ProjectWorkflowNode:
       type: object
       additionalProperties: false
       required: [id, name]
@@ -12233,7 +12233,7 @@ components:
               completion: { enum: [any, all] }
             not: { required: [resourceId] }
       properties:
-        planDeliverables: { $ref: '#/components/schemas/SpacePlanDeliverables' }
+        planDeliverables: { $ref: '#/components/schemas/ProjectPlanDeliverables' }
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
         milestone: { type: boolean, description: A human workflow node with a due date only. Node ownership and workflow actions continue to use the pinned node definition. }
@@ -12248,7 +12248,7 @@ components:
         trackUnscheduled:
           type: boolean
           default: false
-          description: Includes the active pinned node in the workload timeline for its current owners when they have no effective plan and includeUnscheduled is true. Applies to manual, non-milestone nodes and affects reporting only. Invalid automatic or milestone configurations return invalid_space_node_unscheduled_tracking.
+          description: Includes the active pinned node in the workload timeline for its current owners when they have no effective plan and includeUnscheduled is true. Applies to manual, non-milestone nodes and affects reporting only. Invalid automatic or milestone configurations return invalid_project_node_unscheduled_tracking.
         resourceId:
           $ref: '#/components/schemas/Id'
           description: Link a node resource from the same definition. Its completion, roles, form and baseline duration are authoritative. The node keeps its local ID, name and graph position.
@@ -12285,7 +12285,7 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
         conclusion:
-          $ref: '#/components/schemas/SpaceNodeConclusion'
+          $ref: '#/components/schemas/ProjectNodeConclusion'
           description: Optional review conclusions for a manual node. A linked node resource's conclusion is authoritative.
     NodeAssigneeDefaults:
       type: object
@@ -12336,7 +12336,7 @@ components:
         conditions:
           type: array
           maxItems: 8
-          items: { $ref: '#/components/schemas/SpaceFormCondition' }
+          items: { $ref: '#/components/schemas/ProjectFormCondition' }
         bindingKey: { $ref: '#/components/schemas/Id' }
         roleIds:
           type: array
@@ -12344,7 +12344,7 @@ components:
           maxItems: 80
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
-    SpaceNodeEdge:
+    ProjectNodeEdge:
       type: object
       additionalProperties: false
       required: [from, to]
@@ -12381,7 +12381,7 @@ components:
         - if: { required: [conclusionIds] }
           then:
             not: { required: [condition] }
-    SpaceWorkflowTransition:
+    ProjectWorkflowTransition:
       type: object
       additionalProperties: false
       required: [from, to]
@@ -12390,7 +12390,7 @@ components:
         to: { $ref: '#/components/schemas/Id' }
         roleIds: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/Id' } }
         formId: { $ref: '#/components/schemas/Id' }
-    SpaceForm:
+    ProjectForm:
       type: object
       additionalProperties: false
       required: [id, key, name, typeId, context, fields]
@@ -12420,11 +12420,11 @@ components:
             properties:
               fieldId: { $ref: '#/components/schemas/Id' }
               required: { type: boolean, default: false }
-              requiredWhen: { $ref: '#/components/schemas/SpaceFormCondition' }
+              requiredWhen: { $ref: '#/components/schemas/ProjectFormCondition' }
         detailLayout:
-          $ref: '#/components/schemas/SpaceDetailLayout'
+          $ref: '#/components/schemas/ProjectDetailLayout'
           description: Optional layout for a detail form. Groups reference only the form's fields, and each field occurs exactly once across all tabs. Omit to use the flat field layout.
-    SpaceDetailLayout:
+    ProjectDetailLayout:
       type: object
       additionalProperties: false
       required: [tabs]
@@ -12434,8 +12434,8 @@ components:
           minItems: 1
           maxItems: 12
           description: Tabs in display order. Tab IDs are unique within the layout.
-          items: { $ref: '#/components/schemas/SpaceDetailLayoutTab' }
-    SpaceDetailLayoutTab:
+          items: { $ref: '#/components/schemas/ProjectDetailLayoutTab' }
+    ProjectDetailLayoutTab:
       type: object
       additionalProperties: false
       required: [id, name, groups]
@@ -12449,14 +12449,14 @@ components:
           type: array
           maxItems: 24
           description: Groups in display order. Group IDs are unique within their tab.
-          items: { $ref: '#/components/schemas/SpaceDetailLayoutGroup' }
+          items: { $ref: '#/components/schemas/ProjectDetailLayoutGroup' }
         relatedViews:
           type: array
           minItems: 1
           maxItems: 8
           description: Related work item views in display order. View IDs are unique within the full layout.
-          items: { $ref: '#/components/schemas/SpaceDetailRelatedView' }
-    SpaceDetailRelatedView:
+          items: { $ref: '#/components/schemas/ProjectDetailRelatedView' }
+    ProjectDetailRelatedView:
       type: object
       additionalProperties: false
       required: [id, name, sources, columns]
@@ -12467,15 +12467,15 @@ components:
           minLength: 1
           maxLength: 120
           description: Static name used when a template is absent or cannot be rendered for the caller.
-        nameTemplate: { $ref: '#/components/schemas/SpaceRelatedViewNameTemplate' }
+        nameTemplate: { $ref: '#/components/schemas/ProjectRelatedViewNameTemplate' }
         defaultOperations: { $ref: '#/components/schemas/RecordRelatedViewOperations' }
-        collaborators: { $ref: '#/components/schemas/SpaceRelatedViewCollaborators' }
+        collaborators: { $ref: '#/components/schemas/ProjectRelatedViewCollaborators' }
         sources:
           type: array
           minItems: 1
           maxItems: 8
           description: Ordered local type, local relation and cross-space relation sources. Source IDs are unique within the view.
-          items: { $ref: '#/components/schemas/SpaceDetailRelatedViewSource' }
+          items: { $ref: '#/components/schemas/ProjectDetailRelatedViewSource' }
         columns:
           type: array
           minItems: 1
@@ -12484,8 +12484,8 @@ components:
           contains:
             required: [kind]
             properties: { kind: { const: title } }
-          items: { $ref: '#/components/schemas/SpaceRelatedViewColumn' }
-    SpaceRelatedViewNameTemplate:
+          items: { $ref: '#/components/schemas/ProjectRelatedViewColumn' }
+    ProjectRelatedViewNameTemplate:
       type: array
       minItems: 1
       maxItems: 12
@@ -12494,12 +12494,12 @@ components:
         Supported kinds are text, number, percentage, boolean, date, url, select and multi_select. Choice values use option labels.
         The static name is used if any reference is missing, blank, invalid or unreadable, or if the resolved name exceeds 120 Unicode code points.
         Runtime responses contain the resolved name.
-      items: { $ref: '#/components/schemas/SpaceRelatedViewNamePart' }
+      items: { $ref: '#/components/schemas/ProjectRelatedViewNamePart' }
       contains:
         anyOf:
           - required: [recordTitle]
           - required: [fieldId]
-    SpaceRelatedViewNamePart:
+    ProjectRelatedViewNamePart:
       type: object
       oneOf:
         - type: object
@@ -12523,7 +12523,7 @@ components:
             fieldId:
               $ref: '#/components/schemas/Id'
               description: Use the current detail work item's readable field value.
-    SpaceRelatedViewCollaborators:
+    ProjectRelatedViewCollaborators:
       type: object
       additionalProperties: false
       description: |
@@ -12539,7 +12539,7 @@ components:
           uniqueItems: true
           description: Allow current assignees of these roles on the work item. Roles must be bound to its type.
           items: { $ref: '#/components/schemas/Id' }
-    SpaceDetailRelatedViewSource:
+    ProjectDetailRelatedViewSource:
       type: object
       additionalProperties: false
       required: [id, name]
@@ -12582,12 +12582,12 @@ components:
           items: { $ref: '#/components/schemas/Id' }
           description: Restrict this source to work items pinned to these workflow IDs. For a local source they must be bound to its selected type or the opposite relation type. For a cross-space source they narrow the approved opposite endpoint. An absent or empty list adds no workflow restriction. Work item detail form responses omit this authoring rule.
         filter:
-          $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter'
+          $ref: '#/components/schemas/ProjectDetailRelatedViewRecordFilter'
           description: Optional filter on a local source's selected type or opposite relation type. The authored configuration retains the rule and work item detail form responses omit it.
         crossSpaceFilter:
-          $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter'
+          $ref: '#/components/schemas/ProjectDetailRelatedViewCrossSpaceFilter'
           description: Optional condition on this cross-space source's opposite endpoint. Members and applications receive only filtered rows. Work item detail form responses omit the condition.
-    SpaceDetailRelatedViewRecordFilter:
+    ProjectDetailRelatedViewRecordFilter:
       type: object
       description: |
         One source condition or a nonempty logical group, with at most four levels and 32 nodes.
@@ -12599,12 +12599,12 @@ components:
           additionalProperties: false
           required: [all]
           properties:
-            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter' } }
+            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/ProjectDetailRelatedViewRecordFilter' } }
         - type: object
           additionalProperties: false
           required: [any]
           properties:
-            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewRecordFilter' } }
+            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/ProjectDetailRelatedViewRecordFilter' } }
         - $ref: '#/components/schemas/RecordQueryFilter'
           required: [fieldId, operator]
         - type: object
@@ -12616,7 +12616,7 @@ components:
             anchorFieldId:
               $ref: '#/components/schemas/Id'
               description: Field ID bound to the type that owns this detail form. Resolves against the current anchor work item.
-    SpaceDetailRelatedViewCrossSpaceFilter:
+    ProjectDetailRelatedViewCrossSpaceFilter:
       type: object
       description: |
         One condition on a cross-space source or a nonempty logical group, with at most four levels and 32 nodes.
@@ -12628,12 +12628,12 @@ components:
           additionalProperties: false
           required: [all]
           properties:
-            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter' } }
+            all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/ProjectDetailRelatedViewCrossSpaceFilter' } }
         - type: object
           additionalProperties: false
           required: [any]
           properties:
-            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/SpaceDetailRelatedViewCrossSpaceFilter' } }
+            any: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/ProjectDetailRelatedViewCrossSpaceFilter' } }
         - $ref: '#/components/schemas/CrossSpaceRelatedViewFilter'
           required: [fieldKey, fieldKind, operator]
         - type: object
@@ -12678,7 +12678,7 @@ components:
     RelatedViewFieldKind:
       type: string
       enum: [text, number, boolean, select, multi_select, date, date_range, percentage, url, tags]
-    SpaceAggregateField:
+    ProjectAggregateField:
       type: object
       additionalProperties: false
       required: [id, key, name, fieldKind, mappings]
@@ -12694,8 +12694,8 @@ components:
           minItems: 1
           maxItems: 80
           description: At most one mapping per local counterpart type or cross-space anchor type and field pair.
-          items: { $ref: '#/components/schemas/SpaceAggregateFieldMapping' }
-    SpaceAggregateFieldMapping:
+          items: { $ref: '#/components/schemas/ProjectAggregateFieldMapping' }
+    ProjectAggregateFieldMapping:
       type: object
       additionalProperties: false
       oneOf:
@@ -12709,7 +12709,7 @@ components:
         anchorTypeId: { $ref: '#/components/schemas/Id', description: Type of the work item that owns a cross-space related view. }
         crossSpaceFieldId: { $ref: '#/components/schemas/Id', description: Detail-enabled cross-space field on the anchor type. }
         fieldKey: { $ref: '#/components/schemas/Id', description: Portable peer field key, resolved under current peer permissions at runtime. }
-    SpaceRelatedViewColumn:
+    ProjectRelatedViewColumn:
       type: object
       additionalProperties: false
       required: [kind]
@@ -12737,8 +12737,8 @@ components:
           minItems: 1
           maxItems: 8
           description: At most one mapping per source. Unmapped sources have no value for this column.
-          items: { $ref: '#/components/schemas/SpaceRelatedViewColumnMapping' }
-    SpaceRelatedViewColumnMapping:
+          items: { $ref: '#/components/schemas/ProjectRelatedViewColumnMapping' }
+    ProjectRelatedViewColumnMapping:
       type: object
       additionalProperties: false
       required: [sourceId]
@@ -12753,7 +12753,7 @@ components:
         fieldKey:
           $ref: '#/components/schemas/Id'
           description: Portable field key of the cross-space counterpart. The authorized peer project resolves its current field definition at runtime.
-    SpaceDetailLayoutGroup:
+    ProjectDetailLayoutGroup:
       type: object
       additionalProperties: false
       required: [id, name, fieldIds]
@@ -12767,7 +12767,7 @@ components:
           uniqueItems: true
           description: Form field IDs in display order.
           items: { $ref: '#/components/schemas/Id' }
-    SpaceFormCondition:
+    ProjectFormCondition:
       type: object
       additionalProperties: false
       required: [fieldId, equals]
@@ -12799,7 +12799,7 @@ components:
           conditions:
             type: array
             maxItems: 8
-            items: { $ref: '#/components/schemas/SpaceFormCondition' }
+            items: { $ref: '#/components/schemas/ProjectFormCondition' }
     RoleDefaultRules:
       type: array
       maxItems: 40
@@ -12824,7 +12824,7 @@ components:
             type: array
             maxItems: 8
             description: Equality conditions combined with AND. Omission and an empty array both match without field conditions. Use distinct type-bound fields.
-            items: { $ref: '#/components/schemas/SpaceFormCondition' }
+            items: { $ref: '#/components/schemas/ProjectFormCondition' }
     RoleDefaultBusinessLineModes:
       type: object
       maxProperties: 80
@@ -12879,7 +12879,7 @@ components:
                   type: array
                   maxItems: 8
                   description: Fields must be public, type-bound booleans or single-selects. All conditions and any business-line key in the group must match.
-                  items: { $ref: '#/components/schemas/SpaceFormCondition' }
+                  items: { $ref: '#/components/schemas/ProjectFormCondition' }
     RoleAppearanceOverrides:
       type: object
       maxProperties: 80
@@ -13244,7 +13244,7 @@ components:
           items: { $ref: '#/components/schemas/Id' }
         roleDefinitions:
           type: array
-          items: { $ref: '#/components/schemas/SpaceRoleDefinition' }
+          items: { $ref: '#/components/schemas/ProjectRoleDefinition' }
         roleAppearanceOptions:
           type: array
           maxItems: 80
@@ -13273,7 +13273,7 @@ components:
                   defaultValue:
                     $ref: '#/components/schemas/FieldValue'
                     description: A readable default for a creation form field.
-                  requiredWhen: { $ref: '#/components/schemas/SpaceFormCondition' }
+                  requiredWhen: { $ref: '#/components/schemas/ProjectFormCondition' }
     RecordDetailLayout:
       type: object
       additionalProperties: false
@@ -13296,7 +13296,7 @@ components:
               groups:
                 type: array
                 maxItems: 24
-                items: { $ref: '#/components/schemas/SpaceDetailLayoutGroup' }
+                items: { $ref: '#/components/schemas/ProjectDetailLayoutGroup' }
               relatedViews:
                 type: array
                 minItems: 1
@@ -13351,7 +13351,7 @@ components:
       description: Present on creation forms for a type with a business line policy. The options and default use a single revision of the project's space directory.
       properties:
         createMode: { type: string, enum: [optional, required, hidden] }
-        requiredWhen: { $ref: '#/components/schemas/SpaceFormCondition' }
+        requiredWhen: { $ref: '#/components/schemas/ProjectFormCondition' }
         directoryRevision: { $ref: '#/components/schemas/BusinessLineDirectoryRevision' }
         options:
           type: array
@@ -13540,7 +13540,7 @@ components:
                   targetAvailable: { type: boolean }
             roles:
               type: array
-              items: { $ref: '#/components/schemas/SpaceRoleDefinition' }
+              items: { $ref: '#/components/schemas/ProjectRoleDefinition' }
             roleDefaultBindingKeys:
               type: array
               uniqueItems: true
@@ -13701,12 +13701,12 @@ components:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateDraftSummary'
         - type: object
-          required: [configuration, spaceConfiguration, sharedViews]
+          required: [configuration, definition, sharedViews]
           properties:
             configuration:
               $ref: '#/components/schemas/ProjectConfiguration'
               description: Preview of the configuration for a newly created project at initial revision 1.
-            spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
+            definition: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
             sharedViews:
               type: array
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -13716,7 +13716,7 @@ components:
     ProjectTemplateCapturePreview:
       type: object
       additionalProperties: false
-      required: [projectId, sourceProjectConfigRevision, previewHash, spaceId, configuration, spaceConfiguration, sharedViews]
+      required: [projectId, sourceProjectConfigRevision, previewHash, spaceId, configuration, definition, sharedViews]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         sourceProjectConfigRevision: { $ref: '#/components/schemas/Revision' }
@@ -13725,7 +13725,7 @@ components:
         configuration:
           $ref: '#/components/schemas/ProjectConfiguration'
           description: Portable configuration that would seed a project created from the template.
-        spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
+        definition: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
         sharedViews:
           type: array
           items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -13917,7 +13917,7 @@ components:
           description: Workflow roles and the assignees resolved from sample inputs and defaults.
         roleDefinitions:
           type: array
-          items: { $ref: '#/components/schemas/SpaceRoleDefinition' }
+          items: { $ref: '#/components/schemas/ProjectRoleDefinition' }
         statuses:
           type: array
           items: { $ref: '#/components/schemas/WorkflowStatus' }
@@ -13946,7 +13946,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateRevision'
         - type: object
-          required: [configuration, spaceConfiguration, sharedViews]
+          required: [configuration, definition, sharedViews]
           properties:
             draftRevision: { $ref: '#/components/schemas/Revision' }
             autoUpgradeUnfinished: { type: boolean }
@@ -13961,7 +13961,7 @@ components:
               format: date-time
               description: Publication time of a stored template revision. Built-in releases are shipped with the application.
             configuration: { $ref: '#/components/schemas/ProjectConfiguration' }
-            spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
+            definition: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
             sharedViews:
               type: array
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -14110,7 +14110,7 @@ components:
         - type: object
           required: [previewHash]
           properties:
-            previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
+            previewHash: { $ref: '#/components/schemas/ProjectTemplateImportHash' }
       unevaluatedProperties: false
     ProjectTemplateImportItem:
       type: object
@@ -14141,7 +14141,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectTemplateImportItem' }
         canImport: { type: boolean }
-        previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
+        previewHash: { $ref: '#/components/schemas/ProjectTemplateImportHash' }
         validationIssue:
           type: object
           required: [code, message]
@@ -14149,7 +14149,7 @@ components:
             code: { type: string }
             message: { type: string }
           description: The first issue that blocks the import. Publication separately validates the complete target draft.
-    SpaceTemplateImportHash:
+    ProjectTemplateImportHash:
       type: string
       pattern: '^[0-9a-f]{64}$'
     ProjectTemplateSharedView:
@@ -14203,7 +14203,7 @@ components:
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
           description: Confirmation hash for the source snapshot, checked before applying edits to the draft.
-        spaceConfiguration:
+        definition:
           $ref: '#/components/schemas/BusinessDefinitionConfiguration'
           description: Complete replacement of the draft definition. During project capture, omission keeps the captured definition. During other edits, omission keeps the draft definition. Publication validates the relationship between project sections and definitions. The outer draftRevision controls concurrency.
         modules:
@@ -14515,7 +14515,7 @@ components:
           required: [configuration]
           properties:
             configuration:
-              $ref: '#/components/schemas/SpaceConfiguration'
+              $ref: '#/components/schemas/ProjectDefinition'
               description: Published definition. Its revision is the project's configuration revision recorded by this release.
     CompareProjectDefinitionReleases:
       type: object
@@ -15840,7 +15840,7 @@ components:
         fieldId: { $ref: '#/components/schemas/Id' }
         rollupId:
           $ref: '#/components/schemas/Id'
-          description: ID of a configured SpaceRollup with the formula's work item type as its source. The rollup expression yields a numeric input.
+          description: ID of a configured ProjectRollup with the formula's work item type as its source. The rollup expression yields a numeric input.
         statusCategory:
           type: string
           enum: [todo, in_progress, done]
@@ -17986,19 +17986,19 @@ components:
         startDate: { type: string, format: date }
         dueDate: { type: string, format: date }
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
-    SpacePlanDeliverables:
+    ProjectPlanDeliverables:
       type: object
       additionalProperties: false
       description: Bound fields, directed work item relations, and automatic work item generation configured for a plan activity. Node field and relation settings use the owning record.
       properties:
         fieldIds: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/Id' } }
-        relations: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/SpacePlanDeliverableRelation' } }
+        relations: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/ProjectPlanDeliverableRelation' } }
         generate:
           type: array
           maxItems: 40
           description: Creates independent work items when the source record is created. Binding IDs are unique per configured activity.
-          items: { $ref: '#/components/schemas/SpacePlanDeliverableGeneration' }
-    SpacePlanDeliverableGeneration:
+          items: { $ref: '#/components/schemas/ProjectPlanDeliverableGeneration' }
+    ProjectPlanDeliverableGeneration:
       type: object
       additionalProperties: false
       required: [id, targetTypeId, title]
@@ -18059,7 +18059,7 @@ components:
       description: >-
         Conclusion outcomes reached by completed deliverables, keyed by binding ID; each binding must also be listed as completed.
         A deliverable that requires a conclusion and has no outcome here is unconcluded and blocks with plan_deliverable_conclusion_unmet.
-    SpacePlanDeliverableRelation:
+    ProjectPlanDeliverableRelation:
       type: object
       required: [relationId, direction]
       properties:
@@ -18078,7 +18078,7 @@ components:
           description: Replace the work items in each included relation and direction. Send an empty targetIds array to clear that slot.
           items:
             allOf:
-              - $ref: '#/components/schemas/SpacePlanDeliverableRelation'
+              - $ref: '#/components/schemas/ProjectPlanDeliverableRelation'
               - type: object
                 required: [targetIds]
                 properties:
@@ -18101,7 +18101,7 @@ components:
           type: array
           items:
             allOf:
-              - $ref: '#/components/schemas/SpacePlanDeliverableRelation'
+              - $ref: '#/components/schemas/ProjectPlanDeliverableRelation'
               - type: object
                 required: [name, targetTypeId, targets, canEdit]
                 properties:
@@ -18792,7 +18792,7 @@ components:
           type: array
           maxItems: 80
           description: Portable presets from this work item's pinned workflow. Each peer key can be bound to an authorized project activity when the presets are applied.
-          items: { $ref: '#/components/schemas/SpaceCrossProjectDateRulePreset' }
+          items: { $ref: '#/components/schemas/ProjectCrossProjectDateRulePreset' }
         truncated:
           type: boolean
           description: The plan exceeded the supported hierarchy or row limit.
@@ -18913,7 +18913,7 @@ components:
         roleDefinitions:
           type: array
           description: Roles active on this work item.
-          items: { $ref: '#/components/schemas/SpaceRoleDefinition' }
+          items: { $ref: '#/components/schemas/ProjectRoleDefinition' }
         flowTransitions:
           type: array
           items: { $ref: '#/components/schemas/RecordFlowTransition' }
@@ -18985,7 +18985,7 @@ components:
         status: { $ref: '#/components/schemas/RecordStatus' }
         state: { type: string, enum: [active, completed] }
         nodeFlow:
-          $ref: '#/components/schemas/SpaceNodeFlow'
+          $ref: '#/components/schemas/ProjectNodeFlow'
           description: Pinned definition, or the draft definition in simulation. Authored defaults remain here after instance edits. Read the plan for the instance's effective dependencies.
         forms:
           type: object
@@ -19791,7 +19791,7 @@ components:
       properties:
         project: { $ref: '#/components/schemas/Project' }
         definition:
-          $ref: '#/components/schemas/SpaceConfiguration'
+          $ref: '#/components/schemas/ProjectDefinition'
           description: Authorized projection of the project's published definition. Role-restricted defaults are available to project administrators.
         configRevision: { $ref: '#/components/schemas/Revision' }
         role: { $ref: '#/components/schemas/ProjectRole' }

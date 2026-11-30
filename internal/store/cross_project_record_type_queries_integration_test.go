@@ -16,12 +16,12 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
-	makeProject := func(name, role string, configuration store.SpaceConfiguration) store.Project {
+	makeProject := func(name, role string, configuration store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		configuration.Revision = 1
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
@@ -35,18 +35,18 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		noteType    = "note-source"
 		privateType = "private-source"
 	)
-	first := makeProject("同项目独立类型查询", "editor", store.SpaceConfiguration{
-		Types: []store.SpaceType{
-			{ID: bugType, Key: "defect", Name: "缺陷", FieldBindings: []store.SpaceFieldBinding{
+	first := makeProject("同项目独立类型查询", "editor", store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
+			{ID: bugType, Key: "defect", Name: "缺陷", FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "ticket-stage"}, {FieldID: "points"}, {FieldID: "score"},
 			}},
-			{ID: taskType, Key: "task", Name: "任务", FieldBindings: []store.SpaceFieldBinding{
+			{ID: taskType, Key: "task", Name: "任务", FieldBindings: []store.ProjectFieldBinding{
 				{FieldID: "ticket-stage"}, {FieldID: "queue"},
 			}},
-			{ID: noteType, Key: "note", Name: "备注", FieldBindings: []store.SpaceFieldBinding{{FieldID: "ticket-stage"}}},
-			{ID: privateType, Key: "private", Name: "参与者工作项", Visibility: "participants", FieldBindings: []store.SpaceFieldBinding{{FieldID: "ticket-stage"}}},
+			{ID: noteType, Key: "note", Name: "备注", FieldBindings: []store.ProjectFieldBinding{{FieldID: "ticket-stage"}}},
+			{ID: privateType, Key: "private", Name: "参与者工作项", Visibility: "participants", FieldBindings: []store.ProjectFieldBinding{{FieldID: "ticket-stage"}}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "ticket-stage", Key: "ticket-stage", Name: "发布阶段", Kind: "select", Options: []store.Option{
 				{ID: "local-ready", Label: "验收通过"}, {ID: "local-pending", Label: "待验收"},
 			}},
@@ -57,9 +57,9 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 			{ID: "queue", Key: "queue", Name: "实施队列", Kind: "text"},
 		},
 	})
-	second := makeProject("普通项目查询", "viewer", store.SpaceConfiguration{
-		Types:  []store.SpaceType{{ID: "external-note", Key: "note", Name: "对外说明", FieldBindings: []store.SpaceFieldBinding{{FieldID: "other-stage"}}}},
-		Fields: []store.SpaceField{{ID: "other-stage", Key: "stage", Name: "交付状态", Kind: "select", Options: []store.Option{{ID: "external-ready", Label: "Ready"}}}},
+	second := makeProject("普通项目查询", "viewer", store.ProjectDefinition{
+		Types:  []store.ProjectWorkItemType{{ID: "external-note", Key: "note", Name: "对外说明", FieldBindings: []store.ProjectFieldBinding{{FieldID: "other-stage"}}}},
+		Fields: []store.ProjectField{{ID: "other-stage", Key: "stage", Name: "交付状态", Kind: "select", Options: []store.Option{{ID: "external-ready", Label: "Ready"}}}},
 	})
 	create := func(project store.Project, typeID, title string, cells map[string]json.RawMessage) store.Record {
 		t.Helper()

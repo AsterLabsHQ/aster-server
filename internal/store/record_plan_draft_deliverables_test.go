@@ -6,9 +6,9 @@ import (
 )
 
 func TestPlanDraftDeliverablesCaptureEachSlotOnce(t *testing.T) {
-	port := SpacePlanDeliverableRelation{RelationID: "evidence", Direction: recordLinkOutbound}
+	port := ProjectPlanDeliverableRelation{RelationID: "evidence", Direction: recordLinkOutbound}
 	link := func(ids ...string) RecordPlanDraftDeliverableLink {
-		return RecordPlanDraftDeliverableLink{SpacePlanDeliverableRelation: port, TargetIDs: ids}
+		return RecordPlanDraftDeliverableLink{ProjectPlanDeliverableRelation: port, TargetIDs: ids}
 	}
 	fields := func(values map[string]string) map[string]json.RawMessage {
 		result := make(map[string]json.RawMessage)
@@ -36,24 +36,24 @@ func TestPlanDraftDeliverablesCaptureEachSlotOnce(t *testing.T) {
 	}
 }
 
-func TestSpacePlanDeliverablesValidateAndRewrite(t *testing.T) {
-	config := &SpacePlanDeliverables{FieldIDs: []string{"brief"}, Relations: []SpacePlanDeliverableRelation{{RelationID: "evidence", Direction: recordLinkInbound}}}
-	fields := map[string]SpaceField{"brief": {ID: "brief", Kind: "link"}}
+func TestProjectPlanDeliverablesValidateAndRewrite(t *testing.T) {
+	config := &ProjectPlanDeliverables{FieldIDs: []string{"brief"}, Relations: []ProjectPlanDeliverableRelation{{RelationID: "evidence", Direction: recordLinkInbound}}}
+	fields := map[string]ProjectField{"brief": {ID: "brief", Kind: "link"}}
 	bound := map[string]bool{"brief": true}
 	relations := map[string]Relation{"evidence": {ID: "evidence", SourceTypeID: "review", TargetTypeID: "delivery"}}
-	if err := normalizeSpacePlanDeliverables(&config); err != nil {
+	if err := normalizeProjectPlanDeliverables(&config); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpacePlanDeliverables(config, "delivery", bound, fields, relations); err != nil {
+	if err := validateProjectPlanDeliverables(config, "delivery", bound, fields, relations); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateSpacePlanDeliverables(config, "review", bound, fields, relations); err == nil {
+	if err := validateProjectPlanDeliverables(config, "review", bound, fields, relations); err == nil {
 		t.Fatal("an inbound relation is only valid on its target type")
 	}
-	if err := validateSpacePlanDeliverables(config, "delivery", nil, fields, relations); err == nil {
+	if err := validateProjectPlanDeliverables(config, "delivery", nil, fields, relations); err == nil {
 		t.Fatal("unbound field was accepted as a deliverable")
 	}
-	rewritten := rewriteSpacePlanDeliverables(config, func(kind, id string) string { return kind + "-" + id })
+	rewritten := rewriteProjectPlanDeliverables(config, func(kind, id string) string { return kind + "-" + id })
 	if rewritten.FieldIDs[0] != "field-brief" || rewritten.Relations[0].RelationID != "relation-evidence" || config.FieldIDs[0] != "brief" || config.Relations[0].RelationID != "evidence" {
 		t.Fatalf("import rewrite lost the configured references or changed its source: %+v %+v", rewritten, config)
 	}

@@ -20,16 +20,16 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	configuration := recordFlowTestConfiguration()
 	configuration.Types[0].CreateFormID = "route-create"
 	configuration.Types[0].WorkflowSelectionRules = []store.WorkflowSelectionRule{
-		{ID: "no-regression", WorkflowID: "ordinary", Conditions: []store.SpaceFormCondition{
+		{ID: "no-regression", WorkflowID: "ordinary", Conditions: []store.ProjectFormCondition{
 			{FieldID: "severity", Equals: json.RawMessage(`"high"`)}, {FieldID: "switch", Equals: json.RawMessage(`false`)},
 		}},
-		{ID: "urgent", WorkflowID: "hotfix", Conditions: []store.SpaceFormCondition{{FieldID: "severity", Equals: json.RawMessage(`"high"`)}}},
+		{ID: "urgent", WorkflowID: "hotfix", Conditions: []store.ProjectFormCondition{{FieldID: "severity", Equals: json.RawMessage(`"high"`)}}},
 	}
-	configuration.Forms = append(configuration.Forms, store.SpaceForm{ID: "route-create", Key: "route-create", Name: "按业务分类创建",
-		TypeID: "issue", Context: "create", Fields: []store.SpaceFormField{{FieldID: "severity"}}})
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, configuration)
+	configuration.Forms = append(configuration.Forms, store.ProjectForm{ID: "route-create", Key: "route-create", Name: "按业务分类创建",
+		TypeID: "issue", Context: "create", Fields: []store.ProjectFormField{{FieldID: "severity"}}})
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, configuration)
 	must(t, err)
-	v1, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	v1, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "按条件创建的项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
@@ -97,7 +97,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "自动工作流模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: "自动工作流模板", SpaceConfiguration: &configuration,
+		DraftRevision: 1, Name: "自动工作流模板", Definition: &configuration,
 	})
 	must(t, err)
 	simulationInput := store.TemplateSimulationInput{DraftRevision: templateDraft.DraftRevision, TypeID: "issue"}
@@ -114,11 +114,11 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	}
 
 	draft.Types[0].WorkflowSelectionRules = nil
-	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	v2, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	v2, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, owner, project.ID, form.ConfigRevision, v2.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, form.ConfigRevision, v2.Revision)
 	must(t, err)
 	replay, err := repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
 	must(t, err)
@@ -143,15 +143,15 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	definitions := recordFlowTestConfiguration()
 	childType := &definitions.Types[2]
 	childType.WorkflowIDs = append(childType.WorkflowIDs, "active-flow")
-	childType.FieldBindings = append(childType.FieldBindings, store.SpaceFieldBinding{FieldID: "switch"})
-	childType.WorkflowSelectionRules = []store.WorkflowSelectionRule{{ID: "start-now", WorkflowID: "active-flow", Conditions: []store.SpaceFormCondition{
+	childType.FieldBindings = append(childType.FieldBindings, store.ProjectFieldBinding{FieldID: "switch"})
+	childType.WorkflowSelectionRules = []store.WorkflowSelectionRule{{ID: "start-now", WorkflowID: "active-flow", Conditions: []store.ProjectFormCondition{
 		{FieldID: "switch", Equals: json.RawMessage(`true`)},
 	}}}
-	definitions.Workflows = append(definitions.Workflows, store.SpaceWorkflow{ID: "active-flow", Key: "active-flow", Name: "立即进行", InitialStatusID: "running",
+	definitions.Workflows = append(definitions.Workflows, store.ProjectWorkflow{ID: "active-flow", Key: "active-flow", Name: "立即进行", InitialStatusID: "running",
 		Statuses: []store.WorkflowStatus{{ID: "running", Name: "进行中", Category: "in_progress"}}})
-	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definitions)
+	draft, err := saveDefinitionFixtureDraft(ctx, repo, owner, space.ID, definitions)
 	must(t, err)
-	release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工序条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)

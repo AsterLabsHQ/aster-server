@@ -12,13 +12,13 @@ func crossSpaceFlowPrerequisiteUnmet() error {
 }
 
 type crossSpacePrerequisiteDefinition struct {
-	Revision int64              `json:"revision"`
-	Snapshot SpaceConfiguration `json:"snapshot"`
+	Revision int64             `json:"revision"`
+	Snapshot ProjectDefinition `json:"snapshot"`
 }
 
 type crossSpacePrerequisiteOrigin struct {
 	Ready               bool                `json:"ready"`
-	Adopted             SpaceWorkflow       `json:"adopted"`
+	Adopted             ProjectWorkflow     `json:"adopted"`
 	Pinned              *recordFlowSnapshot `json:"pinned"`
 	AutomationProjectID string              `json:"automationProjectId"`
 	AutomationRunID     string              `json:"automationRunId"`
@@ -32,7 +32,7 @@ type crossSpacePrerequisiteSnapshot struct {
 	GrantWorkflows                     []CrossSpaceFlowWorkflow       `json:"grantWorkflows"`
 	RuleGrantRevision                  int64                          `json:"ruleGrantRevision"`
 	Rule                               CrossSpaceFlowRule             `json:"rule"`
-	ReceiverAdopted                    SpaceWorkflow                  `json:"receiverAdopted"`
+	ReceiverAdopted                    ProjectWorkflow                `json:"receiverAdopted"`
 	ReceiverPinned                     *recordFlowSnapshot            `json:"receiverPinned"`
 	Origins                            []crossSpacePrerequisiteOrigin `json:"origins"`
 }
@@ -42,8 +42,8 @@ func (snapshot crossSpacePrerequisiteSnapshot) satisfied() bool {
 		snapshot.Grant.Revision != snapshot.RuleGrantRevision || len(snapshot.Origins) == 0 {
 		return false
 	}
-	sourceKind, sourceErr := configuredSpaceType(snapshot.SourceDefinition.Snapshot, snapshot.SourceEndpoint.TypeID)
-	targetKind, targetErr := configuredSpaceType(snapshot.TargetDefinition.Snapshot, snapshot.TargetEndpoint.TypeID)
+	sourceKind, sourceErr := configuredProjectType(snapshot.SourceDefinition.Snapshot, snapshot.SourceEndpoint.TypeID)
+	targetKind, targetErr := configuredProjectType(snapshot.TargetDefinition.Snapshot, snapshot.TargetEndpoint.TypeID)
 	if sourceErr != nil || targetErr != nil {
 		return false
 	}

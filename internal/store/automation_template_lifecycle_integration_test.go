@@ -17,7 +17,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		Name: "缺陷自动化模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
+	definitions := sampleProjectDefinition()
 	definitions.Revision = 1
 	presets := []store.AutomationTemplate{{
 		ID: "fill-evidence", Name: "记录待验证", Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
@@ -25,7 +25,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		Action:     store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions, AutomationTemplates: &presets,
+		DraftRevision: 1, Name: template.Name, Definition: &definitions, AutomationTemplates: &presets,
 	})
 	must(t, err)
 	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

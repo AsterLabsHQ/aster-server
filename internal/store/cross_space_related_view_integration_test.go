@@ -23,36 +23,36 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	const viewID, fieldID, restrictedID = "peer-view", "delivery-field", "reviewer-only-peer-view"
 	space, err := repo.CreateSpace(ctx, admin, "跨空间视图来源")
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
 	kind := &definition.Types[0]
 	kind.DetailFormID = "bug-detail"
-	kind.DetailFormVariants = []store.SpaceDetailFormVariant{{FormID: "qa-detail", RoleIDs: []string{"qa"}}}
-	kind.CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: fieldID, Name: "可复用的交付关系", Contexts: []string{"detail"}, WorkflowIDs: []string{"regular"}}}
-	view := store.SpaceDetailRelatedView{ID: viewID, Name: "交付项目工作项",
-		Sources: []store.SpaceDetailRelatedViewSource{
+	kind.DetailFormVariants = []store.ProjectDetailFormVariant{{FormID: "qa-detail", RoleIDs: []string{"qa"}}}
+	kind.CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: fieldID, Name: "可复用的交付关系", Contexts: []string{"detail"}, WorkflowIDs: []string{"regular"}}}
+	view := store.ProjectDetailRelatedView{ID: viewID, Name: "交付项目工作项",
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: primaryCrossSpaceViewSource, Name: "交付", CrossSpaceFieldID: fieldID},
 			{ID: "same-slot", Name: "交付副本", CrossSpaceFieldID: fieldID},
 		},
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "project"}, {Kind: "type"}, {Kind: "status"}}}
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {Kind: "project"}, {Kind: "type"}, {Kind: "status"}}}
 	restricted := view
 	restricted.ID = restrictedID
 	definition.Forms = append(definition.Forms,
 		crossSpaceViewDetailForm("bug-detail", view), crossSpaceViewDetailForm("qa-detail", view, restricted))
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "空间配置实例", SpaceID: space.ID}, release.Revision)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "项目配置实例", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
 	peerSpace, err := repo.CreateSpace(ctx, admin, "跨空间视图对端")
 	must(t, err)
-	peerDefinition := sampleSpaceConfiguration()
+	peerDefinition := sampleProjectDefinition()
 	peerDefinition.Revision = 1
 	peerDefinition.Types[0].Name = "对端交付件"
 	peerDefinition.Workflows[0].Statuses[0].Name = "对端等待验收"
 	// A relation connects two projects, so an invisible related row comes from a visibility rule in the peer project.
 	peerDefinition.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "confidential", Name: "保密交付", Match: "all",
 		Participants: true, Conditions: []store.WorkItemVisibilityCondition{{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"保密"`)}}}}
-	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition)
+	peerRelease := publishDefinitionFixture(t, repo, admin, peerSpace.ID, peerDefinition)
 	newPeer := func(name string, revision int64) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: peerSpace.ID}, revision)
@@ -195,12 +195,12 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if priorConfig == "" {
 		t.Fatal("layout revision fixture has no continuation")
 	}
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
-	formIndex := slices.IndexFunc(draft.Forms, func(form store.SpaceForm) bool { return form.ID == "qa-detail" })
+	formIndex := slices.IndexFunc(draft.Forms, func(form store.ProjectForm) bool { return form.ID == "qa-detail" })
 	draft.Forms[formIndex].DetailLayout.Tabs[0].RelatedViews[0].Name = "改名后的交付视图"
-	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, source.ID, binding.ConfigRevision, updatedRelease.Revision)
+	updatedRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, source.ID, binding.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
 	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: priorConfig})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -232,7 +232,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "可复用跨空间视图", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	templateDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		Name: template.Name, DraftRevision: 1, SpaceConfiguration: &definition,
+		Name: template.Name, DraftRevision: 1, Definition: &definition,
 	})
 	must(t, err)
 	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
@@ -243,8 +243,8 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 }
 
-func crossSpaceViewDetailForm(id string, views ...store.SpaceDetailRelatedView) store.SpaceForm {
-	return store.SpaceForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "bug",
-		DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "related", Name: "关联", RelatedViews: views}}},
+func crossSpaceViewDetailForm(id string, views ...store.ProjectDetailRelatedView) store.ProjectForm {
+	return store.ProjectForm{ID: id, Key: id, Name: id, Context: "detail", TypeID: "bug",
+		DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: views}}},
 	}
 }

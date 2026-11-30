@@ -25,14 +25,14 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		must(t, err)
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, member.MemberID, "member")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
+		release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 			Revision: 1,
-			Types: []store.SpaceType{
+			Types: []store.ProjectWorkItemType{
 				{ID: "restricted", Key: "restricted", Name: "按类型限制"},
 				{ID: "conditional", Key: "conditional", Name: "按条件限制"},
-				{ID: "action", Key: "action", Name: "按动作限制", FieldBindings: []store.SpaceFieldBinding{{FieldID: "private"}}},
+				{ID: "action", Key: "action", Name: "按动作限制", FieldBindings: []store.ProjectFieldBinding{{FieldID: "private"}}},
 			},
-			Fields: []store.SpaceField{{ID: "private", Key: "private", Name: "内部说明", Kind: "text"}},
+			Fields: []store.ProjectField{{ID: "private", Key: "private", Name: "内部说明", Kind: "text"}},
 		})
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)

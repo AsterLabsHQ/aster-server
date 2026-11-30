@@ -22,19 +22,19 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	peerSpace, err := repo.CreateSpace(ctx, admin, "批量关联目标")
 	must(t, err)
-	definition := sampleSpaceConfiguration()
+	definition := sampleProjectDefinition()
 	definition.Revision = 1
-	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, definition)
+	peerRelease := publishDefinitionFixture(t, repo, admin, peerSpace.ID, definition)
 	definition.Types[0].DetailFormID = "bug-detail"
-	definition.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}
-	source := store.SpaceDetailRelatedViewSource{ID: "delivery", Name: "已就绪交付", CrossSpaceFieldID: slot,
+	definition.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: slot, Name: "交付", Contexts: []string{"detail"}}}
+	source := store.ProjectDetailRelatedViewSource{ID: "delivery", Name: "已就绪交付", CrossSpaceFieldID: slot,
 		CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{FieldKey: "priority", FieldKind: "select", Operator: "eq", Value: json.RawMessage(`"紧急"`)}}
 	otherSource := source
 	otherSource.ID = "other-delivery"
-	definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", store.SpaceDetailRelatedView{
-		ID: viewID, Name: "交付", Sources: []store.SpaceDetailRelatedViewSource{source, otherSource}, Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}},
+	definition.Forms = append(definition.Forms, crossSpaceViewDetailForm("bug-detail", store.ProjectDetailRelatedView{
+		ID: viewID, Name: "交付", Sources: []store.ProjectDetailRelatedViewSource{source, otherSource}, Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
 	}))
-	mainRelease := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, definition)
+	mainRelease := publishDefinitionFixture(t, repo, admin, sourceSpace.ID, definition)
 	makeProject := func(space store.Space, revision int64, name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, revision)

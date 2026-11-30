@@ -22,7 +22,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	config.Types[0].IsTask, config.Types[1].IsTask = true, true
 	config.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	config.Workflows[0].NodeFlow.Nodes[1].FormID = "evidence-form"
-	first := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	first := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "计划活动依赖运行项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
@@ -121,8 +121,8 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	config.Workflows[1].Name = "新版缺陷流程"
 	reviseWorkflow(&config.Workflows[0])
 	reviseWorkflow(&config.Workflows[1])
-	second := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, beforeConfig.Revision, second.Revision)
+	second := publishDefinitionFixture(t, repo, owner, space.ID, config)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, beforeConfig.Revision, second.Revision)
 	must(t, err)
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,

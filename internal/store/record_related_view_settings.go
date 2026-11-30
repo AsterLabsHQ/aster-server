@@ -25,7 +25,7 @@ type RecordRelatedViewSettingsInput struct {
 	ResetToDefaults        bool                         `json:"resetToDefaults,omitempty"`
 }
 
-func (settings RecordRelatedViewSettings) effectiveOperations(view SpaceDetailRelatedView) *RecordRelatedViewOperations {
+func (settings RecordRelatedViewSettings) effectiveOperations(view ProjectDetailRelatedView) *RecordRelatedViewOperations {
 	if settings.HasOverride {
 		return settings.Operations
 	}

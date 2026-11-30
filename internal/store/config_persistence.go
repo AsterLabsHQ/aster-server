@@ -14,7 +14,7 @@ type definitionPublication struct {
 
 // persist writes configuration revision next, which runs on definition. A revision published from
 // a definition draft carries its publication; one that only changes project content does not.
-func (scope configScope) persist(ctx context.Context, previous, next ProjectConfig, definition SpaceConfiguration, publication definitionPublication) error {
+func (scope configScope) persist(ctx context.Context, previous, next ProjectConfig, definition ProjectDefinition, publication definitionPublication) error {
 	for position, kind := range next.Types {
 		if err := scope.saveType(ctx, kind, position); err != nil {
 			return err
@@ -56,8 +56,8 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 	if err != nil {
 		return err
 	}
-	if len(encodedDefinition) > maxSpaceConfigurationBytes {
-		return invalid("space_configuration_limit", "项目配置超出 1 MiB 上限")
+	if len(encodedDefinition) > maxProjectDefinitionBytes {
+		return invalid("project_definition_limit", "项目配置超出 1 MiB 上限")
 	}
 	if err := scope.exec(ctx, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition,
 		definition_draft_revision, preview_confirmation_digest, restored_from_revision)
@@ -109,7 +109,7 @@ func (scope configScope) saveType(ctx context.Context, kind Type, position int) 
 	if err != nil {
 		return err
 	}
-	rules, err := json.Marshal(spaceList(kind.VisibilityRules))
+	rules, err := json.Marshal(sliceOrEmpty(kind.VisibilityRules))
 	if err != nil {
 		return err
 	}

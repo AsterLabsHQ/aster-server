@@ -21,20 +21,20 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 		Name: "产品交付模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definitions := sampleSpaceConfiguration()
-	definitions.Types[0].FieldBindings = append(definitions.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "missing-field"})
+	definitions := sampleProjectDefinition()
+	definitions.Types[0].FieldBindings = append(definitions.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "missing-field"})
 	definitions.Relations[0].TargetTypeID = "missing-relation-type"
 	definitions.Types[0].WorkflowIDs = append(definitions.Types[0].WorkflowIDs, "review")
 	definitions.Types[1].WorkflowIDs = []string{"review"}
 	definitions.Types[1].DefaultWorkflowID = "review"
-	definitions.Workflows = append(definitions.Workflows, store.SpaceWorkflow{
+	definitions.Workflows = append(definitions.Workflows, store.ProjectWorkflow{
 		ID: "review", Key: "review", Name: "上线前评审", InitialStatusID: "open",
 		Statuses: []store.WorkflowStatus{
 			{ID: "open", Name: "待评审", Category: "todo"}, {ID: "active", Name: "评审中", Category: "in_progress"},
 			{ID: "closed", Name: "已通过", Category: "done"},
 		},
-		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "closed",
-			Nodes: []store.SpaceWorkflowNode{{ID: "check", Name: "检查发布", Completion: "any", RoleIDs: []string{"missing-reviewer"}}}},
+		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "closed",
+			Nodes: []store.ProjectWorkflowNode{{ID: "check", Name: "检查发布", Completion: "any", RoleIDs: []string{"missing-reviewer"}}}},
 	})
 	modules := []store.Module{{ID: "first-entry", TypeID: "missing-type", Name: "缺陷入口"},
 		{ID: "second-entry", TypeID: "missing-type", Name: "需求入口"}}
@@ -42,7 +42,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 		TypeID: "missing-view-type", Name: "待评审列表", Mode: "list", Visibility: "shared",
 	}}}
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions, Modules: &modules, SharedViews: &views,
+		DraftRevision: 1, Name: template.Name, Definition: &definitions, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
 	before, err := repo.TemplateDraft(ctx, owner, template.ID)
@@ -50,7 +50,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	preview, err := repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)
 	must(t, err)
 	if preview.CanPublish || preview.IssuesTruncated || preview.DraftRevision != draft.DraftRevision ||
-		len(preview.Issues) < 6 || preview.Issues[0].Code != "invalid_space_field_binding" {
+		len(preview.Issues) < 6 || preview.Issues[0].Code != "invalid_project_field_binding" {
 		t.Fatalf("unexpected multi-issue diagnostic: %+v", preview)
 	}
 	for _, target := range []store.TemplatePublicationLocation{
@@ -102,7 +102,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	modules[0].TypeID, modules[1].TypeID = "bug", "requirement"
 	views[0].TypeID = "bug"
 	fixed, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: draft.Name, SpaceConfiguration: &definitions, Modules: &modules, SharedViews: &views,
+		DraftRevision: draft.DraftRevision, Name: draft.Name, Definition: &definitions, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
 	_, err = repo.ValidateTemplateDraftPublication(ctx, owner, template.ID, draft.DraftRevision)

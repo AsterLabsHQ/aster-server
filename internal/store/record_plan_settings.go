@@ -145,7 +145,7 @@ func requireRecordPlanNodeEdits(ctx context.Context, access recordAccess, record
 		}
 		return invalid("invalid_record_plan_node", "请选择当前工作项流程中的节点")
 	}
-	definitions := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	definitions := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	for _, entry := range next {
 		if _, found := definitions[entry.NodeID]; !found {
 			return invalid("invalid_record_plan_node", "请选择当前工作项流程中的节点")

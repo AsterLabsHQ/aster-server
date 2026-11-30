@@ -2,7 +2,7 @@ package store
 
 import "slices"
 
-func withoutPlanDeliverableGeneration(plan *SpacePlanDeliverables) *SpacePlanDeliverables {
+func withoutPlanDeliverableGeneration(plan *ProjectPlanDeliverables) *ProjectPlanDeliverables {
 	if plan == nil || len(plan.Generate) == 0 {
 		return plan
 	}
@@ -14,8 +14,8 @@ func withoutPlanDeliverableGeneration(plan *SpacePlanDeliverables) *SpacePlanDel
 	return &projected
 }
 
-func withoutNodeDeliverableGeneration(flow *SpaceNodeFlow) *SpaceNodeFlow {
-	if flow == nil || !slices.ContainsFunc(flow.Nodes, func(node SpaceWorkflowNode) bool {
+func withoutNodeDeliverableGeneration(flow *ProjectNodeFlow) *ProjectNodeFlow {
+	if flow == nil || !slices.ContainsFunc(flow.Nodes, func(node ProjectWorkflowNode) bool {
 		return node.PlanDeliverables != nil && len(node.PlanDeliverables.Generate) > 0
 	}) {
 		return flow
@@ -30,9 +30,9 @@ func withoutNodeDeliverableGeneration(flow *SpaceNodeFlow) *SpaceNodeFlow {
 }
 
 // projectRuntimeDefinition narrows a definition to the given visible types and what they use.
-func projectRuntimeDefinition(definition *SpaceConfiguration, types []Type) *SpaceConfiguration {
+func projectRuntimeDefinition(definition *ProjectDefinition, types []Type) *ProjectDefinition {
 	visibleTypes := indexBy(types, func(kind Type) string { return kind.ID })
-	var selectedTypes []SpaceType
+	var selectedTypes []ProjectWorkItemType
 	fields, roles, workflows, transitionForms := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, kind := range definition.Types {
 		if _, ok := visibleTypes[kind.ID]; !ok {
@@ -51,10 +51,10 @@ func projectRuntimeDefinition(definition *SpaceConfiguration, types []Type) *Spa
 	}
 	projection := *definition
 	config := &projection
-	config.Types = spaceList(selectedTypes)
-	config.Fields = filterReleaseItems(config.Fields, func(field SpaceField) bool { return fields[field.ID] })
-	config.Roles = filterReleaseItems(config.Roles, func(role SpaceRole) bool { return roles[role.ID] })
-	config.Workflows = filterReleaseItems(config.Workflows, func(workflow SpaceWorkflow) bool { return workflows[workflow.ID] })
+	config.Types = sliceOrEmpty(selectedTypes)
+	config.Fields = filterReleaseItems(config.Fields, func(field ProjectField) bool { return fields[field.ID] })
+	config.Roles = filterReleaseItems(config.Roles, func(role ProjectRoleDefinition) bool { return roles[role.ID] })
+	config.Workflows = filterReleaseItems(config.Workflows, func(workflow ProjectWorkflow) bool { return workflows[workflow.ID] })
 	for _, workflow := range config.Workflows {
 		for _, edge := range workflow.Transitions {
 			transitionForms[edge.FormID] = true
@@ -65,7 +65,7 @@ func projectRuntimeDefinition(definition *SpaceConfiguration, types []Type) *Spa
 			}
 		}
 	}
-	config.Forms = filterReleaseItems(config.Forms, func(form SpaceForm) bool {
+	config.Forms = filterReleaseItems(config.Forms, func(form ProjectForm) bool {
 		_, bound := visibleTypes[form.TypeID]
 		return bound && (form.Context != "transition" || transitionForms[form.ID])
 	})
@@ -73,9 +73,9 @@ func projectRuntimeDefinition(definition *SpaceConfiguration, types []Type) *Spa
 		return visibleTypes[relation.SourceTypeID].ID != "" && visibleTypes[relation.TargetTypeID].ID != ""
 	})
 	if len(config.Rollups) > 0 {
-		typesByID := indexBy(config.Types, func(kind SpaceType) string { return kind.ID })
+		typesByID := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 		relationsByID := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
-		config.Rollups = filterReleaseItems(config.Rollups, func(rollup SpaceRollup) bool {
+		config.Rollups = filterReleaseItems(config.Rollups, func(rollup ProjectRollup) bool {
 			_, err := rollupTerminalType(rollup, typesByID, relationsByID)
 			return err == nil
 		})

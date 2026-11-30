@@ -18,14 +18,14 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const mixedView, hiddenView, secretToken = "default-ready", "default-secret", "internal-default-operand"
-	view := store.SpaceDetailRelatedView{ID: mixedView, Name: "交付",
-		Sources: []store.SpaceDetailRelatedViewSource{{ID: "deliveries", Name: "交付", TypeID: "delivery"}},
-		Columns: []store.SpaceRelatedViewColumn{
+	view := store.ProjectDetailRelatedView{ID: mixedView, Name: "交付",
+		Sources: []store.ProjectDetailRelatedViewSource{{ID: "deliveries", Name: "交付", TypeID: "delivery"}},
+		Columns: []store.ProjectRelatedViewColumn{
 			{Kind: "title"}, {Kind: "aggregate", AggregateFieldID: "rank"},
 			{Kind: "field", ID: "stage", Name: "发布状态", FieldKind: "select",
-				Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "stage"}}},
+				Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "stage"}}},
 			{Kind: "field", ID: "secret", Name: "内部分类", FieldKind: "text",
-				Mappings: []store.SpaceRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "secret"}}},
+				Mappings: []store.ProjectRelatedViewColumnMapping{{SourceID: "deliveries", FieldID: "secret"}}},
 		},
 		DefaultOperations: &store.RecordRelatedViewOperations{SortColumnID: "rank", SortDirection: "desc", GroupColumnID: "secret",
 			Filter: &store.RecordQueryFilter{Any: []store.RecordQueryFilter{
@@ -38,24 +38,24 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 	hidden.DefaultOperations = &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{FieldID: "secret", Operator: "is_empty"}}
 	space, err := repo.CreateSpace(ctx, admin, "带默认操作的关联视图")
 	must(t, err)
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "anchor", Key: "anchor", Name: "锚点", DetailFormID: "detail"},
 			{ID: "delivery", Key: "delivery", Name: "交付", RoleIDs: []string{"reviewer"},
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "effort"}, {FieldID: "stage"}, {FieldID: "secret", ReadRoleIDs: []string{"reviewer"}}}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "effort"}, {FieldID: "stage"}, {FieldID: "secret", ReadRoleIDs: []string{"reviewer"}}}},
 		},
-		Roles: []store.SpaceRole{{ID: "reviewer", Key: "reviewer", Name: "内部审核员"}},
-		Fields: []store.SpaceField{
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "内部审核员"}},
+		Fields: []store.ProjectField{
 			{ID: "effort", Key: "effort", Name: "投入", Kind: "number"},
 			{ID: "stage", Key: "stage", Name: "发布状态", Kind: "select",
 				Options: []store.Option{{ID: "ready", Label: "Ready"}, {ID: "pending", Label: "Pending"}}},
 			{ID: "secret", Key: "secret", Name: "内部分类", Kind: "text"},
 		},
-		AggregateFields: []store.SpaceAggregateField{
-			{ID: "rank", Key: "rank", Name: "统一排序", FieldKind: "number", Mappings: []store.SpaceAggregateFieldMapping{{TypeID: "delivery", FieldID: "effort"}}},
+		AggregateFields: []store.ProjectAggregateField{
+			{ID: "rank", Key: "rank", Name: "统一排序", FieldKind: "number", Mappings: []store.ProjectAggregateFieldMapping{{TypeID: "delivery", FieldID: "effort"}}},
 		},
-		Forms: []store.SpaceForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
-			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "tab", Name: "交付", RelatedViews: []store.SpaceDetailRelatedView{view, hidden}}}}}},
+		Forms: []store.ProjectForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
+			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "tab", Name: "交付", RelatedViews: []store.ProjectDetailRelatedView{view, hidden}}}}}},
 	})
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联视图默认查询", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -133,11 +133,11 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("runtime layout/page disclosed configured operands: %s", payload)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.SortDirection = "asc"
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, head.ConfigRevision, nextRelease.Revision)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, head.ConfigRevision, nextRelease.Revision)
 	must(t, err)
 	_, err = repo.ReadRecordRelatedView(ctx, member, project.ID, anchor.ID, mixedView, withCursor)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

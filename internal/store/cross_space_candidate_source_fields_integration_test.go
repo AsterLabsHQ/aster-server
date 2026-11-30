@@ -19,15 +19,15 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		draft := sampleSpaceConfiguration()
+		draft := sampleProjectDefinition()
 		draft.Revision = 1
-		draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "发布版本", Contexts: []string{"create", "detail"}}}
+		draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "发布版本", Contexts: []string{"create", "detail"}}}
 		draft.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`"ready"`)
-		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "platform"})
-		draft.Fields = append(draft.Fields, store.SpaceField{ID: "platform", Key: "platform", Name: "涉及平台", Kind: "multi_select",
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "platform"})
+		draft.Fields = append(draft.Fields, store.ProjectField{ID: "platform", Key: "platform", Name: "涉及平台", Kind: "multi_select",
 			Options: []store.Option{{ID: "ios", Label: "iOS"}, {ID: "android", Label: "Android"}, {ID: "web", Label: "Web"}},
 		})
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
@@ -147,13 +147,13 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
 	must(t, err)
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, source.SpaceID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, source.SpaceID)
 	must(t, err)
 	// Restrict a field referenced only by the AND branch. Its other predicate
 	// is false for unmatched, which must still not bypass the invalid check.
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
-	next := publishAccessPolicyRelease(t, repo, admin, source.SpaceID, draft)
-	_, err = adoptDefinition(ctx, repo, admin, source.ID, 1, next.Revision)
+	next := publishDefinitionFixture(t, repo, admin, source.SpaceID, draft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, source.ID, 1, next.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{admin, editor, app} {
 		preview(actor, store.CrossSpaceFieldCandidateQueryInput{})

@@ -165,14 +165,14 @@ func normalizePanoramaWorkloadTimelinePreferences(input *PanoramaWorkloadTimelin
 		return invalid("invalid_panorama_workload_timeline", "请选择个人或团队工作量")
 	}
 	if input.TeamIDs != nil {
-		if input.Scope != "team" || len(input.TeamIDs) == 0 || !validSpaceIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
+		if input.Scope != "team" || len(input.TeamIDs) == 0 || !validDefinitionIDs(input.TeamIDs, maxPanoramaMetricTeams) ||
 			slices.ContainsFunc(input.TeamIDs, func(id string) bool { return !validPlanningTeamID(id) }) {
 			return invalid("invalid_panorama_workload_timeline", "团队时间表须选择 1 至 20 个不同且有效的规划团队标识")
 		}
 		input.TeamIDs = slices.Sorted(slices.Values(input.TeamIDs))
 	}
 	if input.MemberIDs != nil {
-		if input.Scope != "team" || len(input.MemberIDs) == 0 || !validSpaceIDs(input.MemberIDs, 100) {
+		if input.Scope != "team" || len(input.MemberIDs) == 0 || !validDefinitionIDs(input.MemberIDs, 100) {
 			return invalid("invalid_panorama_workload_timeline", "团队时间表须选择 1 至 100 个不同且有效的成员标识")
 		}
 		input.MemberIDs = slices.Sorted(slices.Values(input.MemberIDs))

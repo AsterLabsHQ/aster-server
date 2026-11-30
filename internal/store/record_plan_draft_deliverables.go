@@ -19,7 +19,7 @@ type RecordPlanDraftDeliverables struct {
 }
 
 type RecordPlanDraftDeliverableLink struct {
-	SpacePlanDeliverableRelation
+	ProjectPlanDeliverableRelation
 	TargetIDs []string `json:"targetIds"`
 }
 
@@ -35,7 +35,7 @@ type RecordPlanDeliverableField struct {
 }
 
 type RecordPlanDeliverableRelation struct {
-	SpacePlanDeliverableRelation
+	ProjectPlanDeliverableRelation
 	Name         string               `json:"name"`
 	TargetTypeID string               `json:"targetTypeId"`
 	Targets      []RecordLinkEndpoint `json:"targets"`
@@ -62,8 +62,8 @@ func normalizeRecordPlanDraftDeliverables(value *RecordPlanDraftDeliverables) (*
 	}
 	slices.SortFunc(result.Links, comparePlanDeliverableLinks)
 	for i, link := range result.Links {
-		if !validPlanDeliverableRelation(link.SpacePlanDeliverableRelation) || link.TargetIDs == nil ||
-			!validSpaceIDs(link.TargetIDs, maxPlanDeliverableTargets) || i > 0 && comparePlanDeliverableLinks(result.Links[i-1], link) == 0 {
+		if !validPlanDeliverableRelation(link.ProjectPlanDeliverableRelation) || link.TargetIDs == nil ||
+			!validDefinitionIDs(link.TargetIDs, maxPlanDeliverableTargets) || i > 0 && comparePlanDeliverableLinks(result.Links[i-1], link) == 0 {
 			return nil, invalidRecordPlanDeliverables()
 		}
 		result.Links[i].TargetIDs = slices.Clone(link.TargetIDs)
@@ -131,7 +131,7 @@ func mergeRecordPlanDraftDeliverables(staged, base, incoming, live *RecordPlanDr
 	baseBySlot := draftDeliverableLinks(nextBase.Links)
 	liveBySlot := draftDeliverableLinks(live.Links)
 	for _, entry := range incoming.Links {
-		slot := entry.SpacePlanDeliverableRelation
+		slot := entry.ProjectPlanDeliverableRelation
 		before := liveBySlot[slot]
 		if slices.Equal(entry.TargetIDs, before.TargetIDs) {
 			delete(bySlot, slot)
@@ -161,15 +161,15 @@ func cloneDraftDeliverables(value *RecordPlanDraftDeliverables) *RecordPlanDraft
 	return result
 }
 
-func draftDeliverableLinks(links []RecordPlanDraftDeliverableLink) map[SpacePlanDeliverableRelation]RecordPlanDraftDeliverableLink {
-	result := make(map[SpacePlanDeliverableRelation]RecordPlanDraftDeliverableLink, len(links))
+func draftDeliverableLinks(links []RecordPlanDraftDeliverableLink) map[ProjectPlanDeliverableRelation]RecordPlanDraftDeliverableLink {
+	result := make(map[ProjectPlanDeliverableRelation]RecordPlanDraftDeliverableLink, len(links))
 	for _, link := range links {
-		result[link.SpacePlanDeliverableRelation] = link
+		result[link.ProjectPlanDeliverableRelation] = link
 	}
 	return result
 }
 
-func sortedDraftDeliverableLinks(links map[SpacePlanDeliverableRelation]RecordPlanDraftDeliverableLink) []RecordPlanDraftDeliverableLink {
+func sortedDraftDeliverableLinks(links map[ProjectPlanDeliverableRelation]RecordPlanDraftDeliverableLink) []RecordPlanDraftDeliverableLink {
 	other := make([]RecordPlanDraftDeliverableLink, 0, len(links))
 	for _, entry := range links {
 		other = append(other, entry)
@@ -180,12 +180,12 @@ func sortedDraftDeliverableLinks(links map[SpacePlanDeliverableRelation]RecordPl
 
 type planDeliverableAnchor struct {
 	record       Record
-	config       *SpacePlanDeliverables
+	config       *ProjectPlanDeliverables
 	fieldDefs    map[string]Field
 	relationDefs map[string]Relation
 }
 
-func loadPlanDeliverableAnchor(ctx context.Context, access recordAccess, config *SpaceConfiguration, root Record, flow *recordFlowSnapshot, row RecordPlanRow) (planDeliverableAnchor, error) {
+func loadPlanDeliverableAnchor(ctx context.Context, access recordAccess, config *ProjectDefinition, root Record, flow *recordFlowSnapshot, row RecordPlanRow) (planDeliverableAnchor, error) {
 	var result planDeliverableAnchor
 	if row.Kind != "task" && row.Kind != "node" || row.IsMilestone {
 		return result, nil
@@ -194,7 +194,7 @@ func loadPlanDeliverableAnchor(ctx context.Context, access recordAccess, config 
 		if flow == nil || flow.NodeFlow == nil {
 			return result, nil
 		}
-		i := slices.IndexFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.ID == row.NodeID })
+		i := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == row.NodeID })
 		if i < 0 || flow.NodeFlow.Nodes[i].PlanDeliverables == nil {
 			return result, nil
 		}
@@ -213,7 +213,7 @@ func loadPlanDeliverableAnchor(ctx context.Context, access recordAccess, config 
 		result.config = nil
 		return result, nil
 	}
-	kind, err := configuredSpaceType(*config, result.record.TypeID)
+	kind, err := configuredProjectType(*config, result.record.TypeID)
 	if err != nil {
 		return result, err
 	}
@@ -223,7 +223,7 @@ func loadPlanDeliverableAnchor(ctx context.Context, access recordAccess, config 
 	if result.config == nil {
 		return result, nil
 	}
-	result.fieldDefs = spaceTypeFields(*config, kind)
+	result.fieldDefs = projectTypeFields(*config, kind)
 	result.relationDefs = indexBy(config.Relations, func(relation Relation) string { return relation.ID })
 	return result, nil
 }
@@ -233,12 +233,12 @@ func (anchor planDeliverableAnchor) field(id string) (Field, bool) {
 	return field, field.ID != "" && field.Kind != formulaFieldKind && slices.Contains(anchor.config.FieldIDs, id)
 }
 
-func (anchor planDeliverableAnchor) relation(port SpacePlanDeliverableRelation) (Relation, bool) {
+func (anchor planDeliverableAnchor) relation(port ProjectPlanDeliverableRelation) (Relation, bool) {
 	relation := anchor.relationDefs[port.RelationID]
 	return relation, slices.Contains(anchor.config.Relations, port) && planDeliverableRelationApplies(port, relation, anchor.record.TypeID)
 }
 
-func (port SpacePlanDeliverableRelation) link(anchorID, counterpartID string) Link {
+func (port ProjectPlanDeliverableRelation) link(anchorID, counterpartID string) Link {
 	if port.Direction == recordLinkInbound {
 		return Link{RelationID: port.RelationID, SourceID: counterpartID, TargetID: anchorID}
 	}
@@ -299,7 +299,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 		return nil, err
 	}
 	for _, link := range requested.Links {
-		port := link.SpacePlanDeliverableRelation
+		port := link.ProjectPlanDeliverableRelation
 		if _, allowed := anchor.relation(port); !allowed {
 			return nil, incompleteRecordPlanScheduleScope()
 		}
@@ -322,7 +322,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 				return nil, err
 			}
 		}
-		result.Links = append(result.Links, RecordPlanDraftDeliverableLink{SpacePlanDeliverableRelation: port, TargetIDs: ids})
+		result.Links = append(result.Links, RecordPlanDraftDeliverableLink{ProjectPlanDeliverableRelation: port, TargetIDs: ids})
 	}
 	return result, nil
 }
@@ -364,7 +364,7 @@ func (draft recordPlanDraftAccess) loadDeliverableTargetTitles(ctx context.Conte
 	return err
 }
 
-func loadDraftDeliverableTargets(ctx context.Context, access recordAccess, anchorID string, port SpacePlanDeliverableRelation) ([]RecordLinkEndpoint, error) {
+func loadDraftDeliverableTargets(ctx context.Context, access recordAccess, anchorID string, port ProjectPlanDeliverableRelation) ([]RecordLinkEndpoint, error) {
 	anchor, counterpart := "source_id", "target_id"
 	if port.Direction == recordLinkInbound {
 		anchor, counterpart = counterpart, anchor
@@ -437,7 +437,7 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 		return change, err
 	}
 	type slotKey struct {
-		SpacePlanDeliverableRelation
+		ProjectPlanDeliverableRelation
 		anchor string
 	}
 	requested := make(map[slotKey][]string)
@@ -468,15 +468,15 @@ func (draft recordPlanDraftAccess) planDraftDeliverableChanges(ctx context.Conte
 			}
 		}
 		for _, link := range edit.Deliverables.Links {
-			requested[slotKey{link.SpacePlanDeliverableRelation, row.RecordID}] = link.TargetIDs
+			requested[slotKey{link.ProjectPlanDeliverableRelation, row.RecordID}] = link.TargetIDs
 			for _, peerID := range link.TargetIDs {
 				candidates[link.link(row.RecordID, peerID)] = true
 			}
 		}
 	}
 	for link, desired := range candidates {
-		source, sourceEdited := requested[slotKey{SpacePlanDeliverableRelation{RelationID: link.RelationID, Direction: recordLinkOutbound}, link.SourceID}]
-		target, targetEdited := requested[slotKey{SpacePlanDeliverableRelation{RelationID: link.RelationID, Direction: recordLinkInbound}, link.TargetID}]
+		source, sourceEdited := requested[slotKey{ProjectPlanDeliverableRelation{RelationID: link.RelationID, Direction: recordLinkOutbound}, link.SourceID}]
+		target, targetEdited := requested[slotKey{ProjectPlanDeliverableRelation{RelationID: link.RelationID, Direction: recordLinkInbound}, link.TargetID}]
 		if sourceEdited && targetEdited && slices.Contains(source, link.TargetID) != slices.Contains(target, link.SourceID) {
 			return change, invalid("conflicting_record_plan_deliverable", "同一交付物关系两端的草稿修改冲突")
 		}
@@ -607,7 +607,7 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 			continue
 		}
 		update := updates[row.RecordID]
-		update.AssigneeIDs = spaceList(*edit.Assignees)
+		update.AssigneeIDs = sliceOrEmpty(*edit.Assignees)
 		updates[row.RecordID] = update
 	}
 	// An existing link can grant access to a work item. Authorize its record
@@ -759,7 +759,7 @@ func (anchor planDeliverableAnchor) options(ctx context.Context, access recordAc
 			name, typeID = relation.ReverseName, relation.SourceTypeID
 		}
 		result.Relations = append(result.Relations, RecordPlanDeliverableRelation{
-			SpacePlanDeliverableRelation: port, Name: name, TargetTypeID: typeID, Targets: targets, CanEdit: editable,
+			ProjectPlanDeliverableRelation: port, Name: name, TargetTypeID: typeID, Targets: targets, CanEdit: editable,
 		})
 	}
 	if len(result.Fields)+len(result.Relations) == 0 {

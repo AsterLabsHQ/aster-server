@@ -23,7 +23,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	save := func(configuration store.SpaceConfiguration) store.ProjectDefinitionDraft {
+	save := func(configuration store.ProjectDefinition) store.ProjectDefinitionDraft {
 		t.Helper()
 		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
 		must(t, err)
@@ -38,7 +38,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		{ID: "development-default", RoleID: "developer", BindingKey: "development"},
 		{ID: "review-default", RoleID: "qa", BindingKey: "review"},
 	}
-	configureDefaults := func(configuration *store.SpaceConfiguration) {
+	configureDefaults := func(configuration *store.ProjectDefinition) {
 		configuration.Types[0].RoleDefaultRules = slices.Clone(roleRules)
 		build := &configuration.Workflows[0].NodeFlow.Nodes[1]
 		build.AssigneeMode, build.RoleIDs = store.NodeAssigneeModeDirect, nil
@@ -77,8 +77,8 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 		store.RoleDefaultRule{ID: "release-default", RoleID: "release-manager", BindingKey: "coordination"})
 	configuration.Workflows[1].Transitions[0].RoleIDs = []string{"lead"}
 	configuration.Workflows[1].Transitions[0].FormID = "expedited-evidence"
-	configuration.Forms = append(configuration.Forms, store.SpaceForm{ID: "expedited-evidence", Key: "expedited-evidence", Name: "快速交付证明",
-		TypeID: "delivery", Context: "transition", Fields: []store.SpaceFormField{{FieldID: "approval-note", Required: true}}})
+	configuration.Forms = append(configuration.Forms, store.ProjectForm{ID: "expedited-evidence", Key: "expedited-evidence", Name: "快速交付证明",
+		TypeID: "delivery", Context: "transition", Fields: []store.ProjectFormField{{FieldID: "approval-note", Required: true}}})
 	draft := save(configuration)
 	sibling, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无目标项目权限的同空间项目", SpaceID: project.SpaceID})
 	must(t, err)
@@ -239,8 +239,8 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "模拟项目自动任务模板"})
 	must(t, err)
-	configuration := sampleSpaceConfiguration()
-	configuration.Types = append(configuration.Types, store.SpaceType{ID: "step", Key: "step", Name: "处理工序", IsTask: true})
+	configuration := sampleProjectDefinition()
+	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "step", Key: "step", Name: "处理工序", IsTask: true})
 	draft, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
 		BaseProjectRevision: 1, Configuration: configuration,
 	})

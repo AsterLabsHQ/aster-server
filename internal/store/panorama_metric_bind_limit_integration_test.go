@@ -25,13 +25,13 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 
 	const projectCount, typesPerProject = 4, 50
 	const rank, mappedRank = "rank", "mapped-rank"
-	definition := store.SpaceConfiguration{Revision: 1, Fields: []store.SpaceField{{ID: rank, Key: rank, Name: "级别", Kind: "number"}}}
+	definition := store.ProjectDefinition{Revision: 1, Fields: []store.ProjectField{{ID: rank, Key: rank, Name: "级别", Kind: "number"}}}
 	for i := range typesPerProject {
 		id := "ranked-" + strconv.Itoa(i)
-		definition.Types = append(definition.Types, store.SpaceType{ID: id, Key: id, Name: "有级别的工作项 " + strconv.Itoa(i),
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: rank}}})
+		definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: id, Key: id, Name: "有级别的工作项 " + strconv.Itoa(i),
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: rank}}})
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	filter := func(fieldID string, minimum int) *store.RecordQueryFilter {
 		// One group and 31 comparisons use the supported 32-node budget.
 		group := &store.RecordQueryFilter{All: make([]store.RecordQueryFilter, 31)}

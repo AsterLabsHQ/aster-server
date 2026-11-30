@@ -171,7 +171,7 @@ func projectPanoramaMetricNodes(ctx context.Context, access recordAccess, parent
 		return nil, err
 	}
 	projection := projectRecordNodeFlow(Record{Status: parent.RecordStatus}, *flow, state)
-	if !access.admin && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.Restricted }) {
+	if !access.admin && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.Restricted }) {
 		record, err := findRecord(ctx, tx, tenantID, projectID, parent.RecordID)
 		if err != nil {
 			return nil, err

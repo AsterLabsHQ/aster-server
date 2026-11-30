@@ -25,7 +25,7 @@ func normalizePanoramaWorkloadTimelineNodeFilters(filters []PanoramaWorkloadTime
 		entry := &result[i]
 		key := [2]string{entry.ProjectID, entry.TypeID}
 		if seen[key] || !configIdentifier.MatchString(entry.ProjectID) || !configIdentifier.MatchString(entry.TypeID) ||
-			len(entry.NodeIDs) == 0 || !validSpaceIDs(entry.NodeIDs, 100) {
+			len(entry.NodeIDs) == 0 || !validDefinitionIDs(entry.NodeIDs, 100) {
 			return nil, invalidFilter
 		}
 		seen[key] = true
@@ -57,11 +57,11 @@ func panoramaWorkloadTimelineNodeIDs(filters []PanoramaWorkloadTimelineNodeFilte
 	return nil
 }
 
-func panoramaSelectedWorkloadNodes(nodes []SpaceWorkflowNode, nodeIDs []string) []SpaceWorkflowNode {
+func panoramaSelectedWorkloadNodes(nodes []ProjectWorkflowNode, nodeIDs []string) []ProjectWorkflowNode {
 	if nodeIDs == nil {
 		return nodes
 	}
-	return slices.DeleteFunc(slices.Clone(nodes), func(node SpaceWorkflowNode) bool {
+	return slices.DeleteFunc(slices.Clone(nodes), func(node ProjectWorkflowNode) bool {
 		return !slices.Contains(nodeIDs, node.ID)
 	})
 }

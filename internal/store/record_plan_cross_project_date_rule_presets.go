@@ -69,7 +69,7 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 	return result, nil
 }
 
-func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access recordAccess, root Record, flow *SpaceNodeFlow,
+func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access recordAccess, root Record, flow *ProjectNodeFlow,
 	bindings []RecordPlanCrossProjectDateRulePresetBinding, plans []CrossProjectPlanReference, revisions map[string]int64) (RecordPlanCrossProjectDateRulePresetsResult, error) {
 	tx, actor := access.tx, access.actor
 	seed := CrossProjectPlanReference{ProjectID: access.projectID, RecordID: root.ID}
@@ -118,7 +118,7 @@ func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access r
 }
 
 func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, input ApplyRecordPlanCrossProjectDateRulePresetsInput) ([]CrossProjectPlanReference, []string, error) {
-	if input.Revision < 1 || len(input.Bindings) == 0 || len(input.Bindings) > maxSpaceCrossProjectDateRulePeers ||
+	if input.Revision < 1 || len(input.Bindings) == 0 || len(input.Bindings) > maxProjectCrossProjectDateRulePeers ||
 		len(input.Plans) < 2 || len(input.Plans) > maxCrossProjectSchedulePlans {
 		return nil, nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "须提供当前工作项修订号、1 至 16 条活动绑定和完整的 2 至 8 个计划")
 	}
@@ -141,11 +141,11 @@ func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, inp
 	return plans, projects, nil
 }
 
-func bindCrossProjectDateRulePresets(seed CrossProjectPlanReference, flow *SpaceNodeFlow,
+func bindCrossProjectDateRulePresets(seed CrossProjectPlanReference, flow *ProjectNodeFlow,
 	bindings []RecordPlanCrossProjectDateRulePresetBinding) ([]CrossProjectPlanDateRule, error) {
 	peers := indexBy(bindings, func(binding RecordPlanCrossProjectDateRulePresetBinding) string { return binding.Key })
 	used := make(map[string]bool, len(peers))
-	nodes := indexBy(flow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
+	nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	type ruleKey struct {
 		sourceProjectID, sourceActivityID, targetProjectID, targetActivityID, sourceDate, targetDate string
 	}
@@ -163,7 +163,7 @@ func bindCrossProjectDateRulePresets(seed CrossProjectPlanReference, flow *Space
 		localNode := planActivityEndpoint{recordID: seed.RecordID, nodeID: preset.NodeID}
 		local := CrossProjectPlanEndpoint{ProjectID: seed.ProjectID, RootRecordID: seed.RecordID, ActivityID: localNode.id()}
 		source, target := peer.CrossProjectPlanEndpoint, local
-		if preset.Direction == spaceCrossProjectDateRuleLocalToPeer {
+		if preset.Direction == projectCrossProjectDateRuleLocalToPeer {
 			source, target = target, source
 		}
 		key := ruleKey{source.ProjectID, source.ActivityID, target.ProjectID, target.ActivityID, preset.SourceDate, preset.TargetDate}

@@ -37,7 +37,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		Mode:     store.NodeAssigneeDefaultsFirstMatch,
 		Fallback: &store.NodeAssigneeDefaultSource{RoleIDs: []string{"developer"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "写回联动角色", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{lead, developer} {
@@ -190,13 +190,13 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 			targeted, refill, revoked, independent)
 	}
 
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].RoleIDs = []string{"qa", "developer"}
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, newRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, newRelease.Revision)
 	must(t, err)
 	_, err = set(admin, "intake", "qa", replaced.Revision, admin.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")

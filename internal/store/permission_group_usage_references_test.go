@@ -9,18 +9,18 @@ func TestPermissionGroupUsageReferenceExtraction(t *testing.T) {
 	const groupID = "used-group"
 	groups := []string{groupID}
 	action := &WorkItemActionRule{GroupIDs: groups}
-	definition := SpaceConfiguration{
-		Types: []SpaceType{{
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{{
 			ID: "delivery", Name: "交付项", ReadGroupIDs: groups,
 			VisibilityRules: []WorkItemVisibilityRule{{ID: "view-delivery", Name: "查看交付项", GroupIDs: groups}},
-			FieldBindings: []SpaceFieldBinding{
+			FieldBindings: []ProjectFieldBinding{
 				{FieldID: "cost", ReadGroupIDs: groups, WriteGroupIDs: groups},
 				{FieldID: "unrelated", ReadGroupIDs: []string{"other-group"}},
 			},
 			ActionPolicy: &WorkItemActionPolicy{Create: action, Update: action, BatchUpdate: action, Export: action,
 				Transition: action, Archive: action, Restore: action, Delete: action, Recover: action, TeamWorkload: action},
 		}},
-		Fields: []SpaceField{{ID: "cost", Name: "成本", Kind: "number"}, {ID: "unrelated", Name: "其他字段", Kind: "text"}},
+		Fields: []ProjectField{{ID: "cost", Name: "成本", Kind: "number"}, {ID: "unrelated", Name: "其他字段", Kind: "text"}},
 	}
 	modules := []Module{{ID: "work", TypeID: "delivery", Name: "工作台", VisibleGroupIDs: groups}}
 	fromDefinition := permissionGroupUsageCollector{groupID: groupID}

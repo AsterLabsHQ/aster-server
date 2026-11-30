@@ -24,7 +24,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 		draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
 		must(t, err)
 		draft, err = repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
-			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: sampleSpaceConfiguration(),
+			Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: sampleProjectDefinition(),
 		})
 		must(t, err)
 		_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{

@@ -69,12 +69,12 @@ func (s *Store) ProjectRecordSchema(ctx context.Context, actor Principal, projec
 	return result, tx.Commit()
 }
 
-func projectRecordSchema(revision int64, types []Type, relations []Relation, definition *SpaceConfiguration, admin bool, groups []string) ProjectRecordSchema {
-	var spaceTypes map[string]SpaceType
-	var workflows map[string]SpaceWorkflow
+func projectRecordSchema(revision int64, types []Type, relations []Relation, definition *ProjectDefinition, admin bool, groups []string) ProjectRecordSchema {
+	var projectTypes map[string]ProjectWorkItemType
+	var workflows map[string]ProjectWorkflow
 	if definition != nil {
-		spaceTypes = indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
-		workflows = indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+		projectTypes = indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
+		workflows = indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	}
 	result := ProjectRecordSchema{ConfigRevision: revision,
 		Types: make([]RecordSchemaType, 0, len(types)), Relations: make([]Relation, 0, len(relations))}
@@ -108,12 +108,12 @@ func projectRecordSchema(revision int64, types []Type, relations []Relation, def
 			}
 			readable[field.ID] = true
 		}
-		spaceType := spaceTypes[kind.ID]
+		projectType := projectTypes[kind.ID]
 		if schedule := kind.OverallSchedule; schedule != nil && readable[schedule.DateRangeFieldID] && readable[schedule.EstimateFieldID] {
 			definition.OverallSchedule = cloneWorkItemOverallSchedule(schedule)
 		}
-		definition.Workflows, definition.DefaultWorkflowID = recordSchemaWorkflows(kind.Workflow, spaceType, workflows)
-		definition.WorkflowSelectionRules = visibleWorkflowSelectionRules(spaceType.WorkflowSelectionRules, readable)
+		definition.Workflows, definition.DefaultWorkflowID = recordSchemaWorkflows(kind.Workflow, projectType, workflows)
+		definition.WorkflowSelectionRules = visibleWorkflowSelectionRules(projectType.WorkflowSelectionRules, readable)
 		visibleFields[kind.ID] = readable
 		result.Types = append(result.Types, definition)
 	}
@@ -132,7 +132,7 @@ func visibleWorkflowSelectionRules(rules []WorkflowSelectionRule, readable map[s
 	}
 	var visible []WorkflowSelectionRule
 	for _, rule := range rules {
-		if !slices.ContainsFunc(rule.Conditions, func(condition SpaceFormCondition) bool { return !readable[condition.FieldID] }) {
+		if !slices.ContainsFunc(rule.Conditions, func(condition ProjectFormCondition) bool { return !readable[condition.FieldID] }) {
 			visible = append(visible, rule)
 		}
 	}
@@ -143,7 +143,7 @@ func matchesGroupIDs(active, required []string) bool {
 	return slices.ContainsFunc(required, func(id string) bool { return slices.Contains(active, id) })
 }
 
-func recordSchemaWorkflows(fallback *Workflow, kind SpaceType, workflows map[string]SpaceWorkflow) ([]RecordSchemaWorkflow, string) {
+func recordSchemaWorkflows(fallback *Workflow, kind ProjectWorkItemType, workflows map[string]ProjectWorkflow) ([]RecordSchemaWorkflow, string) {
 	definitions := make([]RecordSchemaWorkflow, 0, len(kind.WorkflowIDs))
 	var defaultID string
 	for _, id := range kind.WorkflowIDs {
@@ -152,7 +152,7 @@ func recordSchemaWorkflows(fallback *Workflow, kind SpaceType, workflows map[str
 			continue
 		}
 		definitions = append(definitions, RecordSchemaWorkflow{ID: id, Name: workflow.Name,
-			InitialStatusID: workflow.InitialStatusID, Statuses: spaceList(workflow.Statuses)})
+			InitialStatusID: workflow.InitialStatusID, Statuses: sliceOrEmpty(workflow.Statuses)})
 		if id == kind.DefaultWorkflowID {
 			defaultID = id
 		}
@@ -161,7 +161,7 @@ func recordSchemaWorkflows(fallback *Workflow, kind SpaceType, workflows map[str
 		if fallback == nil {
 			fallback = defaultWorkflow()
 		}
-		definitions = append(definitions, RecordSchemaWorkflow{InitialStatusID: fallback.InitialStatusID, Statuses: spaceList(fallback.Statuses)})
+		definitions = append(definitions, RecordSchemaWorkflow{InitialStatusID: fallback.InitialStatusID, Statuses: sliceOrEmpty(fallback.Statuses)})
 	}
 	return definitions, defaultID
 }

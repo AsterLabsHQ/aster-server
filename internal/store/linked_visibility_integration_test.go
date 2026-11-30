@@ -36,27 +36,27 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 			RelatedParticipants: []store.WorkItemRelatedParticipant{{RelationID: relation, Direction: "reverse", RoleIDs: roles}}}
 	}
 	max := 1
-	definitions := store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
-			{ID: "request", Key: "request", Name: "需求", RoleIDs: []string{"owner"}, FieldBindings: []store.SpaceFieldBinding{{FieldID: "private"}},
+	definitions := store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
+			{ID: "request", Key: "request", Name: "需求", RoleIDs: []string{"owner"}, FieldBindings: []store.ProjectFieldBinding{{FieldID: "private"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "private-request", Name: "保密需求组", Match: "all", GroupIDs: []string{group.ID},
 					Conditions: []store.WorkItemVisibilityCondition{{FieldID: "private", Operator: "equals", Value: json.RawMessage(`true`)}}}}},
 			{ID: "task", Key: "task", Name: "交付任务", VisibilityRules: []store.WorkItemVisibilityRule{relatedRule("request-owner", "request_tasks", "owner")}},
 			{ID: "test", Key: "test", Name: "测试用例", VisibilityRules: []store.WorkItemVisibilityRule{relatedRule("task-people", "task_tests")}},
 			{ID: "loop", Key: "loop", Name: "循环关系", VisibilityRules: []store.WorkItemVisibilityRule{relatedRule("recursive", "loops")}},
 		},
-		Fields: []store.SpaceField{{ID: "private", Key: "private", Name: "保密", Kind: "boolean"}},
-		Roles:  []store.SpaceRole{{ID: "owner", Key: "owner", Name: "需求负责人", Multiple: true}},
+		Fields: []store.ProjectField{{ID: "private", Key: "private", Name: "保密", Kind: "boolean"}},
+		Roles:  []store.ProjectRoleDefinition{{ID: "owner", Key: "owner", Name: "需求负责人", Multiple: true}},
 		Relations: []store.Relation{
 			{ID: "request_tasks", Name: "交付任务", ReverseName: "所属需求", SourceTypeID: "request", TargetTypeID: "task", TargetMax: &max},
 			{ID: "task_tests", Name: "测试覆盖", ReverseName: "覆盖任务", SourceTypeID: "task", TargetTypeID: "test"},
 			{ID: "loops", Name: "后续", ReverseName: "前序", SourceTypeID: "loop", TargetTypeID: "loop"},
 		},
-		Rollups: []store.SpaceRollup{{ID: "task-count", Name: "交付任务数", SourceTypeID: "request", Operation: "count",
-			Path: []store.SpaceRollupHop{{RelationID: "request_tasks", Direction: "forward"}}}},
+		Rollups: []store.ProjectRollup{{ID: "task-count", Name: "交付任务数", SourceTypeID: "request", Operation: "count",
+			Path: []store.ProjectRollupHop{{RelationID: "request_tasks", Direction: "forward"}}}},
 	}
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions,
+		DraftRevision: 1, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})

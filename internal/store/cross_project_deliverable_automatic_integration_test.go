@@ -16,14 +16,14 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 		{ID: "todo", Name: "待办", Category: "todo"}, {ID: "active", Name: "进行中", Category: "in_progress"},
 		{ID: "done", Name: "完成", Category: "done"},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1,
-		Types: []store.SpaceType{
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{Revision: 1,
+		Types: []store.ProjectWorkItemType{
 			{ID: "review", Key: "review", Name: "验收", DefaultWorkflowID: "review-flow", WorkflowIDs: []string{"review-flow"}},
 			{ID: "proof", Key: "proof", Name: "交付物"}, {ID: "task", Key: "task", Name: "任务", IsTask: true},
-		}, Workflows: []store.SpaceWorkflow{{ID: "review-flow", Key: "review-flow", Name: "验收流程", InitialStatusID: "todo", Statuses: statuses,
-			NodeFlow: &store.SpaceNodeFlow{StartNodeID: "verify", InProgressStatusID: "active", CompletedStatusID: "done",
-				Nodes: []store.SpaceWorkflowNode{{ID: "verify", Name: "验证", Completion: "automatic", AutoCompleteOnDeliverables: true,
-					PlanDeliverables: &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{
+		}, Workflows: []store.ProjectWorkflow{{ID: "review-flow", Key: "review-flow", Name: "验收流程", InitialStatusID: "todo", Statuses: statuses,
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: "verify", InProgressStatusID: "active", CompletedStatusID: "done",
+				Nodes: []store.ProjectWorkflowNode{{ID: "verify", Name: "验证", Completion: "automatic", AutoCompleteOnDeliverables: true,
+					PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
 						{ID: "acceptance-proof", TargetTypeID: "proof", Title: "验收材料", RequireCompletion: true},
 					}}}}},
 		}},

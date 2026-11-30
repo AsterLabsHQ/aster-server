@@ -16,18 +16,18 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "来源条件空间")
 	must(t, err)
 	peer := createLinkTestProject(t, repo, admin, "来源条件对端")
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	draft.Fields = append(draft.Fields,
-		store.SpaceField{ID: "platform", Key: "platform", Name: "涉及端", Kind: "select",
+		store.ProjectField{ID: "platform", Key: "platform", Name: "涉及端", Kind: "select",
 			Options: []store.Option{{ID: "ios", Label: "iOS"}, {ID: "android", Label: "Android"}}},
-		store.SpaceField{ID: "internal-route", Key: "internal-route", Name: "内部路线", Kind: "text"},
+		store.ProjectField{ID: "internal-route", Key: "internal-route", Name: "内部路线", Kind: "text"},
 	)
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "platform"}, store.SpaceFieldBinding{FieldID: "internal-route", ReadRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: "platform"}, store.ProjectFieldBinding{FieldID: "internal-route", ReadRoleIDs: []string{"qa"}},
 	)
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
+	release := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "来源条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
@@ -87,18 +87,18 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 		t.Fatalf("source rules failed canonical persistence: %+v", ordered)
 	}
 
-	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i, binding := range draft.Types[0].FieldBindings {
 		if binding.FieldID == "platform" {
 			draft.Types[0].FieldBindings[i].ReadRoleIDs = []string{"qa"}
 		}
 	}
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
+	newRelease := publishDefinitionFixture(t, repo, admin, space.ID, draft)
 	if !hasField(read().Options[0].SourceCandidateFields, "platform") {
 		t.Fatal("published but unadopted configuration changed the source catalogue")
 	}
-	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, newRelease.Revision)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, saved.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	adopted := read()
 	if hasField(adopted.Options[0].SourceCandidateFields, "platform") || !reflect.DeepEqual(adopted.Bindings[0].CandidateScope, want) {

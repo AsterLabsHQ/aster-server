@@ -45,14 +45,14 @@ func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Princ
 		LEFT JOIN space_effective_members s ON (s.tenant_id,s.space_id,s.member_id)=(p.tenant_id,p.space_id,tm.id)
 		WHERE (p.tenant_id,p.id)=($1,$2) AND project_scope_is_active(p.tenant_id,p.id)
 		AND (m.role IS NOT NULL OR s.role = 'admin')`
-	var spaceID, spaceRole string
+	var spaceID, projectRole string
 	read := func(lock bool) error {
 		statement := query
 		if lock {
 			statement += " FOR UPDATE OF p"
 		}
 		err := tx.QueryRowContext(ctx, statement, principal.TenantID, projectID, principal.MemberID).
-			Scan(&revision, &spaceID, &memberRole, &spaceRole)
+			Scan(&revision, &spaceID, &memberRole, &projectRole)
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing("project_not_found", "项目不存在或无法访问")
 		}
@@ -65,7 +65,7 @@ func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Princ
 		if err := read(false); err != nil {
 			return 0, "", err
 		}
-		if memberRole != "admin" && spaceRole == "admin" {
+		if memberRole != "admin" && projectRole == "admin" {
 			// Hold the home space after the project to serialize changes to
 			// effective space membership with this mutation.
 			if err := tx.QueryRowContext(ctx, `SELECT id FROM spaces WHERE (tenant_id,id)=($1,$2) FOR UPDATE`,
@@ -77,7 +77,7 @@ func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Princ
 			}
 		}
 	}
-	if memberRole != "admin" && spaceRole != "admin" {
+	if memberRole != "admin" && projectRole != "admin" {
 		return 0, "", &Error{Code: "project_admin_required", Message: "需要项目或空间管理员权限", Status: 403}
 	}
 	return revision, memberRole, nil

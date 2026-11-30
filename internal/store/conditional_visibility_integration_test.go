@@ -39,11 +39,11 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		Name: "镜头与资产访问模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
-	definitions := store.SpaceConfiguration{
+	definitions := store.ProjectDefinition{
 		Revision: 1,
-		Types: []store.SpaceType{
+		Types: []store.ProjectWorkItemType{
 			{ID: "shot", Key: "shot", Name: "镜头"},
-			{ID: "asset", Key: "asset", Name: "资产", FieldBindings: []store.SpaceFieldBinding{{FieldID: "audience"}, {FieldID: "review"}, {FieldID: "department"}},
+			{ID: "asset", Key: "asset", Name: "资产", FieldBindings: []store.ProjectFieldBinding{{FieldID: "audience"}, {FieldID: "review"}, {FieldID: "department"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{
 					{ID: "private", Name: "内部资产给参与者和财务组", Match: "all", Participants: true, GroupIDs: []string{finance.ID},
 						Conditions: []store.WorkItemVisibilityCondition{{FieldID: "audience", Operator: "equals", Value: json.RawMessage(`"internal"`)}}},
@@ -54,23 +54,23 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 						Conditions: []store.WorkItemVisibilityCondition{{FieldID: "audience", Operator: "is_empty"}}},
 				}},
 		},
-		Fields: []store.SpaceField{
+		Fields: []store.ProjectField{
 			{ID: "audience", Key: "audience", Name: "保密等级", Kind: "select", Options: []store.Option{{ID: "shared", Label: "共享"}, {ID: "internal", Label: "内部"}}},
 			{ID: "review", Key: "review", Name: "送审", Kind: "boolean"}, {ID: "department", Key: "department", Name: "部门", Kind: "text"},
 		},
 		Relations: []store.Relation{{ID: "uses", Name: "使用资产", ReverseName: "使用镜头", SourceTypeID: "shot", TargetTypeID: "asset"}},
-		Rollups: []store.SpaceRollup{{ID: "asset-count", Name: "可见资产数量", SourceTypeID: "shot", Operation: "count",
-			Path: []store.SpaceRollupHop{{RelationID: "uses", Direction: "forward"}}}},
+		Rollups: []store.ProjectRollup{{ID: "asset-count", Name: "可见资产数量", SourceTypeID: "shot", Operation: "count",
+			Path: []store.ProjectRollupHop{{RelationID: "uses", Direction: "forward"}}}},
 	}
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions,
+		DraftRevision: 1, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	definitions.Types[1].VisibilityRules[0].Conditions[0].Value = json.RawMessage(`"retired-option"`)
 	invalidDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: draft.DraftRevision, Name: template.Name, SpaceConfiguration: &definitions,
+		DraftRevision: draft.DraftRevision, Name: template.Name, Definition: &definitions,
 	})
 	must(t, err)
 	validation, err := repo.ValidateTemplateDraftPublication(ctx, admin, template.ID, invalidDraft.DraftRevision)

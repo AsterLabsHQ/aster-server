@@ -19,24 +19,24 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	const proofColumnID, proofFieldID = "approval-proof", "proof-id"
 	publicFilter := store.CrossSpaceRelatedViewFilter{FieldKey: "peer-ready", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
 	privateFilter := store.CrossSpaceRelatedViewFilter{FieldKey: "peer-review", FieldKind: "boolean", Operator: "eq", Value: json.RawMessage(`true`)}
-	leftConfig, rightConfig := sampleSpaceConfiguration(), sampleSpaceConfiguration()
+	leftConfig, rightConfig := sampleProjectDefinition(), sampleProjectDefinition()
 	leftConfig.Revision, rightConfig.Revision = 1, 1
 	leftConfig.Types[0].DetailFormID = "bug-detail"
-	leftConfig.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: slotID, Name: "发版事项", Contexts: []string{"detail"}}}
-	leftConfig.Forms = append(leftConfig.Forms, crossSpaceViewDetailForm("bug-detail", store.SpaceDetailRelatedView{
+	leftConfig.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{{ID: slotID, Name: "发版事项", Contexts: []string{"detail"}}}
+	leftConfig.Forms = append(leftConfig.Forms, crossSpaceViewDetailForm("bug-detail", store.ProjectDetailRelatedView{
 		ID: viewID, Name: "发版视图",
-		Columns: []store.SpaceRelatedViewColumn{{Kind: "title"}, {
+		Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}, {
 			Kind: "field", ID: proofColumnID, Name: "发版凭证", FieldKind: "boolean",
-			Mappings: []store.SpaceRelatedViewColumnMapping{
+			Mappings: []store.ProjectRelatedViewColumnMapping{
 				{SourceID: "public", FieldKey: "peer-proof"}, {SourceID: "private", FieldKey: "peer-proof"},
 				{SourceID: "plans", FieldKey: "peer-proof"},
 			},
 		}},
-		Collaborators: &store.SpaceRelatedViewCollaborators{},
+		Collaborators: &store.ProjectRelatedViewCollaborators{},
 		DefaultOperations: &store.RecordRelatedViewOperations{Filter: &store.RecordQueryFilter{
 			FieldID: proofColumnID, Operator: "eq", Value: json.RawMessage(`true`),
 		}},
-		Sources: []store.SpaceDetailRelatedViewSource{
+		Sources: []store.ProjectDetailRelatedViewSource{
 			{ID: "public", Name: "可发布", CrossSpaceFieldID: slotID, CrossSpaceFilter: &store.CrossSpaceRelatedViewFilter{All: []store.CrossSpaceRelatedViewFilter{
 				publicFilter, {Any: []store.CrossSpaceRelatedViewFilter{publicFilter, privateFilter}},
 			}}},
@@ -45,20 +45,20 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		},
 	}))
 	rightConfig.Fields = append(rightConfig.Fields,
-		store.SpaceField{ID: "ready-id", Key: "peer-ready", Name: "可发布", Kind: "boolean"},
-		store.SpaceField{ID: "review-id", Key: "peer-review", Name: "内部评审", Kind: "boolean"},
-		store.SpaceField{ID: proofFieldID, Key: "peer-proof", Name: "发版凭证", Kind: "boolean"},
+		store.ProjectField{ID: "ready-id", Key: "peer-ready", Name: "可发布", Kind: "boolean"},
+		store.ProjectField{ID: "review-id", Key: "peer-review", Name: "内部评审", Kind: "boolean"},
+		store.ProjectField{ID: proofFieldID, Key: "peer-proof", Name: "发版凭证", Kind: "boolean"},
 	)
 	rightConfig.Types[0].FieldBindings = append(rightConfig.Types[0].FieldBindings,
-		store.SpaceFieldBinding{FieldID: "ready-id", DefaultValue: json.RawMessage(`true`)},
-		store.SpaceFieldBinding{FieldID: "review-id", DefaultValue: json.RawMessage(`true`), ReadRoleIDs: []string{"qa"}},
-		store.SpaceFieldBinding{FieldID: proofFieldID, DefaultValue: json.RawMessage(`true`)},
+		store.ProjectFieldBinding{FieldID: "ready-id", DefaultValue: json.RawMessage(`true`)},
+		store.ProjectFieldBinding{FieldID: "review-id", DefaultValue: json.RawMessage(`true`), ReadRoleIDs: []string{"qa"}},
+		store.ProjectFieldBinding{FieldID: proofFieldID, DefaultValue: json.RawMessage(`true`)},
 	)
-	project := func(name string, config store.SpaceConfiguration) store.Project {
+	project := func(name string, config store.ProjectDefinition) store.Project {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
-		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 		item, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, item.ID, editor.MemberID, "editor")

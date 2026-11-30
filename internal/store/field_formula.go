@@ -181,7 +181,7 @@ func walkFormulaRollups(node FormulaExpression, visit func(formulaRollupRef) boo
 	return true
 }
 
-func typeFormulaExpression(node FormulaExpression, fields map[string]Field, rollups map[string]SpaceRollup, typeID string) (string, error) {
+func typeFormulaExpression(node FormulaExpression, fields map[string]Field, rollups map[string]ProjectRollup, typeID string) (string, error) {
 	switch node.Op {
 	case "field":
 		if field, ok := fields[node.FieldID]; ok {
@@ -271,7 +271,7 @@ func validateFormulaFields(fields []Field, visit func(Field, error) bool) {
 	validateFormulaFieldsWithRollups(fields, nil, "", visit)
 }
 
-func validateFormulaFieldsWithRollups(fields []Field, rollups map[string]SpaceRollup, typeID string, visit func(Field, error) bool) {
+func validateFormulaFieldsWithRollups(fields []Field, rollups map[string]ProjectRollup, typeID string, visit func(Field, error) bool) {
 	byID := indexBy(fields, func(field Field) string { return field.ID })
 	depths := make(map[string]int)
 	active := make(map[string]bool)

@@ -24,23 +24,23 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, owner, "批量修改验收")
 	must(t, err)
-	definition := store.SpaceConfiguration{Revision: 1,
-		Fields: []store.SpaceField{{ID: "notes", Key: "notes", Name: "备注", Kind: "text"},
+	definition := store.ProjectDefinition{Revision: 1,
+		Fields: []store.ProjectField{{ID: "notes", Key: "notes", Name: "备注", Kind: "text"},
 			{ID: "guarded", Key: "guarded", Name: "依赖关联授权", Kind: "boolean"}},
-		Types: []store.SpaceType{
-			{ID: "story", Key: "story", Name: "需求", FieldBindings: []store.SpaceFieldBinding{{FieldID: "notes"}},
+		Types: []store.ProjectWorkItemType{
+			{ID: "story", Key: "story", Name: "需求", FieldBindings: []store.ProjectFieldBinding{{FieldID: "notes"}},
 				ActionPolicy: &store.WorkItemActionPolicy{BatchUpdate: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}},
 			{ID: "private", Key: "private", Name: "私有任务", Visibility: "participants"},
 			{ID: "sensitive", Key: "sensitive", Name: "敏感任务",
-				FieldBindings: []store.SpaceFieldBinding{{FieldID: "notes", WriteGroupIDs: []string{group.ID}}}},
-			{ID: "linked", Key: "linked", Name: "关联项", FieldBindings: []store.SpaceFieldBinding{{FieldID: "guarded"}},
+				FieldBindings: []store.ProjectFieldBinding{{FieldID: "notes", WriteGroupIDs: []string{group.ID}}}},
+			{ID: "linked", Key: "linked", Name: "关联项", FieldBindings: []store.ProjectFieldBinding{{FieldID: "guarded"}},
 				VisibilityRules: []store.WorkItemVisibilityRule{{ID: "peer-scope", Name: "关联参与人", Match: "all",
 					Conditions:          []store.WorkItemVisibilityCondition{{FieldID: "guarded", Operator: "equals", Value: json.RawMessage(`true`)}},
 					RelatedParticipants: []store.WorkItemRelatedParticipant{{RelationID: "anchor", Direction: "forward"}}}}},
 		},
 		Relations: []store.Relation{{ID: "anchor", Name: "权限来源", ReverseName: "授权对象", SourceTypeID: "linked", TargetTypeID: "linked"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, definition)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量修改验收项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, ordinary} {

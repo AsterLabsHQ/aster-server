@@ -17,12 +17,12 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	space, err := repo.CreateSpace(ctx, admin, "流程升级交付物")
 	must(t, err)
 	configuration := nodeFlowConfiguration()
-	configuration.Types = append(configuration.Types, store.SpaceType{ID: "artifact", Key: "artifact", Name: "验收交付物"})
+	configuration.Types = append(configuration.Types, store.ProjectWorkItemType{ID: "artifact", Key: "artifact", Name: "验收交付物"})
 	intake := &configuration.Workflows[0].NodeFlow.Nodes[0]
-	intake.PlanDeliverables = &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{{
+	intake.PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 		ID: "evidence", TargetTypeID: "artifact", Title: "原验收交付物",
 	}}}
-	v1 := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	v1 := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "流程升级交付物", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "可升级工作项", TypeID: "delivery",
@@ -47,12 +47,12 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	originalDeliverable := readIntakeDeliverable()
 	before, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	draft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	binding := &draft.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0]
 	binding.Title, binding.RequireCompletion = "新版必需验收交付物", true
-	v2 := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
+	v2 := publishDefinitionFixture(t, repo, admin, space.ID, draft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
 	must(t, err)
 
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,

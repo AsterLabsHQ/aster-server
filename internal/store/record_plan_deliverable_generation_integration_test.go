@@ -20,26 +20,26 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	must(t, err)
 
 	configuration := nodeFlowConfiguration()
-	configuration.Fields = append(configuration.Fields, store.SpaceField{ID: "review-kind", Key: "review_kind", Name: "评审类别", Kind: "text"})
+	configuration.Fields = append(configuration.Fields, store.ProjectField{ID: "review-kind", Key: "review_kind", Name: "评审类别", Kind: "text"})
 	configuration.Types = append(configuration.Types,
-		store.SpaceType{ID: "task", Key: "task", Name: "任务", IsTask: true, PlanDeliverables: &store.SpacePlanDeliverables{
-			Generate: []store.SpacePlanDeliverableGeneration{{ID: "task-package", TargetTypeID: "artifact", WorkflowID: "artifact-review", Title: "任务送审包"}},
+		store.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true, PlanDeliverables: &store.ProjectPlanDeliverables{
+			Generate: []store.ProjectPlanDeliverableGeneration{{ID: "task-package", TargetTypeID: "artifact", WorkflowID: "artifact-review", Title: "任务送审包"}},
 		}},
-		store.SpaceType{ID: "artifact", Key: "artifact", Name: "交付件", WorkflowIDs: []string{"artifact-review"}, DefaultWorkflowID: "artifact-review",
-			FieldBindings: []store.SpaceFieldBinding{{FieldID: "review-kind", Required: true, DefaultValue: json.RawMessage(`"质检审查"`)}},
+		store.ProjectWorkItemType{ID: "artifact", Key: "artifact", Name: "交付件", WorkflowIDs: []string{"artifact-review"}, DefaultWorkflowID: "artifact-review",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "review-kind", Required: true, DefaultValue: json.RawMessage(`"质检审查"`)}},
 			ActionPolicy:  &store.WorkItemActionPolicy{Create: &store.WorkItemActionRule{}},
 		})
-	configuration.Workflows = append(configuration.Workflows, store.SpaceWorkflow{ID: "artifact-review", Key: "artifact_review", Name: "交付件评审",
+	configuration.Workflows = append(configuration.Workflows, store.ProjectWorkflow{ID: "artifact-review", Key: "artifact_review", Name: "交付件评审",
 		InitialStatusID: "pending", Statuses: []store.WorkflowStatus{
 			{ID: "pending", Name: "待审批", Category: "todo"}, {ID: "accepted", Name: "已通过", Category: "done"},
-		}, Transitions: []store.SpaceWorkflowTransition{{From: "pending", To: "accepted"}},
+		}, Transitions: []store.ProjectWorkflowTransition{{From: "pending", To: "accepted"}},
 	})
 	intake := &configuration.Workflows[0].NodeFlow.Nodes[0]
 	intake.Restricted = true
-	intake.PlanDeliverables = &store.SpacePlanDeliverables{Generate: []store.SpacePlanDeliverableGeneration{{
+	intake.PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 		ID: "node-package", TargetTypeID: "artifact", WorkflowID: "artifact-review", Title: "节点送审包",
 	}}}
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, configuration)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物生成项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
@@ -165,11 +165,11 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 		t.Fatalf("plan did not project the artifact's current independent workflow status: %+v", completed)
 	}
 
-	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
+	nextDraft, err := definitionFixtureDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0].Title = "新版节点送审包"
-	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
-	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, nextDraft)
+	adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	previous := rowFor(planFor(admin), nodeRowID).GeneratedDeliverables
 	if len(previous) != 1 || previous[0] != nodeArtifact {

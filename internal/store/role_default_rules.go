@@ -11,12 +11,12 @@ const (
 )
 
 type RoleDefaultRule struct {
-	ID              string               `json:"id"`
-	RoleID          string               `json:"roleId"`
-	BindingKey      string               `json:"bindingKey"`
-	WorkflowID      string               `json:"workflowId,omitempty"`
-	BusinessLineKey string               `json:"businessLineKey,omitempty"`
-	Conditions      []SpaceFormCondition `json:"conditions,omitempty"`
+	ID              string                 `json:"id"`
+	RoleID          string                 `json:"roleId"`
+	BindingKey      string                 `json:"bindingKey"`
+	WorkflowID      string                 `json:"workflowId,omitempty"`
+	BusinessLineKey string                 `json:"businessLineKey,omitempty"`
+	Conditions      []ProjectFormCondition `json:"conditions,omitempty"`
 }
 
 func normalizeRoleDefaultRules(rules []RoleDefaultRule) error {
@@ -60,7 +60,7 @@ func invalidRoleDefaultBusinessLineMode() error {
 	return invalid("invalid_role_default_business_line_mode", "默认人员的业务线规则须使用已绑定角色。只有多人角色可选择合并人员")
 }
 
-func validateRoleDefaultRule(rule RoleDefaultRule, kind SpaceType, fields map[string]SpaceField, workflows map[string]SpaceWorkflow, bound, restricted, roles map[string]bool) error {
+func validateRoleDefaultRule(rule RoleDefaultRule, kind ProjectWorkItemType, fields map[string]ProjectField, workflows map[string]ProjectWorkflow, bound, restricted, roles map[string]bool) error {
 	if !roles[rule.RoleID] {
 		return invalid("invalid_role_default_rule", "角色默认人员规则须使用此工作项类型已绑定的角色")
 	}
@@ -68,7 +68,7 @@ func validateRoleDefaultRule(rule RoleDefaultRule, kind SpaceType, fields map[st
 		return invalid("invalid_role_default_rule", "角色默认人员规则须使用此工作项类型已绑定的流程")
 	}
 	for _, condition := range rule.Conditions {
-		if err := validateSpaceFormCondition(&condition, fields, bound, restricted); err != nil {
+		if err := validateProjectFormCondition(&condition, fields, bound, restricted); err != nil {
 			return invalid("invalid_role_default_condition", "角色默认人员规则须使用此工作项类型公开可读的布尔或单选字段及有效选项")
 		}
 	}
@@ -79,8 +79,8 @@ func rewriteRoleDefaultRules(rules []RoleDefaultRule, rewrite func(kind, id stri
 	result := slices.Clone(rules)
 	for i := range result {
 		rule := &result[i]
-		rule.RoleID = rewrite(spaceDefinitionRole, rule.RoleID)
-		rule.WorkflowID = rewrite(spaceDefinitionWorkflow, rule.WorkflowID)
+		rule.RoleID = rewrite(projectDefinitionRole, rule.RoleID)
+		rule.WorkflowID = rewrite(projectDefinitionWorkflow, rule.WorkflowID)
 		rule.Conditions = rewriteRuleFieldConditions(rule.Conditions, rewrite)
 	}
 	return result
@@ -92,7 +92,7 @@ func rewriteRoleDefaultBusinessLineModes(modes map[string]string, rewrite func(k
 	}
 	result := make(map[string]string, len(modes))
 	for _, roleID := range slices.Sorted(maps.Keys(modes)) {
-		result[rewrite(spaceDefinitionRole, roleID)] = modes[roleID]
+		result[rewrite(projectDefinitionRole, roleID)] = modes[roleID]
 	}
 	return result
 }

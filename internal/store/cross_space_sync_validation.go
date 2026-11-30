@@ -32,7 +32,7 @@ func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 		return crossSpaceSyncCatalog{}, err
 	}
 	catalog := crossSpaceSyncCatalog{revision: revision}
-	workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	workflows := indexBy(definition.Workflows, func(workflow ProjectWorkflow) string { return workflow.ID })
 	for _, id := range kind.WorkflowIDs {
 		if len(endpoint.WorkflowIDs) > 0 && !slices.Contains(endpoint.WorkflowIDs, id) {
 			continue
@@ -41,7 +41,7 @@ func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 			catalog.workflows = append(catalog.workflows, CrossSpaceSyncWorkflow{ID: id, Name: workflow.Name})
 		}
 	}
-	fields := indexBy(definition.Fields, func(field SpaceField) string { return field.ID })
+	fields := indexBy(definition.Fields, func(field ProjectField) string { return field.ID })
 	for _, binding := range kind.FieldBindings {
 		if binding.hasReadRestrictions() || len(binding.WriteRoleIDs) > 0 || len(binding.WriteGroupIDs) > 0 {
 			continue
@@ -56,7 +56,7 @@ func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 
 func resolveCrossSpaceSyncGrant(input CrossSpaceSyncGrantInput, catalog crossSpaceSyncCatalog) ([]string, []CrossSpaceSyncField, error) {
 	invalidGrant := invalid("invalid_cross_space_sync_grant", "请选择关系范围内的流程和本空间可同步的字段")
-	if len(input.WorkflowIDs) == 0 || !validSpaceIDs(input.WorkflowIDs, 80) || len(input.FieldIDs) == 0 || !validSpaceIDs(input.FieldIDs, 80) {
+	if len(input.WorkflowIDs) == 0 || !validDefinitionIDs(input.WorkflowIDs, 80) || len(input.FieldIDs) == 0 || !validDefinitionIDs(input.FieldIDs, 80) {
 		return nil, nil, invalidGrant
 	}
 	for _, id := range input.WorkflowIDs {

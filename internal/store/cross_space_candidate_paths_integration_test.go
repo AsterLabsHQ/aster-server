@@ -16,26 +16,26 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	sourceSpace, err := repo.CreateSpace(ctx, admin, "需求空间")
 	must(t, err)
-	draft := sampleSpaceConfiguration()
+	draft := sampleProjectDefinition()
 	draft.Revision = 1
-	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
+	draft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{
 		{ID: "roadmap", Name: "所属 Roadmap", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 		{ID: "iteration", Name: "迭代", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 		{ID: "secondary-roadmap", Name: "次级 Roadmap", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 	}
-	release := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, draft)
+	release := publishDefinitionFixture(t, repo, admin, sourceSpace.ID, draft)
 	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "需求", SpaceID: sourceSpace.ID}, release.Revision)
 	must(t, err)
 	roadmap := createLinkTestProject(t, repo, admin, "Roadmap 项目")
 	iterationSpace, err := repo.CreateSpace(ctx, admin, "迭代空间")
 	must(t, err)
-	iterationDraft := sampleSpaceConfiguration()
+	iterationDraft := sampleProjectDefinition()
 	iterationDraft.Revision = 1
-	iterationDraft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
+	iterationDraft.Types[0].CrossSpaceFields = []store.ProjectCrossSpaceFieldDefinition{
 		{ID: "demand", Name: "所属需求", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 	}
-	iterationRelease := publishAccessPolicyRelease(t, repo, admin, iterationSpace.ID, iterationDraft)
+	iterationRelease := publishDefinitionFixture(t, repo, admin, iterationSpace.ID, iterationDraft)
 	iteration, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
 		Name: "迭代项目", SpaceID: iterationSpace.ID}, iterationRelease.Revision)
 	must(t, err)
@@ -280,11 +280,11 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	privateDraft, err := spaceDefinitionDraft(ctx, repo, admin, roadmap.SpaceID)
+	privateDraft, err := definitionFixtureDraft(ctx, repo, admin, roadmap.SpaceID)
 	must(t, err)
 	privateDraft.Types[0].Visibility = "participants"
-	privateRelease := publishAccessPolicyRelease(t, repo, admin, roadmap.SpaceID, privateDraft)
-	_, err = adoptDefinition(ctx, repo, admin, roadmap.ID, 1, privateRelease.Revision)
+	privateRelease := publishDefinitionFixture(t, repo, admin, roadmap.SpaceID, privateDraft)
+	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, roadmap.ID, 1, privateRelease.Revision)
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	_, err = link(app, main, source, badAnchor, iteration, second)

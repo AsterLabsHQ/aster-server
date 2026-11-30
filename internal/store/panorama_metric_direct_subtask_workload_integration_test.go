@@ -28,19 +28,19 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	config := nodeFlowConfiguration()
 	teamPolicy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
 	config.Types = append(config.Types,
-		store.SpaceType{ID: "hidden-parent", Key: "hidden-parent", Name: "仅参与人可见的父项", Visibility: "participants"},
-		store.SpaceType{ID: "visible-task", Key: "visible-task", Name: "可汇总的普通任务", IsTask: true, ActionPolicy: teamPolicy},
-		store.SpaceType{ID: "hidden-task", Key: "hidden-task", Name: "保密任务", IsTask: true, Visibility: "participants", ActionPolicy: teamPolicy},
-		store.SpaceType{ID: "assignee-task", Key: "assignee-task", Name: "执行者可汇总", IsTask: true,
+		store.ProjectWorkItemType{ID: "hidden-parent", Key: "hidden-parent", Name: "仅参与人可见的父项", Visibility: "participants"},
+		store.ProjectWorkItemType{ID: "visible-task", Key: "visible-task", Name: "可汇总的普通任务", IsTask: true, ActionPolicy: teamPolicy},
+		store.ProjectWorkItemType{ID: "hidden-task", Key: "hidden-task", Name: "保密任务", IsTask: true, Visibility: "participants", ActionPolicy: teamPolicy},
+		store.ProjectWorkItemType{ID: "assignee-task", Key: "assignee-task", Name: "执行者可汇总", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{Assignees: true}}},
-		store.SpaceType{ID: "editor-task", Key: "editor-task", Name: "编辑者可汇总", IsTask: true,
+		store.ProjectWorkItemType{ID: "editor-task", Key: "editor-task", Name: "编辑者可汇总", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{ProjectEditors: true}}},
-		store.SpaceType{ID: "creator-task", Key: "creator-task", Name: "创建者可汇总", IsTask: true,
+		store.ProjectWorkItemType{ID: "creator-task", Key: "creator-task", Name: "创建者可汇总", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{Creator: true}}},
-		store.SpaceType{ID: "role-task", Key: "role-task", Name: "指定角色可汇总", IsTask: true, RoleIDs: []string{"lead"},
+		store.ProjectWorkItemType{ID: "role-task", Key: "role-task", Name: "指定角色可汇总", IsTask: true, RoleIDs: []string{"lead"},
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{RoleIDs: []string{"lead"}}}},
-		store.SpaceType{ID: "own-task", Key: "own-task", Name: "仅个人排期的任务", IsTask: true})
-	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
+		store.ProjectWorkItemType{ID: "own-task", Key: "own-task", Name: "仅个人排期的任务", IsTask: true})
+	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
 		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)

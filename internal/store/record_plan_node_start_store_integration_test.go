@@ -23,7 +23,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	alternate := config.Workflows[1]
 	alternate.ID, alternate.Key, alternate.Name = "alternate-issue", "alternate-issue", "替换流程"
 	config.Workflows = append(config.Workflows, alternate)
-	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
+	release := publishDefinitionFixture(t, repo, owner, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点开始依赖项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
