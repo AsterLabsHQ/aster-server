@@ -156,3 +156,19 @@ func TestLinkReplacementRouteAndIdempotencyHeader(t *testing.T) {
 		t.Fatalf("replacement did not forward authorized inputs: %+v", data)
 	}
 }
+
+func TestHierarchyReplacementRoutePassesBothRelations(t *testing.T) {
+	data := &recordLinksHTTPTestStore{}
+	server := testServer(t, data)
+	const path = "/open/v1/projects/project/links/new-hierarchy:replace"
+	const body = `{"direction":"inbound","anchorId":"child","previousId":"old-parent","previousRelationId":"old-hierarchy","replacementId":"new-parent","expectedConfigRevision":2}`
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || data.replacementRelation != "new-hierarchy" ||
+		data.replacement.PreviousRelationID != "old-hierarchy" || data.replacement.Direction != "inbound" {
+		t.Fatalf("hierarchy replacement lost its relation or direction: HTTP %d, %+v", response.Code, data.replacement)
+	}
+}

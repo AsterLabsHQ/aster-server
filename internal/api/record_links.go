@@ -69,7 +69,7 @@ func (s service) createRecordLinkFromView(ctx kratoshttp.Context, actor store.Pr
 
 func (s service) replaceLink(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[store.ReplaceLinkInput](ctx, maxJSONBody, func(raw []byte) error {
-		return validateObjectProperties(raw, "direction", "anchorId", "previousId", "replacementId", "expectedConfigRevision")
+		return validateObjectProperties(raw, "direction", "anchorId", "previousId", "previousRelationId", "replacementId", "expectedConfigRevision")
 	})
 	if !ok {
 		return nil
@@ -77,17 +77,21 @@ func (s service) replaceLink(ctx kratoshttp.Context, actor store.Principal) erro
 	if input.ExpectedConfigRevision < 1 {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive project configuration revision")
 	}
+	vars := ctx.Vars()
+	relationID := vars.Get("relationId")
+	crossRelation := input.PreviousRelationID != "" && input.PreviousRelationID != relationID
 	if (input.Direction != "outbound" && input.Direction != "inbound") ||
+		(input.PreviousRelationID != "" && !validIdentifier(input.PreviousRelationID)) ||
+		(crossRelation && input.Direction != "inbound") || (!crossRelation && input.PreviousID == input.ReplacementID) ||
 		!validIdentifier(input.AnchorID) || !validIdentifier(input.PreviousID) || !validIdentifier(input.ReplacementID) ||
-		input.AnchorID == input.PreviousID || input.AnchorID == input.ReplacementID || input.PreviousID == input.ReplacementID {
-		return writeError(ctx, http.StatusBadRequest, "invalid_link_replacement", "supply a valid direction and distinct anchor, previous and replacement work items")
+		input.AnchorID == input.PreviousID || input.AnchorID == input.ReplacementID {
+		return writeError(ctx, http.StatusBadRequest, "invalid_link_replacement", "supply valid relations, direction and work items for the replacement")
 	}
 	key, ok := readIdempotencyKey(ctx)
 	if !ok {
 		return nil
 	}
-	vars := ctx.Vars()
-	result, err := s.storage.ReplaceLink(ctx, actor, vars.Get("projectId"), vars.Get("relationId"), input, key)
+	result, err := s.storage.ReplaceLink(ctx, actor, vars.Get("projectId"), relationID, input, key)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

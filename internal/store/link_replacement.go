@@ -9,6 +9,7 @@ type ReplaceLinkInput struct {
 	Direction              string `json:"direction"`
 	AnchorID               string `json:"anchorId"`
 	PreviousID             string `json:"previousId"`
+	PreviousRelationID     string `json:"previousRelationId,omitempty"`
 	ReplacementID          string `json:"replacementId"`
 	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
 }
@@ -20,8 +21,17 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 	if (input.Direction != recordLinkOutbound && input.Direction != recordLinkInbound) ||
 		!configIdentifier.MatchString(relationID) || !configIdentifier.MatchString(input.AnchorID) ||
 		!configIdentifier.MatchString(input.PreviousID) || !configIdentifier.MatchString(input.ReplacementID) ||
-		input.AnchorID == input.PreviousID || input.AnchorID == input.ReplacementID || input.PreviousID == input.ReplacementID {
-		return Link{}, invalid("invalid_link_replacement", "请选择有效关联方向和三条不同的工作项")
+		(input.PreviousRelationID != "" && !configIdentifier.MatchString(input.PreviousRelationID)) ||
+		input.AnchorID == input.PreviousID || input.AnchorID == input.ReplacementID {
+		return Link{}, invalid("invalid_link_replacement", "请选择有效关系、关联方向和工作项")
+	}
+	previousRelationID := input.PreviousRelationID
+	if previousRelationID == "" {
+		previousRelationID = relationID
+	}
+	crossRelation := previousRelationID != relationID
+	if (crossRelation && input.Direction != recordLinkInbound) || (!crossRelation && input.PreviousID == input.ReplacementID) {
+		return Link{}, invalid("invalid_link_replacement", "跨关系替换仅适用于更换父项，同关系替换须选择不同工作项")
 	}
 	var digest [32]byte
 	if key != "" {
@@ -34,7 +44,7 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 			return Link{}, err
 		}
 	}
-	previous := Link{RelationID: relationID, SourceID: input.AnchorID, TargetID: input.PreviousID}
+	previous := Link{RelationID: previousRelationID, SourceID: input.AnchorID, TargetID: input.PreviousID}
 	replacement := Link{RelationID: relationID, SourceID: input.AnchorID, TargetID: input.ReplacementID}
 	outbound := input.Direction == recordLinkOutbound
 	if !outbound {
@@ -61,16 +71,20 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		if input.ExpectedConfigRevision != configRevision {
 			return conflict("stale_config_revision", "项目配置已更新，请重新读取关系后重试")
 		}
-		definition, err := validateLink(ctx, access, previous, false)
+		previousDefinition, err := validateLink(ctx, access, previous, false)
 		if err != nil {
 			return err
 		}
-		if _, err := validateLink(ctx, access, replacement, false); err != nil {
+		replacementDefinition, err := validateLink(ctx, access, replacement, false)
+		if err != nil {
 			return err
 		}
-		anchorMax := definition.SourceMax
+		if crossRelation && (!previousDefinition.Hierarchy || !replacementDefinition.Hierarchy) {
+			return invalid("invalid_hierarchy_replacement", "跨关系换父要求旧关系和新关系均为父子关系")
+		}
+		anchorMax := previousDefinition.SourceMax
 		if !outbound {
-			anchorMax = definition.TargetMax
+			anchorMax = previousDefinition.TargetMax
 		}
 		if anchorMax == nil || *anchorMax != 1 {
 			return invalid("relation_not_single_valued", "所选方向的关联必须限制为一个工作项")
@@ -85,7 +99,7 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		}
 		// Both endpoints were authorized before the old edge was removed. The
 		// gap between edges can temporarily remove an inherited permission.
-		replacementDefinition, err := validateLinkDefinition(ctx, access, replacement, true)
+		replacementDefinition, err = validateLinkDefinition(ctx, access, replacement, true)
 		if err != nil {
 			return err
 		}

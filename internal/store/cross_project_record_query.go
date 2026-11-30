@@ -188,6 +188,22 @@ func (s *Store) QueryRecordsAcrossProjects(ctx context.Context, actor Principal,
 	if err != nil {
 		return CrossProjectRecordQueryPage{}, err
 	}
+	admins := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		admins[project.access.projectID] = project.access.admin
+	}
+	scopes := make([]recordHierarchyScope, len(page.Items))
+	for i, item := range page.Items {
+		scopes[i] = recordHierarchyScope{projectID: item.ProjectID, recordID: item.ID, admin: admins[item.ProjectID]}
+	}
+	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, actor, scopes)
+	if err != nil {
+		return CrossProjectRecordQueryPage{}, err
+	}
+	for i, summary := range hierarchy {
+		item := &page.Items[i]
+		item.Parent, item.ChildCount = summary.parent, &summary.childCount
+	}
 	return page, tx.Commit()
 }
 

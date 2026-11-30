@@ -1,0 +1,130 @@
+package store_test
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, owner, "父子关系")
+	must(t, err)
+	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "父子关系", SpaceID: space.ID})
+	must(t, err)
+	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
+	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	one := 1
+	config, err := publishProjectDefinition(ctx, repo, owner, project.ID, store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
+			{ID: "issue", Key: "issue", Name: "事项"},
+			{ID: "private-parent", Key: "private-parent", Name: "受限父项", Visibility: "participants"},
+		},
+		Relations: []store.Relation{
+			{ID: "issue-child", Name: "子项", ReverseName: "父项", SourceTypeID: "issue", TargetTypeID: "issue",
+				TargetMax: &one, Hierarchy: true},
+			{ID: "private-child", Name: "下属事项", ReverseName: "受限父项", SourceTypeID: "private-parent", TargetTypeID: "issue",
+				TargetMax: &one, Hierarchy: true},
+		},
+	})
+	must(t, err)
+	create := func(kind, title string) store.Record {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
+		must(t, err)
+		return item
+	}
+	link := func(relation string, parent, child store.Record) store.Link {
+		return store.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}
+	}
+	add := func(edge store.Link) {
+		t.Helper()
+		_, err := repo.CreateLink(ctx, owner, project.ID, edge)
+		must(t, err)
+	}
+	assertAbsent := func(edge store.Link) {
+		t.Helper()
+		var exists bool
+		must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_links
+			WHERE (tenant_id,project_id,relation_id,source_id,target_id)=($1,$2,$3,$4,$5))`,
+			owner.TenantID, project.ID, edge.RelationID, edge.SourceID, edge.TargetID).Scan(&exists))
+		if exists {
+			t.Fatalf("failed operation left a persisted link: %+v", edge)
+		}
+	}
+	chain := make([]store.Record, 12)
+	for i := range chain {
+		chain[i] = create("issue", fmt.Sprintf("事项 %d", i))
+		if i > 0 && i <= 10 {
+			add(link("issue-child", chain[i-1], chain[i]))
+		}
+	}
+	tooDeep := link("issue-child", chain[10], chain[11])
+	_, err = repo.CreateLink(ctx, owner, project.ID, tooDeep)
+	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_too_deep")
+	assertAbsent(tooDeep)
+
+	cycle := link("issue-child", chain[10], chain[0])
+	_, err = repo.CreateLink(ctx, owner, project.ID, cycle)
+	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_cycle")
+	assertAbsent(cycle)
+
+	hidden := create("private-parent", "受限父项")
+	secondParent := link("private-child", hidden, chain[1])
+	_, err = repo.CreateLink(ctx, owner, project.ID, secondParent)
+	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
+	assertAbsent(secondParent)
+	add(link("issue-child", chain[0], chain[1]))
+
+	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+		TypeID: "issue", Title: "两条初始父链",
+		InitialLinks: []store.CreateRecordInitialLink{
+			{RelationID: "issue-child", Direction: "reverse", RecordID: chain[0].ID},
+			{RelationID: "private-child", Direction: "reverse", RecordID: hidden.ID},
+		},
+	}, "")
+	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_parent_exists")
+	var created int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records
+		WHERE (tenant_id,project_id,title)=($1,$2,'两条初始父链')`, owner.TenantID, project.ID).Scan(&created))
+	if created != 0 {
+		t.Fatal("an initial-link failure did not roll back record creation")
+	}
+
+	branch := create("issue", "待移动的子树")
+	leaf := create("issue", "子树的叶子")
+	old := link("private-child", hidden, branch)
+	add(old)
+	add(link("issue-child", branch, leaf))
+	request := store.ReplaceLinkInput{
+		Direction: "inbound", AnchorID: branch.ID, PreviousID: hidden.ID, PreviousRelationID: "private-child",
+		ReplacementID: chain[8].ID, ExpectedConfigRevision: config.Revision,
+	}
+	_, err = repo.ReplaceLink(ctx, editor, project.ID, "issue-child", request, "hidden-old-parent")
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "inbound", old)
+
+	request.ReplacementID = chain[9].ID
+	_, err = repo.ReplaceLink(ctx, owner, project.ID, "issue-child", request, "subtree-too-deep")
+	requireDomainError(t, err, http.StatusConflict, "record_hierarchy_too_deep")
+	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "inbound", old)
+
+	request.ReplacementID = chain[8].ID
+	want := link("issue-child", chain[8], branch)
+	for range 2 {
+		got, err := repo.ReplaceLink(ctx, owner, project.ID, "issue-child", request, "move-across-relations")
+		must(t, err)
+		if got != want {
+			t.Fatalf("cross-relation reparent returned %+v, want %+v", got, want)
+		}
+	}
+	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "inbound", want)
+	assertReplacementLinks(t, repo, owner, project.ID, branch.ID, "outbound", link("issue-child", branch, leaf))
+	assertAbsent(old)
+}

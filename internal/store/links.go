@@ -65,15 +65,23 @@ func insertRecordLink(ctx context.Context, access recordAccess, input Link, defi
 	if alreadyLinked {
 		return false, nil
 	}
+	if definition.Hierarchy {
+		if err := checkRecordHierarchyInsert(ctx, access, input); err != nil {
+			return false, err
+		}
+	}
 	if (definition.SourceMax != nil && sourceCount >= *definition.SourceMax) ||
 		(definition.TargetMax != nil && targetCount >= *definition.TargetMax) {
 		return false, conflict("relation_limit", "此关系的关联数量已达到上限")
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO record_links
-		(tenant_id, project_id, relation_id, source_type_id, target_type_id, source_id, target_id)
-		VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid)`,
+		(tenant_id, project_id, relation_id, source_type_id, target_type_id, source_id, target_id, hierarchy)
+		VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8)`,
 		tenantID, projectID, input.RelationID,
-		definition.SourceTypeID, definition.TargetTypeID, input.SourceID, input.TargetID)
+		definition.SourceTypeID, definition.TargetTypeID, input.SourceID, input.TargetID, definition.Hierarchy)
+	if isRecordHierarchyParentConflict(err) {
+		err = recordHierarchyParentConflict()
+	}
 	return err == nil, err
 }
 

@@ -2736,6 +2736,7 @@ CREATE TABLE record_links (
     target_type_id text NOT NULL,
     source_id uuid NOT NULL,
     target_id uuid NOT NULL,
+    hierarchy boolean NOT NULL DEFAULT false,
     CONSTRAINT record_links_check CHECK ((source_id <> target_id))
 );
 
@@ -3068,9 +3069,12 @@ CREATE TABLE relation_defs (
     target_option_id text,
     source_max integer,
     target_max integer,
+    hierarchy boolean NOT NULL DEFAULT false,
     CONSTRAINT relation_defs_check CHECK (((target_field_id IS NULL) = (target_option_id IS NULL))),
     CONSTRAINT relation_defs_source_max_check CHECK ((source_max > 0)),
-    CONSTRAINT relation_defs_target_max_check CHECK ((target_max > 0))
+    CONSTRAINT relation_defs_target_max_check CHECK ((target_max > 0)),
+    CONSTRAINT relation_defs_hierarchy_shape CHECK (NOT hierarchy OR
+        (target_max IS NOT DISTINCT FROM 1 AND source_max IS NULL AND target_field_id IS NULL AND target_option_id IS NULL))
 );
 
 CREATE VIEW runtime_table_write_policy AS
@@ -4095,7 +4099,7 @@ ALTER TABLE ONLY relation_defs
     ADD CONSTRAINT relation_defs_pkey PRIMARY KEY (tenant_id, project_id, id);
 
 ALTER TABLE ONLY relation_defs
-    ADD CONSTRAINT relation_defs_tenant_id_project_id_id_source_type_id_target_key UNIQUE (tenant_id, project_id, id, source_type_id, target_type_id);
+    ADD CONSTRAINT relation_defs_link_projection_key UNIQUE (tenant_id, project_id, id, source_type_id, target_type_id, hierarchy);
 
 ALTER TABLE ONLY space_access_policies
     ADD CONSTRAINT space_access_policies_pkey PRIMARY KEY (tenant_id, space_id);
@@ -4451,6 +4455,8 @@ CREATE INDEX record_links_by_source_anchor ON record_links USING btree (tenant_i
 CREATE INDEX record_links_by_target_anchor ON record_links USING btree (tenant_id, project_id, target_id, relation_id COLLATE "C", source_id);
 
 CREATE INDEX record_links_reverse ON record_links USING btree (tenant_id, project_id, relation_id, target_id, source_id);
+
+CREATE UNIQUE INDEX record_links_hierarchy_single_parent ON record_links (tenant_id, project_id, target_id) WHERE hierarchy;
 
 CREATE INDEX record_node_assignees_by_member ON record_node_assignees USING btree (tenant_id, member_id, project_id, record_id);
 
@@ -5248,7 +5254,9 @@ ALTER TABLE ONLY records
     ADD CONSTRAINT record_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);
 
 ALTER TABLE ONLY record_links
-    ADD CONSTRAINT record_links_tenant_id_project_id_relation_id_source_type__fkey FOREIGN KEY (tenant_id, project_id, relation_id, source_type_id, target_type_id) REFERENCES relation_defs(tenant_id, project_id, id, source_type_id, target_type_id);
+    ADD CONSTRAINT record_links_relation_projection_fkey
+        FOREIGN KEY (tenant_id, project_id, relation_id, source_type_id, target_type_id, hierarchy)
+        REFERENCES relation_defs(tenant_id, project_id, id, source_type_id, target_type_id, hierarchy) ON UPDATE CASCADE;
 
 ALTER TABLE ONLY record_links
     ADD CONSTRAINT record_links_tenant_id_project_id_source_type_id_source_id_fkey FOREIGN KEY (tenant_id, project_id, source_type_id, source_id) REFERENCES records(tenant_id, project_id, type_id, id);

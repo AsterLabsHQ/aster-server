@@ -287,6 +287,12 @@ func (s *Store) Record(ctx context.Context, principal Principal, projectID, reco
 	if err != nil {
 		return Record{}, err
 	}
+	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, principal, []recordHierarchyScope{access.hierarchyScope(record.ID)})
+	if err != nil {
+		return Record{}, err
+	}
+	summary := hierarchy[0]
+	record.Parent, record.ChildCount = summary.parent, &summary.childCount
 	return record, tx.Commit()
 }
 

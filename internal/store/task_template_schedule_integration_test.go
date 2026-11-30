@@ -87,6 +87,10 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 
 	after, err := repo.Record(ctx, admin, project.ID, oldTask.ID)
 	must(t, err)
+	if after.Parent != nil || after.ChildCount == nil || *after.ChildCount != 0 {
+		t.Fatalf("task ownership must not create a work item hierarchy: %+v", after)
+	}
+	after.ChildCount = nil
 	if !reflect.DeepEqual(updated, after) {
 		t.Fatalf("reloading the original work item changed it: before=%+v after=%+v", updated, after)
 	}

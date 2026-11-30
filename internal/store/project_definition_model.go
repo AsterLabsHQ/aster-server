@@ -492,6 +492,9 @@ func normalizeProjectFlowAndRelations(config *ProjectDefinition) error {
 			(relation.TargetOptionID != "" && !configIdentifier.MatchString(relation.TargetOptionID)) {
 			return invalid("invalid_project_relation", "关系的标识、名称、两端类型、分类条件或数量限制无效")
 		}
+		if err := normalizeRecordHierarchyRelation(relation); err != nil {
+			return err
+		}
 		relations[relation.ID] = true
 	}
 	for i := range config.Workflows {

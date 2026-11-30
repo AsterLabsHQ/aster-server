@@ -211,6 +211,9 @@ func normalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 			(relation.TargetMax != nil && (*relation.TargetMax < 1 || *relation.TargetMax > 10000)) {
 			return ProjectConfig{}, invalid("invalid_relation", "关系须填写正反向名称、两端类型及有效的数量限制")
 		}
+		if err := normalizeRecordHierarchyRelation(relation); err != nil {
+			return ProjectConfig{}, err
+		}
 		relationIDs[relation.ID] = *relation
 		if relation.TargetFieldID == "" && relation.TargetOptionID == "" {
 			continue

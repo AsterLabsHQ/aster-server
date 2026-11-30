@@ -28,6 +28,9 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 	if err := scope.persistModules(ctx, next.Modules); err != nil {
 		return err
 	}
+	if err := scope.demoteRecordHierarchyRelations(ctx, previous.Relations, next.Relations); err != nil {
+		return err
+	}
 	for _, relation := range next.Relations {
 		if err := scope.saveRelation(ctx, relation); err != nil {
 			return err
@@ -170,14 +173,14 @@ func (scope configScope) saveField(ctx context.Context, typeID string, field Fie
 
 func (scope configScope) saveRelation(ctx context.Context, relation Relation) error {
 	return scope.exec(ctx, `INSERT INTO relation_defs
-		(tenant_id, project_id, id, name, reverse_name, source_type_id, target_type_id, target_field_id, target_option_id, source_max, target_max)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11)
+		(tenant_id, project_id, id, name, reverse_name, source_type_id, target_type_id, target_field_id, target_option_id, source_max, target_max, hierarchy)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11, $12)
 		ON CONFLICT (tenant_id, project_id, id) DO UPDATE SET name = excluded.name,
 		reverse_name = excluded.reverse_name, source_type_id = excluded.source_type_id, target_type_id = excluded.target_type_id,
 		target_field_id = excluded.target_field_id, target_option_id = excluded.target_option_id,
-		source_max = excluded.source_max, target_max = excluded.target_max`,
+		source_max = excluded.source_max, target_max = excluded.target_max, hierarchy = excluded.hierarchy`,
 		relation.ID, relation.Name, relation.ReverseName, relation.SourceTypeID, relation.TargetTypeID,
-		relation.TargetFieldID, relation.TargetOptionID, relation.SourceMax, relation.TargetMax)
+		relation.TargetFieldID, relation.TargetOptionID, relation.SourceMax, relation.TargetMax, relation.Hierarchy)
 }
 
 func (scope configScope) removeOldTypes(ctx context.Context, previous, next []Type) error {

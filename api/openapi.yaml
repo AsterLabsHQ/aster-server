@@ -8745,8 +8745,11 @@ paths:
       description: |
         Requires an editor grant for applications. A new execution requires access to both links,
         the current configuration revision and the expected existing endpoint.
+        To move a child to a parent in another hierarchy relation, use the inbound direction,
+        set previousRelationId to the old relation, and use the new relation ID in the path.
         The old link, new link and their events commit together. Stale configuration, a changed link,
-        or a full opposite endpoint return HTTP 409 without modifying either edge.
+        a full opposite endpoint, a hierarchy cycle, or a hierarchy deeper than 10 levels
+        return HTTP 409 without modifying either edge.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -15416,7 +15419,23 @@ components:
         targetMax:
           type: integer
           minimum: 1
-          description: Maximum source links per target record. Omission means unbounded.
+          description: Maximum source links per target record. Defaults to one for hierarchy relations and is unbounded for other relations when omitted.
+        hierarchy:
+          type: boolean
+          default: false
+          description: The source is the parent and the target is the child. A child can have one parent across all hierarchy relations in its project. Requires targetMax to be one and disallows sourceMax, targetFieldId and targetOptionId.
+      if:
+        required: [hierarchy]
+        properties:
+          hierarchy: { const: true }
+      then:
+        properties:
+          targetMax: { const: 1 }
+        not:
+          anyOf:
+            - required: [sourceMax]
+            - required: [targetFieldId]
+            - required: [targetOptionId]
     Link:
       type: object
       required: [relationId, sourceId, targetId]
@@ -15438,9 +15457,12 @@ components:
         previousId:
           $ref: '#/components/schemas/WorkItemId'
           description: The currently linked counterpart expected by the caller.
+        previousRelationId:
+          $ref: '#/components/schemas/Id'
+          description: The previous hierarchy relation ID. If it differs from the path relation ID, the direction must be inbound. Omit to replace within the same relation.
         replacementId:
           $ref: '#/components/schemas/WorkItemId'
-          description: The new counterpart. The three work item IDs must be distinct.
+          description: The new counterpart. It can equal previousId when moving to a different hierarchy relation with the same parent. Both counterpart IDs must differ from the anchor.
         expectedConfigRevision:
           $ref: '#/components/schemas/Revision'
           description: Use configRevision from the same project's link page or record schema. Reuse the original value on idempotent retries.
@@ -17687,6 +17709,23 @@ components:
           type: boolean
           readOnly: true
           description: Present in project and cross-project work item queries. True when the pinned workflow has changed or been retired in the current published definition.
+        parent: { $ref: '#/components/schemas/RecordHierarchyParent' }
+        childCount:
+          type: integer
+          format: int64
+          minimum: 0
+          readOnly: true
+          description: Number of active direct children visible to the caller. Present in project and cross-project work item queries.
+    RecordHierarchyParent:
+      type: object
+      readOnly: true
+      additionalProperties: false
+      required: [id, title, relationId]
+      description: The visible and active parent linked by a hierarchy relation, when present.
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        title: { type: string }
+        relationId: { $ref: '#/components/schemas/Id' }
     RecordDisplayCode:
       type: string
       minLength: 3
@@ -18891,7 +18930,14 @@ components:
           description: Present while the work item is archived.
         ownerId:
           $ref: '#/components/schemas/WorkItemId'
-          description: Parent work item when visible to the caller.
+          description: The task owner when visible to the caller.
+        parent: { $ref: '#/components/schemas/RecordHierarchyParent' }
+        childCount:
+          type: integer
+          format: int64
+          minimum: 0
+          readOnly: true
+          description: Number of active direct children visible to the caller. Present in work item details and workspace records.
         predecessorIds:
           type: array
           description: Visible work items that precede this task.

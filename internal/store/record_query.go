@@ -38,6 +38,8 @@ type RecordFormulaSort struct {
 
 type RecordQueryItem struct {
 	ID                    string                     `json:"id"`
+	Parent                *RecordHierarchyParent     `json:"parent,omitempty"`
+	ChildCount            *int64                     `json:"childCount,omitempty"`
 	DisplayCode           string                     `json:"displayCode,omitempty"`
 	TypeID                string                     `json:"typeId"`
 	BusinessLineID        string                     `json:"businessLineId,omitempty"`
@@ -105,6 +107,18 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 	page, err := plan.page(ctx, input, scope, configRevision, canEdit)
 	if err != nil {
 		return RecordQueryPage{}, err
+	}
+	scopes := make([]recordHierarchyScope, len(page.Items))
+	for i, item := range page.Items {
+		scopes[i] = access.hierarchyScope(item.ID)
+	}
+	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, actor, scopes)
+	if err != nil {
+		return RecordQueryPage{}, err
+	}
+	for i, summary := range hierarchy {
+		item := &page.Items[i]
+		item.Parent, item.ChildCount = summary.parent, &summary.childCount
 	}
 	return page, tx.Commit()
 }

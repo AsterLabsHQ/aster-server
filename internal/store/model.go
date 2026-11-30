@@ -115,10 +115,13 @@ type Relation struct {
 	TargetOptionID string `json:"targetOptionId,omitempty"`
 	SourceMax      *int   `json:"sourceMax,omitempty"`
 	TargetMax      *int   `json:"targetMax,omitempty"`
+	Hierarchy      bool   `json:"hierarchy,omitempty"`
 }
 
 type Record struct {
 	ID                      string                          `json:"id"`
+	Parent                  *RecordHierarchyParent          `json:"parent,omitempty"`
+	ChildCount              *int64                          `json:"childCount,omitempty"`
 	DisplayCode             string                          `json:"displayCode,omitempty"`
 	TypeID                  string                          `json:"typeId"`
 	BusinessLineID          string                          `json:"businessLineId,omitempty"`

@@ -199,9 +199,11 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 	if err := access.projectRecords(ctx, result.Records); err != nil {
 		return Workspace{}, err
 	}
-	visible := make(map[string]bool, len(result.Records))
-	for _, record := range result.Records {
-		visible[record.ID] = true
+	visible := make(map[string]*Record, len(result.Records))
+	for i := range result.Records {
+		record := &result.Records[i]
+		record.ChildCount = new(int64)
+		visible[record.ID] = record
 	}
 	result.Members, err = queryRows(ctx, tx, scanMember, `SELECT pm.member_id, COALESCE(tm.name, u.nickname, u.name)
 		FROM project_members pm JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (pm.tenant_id, pm.member_id)
@@ -226,8 +228,16 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 		return Workspace{}, err
 	}
 	result.Links = slices.DeleteFunc(result.Links, func(link Link) bool {
-		return !visible[link.SourceID] || !visible[link.TargetID]
+		return visible[link.SourceID] == nil || visible[link.TargetID] == nil
 	})
+	relations := indexBy(result.Relations, func(relation Relation) string { return relation.ID })
+	for _, link := range result.Links {
+		if relations[link.RelationID].Hierarchy {
+			parent, child := visible[link.SourceID], visible[link.TargetID]
+			(*parent.ChildCount)++
+			child.Parent = &RecordHierarchyParent{ID: parent.ID, Title: parent.Title, RelationID: link.RelationID}
+		}
+	}
 	return result, tx.Commit()
 }
 
@@ -349,12 +359,12 @@ func scanTypeWithPrefix(row scanner, prefix ...any) (Type, error) {
 }
 
 const relationColumns = `id, name, reverse_name, source_type_id, target_type_id,
-	COALESCE(target_field_id, ''), COALESCE(target_option_id, ''), source_max, target_max`
+	COALESCE(target_field_id, ''), COALESCE(target_option_id, ''), source_max, target_max, hierarchy`
 
 func scanRelation(row scanner) (Relation, error) {
 	var item Relation
 	err := row.Scan(&item.ID, &item.Name, &item.ReverseName, &item.SourceTypeID, &item.TargetTypeID,
-		&item.TargetFieldID, &item.TargetOptionID, &item.SourceMax, &item.TargetMax)
+		&item.TargetFieldID, &item.TargetOptionID, &item.SourceMax, &item.TargetMax, &item.Hierarchy)
 	return item, err
 }
 

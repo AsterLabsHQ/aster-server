@@ -59,7 +59,7 @@ func (scope configScope) checkCompatibility(ctx context.Context, previous, next 
 			}
 		}
 	}
-	return nil
+	return scope.checkRecordHierarchyPublication(ctx, previous.Relations, next.Relations)
 }
 
 // checkFields keeps a definition change compatible with stored work items. Work items stay
@@ -294,7 +294,7 @@ func (scope configScope) checkRelation(ctx context.Context, previous, next Relat
 			return err
 		}
 	}
-	if next.TargetMax != nil && (previous.TargetMax == nil || *previous.TargetMax != *next.TargetMax) {
+	if !next.Hierarchy && next.TargetMax != nil && (previous.TargetMax == nil || *previous.TargetMax != *next.TargetMax) {
 		if err := scope.requireNoMatch(ctx, "relation_limit_in_use", "目标侧数量限制与已有关系记录冲突",
 			`SELECT EXISTS (SELECT 1 FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3
 			GROUP BY target_id HAVING COUNT(*) > $4)`, next.ID, *next.TargetMax); err != nil {
