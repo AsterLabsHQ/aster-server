@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 )
 
 const createRecordCommentOperation = "create_record_comment"
@@ -17,10 +19,14 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 	if err != nil {
 		return RecordComment{}, err
 	}
+	mentions, err := normalizeRecordCommentMentionIDs(actor.MemberID, input.MentionMemberIDs)
+	if err != nil {
+		return RecordComment{}, err
+	}
 	if idempotencyKey != "" && !configIdentifier.MatchString(idempotencyKey) {
 		return RecordComment{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
-	digest := sha256.Sum256([]byte(recordID + "\x00" + body))
+	digest := sha256.Sum256([]byte(recordID + "\x00" + body + "\x00" + strings.Join(mentions, "\x00")))
 	var result RecordComment
 	err = s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
 		tx := access.tx
@@ -41,15 +47,26 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 				return err
 			}
 		}
+		if err := access.requireRecordCommentMentionTargets(ctx, recordID, mentions); err != nil {
+			return err
+		}
 		var err error
 		result, err = scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
 			(tenant_id,project_id,record_id,author_member_id,body)
 			VALUES ($1,$2,$3::uuid,$4,$5)
-			RETURNING `+recordCommentColumns, actor.TenantID, projectID, recordID, actor.MemberID, body))
+			RETURNING `+recordCommentWriteColumns, actor.TenantID, projectID, recordID, actor.MemberID, body))
 		if err != nil {
 			return err
 		}
-		if err := access.appendRecordCommentEvent(ctx, "work_item.comment_created", result); err != nil {
+		result.MentionMemberIDs = sliceOrEmpty(mentions)
+		mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
+		if err != nil {
+			return err
+		}
+		if err := access.appendRecordCommentEvent(ctx, recordCommentCreatedEvent, result); err != nil {
+			return err
+		}
+		if err := access.appendRecordCommentMentionEvent(ctx, recordID, mentionEvent); err != nil {
 			return err
 		}
 		if idempotencyKey != "" {
@@ -73,25 +90,44 @@ func (s *Store) UpdateRecordComment(ctx context.Context, actor Principal, projec
 	if err != nil {
 		return RecordComment{}, err
 	}
+	mentions, err := normalizeRecordCommentMentionIDs(actor.MemberID, input.MentionMemberIDs)
+	if err != nil {
+		return RecordComment{}, err
+	}
 	var result RecordComment
 	err = s.changeRecordComment(ctx, actor, projectID, recordID, commentID, input.Revision, false,
 		func(access recordAccess, current RecordComment) error {
 			result = current
-			if current.Body == body {
+			desired := current.MentionMemberIDs
+			if mentions != nil {
+				if err := access.requireRecordCommentMentionTargets(ctx, recordID, mentions); err != nil {
+					return err
+				}
+				desired = mentions
+			}
+			if current.Body == body && slices.Equal(current.MentionMemberIDs, desired) {
 				return nil
 			}
 			var err error
 			result, err = scanRecordComment(access.tx.QueryRowContext(ctx, `UPDATE record_comments
 				SET body=$6,revision=revision+1,updated_at=GREATEST(updated_at,statement_timestamp())
 				WHERE (tenant_id,project_id,record_id,id,revision)=($1,$2,$3,$4::uuid,$5) AND deleted_at IS NULL
-				RETURNING `+recordCommentColumns, actor.TenantID, projectID, recordID, commentID, input.Revision, body))
+				RETURNING `+recordCommentWriteColumns, actor.TenantID, projectID, recordID, commentID, input.Revision, body))
 			if errors.Is(err, sql.ErrNoRows) {
 				return staleRecordCommentRevision()
 			}
 			if err != nil {
 				return err
 			}
-			return access.appendRecordCommentEvent(ctx, "work_item.comment_updated", result)
+			result.MentionMemberIDs = desired
+			mentionEvent, err := access.saveRecordCommentMentions(ctx, current.MentionMemberIDs, result)
+			if err != nil {
+				return err
+			}
+			if err := access.appendRecordCommentEvent(ctx, "work_item.comment_updated", result); err != nil {
+				return err
+			}
+			return access.appendRecordCommentMentionEvent(ctx, recordID, mentionEvent)
 		})
 	if err != nil {
 		return RecordComment{}, err
@@ -148,7 +184,7 @@ func (s *Store) writeRecordComment(ctx context.Context, actor Principal, project
 	if !configIdentifier.MatchString(projectID) || !configIdentifier.MatchString(recordID) {
 		return invalid("invalid_identifier", "请选择有效的项目与工作项标识")
 	}
-	return s.write(ctx, actor, projectID, func(tx *sql.Tx, _ int64) error {
+	return s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err

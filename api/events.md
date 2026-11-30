@@ -42,6 +42,7 @@
 | `work_item.deleted` | 有删除权限的成员将工作项移入回收站 | `deletedAt`、工作项 ID 与新修订，符合应用可见条件时可订阅 |
 | `work_item.recovered` | 有恢复权限的成员从回收站恢复工作项 | `previousDeletedAt`、工作项 ID 与新修订，符合应用可见条件时可订阅 |
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |
+| `work_item.comment_mentioned` | 新建或编辑评论时有新增的成员提及关系 | 内部审计记录评论 ID、修订及新增的成员 ID。公开订阅使用可见工作项及其修订，`data` 为空对象。工作项历史省略提及名单 |
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |

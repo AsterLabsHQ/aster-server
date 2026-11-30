@@ -47,6 +47,7 @@ const (
 	recordAssigneesChangedEvent      = "work_item.assignees_changed"
 	recordFollowedEvent              = "work_item.followed"
 	recordUnfollowedEvent            = "work_item.unfollowed"
+	recordCommentMentionedEvent     = "work_item.comment_mentioned"
 	recordRolesChangedEvent          = "work_item.roles_changed"
 	recordRoleAppearanceChangedEvent = "work_item.role_appearance_changed"
 	recordDeletedEvent               = "work_item.deleted"
@@ -63,6 +64,7 @@ var subscriptionEventTypes = map[string]struct {
 	recordAssigneesChangedEvent:            {"工作项的负责人名单已调整。", []string{}},
 	recordFollowedEvent:                    {"有成员关注了这个工作项。", []string{}},
 	recordUnfollowedEvent:                  {"有成员取消关注这个工作项。", []string{}},
+	recordCommentMentionedEvent:            {"工作项的评论有新增成员提及。", []string{}},
 	recordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
 	recordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
 	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
@@ -310,7 +312,7 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		return SubscriptionEvent{}, errors.New("invalid business line change event data")
 	}
 	if (event.Type == recordAssigneesChangedEvent || event.Type == recordFollowedEvent ||
-		event.Type == recordUnfollowedEvent) && event.Resource.Revision < 1 {
+		event.Type == recordUnfollowedEvent || event.Type == recordCommentMentionedEvent) && event.Resource.Revision < 1 {
 		return SubscriptionEvent{}, errors.New("invalid work item event resource revision")
 	}
 	if event.Type == recordRolesChangedEvent {

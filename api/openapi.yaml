@@ -961,8 +961,8 @@ paths:
       summary: List the current member's inbox notifications
       description: |
         Requires an active member identity in the current tenant. Includes space
-        access review and decision notices, automated work item reminders, and
-        changes to followed work items under current access permissions.
+        access review and decision notices, automated work item reminders,
+        changes to followed work items, and comment mentions under current access permissions.
         The unread count covers the caller's visible inbox independent of pagination.
         Customer event APIs are separate.
       parameters:
@@ -7913,12 +7913,18 @@ paths:
       operationId: createRecordComment
       tags: [Records]
       summary: Add a comment to an active work item
-      description: Project editors and administrators can comment on visible active work items. Creating a comment leaves the work item revision unchanged. An archived work item returns record_archived (409).
+      description: |
+        Project editors and administrators can comment on visible active work items.
+        The comment notifies each listed mention recipient once. Mention recipients
+        must be active project members with read access to the work item. A malformed
+        or ineligible mention list rejects the entire creation.
+        Creating a comment leaves the work item revision unchanged. An archived
+        work item returns record_archived (409).
       parameters:
         - name: Idempotency-Key
           in: header
           schema: { $ref: '#/components/schemas/Id' }
-          description: Retry the same comment creation under the current permissions.
+          description: Retry the same comment body and mention set under the current permissions.
       requestBody:
         required: true
         content:
@@ -7966,7 +7972,12 @@ paths:
       operationId: updateRecordComment
       tags: [Records]
       summary: Edit an authored comment
-      description: The author needs current project write access and visibility of the active work item. Use the current comment revision. A revision mismatch returns stale_revision (409). Editing a comment leaves the work item revision unchanged.
+      description: |
+        The author needs current project write access and visibility of the active
+        work item. Use the current comment revision. A revision mismatch returns
+        stale_revision (409). A successful edit notifies newly mentioned members
+        who have yet to receive a mention for this comment. The work item revision
+        stays unchanged.
       requestBody:
         required: true
         content:
@@ -9865,6 +9876,7 @@ components:
         - $ref: '#/components/schemas/MemberSpaceAccessNotification'
         - $ref: '#/components/schemas/MemberAutomationWorkItemNotification'
         - $ref: '#/components/schemas/MemberFollowedWorkItemNotification'
+        - $ref: '#/components/schemas/MemberCommentMentionNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -9872,6 +9884,7 @@ components:
           space_access_result: '#/components/schemas/MemberSpaceAccessNotification'
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
+          comment_mention: '#/components/schemas/MemberCommentMentionNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -9925,6 +9938,33 @@ components:
             - work_item.deleted
             - work_item.recovered
         content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        readAt: { type: string, format: date-time }
+    MemberCommentMentionNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, recordId, eventType, content, actionable, createdAt]
+      description: A mention on a visible work item. The notice is hidden when the work item or comment is deleted or access is lost.
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, const: comment_mention }
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        eventType: { type: string, const: work_item.comment_mentioned }
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+          required: [link]
+          properties:
+            link:
+              not:
+                anyOf:
+                  - required: [nodeId]
+                  - required: [recycleBin]
+              if:
+                not: { required: [archived] }
+              then:
+                required: [commentId]
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
         readAt: { type: string, format: date-time }
@@ -10621,6 +10661,21 @@ components:
                 type: object
                 maxProperties: 0
                 description: Follow relationship change without follower identity.
+        - if:
+            required: [type]
+            properties:
+              type: { const: work_item.comment_mentioned }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                required: [revision]
+                properties:
+                  type: { const: work_item }
+              data:
+                type: object
+                maxProperties: 0
+                description: Redacted mention signal for the parent work item.
         - if:
             required: [type]
             properties:
@@ -19732,12 +19787,20 @@ components:
       type: string
       minLength: 1
       description: Markdown source, 1 to 16000 UTF-8 bytes after trimming outer whitespace. Internal line breaks and tabs are retained. The NUL character is disallowed.
+    RecordCommentMentionMemberIds:
+      type: array
+      maxItems: 20
+      uniqueItems: true
+      items: { $ref: '#/components/schemas/Id' }
     CreateRecordCommentInput:
       type: object
       additionalProperties: false
       required: [body]
       properties:
         body: { $ref: '#/components/schemas/RecordCommentBody' }
+        mentionMemberIds:
+          $ref: '#/components/schemas/RecordCommentMentionMemberIds'
+          description: The client supplies the member identifiers for mentions. Entries require current project membership and work item read access and exclude the author. Omission and an empty list create a comment without mentions.
     UpdateRecordCommentInput:
       type: object
       additionalProperties: false
@@ -19745,6 +19808,9 @@ components:
       properties:
         body: { $ref: '#/components/schemas/RecordCommentBody' }
         revision: { $ref: '#/components/schemas/Revision' }
+        mentionMemberIds:
+          $ref: '#/components/schemas/RecordCommentMentionMemberIds'
+          description: Omit to preserve the existing mentions. Supply an empty array to clear them. A supplied list replaces the existing mentions and uses the same eligibility rules as creation.
     RecordFollower:
       type: object
       additionalProperties: false
@@ -19790,7 +19856,7 @@ components:
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
     RecordComment:
       type: object
-      required: [id, recordId, body, revision, createdAt, updatedAt]
+      required: [id, recordId, body, revision, createdAt, updatedAt, mentionMemberIds]
       properties:
         id: { $ref: '#/components/schemas/RecordCommentId' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
@@ -19799,6 +19865,9 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        mentionMemberIds:
+          $ref: '#/components/schemas/RecordCommentMentionMemberIds'
+          description: Current mention member identifiers in ascending order. An empty list represents zero mentions.
     RecordCommentPage:
       type: object
       required: [items]

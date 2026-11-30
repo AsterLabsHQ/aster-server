@@ -2306,6 +2306,20 @@ CREATE TABLE member_login_attempts (
     CONSTRAINT member_login_attempts_state_digest_check CHECK ((octet_length(state_digest) = 32))
 );
 
+CREATE TABLE member_comment_mention_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind = 'comment_mention'),
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    comment_id uuid NOT NULL,
+    event_id text NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, event_id, recipient_member_id),
+    UNIQUE (tenant_id, project_id, record_id, comment_id, recipient_member_id)
+);
+
 CREATE TABLE member_follower_notifications (
     tenant_id text NOT NULL,
     notification_id text NOT NULL,
@@ -2794,6 +2808,20 @@ CREATE TABLE record_links (
     target_id uuid NOT NULL,
     hierarchy boolean NOT NULL DEFAULT false,
     CONSTRAINT record_links_check CHECK ((source_id <> target_id))
+);
+
+CREATE TABLE record_comment_mentions (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    comment_id uuid NOT NULL,
+    member_id text NOT NULL,
+    first_mentioned_revision bigint NOT NULL,
+    first_mentioned_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    removed_at timestamp with time zone,
+    PRIMARY KEY (tenant_id, project_id, record_id, comment_id, member_id),
+    CONSTRAINT record_comment_mentions_revision_check CHECK (first_mentioned_revision > 0),
+    CONSTRAINT record_comment_mentions_removal_check CHECK (removed_at >= first_mentioned_at)
 );
 
 CREATE TABLE record_node_assignees (
@@ -4956,6 +4984,14 @@ ALTER TABLE ONLY member_follower_notifications
     ADD CONSTRAINT member_follower_notifications_comment_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id)
         REFERENCES record_comments(tenant_id, project_id, record_id, id);
 
+ALTER TABLE ONLY member_comment_mention_notifications
+    ADD CONSTRAINT member_comment_mention_notifications_header_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
+    ADD CONSTRAINT member_comment_mention_notifications_mention_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id, recipient_member_id)
+        REFERENCES record_comment_mentions(tenant_id, project_id, record_id, comment_id, member_id),
+    ADD CONSTRAINT member_comment_mention_notifications_event_fkey FOREIGN KEY (tenant_id, project_id, event_id)
+        REFERENCES audit_events(tenant_id, project_id, id);
+
 ALTER TABLE ONLY member_access_tokens
     ADD CONSTRAINT member_access_tokens_tenant_id_issued_by_member_id_fkey FOREIGN KEY (tenant_id, issued_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
@@ -5324,6 +5360,12 @@ ALTER TABLE ONLY record_comments
 
 ALTER TABLE ONLY record_comments
     ADD CONSTRAINT record_comments_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY record_comment_mentions
+    ADD CONSTRAINT record_comment_mentions_scope_comment_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id)
+        REFERENCES record_comments(tenant_id, project_id, record_id, id) ON DELETE CASCADE,
+    ADD CONSTRAINT record_comment_mentions_tenant_member_fkey FOREIGN KEY (tenant_id, member_id)
+        REFERENCES tenant_members(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY records
     ADD CONSTRAINT record_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);

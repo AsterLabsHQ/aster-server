@@ -76,7 +76,7 @@ func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, event 
 		return nil
 	}
 	recipients, err := queryRows(ctx, tx, scanMemberNotificationScopeID, followerNotificationRecipientsQuery,
-		event.TenantID, event.ProjectID, source.recordID, event.Actor.MemberID, event.Type == recordDeletedEvent)
+		event.TenantID, event.ProjectID, source.recordID, event.Actor.MemberID, event.Type == recordDeletedEvent, source.commentID)
 	if err != nil || len(recipients) == 0 {
 		return err
 	}
@@ -109,6 +109,11 @@ var followerNotificationRecipientsQuery = `SELECT followed.member_id FROM record
 		AND followed.member_id<>$4 AND member.disabled_at IS NULL
 		AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(followed.tenant_id,followed.project_id)
+		AND NOT EXISTS (
+			SELECT 1 FROM record_comment_mentions mention
+			WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
+				(followed.tenant_id,followed.project_id,followed.record_id,NULLIF($6::text,'')::uuid,followed.member_id)
+				AND mention.removed_at IS NULL)
 		AND CASE WHEN $5::boolean THEN ` + recordVisibilityForDeletionSQL("item", "recipient.member_id", "recipient.role='admin'", true) +
 	` ELSE ` + recordVisibilitySQL("item", "recipient.member_id", "recipient.role='admin'") + ` END
 	ORDER BY followed.member_id COLLATE "C"`

@@ -48,10 +48,13 @@ func (s service) recordComment(ctx kratoshttp.Context, actor store.Principal) er
 
 func (s service) createRecordComment(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[store.CreateRecordCommentInput](ctx, maxRecordCommentJSONBody, func(raw []byte) error {
-		return validateRecordCommentJSON(raw, "body")
+		return validateRecordCommentJSON(raw, "body", "mentionMemberIds")
 	})
 	if !ok || !normalizeRecordCommentBody(ctx, &input.Body) {
 		return nil
+	}
+	if err := store.ValidateRecordCommentMentionIDs(actor.MemberID, input.MentionMemberIDs); err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
 	}
 	key, ok := readIdempotencyKey(ctx)
 	if !ok {
@@ -71,13 +74,16 @@ func (s service) updateRecordComment(ctx kratoshttp.Context, actor store.Princip
 		return nil
 	}
 	input, ok := readJSONWithValidator[store.UpdateRecordCommentInput](ctx, maxRecordCommentJSONBody, func(raw []byte) error {
-		return validateRecordCommentJSON(raw, "body", "revision")
+		return validateRecordCommentJSON(raw, "body", "revision", "mentionMemberIds")
 	})
 	if !ok || !normalizeRecordCommentBody(ctx, &input.Body) {
 		return nil
 	}
 	if input.Revision < 1 {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current comment revision")
+	}
+	if err := store.ValidateRecordCommentMentionIDs(actor.MemberID, input.MentionMemberIDs); err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
 	}
 	vars := ctx.Vars()
 	comment, err := s.storage.UpdateRecordComment(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), commentID, input)

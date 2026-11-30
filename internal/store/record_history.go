@@ -282,6 +282,10 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, readabl
 			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
 		})
 	}
+	if entry.Type == recordCommentMentionedEvent {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
 	if entry.Type == recordNodeAssigneesChangedEvent {
 		var step struct {
 			NodeID     string `json:"nodeId"`

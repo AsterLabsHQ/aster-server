@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +26,7 @@ type recordCommentHTTPStore struct {
 	actor                        store.Principal
 	projectID, recordID, itemID  string
 	method, body, idempotencyKey string
+	mentionMemberIDs             []string
 	revision                     int64
 	query                        store.RecordPageQuery
 	comment                      store.RecordComment
@@ -60,6 +64,7 @@ func (s *recordCommentHTTPStore) CreateRecordComment(_ context.Context, actor st
 ) (store.RecordComment, error) {
 	s.capture(actor, http.MethodPost, projectID, recordID, "")
 	s.body, s.idempotencyKey = input.Body, key
+	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
 
@@ -68,6 +73,7 @@ func (s *recordCommentHTTPStore) UpdateRecordComment(_ context.Context, actor st
 ) (store.RecordComment, error) {
 	s.capture(actor, http.MethodPatch, projectID, recordID, itemID)
 	s.body, s.revision = input.Body, input.Revision
+	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
 
@@ -102,7 +108,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 	}
 	now := time.Date(2026, time.November, 28, 8, 0, 0, 0, time.UTC)
 	data.comment = store.RecordComment{ID: recordCommentTestID, RecordID: httpTestRecordID, AuthorMemberID: "member",
-		Body: "**first**\nsecond\tline", Revision: 3, CreatedAt: now, UpdatedAt: now}
+		Body: "**first**\nsecond\tline", Revision: 3, CreatedAt: now, UpdatedAt: now, MentionMemberIDs: []string{}}
 	request := httptest.NewRequest(http.MethodPost, recordCommentListPath, strings.NewReader(create))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+testToken)
@@ -111,7 +117,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 	server.ServeHTTP(created, request)
 	var comment store.RecordComment
 	if err := json.Unmarshal(created.Body.Bytes(), &comment); err != nil || created.Code != http.StatusCreated ||
-		created.Header().Get("Cache-Control") != "no-store" || comment != data.comment || data.body != data.comment.Body || data.idempotencyKey != "comment-once" {
+		created.Header().Get("Cache-Control") != "no-store" || !reflect.DeepEqual(comment, data.comment) || data.body != data.comment.Body || data.idempotencyKey != "comment-once" {
 		t.Fatalf("invalid creation response or Store scope: HTTP %d, %s, %v", created.Code, created.Body, err)
 	}
 	if data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.projectID != "delivery" || data.recordID != httpTestRecordID {
@@ -123,24 +129,86 @@ func TestRecordCommentRoutes(t *testing.T) {
 	}
 	list = sendPanoramaMetricRequest(t, server, http.MethodGet, recordCommentListPath+"?limit=2&cursor=previous", "", testToken, http.StatusOK)
 	var page store.RecordCommentPage
-	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0] != data.comment ||
+	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Items) != 1 || !reflect.DeepEqual(page.Items[0], data.comment) ||
 		page.NextCursor != "next-page" || data.query.Limit != 2 || data.query.Cursor != "previous" {
 		t.Fatalf("pagination lost its scope or item: %v %s", err, list.Body)
 	}
 	item := sendPanoramaMetricRequest(t, server, http.MethodGet, recordCommentItemPath, "", testToken, http.StatusOK)
-	if err := json.Unmarshal(item.Body.Bytes(), &comment); err != nil || comment != data.comment || data.itemID != recordCommentTestID {
+	if err := json.Unmarshal(item.Body.Bytes(), &comment); err != nil || !reflect.DeepEqual(comment, data.comment) || data.itemID != recordCommentTestID {
 		t.Fatalf("single comment lost its path or response: %v %s", err, item.Body)
 	}
 	data.comment.Body, data.comment.Revision = "edited", 4
 	data.comment.UpdatedAt = now.Add(time.Minute)
 	updated := sendPanoramaMetricRequest(t, server, http.MethodPatch, recordCommentItemPath, edit, testToken, http.StatusOK)
-	if err := json.Unmarshal(updated.Body.Bytes(), &comment); err != nil || comment != data.comment ||
+	if err := json.Unmarshal(updated.Body.Bytes(), &comment); err != nil || !reflect.DeepEqual(comment, data.comment) ||
 		data.method != http.MethodPatch || data.itemID != recordCommentTestID || data.revision != 3 || data.body != "edited" {
 		t.Fatalf("update lost its body, revision, or response: %v %s", err, updated.Body)
 	}
 	deleted := sendPanoramaMetricRequest(t, server, http.MethodDelete, remove, "", testToken, http.StatusNoContent)
 	if deleted.Body.Len() != 0 || data.method != http.MethodDelete || data.itemID != recordCommentTestID || data.revision != 4 {
 		t.Fatalf("delete lost its revision or response contract: %d %s", deleted.Code, deleted.Body)
+	}
+}
+
+func TestRecordCommentMentionTransport(t *testing.T) {
+	data := &recordCommentHTTPStore{comment: store.RecordComment{
+		ID: recordCommentTestID, RecordID: httpTestRecordID, MentionMemberIDs: []string{"amy", "zoe"},
+	}}
+	server := testServer(t, data)
+	create := sendPanoramaMetricRequest(t, server, http.MethodPost, recordCommentListPath,
+		`{"body":"请查阅","mentionMemberIds":["zoe","amy"]}`, testToken, http.StatusCreated)
+	var comment store.RecordComment
+	if err := json.Unmarshal(create.Body.Bytes(), &comment); err != nil ||
+		!slices.Equal(data.mentionMemberIDs, []string{"zoe", "amy"}) || !slices.Equal(comment.MentionMemberIDs, data.comment.MentionMemberIDs) {
+		t.Fatalf("creation lost mention input or response: %v %s", err, create.Body)
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodPatch, recordCommentItemPath,
+		`{"body":"修改正文","revision":1}`, testToken, http.StatusOK)
+	if data.mentionMemberIDs != nil {
+		t.Fatalf("omitted mention list must stay omitted in an update: %v", data.mentionMemberIDs)
+	}
+	data.comment.MentionMemberIDs = []string{}
+	clear := sendPanoramaMetricRequest(t, server, http.MethodPatch, recordCommentItemPath,
+		`{"body":"修改正文","revision":2,"mentionMemberIds":[]}`, testToken, http.StatusOK)
+	if data.mentionMemberIDs == nil || len(data.mentionMemberIDs) != 0 || !strings.Contains(clear.Body.String(), `"mentionMemberIds":[]`) {
+		t.Fatalf("explicit empty mention list was lost: %s", clear.Body)
+	}
+}
+
+func TestRecordCommentMentionInputValidation(t *testing.T) {
+	data := &recordCommentHTTPStore{}
+	server := testServer(t, data)
+	overLimitIDs := make([]string, store.MaxRecordCommentMentions+1)
+	for i := range overLimitIDs {
+		overLimitIDs[i] = "peer-" + strconv.Itoa(i)
+	}
+	overLimit, err := json.Marshal(overLimitIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []struct{ value, code string }{
+		{`null`, "invalid_json"},
+		{`"peer"`, "invalid_json"},
+		{`[42]`, "invalid_json"},
+		{`[null]`, "invalid_record_comment_mentions"},
+		{`["peer","peer"]`, "invalid_record_comment_mentions"},
+		{`["not an id"]`, "invalid_record_comment_mentions"},
+		{`["member"]`, "invalid_record_comment_mentions"},
+		{string(overLimit), "invalid_record_comment_mentions"},
+	} {
+		for _, route := range []struct{ method, path, revision string }{
+			{http.MethodPost, recordCommentListPath, ""},
+			{http.MethodPatch, recordCommentItemPath, `,"revision":1`},
+		} {
+			body := `{"body":"请查阅","mentionMemberIds":` + candidate.value + route.revision + "}"
+			response := sendPanoramaMetricRequest(t, server, route.method, route.path, body, testToken, http.StatusBadRequest)
+			if !strings.Contains(response.Body.String(), `"code":"`+candidate.code+`"`) {
+				t.Fatalf("invalid mention list %s returned the wrong error: %s", candidate.value, response.Body)
+			}
+		}
+	}
+	if data.calls != 0 {
+		t.Fatalf("invalid mention inputs reached Store: %d calls", data.calls)
 	}
 }
 

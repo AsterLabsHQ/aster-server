@@ -16,13 +16,14 @@ import (
 const MaxRecordCommentBodyBytes = 16000
 
 type RecordComment struct {
-	ID             string    `json:"id"`
-	RecordID       string    `json:"recordId"`
-	Body           string    `json:"body"`
-	AuthorMemberID string    `json:"authorMemberId,omitempty"`
-	Revision       int64     `json:"revision"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID               string    `json:"id"`
+	RecordID         string    `json:"recordId"`
+	Body             string    `json:"body"`
+	AuthorMemberID   string    `json:"authorMemberId,omitempty"`
+	MentionMemberIDs []string  `json:"mentionMemberIds"`
+	Revision         int64     `json:"revision"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type RecordCommentPage struct {
@@ -31,21 +32,36 @@ type RecordCommentPage struct {
 }
 
 type CreateRecordCommentInput struct {
-	Body string `json:"body"`
+	Body             string   `json:"body"`
+	MentionMemberIDs []string `json:"mentionMemberIds,omitempty"`
 }
 
 type UpdateRecordCommentInput struct {
-	Body     string `json:"body"`
-	Revision int64  `json:"revision"`
+	Body             string   `json:"body"`
+	Revision         int64    `json:"revision"`
+	MentionMemberIDs []string `json:"mentionMemberIds,omitzero"`
 }
 
 const recordCommentColumns = `id::text,record_id,body,COALESCE(author_member_id,''),revision,created_at,updated_at`
 
+const recordCommentReadColumns = recordCommentColumns + `, COALESCE((
+	SELECT jsonb_agg(mention.member_id ORDER BY mention.member_id COLLATE "C")
+	FROM record_comment_mentions mention
+	WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id)=
+		(record_comments.tenant_id,record_comments.project_id,record_comments.record_id,record_comments.id)
+		AND mention.removed_at IS NULL), '[]'::jsonb)`
+
+// Write responses attach the desired mentions after applying the relation changes.
+const recordCommentWriteColumns = recordCommentColumns + `, '[]'::jsonb`
+
 func scanRecordComment(row scanner) (RecordComment, error) {
 	var item RecordComment
-	err := row.Scan(&item.ID, &item.RecordID, &item.Body, &item.AuthorMemberID, &item.Revision, &item.CreatedAt, &item.UpdatedAt)
+	var mentions []byte
+	if err := row.Scan(&item.ID, &item.RecordID, &item.Body, &item.AuthorMemberID, &item.Revision, &item.CreatedAt, &item.UpdatedAt, &mentions); err != nil {
+		return item, err
+	}
 	item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
-	return item, err
+	return item, json.Unmarshal(mentions, &item.MentionMemberIDs)
 }
 
 func validRecordCommentID(value string) bool {
@@ -79,7 +95,7 @@ func (s *Store) RecordComments(ctx context.Context, actor Principal, projectID, 
 	}
 	var page RecordCommentPage
 	err = s.readRecordComments(ctx, actor, projectID, recordID, func(access recordAccess) error {
-		items, err := queryRows(ctx, access.tx, scanRecordComment, `SELECT `+recordCommentColumns+` FROM record_comments
+		items, err := queryRows(ctx, access.tx, scanRecordComment, `SELECT `+recordCommentReadColumns+` FROM record_comments
 			WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND deleted_at IS NULL
 			AND ($4::timestamptz IS NULL OR (created_at,id)<($4,NULLIF($5,'')::uuid))
 			ORDER BY created_at DESC,record_comments.id DESC LIMIT $6`, actor.TenantID, projectID, recordID, position.At, position.ID, limit+1)
@@ -146,7 +162,7 @@ func (s *Store) readRecordComments(ctx context.Context, actor Principal, project
 }
 
 func (access recordAccess) findRecordComment(ctx context.Context, recordID, commentID string) (RecordComment, error) {
-	item, err := scanRecordComment(access.tx.QueryRowContext(ctx, `SELECT `+recordCommentColumns+` FROM record_comments
+	item, err := scanRecordComment(access.tx.QueryRowContext(ctx, `SELECT `+recordCommentReadColumns+` FROM record_comments
 		WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4::uuid) AND deleted_at IS NULL`, access.actor.TenantID, access.projectID, recordID, commentID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordComment{}, missing("record_comment_not_found", "评论不存在或无法访问")
