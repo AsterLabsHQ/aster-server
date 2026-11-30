@@ -17,7 +17,7 @@ import (
 func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "默认任务模板工作区"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "默认任务模板工作区"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

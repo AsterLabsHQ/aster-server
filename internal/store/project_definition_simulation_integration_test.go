@@ -17,7 +17,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	developer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	reviewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "项目草稿流程模拟"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目草稿流程模拟"})
 	must(t, err)
 	for _, actor := range []store.Principal{developer, reviewer} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
@@ -237,7 +237,7 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "模拟项目自动任务模板"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "模拟项目自动任务模板"})
 	must(t, err)
 	configuration := sampleSpaceConfiguration()
 	configuration.Types = append(configuration.Types, store.SpaceType{ID: "step", Key: "step", Name: "处理工序", IsTask: true})

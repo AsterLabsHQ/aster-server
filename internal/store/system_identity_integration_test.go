@@ -45,10 +45,10 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 			TemplateID:     "software",
 			IdempotencyKey: "system-identity-project",
 		}
-		project, err := repo.CreateProject(ctx, actor, projectInput)
+		project, err := createProjectInOwnSpace(repo, ctx, actor, projectInput)
 		must(t, err)
 		assertUUIDv7(t, project.ID)
-		replayedProject, err := repo.CreateProject(ctx, actor, projectInput)
+		replayedProject, err := createProjectInOwnSpace(repo, ctx, actor, projectInput)
 		must(t, err)
 		if replayedProject.ID != project.ID {
 			t.Fatalf("project replay changed the ID to %q", replayedProject.ID)
@@ -89,7 +89,7 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 		}
 	})
 	t.Run("template sample records and references", func(t *testing.T) {
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
+		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{
 			Name:              "样例标识验收",
 			TemplateID:        "content",
 			IncludeSampleData: true,

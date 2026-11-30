@@ -17,7 +17,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)

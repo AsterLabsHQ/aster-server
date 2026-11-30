@@ -51,13 +51,13 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	parts := []string{"automationTemplates"}
 	create := store.CreateProjectInput{Name: "期限自动化验证", SpaceID: space.ID, TemplateID: template.ID,
 		TemplateRevision: release.Revision, TemplateParts: &parts}
-	creation, err := repo.PreviewProjectCreation(ctx, admin, create)
+	creation, err := previewProjectInOwnSpace(repo, ctx, admin, create)
 	must(t, err)
 	if !creation.CanCreate || creation.Summary.AutomationTemplates != 1 {
 		t.Fatalf("project preview lost its portable deadline rule: %+v", creation)
 	}
 	create.PreviewHash = creation.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, create)
+	project, err := createProjectInOwnSpace(repo, ctx, admin, create)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}

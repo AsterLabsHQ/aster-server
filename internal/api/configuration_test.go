@@ -65,7 +65,8 @@ func TestProjectCreationPreviewRoute(t *testing.T) {
 		{"/open/v1/projects:preview", `{"name":"项目","templateId":"same-template","spaceId":"same-space"}`, `"canCreate":true`, http.StatusOK},
 		{"/open/v1/projects:preview", `{"name":"项目","previewHash":"invalid"}`, "invalid_json", http.StatusBadRequest},
 		{"/open/v1/projects:preview", `{"name":"项目","templateId":"bad id"}`, "invalid_identifier", http.StatusBadRequest},
-		{"/open/v1/projects", `{"name":"项目","previewHash":"` + strings.Repeat("a", 64) + `"}`, `"id":"new-project"`, http.StatusCreated},
+		{"/open/v1/projects", `{"name":"项目","spaceId":"space-a","previewHash":"` + strings.Repeat("a", 64) + `"}`, `"id":"new-project"`, http.StatusCreated},
+		{"/open/v1/projects", `{"name":"项目"}`, "project_space_required", http.StatusBadRequest},
 	} {
 		request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")
@@ -247,7 +248,7 @@ func TestProjectCreationIdempotencyHeader(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			data := &configurationTestStore{}
 			server := signedInTestServer(t, data)
-			request := httptest.NewRequest(http.MethodPost, "/open/v1/projects", strings.NewReader(`{"name":"New project"}`))
+			request := httptest.NewRequest(http.MethodPost, "/open/v1/projects", strings.NewReader(`{"name":"New project","spaceId":"space-a"}`))
 			request.Header.Set("Content-Type", "application/json")
 			for _, key := range test.keys {
 				request.Header.Add("Idempotency-Key", key)

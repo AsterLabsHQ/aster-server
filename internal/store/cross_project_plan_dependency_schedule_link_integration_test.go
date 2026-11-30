@@ -15,7 +15,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 
 	createTask := func(name string) (string, store.Record) {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: name, TemplateID: "software"})
+		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
 		task, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "task", Title: name}, "")
 		must(t, err)

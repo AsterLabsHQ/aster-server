@@ -11,7 +11,7 @@ import (
 func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发项目 A"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发项目 A"})
 	must(t, err)
 	config, err := repo.Config(ctx, actor, project.ID)
 	must(t, err)
@@ -115,7 +115,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 func exerciseContentTemplate(t *testing.T, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "制作项目", TemplateID: "content"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "制作项目", TemplateID: "content"})
 	must(t, err)
 	shot, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH100"}, "")
 	must(t, err)

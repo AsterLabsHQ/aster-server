@@ -52,7 +52,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	must(t, err)
 	create := func(input store.CreateProjectInput) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, input)
+		project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		return project
 	}
@@ -144,14 +144,14 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	}
 	changed := []string{"modules"}
 	request.TemplateParts = &changed
-	_, err = repo.CreateProject(ctx, owner, request)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, request)
 	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 	for _, parts := range [][]string{{"modules", "modules"}, {"records"}} {
 		_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无效模板部分", TemplateID: template.ID, SpaceID: space.ID, TemplateParts: &parts})
 		requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
 	}
 	emptyParts := []string{}
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无模板不能选部分", TemplateParts: &emptyParts})
+	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "无模板不能选部分", TemplateParts: &emptyParts})
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "定制模板无样本", SpaceID: space.ID, TemplateID: template.ID, IncludeSampleData: true})
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
@@ -164,7 +164,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 	ctx := t.Context()
 	create := func(input store.CreateProjectInput) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, input)
+		project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		return project
 	}
@@ -189,7 +189,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 		}
 	}
 	for _, templateID := range []string{"", "blank", "unknown-template"} {
-		_, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "不能添加示例", TemplateID: templateID, IncludeSampleData: true})
+		_, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "不能添加示例", TemplateID: templateID, IncludeSampleData: true})
 		requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
 	}
 	for _, tc := range []struct {
@@ -213,7 +213,7 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 				t.Fatalf("sample replay changed project identity: %+v", replay)
 			}
 			input.IncludeSampleData = false
-			_, err := repo.CreateProject(ctx, owner, input)
+			_, err := createProjectInOwnSpace(repo, ctx, owner, input)
 			requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 			workspace, err := repo.Workspace(ctx, owner, project.ID)
 			must(t, err)
@@ -283,11 +283,12 @@ func exerciseProjectSampleData(t *testing.T, db *sql.DB, repo *store.Store, owne
 			owner.TenantID).Scan(&result[0], &result[1], &result[2], &result[3], &result[4], &result[5], &result[6], &result[7]))
 		return result
 	}
+	input, err := inProjectSpace(ctx, repo, owner, store.CreateProjectInput{Name: "写入示例失败后重试", TemplateID: "software", IncludeSampleData: true, IdempotencyKey: "sample-rollback"})
+	must(t, err)
 	beforeFailure := countEffects()
-	_, err := db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_reject_sample_link
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_reject_sample_link
 		CHECK (event_type <> 'work_item.linked') NOT VALID`)
 	must(t, err)
-	input := store.CreateProjectInput{Name: "写入示例失败后重试", TemplateID: "software", IncludeSampleData: true, IdempotencyKey: "sample-rollback"}
 	_, failed := repo.CreateProject(ctx, owner, input)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_reject_sample_link`)
 	must(t, err)

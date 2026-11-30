@@ -15,7 +15,7 @@ func TestRecordSoftDeleteVisibilityOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作项删除可见性", TemplateID: "content"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作项删除可见性", TemplateID: "content"})
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

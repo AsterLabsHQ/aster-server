@@ -15,7 +15,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "项目定义历史"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目定义历史"})
 	must(t, err)
 	save := func(draft store.ProjectDefinitionDraft, base int64) store.ProjectDefinitionDraft {
 		t.Helper()

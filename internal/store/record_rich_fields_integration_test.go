@@ -33,7 +33,7 @@ func assertRichFieldContent(t *testing.T, values map[string]json.RawMessage, mar
 func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "旧版项目 Markdown 与自由标签"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "旧版项目 Markdown 与自由标签"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

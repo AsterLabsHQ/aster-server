@@ -95,11 +95,11 @@ func projectSpaceAuditFields(result map[string]any, input map[string]json.RawMes
 			addSpaceAuditEnum(result, key, raw, crossSpaceRelationPending, crossSpaceRelationActive, crossSpaceRelationRevoked)
 		case "direction":
 			addSpaceAuditEnum(result, key, raw, CrossSpaceSyncSourceToTarget, CrossSpaceSyncTargetToSource)
-		case "revision", "draftRevision", "templateRevision", "spaceReleaseRevision", "targetSpaceReleaseRevision":
+		case "revision", "draftRevision", "templateRevision":
 			addSpaceAuditValue(result, key, raw, func(value int64) bool { return value >= 0 })
 		case "lifecycleRevision":
 			addSpaceAuditValue(result, key, raw, func(value int64) bool { return value > 0 })
-		case "showLateNodes", "active", "enabled", "initiatedHere", "independentDefinitions":
+		case "showLateNodes", "active", "enabled", "initiatedHere":
 			addSpaceAuditValue[bool](result, key, raw, nil)
 		case "memberIds", "departmentIds", "adminDepartmentIds", "memberDepartmentIds":
 			addSpaceAuditValue(result, key, raw, func(values []string) bool { return validSpaceIDs(values, 1000) })

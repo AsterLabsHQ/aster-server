@@ -16,7 +16,7 @@ import (
 func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "需求交付流程", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "需求交付流程", TemplateID: "software"})
 	must(t, err)
 	preview, err := repo.TaskTemplateCatalog(ctx, actor, project.ID)
 	must(t, err)
@@ -190,7 +190,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		t.Fatalf("expected one template applied event after replay, got %d", emitted)
 	}
 
-	content, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "镜头制作流程", TemplateID: "content"})
+	content, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "镜头制作流程", TemplateID: "content"})
 	must(t, err)
 	contentConfig, err := repo.Config(ctx, actor, content.ID)
 	must(t, err)

@@ -182,7 +182,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "旧项目类型字段"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "旧项目类型字段"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

@@ -16,7 +16,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "批量工作项回收站依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "批量工作项回收站依赖", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

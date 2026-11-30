@@ -53,13 +53,13 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	createProject := func(title string, release store.ProjectTemplateRelease) store.Project {
 		t.Helper()
 		input := store.CreateProjectInput{Name: title, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
-		preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+		preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 		must(t, err)
 		if !preview.CanCreate || preview.PreviewHash == "" {
 			t.Fatalf("portable presets should allow creating an empty project: %+v", preview)
 		}
 		input.PreviewHash = preview.PreviewHash
-		project, err := repo.CreateProject(ctx, admin, input)
+		project, err := createProjectInOwnSpace(repo, ctx, admin, input)
 		must(t, err)
 		workspace, err := repo.Workspace(ctx, admin, project.ID)
 		must(t, err)

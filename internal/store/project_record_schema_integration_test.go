@@ -47,7 +47,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "schema-secret-field-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
-	otherProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "目录授权范围外"})
+	otherProject, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "目录授权范围外"})
 	must(t, err)
 	blank, err := repo.ProjectRecordSchema(ctx, admin, otherProject.ID)
 	must(t, err)

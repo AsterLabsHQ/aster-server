@@ -14,7 +14,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "基准工期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "基准工期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -104,7 +104,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, inputCalendar)
 	must(t, err)
 
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作日排期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作日排期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -242,7 +242,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "逐条配置工序排期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "逐条配置工序排期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

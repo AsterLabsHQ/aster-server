@@ -50,7 +50,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	dev := "developer"
 	must(t, err)
 	input := definitionProjectInput(t, repo, admin, "父子业务线协作项目", target.ID, release.Revision)
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if !preview.CanCreate || preview.Dependencies.BusinessLineRouting == nil ||
 		len(preview.Dependencies.BusinessLineRouting.Bindings) != 3 {

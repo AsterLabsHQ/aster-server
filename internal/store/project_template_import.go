@@ -113,9 +113,6 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	if source.SpaceID == "" {
-		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, invalid("template_source_scope_mismatch", "请选择同一组织内的已发布空间模板")
-	}
 	if _, err := requireSpaceAdminPair(ctx, tx, actor, source.SpaceID, target.SpaceID, write); err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}

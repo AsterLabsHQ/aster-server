@@ -121,13 +121,16 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.TemplateRelease(ctx, foreign, template.ID, first.Revision)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, spaceMember, store.CreateProjectInput{Name: "仅空间成员不能建项", SpaceID: space.ID, TemplateID: template.ID})
-	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
+	memberProject, err := repo.CreateProject(ctx, spaceMember, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID, TemplateID: template.ID})
+	must(t, err)
+	if memberProject.SpaceID != space.ID {
+		t.Fatalf("space member could not create a project from the space template: %+v", memberProject)
+	}
 
 	latestRequest := store.CreateProjectInput{Name: "发布当时采用首版", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-lifecycle-v1"}
 	create := func(input store.CreateProjectInput) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, input)
+		project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		return project
 	}
@@ -211,7 +214,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	explicitConflict := latestRequest
 	explicitConflict.TemplateRevision = 1
-	_, err = repo.CreateProject(ctx, owner, explicitConflict)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, explicitConflict)
 	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "找不到历史版本", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: 99})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")

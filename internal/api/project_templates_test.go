@@ -80,10 +80,10 @@ func TestProjectTemplateRoutes(t *testing.T) {
 		{http.MethodGet, template + "/releases", "", `"revision":2`, 200},
 		{http.MethodGet, template + "/releases/latest", "", "invalid_revision", 400},
 		{http.MethodGet, template + "/releases/2", "", "", 200},
-		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateRevision":2}`, "invalid_template_revision", 400},
+		{http.MethodPost, "/open/v1/projects", `{"name":"Project","spaceId":"space-a","templateRevision":2}`, "invalid_template_revision", 400},
 		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","templateParts":null}`, "invalid_json", 400},
 		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","includeSampleData":"yes"}`, "invalid_json", 400},
-		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","templateRevision":1,"templateParts":[],"includeSampleData":true}`, `"id":"new-project"`, 201},
+		{http.MethodPost, "/open/v1/projects", `{"name":"Project","spaceId":"space-a","templateId":"software","templateRevision":1,"templateParts":[],"includeSampleData":true}`, `"id":"new-project"`, 201},
 	} {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
 		if test.body != "" {
@@ -115,10 +115,7 @@ func TestSpaceAuthoredProjectTemplateRoutes(t *testing.T) {
 	}{
 		{http.MethodPost, templates, `{"name":"No project","spaceId":"space"}`, 400},
 		{http.MethodPost, templates, `{"name":"Mixed","projectId":"source","spaceId":"space","draftOnly":true}`, 400},
-		{http.MethodPost, templates, `{"name":"Retired","spaceId":"space","spaceReleaseRevision":2,"draftOnly":true}`, 400},
-		{http.MethodPost, templates, `{"name":"Retired","projectId":"source","draftOnly":true,"independentDefinitions":true}`, 400},
 		{http.MethodPost, templates, `{"name":"No project","spaceId":"space","draftOnly":true}`, 201},
-		{http.MethodPut, draft, `{"name":"Retired","draftRevision":1,"spaceReleaseRevision":3}`, 400},
 		{http.MethodPut, draft, `{"name":"No project","draftRevision":1,"modules":[]}`, 200},
 	} {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))

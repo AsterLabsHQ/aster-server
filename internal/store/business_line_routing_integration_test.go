@@ -72,7 +72,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
 	must(t, err)
 	build := definitionProjectInput(t, repo, admin, "采用跨空间规则", target.ID, release.Revision)
-	before, err := repo.PreviewProjectCreation(ctx, admin, build)
+	before, err := previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := before.Dependencies.BusinessLineRouting; !before.CanCreate || routing == nil ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "incident", BusinessLineIDs: []string{}}}) ||
@@ -87,7 +87,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	_, err = createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	build.PreviewHash = ""
-	after, err := repo.PreviewProjectCreation(ctx, admin, build)
+	after, err := previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := after.Dependencies.BusinessLineRouting; !after.CanCreate || routing == nil || routing.DirectoryRevision != mapped.Revision ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "incident", BusinessLineIDs: []string{"alternate", "team"}}}) {

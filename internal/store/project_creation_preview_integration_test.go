@@ -39,10 +39,10 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	parts := []string{"modules"}
 	input := store.CreateProjectInput{Name: "预检后创建", SpaceID: space.ID, TemplateID: identity.ID, TemplateParts: &parts}
 	_, err = repo.PreviewProjectCreation(ctx, editor, input)
-	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.PreviewProjectCreation(ctx, foreign, input)
+	must(t, err)
+	_, err = previewProjectInOwnSpace(repo, ctx, foreign, input)
 	requireStatus(t, err, http.StatusNotFound)
-	preview, err := repo.PreviewProjectCreation(ctx, owner, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	if !preview.CanCreate || len(preview.PreviewHash) != 64 || preview.TemplateRevision != first.Revision || preview.Summary.Modules != 1 || preview.Summary.SharedViews != 0 ||
 		preview.Summary.WorkItemTypes != len(definitions.Types) || preview.Summary.Fields != len(definitions.Fields) ||
@@ -73,7 +73,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	latest := input
 	latest.PreviewHash = preview.PreviewHash
-	_, err = repo.CreateProject(ctx, owner, latest)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, latest)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	readEffects()
 	if created != 0 || events != 0 {
@@ -82,47 +82,47 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	exact := latest
 	exact.TemplateRevision = preview.TemplateRevision
 	exact.IdempotencyKey = "project-preview-v1"
-	project, err := repo.CreateProject(ctx, owner, exact)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, exact)
 	must(t, err)
 	if project.TemplateRevision != first.Revision {
 		t.Fatalf("creation did not adopt the version selected in preview: %+v", project)
 	}
 	exact.PreviewHash = strings.Repeat("a", 64)
-	replay, err := repo.CreateProject(ctx, owner, exact)
+	replay, err := createProjectInOwnSpace(repo, ctx, owner, exact)
 	must(t, err)
 	if replay.ID != project.ID {
 		t.Fatalf("preview digest changed successful idempotent replay: %+v", replay)
 	}
 
 	input.TemplateRevision = second.Revision
-	active, err := repo.PreviewProjectCreation(ctx, owner, input)
+	active, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	group, err = repo.UpdateTenantPermissionGroup(ctx, owner, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
 	input.PreviewHash = active.PreviewHash
-	_, err = repo.CreateProject(ctx, owner, input)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	input.PreviewHash = ""
-	active, err = repo.PreviewProjectCreation(ctx, owner, input)
+	active, err = previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Revision: group.Revision, Active: false, MemberIDs: group.MemberIDs,
 	})
 	must(t, err)
 	input.PreviewHash = active.PreviewHash
-	_, err = repo.CreateProject(ctx, owner, input)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	input.PreviewHash = ""
-	inactive, err := repo.PreviewProjectCreation(ctx, owner, input)
+	inactive, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	if !inactive.CanCreate || len(inactive.Dependencies.PermissionGroups) != 1 || inactive.Dependencies.PermissionGroups[0].Active ||
 		len(inactive.Issues) != 1 || inactive.Issues[0].Code != "project_creation_permission_group_inactive" {
 		t.Fatalf("preview did not report inactive permission-group semantics: %+v", inactive)
 	}
 	input.PreviewHash = inactive.PreviewHash
-	project, err = repo.CreateProject(ctx, owner, input)
+	project, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	if project.TemplateRevision != second.Revision {
 		t.Fatalf("active preview did not commit the intended version: %+v", project)

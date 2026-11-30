@@ -77,7 +77,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	roleID, fieldID := "qa", "switch"
 	must(t, err)
 	input := definitionProjectInput(t, repo, admin, "按条件参与项目", target.ID, release.Revision)
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if routing := preview.Dependencies.BusinessLineRouting; !preview.CanCreate || routing == nil ||
 		!slices.ContainsFunc(routing.Bindings, func(binding store.ProjectCreationRoutingBinding) bool {

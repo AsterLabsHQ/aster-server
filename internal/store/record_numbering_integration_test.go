@@ -15,7 +15,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "项目编号", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "项目编号", TemplateID: "software"})
 	must(t, err)
 	create := func(projectID, kind, title, key string) store.Record {
 		t.Helper()

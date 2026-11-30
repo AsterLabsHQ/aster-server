@@ -114,10 +114,10 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	}
 	templateRevision := publishTemplate(1, initialHelp)
 	input := store.CreateProjectInput{Name: "模板说明采用项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRevision}
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	input.PreviewHash = preview.PreviewHash
-	templated, err := repo.CreateProject(ctx, admin, input)
+	templated, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)

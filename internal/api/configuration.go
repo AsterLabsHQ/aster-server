@@ -52,7 +52,10 @@ func validateProjectCreationSource(input store.CreateProjectInput) error {
 	if input.TemplateID != "" && !validIdentifier(input.TemplateID) {
 		return &store.Error{Status: http.StatusBadRequest, Code: "invalid_identifier", Message: "invalid template identifier"}
 	}
-	if input.SpaceID != "" && !validIdentifier(input.SpaceID) {
+	if input.SpaceID == "" {
+		return &store.Error{Status: http.StatusBadRequest, Code: "project_space_required", Message: "请在空间内创建项目"}
+	}
+	if !validIdentifier(input.SpaceID) {
 		return &store.Error{Status: http.StatusBadRequest, Code: "invalid_identifier", Message: "invalid space identifier"}
 	}
 	if input.TemplateRevision < 0 || (input.TemplateRevision > 0 && input.TemplateID == "") {
@@ -66,7 +69,7 @@ func validateCreateProjectJSON(raw []byte) error {
 }
 
 func validateProjectCreationJSON(raw []byte, allowPreviewHash bool) error {
-	properties := []string{"name", "templateId", "templateRevision", "templateParts", "includeSampleData", "spaceId", "spaceReleaseRevision", "groupMappings", "crossProjectDateRuleBindings"}
+	properties := []string{"name", "templateId", "templateRevision", "templateParts", "includeSampleData", "spaceId", "groupMappings", "crossProjectDateRuleBindings"}
 	if allowPreviewHash {
 		properties = append(properties, "previewHash")
 	}

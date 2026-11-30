@@ -172,7 +172,7 @@ func TestProjectCreationCrossProjectDateRuleBindingsHTTP(t *testing.T) {
 			CrossProjectPlanEndpoint: store.CrossProjectPlanEndpoint{ProjectID: peerID, RootRecordID: rootID, ActivityID: "node:" + rootID + ":" + strings.Repeat("n", 128)},
 		}
 	}
-	requestBody := store.CreateProjectInput{Name: "Example", CrossProjectDateRuleBindings: bindings}
+	requestBody := store.CreateProjectInput{Name: "Example", SpaceID: "space-a", CrossProjectDateRuleBindings: bindings}
 	previewBody, err := json.Marshal(requestBody)
 	if err != nil {
 		t.Fatal(err)

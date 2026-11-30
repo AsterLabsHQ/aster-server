@@ -83,13 +83,13 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, invalidDraft.DraftRevision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_visibility_rule")
 	input := store.CreateProjectInput{Name: "镜头与资产授权测试", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if !preview.CanCreate || len(preview.Dependencies.PermissionGroups) != 2 {
 		t.Fatalf("conditional groups missing from template dependencies: %+v", preview)
 	}
 	input.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, input)
+	project, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	zhou, lin, chen := member("zhou"), member("lin"), member("chen")

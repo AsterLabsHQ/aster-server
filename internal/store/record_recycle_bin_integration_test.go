@@ -16,9 +16,9 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "work-item-recycle-integration"}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作项回收站", TemplateID: "content"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作项回收站", TemplateID: "content"})
 	must(t, err)
-	otherProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "其他回收站", TemplateID: "content"})
+	otherProject, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "其他回收站", TemplateID: "content"})
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "fang"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
@@ -208,7 +208,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 
 	t.Run("project member removal clears assignments from tombstones", func(t *testing.T) {
 		ctx := t.Context()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "回收站成员退出", TemplateID: "content"})
+		project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站成员退出", TemplateID: "content"})
 		must(t, err)
 		for _, memberID := range []string{editor.MemberID, otherAdmin.MemberID} {
 			_, err = repo.SetProjectMember(ctx, admin, project.ID, memberID, "editor")
@@ -249,7 +249,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
 	must(t, err)

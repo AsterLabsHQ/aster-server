@@ -186,7 +186,7 @@ func createProjectFromDefinition(ctx context.Context, repo *store.Store, actor s
 		return store.Project{}, err
 	}
 	input.TemplateID, input.TemplateRevision = template.ID, template.Revision
-	project, err := repo.CreateProject(ctx, actor, input)
+	project, err := createProjectInOwnSpace(repo, ctx, actor, input)
 	if err != nil {
 		return store.Project{}, err
 	}

@@ -16,7 +16,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDBWithTracer(t, ctx, tenantOnboardingPIDTracer{})
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "space-visibility"}
-	active, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Space scope project", TemplateID: "software"})
+	active, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Space scope project", TemplateID: "software"})
 	must(t, err)
 	parked, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Individually recycled project", SpaceID: active.SpaceID})
 	must(t, err)

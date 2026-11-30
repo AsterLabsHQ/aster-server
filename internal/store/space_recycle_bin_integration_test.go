@@ -20,7 +20,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := otherTenantAdmin(t, db)
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, tenantAdmin.MemberID))
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
 	must(t, err)
 	spaceID := project.SpaceID
 	_, err = repo.SetSpaceMember(ctx, owner, spaceID, spaceAdmin.MemberID, "admin")

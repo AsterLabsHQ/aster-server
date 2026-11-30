@@ -22,7 +22,7 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 	input := definitionProjectInput(t, repo, actor, "使用业务线默认配置", space.ID, release.Revision)
 	preview := func(wantIDs []string, wantIssue string) store.ProjectCreationPreview {
 		t.Helper()
-		result, err := repo.PreviewProjectCreation(ctx, actor, input)
+		result, err := previewProjectInOwnSpace(repo, ctx, actor, input)
 		must(t, err)
 		dependency := result.Dependencies.BusinessLineRouting
 		if !result.CanCreate || len(result.PreviewHash) != 64 || dependency == nil || len(dependency.Bindings) != 1 ||

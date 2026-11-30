@@ -64,7 +64,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	_, err = publishLegacyConfig(ctx, repo, actor, store.DemoProjectID, content)
 	requireStatus(t, err, http.StatusConflict)
 
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
+	source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
 	must(t, err)
 	version1, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
@@ -137,7 +137,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	}
 
 	t.Run("blank project defines a new industry workflow", func(t *testing.T) {
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采购交付"})
+		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "采购交付"})
 		must(t, err)
 		config, err := repo.Config(ctx, actor, project.ID)
 		must(t, err)

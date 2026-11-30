@@ -52,7 +52,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	_, err = repo.SetSpaceMember(ctx, admin, target.ID, editor.MemberID, "member")
 	must(t, err)
 	build := definitionProjectInput(t, repo, admin, "使用复核详情布局", target.ID, release.Revision)
-	preflight, err := repo.PreviewProjectCreation(ctx, admin, build)
+	preflight, err := previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := preflight.Dependencies.BusinessLineRouting; !preflight.CanCreate || routing == nil ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "review", BusinessLineIDs: []string{}}}) ||
@@ -70,7 +70,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	_, err = createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	build.PreviewHash = ""
-	preflight, err = repo.PreviewProjectCreation(ctx, admin, build)
+	preflight, err = previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := preflight.Dependencies.BusinessLineRouting; !preflight.CanCreate || routing == nil ||
 		routing.DirectoryRevision != directory.Revision ||

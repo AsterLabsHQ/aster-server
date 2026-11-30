@@ -21,7 +21,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	appActor := issueEventTestPrincipal(t, repo, credentials, nil)
 	newProject := func(t *testing.T, name string) eventTestInstallation {
 		t.Helper()
-		project, err := repo.CreateProject(t.Context(), owner, store.CreateProjectInput{Name: name, TemplateID: "software"})
+		project, err := createProjectInOwnSpace(repo, t.Context(), owner, store.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
 		_, err = repo.SetApplicationProjectGrant(t.Context(), owner, credentials.Installation.ID, project.ID, "viewer")
 		must(t, err)

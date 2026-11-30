@@ -113,11 +113,15 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 		}
 	}
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "缺少目标空间", TemplateID: template.ID})
-	requireSpaceError(t, err, http.StatusBadRequest, "space_template_requires_space")
+	requireSpaceError(t, err, http.StatusBadRequest, "project_space_required")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "跨空间模板", TemplateID: template.ID, SpaceID: destination.ID})
 	requireSpaceError(t, err, http.StatusBadRequest, "space_template_scope_mismatch")
-	_, err = repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "仅空间成员", TemplateID: template.ID, SpaceID: space.ID})
-	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
+	// Space members create projects in their space from its templates.
+	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", TemplateID: template.ID, SpaceID: space.ID})
+	must(t, err)
+	if memberProject.SpaceID != space.ID || memberProject.TemplateID != template.ID {
+		t.Fatalf("space member project lost its space or template: %+v", memberProject)
+	}
 	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, editor.MemberID))
 	afterRevocation, err := repo.Templates(ctx, editor)
 	must(t, err)

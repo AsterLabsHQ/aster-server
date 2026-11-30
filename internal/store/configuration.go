@@ -228,12 +228,10 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		if input.PreviewHash == "" {
 			return Project{}, invalid("project_creation_cross_project_date_rule_bindings_preview_required", "使用日期规则绑定建项时须重新预检并提交摘要")
 		}
-		// Keep the seed-space authorization ahead of peer checks without taking a
+		// Keep the space authorization ahead of peer checks without taking a
 		// space lock before the peer project locks.
-		if input.SpaceID != "" {
-			if _, err := requireSpaceAdmin(ctx, tx, principal, input.SpaceID, false); err != nil {
-				return Project{}, err
-			}
+		if _, err := spaceAccess(ctx, tx, principal, input.SpaceID, false); err != nil {
+			return Project{}, err
 		}
 		if err := lockProjectCrossProjectDateRuleBindingProjects(ctx, tx, principal, "", input.CrossProjectDateRuleBindings); err != nil {
 			if isProjectCrossProjectDateRuleBindingUnavailable(err) {
@@ -274,12 +272,6 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	result := Project{ID: id, Name: input.Name, SpaceID: input.SpaceID, LifecycleRevision: 1}
 	if plan.templateRevision > 0 {
 		result.TemplateID, result.TemplateRevision = input.TemplateID, plan.templateRevision
-	}
-	if result.SpaceID == "" {
-		result.SpaceID = result.ID
-		if err := insertSpace(ctx, tx, principal, result.SpaceID, result.Name); err != nil {
-			return Project{}, err
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, name, space_id, template_id, template_revision)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6::bigint, 0))`,
@@ -387,9 +379,6 @@ func loadProjectTemplate(ctx context.Context, tx *sql.Tx, principal Principal, i
 	}
 	if err != nil {
 		return projectTemplateSource{}, err
-	}
-	if input.SpaceID == "" {
-		return projectTemplateSource{}, invalid("space_template_requires_space", "使用空间项目模板时请选择该模板所属空间")
 	}
 	if input.SpaceID != spaceID {
 		return projectTemplateSource{}, invalid("space_template_scope_mismatch", "空间项目模板只能在其所属空间内使用")

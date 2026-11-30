@@ -19,7 +19,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	qa := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	developer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "完成状态后自动归档"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "完成状态后自动归档"})
 	must(t, err)
 	for _, actor := range []store.Principal{qa, developer} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")

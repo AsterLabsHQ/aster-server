@@ -58,14 +58,14 @@ func TestSpacesOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: "legacy", MemberID: "viewer"}
 	ungranted := store.Principal{TenantID: "legacy", MemberID: "ungranted"}
 	other := store.Principal{TenantID: "other", MemberID: "owner"}
-	fixture, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "配置项目"})
+	fixture, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "配置项目"})
 	must(t, err)
-	fixtureID := fixture.ID
+	fixtureID, fixtureSpaceID := fixture.ID, fixture.SpaceID
 	for _, member := range []struct {
 		id   string
 		role string
 	}{{editor.MemberID, "editor"}, {viewer.MemberID, "viewer"}} {
-		_, err = repo.SetSpaceMember(ctx, owner, fixtureID, member.id, "member")
+		_, err = repo.SetSpaceMember(ctx, owner, fixtureSpaceID, member.id, "member")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, fixtureID, member.id, member.role)
 		must(t, err)
@@ -85,18 +85,18 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}{{owner, "admin"}, {editor, "member"}, {viewer, "member"}} {
 		spaces, err := repo.Spaces(ctx, test.actor)
 		must(t, err)
-		if !slices.Equal(spaces, []store.Space{{ID: fixtureID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
+		if !slices.Equal(spaces, []store.Space{{ID: fixtureSpaceID, Name: fixture.Name, Role: test.role, LifecycleRevision: 1}}) {
 			t.Fatalf("wrong project space for %s: %+v", test.actor.MemberID, spaces)
 		}
 	}
 	workspace, err := repo.Workspace(ctx, editor, fixtureID)
 	must(t, err)
-	if workspace.Project.SpaceID != fixtureID || workspace.Role != "editor" || len(workspace.Records) != 1 || workspace.Records[0].ID != entry.ID {
+	if workspace.Project.SpaceID != fixtureSpaceID || workspace.Role != "editor" || len(workspace.Records) != 1 || workspace.Records[0].ID != entry.ID {
 		t.Fatalf("workspace lost project role or record: %+v", workspace)
 	}
 	myWork, err := repo.MyWork(ctx, editor, store.MyWorkQuery{})
 	must(t, err)
-	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureID || myWork.Items[0].Record.ID != entry.ID {
+	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
 	}
 	replay, err := repo.CreateRecord(ctx, owner, fixtureID, entryInput, "fixture-create")
@@ -109,16 +109,16 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if len(history.Items) != 1 || history.Items[0].Actor != (store.RecordHistoryActor{ID: "owner", Name: "负责人"}) {
 		t.Fatalf("record history did not preserve its member actor: %+v", history)
 	}
-	_, err = repo.SpaceMemberCandidates(ctx, viewer, fixtureID)
+	_, err = repo.SpaceMemberCandidates(ctx, viewer, fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	members, err := repo.SpaceMembers(ctx, viewer, fixtureID)
+	members, err := repo.SpaceMembers(ctx, viewer, fixtureSpaceID)
 	must(t, err)
 	if len(members) != 3 || !slices.ContainsFunc(members, func(member store.SpaceMember) bool { return member.ID == "owner" && member.Role == "admin" }) {
 		t.Fatalf("wrong project space members: %+v", members)
 	}
-	_, err = repo.SpaceMembers(ctx, ungranted, fixtureID)
+	_, err = repo.SpaceMembers(ctx, ungranted, fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SpaceMembers(ctx, other, fixtureID)
+	_, err = repo.SpaceMembers(ctx, other, fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 
 	space, err := repo.CreateSpace(ctx, owner, "  产品研发  ")
@@ -139,8 +139,13 @@ func TestSpacesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, editor, space.ID, viewer.MemberID, "admin")
 	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "成员无建项权限", SpaceID: space.ID})
-	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
+	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID})
+	must(t, err)
+	if memberProject.SpaceID != space.ID {
+		t.Fatalf("space member could not create a project in the space: %+v", memberProject)
+	}
+	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "未选空间"})
+	requireSpaceError(t, err, http.StatusBadRequest, "project_space_required")
 	_, err = repo.CreateProject(ctx, other, store.CreateProjectInput{Name: "跨租户禁止", SpaceID: space.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = db.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, name, space_id) VALUES ('other', 'cross-space', '非法跨租户归属', $1)`, space.ID)
@@ -156,28 +161,18 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Workspace(ctx, editor, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	must(t, repo.RemoveSpaceMember(ctx, owner, fixtureID, editor.MemberID))
-	_, err = repo.SpaceMembers(ctx, editor, fixtureID)
+	must(t, repo.RemoveSpaceMember(ctx, owner, fixtureSpaceID, editor.MemberID))
+	_, err = repo.SpaceMembers(ctx, editor, fixtureSpaceID)
 	requireSpaceError(t, err, http.StatusNotFound, "space_not_found")
 	workspace, err = repo.Workspace(ctx, editor, fixtureID)
 	must(t, err)
-	if workspace.Role != "editor" || workspace.Project.SpaceID != fixtureID {
+	if workspace.Role != "editor" || workspace.Project.SpaceID != fixtureSpaceID {
 		t.Fatalf("space membership removal changed independent project access: %+v", workspace)
 	}
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, owner.MemberID, "member")
 	requireSpaceError(t, err, http.StatusConflict, "last_space_admin")
 	requireSpaceError(t, repo.RemoveSpaceMember(ctx, owner, space.ID, owner.MemberID), http.StatusConflict, "last_space_admin")
 
-	compat, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "旧客户端兼容项目"})
-	must(t, err)
-	if compat.SpaceID != compat.ID {
-		t.Fatalf("compatibility project did not provision a same-ID space: %+v", compat)
-	}
-	compatMembers, err := repo.SpaceMembers(ctx, owner, compat.SpaceID)
-	must(t, err)
-	if len(compatMembers) != 1 || compatMembers[0].ID != owner.MemberID || compatMembers[0].Role != "admin" {
-		t.Fatalf("wrong compatibility space grant: %+v", compatMembers)
-	}
 	var eventSpace string
 	must(t, db.QueryRowContext(ctx, `SELECT payload->'data'->>'spaceId' FROM event_outbox
 		WHERE tenant_id = $1 AND project_id = $2 AND event_type = 'project.created'`, owner.TenantID, project.ID).Scan(&eventSpace))
@@ -186,20 +181,20 @@ func TestSpacesOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_space_test_event CHECK (event_type <> 'project.created') NOT VALID`)
 	must(t, err)
-	_, createErr := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "失败时应回滚"})
+	_, createErr := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "失败时应回滚", SpaceID: space.ID})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_space_test_event`)
 	must(t, err)
 	if createErr == nil {
 		t.Fatal("forced project creation failure did not abort")
 	}
 	var orphanCount int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM spaces WHERE tenant_id = $1 AND name = '失败时应回滚'`, owner.TenantID).Scan(&orphanCount))
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE tenant_id = $1 AND name = '失败时应回滚'`, owner.TenantID).Scan(&orphanCount))
 	if orphanCount != 0 {
-		t.Fatalf("project rollback left %d compatibility spaces", orphanCount)
+		t.Fatalf("project rollback left %d projects", orphanCount)
 	}
 	projects, err := repo.Projects(ctx, owner)
 	must(t, err)
-	if len(projects) != 3 || !slices.Contains(projects, project) || !slices.Contains(projects, compat) {
+	if !slices.Contains(projects, project) {
 		t.Fatalf("project list lost creation scopes: %+v", projects)
 	}
 

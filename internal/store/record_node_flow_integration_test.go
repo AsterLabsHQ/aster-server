@@ -145,7 +145,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	manualStatus := "released"
 	_, err = repo.UpdateRecord(ctx, actor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &manualStatus})
 	requireDomainError(t, err, http.StatusConflict, "record_uses_node_flow")
-	otherProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "同租户另一个项目"})
+	otherProject, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "同租户另一个项目"})
 	must(t, err)
 	_, err = repo.RecordNodeFlow(ctx, actor, otherProject.ID, item.ID)
 	requireStatus(t, err, http.StatusNotFound)

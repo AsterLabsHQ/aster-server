@@ -60,7 +60,7 @@ func (s service) saveTemplateDraft(ctx kratoshttp.Context, actor store.Principal
 }
 
 func validateTemplateDraftJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "draftRevision", "name", "description", "projectId", "capturePreviewHash", "spaceReleaseRevision", "spaceConfiguration", "modules", "taskTemplates", "sharedViews", "automationTemplates", "recordNumberSeries"); err != nil {
+	if err := validateObjectProperties(raw, "draftRevision", "name", "description", "projectId", "capturePreviewHash", "spaceConfiguration", "modules", "taskTemplates", "sharedViews", "automationTemplates", "recordNumberSeries"); err != nil {
 		return err
 	}
 	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {

@@ -24,7 +24,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	must(t, err)
 	foreignGroup, err := repo.CreateTenantPermissionGroup(ctx, otherTenant, store.CreateTenantPermissionGroupInput{Name: "异租户模块入口权限"})
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "模块权限", TemplateID: "software"})
 	must(t, err)
 	_, err = repo.Workspace(ctx, grouped, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
@@ -100,7 +100,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 	if len(demo.Modules) != 3 || demo.Modules[0].ID != "shots" || demo.Modules[1].ID != "assets" || demo.Modules[2].ID != "tasks" {
 		t.Fatalf("existing module identities or order changed: %+v", demo.Modules)
 	}
-	blank, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "空白模块项目"})
+	blank, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "空白模块项目"})
 	must(t, err)
 	blankConfig, err := repo.Config(ctx, actor, blank.ID)
 	must(t, err)
@@ -110,7 +110,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 		t.Fatalf("blank project should expose empty module arrays: %+v / %+v", blankConfig.Modules, blankWorkspace.Modules)
 	}
 
-	builtIn, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发模块项目", TemplateID: "software"})
+	builtIn, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发模块项目", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, actor, builtIn.ID)
 	must(t, err)
@@ -137,7 +137,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "自定义导航项目"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "自定义导航项目"})
 	must(t, err)
 	config, err := repo.Config(ctx, actor, project.ID)
 	must(t, err)
@@ -171,7 +171,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		Name: "缺陷清单", TypeID: "bug", Mode: "list", Visibility: "shared",
 	})
 	must(t, err)
-	foreignProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "另一项目"})
+	foreignProject, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "另一项目"})
 	must(t, err)
 	foreignConfig, err := repo.Config(ctx, actor, foreignProject.ID)
 	must(t, err)

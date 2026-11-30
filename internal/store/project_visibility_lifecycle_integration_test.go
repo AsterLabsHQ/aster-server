@@ -20,7 +20,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID, RequestID: "project-visibility"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "Lifecycle project", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Lifecycle project", TemplateID: "software"})
 	must(t, err)
 	server := memberAPI(t, repo, owner)
 	send := func(method, path, body string, status int, output any) {

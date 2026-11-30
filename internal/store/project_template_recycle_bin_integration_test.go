@@ -34,7 +34,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, draft.DraftRevision)
 	must(t, err)
 	creation := store.CreateProjectInput{Name: "Adopted template", SpaceID: space.ID, TemplateID: tpl.ID, TemplateRevision: release.Revision}
-	project, err := repo.CreateProject(ctx, owner, creation)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, creation)
 	must(t, err)
 	if tpl.LifecycleRevision != 1 || draft.LifecycleRevision != 1 || release.LifecycleRevision != 1 {
 		t.Fatalf("authoring changed lifecycle revision: %+v / %+v / %+v", tpl, draft.Template, release.Template)
@@ -71,7 +71,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.TemplateRelease(ctx, owner, tpl.ID, release.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, owner, creation)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, creation)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "Rejected derivation", SpaceID: space.ID, DraftOnly: true, SourceTemplateID: tpl.ID, SourceTemplateRevision: release.Revision,

@@ -70,13 +70,13 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		t.Helper()
 		input := definitionProjectInput(t, repo, owner, name, space.ID, published.Revision)
 		input.GroupMappings = mappings
-		preview, err := repo.PreviewProjectCreation(ctx, owner, input)
+		preview, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		if !preview.CanCreate {
 			t.Fatalf("project fixture cannot be created: %+v", preview)
 		}
 		input.PreviewHash = preview.PreviewHash
-		project, err := repo.CreateProject(ctx, owner, input)
+		project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		return project
 	}

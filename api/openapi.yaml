@@ -13192,7 +13192,7 @@ components:
           description: Opaque continuation cursor for the current tenant and member, present when another page exists.
     CreateProject:
       type: object
-      required: [name]
+      required: [name, spaceId]
       additionalProperties: false
       dependentRequired:
         templateParts: [templateId]
@@ -13200,10 +13200,10 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         spaceId:
           $ref: '#/components/schemas/Id'
-          description: Existing space the caller administers. Omit to create a dedicated space for the project.
+          description: Space the project is created in and belongs to. The caller must be a member or administrator of the space.
         templateId:
           $ref: '#/components/schemas/Id'
-          description: Project template. For a space-scoped template, also pass its spaceId. The new project receives its own copy of that template revision's definitions.
+          description: Project template, either built-in or a template of the same space. The new project receives its own copy of that template revision's definitions. Omit for an empty project.
         templateRevision:
           type: integer
           format: int64

@@ -145,7 +145,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 	_, err = repo.TenantMembers(ctx, store.Principal{TenantID: admin.TenantID, MemberID: demo.MemberID})
 	requireStatus(t, err, http.StatusForbidden)
 
-	blank, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "从零配置"})
+	blank, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "从零配置"})
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, admin, blank.ID)
 	must(t, err)
@@ -160,7 +160,7 @@ func TestTenantProvisioningOnPostgres(t *testing.T) {
 		{"software", "requirement", "requirement_delivery"},
 		{"content", "asset", "shot_production"},
 	} {
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: preset.id, TemplateID: preset.id})
+		project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: preset.id, TemplateID: preset.id})
 		must(t, err)
 		workspace, err := repo.Workspace(ctx, admin, project.ID)
 		must(t, err)

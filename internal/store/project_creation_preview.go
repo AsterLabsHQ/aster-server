@@ -88,6 +88,11 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 	if !configText(input.Name, 120) {
 		return invalid("invalid_project", "项目名称须为 1 至 120 字")
 	}
+	// A project is created inside a space and belongs to it.
+	input.SpaceID = strings.TrimSpace(input.SpaceID)
+	if input.SpaceID == "" {
+		return invalid("project_space_required", "请在空间内创建项目")
+	}
 	if err := normalizeProjectTemplateParts(input); err != nil {
 		return err
 	}
@@ -135,10 +140,8 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 }
 
 func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, input CreateProjectInput, write bool) (projectCreationPlan, error) {
-	if input.SpaceID != "" {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, input.SpaceID, write); err != nil {
-			return projectCreationPlan{}, err
-		}
+	if _, err := spaceAccess(ctx, tx, actor, input.SpaceID, write); err != nil {
+		return projectCreationPlan{}, err
 	}
 	source, err := loadProjectTemplate(ctx, tx, actor, input)
 	if err != nil {

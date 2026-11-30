@@ -23,7 +23,7 @@ const restrictedAttachmentField = "internal"
 func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Principal, name string) store.Project {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: name})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name})
 	must(t, err)
 	config, err := repo.Config(ctx, actor, project.ID)
 	must(t, err)

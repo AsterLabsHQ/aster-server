@@ -48,9 +48,9 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 
 	t.Run("store", func(t *testing.T) {
 		ctx := t.Context()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "原生工作项标识", TemplateID: "software"})
+		project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "原生工作项标识", TemplateID: "software"})
 		must(t, err)
-		other, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "另一标识范围", TemplateID: "software"})
+		other, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "另一标识范围", TemplateID: "software"})
 		must(t, err)
 		credential := installLinkTestApplication(t, repo, admin, project, "原生工作项接收方", "viewer",
 			[]string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage})

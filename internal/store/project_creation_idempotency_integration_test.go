@@ -16,7 +16,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	ctx := t.Context()
 	create := func(actor store.Principal, input store.CreateProjectInput) store.Project {
 		t.Helper()
-		result, err := repo.CreateProject(ctx, actor, input)
+		result, err := createProjectInOwnSpace(repo, ctx, actor, input)
 		must(t, err)
 		return result
 	}
@@ -29,6 +29,10 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	const key = "project-create.1"
 	input := store.CreateProjectInput{Name: "  并发幂等项目  ", IdempotencyKey: key}
 	explicitBlank := store.CreateProjectInput{Name: "并发幂等项目", TemplateID: "blank", IdempotencyKey: key}
+	// Concurrent requests target one space prepared beforehand.
+	concurrentSpaceID, spaceErr := projectTestSpace(ctx, repo, owner, explicitBlank.Name)
+	must(t, spaceErr)
+	input.SpaceID, explicitBlank.SpaceID = concurrentSpaceID, concurrentSpaceID
 	start := make(chan struct{})
 	type creation struct {
 		project store.Project
@@ -38,7 +42,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	for _, request := range []store.CreateProjectInput{input, explicitBlank, input, explicitBlank, input, explicitBlank} {
 		go func() {
 			<-start
-			project, err := repo.CreateProject(ctx, owner, request)
+			project, err := createProjectInOwnSpace(repo, ctx, owner, request)
 			results <- creation{project, err}
 		}()
 	}
@@ -52,7 +56,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 			t.Fatalf("concurrent requests produced different projects: %+v and %+v", first.project, result.project)
 		}
 	}
-	if first.project.ID == "" || first.project.Name != explicitBlank.Name || first.project.SpaceID != first.project.ID ||
+	if first.project.ID == "" || first.project.Name != explicitBlank.Name || first.project.SpaceID == "" ||
 		count(`SELECT count(*) FROM spaces WHERE tenant_id = $1 AND name = $2`, owner.TenantID, first.project.Name) != 1 ||
 		count(`SELECT count(*) FROM projects WHERE tenant_id = $1 AND name = $2`, owner.TenantID, first.project.Name) != 1 ||
 		count(`SELECT count(*) FROM project_config_revisions WHERE tenant_id = $1 AND project_id = $2`, owner.TenantID, first.project.ID) != 1 ||
@@ -60,7 +64,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 		count(`SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND project_id = $2 AND event_type = 'project.created'`, owner.TenantID, first.project.ID) != 1 ||
 		count(`SELECT count(*) FROM project_creation_idempotency WHERE (tenant_id, member_id, key, project_id) = ($1, $2, $3, $4) AND created_at IS NOT NULL`,
 			owner.TenantID, owner.MemberID, key, first.project.ID) != 1 {
-		t.Fatalf("expected one compatible space, project, initial config, receipt and event: %+v", first.project)
+		t.Fatalf("expected one space, project, initial config, receipt and event: %+v", first.project)
 	}
 	builtinV1 := explicitBlank
 	builtinV1.TemplateRevision = 1
@@ -68,30 +72,35 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 		t.Fatalf("built-in v1 did not preserve the implicit request and provenance contract: %+v", replay)
 	}
 	builtinV1.TemplateRevision = 2
-	_, err := repo.CreateProject(ctx, owner, builtinV1)
+	_, err := createProjectInOwnSpace(repo, ctx, owner, builtinV1)
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_revision")
+	otherSpace, err := repo.CreateSpace(ctx, owner, "另一个空间")
+	must(t, err)
 	for _, changed := range []store.CreateProjectInput{
 		{Name: "另一个项目", IdempotencyKey: key},
 		{Name: explicitBlank.Name, TemplateID: "software", IdempotencyKey: key},
-		{Name: explicitBlank.Name, SpaceID: first.project.SpaceID, IdempotencyKey: key},
+		{Name: explicitBlank.Name, SpaceID: otherSpace.ID, IdempotencyKey: key},
 	} {
-		_, err := repo.CreateProject(ctx, owner, changed)
+		_, err := createProjectInOwnSpace(repo, ctx, owner, changed)
 		requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 	}
 	for _, actor := range []store.Principal{editor, other} {
-		if own := create(actor, explicitBlank); own.ID == first.project.ID || create(actor, input) != own {
+		// Each member creates the same request in a space of its own.
+		ownBlank, ownInput := explicitBlank, input
+		ownBlank.SpaceID, ownInput.SpaceID = "", ""
+		if own := create(actor, ownBlank); own.ID == first.project.ID || create(actor, ownInput) != own {
 			t.Fatalf("project creation key was not tenant/member scoped for %+v: %+v", actor, own)
 		}
 	}
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "非法幂等键", IdempotencyKey: "not a token"})
+	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "非法幂等键", IdempotencyKey: "not a token"})
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_idempotency_key")
 
 	_, err = repo.SetProjectMember(ctx, owner, first.project.ID, editor.MemberID, "admin")
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, editor, first.project.ID, owner.MemberID))
-	_, err = repo.CreateProject(ctx, owner, explicitBlank)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, explicitBlank)
 	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "幂等键不能探测原项目", IdempotencyKey: key})
+	_, err = createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "幂等键不能探测原项目", IdempotencyKey: key})
 	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
 
 	space, err := repo.CreateSpace(ctx, owner, "幂等键的版本模板空间")
@@ -122,13 +131,14 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 		t.Fatalf("template replay lost its pinned version: %+v", config)
 	}
 	fromTemplate.TemplateID = "blank"
-	_, err = repo.CreateProject(ctx, owner, fromTemplate)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, fromTemplate)
 	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 
 	// Fail the final write, after project creation, configuration, audit and the outbox.
 	_, err = db.ExecContext(ctx, `ALTER TABLE project_creation_idempotency ADD CONSTRAINT test_reject_creation_key CHECK (key <> 'atomic-rollback')`)
 	must(t, err)
-	rollback := store.CreateProjectInput{Name: "失败后重试的项目", IdempotencyKey: "atomic-rollback"}
+	rollback, err := inProjectSpace(ctx, repo, owner, store.CreateProjectInput{Name: "失败后重试的项目", IdempotencyKey: "atomic-rollback"})
+	must(t, err)
 	auditQuery := `SELECT count(*) FROM audit_events WHERE tenant_id = $1 AND event_type = 'project.created'`
 	outboxQuery := `SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event_type = 'project.created'`
 	auditBefore, outboxBefore := count(auditQuery, owner.TenantID), count(outboxQuery, owner.TenantID)
@@ -138,7 +148,6 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 		t.Fatalf("expected late transaction failure, got %v", err)
 	}
 	if count(`SELECT count(*) FROM projects WHERE tenant_id = $1 AND name = $2`, owner.TenantID, rollback.Name) != 0 ||
-		count(`SELECT count(*) FROM spaces WHERE tenant_id = $1 AND name = $2`, owner.TenantID, rollback.Name) != 0 ||
 		count(auditQuery, owner.TenantID) != auditBefore || count(outboxQuery, owner.TenantID) != outboxBefore ||
 		count(`SELECT count(*) FROM project_creation_idempotency WHERE tenant_id = $1 AND key = $2`, owner.TenantID, rollback.IdempotencyKey) != 0 {
 		t.Fatal("failed project creation left partial effects")

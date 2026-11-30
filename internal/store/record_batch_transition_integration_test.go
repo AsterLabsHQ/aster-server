@@ -22,7 +22,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	other := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "lin"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "逐条校验的批量流转"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "逐条校验的批量流转"})
 	must(t, err)
 	for _, member := range []store.Principal{editor, other} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")

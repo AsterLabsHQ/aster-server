@@ -14,7 +14,7 @@ import (
 func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "归档测试项目", TemplateID: "content"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "归档测试项目", TemplateID: "content"})
 	must(t, err)
 	actor.RequestID = "archive-integration"
 	viewer := store.Principal{TenantID: actor.TenantID, MemberID: "fang"}
@@ -168,7 +168,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "归档前后置依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "归档前后置依赖", TemplateID: "software"})
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)

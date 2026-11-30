@@ -35,12 +35,12 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	}
 
 	create := store.CreateProjectInput{Name: "显式采用自动化的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision}
-	defaultPreview, err := repo.PreviewProjectCreation(ctx, owner, create)
+	defaultPreview, err := previewProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
 	if !defaultPreview.CanCreate || defaultPreview.Summary.AutomationTemplates != 0 {
 		t.Fatalf("legacy creation unexpectedly included automation: %+v", defaultPreview)
 	}
-	defaultProject, err := repo.CreateProject(ctx, owner, create)
+	defaultProject, err := createProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
 	defaultConfig, err := repo.Config(ctx, owner, defaultProject.ID)
 	must(t, err)
@@ -49,7 +49,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	}
 	sections := []string{"automationTemplates"}
 	create.Name, create.TemplateParts = "带有待启用规则的项目", &sections
-	preview, err := repo.PreviewProjectCreation(ctx, owner, create)
+	preview, err := previewProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
 	if !preview.CanCreate || preview.Summary.AutomationTemplates != 1 || !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "project_creation_automation_binding_pending"
@@ -57,7 +57,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		t.Fatalf("creation preview missed the pending executor: %+v", preview)
 	}
 	create.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, owner, create)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
 	active, err := repo.ListAutomationRules(ctx, owner, project.ID)
 	must(t, err)
