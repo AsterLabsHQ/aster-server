@@ -251,14 +251,11 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 		return nil, nil
 	}
 	access := draft.access
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, draft.configRevision)
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, draft.configRevision)
 	if err != nil {
 		return nil, err
 	}
-	if release == nil {
-		return nil, incompleteRecordPlanScheduleScope()
-	}
-	anchor, err := loadPlanDeliverableAnchor(ctx, access, &release.Configuration, draft.root, draft.flow, row)
+	anchor, err := loadPlanDeliverableAnchor(ctx, access, &definition, draft.root, draft.flow, row)
 	if err != nil {
 		if isUnavailablePlanDeliverable(err) {
 			return nil, incompleteRecordPlanScheduleScope()
@@ -662,12 +659,12 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 
 func projectRecordPlanDeliverableOptions(ctx context.Context, access recordAccess, revision int64, canEdit bool, root Record,
 	flow *recordFlowSnapshot, rows []RecordPlanRow) error {
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
-	if err != nil || release == nil {
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	if err != nil {
 		return err
 	}
 	var configuredTypes []string
-	for _, kind := range release.Configuration.Types {
+	for _, kind := range definition.Types {
 		if kind.IsTask && kind.PlanDeliverables != nil {
 			configuredTypes = append(configuredTypes, kind.ID)
 		}
@@ -699,7 +696,7 @@ func projectRecordPlanDeliverableOptions(ctx context.Context, access recordAcces
 		if _, enabled := tasks[row.RecordID]; row.Kind != "node" && !enabled {
 			continue
 		}
-		anchor, err := loadPlanDeliverableAnchor(ctx, access, &release.Configuration, root, flow, *row)
+		anchor, err := loadPlanDeliverableAnchor(ctx, access, &definition, root, flow, *row)
 		if isUnavailablePlanDeliverable(err) {
 			continue
 		}

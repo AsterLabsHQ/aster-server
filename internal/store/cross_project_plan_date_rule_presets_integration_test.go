@@ -18,7 +18,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "模板日期规则预设")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "可复用节点排期", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "可复用节点排期", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)

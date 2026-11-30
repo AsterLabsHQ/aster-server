@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
 )
 
 type crossSpaceNodeSyncStoredRule struct {
@@ -67,18 +66,17 @@ func persistCrossSpaceNodeSyncDirection(ctx context.Context, tx *sql.Tx, tenantI
 
 func auditCrossSpaceNodeSyncChange(ctx context.Context, tx *sql.Tx, actor Principal, initiator string, relation CrossSpaceRelation,
 	state CrossSpaceNodeSyncDirection, grant bool) error {
-	eventType, resourceType := "space.cross_space_node_sync_rules_updated", "cross_space_node_sync_rule"
+	eventType, resourceType := "project.cross_space_node_sync_rules_updated", "cross_space_node_sync_rule"
 	revision, enabled := state.Rule.Revision, state.Rule.Enabled
 	if grant {
-		eventType, resourceType = "space.cross_space_node_sync_grant_updated", "cross_space_node_sync_grant"
+		eventType, resourceType = "project.cross_space_node_sync_grant_updated", "cross_space_node_sync_grant"
 		revision, enabled = state.Grant.Revision, state.Grant.Enabled
 	}
 	resource := eventResource{Type: resourceType, ID: relation.ID, Revision: revision}
-	occurredAt := time.Now().UTC()
-	for _, spaceID := range []string{relation.Source.SpaceID, relation.Target.SpaceID} {
+	for _, endpoint := range []CrossSpaceRelationEndpoint{relation.Source, relation.Target} {
 		metadata := map[string]any{"relationId": relation.ID, "direction": state.Direction, "revision": revision,
-			"enabled": enabled, "initiatedHere": spaceID == initiator}
-		if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, resource, nil, occurredAt, metadata, metadata); err != nil {
+			"enabled": enabled, "initiatedHere": endpoint.SpaceID == initiator}
+		if err := appendEvent(ctx, tx, actor, endpoint.ProjectID, eventType, resource, metadata); err != nil {
 			return err
 		}
 	}

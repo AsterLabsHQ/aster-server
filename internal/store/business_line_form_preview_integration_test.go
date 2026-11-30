@@ -14,12 +14,12 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, actor, "业务线表单空间")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, actor, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, actor, space.ID)
 	must(t, err)
 	draft.Types = []store.SpaceType{{ID: "ticket", Key: "ticket", Name: "交付事项",
 		BusinessLineForm: &store.SpaceBusinessLineForm{CreateMode: "required", DefaultRoutingKey: "default-delivery"}}}
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, draft)
-	input := store.CreateProjectInput{Name: "使用业务线默认配置", SpaceID: space.ID, SpaceReleaseRevision: release.Revision}
+	input := definitionProjectInput(t, repo, actor, "使用业务线默认配置", space.ID, release.Revision)
 	preview := func(wantIDs []string, wantIssue string) store.ProjectCreationPreview {
 		t.Helper()
 		result, err := repo.PreviewProjectCreation(ctx, actor, input)
@@ -59,6 +59,6 @@ func TestBusinessLineFormDefaultsInProjectPreviewOnPostgres(t *testing.T) {
 		t.Fatal("replacing the default did not affect the project confirmation hash")
 	}
 	input.PreviewHash = before.PreviewHash
-	_, err = repo.CreateProject(ctx, actor, input)
+	_, err = createProjectFromDefinition(ctx, repo, actor, input, release.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 }

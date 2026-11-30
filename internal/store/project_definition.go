@@ -49,21 +49,11 @@ func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, pro
 	return draft, tx.Commit()
 }
 
+// seedProjectDefinitionDraft starts a draft from the definition the project currently runs on.
 func seedProjectDefinitionDraft(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (SpaceConfiguration, error) {
-	release, err := loadAdoptedSpaceRelease(ctx, tx, tenantID, projectID, revision)
-	if err != nil {
-		return SpaceConfiguration{}, err
-	}
-	if release != nil {
-		definition := release.Configuration
-		definition.Revision = 0
-		return definition, nil
-	}
-	legacy, err := readConfig(ctx, tx, tenantID, projectID, revision)
-	if err != nil {
-		return SpaceConfiguration{}, err
-	}
-	return projectSpaceDraft(tenantID, projectID, legacy)
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
+	definition.Revision = 0
+	return definition, err
 }
 
 func loadProjectDefinitionDraft(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (ProjectDefinitionDraft, error) {
@@ -119,8 +109,8 @@ func (scope configScope) projectDefinitionDraftOriginForWrite(ctx context.Contex
 	}
 	var revision, origin int64
 	err := scope.tx.QueryRowContext(ctx, `SELECT draft.revision,
-		CASE WHEN EXISTS (SELECT 1 FROM project_definition_releases published
-			WHERE (published.tenant_id, published.project_id, published.draft_revision) = (draft.tenant_id, draft.project_id, draft.revision))
+		CASE WHEN EXISTS (SELECT 1 FROM project_config_revisions published
+			WHERE (published.tenant_id, published.project_id, published.definition_draft_revision) = (draft.tenant_id, draft.project_id, draft.revision))
 		THEN 0 ELSE COALESCE(draft.restored_from_revision, 0) END
 		FROM project_definition_drafts draft WHERE (draft.tenant_id, draft.project_id) = ($1, $2)`, scope.args()...).Scan(&revision, &origin)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -168,11 +158,9 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	var publishedBase int64
 	var publishedConfirmation string
 	confirmation := projectDefinitionConfirmation(actor.MemberID, input.PreviewHash)
-	err = tx.QueryRowContext(ctx, `SELECT p.base_project_revision, COALESCE(p.preview_confirmation_digest, ''), c.snapshot
-		FROM project_definition_releases p JOIN project_config_revisions c
-		ON (c.tenant_id, c.project_id, c.revision) = (p.tenant_id, p.project_id, p.revision)
-		WHERE (p.tenant_id, p.project_id, p.draft_revision) = ($1, $2, $3)`, scope.args(input.Revision)...).
-		Scan(&publishedBase, &publishedConfirmation, &publishedSnapshot)
+	err = tx.QueryRowContext(ctx, `SELECT c.revision - 1, COALESCE(c.preview_confirmation_digest, ''), c.snapshot
+		FROM project_config_revisions c WHERE (c.tenant_id, c.project_id, c.definition_draft_revision) = ($1, $2, $3)`,
+		scope.args(input.Revision)...).Scan(&publishedBase, &publishedConfirmation, &publishedSnapshot)
 	if err == nil {
 		if publishedBase != input.BaseProjectRevision {
 			return ProjectConfig{}, staleProjectDefinitionDraft()
@@ -193,21 +181,27 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	var preview *ProjectDefinitionPublishPreview
-	if input.PreviewHash != "" {
-		preview = newProjectDefinitionPublishPreview(draft)
-	}
+	// Publication runs the same checks as the preview, so a blocked publication reports the
+	// preview's first issue whether or not a preview was confirmed.
+	preview := newProjectDefinitionPublishPreview(draft)
 	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	if preview != nil {
-		if err := preview.finalize(actor, draft.Configuration); err != nil {
-			return ProjectConfig{}, err
+	if err := preview.finalize(actor, draft.Configuration); err != nil {
+		return ProjectConfig{}, err
+	}
+	if !preview.CanPublish {
+		// An invalid draft reports its validation error; a valid draft that would break
+		// current project content conflicts with it.
+		if plan.invalid != nil {
+			return ProjectConfig{}, plan.invalid
 		}
-		if !preview.CanPublish || input.PreviewHash != preview.PreviewHash {
-			return ProjectConfig{}, staleProjectDefinitionPreview()
-		}
+		issue := preview.Issues[0]
+		return ProjectConfig{}, conflict(issue.Code, issue.Message)
+	}
+	if input.PreviewHash != "" && input.PreviewHash != preview.PreviewHash {
+		return ProjectConfig{}, staleProjectDefinitionPreview()
 	}
 	if err := scope.persistProjectDefinition(ctx, actor, draft, plan, confirmation); err != nil {
 		return ProjectConfig{}, err
@@ -225,31 +219,22 @@ func staleProjectDefinitionDraft() error {
 
 func (scope configScope) persistProjectDefinition(ctx context.Context, actor Principal, draft ProjectDefinitionDraft,
 	plan projectDefinitionPublication, confirmation string) error {
-	snapshot, err := json.Marshal(draft.Configuration)
-	if err != nil {
-		return err
-	}
 	revision := plan.next.Revision
-	if err := scope.exec(ctx, `INSERT INTO project_definition_releases
-		(tenant_id, project_id, revision, draft_revision, base_project_revision, snapshot, preview_confirmation_digest, restored_from_revision)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8::bigint, 0))`, revision, draft.Revision, plan.previous.Revision,
-		string(snapshot), confirmation, draft.RestoredFromRevision); err != nil {
-		return err
-	}
-	if err := scope.persist(ctx, plan.previous, plan.next); err != nil {
+	publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision, confirmation: confirmation}
+	if err := scope.persist(ctx, plan.previous, plan.next, draft.Configuration, publication); err != nil {
 		return err
 	}
 	if err := pruneProjectRoleDefaultBindings(ctx, scope.tx, scope.tenant, scope.project, plan.roleDefaultLimits); err != nil {
 		return err
 	}
-	if err := (projectReleaseScope{configScope: scope}).persistCrossSpaceFieldAdoption(ctx, actor, plan.crossSpaceFields); err != nil {
+	if err := scope.persistCrossSpaceFieldAdoption(ctx, actor, plan.crossSpaceFields); err != nil {
 		return err
 	}
 	if err := scope.exec(ctx, `UPDATE project_definition_drafts SET base_project_revision = $3
 		WHERE (tenant_id, project_id) = ($1, $2)`, revision); err != nil {
 		return err
 	}
-	data := map[string]int64{"revision": revision, "definitionProjectRevision": revision}
+	data := map[string]int64{"revision": revision}
 	if draft.RestoredFromRevision > 0 {
 		data["restoredFromRevision"] = draft.RestoredFromRevision
 	}
@@ -257,26 +242,9 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 		eventResource{Type: "project_config", ID: scope.project, Revision: revision}, data)
 }
 
-func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, spaceID string, definition SpaceConfiguration) error {
-	var linked bool
-	err := scope.tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM project_cross_space_field_bindings binding JOIN cross_space_relations relation
-			ON (relation.tenant_id, relation.id) = (binding.tenant_id, binding.relation_id)
-		WHERE (binding.tenant_id, binding.project_id) = ($1, $2) AND $2 IS DISTINCT FROM
-			(CASE WHEN relation.source_space_id = $3 THEN relation.source_project_id ELSE relation.target_project_id END)
-		UNION ALL
-		SELECT 1 FROM cross_space_record_links edge JOIN cross_space_relations relation
-			ON (relation.tenant_id, relation.id) = (edge.tenant_id, edge.relation_id)
-		WHERE edge.tenant_id = $1 AND relation.state = 'active'
-			AND ((edge.source_project_id = $2 AND relation.source_project_id IS DISTINCT FROM $2)
-				OR (edge.target_project_id = $2 AND relation.target_project_id IS DISTINCT FROM $2))
-	)`, scope.args(spaceID)...).Scan(&linked)
-	if err != nil {
-		return err
-	}
-	if linked {
-		return conflict("project_definition_cross_space_in_use", "当前跨空间关系或字段绑定使用其他定义来源，请先解除再切换")
-	}
+// checkProjectDefinitionLinkScope keeps every active cross-space relation of the project
+// satisfiable: the new definition must still define its type and workflows.
+func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, definition SpaceConfiguration) error {
 	endpoints, err := queryRows(ctx, scope.tx, scanCrossSpaceRelation, `SELECT `+crossSpaceRelationColumns+`
 		FROM cross_space_relations WHERE tenant_id = $1 AND state = 'active' AND (source_project_id = $2 OR target_project_id = $2)
 		ORDER BY id`, scope.args()...)
@@ -295,18 +263,4 @@ func (scope configScope) checkProjectDefinitionLinkScope(ctx context.Context, sp
 		}
 	}
 	return nil
-}
-
-func (scope configScope) checkProjectOwnedRelationDetachment(ctx context.Context, previous, next ProjectConfig) error {
-	if previous.DefinitionSource == nil || previous.DefinitionSource.Kind != "project" ||
-		(next.DefinitionSource != nil && next.DefinitionSource.Kind == "project") {
-		return nil
-	}
-	var active bool
-	err := scope.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM cross_space_relations
-		WHERE tenant_id = $1 AND state = 'active' AND (source_project_id = $2 OR target_project_id = $2))`, scope.args()...).Scan(&active)
-	if err == nil && active {
-		return conflict("project_definition_cross_space_endpoint_in_use", "项目仍有以自有定义授权的跨空间关系，请先解除再切换定义来源")
-	}
-	return err
 }

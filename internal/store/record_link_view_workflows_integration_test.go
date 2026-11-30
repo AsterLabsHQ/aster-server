@@ -56,7 +56,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	urgentView.Sources[0].Name, urgentView.Sources[0].WorkflowIDs = "加急流程", []string{urgent}
 	tab.RelatedViews = append(tab.RelatedViews, urgentView)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "按流程筛选关联的项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "按流程筛选关联的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

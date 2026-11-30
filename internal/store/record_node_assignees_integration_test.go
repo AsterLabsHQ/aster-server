@@ -34,7 +34,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	config.Workflows = append(config.Workflows, alt)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, alt.ID)
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "节点指派项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点指派项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, second} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")

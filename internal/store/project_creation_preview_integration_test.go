@@ -21,7 +21,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	group, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "建项预检审核组"})
 	must(t, err)
 	identity, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "建项预检模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "建项预检模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definitions := sampleSpaceConfiguration()
@@ -44,8 +44,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	requireStatus(t, err, http.StatusNotFound)
 	preview, err := repo.PreviewProjectCreation(ctx, owner, input)
 	must(t, err)
-	if !preview.CanCreate || len(preview.PreviewHash) != 64 || preview.TemplateRevision != first.Revision || preview.DefinitionSource == nil ||
-		preview.DefinitionSource.TemplateID != identity.ID || preview.Summary.Modules != 1 || preview.Summary.SharedViews != 0 ||
+	if !preview.CanCreate || len(preview.PreviewHash) != 64 || preview.TemplateRevision != first.Revision || preview.Summary.Modules != 1 || preview.Summary.SharedViews != 0 ||
 		preview.Summary.WorkItemTypes != len(definitions.Types) || preview.Summary.Fields != len(definitions.Fields) ||
 		preview.TemplateParts == nil || !slices.Equal(*preview.TemplateParts, parts) ||
 		len(preview.Dependencies.Roles) != len(definitions.Roles) || len(preview.Dependencies.PermissionGroups) != 1 ||

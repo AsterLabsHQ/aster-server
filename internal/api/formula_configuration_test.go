@@ -42,9 +42,8 @@ func TestFormulaRollupLeafStrictJSON(t *testing.T) {
 		{"template draft", func(fields string) error {
 			return validateTemplateDraftJSON([]byte(`{"spaceConfiguration":{"fields":` + fields + `}}`))
 		}},
-		{"project configuration", func(fields string) error {
-			_, err := projectTypeAvailabilityProperties([]byte(`[{"fields":` + fields + `}]`))
-			return err
+		{"project definition draft", func(fields string) error {
+			return validateProjectDefinitionDraftJSON([]byte(`{"configuration":{"fields":` + fields + `}}`))
 		}},
 	} {
 		t.Run(writer.name, func(t *testing.T) {

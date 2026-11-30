@@ -1,0 +1,58 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type workItemFlowTestStore struct {
+	Store
+	actor   store.Principal
+	project string
+	item    store.CreateRecordInput
+	changed store.UpdateRecordInput
+}
+
+func (s *workItemFlowTestStore) CreateRecord(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
+	s.actor, s.project, s.item = actor, project, input
+	return store.Record{ID: "item", WorkflowID: input.WorkflowID}, nil
+}
+
+func (s *workItemFlowTestStore) UpdateRecord(_ context.Context, actor store.Principal, project, itemID string, input store.UpdateRecordInput) (store.Record, error) {
+	s.actor, s.project, s.changed = actor, project, input
+	return store.Record{ID: itemID, Revision: input.Revision + 1}, nil
+}
+
+func TestWorkItemFlowCommandInputs(t *testing.T) {
+	data := &workItemFlowTestStore{}
+	server := signedInTestServer(t, data)
+	const records = "/open/v1/projects/project/records"
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+		contains           string
+	}{
+		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"a/b"}`, 400, "invalid_identifier"},
+		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"urgent","roleAssignments":{"qa":null}}`, 400, "invalid_role_assignments"},
+		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"urgent","roleAssignments":{"qa":["qa-member"]}}`, 201, `"workflowId":"urgent"`},
+		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":1,"status":"done","transitionValues":{"bad/id":"value"}}`, 400, "invalid_identifier"},
+		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":1,"status":"done","transitionValues":{"note":"verified"}}`, 200, `"revision":2`},
+	} {
+		request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.contains) {
+			t.Fatalf("%s %s got %d: %s", tc.method, tc.path, response.Code, response.Body)
+		}
+	}
+	if data.item.WorkflowID != "urgent" || len(data.item.RoleAssignments["qa"]) != 1 ||
+		string(data.changed.TransitionValues["note"]) != `"verified"` || data.actor.MemberID != "member" {
+		t.Fatalf("workflow inputs lost: %+v", data)
+	}
+}

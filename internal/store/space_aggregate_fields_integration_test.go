@@ -63,9 +63,9 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 			FieldBindings: []store.SpaceFieldBinding{{FieldID: "peer-priority", ReadRoleIDs: []string{"reviewer"}}}}},
 		Fields: []store.SpaceField{makeChoice("peer-priority", "shared-priority")},
 	})
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "需求项目", SpaceID: space.ID, SpaceReleaseRevision: firstRelease.Revision})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "需求项目", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
-	target, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付项目", SpaceID: peer.ID, SpaceReleaseRevision: peerRelease.Revision})
+	target, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付项目", SpaceID: peer.ID}, peerRelease.Revision)
 	must(t, err)
 	grantMember := func(project store.Project) {
 		t.Helper()
@@ -93,8 +93,8 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 	linkPeer := func(project store.Project, templateID, anchorID string) {
 		t.Helper()
 		invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
-			Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TemplateID: templateID, TypeID: "request"},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, TypeID: "peer-delivery"},
+			Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "request"},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: target.ID, TypeID: "peer-delivery"},
 		})
 		must(t, err)
 		approved, err := repo.AcceptCrossSpaceRelation(ctx, admin, peer.ID, invitation.ID, invitation.Revision)
@@ -139,23 +139,20 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 	if columns := form.DetailLayout.Tabs[0].RelatedViews[0].Columns; len(columns) != 1 || columns[0].Kind != "title" {
 		t.Fatalf("detail form exposed an aggregate reference: %+v", columns)
 	}
-	memberWorkspace, err := repo.Workspace(ctx, member, source.ID)
+	_, err = repo.Workspace(ctx, member, source.ID)
 	must(t, err)
-	if memberWorkspace.SpaceRelease == nil || len(memberWorkspace.SpaceRelease.Configuration.AggregateFields) != 0 {
-		t.Fatalf("workspace exposed aggregate definitions: %+v", memberWorkspace.SpaceRelease)
-	}
 
 	updated := firstRelease.Configuration
 	savedFields := updated.AggregateFields
 	updated.AggregateFields = nil
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, updated)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, updated)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_aggregate_field_reference")
 	updated.AggregateFields = slices.Clone(savedFields)
 	updated.AggregateFields[0].Mappings = slices.Clone(savedFields[0].Mappings)
 	updated.AggregateFields[0].Mappings[0].FieldID = "missing-field"
-	broken, err := repo.SaveSpaceDraft(ctx, admin, space.ID, updated)
+	broken, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, updated)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, broken.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, broken.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_aggregate_field_mapping")
 	updated.Revision = broken.Revision
 	updated.AggregateFields[0].Name = "新版优先级"
@@ -166,7 +163,7 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 	if len(pinned.Columns) != 2 || pinned.Columns[1].Name != "交付优先级" {
 		t.Fatalf("published space changed existing project's pinned view: %+v", pinned)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, source.ID, pinned.ConfigRevision, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, source.ID, pinned.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordRelatedView(ctx, admin, source.ID, anchor.ID, viewID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
@@ -176,7 +173,7 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 		t.Fatalf("adopted release did not resolve its new readable empty mapping: %+v", adopted)
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "独立聚合模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true})
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "独立聚合模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{Name: template.Name, DraftRevision: 1, SpaceConfiguration: &firstRelease.Configuration})
 	must(t, err)
@@ -197,9 +194,6 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("independent project did not resolve the template aggregate with row-specific ACL: %+v", templateResult)
 	}
-	templateWorkspace, err := repo.Workspace(ctx, member, templateProject.ID)
+	_, err = repo.Workspace(ctx, member, templateProject.ID)
 	must(t, err)
-	if templateWorkspace.DefinitionConfiguration == nil || len(templateWorkspace.DefinitionConfiguration.AggregateFields) != 0 {
-		t.Fatalf("template workspace exposed authored aggregate definitions: %+v", templateWorkspace.DefinitionConfiguration)
-	}
 }

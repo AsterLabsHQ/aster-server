@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -211,19 +210,6 @@ type SpaceFormField struct {
 type SpaceFormCondition struct {
 	FieldID string          `json:"fieldId"`
 	Equals  json.RawMessage `json:"equals"`
-}
-
-type SpaceReleaseSummary struct {
-	Revision      int64     `json:"revision"`
-	DraftRevision int64     `json:"draftRevision"`
-	PublishedAt   time.Time `json:"publishedAt"`
-}
-
-type SpaceRelease struct {
-	SpaceReleaseSummary
-	Configuration            SpaceConfiguration               `json:"configuration"`
-	TemplateDefinitionSource *ProjectTemplateDefinitionSource `json:"-"`
-	hasProjectGroupMappings  bool
 }
 
 func (field SpaceField) asProjectField(required bool) Field {

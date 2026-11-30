@@ -76,7 +76,16 @@ func TestWorkflowStatusArchiveValidationAndPersistence(t *testing.T) {
 
 func TestTemplateSimulationStopsAfterStatusArchives(t *testing.T) {
 	workflow := testStatusArchiveWorkflow()
-	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "issue", Workflow: workflow}}}}
+	transitions := make([]SpaceWorkflowTransition, 0, len(workflow.Transitions))
+	for _, transition := range workflow.Transitions {
+		transitions = append(transitions, SpaceWorkflowTransition{From: transition.From, To: transition.To})
+	}
+	contents := templateContentsFromDefinition(t, SpaceConfiguration{
+		Types: []SpaceType{{ID: "issue", Key: "issue", Name: "事项", FieldBindings: []SpaceFieldBinding{}, RoleIDs: []string{},
+			WorkflowIDs: []string{"archive"}, DefaultWorkflowID: "archive"}},
+		Workflows: []SpaceWorkflow{{ID: "archive", Key: "archive", Name: "归档流程", InitialStatusID: workflow.InitialStatusID,
+			Statuses: workflow.Statuses, Transitions: transitions}},
+	}, nil)
 	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "issue"}
 	for _, target := range []string{"active", "closed", "open", "active"} {
 		input.Steps = append(input.Steps, TemplateSimulationStep{ActorID: "sample", Action: "transition", TargetStatusID: target})

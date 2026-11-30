@@ -23,7 +23,7 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 		Generate: []store.SpacePlanDeliverableGeneration{{ID: "packet", TargetTypeID: "artifact", Title: "自动化交付物"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "自动化交付物权限", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化交付物权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, repo, admin, project, "交付物自动化", "editor",

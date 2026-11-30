@@ -40,7 +40,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		{Op: "literal", Kind: "boolean", Value: json.RawMessage("false")}, rollup("visible-amount"), number("9"),
 	}})
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "关联公式模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "关联公式模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{

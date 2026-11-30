@@ -848,7 +848,7 @@ paths:
       summary: Replace a group at its current revision as a tenant administrator
       description: |
         Submit the name, active flag and full list of direct member IDs. Send departmentIds to replace department bindings. An empty array clears them and omission preserves them. Disable a group by setting active to false. References to the group retain its ID, and it grants no permissions while inactive.
-        Roster and directory changes take effect in work item commands without publishing another space release. An unchanged request at the current revision returns that revision.
+        Roster and directory changes take effect in work item commands without publishing another project definition. An unchanged request at the current revision returns that revision.
       requestBody:
         required: true
         content:
@@ -2090,15 +2090,9 @@ paths:
     post:
       operationId: createSpace
       tags: [Spaces]
-      summary: Create an empty space or copy a published configuration into a new space
+      summary: Create a space
       description: |
-        The caller becomes the new space's administrator. Supply both source fields to copy a published configuration from a space the caller currently administers in the same tenant.
-        Copied configuration is stored as draft revision 2 and published explicitly in the new space. The destination has its own revision history. Project data and source memberships are outside the copied configuration.
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          description: Optional retry key for configuration copies, scoped to the current tenant and member. Replay requires current administration access to both spaces.
-          schema: { $ref: '#/components/schemas/Id' }
+        The caller becomes the new space's administrator. A space groups members, permission groups and projects. Work item definitions belong to each project.
       requestBody:
         required: true
         content:
@@ -2107,16 +2101,11 @@ paths:
               type: object
               additionalProperties: false
               required: [name]
-              dependentRequired:
-                sourceSpaceId: [sourceReleaseRevision]
-                sourceReleaseRevision: [sourceSpaceId]
               properties:
                 name: { type: string, minLength: 1, maxLength: 120 }
-                sourceSpaceId: { $ref: '#/components/schemas/Id' }
-                sourceReleaseRevision: { $ref: '#/components/schemas/Revision' }
       responses:
         '201':
-          description: The new space, or the same destination space on an equivalent authorized retry.
+          description: The new space.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Space' }
@@ -2458,17 +2447,17 @@ paths:
     get:
       operationId: listSpacePermissionGroupUsage
       tags: [Spaces]
-      summary: Find where a permission group is referenced in space configuration
+      summary: Find where a permission group is referenced in the space's projects and templates
       description: |
-        Requires a current effective space administrator. Project configuration
-        requires project administrator access to the exact project. The scan
-        includes saved drafts and published or currently effective configuration
-        in this space. Inactive groups can be inspected. A page can be empty
+        Requires a current effective space administrator. Project definitions
+        require project administrator access to the exact project. The scan
+        includes saved drafts and published or currently effective definitions of
+        the space's projects and templates. Inactive groups can be inspected. A page can be empty
         while nextCursor shows there are more source versions to scan.
       parameters:
         - name: sourceKind
           in: query
-          description: Omit to scan across all three source kinds.
+          description: Omit to scan both source kinds.
           schema: { $ref: '#/components/schemas/PermissionGroupUsageSourceKind' }
         - name: limit
           in: query
@@ -3016,135 +3005,6 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/draft:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    get:
-      operationId: getSpaceDraft
-      tags: [Spaces]
-      summary: Read the current draft as a space administrator
-      responses:
-        '200':
-          description: The mutable draft. A new space starts at draft revision 1.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfiguration' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-    put:
-      operationId: saveSpaceDraft
-      tags: [Spaces]
-      summary: Replace a draft at its current revision
-      description: Submit all definition collections. Publication validates their cross-references. Request bodies are limited to 1 MiB.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/SpaceConfiguration' }
-      responses:
-        '200':
-          description: The saved draft and its new revision
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfiguration' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/draft:import-project:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    post:
-      operationId: importProjectSpaceDraft
-      tags: [Spaces]
-      summary: Import legacy project definitions into its own empty space draft
-      description: |
-        Requires administrator access to the project and space. The existing draft
-        must be empty. The command keeps compatible type and field identifiers and
-        records no change to existing projects or work items.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [projectId, expectedDraftRevision]
-              properties:
-                projectId: { $ref: '#/components/schemas/Id' }
-                expectedDraftRevision: { $ref: '#/components/schemas/Revision' }
-      responses:
-        '200':
-          description: The imported space draft
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfiguration' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/draft:preview-template-import:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    post:
-      operationId: previewSpaceTemplateImport
-      tags: [Spaces, Templates]
-      summary: Preview importing selected template definitions into an existing space
-      description: Requires administrator access to both spaces in the same tenant. Reads definitions from the exact published template version, expands dependencies and reports conflicts without changing the target. Ongoing synchronization supports both template definition sources and checks exclusive ownership of the selected definitions.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/SpaceTemplateImportInput' }
-      responses:
-        '200':
-          description: Proposed additions, equivalent definitions to reuse, dependencies, conflicts and a digest when the plan can be applied.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceTemplateImportPreview' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/draft:import-template:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    post:
-      operationId: importSpaceTemplate
-      tags: [Spaces, Templates]
-      summary: Apply a previewed definition import to a target space draft
-      description: Rechecks access to both spaces and validates the source version, target revision and exact plan digest. Writes the target draft. A plan that reuses every definition returns the current draft. A request to follow the template establishes a synchronization link in the same transaction.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/SpaceTemplateImportCommit' }
-      responses:
-        '200':
-          description: The resulting space configuration draft.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfiguration' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
   /open/v1/spaces/{spaceId}/cross-space-relations:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -3168,7 +3028,7 @@ paths:
       operationId: createCrossSpaceRelation
       tags: [Spaces]
       summary: Propose a cross-space relation
-      description: A source-space administrator who can access the target space proposes a relation between published definitions in two different spaces of the same tenant. A project-owned source also requires administration of that project. Selecting a project-owned target requires read access to that project. If either accessible endpoint type is disabled in its definition family's latest publication, the request returns 409 work_item_type_disabled. The target side must approve the proposal before it can be used.
+      description: A source-space administrator who can access the target space proposes a relation between work item types of two projects in different spaces of the same tenant. The source also requires administration of the source project. Selecting the target requires read access to the target project. If either accessible endpoint type is disabled in its project's published definition, the request returns 409 work_item_type_disabled. The target side must approve the proposal before it can be used.
       requestBody:
         required: true
         content:
@@ -3409,126 +3269,7 @@ paths:
         '200': { $ref: '#/components/responses/CrossSpaceSyncDirection' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/template-sync-links:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    get:
-      operationId: listSpaceTemplateSyncLinks
-      tags: [Spaces, Templates]
-      summary: List inbound and outbound configuration synchronization links
-      description: Requires administration of this space. Status refers to the target draft and includes detached history.
-      responses:
-        '200':
-          description: Links connected to the requested space.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/SpaceTemplateSyncLink' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/template-sync-links/{linkId}:detach:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-      - name: linkId
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Id' }
-    post:
-      operationId: detachSpaceTemplateSyncLink
-      tags: [Spaces, Templates]
-      summary: Detach a configuration synchronization link
-      description: Requires administration of either linked space, as selected by the path. Keeps the last synchronized definitions in the target and releases their edit locks. Repeated requests return the detached link.
-      responses:
-        '200':
-          description: The detached link.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceTemplateSyncLink' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration:publish:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    post:
-      operationId: publishSpaceDraft
-      tags: [Spaces]
-      summary: Validate and publish an immutable space configuration
-      description: Repeating publication of the same draft revision returns its existing release.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [draftRevision]
-              properties:
-                draftRevision: { $ref: '#/components/schemas/Revision' }
-      responses:
-        '200':
-          description: Published space configuration
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceRelease' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/releases:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-    get:
-      operationId: listSpaceReleases
-      tags: [Spaces]
-      summary: List published revisions available to a space member
-      responses:
-        '200':
-          description: Release metadata in descending revision order
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/SpaceReleaseSummary' } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration/releases/{revision}:
-    parameters:
-      - $ref: '#/components/parameters/SpaceId'
-      - name: revision
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Revision' }
-    get:
-      operationId: getSpaceRelease
-      tags: [Spaces]
-      summary: Get a specific published configuration as a space member
-      responses:
-        '200':
-          description: Immutable release snapshot
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SpaceRelease' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration-audit:
+  /open/v1/spaces/{spaceId}/audit:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
       - $ref: '#/components/parameters/RecordPageLimit'
@@ -3538,7 +3279,7 @@ paths:
         schema: { type: string, minLength: 1, maxLength: 512 }
       - name: eventType
         in: query
-        description: Exact event type, such as space.config_published.
+        description: Exact event type, such as space.settings_updated.
         schema: { $ref: '#/components/schemas/Id' }
       - name: actorMemberId
         in: query
@@ -3547,28 +3288,28 @@ paths:
       - name: from
         in: query
         description: Inclusive lower timestamp bound.
-        schema: { $ref: '#/components/schemas/SpaceConfigurationAuditTimestamp' }
+        schema: { $ref: '#/components/schemas/SpaceAuditTimestamp' }
       - name: to
         in: query
         description: Exclusive upper timestamp bound. When both bounds are present, it must be later than from.
-        schema: { $ref: '#/components/schemas/SpaceConfigurationAuditTimestamp' }
+        schema: { $ref: '#/components/schemas/SpaceAuditTimestamp' }
     get:
-      operationId: listSpaceConfigurationAudit
+      operationId: listSpaceAudit
       tags: [Spaces]
-      summary: List the space's configuration audit history as a space administrator
+      summary: List the space's audit history as a space administrator
       description: Requires a member identity and current space administrator access. Entries are ordered newest first and omit event-specific details. Cross-space copies identify the actor as cross_space. This history is available through this administrator API.
       responses:
         '200':
-          description: A page of authorized space configuration audit summaries.
+          description: A page of authorized space audit summaries.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfigurationAuditPage' }
+              schema: { $ref: '#/components/schemas/SpaceAuditPage' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/spaces/{spaceId}/configuration-audit/{eventId}:
+  /open/v1/spaces/{spaceId}/audit/{eventId}:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
       - name: eventId
@@ -3576,16 +3317,16 @@ paths:
         required: true
         schema: { $ref: '#/components/schemas/Id' }
     get:
-      operationId: getSpaceConfigurationAuditEvent
+      operationId: getSpaceAuditEvent
       tags: [Spaces]
-      summary: Read projected detail for one space configuration audit event
+      summary: Read projected detail for one space audit event
       description: Requires a member identity and current space administrator access. Details contain approved metadata for the event type. Cross-space copies omit the origin actor.
       responses:
         '200':
           description: The audit summary and projected detail for an event in this space.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SpaceConfigurationAuditDetail' }
+              schema: { $ref: '#/components/schemas/SpaceAuditDetail' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -3620,8 +3361,8 @@ paths:
     post:
       operationId: createProject
       tags: [Projects]
-      summary: Create a project from a space release, template, or empty configuration
-      description: For a space-scoped template, supply its home space and optionally the exact template revision. The project pins the definitions from that version, whether they belong to the template or to a space release. Supply previewHash to confirm an earlier preview against the current authorized plan. Nonempty groupMappings or crossProjectDateRuleBindings require that confirmation. Date rule bindings provide defaults for future work items. An idempotent replay of an already created project does not revalidate the preview.
+      summary: Create a project from a template or an empty definition
+      description: For a space-scoped template, supply its home space and optionally the exact template revision. The project receives its own copy of that version's definitions. Later template revisions do not change the project. Supply previewHash to confirm an earlier preview against the current authorized plan. Nonempty groupMappings or crossProjectDateRuleBindings require that confirmation. Date rule bindings provide defaults for future work items. An idempotent replay of an already created project does not revalidate the preview.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -3811,19 +3552,14 @@ paths:
     put:
       operationId: publishProjectConfiguration
       tags: [Configuration]
-      summary: Validate and publish a project configuration
+      summary: Publish project content
       description: |
-        Supply the current revision with the complete set of types and relationships.
+        Supply the current revision. This operation changes project content: modules,
+        task templates, automation templates and numbering series. Work item types,
+        fields, workflows and relationships belong to the project definition and are
+        published through the project definition draft.
         Supply modules in navigation order to replace the module configuration. An
-        empty array clears the entries. Omitting modules preserves entries for retained types.
-        In a directly configured project, omitting disabled on a retained type preserves its
-        current availability. A new type defaults to enabled. Set disabled to false explicitly
-        to re-enable a type.
-        When a project uses versioned definitions from its own project, a published
-        space release, or an independent template, that source manages its types and
-        relationships. Project modules, task templates and numbering series can still
-        be changed here. Publish changes to project-owned definitions through the
-        project definition draft.
+        empty array clears the entries. Omit a section to preserve it.
         Omit recordNumberSeries to preserve the current series. Send an empty array to
         stop assigning new display codes. Existing codes are retained.
         Published workflow definitions govern newly created records. Existing records
@@ -3833,7 +3569,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ProjectConfiguration' }
+            schema: { $ref: '#/components/schemas/ProjectContent' }
       responses:
         '200':
           description: Published configuration with its new revision.
@@ -3875,19 +3611,19 @@ paths:
       - name: from
         in: query
         description: Inclusive lower timestamp bound.
-        schema: { $ref: '#/components/schemas/SpaceConfigurationAuditTimestamp' }
+        schema: { $ref: '#/components/schemas/SpaceAuditTimestamp' }
       - name: to
         in: query
         description: Exclusive upper timestamp bound. When both bounds are present, to must be later than from.
-        schema: { $ref: '#/components/schemas/SpaceConfigurationAuditTimestamp' }
+        schema: { $ref: '#/components/schemas/SpaceAuditTimestamp' }
     get:
       operationId: listProjectConfigurationAudit
       tags: [Configuration]
       summary: List configuration audit history for a project
       description: |
         Requires a member identity and current project configuration administrator access.
-        Newest-first summaries cover project creation, configuration publication, adoption and
-        restoration, template operations, project membership, shared views, configuration
+        Newest-first summaries cover project creation, configuration and definition publication,
+        draft restoration, template operations, project membership, shared views, configuration
         bindings, and automation configuration. This history is available through this administrator API.
       responses:
         '200':
@@ -3932,9 +3668,7 @@ paths:
       summary: Read the editable business definitions for a project
       description: |
         Requires a project administrator with a member identity. When no draft is
-        saved, returns revision 0 and a starting configuration based on the project's
-        active published definitions. The starting configuration can come from the
-        project, its adopted space release, or its adopted independent template.
+        saved, returns revision 0 and a copy of the project's published definition.
       responses:
         '200':
           description: The saved draft or the initial configuration for the first save.
@@ -4283,7 +4017,7 @@ paths:
       summary: Read the project's default workflow role and node member bindings as a project administrator
       responses:
         '200':
-          description: The keys declared by the adopted configuration and their current active member bindings. A project without saved bindings starts at revision 0.
+          description: The keys declared by the published configuration and their current active member bindings. A project without saved bindings starts at revision 0.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRoleDefaultBindings' }
@@ -4296,7 +4030,7 @@ paths:
       tags: [Configuration]
       summary: Replace the project's default workflow role and node member bindings
       description: |
-        Requires project administrator authorization. Each key must be used by a role or node default rule in the adopted configuration. Members must be active project members in the same tenant. Send an empty bindings array to clear the mappings. New work items use these bindings. Existing role and node assignments are instance data.
+        Requires project administrator authorization. Each key must be used by a role or node default rule in the published configuration. Members must be active project members in the same tenant. Send an empty bindings array to clear the mappings. New work items use these bindings. Existing role and node assignments are instance data.
       requestBody:
         required: true
         content:
@@ -4309,7 +4043,7 @@ paths:
                 expectedRevision: { $ref: '#/components/schemas/RoleDefaultsRevision' }
                 expectedConfigRevision:
                   $ref: '#/components/schemas/Revision'
-                  description: Guard the adopted definition used to interpret the keys. A changed revision returns 409 stale_config_revision.
+                  description: Guard the published definition used to interpret the keys. A changed revision returns 409 stale_config_revision.
                 bindings:
                   type: array
                   maxItems: 200
@@ -4498,7 +4232,7 @@ paths:
       operationId: previewCrossSpaceFieldCandidates
       tags: [Records]
       summary: Preview authorized candidates using unsaved source work item values
-      description: Performs a read-only search with the adopted definition and both endpoint candidate scopes. Explicit values are used only for public supported fields. Pass draft prerequisite links when the range requires a shared path. Creation rechecks saved values, path and permissions.
+      description: Performs a read-only search with the published definition and both endpoint candidate scopes. Explicit values are used only for public supported fields. Pass draft prerequisite links when the range requires a shared path. Creation rechecks saved values, path and permissions.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -4547,138 +4281,20 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/configuration/space-releases/{releaseRevision}/preview:
-    parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - name: releaseRevision
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Revision' }
-    get:
-      operationId: previewProjectSpaceRelease
-      tags: [Configuration]
-      summary: Check the effect of adopting a published version of the project's own space
-      description: |
-        Requires project administration and direct space membership. Preview returns
-        the current project revision, type differences, and compatibility issues.
-      responses:
-        '200':
-          description: Adoption preview, including any issues
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ProjectSpaceReleasePreview' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/configuration:adopt-space-release:
-    parameters:
-      - $ref: '#/components/parameters/ProjectId'
-    post:
-      operationId: adoptProjectSpaceRelease
-      tags: [Configuration]
-      summary: Adopt an immutable release of the project's own space
-      description: |
-        Revalidates the target and project revision in one transaction. New work
-        items use the adopted configuration. Existing workflow instances retain
-        their pinned definitions.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expectedRevision, releaseRevision]
-              properties:
-                expectedRevision: { $ref: '#/components/schemas/Revision' }
-                releaseRevision: { $ref: '#/components/schemas/Revision' }
-      responses:
-        '200':
-          description: The published project configuration and its source release
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ProjectConfiguration' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/configuration/template-upgrades:preview:
-    parameters:
-      - $ref: '#/components/parameters/ProjectId'
-    post:
-      operationId: previewProjectTemplateUpgrade
-      tags: [Configuration, Templates]
-      summary: Preview a selective upgrade from the project's source template
-      description: Requires project and space administration. Compares each selected section with its last accepted template checkpoint and the current project. Returns a digest only when the conflicts and compatibility checks are resolved.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ProjectTemplateUpgradeInput' }
-      responses:
-        '200':
-          description: Change, conflict and compatibility results for the selected sections.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ProjectTemplateUpgradePreview' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/projects/{projectId}/configuration/template-upgrades:apply:
-    parameters:
-      - $ref: '#/components/parameters/ProjectId'
-    post:
-      operationId: applyProjectTemplateUpgrade
-      tags: [Configuration, Templates]
-      summary: Apply a previewed project template upgrade
-      description: Revalidates permissions, config revision, the content digest and live record compatibility. Advances only selected checkpoints. Existing workflow instances retain their pinned versions.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ProjectTemplateUpgradeCommit' }
-      responses:
-        '200':
-          description: The resulting project configuration.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ProjectConfiguration' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/template-capture-preview:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
-      - name: independentDefinitions
-        in: query
-        description: Use true to preview a space-managed draft with its own editable definitions in the project's home space. Supply only one lowercase true or false value. The default uses the existing project-origin capture mode.
-        schema: { type: boolean, default: false }
     get:
       operationId: previewProjectTemplateCapture
       tags: [Templates]
       summary: Preview saving a project's published configuration as a template
       description: |
-        Requires a project administrator with a member identity. Capturing a project
-        with managed definitions or explicitly choosing independent definitions also
-        requires administration of its home space. An explicit independent capture
-        creates a draft that current home-space administrators can manage. This
-        read-only preview returns the portable configuration and a hash for the
-        requesting member. Use the preview for the selected capture mode when
-        creating a template or recapturing a draft.
+        Requires a member identity with administration of the project and its home
+        space. The template is created in the project's home space, where current
+        space administrators manage it. This read-only preview returns the portable
+        configuration, the project's published definition and a hash for the
+        requesting member. Takes no query parameters. Use the preview when creating a
+        template or recapturing a draft.
       responses:
         '200':
           description: The proposed template snapshot and the source project configuration revision.
@@ -4727,20 +4343,14 @@ paths:
     post:
       operationId: createProjectTemplate
       tags: [Templates]
-      summary: Create a template draft, reference a space release, or capture a project
+      summary: Create a template draft or capture a project
       description: |
-        A space administrator can start an independent template draft from scratch,
-        seed it from a space release, or derive an editable draft from a published
-        template revision in the same space. A space-referenced template retains the
-        specified release as its definition source. Capturing a project requires
-        project administration and home-space administration for managed definitions.
-        Use projectId with independentDefinitions and draftOnly both true to save an
-        space-managed editable draft in the project's home space. Capture requires
-        both project and home-space administration. After capture, any current
-        home-space administrator can edit and publish the draft. Omitting
-        independentDefinitions uses the existing project-origin capture workflow.
-        An optional capturePreviewHash confirms the reviewed portable source for the
-        requesting member. Preview the same capture mode before passing its hash.
+        A space administrator can start a blank template draft or derive an editable
+        draft from a published template revision in the same space. Capturing a
+        project requires administration of the project and its home space, and the
+        template is created in that space. Any current home-space administrator can
+        edit and publish the draft. An optional capturePreviewHash confirms the
+        reviewed portable source for the requesting member.
       requestBody:
         required: true
         content:
@@ -4748,7 +4358,7 @@ paths:
             schema: { $ref: '#/components/schemas/CreateTemplate' }
       responses:
         '201':
-          description: New template identity. Immediate publication starts at revision 1. Independent capture produces an editable initial draft with portable definitions and project settings.
+          description: New template identity. Immediate publication starts at revision 1. A draft capture produces an editable initial draft with the project's definition and settings.
           headers:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
@@ -4775,7 +4385,7 @@ paths:
       summary: List project template drafts the member can manage
       responses:
         '200':
-          description: Editable draft metadata, including initial unpublished templates. For space-managed drafts captured from a project, source project metadata requires administration of that project. Legacy project-origin drafts show provenance to draft managers.
+          description: Editable draft metadata, including initial unpublished templates. For drafts captured from a project, source project metadata requires administration of that project.
           content:
             application/json:
               schema:
@@ -4877,7 +4487,7 @@ paths:
       summary: Preview the current editable project template draft
       responses:
         '200':
-          description: Draft snapshot and current draft revision. Requires template management permission. A current home-space administrator can manage an explicitly captured independent draft and can see its provenance when they also administer the source project. Legacy project-origin drafts show provenance to draft managers.
+          description: Draft snapshot and current draft revision. Requires template management permission. A current home-space administrator can manage the draft and can see its capture provenance when they also administer the source project.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectTemplateDraft' }
@@ -4891,18 +4501,14 @@ paths:
       summary: Update an editable project template draft
       description: |
         Supply the current draft revision. A current home-space administrator can
-        edit an explicitly captured independent draft. Recapture is available to
-        templates that already have a project source. For a space-scoped draft the
-        new source project must belong to that space, and the member must administer
-        both the project and the space. Use independentDefinitions=true on the
-        preview if the destination draft owns its definitions. Legacy project-origin
-        drafts follow their existing capture scope. An optional capturePreviewHash
-        confirms the reviewed snapshot for the requesting member. The server applies
-        optional edits after confirmation, including full definition replacement in
-        a project-captured independent draft. A recapture with no replacement
-        sections saves the reviewed definitions and settings. In other edits, omitted
-        sections retain their draft values. An empty array clears a portable section.
-        Publication checks all references in an independent draft.
+        edit the draft. Recapture replaces the draft from a project in the same
+        space, and the member must administer both the project and the space. An
+        optional capturePreviewHash confirms the reviewed snapshot for the requesting
+        member. The server applies optional edits after confirmation, including full
+        definition replacement. A recapture with no replacement sections saves the
+        reviewed definition and settings. In other edits, omitted sections retain
+        their draft values. An empty array clears a portable section. Publication
+        checks all references in the draft.
       requestBody:
         required: true
         content:
@@ -4910,7 +4516,7 @@ paths:
             schema: { $ref: '#/components/schemas/SaveProjectTemplateDraft' }
       responses:
         '200':
-          description: Saved draft with its new revision. For space-managed drafts captured from a project, source project metadata requires administration of that project. Legacy project-origin drafts show provenance to draft managers.
+          description: Saved draft with its new revision. For drafts captured from a project, source project metadata requires administration of that project.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectTemplateDraft' }
@@ -4934,7 +4540,7 @@ paths:
     post:
       operationId: previewProjectTemplateImport
       tags: [Templates]
-      summary: Preview importing selected components into an independent template draft
+      summary: Preview importing selected components into a template draft
       description: Requires space administrator access to both templates in the same tenant. Uses one exact source release and the current target draft revision. Dependencies are included recursively. Reports additions, equivalent definitions, and conflicts, with a confirmation hash when the plan is valid. Preview is read-only.
       requestBody:
         required: true
@@ -4961,7 +4567,7 @@ paths:
     post:
       operationId: importProjectTemplate
       tags: [Templates]
-      summary: Confirm an import into an independent template draft
+      summary: Confirm an import into a template draft
       description: Confirms the exact preview request and hash after rechecking source and target access. The draft and internal audit event are written in the same transaction. Equivalent components can be reused without increasing the draft revision. Repeat with the returned revision to import from another source. Publication is a separate operation.
       requestBody:
         required: true
@@ -4989,7 +4595,7 @@ paths:
       operationId: validateProjectTemplateDraftPublication
       tags: [Templates]
       summary: Validate the current template draft for publication
-      description: Validates the exact saved draft revision using publication permissions and checks. A current home-space administrator can validate an explicitly captured independent draft. Legacy project-origin drafts also require source project administration before publication. Reports the first validation blocker without changing configuration, publishing a version, or emitting events.
+      description: Validates the exact saved draft revision using publication permissions and checks. A current home-space administrator can validate the draft. Reports the first validation blocker without changing configuration, publishing a version, or emitting events.
       requestBody:
         required: true
         content:
@@ -5049,11 +4655,9 @@ paths:
       tags: [Templates]
       summary: Publish a draft as an immutable template revision
       description: |
-        Publishing independent definitions creates an immutable template revision.
-        Any current home-space administrator can publish an explicitly captured
-        independent draft. First publication of a legacy project-origin draft also
-        requires source project administration. The space draft and published space
-        versions are separate resources.
+        Publishing creates an immutable template revision with its own copy of the
+        definition. Any current home-space administrator can publish the draft.
+        Projects created from earlier revisions keep their own definitions.
       requestBody:
         required: true
         content:
@@ -5122,59 +4726,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/templates/{templateId}/releases/{revision}/copy-space:preview:
-    parameters:
-      - $ref: '#/components/parameters/ProjectTemplateId'
-      - name: revision
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Revision' }
-    post:
-      operationId: previewTemplateSpaceCopy
-      tags: [Templates, Spaces]
-      summary: Preview copying a published project template into a new space
-      description: Requires an active administrator of the template's home space. Resolves definitions from the exact published template version and returns selected configuration counts and permission group mappings without creating a space.
-      requestBody: { $ref: '#/components/requestBodies/TemplateSpaceCopy' }
-      responses:
-        '200':
-          description: Configuration and permission references to be copied.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TemplateSpaceCopyPreview' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        default: { $ref: '#/components/responses/Error' }
-  /open/v1/templates/{templateId}/releases/{revision}/copy-space:
-    parameters:
-      - $ref: '#/components/parameters/ProjectTemplateId'
-      - name: revision
-        in: path
-        required: true
-        schema: { $ref: '#/components/schemas/Revision' }
-    post:
-      operationId: copyTemplateToNewSpace
-      tags: [Templates, Spaces]
-      summary: Create a new space from a published project template
-      description: Requires an active administrator of the template's home space. Copies the exact published template version and publishes the new space's first space configuration and template releases in one transaction. The new space contains configuration only and grants the caller the administrator role.
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          schema: { $ref: '#/components/schemas/Id' }
-      requestBody: { $ref: '#/components/requestBodies/TemplateSpaceCopy' }
-      responses:
-        '201':
-          description: The new space and its first published project template, including during an authorized replay.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TemplateSpaceCopyResult' }
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/workspace:
     parameters:
@@ -6829,7 +6380,7 @@ paths:
         New creation returns 409 work_item_type_disabled when the current project revision disables the record type or a task type in the selected template. The request is atomic. A successful idempotent creation may still be replayed under current read permissions.
         Explicit assignee and role assignments require a member identity. Explicit field values require field read and write permissions.
         Role appearance rules use effective fields and the selected business line. Members can submit permitted appearance overrides. Applications use automatic appearance.
-        The adopted creation form's required fields and active roles are enforced after defaults are applied.
+        The published creation form's required fields and active roles are enforced after defaults are applied.
         When creating through a related view, the new item must match the anchor's current shared view
         filter after its links are staged. A mismatch returns 409 related_view_saved_filter_mismatch
         and rolls back the item and its links. Applications need work_items:read to evaluate that filter.
@@ -7249,7 +6800,7 @@ paths:
     post:
       operationId: previewRecordWorkflowMigration
       tags: [Records, Configuration]
-      summary: Preview migrating existing records to workflows in the project's adopted definitions
+      summary: Preview migrating existing records to workflows in the project's published definition
       description: Requires project and space administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Returns a digest only when the entire batch can migrate.
       requestBody:
         required: true
@@ -7505,7 +7056,7 @@ paths:
       operationId: getRecordRollups
       tags: [Relations]
       summary: Calculate configured measures for an active work item
-      description: Uses the adopted release and includes only accessible, active work items at every step. Terminal records are counted once. More than 10000 visible records in any one step returns rollup_traversal_limit.
+      description: Uses the published definition and includes only accessible, active work items at every step. Terminal records are counted once. More than 10000 visible records in any one step returns rollup_traversal_limit.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8327,7 +7878,7 @@ paths:
       operationId: listCrossSpaceRecordLinks
       tags: [Records]
       summary: List authorized cross-space links and available relation options
-      description: Links are returned only when the relation is active and both endpoints remain visible. Participating records must meet their endpoint's definition family and the workflow currently pinned to each record. Disabling an endpoint type in a project's adopted revision preserves existing links subject to these checks. Set viewId and sourceId together to return the relation currently bound to that cross-space source in the anchor's effective detail form, with the standard summary columns. The cursor is scoped to the caller, form, source, anchor revisions, and binding and relation revisions. An unbound or inactive relation returns an empty view.
+      description: Links are returned only when the relation is active and both endpoints remain visible. Participating records must match their endpoint's project and type and the workflow currently pinned to each record. Disabling an endpoint type in a project's published definition preserves existing links subject to these checks. Set viewId and sourceId together to return the relation currently bound to that cross-space source in the anchor's effective detail form, with the standard summary columns. The cursor is scoped to the caller, form, source, anchor revisions, and binding and relation revisions. An unbound or inactive relation returns an empty view.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8544,7 +8095,7 @@ paths:
           schema: { $ref: '#/components/schemas/Id' }
         - name: viewId
           in: query
-          description: A related view in the adopted detail form. Supply sourceId as well and omit the direct relation and direction.
+          description: A related view in the published detail form. Supply sourceId as well and omit the direct relation and direction.
           schema: { $ref: '#/components/schemas/Id' }
         - name: sourceId
           in: query
@@ -8620,7 +8171,7 @@ paths:
         - applicationOAuth: ['work_items:read']
       summary: Read authorized rows from all sources in a work item detail view
       description: |
-        The adopted detail form specifies ordered sources, logical columns and optional default operations.
+        The published detail form specifies ordered sources, logical columns and optional default operations.
         A local type source displays authorized active work items of its configured type in the anchor project,
         including the anchor when it matches. Relation sources select through stored edges. Each source applies
         its own conditions before deduplication. Results are deduplicated by project and work item and contain
@@ -8725,7 +8276,7 @@ paths:
       summary: Replace or reset shared presentation settings for this detail view
       description: |
         Requires current collaboration access. The configuration revision, form ID and settings revision
-        must match the settings state. Changes apply to this work item, form and adopted configuration
+        must match the settings state. Changes apply to this work item, form and published configuration
         revision. Use the session CSRF header with a member session cookie.
       requestBody:
         required: true
@@ -8766,7 +8317,7 @@ paths:
       summary: Read creation options for a local related view source
       description: |
         Requires a visible active anchor, project write access and permission to create the source's
-        opposite type. Returns workflows allowed by the adopted type and this source. The default is
+        opposite type. Returns workflows allowed by the published type and this source. The default is
         returned only when included. Pass initialLink as an entry in initialLinks and
         expectedConfigRevision with the work item creation request. Creation checks the actual
         resulting workflow, including automatic routing, and rolls back a work item outside the source.
@@ -9297,11 +8848,6 @@ components:
             required: [expectedRevision]
             properties:
               expectedRevision: { $ref: '#/components/schemas/Revision' }
-    TemplateSpaceCopy:
-      required: true
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/TemplateSpaceCopyInput' }
     RecordRevision:
       required: true
       content:
@@ -9641,17 +9187,13 @@ components:
     CrossSpaceRelationEndpoint:
       type: object
       additionalProperties: false
-      required: [spaceId, typeId]
-      not: { required: [projectId, templateId] }
-      description: Select project-owned definitions with projectId or independent-template definitions with templateId. Omit both to select the space's published definitions.
+      required: [spaceId, projectId, typeId]
+      description: A work item type in one project's published definition.
       properties:
         spaceId: { $ref: '#/components/schemas/Id' }
         projectId:
           $ref: '#/components/schemas/Id'
-          description: Project in this space using a published project-owned definition. The endpoint applies to this project only.
-        templateId:
-          $ref: '#/components/schemas/Id'
-          description: Independently authored template family in this space.
+          description: Project in this space. The endpoint applies to this project only.
         typeId: { $ref: '#/components/schemas/Id' }
         workflowIds:
           type: array
@@ -9784,7 +9326,7 @@ components:
       items: { $ref: '#/components/schemas/Id' }
     PermissionGroupUsageSourceKind:
       type: string
-      enum: [space, project, template]
+      enum: [project, template]
     PermissionGroupUsageReference:
       type: object
       additionalProperties: false
@@ -10930,12 +10472,12 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         role: { $ref: '#/components/schemas/SpaceRole' }
-    SpaceConfigurationAuditTimestamp:
+    SpaceAuditTimestamp:
       type: string
       format: date-time
       pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$'
       description: RFC 3339 timestamp with an explicit timezone and up to nine fractional digits.
-    SpaceConfigurationAuditActor:
+    SpaceAuditActor:
       type: object
       additionalProperties: false
       required: [kind]
@@ -10943,7 +10485,7 @@ components:
         kind: { type: string, enum: [member, system, cross_space] }
         memberId: { $ref: '#/components/schemas/Id' }
         name: { type: string }
-    SpaceConfigurationAuditResource:
+    SpaceAuditResource:
       type: object
       additionalProperties: false
       required: [type, id]
@@ -10951,26 +10493,25 @@ components:
         type: { $ref: '#/components/schemas/Id' }
         id: { $ref: '#/components/schemas/Id' }
         revision: { $ref: '#/components/schemas/Revision' }
-    SpaceConfigurationAuditEntry:
+    SpaceAuditEntry:
       type: object
       required: [id, type, occurredAt, actor]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         type: { $ref: '#/components/schemas/Id' }
         occurredAt: { type: string, format: date-time }
-        actor: { $ref: '#/components/schemas/SpaceConfigurationAuditActor' }
-        releaseRevision: { $ref: '#/components/schemas/Revision' }
-        resource: { $ref: '#/components/schemas/SpaceConfigurationAuditResource' }
-    SpaceConfigurationAuditPage:
+        actor: { $ref: '#/components/schemas/SpaceAuditActor' }
+        resource: { $ref: '#/components/schemas/SpaceAuditResource' }
+    SpaceAuditPage:
       type: object
       additionalProperties: false
       required: [items]
       properties:
-        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SpaceConfigurationAuditEntry' } }
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SpaceAuditEntry' } }
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
-    SpaceConfigurationAuditDetail:
+    SpaceAuditDetail:
       allOf:
-        - $ref: '#/components/schemas/SpaceConfigurationAuditEntry'
+        - $ref: '#/components/schemas/SpaceAuditEntry'
         - type: object
           required: [details]
           properties:
@@ -10995,7 +10536,7 @@ components:
         type: { $ref: '#/components/schemas/Id' }
         occurredAt: { type: string, format: date-time }
         actor: { $ref: '#/components/schemas/ProjectConfigurationAuditActor' }
-        resource: { $ref: '#/components/schemas/SpaceConfigurationAuditResource' }
+        resource: { $ref: '#/components/schemas/SpaceAuditResource' }
     ProjectConfigurationAuditPage:
       type: object
       additionalProperties: false
@@ -11885,7 +11426,7 @@ components:
         disabled:
           type: boolean
           default: false
-          description: Blocks creation of this type in projects adopting this definition. Existing records and their workflow history remain available subject to regular access checks.
+          description: Blocks creation of this type in the project. Existing records and their workflow history remain available subject to regular access checks.
         workTimeTracking: { $ref: '#/components/schemas/WorkTimeTrackingMode' }
         visibility:
           type: string
@@ -12108,7 +11649,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Additional permissions for actions on this work item type. The project applies the policy from its current adopted definition source, including to existing records.
+        Additional permissions for actions on this work item type. The project applies the policy from its current published definition, including to existing records.
         Team work time and team workload require explicit rules. Deletion and recovery from the recycle bin default to project administrators. Other actions use the workspace's ordinary authorization when their rule is omitted. An empty rule grants only project administrators.
         Every rule is cumulative with the operation's project, row, workflow, field, and application permissions.
       properties:
@@ -12859,7 +12400,7 @@ components:
       type: object
       description: |
         One condition on a cross-space source or a nonempty logical group, with at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current adopted definition.
+        Each peer project resolves the field key and kind in its current published definition.
         A condition can use a literal or compare an authorized peer field for equality with a field on the current detail work item.
         Both fields in a comparison must have the same supported kind. Missing, incompatible or unreadable values do not satisfy the comparison.
       oneOf:
@@ -12890,7 +12431,7 @@ components:
       additionalProperties: false
       description: |
         One literal field condition or one logical group. A tree may have at most four levels and 32 nodes.
-        Each peer project resolves the field key and kind in its current adopted definition. A missing,
+        Each peer project resolves the field key and kind in its current published definition. A missing,
         incompatible or unreadable field never satisfies a condition, including is_empty and ne.
       properties:
         all: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/CrossSpaceRelatedViewFilter' } }
@@ -13377,7 +12918,7 @@ components:
                 items: { $ref: '#/components/schemas/CrossSpaceCandidateField' }
               sourceCandidateFields:
                 type: array
-                description: Supported public fields in the source type's currently adopted definition.
+                description: Supported public fields in the source type's currently published definition.
                 items: { $ref: '#/components/schemas/CrossSpaceCandidateField' }
               sharedPathOptions:
                 type: array
@@ -13428,7 +12969,6 @@ components:
     RecordForm:
       type: object
       required: [typeId, context, configRevision, fields, requiredRoleIds, canAssignRoles]
-      not: { required: [spaceReleaseRevision, definitionSource] }
       if: { required: [detailLayout] }
       then:
         properties:
@@ -13443,13 +12983,9 @@ components:
           $ref: '#/components/schemas/WorkItemId'
           description: Candidate plan root for linking edits to an editable active task. The ownership path and root must be readable and the root must be editable. Preview rechecks the full plan and schedule permissions.
         canAssignRoles: { type: boolean }
-        spaceReleaseRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Published space release used to project this form. Omitted for project-local configuration and independent template definitions.
-        definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
         workflows:
           type: array
-          description: Allowed workflows for this type in the same release as the creation form.
+          description: Allowed workflows for this type in the same configuration revision as the creation form.
           items:
             type: object
             required: [id, name]
@@ -13461,7 +12997,7 @@ components:
           description: The fallback workflow for this type, when configured.
         workflowSelectionRules:
           $ref: '#/components/schemas/WorkflowSelectionRules'
-          description: Automatic workflow selection rules in the same release as the creation form.
+          description: Automatic workflow selection rules in the same configuration revision as the creation form.
         roleDefaultRules: { $ref: '#/components/schemas/RoleDefaultRules' }
         roleDefaultBusinessLineModes: { $ref: '#/components/schemas/RoleDefaultBusinessLineModes' }
         roleAppearancePolicies: { $ref: '#/components/schemas/RoleAppearancePolicies' }
@@ -13617,20 +13153,6 @@ components:
           type: string
           enum: [business_line_default_unavailable, business_line_default_ambiguous]
           description: A configured default has no active match or multiple active matches.
-    SpaceReleaseSummary:
-      type: object
-      required: [revision, draftRevision, publishedAt]
-      properties:
-        revision: { $ref: '#/components/schemas/Revision' }
-        draftRevision: { $ref: '#/components/schemas/Revision' }
-        publishedAt: { type: string, format: date-time }
-    SpaceRelease:
-      allOf:
-        - $ref: '#/components/schemas/SpaceReleaseSummary'
-        - type: object
-          required: [configuration]
-          properties:
-            configuration: { $ref: '#/components/schemas/SpaceConfiguration' }
     Project:
       type: object
       required: [id, name, spaceId]
@@ -13678,10 +13200,10 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         spaceId:
           $ref: '#/components/schemas/Id'
-          description: Existing space the caller administers. Omit to create a dedicated compatibility space.
+          description: Existing space the caller administers. Omit to create a dedicated space for the project.
         templateId:
           $ref: '#/components/schemas/Id'
-          description: Project template. For a space-scoped template, also pass its spaceId. The new project adopts the published definitions referenced by that template revision.
+          description: Project template. For a space-scoped template, also pass its spaceId. The new project receives its own copy of that template revision's definitions.
         templateRevision:
           type: integer
           format: int64
@@ -13697,17 +13219,12 @@ components:
           type: boolean
           default: false
           description: Populate synthetic work items and links from a supported built-in template. Check sampleDataAvailable in the template catalog. Source project records are separate from sample data.
-        spaceReleaseRevision:
-          type: integer
-          format: int64
-          minimum: 0
-          description: Positive release of the named space. Omit or pass zero to use the selected project template or blank configuration.
         groupMappings:
           type: object
           maxProperties: 128
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/Id' }
-          description: Map each selected source permission-group ID to an active group in the same tenant. Available for a space release or a space-scoped custom template, including templates with independent definitions. Omitted entries retain the source ID. Nonidentity mappings apply when the project materializes source definitions and template modules.
+          description: Map each selected source permission-group ID to an active group in the same tenant. Available for a space-scoped custom template. Omitted entries retain the source ID. Nonidentity mappings apply when the project materializes source definitions and template modules.
         crossProjectDateRuleBindings:
           $ref: '#/components/schemas/ProjectCrossProjectDateRuleBindingList'
           description: Optional defaults for the selected workflows' cross-project date rule presets. Supply every preset key for each configured workflow and confirm a successful preview when the list is nonempty.
@@ -13716,13 +13233,6 @@ components:
           pattern: '^[0-9a-f]{64}$'
           description: Confirmation digest from previewProjectCreation. Changes to the request, resolved source, related permission-group revisions, or bound peer work item revisions require a fresh preview.
       allOf:
-        - if:
-            required: [spaceReleaseRevision]
-            properties:
-              spaceReleaseRevision: { minimum: 1 }
-          then:
-            required: [spaceId]
-            not: { required: [templateId] }
         - if:
             required: [templateRevision]
             properties:
@@ -13742,12 +13252,7 @@ components:
             properties:
               groupMappings: { minProperties: 1 }
           then:
-            required: [spaceId]
-            anyOf:
-              - required: [templateId]
-              - required: [spaceReleaseRevision]
-                properties:
-                  spaceReleaseRevision: { minimum: 1 }
+            required: [spaceId, templateId]
     TemplateConfigurationSummary:
       type: object
       required: [workItemTypes, fields, relationships, workflows, forms, roles, modules, taskTemplates, sharedViews]
@@ -13778,8 +13283,6 @@ components:
         spaceId: { $ref: '#/components/schemas/Id' }
         templateId: { $ref: '#/components/schemas/Id' }
         templateRevision: { $ref: '#/components/schemas/Revision' }
-        spaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
         templateParts:
           type: array
           uniqueItems: true
@@ -13862,32 +13365,13 @@ components:
     ProjectTemplate:
       type: object
       required: [id, name]
-      dependentRequired:
-        spaceReleaseRevision: [spaceId]
-      if:
-        required: [independentDefinitions]
-        properties:
-          independentDefinitions: { const: true }
-      then:
-        required: [spaceId]
-        not: { required: [spaceReleaseRevision] }
-      else:
-        dependentRequired:
-          spaceId: [spaceReleaseRevision]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         description: { type: string }
         spaceId:
           $ref: '#/components/schemas/Id'
-          description: Home space of a space-scoped template.
-        spaceReleaseRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Space release pinned in this template snapshot.
-        independentDefinitions:
-          type: boolean
-          default: false
-          description: This template owns an isolated definition snapshot.
+          description: Home space of a custom template. Built-in templates omit it.
         revision:
           $ref: '#/components/schemas/Revision'
           description: Published revision. An initial draft has no published revision.
@@ -13911,58 +13395,32 @@ components:
           not:
             anyOf:
               - required: [spaceId]
-              - required: [spaceReleaseRevision]
               - required: [sourceTemplateId]
-          if:
-            required: [independentDefinitions]
-            properties:
-              independentDefinitions: { const: true }
-          then:
-            required: [draftOnly]
-            properties:
-              draftOnly: { const: true }
-        - required: [spaceId, spaceReleaseRevision]
-          not:
-            anyOf:
-              - required: [projectId]
-              - required: [sourceTemplateId]
-              - required: [independentDefinitions]
-                properties:
-                  independentDefinitions: { const: true }
-        - required: [spaceId, independentDefinitions, draftOnly]
+        - required: [spaceId, draftOnly]
           not:
             anyOf:
               - required: [projectId]
               - required: [sourceTemplateId]
           properties:
-            independentDefinitions: { const: true }
             draftOnly: { const: true }
         - required: [spaceId, sourceTemplateId, sourceTemplateRevision, draftOnly]
-          not:
-            anyOf:
-              - required: [projectId]
-              - required: [spaceReleaseRevision]
+          not: { required: [projectId] }
           properties:
             draftOnly: { const: true }
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
-          description: Confirmation hash from a preview of the source project in the selected capture mode for this member.
-        spaceId: { $ref: '#/components/schemas/Id' }
-        spaceReleaseRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Required for a space-referenced template. With independentDefinitions it optionally supplies the initial definitions from a release in the same space.
+          description: Confirmation hash from a preview of the source project for this member.
+        spaceId:
+          $ref: '#/components/schemas/Id'
+          description: Home space for a blank or derived draft. A project capture uses the project's space.
         sourceTemplateId:
           $ref: '#/components/schemas/Id'
-          description: Custom template in spaceId whose published revision seeds a separate independent draft.
+          description: Custom template in spaceId whose published revision seeds a separate draft.
         sourceTemplateRevision:
           $ref: '#/components/schemas/Revision'
           description: Exact published revision to copy. Later source edits do not update the new draft.
-        independentDefinitions:
-          type: boolean
-          default: false
-          description: Start a space-managed independent draft that owns its work item definitions. Requires draftOnly set to true. Supply spaceId for a draft authored in the space or projectId to capture into the project's home space.
         name: { type: string, minLength: 1, maxLength: 120 }
         description: { type: string, maxLength: 500 }
         draftOnly:
@@ -14006,24 +13464,19 @@ components:
             draftRevision: { $ref: '#/components/schemas/Revision' }
             projectId:
               $ref: '#/components/schemas/Id'
-              description: Project last captured as the draft source. Space-managed captures require source project administration to see this field. Legacy project-origin drafts show it to draft managers.
+              description: Project last captured as the draft source. Visible to members who administer the source project.
             sourceProjectConfigRevision:
               $ref: '#/components/schemas/Revision'
               description: Published project configuration revision recorded at capture, with the same access requirements as projectId.
             spaceAuthored:
               type: boolean
               default: false
-              description: The draft is managed by its home space. This includes explicit independent project captures. A draft authored from a shared space release supports selecting a different release.
+              description: The draft was started in its home space rather than captured from a project.
     ProjectTemplateDraft:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateDraftSummary'
         - type: object
-          required: [configuration, sharedViews]
-          if:
-            required: [independentDefinitions]
-            properties:
-              independentDefinitions: { const: true }
-          then: { required: [spaceConfiguration] }
+          required: [configuration, spaceConfiguration, sharedViews]
           properties:
             configuration:
               $ref: '#/components/schemas/ProjectConfiguration'
@@ -14038,20 +13491,12 @@ components:
     ProjectTemplateCapturePreview:
       type: object
       additionalProperties: false
-      required: [projectId, sourceProjectConfigRevision, previewHash, independentDefinitions, configuration, sharedViews]
-      not: { required: [spaceReleaseRevision, independentDefinitions], properties: { independentDefinitions: { const: true } } }
-      if:
-        required: [independentDefinitions]
-        properties:
-          independentDefinitions: { const: true }
-      then: { required: [spaceConfiguration] }
+      required: [projectId, sourceProjectConfigRevision, previewHash, spaceId, configuration, spaceConfiguration, sharedViews]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         sourceProjectConfigRevision: { $ref: '#/components/schemas/Revision' }
         previewHash: { $ref: '#/components/schemas/TemplateCapturePreviewHash' }
         spaceId: { $ref: '#/components/schemas/Id' }
-        spaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        independentDefinitions: { type: boolean }
         configuration:
           $ref: '#/components/schemas/ProjectConfiguration'
           description: Portable configuration that would seed a project created from the template.
@@ -14265,12 +13710,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateRevision'
         - type: object
-          required: [configuration, sharedViews]
-          if:
-            required: [independentDefinitions]
-            properties:
-              independentDefinitions: { const: true }
-          then: { required: [spaceConfiguration] }
+          required: [configuration, spaceConfiguration, sharedViews]
           properties:
             draftRevision: { $ref: '#/components/schemas/Revision' }
             sourceProjectId:
@@ -14364,13 +13804,8 @@ components:
     ProjectTemplateImportPreview:
       type: object
       required: [sourceSpaceId, sourceTemplateId, sourceTemplateRevision, expectedDraftRevision, items, canImport]
-      oneOf:
-        - required: [sourceSpaceReleaseRevision]
-        - required: [sourceIndependentDefinitions]
       properties:
         sourceSpaceId: { $ref: '#/components/schemas/Id' }
-        sourceSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        sourceIndependentDefinitions: { const: true }
         sourceTemplateId: { $ref: '#/components/schemas/Id' }
         sourceTemplateRevision: { $ref: '#/components/schemas/Revision' }
         expectedDraftRevision: { $ref: '#/components/schemas/Revision' }
@@ -14386,212 +13821,9 @@ components:
             code: { type: string }
             message: { type: string }
           description: The first issue that blocks the import. Publication separately validates the complete target draft.
-    SpaceTemplateImportDefinitionKind:
-      type: string
-      enum: [type, field, role, workflow, form, relation, rollup, aggregateField, nodeResource, taskResource]
-    SpaceTemplateImportReference:
-      type: object
-      additionalProperties: false
-      required: [kind, id]
-      properties:
-        kind: { $ref: '#/components/schemas/SpaceTemplateImportDefinitionKind' }
-        id: { $ref: '#/components/schemas/Id' }
-    SpaceTemplateImportRename:
-      type: object
-      additionalProperties: false
-      required: [kind, id, targetName]
-      properties:
-        kind: { $ref: '#/components/schemas/SpaceTemplateImportDefinitionKind' }
-        id: { $ref: '#/components/schemas/Id' }
-        targetName: { type: string, minLength: 1, maxLength: 120 }
-        targetKey:
-          $ref: '#/components/schemas/Id'
-          description: The new key for a keyed definition. Omit for relations and rollups.
-      if:
-        properties:
-          kind: { enum: [relation, rollup] }
-      then:
-        not: { required: [targetKey] }
-      else:
-        required: [targetKey]
-    SpaceTemplateImportOptions:
-      type: object
-      required: [sourceTemplateId, sourceTemplateRevision, expectedDraftRevision, selections]
-      properties:
-        sourceTemplateId: { $ref: '#/components/schemas/Id' }
-        sourceTemplateRevision: { $ref: '#/components/schemas/Revision' }
-        expectedDraftRevision: { $ref: '#/components/schemas/Revision' }
-        selections:
-          type: array
-          minItems: 1
-          maxItems: 1470
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/SpaceTemplateImportReference' }
-        renames:
-          type: array
-          maxItems: 1470
-          items: { $ref: '#/components/schemas/SpaceTemplateImportRename' }
-          description: At most one decision per source definition in the selected dependency closure.
-        followSource:
-          type: boolean
-          default: false
-          description: Synchronize selected definitions and their dependencies from future template releases. These definitions are managed by the link while it is active.
-    SpaceTemplateImportInput:
-      allOf:
-        - $ref: '#/components/schemas/SpaceTemplateImportOptions'
-      unevaluatedProperties: false
     SpaceTemplateImportHash:
       type: string
       pattern: '^[0-9a-f]{64}$'
-    SpaceTemplateImportCommit:
-      allOf:
-        - $ref: '#/components/schemas/SpaceTemplateImportOptions'
-        - type: object
-          required: [previewHash]
-          properties:
-            previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
-      unevaluatedProperties: false
-    SpaceTemplateImportItem:
-      type: object
-      required: [kind, id, name, targetId, targetName, selected, action, dependencies]
-      properties:
-        kind: { $ref: '#/components/schemas/SpaceTemplateImportDefinitionKind' }
-        id: { $ref: '#/components/schemas/Id' }
-        key: { $ref: '#/components/schemas/Id' }
-        name: { type: string }
-        targetId: { $ref: '#/components/schemas/Id' }
-        targetKey: { $ref: '#/components/schemas/Id' }
-        targetName: { type: string }
-        selected: { type: boolean }
-        action: { type: string, enum: [add, reuse, conflict] }
-        conflictReason: { type: string, enum: [id_in_use, key_in_use, name_in_use] }
-        dependencies:
-          type: array
-          items: { $ref: '#/components/schemas/SpaceTemplateImportReference' }
-    SpaceTemplateImportPreview:
-      type: object
-      required: [sourceSpaceId, sourceTemplateId, sourceTemplateRevision, expectedDraftRevision, items, canImport]
-      oneOf:
-        - required: [sourceSpaceReleaseRevision]
-        - required: [sourceIndependentDefinitions]
-      properties:
-        sourceSpaceId: { $ref: '#/components/schemas/Id' }
-        sourceSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        sourceIndependentDefinitions:
-          const: true
-          description: The source template version owns the imported definitions.
-        sourceTemplateId: { $ref: '#/components/schemas/Id' }
-        sourceTemplateRevision: { $ref: '#/components/schemas/Revision' }
-        expectedDraftRevision: { $ref: '#/components/schemas/Revision' }
-        items:
-          type: array
-          items: { $ref: '#/components/schemas/SpaceTemplateImportItem' }
-        canImport: { type: boolean }
-        followSource: { type: boolean }
-        previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
-        validationIssue:
-          type: object
-          required: [code, message]
-          properties:
-            code: { type: string }
-            message: { type: string }
-          description: The first reported validation issue. A valid set of imported definitions may be added when the target draft already reports the same publication issue. Publication checks the entire draft separately.
-    SpaceTemplateSyncLink:
-      type: object
-      required: [id, sourceSpaceId, targetSpaceId, sourceTemplateId, sourceTemplateName, sourceSpaceName, targetSpaceName, appliedTemplateRevision, latestTemplateRevision, status, selections]
-      properties:
-        id: { $ref: '#/components/schemas/Id' }
-        sourceSpaceId: { $ref: '#/components/schemas/Id' }
-        targetSpaceId: { $ref: '#/components/schemas/Id' }
-        sourceTemplateId: { $ref: '#/components/schemas/Id' }
-        sourceTemplateName: { type: string }
-        sourceIndependentDefinitions:
-          const: true
-          description: The source template owns its definitions.
-        sourceSpaceName: { type: string }
-        targetSpaceName: { type: string }
-        appliedTemplateRevision: { $ref: '#/components/schemas/Revision' }
-        latestTemplateRevision: { $ref: '#/components/schemas/Revision' }
-        status: { type: string, enum: [current, pending, blocked, detached] }
-        lastIssue:
-          type: object
-          required: [code, message]
-          properties:
-            code: { type: string }
-            message: { type: string }
-        detachedAt: { type: string, format: date-time }
-        selections:
-          type: array
-          items: { $ref: '#/components/schemas/SpaceTemplateImportReference' }
-    TemplateSpaceCopyInput:
-      type: object
-      additionalProperties: false
-      required: [name]
-      properties:
-        name: { type: string, minLength: 1, maxLength: 120 }
-        templateParts:
-          type: array
-          uniqueItems: true
-          maxItems: 4
-          items: { type: string, enum: [modules, taskTemplates, sharedViews, automationTemplates] }
-          description: Omission includes modules, task templates and shared views. Include automationTemplates explicitly to copy portable rules into the destination space's project template. Pass an empty array to copy only the space configuration.
-        groupMappings:
-          type: object
-          propertyNames: { $ref: '#/components/schemas/Id' }
-          additionalProperties: { $ref: '#/components/schemas/Id' }
-          description: Maps a permission group referenced by the selected configuration to a tenant-wide group. A source space group requires an explicit mapping when copying to a new space. Tenant-wide references can retain their original group.
-    TemplateSpaceCopyGroup:
-      type: object
-      required: [sourceGroupId, sourceName, targetGroupId, targetName, targetActive]
-      properties:
-        sourceGroupId: { $ref: '#/components/schemas/Id' }
-        sourceName: { type: string }
-        targetGroupId:
-          oneOf:
-            - $ref: '#/components/schemas/Id'
-            - { type: string, const: '' }
-          description: Empty in a preview if the source space group still needs explicit mapping.
-        targetName: { type: string }
-        targetActive: { type: boolean }
-        mappingRequired:
-          type: boolean
-          description: The source space group needs an explicit tenant-wide mapping before copying.
-    TemplateSpaceCopyPreview:
-      type: object
-      required: [sourceSpaceId, sourceTemplateId, sourceTemplateRevision, name, workItemTypes, fields, roles, workflows, forms, relations, modules, taskTemplates, sharedViews, permissionGroups]
-      oneOf:
-        - required: [sourceSpaceReleaseRevision]
-        - required: [sourceIndependentDefinitions]
-      properties:
-        sourceSpaceId: { $ref: '#/components/schemas/Id' }
-        sourceSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        sourceIndependentDefinitions:
-          const: true
-          description: The source template version owns the copied definitions.
-        sourceTemplateId: { $ref: '#/components/schemas/Id' }
-        sourceTemplateRevision: { $ref: '#/components/schemas/Revision' }
-        name: { type: string }
-        workItemTypes: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        fields: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        roles: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        workflows: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        forms: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        relations: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        aggregateFields: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        modules: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        taskTemplates: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        sharedViews: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        automationTemplates: { $ref: '#/components/schemas/TemplateSpaceCopyCount' }
-        permissionGroups:
-          type: array
-          items: { $ref: '#/components/schemas/TemplateSpaceCopyGroup' }
-    TemplateSpaceCopyCount: { type: integer, minimum: 0 }
-    TemplateSpaceCopyResult:
-      type: object
-      required: [space, template]
-      properties:
-        space: { $ref: '#/components/schemas/Space' }
-        template: { $ref: '#/components/schemas/ProjectTemplateRevision' }
     ProjectTemplateSharedView:
       type: object
       additionalProperties: false
@@ -14633,10 +13865,6 @@ components:
       required: [draftRevision, name]
       dependentRequired:
         capturePreviewHash: [projectId]
-      not:
-        anyOf:
-          - required: [projectId, spaceReleaseRevision]
-          - required: [spaceReleaseRevision, spaceConfiguration]
       properties:
         draftRevision: { $ref: '#/components/schemas/Revision' }
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -14647,12 +13875,9 @@ components:
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
           description: Confirmation hash for the source snapshot, checked before applying edits to the draft.
-        spaceReleaseRevision:
-          $ref: '#/components/schemas/Revision'
-          description: For a template authored from a space release, select another published revision in the same space. Existing or replacement project sections are validated against it.
         spaceConfiguration:
           $ref: '#/components/schemas/SpaceConfiguration'
-          description: Complete replacement of the definitions owned by an independent template draft. During project recapture, omission keeps the captured definitions. During other edits, omission keeps the draft definitions. Publication validates the relationship between project sections and definitions. The outer draftRevision controls concurrency and the server assigns the nested revision.
+          description: Complete replacement of the draft definition. During project recapture, omission keeps the captured definitions. During other edits, omission keeps the draft definitions. Publication validates the relationship between project sections and definitions. The outer draftRevision controls concurrency and the server assigns the nested revision.
         modules:
           type: array
           maxItems: 160
@@ -14904,17 +14129,40 @@ components:
           minimum: 0
           description: Current draft revision. Use zero before the first draft save.
         baseProjectRevision: { $ref: '#/components/schemas/Revision' }
+    ProjectContent:
+      type: object
+      required: [revision]
+      additionalProperties: false
+      description: Project content published without changing the project definition. Omit a section to preserve it.
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        modules:
+          type: array
+          maxItems: 160
+          description: Navigation entries in display order. Multiple entries may use the same type.
+          items: { $ref: '#/components/schemas/ProjectModule' }
+        taskTemplates:
+          type: array
+          maxItems: 40
+          description: Send an empty array to clear.
+          items: { $ref: '#/components/schemas/TaskTemplate' }
+        automationTemplates:
+          type: array
+          maxItems: 80
+          description: Portable rules adopted into the project configuration. The project automation API manages activation separately.
+          items: { $ref: '#/components/schemas/AutomationTemplate' }
+        recordNumberSeries:
+          type: array
+          maxItems: 50
+          description: Numbering definitions for newly created work items. Pass an empty array to disable future numbering.
+          items: { $ref: '#/components/schemas/RecordNumberSeries' }
     ProjectConfiguration:
       type: object
       required: [revision, types, relations]
       additionalProperties: false
-      not: { required: [spaceReleaseRevision, definitionSource] }
+      description: The project's runtime configuration. Types and relations are materialized from the published project definition.
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
-        spaceReleaseRevision:
-          $ref: '#/components/schemas/Revision'
-          description: Adopted space release. Change it through the adoption command.
-        definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
         types: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/RecordType' } }
         modules:
           type: array
@@ -14954,132 +14202,6 @@ components:
           maxItems: 80
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
-    ProjectTemplateDefinitionSource:
-      description: The version that supplies the active or pinned definitions. A project's original template revision is tracked separately as creation provenance.
-      oneOf:
-        - type: object
-          additionalProperties: false
-          required: [kind, templateId, templateRevision]
-          properties:
-            kind: { const: project_template }
-            templateId: { $ref: '#/components/schemas/Id' }
-            templateRevision: { $ref: '#/components/schemas/Revision' }
-        - type: object
-          additionalProperties: false
-          required: [kind, projectId, projectRevision]
-          properties:
-            kind: { const: project }
-            projectId: { $ref: '#/components/schemas/Id' }
-            projectRevision:
-              $ref: '#/components/schemas/Revision'
-              description: The project-owned definition version.
-    ProjectSpaceReleasePreview:
-      type: object
-      required: [projectRevision, spaceId, targetSpaceReleaseRevision, addedTypeIds, updatedTypeIds, removedTypeIds, issues]
-      properties:
-        projectRevision: { $ref: '#/components/schemas/Revision' }
-        spaceId: { $ref: '#/components/schemas/Id' }
-        currentSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        targetSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        addedTypeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
-        updatedTypeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
-        disabledTypeIds:
-          type: array
-          description: Existing types for which creation becomes disabled when adopting the target release.
-          items: { $ref: '#/components/schemas/Id' }
-        reenabledTypeIds:
-          type: array
-          description: Existing types for which creation becomes available again when adopting the target release, subject to current permissions.
-          items: { $ref: '#/components/schemas/Id' }
-        removedTypeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
-        issues:
-          type: array
-          items:
-            type: object
-            required: [code, message]
-            properties:
-              code: { type: string }
-              message: { type: string }
-    ProjectTemplateUpgradeSection:
-      type: string
-      enum: [spaceConfiguration, modules, taskTemplates, sharedViews, automationTemplates]
-    ProjectTemplateUpgradeChoice:
-      type: string
-      enum: [local, template]
-    ProjectTemplateUpgradeOptions:
-      type: object
-      required: [templateRevision, expectedRevision, sections]
-      properties:
-        templateRevision: { $ref: '#/components/schemas/Revision' }
-        expectedRevision: { $ref: '#/components/schemas/Revision' }
-        sections:
-          type: array
-          minItems: 1
-          maxItems: 5
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/ProjectTemplateUpgradeSection' }
-        resolutions:
-          type: array
-          maxItems: 1024
-          items:
-            type: object
-            additionalProperties: false
-            required: [section, id, choice]
-            properties:
-              section: { $ref: '#/components/schemas/ProjectTemplateUpgradeSection' }
-              id: { $ref: '#/components/schemas/Id' }
-              choice: { $ref: '#/components/schemas/ProjectTemplateUpgradeChoice' }
-    ProjectTemplateUpgradeInput:
-      allOf:
-        - $ref: '#/components/schemas/ProjectTemplateUpgradeOptions'
-      unevaluatedProperties: false
-    ProjectTemplateUpgradeCommit:
-      allOf:
-        - $ref: '#/components/schemas/ProjectTemplateUpgradeOptions'
-        - type: object
-          required: [previewHash]
-          properties:
-            previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
-      unevaluatedProperties: false
-    ProjectTemplateUpgradePreview:
-      type: object
-      required: [projectRevision, templateId, templateRevision, baseRevisions, changes, issues, canApply]
-      properties:
-        projectRevision: { $ref: '#/components/schemas/Revision' }
-        templateId: { $ref: '#/components/schemas/Id' }
-        templateRevision: { $ref: '#/components/schemas/Revision' }
-        baseRevisions:
-          type: object
-          additionalProperties: false
-          required: [spaceConfiguration, modules, taskTemplates, sharedViews]
-          properties:
-            spaceConfiguration: { $ref: '#/components/schemas/Revision' }
-            modules: { $ref: '#/components/schemas/Revision' }
-            taskTemplates: { $ref: '#/components/schemas/Revision' }
-            sharedViews: { $ref: '#/components/schemas/Revision' }
-            automationTemplates: { $ref: '#/components/schemas/Revision' }
-        changes:
-          type: array
-          items:
-            type: object
-            required: [section, id, name, action, fields]
-            properties:
-              section: { $ref: '#/components/schemas/ProjectTemplateUpgradeSection' }
-              id: { $ref: '#/components/schemas/Id' }
-              name: { type: string }
-              action: { type: string, enum: [add, update, remove, preserve, conflict] }
-              resolution: { $ref: '#/components/schemas/ProjectTemplateUpgradeChoice' }
-              fields: { type: array, items: { type: string } }
-        issues:
-          type: array
-          items:
-            type: object
-            required: [code, message]
-            properties:
-              code: { type: string }
-              message: { type: string }
-        canApply: { type: boolean }
-        previewHash: { $ref: '#/components/schemas/SpaceTemplateImportHash' }
     ProjectModule:
       type: object
       additionalProperties: false
@@ -15153,7 +14275,7 @@ components:
               typeId: { $ref: '#/components/schemas/Id' }
               resourceId:
                 $ref: '#/components/schemas/Id'
-                description: Link a task resource from the adopted definition. Its child type, workflow, preset values, input fields and estimate are authoritative. When writing a linked item, callers may omit workflowId, values, inputFieldIds and estimateMinutes. The item keeps its local title, assignee rule, dependencies and business links.
+                description: Link a task resource from the published definition. Its child type, workflow, preset values, input fields and estimate are authoritative. When writing a linked item, callers may omit workflowId, values, inputFieldIds and estimateMinutes. The item keeps its local title, assignee rule, dependencies and business links.
               assigneeRoleId:
                 $ref: '#/components/schemas/Id'
                 description: Optional workflow role bound to the parent type. Its active project members on the parent supply this child's assignee list at application time.
@@ -15162,7 +14284,7 @@ components:
                 description: Optional human node in the template's declared parent workflow. The generated task belongs to the parent work item and this node.
               workflowId:
                 $ref: '#/components/schemas/Id'
-                description: Optional workflow allowed for this child type by the project's adopted definitions. Omission uses the child type's default.
+                description: Optional workflow allowed for this child type by the project's published definition. Omission uses the child type's default.
               values: { $ref: '#/components/schemas/Values' }
               inputFieldIds:
                 type: array
@@ -15678,7 +14800,7 @@ components:
         helpText:
           type: string
           maxLength: 500
-          description: Plain-text guidance from the project's adopted field definition. Record forms and metadata expose it with the field's read authorization.
+          description: Plain-text guidance from the project's published field definition. Record forms and metadata expose it with the field's read authorization.
         helpLinks:
           $ref: '#/components/schemas/FieldHelpLinks'
         kind: { $ref: '#/components/schemas/FieldKind' }
@@ -15741,7 +14863,7 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         key: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
-        helpText: { type: string, maxLength: 500, description: Plain-text guidance from the adopted readable field definition. }
+        helpText: { type: string, maxLength: 500, description: Plain-text guidance from the published readable field definition. }
         helpLinks:
           $ref: '#/components/schemas/FieldHelpLinks'
         kind: { $ref: '#/components/schemas/FieldKind' }
@@ -15789,15 +14911,15 @@ components:
           type: string
           enum: [project, participants]
           default: project
-          description: Record visibility supplied by the adopted definitions. Omission represents project visibility.
+          description: Record visibility supplied by the published definition. Omission represents project visibility.
         readGroupIds:
           $ref: '#/components/schemas/PermissionGroupIds'
-          description: Read gate supplied by the adopted definitions.
+          description: Read gate supplied by the published definition.
         visibilityRules:
           $ref: '#/components/schemas/WorkItemVisibilityRules'
         actionPolicy:
           $ref: '#/components/schemas/WorkItemActionPolicy'
-          description: The policy supplied by the adopted definitions. Configure policies in their originating space or template draft.
+          description: The policy supplied by the published project definition. Configure policies in the project definition draft.
         fields:
           type: array
           maxItems: 80
@@ -15909,9 +15031,9 @@ components:
       dependentRequired: { sortDirection: [sortColumnId] }
       description: |
         Default filter, sort and grouping authored in the detail view. References use column IDs defined
-        on the view, including any aggregate field used as a column. Defaults take effect in projects that
-        adopt this configuration. Filters only match readable cells. Missing or unreadable values sort and
-        group with empty cells. Restart pagination when a project adopts changed default operations.
+        on the view, including any aggregate field used as a column. Defaults take effect when the project
+        publishes this definition. Filters only match readable cells. Missing or unreadable values sort and
+        group with empty cells. Restart pagination when a project publishes changed default operations.
         The raw default settings are configuration metadata and are omitted from runtime rows.
       properties:
         filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
@@ -16002,7 +15124,7 @@ components:
         formId: { $ref: '#/components/schemas/Id' }
         anchorRevision: { type: integer, format: int64, minimum: 1 }
         configRevision: { type: integer, format: int64, minimum: 1 }
-        defaultsApplied: { type: boolean, description: True when this page used operations configured on the adopted view. }
+        defaultsApplied: { type: boolean, description: True when this page used operations configured on the published view. }
         settingsApplied: { type: boolean, description: True when this page used a saved override for the work item. }
         settingsRevision: { type: integer, format: int64, minimum: 1, description: Revision of the saved presentation state used by this query. }
         nextCursor: { type: string }
@@ -16267,9 +15389,9 @@ components:
       additionalProperties: false
       required: [resultKind, expression]
       description: |
-        Read-only expression over the adopted work item type. Each referenced field
+        Read-only expression over the published work item type. Each referenced field
         must be bound to that type and each referenced rollup must start from that
-        type in the adopted definition. A formula allows up to 64 expression nodes
+        type in the published definition. A formula allows up to 64 expression nodes
         and 12 expression levels. Publication checks input and output types, limits,
         and cycles. Record queries and query exports support filtering and sorting by
         formula result for one effective work item type.
@@ -17929,7 +17051,7 @@ components:
         - required: [filter]
       description: |
         Shared criteria intersect with each project's local criteria. Type and field keys
-        are resolved in the project's adopted configuration after applying its type and field mappings.
+        are resolved in the project's published configuration after applying its type and field mappings.
         Choice operands compare exact labels after applying any explicit option mappings,
         even when projects use different option IDs. A missing, incompatible or unreadable field
         does not satisfy a condition. Results use each project's native field and option IDs.
@@ -19345,8 +18467,6 @@ components:
         hasNodeFlow:
           type: boolean
           description: The work item uses node commands to advance its workflow.
-        spaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
         roleAssignments: { $ref: '#/components/schemas/RecordRoleAssignments' }
         roleDefinitions:
           type: array
@@ -19411,12 +18531,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/RecordNodeFlowSnapshot'
         - type: object
-          oneOf:
-            - required: [spaceReleaseRevision]
-            - required: [definitionSource]
           properties:
-            spaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-            definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
             recordId: { $ref: '#/components/schemas/WorkItemId' }
     RecordNodeFlowSnapshot:
       type: object
@@ -19575,13 +18690,10 @@ components:
     RecordWorkflowMigrationPreview:
       type: object
       required: [projectConfigRevision, items, canApply]
-      oneOf:
-        - required: [targetSpaceReleaseRevision]
-        - required: [targetDefinitionSource]
       properties:
-        projectConfigRevision: { $ref: '#/components/schemas/Revision' }
-        targetSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-        targetDefinitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
+        projectConfigRevision:
+          $ref: '#/components/schemas/Revision'
+          description: Project configuration revision whose published definition the work items move to.
         canApply: { type: boolean }
         previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
         items:
@@ -19589,19 +18701,15 @@ components:
           items:
             type: object
             required: [recordId, title, recordRevision, sourceStatusId, availableWorkflows, availableStatuses, availableRoles, sourceNodes, targetNodes, nodeChanges, roleChanges, issues, action]
-            oneOf:
-              - required: [targetSpaceReleaseRevision]
-              - required: [targetDefinitionSource]
             properties:
               recordId: { $ref: '#/components/schemas/WorkItemId' }
               title: { type: string }
               recordRevision: { type: integer, minimum: 0 }
               sourceWorkflowId: { $ref: '#/components/schemas/Id' }
               targetWorkflowId: { $ref: '#/components/schemas/Id' }
-              sourceSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-              targetSpaceReleaseRevision: { $ref: '#/components/schemas/Revision' }
-              sourceDefinitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
-              targetDefinitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
+              sourceConfigRevision:
+                $ref: '#/components/schemas/Revision'
+                description: Project configuration revision whose workflow the work item currently runs on.
               sourceStatusId: { type: string }
               targetStatusId: { $ref: '#/components/schemas/Id' }
               availableWorkflows: { type: array, items: { $ref: '#/components/schemas/RecordWorkflowMigrationOption' } }
@@ -20022,7 +19130,7 @@ components:
           additionalProperties: { $ref: '#/components/schemas/NullableFieldValue' }
         workflowId:
           $ref: '#/components/schemas/Id'
-          description: Explicit workflow allowed by the adopted type. Omit to evaluate creation rules on effective field values and the selected business line's routing key.
+          description: Explicit workflow allowed by the published type. Omit to evaluate creation rules on effective field values and the selected business line's routing key.
         expectedWorkflowId:
           $ref: '#/components/schemas/Id'
           description: Guard an automatic workflow selection. A changed result returns 409 stale_workflow_selection and rolls back creation. A successful idempotent replay returns the authorized original result.
@@ -20147,19 +19255,11 @@ components:
     Workspace:
       type: object
       required: [project, role, types, modules, relations, records, members, links]
-      dependentRequired:
-        definitionSource: [definitionConfiguration]
-        definitionConfiguration: [definitionSource]
-      not: { required: [spaceRelease, definitionSource] }
       properties:
         project: { $ref: '#/components/schemas/Project' }
-        spaceRelease:
-          $ref: '#/components/schemas/SpaceRelease'
-          description: Project projection of the adopted release and its bound definitions. Role-restricted defaults are available to project administrators.
-        definitionSource: { $ref: '#/components/schemas/ProjectTemplateDefinitionSource' }
-        definitionConfiguration:
+        definition:
           $ref: '#/components/schemas/SpaceConfiguration'
-          description: Authorized projection of independent template definitions or definitions published by this project.
+          description: Authorized projection of the project's published definition. Role-restricted defaults are available to project administrators.
         configRevision: { $ref: '#/components/schemas/Revision' }
         role: { $ref: '#/components/schemas/ProjectRole' }
         types: { type: array, items: { $ref: '#/components/schemas/RecordType' } }

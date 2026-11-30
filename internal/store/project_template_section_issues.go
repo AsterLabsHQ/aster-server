@@ -16,7 +16,7 @@ func collectProjectTemplateSectionIssues(ctx context.Context, tx *sql.Tx, tenant
 		}
 	}
 
-	catalog := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(contents.release)}
+	catalog := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(&contents.definition)}
 	views := make(map[string]ViewInput, len(contents.views))
 	viewIDs := make(map[string]bool, len(contents.views))
 	for _, view := range contents.views {
@@ -29,12 +29,8 @@ func collectProjectTemplateSectionIssues(ctx context.Context, tx *sql.Tx, tenant
 		return err
 	}
 
-	var definition *SpaceConfiguration
-	if contents.release != nil {
-		definition = &contents.release.Configuration
-	}
 	relations := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
-	collectTemplateTaskIssues(config.TaskTemplates, types, relations, definition, !contents.independent && !config.managedDefinitions(), add)
+	collectTemplateTaskIssues(config.TaskTemplates, types, relations, &contents.definition, add)
 	if len(config.AutomationTemplates) > maxAutomationTemplates {
 		add(normalizeAutomationTemplates(config.AutomationTemplates), TemplatePublicationLocation{Section: "automationTemplates"})
 		return nil
@@ -46,7 +42,7 @@ func collectProjectTemplateSectionIssues(ctx context.Context, tx *sql.Tx, tenant
 			add(err, location)
 			continue
 		}
-		if err := validateAutomationReferences(types, definition, preset.Trigger, preset.Conditions, preset.Action); err != nil {
+		if err := validateAutomationReferences(types, &contents.definition, preset.Trigger, preset.Conditions, preset.Action); err != nil {
 			add(automationTemplateError(preset.ID, err), location)
 		}
 	}
@@ -101,9 +97,9 @@ func collectTemplateModuleIssues(ctx context.Context, tx *sql.Tx, tenantID, spac
 	return nil
 }
 
-func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, definition *SpaceConfiguration, requireExplicitFields bool, add func(error, TemplatePublicationLocation)) {
+func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, definition *SpaceConfiguration, add func(error, TemplatePublicationLocation)) {
 	if len(templates) > maxTaskTemplates {
-		add(normalizeTaskTemplates(templates, types, relations, requireExplicitFields), TemplatePublicationLocation{Section: "taskTemplates"})
+		add(normalizeTaskTemplates(templates, types, relations), TemplatePublicationLocation{Section: "taskTemplates"})
 		return
 	}
 	var spaceTypes map[string]SpaceType
@@ -132,7 +128,7 @@ func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, 
 				add(err, itemLocation(*item))
 				continue
 			}
-			if err := normalizeTaskTemplateItem(item, types, items, requireExplicitFields); err != nil {
+			if err := normalizeTaskTemplateItem(item, types, items); err != nil {
 				add(err, itemLocation(*item))
 				continue
 			}

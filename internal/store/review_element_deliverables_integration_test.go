@@ -76,13 +76,13 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 			must(t, err)
 			invalid := reviewElementConfiguration()
 			change.mutate(&invalid.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[2])
-			draft, err := repo.SaveSpaceDraft(ctx, admin, scratch.ID, invalid)
+			draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, scratch.ID, invalid)
 			must(t, err)
-			_, err = repo.PublishSpaceDraft(ctx, admin, scratch.ID, draft.Revision)
+			_, err = publishSpaceDefinition(ctx, repo, admin, scratch.ID, draft.Revision)
 			requireDomainError(t, err, http.StatusBadRequest, change.code)
 		})
 	}
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, store.SpaceConfiguration{Revision: 1, Workflows: []store.SpaceWorkflow{{
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Workflows: []store.SpaceWorkflow{{
 		ID: "bad", Key: "bad", Name: "非法条件", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"}},
 		NodeFlow: &store.SpaceNodeFlow{StartNodeID: "n", Nodes: []store.SpaceWorkflowNode{{ID: "n", Name: "n", Completion: "any",
@@ -92,7 +92,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_plan_deliverable_generation")
 
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, reviewElementConfiguration())
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评审要素项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审要素项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	create := func(title string, highload bool) store.Record {
 		t.Helper()

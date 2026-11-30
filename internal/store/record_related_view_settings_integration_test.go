@@ -54,7 +54,7 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		Forms: []store.SpaceForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
 			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "details", Name: "详情", RelatedViews: viewList}}}}},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "实际工作项", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "实际工作项", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, creator.MemberID, "admin")
 	must(t, err)
@@ -231,11 +231,11 @@ func TestRecordRelatedViewSettingsOnPostgres(t *testing.T) {
 		t.Fatalf("unsafe or incomplete settings audit: %s", audited)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.SortDirection = "desc"
 	revised := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, initial.ConfigRevision, revised.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, initial.ConfigRevision, revised.Revision)
 	must(t, err)
 	fresh := get(creator, sharedView)
 	if fresh.ConfigRevision <= initial.ConfigRevision || fresh.Revision != 0 || fresh.HasOverride {

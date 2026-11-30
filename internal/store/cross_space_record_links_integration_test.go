@@ -22,7 +22,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	source := createLinkTestProject(t, repo, admin, "跨空间来源")
 	target := createLinkTestProject(t, repo, admin, "跨空间目标")
 	copyTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "独立同名类型", SpaceID: target.SpaceID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "独立同名类型", SpaceID: target.SpaceID, DraftOnly: true,
 	})
 	must(t, err)
 	definitions := sampleSpaceConfiguration()
@@ -52,8 +52,8 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	one := 1
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "下游交付", ReverseName: "上游需求", SourceMax: &one,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	createLink := func(actor store.Principal, record store.Record, project store.Project) (store.CrossSpaceRecordLink, error) {
@@ -213,106 +213,4 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	_, err = createLink(app, peer, target)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
-	independent, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "独立模板关联", ReverseName: "常规空间需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TemplateID: copyTemplate.ID, TypeID: "bug"},
-	})
-	must(t, err)
-	independent, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, independent.ID, independent.Revision)
-	must(t, err)
-	independentPage, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
-		RelationID: independent.ID,
-	})
-	must(t, err)
-	if len(independentPage.Items) != 1 || independentPage.Items[0].ID != outOfFamily.ID {
-		t.Fatalf("independent template link did not resolve its own definition family: %+v", independentPage)
-	}
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
-		RelationID: independent.ID, TargetProjectID: copyProject.ID, TargetRecordID: outOfFamily.ID,
-	})
-	must(t, err)
-	nativeVersions, err := repo.SpaceReleases(ctx, admin, target.SpaceID)
-	must(t, err)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, copyProject.ID, 1, nativeVersions[0].Revision)
-	must(t, err)
-	stillPinned, err := repo.ListCrossSpaceRecordLinks(ctx, admin, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
-	must(t, err)
-	if len(stillPinned.Items) != 1 || stillPinned.Items[0].RelationID != independent.ID || len(stillPinned.Relations) != 1 {
-		t.Fatalf("adopting the native definition changed an unmigrated record's family: %+v", stillPinned)
-	}
-	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
-		RecordID: outOfFamily.ID, ExpectedRevision: outOfFamily.Revision, TargetWorkflowID: "regular", TargetStatusID: "open",
-	}}}
-	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, copyProject.ID, migration)
-	must(t, err)
-	if !preview.CanApply {
-		t.Fatalf("expected a valid same-ID workflow migration to the native family: %+v", preview)
-	}
-	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, copyProject.ID, migration, preview.PreviewHash)
-	must(t, err)
-	for _, endpoint := range [][2]string{{source.ID, anchor.ID}, {copyProject.ID, outOfFamily.ID}} {
-		page, err := repo.ListCrossSpaceRecordLinks(ctx, admin, endpoint[0], endpoint[1], store.CrossSpaceLinkQueryInput{})
-		must(t, err)
-		if len(page.Items) != 0 || len(page.Relations) != 0 {
-			t.Fatalf("a migrated record remained eligible for its old family: %+v", page)
-		}
-	}
-	_, err = repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{RelationID: independent.ID})
-	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
-		RelationID: independent.ID, TargetProjectID: copyProject.ID, TargetRecordID: outOfFamily.ID,
-	})
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_link_endpoint")
-	native, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "空间来源关联", ReverseName: "常规空间需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-	})
-	must(t, err)
-	native, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, native.ID, native.Revision)
-	must(t, err)
-	nativeCandidates, err := repo.ListCrossSpaceLinkCandidates(ctx, admin, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
-		RelationID: native.ID, Search: "不同定义族",
-	})
-	must(t, err)
-	if len(nativeCandidates.Items) != 1 || nativeCandidates.Items[0].ID != outOfFamily.ID {
-		t.Fatalf("workflow migration did not enable selection from the new family: %+v", nativeCandidates)
-	}
-	nativeLink, err := repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
-		RelationID: native.ID, TargetProjectID: copyProject.ID, TargetRecordID: outOfFamily.ID,
-	})
-	must(t, err)
-	must(t, repo.DeleteCrossSpaceRecordLink(ctx, admin, copyProject.ID, outOfFamily.ID, nativeLink.ID))
-
-	_, err = repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "editor")
-	must(t, err)
-	privateRecord, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{Title: "保密下游记录", TypeID: "private-case"}, "")
-	must(t, err)
-	private, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "受限下游关联", ReverseName: "普通上游需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "private-case"},
-	})
-	must(t, err)
-	private, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, private.ID, private.Revision)
-	must(t, err)
-	privateLink, err := repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
-		RelationID: private.ID, TargetProjectID: target.ID, TargetRecordID: privateRecord.ID,
-	})
-	must(t, err)
-	privateCandidates, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{
-		RelationID: private.ID,
-	})
-	must(t, err)
-	if len(privateCandidates.Items) != 0 {
-		t.Fatalf("private record was returned to a non-participant: %+v", privateCandidates)
-	}
-	memberLinks, err := repo.ListCrossSpaceRecordLinks(ctx, editor, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{})
-	must(t, err)
-	if len(memberLinks.Items) != 0 {
-		t.Fatalf("private relation endpoint escaped row authorization: %+v", memberLinks)
-	}
-	err = repo.DeleteCrossSpaceRecordLink(ctx, editor, source.ID, anchor.ID, privateLink.ID)
-	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 }

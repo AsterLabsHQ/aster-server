@@ -21,7 +21,7 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 	type destination struct{ projectID, recordID string }
 	create := func(name string) destination {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, author.MemberID, "editor")
 		must(t, err)

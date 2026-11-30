@@ -27,11 +27,11 @@ func invalidCrossSpaceSharedPath() error {
 }
 
 type sharedPathFamily struct {
-	spaceID, projectID, templateID, typeID string
+	spaceID, projectID, typeID string
 }
 
 func sharedPathEndpointFamily(endpoint CrossSpaceRelationEndpoint) sharedPathFamily {
-	return sharedPathFamily{endpoint.SpaceID, endpoint.ProjectID, endpoint.TemplateID, endpoint.TypeID}
+	return sharedPathFamily{endpoint.SpaceID, endpoint.ProjectID, endpoint.TypeID}
 }
 
 type crossSpaceSharedPathHop struct {

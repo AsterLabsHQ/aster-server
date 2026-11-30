@@ -21,7 +21,7 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	save := func(name string, definitions store.SpaceConfiguration) store.ProjectTemplateDraft {
 		t.Helper()
 		template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-			Name: name, SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true,
+			Name: name, SpaceID: space.ID, DraftOnly: true,
 		})
 		must(t, err)
 		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
@@ -174,7 +174,7 @@ func checkSimulatedNodeTimeline(t *testing.T, repo *store.Store, owner store.Pri
 	completed, err := repo.SimulateTemplateDraft(ctx, owner, draft.ID, input)
 	must(t, err)
 	if completed.Mode != "node" || completed.WorkflowID != "delivery-flow" || completed.Status != "released" || completed.NodeFlow == nil ||
-		completed.NodeFlow.State != "completed" || completed.NodeFlow.SpaceReleaseRevision != 0 || completed.NodeFlow.DefinitionSource != nil ||
+		completed.NodeFlow.State != "completed" ||
 		len(completed.Steps) != len(input.Steps) || completed.Steps[4].Status != "draft" ||
 		slices.ContainsFunc(completed.Steps, func(item store.TemplateSimulationStepResult) bool { return !item.Accepted }) {
 		t.Fatalf("node replay failed to return, choose fallback and complete: %+v", completed)
@@ -207,8 +207,8 @@ func snapshotTemplateSimulationEffects(t *testing.T, db *sql.DB, tenantID string
 		(SELECT count(*) FROM project_template_revisions WHERE tenant_id=$1),
 		(SELECT count(*) FROM audit_events WHERE tenant_id=$1),
 		(SELECT count(*) FROM event_outbox WHERE tenant_id=$1),
-		(SELECT count(*) FROM space_config_audit_events WHERE tenant_id=$1),
-		(SELECT count(*) FROM space_config_outbox WHERE tenant_id=$1)`, tenantID).
+		(SELECT count(*) FROM space_audit_events WHERE tenant_id=$1),
+		(SELECT count(*) FROM space_event_outbox WHERE tenant_id=$1)`, tenantID).
 		Scan(&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5], &counts[6])
 	must(t, err)
 	return counts

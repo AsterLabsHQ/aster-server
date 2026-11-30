@@ -60,37 +60,27 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "ordinary-task", Key: "ordinary-task", Name: "普通任务", IsTask: true, ActionPolicy: teamRule},
 		store.SpaceType{ID: "unshared-task", Key: "unshared-task", Name: "个人任务", IsTask: true})
 	overall.EstimateFieldID = windowID
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_overall_schedule")
 	overall.EstimateFieldID = estimateID
 	statusTypeIndex := slices.IndexFunc(config.Types, func(kind store.SpaceType) bool { return kind.ID == statusType.ID })
 	config.Types[statusTypeIndex].IsTask = true
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_overall_schedule")
 	config.Types[statusTypeIndex].IsTask = false
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "带整体排期的项目模板", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{Name: "带整体排期的项目模板", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "按模板创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: template.Revision,
 	})
 	must(t, err)
-	legacy, err := repo.Config(ctx, admin, project.ID)
-	must(t, err)
-	for i := range legacy.Types {
-		legacy.Types[i].OverallSchedule = nil
-	}
-	preserved, err := repo.PublishConfig(ctx, admin, project.ID, legacy)
+	preserved, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	statusIndex := slices.IndexFunc(preserved.Types, func(kind store.Type) bool { return kind.ID == statusType.ID })
 	if statusIndex < 0 || preserved.Types[statusIndex].OverallSchedule == nil {
-		t.Fatal("a legacy project config write cleared template-managed scheduling")
+		t.Fatal("the project did not receive the template's overall scheduling")
 	}
-	preserved.Types[statusIndex].OverallSchedule = &store.WorkItemOverallSchedule{
-		DateRangeFieldID: windowID, EstimateFieldID: estimateID, RoleIDs: []string{"lead"},
-	}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, preserved)
-	requireDomainError(t, err, http.StatusConflict, "project_config_managed_by_space")
 	for _, actor := range []store.Principal{first, second, analyst} {
 		role := "editor"
 		if actor.MemberID == analyst.MemberID {

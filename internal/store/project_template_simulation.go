@@ -47,11 +47,11 @@ type TemplateSimulationStep struct {
 }
 
 type TemplateSimulationStepResult struct {
-	Index    int                       `json:"index"`
-	Status   string                    `json:"status"`
-	Accepted bool                      `json:"accepted"`
-	Archived bool                      `json:"archived,omitempty"`
-	Issue    *ProjectSpaceReleaseIssue `json:"issue,omitempty"`
+	Index    int                 `json:"index"`
+	Status   string              `json:"status"`
+	Accepted bool                `json:"accepted"`
+	Archived bool                `json:"archived,omitempty"`
+	Issue    *ConfigurationIssue `json:"issue,omitempty"`
 }
 
 type TemplateSimulationResult struct {
@@ -70,7 +70,7 @@ type TemplateSimulationResult struct {
 	Transitions     []RecordFlowTransition         `json:"transitions"`
 	NodeFlow        *RecordNodeFlow                `json:"nodeFlow,omitempty"`
 	Steps           []TemplateSimulationStepResult `json:"steps"`
-	CreationIssue   *ProjectSpaceReleaseIssue      `json:"creationIssue,omitempty"`
+	CreationIssue   *ConfigurationIssue            `json:"creationIssue,omitempty"`
 }
 
 func validateDefinitionSimulationInput(input TemplateSimulationInput) error {
@@ -147,26 +147,22 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 		workflow = defaultWorkflow()
 	}
 	fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
-	definition, spaceKind := SpaceConfiguration{}, SpaceType{}
-	if contents.release != nil {
-		definition = contents.release.Configuration
-		if err := validateSpacePublication(definition); err != nil {
-			return TemplateSimulationResult{}, err
-		}
-		var err error
-		spaceKind, err = configuredSpaceType(definition, kind.ID)
-		if err != nil {
-			return TemplateSimulationResult{}, err
-		}
-		fields = spaceTypeFields(definition, spaceKind)
+	definition := contents.definition
+	if err := validateSpacePublication(definition); err != nil {
+		return TemplateSimulationResult{}, err
 	}
+	spaceKind, err := configuredSpaceType(definition, kind.ID)
+	if err != nil {
+		return TemplateSimulationResult{}, err
+	}
+	fields = spaceTypeFields(definition, spaceKind)
 	record := Record{ID: templateSimulationRecordID, TypeID: kind.ID, Revision: 1,
 		RoleDefinitions: spaceWorkflowRoleDefinitions(definition, spaceKind)}
 	var creationErr error
 	if kind.Disabled {
 		creationErr = workItemTypeDisabled()
 	} else {
-		creationErr = prepareTemplateSimulationRecord(&record, contents.release, spaceKind, fields, input)
+		creationErr = prepareTemplateSimulationRecord(&record, &contents.definition, spaceKind, fields, input)
 	}
 	var selection createBusinessLineSelection
 	if creationErr == nil {
@@ -185,16 +181,16 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	if creationErr == nil {
 		creationErr = validateInactiveRoleAssignments(record.RoleAssignments, record.inactiveRoleIDs)
 	}
-	if creationErr == nil && contents.release != nil && options.roleDefaultBindings == nil {
-		creationErr = validateCreateFormRoles(contents.release.Configuration, spaceKind, record.RoleAssignments, record.inactiveRoleIDs...)
+	if creationErr == nil && options.roleDefaultBindings == nil {
+		creationErr = validateCreateFormRoles(contents.definition, spaceKind, record.RoleAssignments, record.inactiveRoleIDs...)
 	}
 	flow, err := buildRecordFlow(definition, spaceKind, workflowID, workflow)
 	if err != nil {
 		return TemplateSimulationResult{}, err
 	}
-	flow.apply(&record, workflowID, 0)
+	flow.apply(&record, workflowID)
 	record.Status = flow.InitialStatusID
-	if creationErr == nil && contents.release != nil && options.roleDefaultBindings != nil {
+	if creationErr == nil && options.roleDefaultBindings != nil {
 		creationErr = applyRecordRoleDefaultsFromBindings(spaceKind, input.RoleAssignments, &record, options.roleDefaultBindings,
 			selection.routingKey, selection.ancestorRoutingKeys...)
 		if creationErr == nil {
@@ -332,7 +328,7 @@ func checkSimulatedTaskTemplateTargets(record Record, config ProjectConfig) (str
 	return template.ID, nil
 }
 
-func prepareTemplateSimulationRecord(record *Record, release *SpaceRelease, kind SpaceType, fields map[string]Field, input TemplateSimulationInput) error {
+func prepareTemplateSimulationRecord(record *Record, definition *SpaceConfiguration, kind SpaceType, fields map[string]Field, input TemplateSimulationInput) error {
 	roles := indexBy(record.RoleDefinitions, func(role SpaceRole) string { return role.ID })
 	assignments, err := normalizeRecordRoles(input.RoleAssignments)
 	if err != nil {
@@ -351,12 +347,12 @@ func prepareTemplateSimulationRecord(record *Record, release *SpaceRelease, kind
 			record.RoleAssignments[id] = members
 		}
 	}
-	if release != nil {
-		record.Values, err = recordDefaults(input.Values, release.Configuration, kind)
+	if definition != nil {
+		record.Values, err = recordDefaults(input.Values, *definition, kind)
 		if err != nil {
 			return err
 		}
-		return validateCreateFormFields(release.Configuration, kind, record.Values)
+		return validateCreateFormFields(*definition, kind, record.Values)
 	}
 	record.Values = make(map[string]json.RawMessage, len(input.Values))
 	for id, value := range input.Values {
@@ -377,12 +373,12 @@ func prepareTemplateSimulationRecord(record *Record, release *SpaceRelease, kind
 	return nil
 }
 
-func templateSimulationIssue(err error) *ProjectSpaceReleaseIssue {
+func templateSimulationIssue(err error) *ConfigurationIssue {
 	var issue *Error
 	if !errors.As(err, &issue) {
 		return nil
 	}
-	return &ProjectSpaceReleaseIssue{Code: issue.Code, Message: issue.Message}
+	return &ConfigurationIssue{Code: issue.Code, Message: issue.Message}
 }
 
 func templateSimulationStatusStep(record *Record, fields map[string]Field, step TemplateSimulationStep, taskBlock error) error {

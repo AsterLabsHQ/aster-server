@@ -35,7 +35,7 @@ func TestWorkflowMigrationPreservesRoleAppearance(t *testing.T) {
 	}
 	after := before
 	after.inactiveRoleIDs = inactive
-	targetFlow.apply(&after, "flow", 2)
+	targetFlow.apply(&after, "flow")
 	if len(targetFlow.Roles) != len(target.RoleIDs) || len(after.RoleDefinitions) != 2 ||
 		after.RoleDefinitions[0].ID != "existing-on" || after.RoleDefinitions[1].ID != "matching" {
 		t.Fatalf("migrated record modified shared roles or exposed inactive roles: %+v, %+v", targetFlow.Roles, after.RoleDefinitions)

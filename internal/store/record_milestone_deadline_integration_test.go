@@ -24,9 +24,8 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
 	)
 	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "有里程碑的交付", SpaceID: space.ID, SpaceReleaseRevision: initial.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "有里程碑的交付", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -40,14 +39,14 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 		return record
 	}
 	legacy := newRoot("普通交付节点")
-	config, err = repo.SpaceDraft(ctx, admin, space.ID)
+	config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	ship := &config.Workflows[0].NodeFlow.Nodes[4]
 	ship.Milestone, ship.Restricted = true, true
 	next := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, currentConfig.Revision, next.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, next.Revision)
 	must(t, err)
 	root := newRoot("截止日交付节点")
 	plan := func(actor store.Principal, recordID string) store.RecordPlan {

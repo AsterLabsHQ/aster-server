@@ -43,7 +43,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 	kind.FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	kind.FieldBindings[1].WriteRoleIDs = []string{"qa"}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "权限预览项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "权限预览项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{"zhou", "lin", "chen"} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
@@ -59,7 +59,7 @@ func exerciseProjectPermissionPreview(t *testing.T, db *sql.DB, repo *store.Stor
 		{ID: "hidden", TypeID: "bug", Name: "已隐藏模块", Hidden: true},
 		{ID: "other", TypeID: "requirement", Name: "其他类型"},
 	}
-	config, err = repo.PublishConfig(ctx, owner, project.ID, config)
+	config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 	must(t, err)
 	const confidentialValue = "confidential-preview-evidence"
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{

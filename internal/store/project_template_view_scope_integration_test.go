@@ -17,9 +17,8 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, store.SpaceConfiguration{
 		Revision: 1, Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求"}},
 	})
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "包含来源清单的项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	source, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "包含来源清单的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
 	must(t, err)
@@ -35,9 +34,9 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "requests", Name: "需求入口", TypeID: "request", DefaultViewID: fixed.ID}}
-	_, err = repo.PublishConfig(ctx, actor, source.ID, config)
+	_, err = repo.PublishConfig(ctx, actor, source.ID, projectContent(config))
 	must(t, err)
-	preview, err := repo.PreviewProjectTemplateCapture(ctx, actor, source.ID, true)
+	preview, err := repo.PreviewProjectTemplateCapture(ctx, actor, source.ID)
 	must(t, err)
 	if len(preview.SharedViews) != 1 || preview.SharedViews[0].SourceID != conditional.ID || preview.Configuration.Modules[0].DefaultViewID != "" {
 		t.Fatalf("capture retained fixed view or its module reference: %+v", preview)
@@ -50,7 +49,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 		}
 	}
 	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{
-		Name: "新项目的可复用视图", ProjectID: source.ID, DraftOnly: true, IndependentDefinitions: true, CapturePreviewHash: preview.PreviewHash,
+		Name: "新项目的可复用视图", ProjectID: source.ID, DraftOnly: true, CapturePreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, actor, template.ID)

@@ -23,7 +23,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, project.ID)
 	must(t, err)

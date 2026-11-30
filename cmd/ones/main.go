@@ -35,9 +35,9 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|run-space-template-sync|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
 	switch command {
-	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "run-space-template-sync", "migrate", "seed-demo":
+	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
@@ -160,8 +160,6 @@ func run(args []string) (runErr error) {
 		return inspectEventPipeline(ctx, store.New(db), eventConfig, os.Stdout)
 	case "run-automation":
 		return runAutomation(store.New(db))
-	case "run-space-template-sync":
-		return runSpaceTemplateSync(store.New(db))
 	case "run-workflow-jobs":
 		stopWorkers := startWorkflowJobs(processContext, store.New(db))
 		<-processContext.Done()
@@ -181,7 +179,7 @@ func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "run-space-template-sync", "relay-events", "project-events", "rebuild-event-projection":
+	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection":
 		return true
 	default:
 		return false

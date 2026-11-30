@@ -57,11 +57,11 @@ func TestRecordRelatedViewTypeSourceOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "类型来源工作空间")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "类型来源项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
-	otherProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "同空间其他项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	otherProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "同空间其他项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, admin, otherProject.ID, store.CreateRecordInput{TypeID: kind, Title: "其他项目缺陷",
 		Values: map[string]json.RawMessage{"include": json.RawMessage(`true`)}}, "")

@@ -54,7 +54,7 @@ func (s *Store) ProjectRecordSchema(ctx context.Context, actor Principal, projec
 	if err != nil {
 		return ProjectRecordSchema{}, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return ProjectRecordSchema{}, err
 	}
@@ -65,16 +65,16 @@ func (s *Store) ProjectRecordSchema(ctx context.Context, actor Principal, projec
 			return ProjectRecordSchema{}, err
 		}
 	}
-	result := projectRecordSchema(revision, types, relations, release, admin, groups)
+	result := projectRecordSchema(revision, types, relations, &definition, admin, groups)
 	return result, tx.Commit()
 }
 
-func projectRecordSchema(revision int64, types []Type, relations []Relation, release *SpaceRelease, admin bool, groups []string) ProjectRecordSchema {
+func projectRecordSchema(revision int64, types []Type, relations []Relation, definition *SpaceConfiguration, admin bool, groups []string) ProjectRecordSchema {
 	var spaceTypes map[string]SpaceType
 	var workflows map[string]SpaceWorkflow
-	if release != nil {
-		spaceTypes = indexBy(release.Configuration.Types, func(kind SpaceType) string { return kind.ID })
-		workflows = indexBy(release.Configuration.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	if definition != nil {
+		spaceTypes = indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
+		workflows = indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
 	}
 	result := ProjectRecordSchema{ConfigRevision: revision,
 		Types: make([]RecordSchemaType, 0, len(types)), Relations: make([]Relation, 0, len(relations))}

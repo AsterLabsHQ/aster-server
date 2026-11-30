@@ -28,7 +28,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	}
 	flow.Edges = []store.SpaceNodeEdge{{From: "prepare", To: "review"}, {From: "review", To: "publish"}, {From: "prepare", To: "validation"}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评审前后联合排期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审前后联合排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

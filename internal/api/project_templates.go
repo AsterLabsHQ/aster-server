@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -13,12 +12,10 @@ import (
 )
 
 func (s service) previewProjectTemplateCapture(ctx kratoshttp.Context, actor store.Principal) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
-	values := query["independentDefinitions"]
-	if err != nil || len(values) > 1 || (len(values) == 1 && values[0] != "true" && values[0] != "false") {
-		return writeError(ctx, http.StatusBadRequest, "invalid_query", "independentDefinitions must be a single true or false value")
+	if ctx.Request().URL.RawQuery != "" {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "template capture preview takes no query parameters")
 	}
-	preview, err := s.storage.PreviewProjectTemplateCapture(ctx, actor, ctx.Vars().Get("projectId"), query.Get("independentDefinitions") == "true")
+	preview, err := s.storage.PreviewProjectTemplateCapture(ctx, actor, ctx.Vars().Get("projectId"))
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
@@ -54,9 +51,6 @@ func (s service) saveTemplateDraft(ctx kratoshttp.Context, actor store.Principal
 	}
 	if input.ProjectID != "" && !validIdentifier(input.ProjectID) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid source project identifier")
-	}
-	if input.SpaceReleaseRevision != nil && (*input.SpaceReleaseRevision < 1 || input.ProjectID != "") {
-		return writeError(ctx, http.StatusBadRequest, "invalid_template_source", "supply a positive space release revision without a source project")
 	}
 	draft, err := s.storage.SaveTemplateDraft(ctx, actor, ctx.Vars().Get("templateId"), input)
 	if err != nil {

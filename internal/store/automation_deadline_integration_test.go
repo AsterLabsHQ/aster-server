@@ -38,7 +38,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		}},
 	}
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "期限自动化模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "期限自动化模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	presets := []store.AutomationTemplate{preset}

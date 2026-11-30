@@ -218,7 +218,7 @@ func TestSimulateProjectDefinitionDraftOnPostgres(t *testing.T) {
 			!reflect.DeepEqual(actual, stillActual), !reflect.DeepEqual(actualFlow, stillFlow))
 	}
 
-	firstRevision := current.DefinitionSource.ProjectRevision
+	firstRevision := current.Revision
 	restored, err := repo.RestoreProjectDefinitionDraft(ctx, owner, project.ID, firstRevision, store.RestoreProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: current.Revision,
 	})
@@ -253,7 +253,7 @@ func TestProjectDefinitionSimulationUsesProjectTaskTemplatesOnPostgres(t *testin
 		CreateCondition: &store.TaskTemplateCreateCondition{FieldID: "priority", OptionID: "urgent", Priority: 10},
 		Items:           []store.TaskTemplateItem{{ID: "process", TypeID: "step", Title: "处理此工作项"}},
 	}}
-	overlay, err := repo.PublishConfig(ctx, owner, project.ID, active)
+	overlay, err := repo.PublishConfig(ctx, owner, project.ID, projectContent(active))
 	must(t, err)
 	fixture, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "当前定义仍可创建工序"}, "")
 	must(t, err)

@@ -19,11 +19,11 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 	other, err := repo.CreateSpace(ctx, admin, "其他空间业务线")
 	must(t, err)
-	config, err := repo.SpaceDraft(ctx, admin, space.ID)
+	config, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	config.Types = []store.SpaceType{{ID: "issue", Key: "issue", Name: "事项"}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "不预置业务线的项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "不预置业务线的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

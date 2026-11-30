@@ -24,7 +24,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	definitions := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "通知规则", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "通知规则", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, zhou, chen} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -191,13 +191,13 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		Name: "交付信息读取组", MemberIDs: []string{chen.MemberID},
 	})
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ReadGroupIDs = []string{group.ID}
 	restricted := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, currentConfig.Revision, restricted.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
 	must(t, err)
 	assertEmpty(zhou)
 	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou)
@@ -239,7 +239,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	configuration := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "delivery", Key: "delivery", Name: "交付事项"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "临期自动提醒", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "临期自动提醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "editor")
 	must(t, err)

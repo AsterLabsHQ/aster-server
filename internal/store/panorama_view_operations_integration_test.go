@@ -38,7 +38,7 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 		draft := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{kind}, Fields: fields,
 			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}}}
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		result, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, result.ID, reader.MemberID, "viewer")
 		must(t, err)

@@ -65,6 +65,7 @@ func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 		{"sourceKind=", "invalid_permission_group_usage_filter"},
 		{"sourceKind=Project", "invalid_permission_group_usage_filter"},
 		{"sourceKind=tenant", "invalid_permission_group_usage_filter"},
+		{"sourceKind=space", "invalid_permission_group_usage_filter"},
 		{"limit=", "invalid_limit"},
 		{"limit=0", "invalid_limit"},
 		{"limit=51", "invalid_limit"},
@@ -87,7 +88,7 @@ func TestSpacePermissionGroupUsageTransport(t *testing.T) {
 		t.Fatalf("inactive group sparse page lost count, scope or cursor: query=%+v actor=%+v status=%d %s (%v)",
 			data.query, data.actor, res.Code, res.Body, err)
 	}
-	for _, kind := range []string{"space", "project", "template"} {
+	for _, kind := range []string{"project", "template"} {
 		res = request(path+"?sourceKind="+kind+"&limit=1&cursor=next-a", testToken)
 		if res.Code != http.StatusOK || data.query != (store.PermissionGroupUsageQuery{SourceKind: kind, Limit: 1, Cursor: "next-a"}) {
 			t.Fatalf("source filter or continuation was not forwarded: query=%+v status=%d %s", data.query, res.Code, res.Body)

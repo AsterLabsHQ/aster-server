@@ -15,7 +15,7 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	definition := sampleSpaceConfiguration()
 	definition.Revision = 1
 	definition.Types = append(definition.Types, store.SpaceType{ID: "date-task", Key: "date-task", Name: "排期任务", IsTask: true})
-	createSpace := func(name string) (store.Space, store.SpaceRelease) {
+	createSpace := func(name string) (store.Space, definitionVersion) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
@@ -26,11 +26,10 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 		rootID    string
 		taskID    string
 	}
-	createEndpoint := func(space store.Space, release store.SpaceRelease, name string) endpoint {
+	createEndpoint := func(space store.Space, release definitionVersion, name string) endpoint {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		root, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: name}, "")
 		must(t, err)
@@ -100,8 +99,8 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "关联缺陷", ReverseName: "被关联缺陷",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.projectID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.projectID, TypeID: "bug"},
 	})
 	must(t, err)
 	requireBlocked(sourceSpace, "space_has_cross_space_relations")
@@ -116,34 +115,6 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, sourceSpace.ID, active.ID, active.Revision)
 	must(t, err)
 
-	tpl, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "同步模板", SpaceID: sourceSpace.ID, DraftOnly: true, IndependentDefinitions: true,
-	})
-	must(t, err)
-	draft, err := repo.SaveTemplateDraft(ctx, owner, tpl.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: tpl.Name, SpaceConfiguration: &definition,
-	})
-	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, draft.DraftRevision)
-	must(t, err)
-	receiver, err := repo.CreateSpace(ctx, owner, "模板同步接收空间")
-	must(t, err)
-	receiverDraft, err := repo.SpaceDraft(ctx, owner, receiver.ID)
-	must(t, err)
-	input := store.SpaceTemplateImportInput{SourceTemplateID: tpl.ID, SourceTemplateRevision: published.Revision,
-		ExpectedDraftRevision: receiverDraft.Revision, Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "bug"}}, FollowSource: true}
-	preview, err := repo.PreviewSpaceTemplateImport(ctx, owner, receiver.ID, input)
-	must(t, err)
-	_, err = repo.ImportSpaceTemplate(ctx, owner, receiver.ID, input, preview.PreviewHash)
-	must(t, err)
-	requireBlocked(sourceSpace, "space_has_template_sync_links")
-	requireBlocked(receiver, "space_has_template_sync_links")
-	links, err := repo.SpaceTemplateSyncLinks(ctx, owner, receiver.ID)
-	must(t, err)
-	if len(links) != 1 {
-		t.Fatalf("expected one template sync link, got %+v", links)
-	}
-	_, err = repo.DetachSpaceTemplateSyncLink(ctx, owner, receiver.ID, links[0].ID)
 	must(t, err)
 
 	deleted, err := deleteSpace(sourceSpace)
@@ -157,9 +128,8 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 		AND EXISTS (SELECT 1 FROM cross_project_plan_date_rules WHERE (tenant_id,id)=($1,$3))
 		AND EXISTS (SELECT 1 FROM project_cross_project_date_rule_bindings WHERE (tenant_id,project_id)=($1,$4))
 		AND EXISTS (SELECT 1 FROM cross_space_record_links WHERE (tenant_id,id)=($1,$5))
-		AND EXISTS (SELECT 1 FROM cross_space_relations WHERE (tenant_id,id)=($1,$6) AND state='revoked')
-		AND EXISTS (SELECT 1 FROM space_template_sync_links WHERE (tenant_id,id)=($1,$7) AND detached_at IS NOT NULL)`,
-		owner.TenantID, internalDependencyID, internalRuleID, source.projectID, edge.ID, relation.ID, links[0].ID).Scan(&preserved))
+		AND EXISTS (SELECT 1 FROM cross_space_relations WHERE (tenant_id,id)=($1,$6) AND state='revoked')`,
+		owner.TenantID, internalDependencyID, internalRuleID, source.projectID, edge.ID, relation.ID).Scan(&preserved))
 	if !preserved {
 		t.Fatal("space recycle removed an intra-space dependency or historical relationship")
 	}

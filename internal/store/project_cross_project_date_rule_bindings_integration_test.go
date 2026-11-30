@@ -21,7 +21,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "日期规则默认绑定模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "日期规则默认绑定模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)

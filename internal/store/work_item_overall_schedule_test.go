@@ -42,13 +42,13 @@ func TestWorkItemOverallScheduleValidatesDraftAndPublication(t *testing.T) {
 
 func TestWorkItemOverallScheduleRejectsMaterializedTask(t *testing.T) {
 	definition := workItemOverallScheduleFixture()
-	managed := materializeProjectRelease(SpaceRelease{SpaceReleaseSummary: SpaceReleaseSummary{Revision: 1}, Configuration: definition})
+	managed := materializeProjectDefinition(definition)
 	managed.Types[0].IsTask = true
-	_, err := normalizeConfigWithCatalog(managed, true, &definition)
+	_, err := normalizeConfigWithCatalog(managed, &definition)
 	requireOverallScheduleError(t, err, "invalid_work_item_overall_schedule")
 
 	managed.Types[0].OverallSchedule = nil
-	if _, err := normalizeConfigWithCatalog(managed, true, &definition); err != nil {
+	if _, err := normalizeConfigWithCatalog(managed, &definition); err != nil {
 		t.Fatalf("task without an overall schedule must remain valid: %v", err)
 	}
 }
@@ -58,7 +58,7 @@ func TestWorkItemOverallScheduleMaterializationAndCompatibility(t *testing.T) {
 	if err := normalizeSpaceConfiguration(&definition); err != nil {
 		t.Fatal(err)
 	}
-	managed := materializeProjectRelease(SpaceRelease{SpaceReleaseSummary: SpaceReleaseSummary{Revision: 1}, Configuration: definition})
+	managed := materializeProjectDefinition(definition)
 	if err := validateProjectOverallSchedule(managed.Types[0], &definition); err != nil {
 		t.Fatal(err)
 	}
@@ -66,23 +66,6 @@ func TestWorkItemOverallScheduleMaterializationAndCompatibility(t *testing.T) {
 	if managed.Types[0].OverallSchedule == definition.Types[0].OverallSchedule {
 		t.Fatal("materialized schedule must not share its configuration pointer with a release")
 	}
-
-	legacy := managed
-	legacy.Types = slices.Clone(managed.Types)
-	legacy.Types[0].OverallSchedule = nil
-	if err := checkManagedProjectConfig(managed, legacy); err != nil {
-		t.Fatal(err)
-	}
-	assertOverallSchedule(t, legacy.Types[0].OverallSchedule, "window", "minutes", []string{"owner", "reviewer"})
-	legacy.Types[0].OverallSchedule.RoleIDs = []string{"reviewer", "owner"}
-	if err := checkManagedProjectConfig(managed, legacy); err != nil {
-		t.Fatal(err)
-	}
-	legacy.Types[0].OverallSchedule.RoleIDs = []string{"reviewer"}
-	requireOverallScheduleError(t, checkManagedProjectConfig(managed, legacy), "project_config_managed_by_space")
-	legacy.SpaceReleaseRevision = 0
-	_, err := normalizeConfig(legacy)
-	requireOverallScheduleError(t, err, "invalid_work_item_overall_schedule")
 }
 
 func TestWorkItemOverallScheduleComponentImportAndSchemaPermissions(t *testing.T) {
@@ -107,8 +90,8 @@ func TestWorkItemOverallScheduleComponentImportAndSchemaPermissions(t *testing.T
 	}
 
 	config.Types[0].FieldBindings[1].ReadGroupIDs = []string{"schedule-readers"}
-	release := SpaceRelease{SpaceReleaseSummary: SpaceReleaseSummary{Revision: 1}, Configuration: config}
-	materialized := materializeProjectRelease(release)
+	release := config
+	materialized := materializeProjectDefinition(release)
 	hidden := projectRecordSchema(1, materialized.Types, nil, &release, false, nil)
 	if hidden.Types[0].OverallSchedule != nil {
 		t.Fatal("schema exposed an overall schedule pointing to a hidden field")

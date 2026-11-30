@@ -26,19 +26,18 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		BatchUpdate: &store.WorkItemActionRule{RoleIDs: []string{"lead", "developer"}},
 	}
-	publish := func() store.SpaceRelease {
+	publish := func() definitionVersion {
 		t.Helper()
-		draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, definition)
+		draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definition)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 		must(t, err)
 		definition.Revision = draft.Revision
 		return release
 	}
 	first := publish()
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "多版本节点操作", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "多版本节点操作", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, other} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
@@ -76,7 +75,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	older := confirm(other, create("历史版本的最后一票", reviewer.MemberID, both), "verify", nil)
 	definition.Workflows[0].NodeFlow.Nodes[2].Name = "新版验证节点"
 	second := publish()
-	config, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, 1, second.Revision)
+	config, err := adoptDefinition(ctx, repo, owner, project.ID, 1, second.Revision)
 	must(t, err)
 	newer := create("当前版本的第一票", reviewer.MemberID, both)
 	denied := create("能签核但无批量授权", other.MemberID, both)
@@ -169,8 +168,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	requireNodeState(t, older, "verify", "completed")
 	partial := requireNodeState(t, newer, "verify", "active")
-	if older.SpaceReleaseRevision != first.Revision || newer.SpaceReleaseRevision != second.Revision ||
-		!slices.Equal(partial.ConfirmedMemberIDs, []string{reviewer.MemberID}) {
+	if !slices.Equal(partial.ConfirmedMemberIDs, []string{reviewer.MemberID}) {
 		t.Fatalf("batch ignored individual workflow pins or votes: old=%+v new=%+v", older, newer)
 	}
 	oldRecord, err := repo.Record(ctx, owner, project.ID, older.RecordID)
@@ -259,9 +257,8 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 		Nodes: []store.SpaceWorkflowNode{{ID: "intake", Name: "提交交付材料", Completion: "any", RoleIDs: []string{"lead"}, FormID: "verification-form"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "批量提交附件", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "批量提交附件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
@@ -353,9 +350,8 @@ func TestRecordBatchNodeActionReturnsReconciledRevisionsOnPostgres(t *testing.T)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].IsTask = true
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "同一批次的节点唤醒", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "同一批次的节点唤醒", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)

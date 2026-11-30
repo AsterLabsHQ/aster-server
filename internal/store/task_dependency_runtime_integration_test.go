@@ -22,9 +22,8 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	config.Types[1].IsTask = true
 	config.Workflows[0].NodeFlow.Nodes[1].FormID = "evidence-form"
 	v1 := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "任务依赖运行项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "任务依赖运行项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 
 	createStatusTask := func(title string) store.Record {
@@ -121,8 +120,9 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	v2Config := v1.Configuration
 	v2Config.Workflows[1].Name = "新版缺陷流程"
+	reviseWorkflow(&v2Config.Workflows[1])
 	v2 := publishAccessPolicyRelease(t, repo, actor, space.ID, v2Config)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, actor, project.ID, beforeAdoption.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, actor, project.ID, beforeAdoption.Revision, v2.Revision)
 	must(t, err)
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
@@ -132,7 +132,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
 	must(t, err)
-	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "task_predecessors_incomplete_for_finish"
 	}) {
 		t.Fatalf("workflow migration allowed early completion: %+v", preview)

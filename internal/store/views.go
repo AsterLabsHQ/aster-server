@@ -334,10 +334,6 @@ func scanView(row scanner) (SavedView, error) {
 	return scanProjectView(row, false, false)
 }
 
-func scanViewWithAccessMode(row scanner) (SavedView, error) {
-	return scanProjectView(row, true, false)
-}
-
 func scanAccessibleView(row scanner) (SavedView, error) {
 	return scanProjectView(row, true, true)
 }

@@ -287,7 +287,7 @@ func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkRea
 }
 
 func crossSpaceRelatedViewBinding(ctx context.Context, anchor crossSpaceLinkReadAnchor, kind SpaceType, fieldID string) (int64, CrossSpaceRelation, error) {
-	if !anchor.hasDefinitionSource() || !slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
+	if !slices.ContainsFunc(kind.CrossSpaceFields, func(field SpaceCrossSpaceField) bool {
 		return field.ID == fieldID && field.applies(crossSpaceFieldDetail, anchor.flowKey)
 	}) {
 		return 0, CrossSpaceRelation{}, nil

@@ -31,9 +31,8 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 			Options: []store.Option{{ID: "ios", Label: "iOS"}, {ID: "android", Label: "Android"}},
 		}, store.SpaceField{ID: "approval", Key: "approval", Name: "审批结果", Kind: "text"})
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
@@ -46,8 +45,8 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
@@ -142,11 +141,11 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	original, err := link(editor, source, anchor, target, ios)
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, admin, target.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, target.SpaceID)
 	must(t, err)
 	draft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"qa"}
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, target.SpaceID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, target.ID, 1, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, target.ID, 1, nextRelease.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{admin, editor, app} {
 		preview(actor, "", nil)

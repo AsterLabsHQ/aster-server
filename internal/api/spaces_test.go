@@ -12,15 +12,11 @@ import (
 
 type spaceTestStore struct {
 	Store
-	actor    store.Principal
-	space    string
-	member   string
-	role     string
-	name     string
-	draft    store.SpaceConfiguration
-	revision int64
-	copy     store.CopySpaceFromReleaseInput
-	copyKey  string
+	actor  store.Principal
+	space  string
+	member string
+	role   string
+	name   string
 }
 
 func (s *spaceTestStore) Spaces(_ context.Context, actor store.Principal) ([]store.Space, error) {
@@ -33,30 +29,9 @@ func (s *spaceTestStore) CreateSpace(_ context.Context, actor store.Principal, n
 	return store.Space{ID: "new-space", Name: name, Role: "admin"}, nil
 }
 
-func (s *spaceTestStore) CopySpaceFromRelease(_ context.Context, actor store.Principal, input store.CopySpaceFromReleaseInput, key string) (store.Space, error) {
-	s.actor, s.copy, s.copyKey = actor, input, key
-	return store.Space{ID: "copied-space", Name: input.Name, Role: "admin"}, nil
-}
-
 func (s *spaceTestStore) SetSpaceMember(_ context.Context, actor store.Principal, space, member, role string) (store.SpaceMember, error) {
 	s.actor, s.space, s.member, s.role = actor, space, member, role
 	return store.SpaceMember{}, nil
-}
-
-func (s *spaceTestStore) SaveSpaceDraft(_ context.Context, actor store.Principal, space string, draft store.SpaceConfiguration) (store.SpaceConfiguration, error) {
-	s.actor, s.space, s.draft = actor, space, draft
-	draft.Revision++
-	return draft, nil
-}
-
-func (s *spaceTestStore) PublishSpaceDraft(_ context.Context, actor store.Principal, space string, revision int64) (store.SpaceRelease, error) {
-	s.actor, s.space, s.revision = actor, space, revision
-	return store.SpaceRelease{SpaceReleaseSummary: store.SpaceReleaseSummary{Revision: 1, DraftRevision: revision}}, nil
-}
-
-func (s *spaceTestStore) SpaceRelease(_ context.Context, actor store.Principal, space string, revision int64) (store.SpaceRelease, error) {
-	s.actor, s.space, s.revision = actor, space, revision
-	return store.SpaceRelease{SpaceReleaseSummary: store.SpaceReleaseSummary{Revision: revision}}, nil
 }
 
 func TestAggregateFieldDraftTransport(t *testing.T) {
@@ -66,7 +41,7 @@ func TestAggregateFieldDraftTransport(t *testing.T) {
 		`"forms":[{"id":"detail","key":"detail","name":"详情","typeId":"asset","context":"detail","fields":[],` +
 		`"detailLayout":{"tabs":[{"id":"related","name":"关联","relatedViews":[{"id":"delivery","name":"交付","sources":[],` +
 		`"columns":[{"kind":"title"},{"kind":"aggregate","aggregateFieldId":"effort"}]}]}]}}]}`
-	space := &spaceTestStore{}
+	definition := &projectDefinitionDraftHTTPStore{}
 	template := &projectTemplateTestStore{}
 	for _, test := range []struct {
 		name, path string
@@ -74,8 +49,11 @@ func TestAggregateFieldDraftTransport(t *testing.T) {
 		body       func(string) string
 		received   func() *store.SpaceConfiguration
 	}{
-		{"space", "/open/v1/spaces/sp/configuration/draft", signedInTestServer(t, space), func(value string) string { return value },
-			func() *store.SpaceConfiguration { return &space.draft }},
+		{"project", "/open/v1/projects/project/definition-draft", signedInTestServer(t, definition),
+			func(value string) string {
+				return `{"revision":0,"baseProjectRevision":1,"configuration":` + value + `}`
+			},
+			func() *store.SpaceConfiguration { return &definition.save.Configuration }},
 		{"template", "/open/v1/templates/tpl/draft", signedInTestServer(t, template),
 			func(value string) string {
 				return `{"name":"制作","draftRevision":1,"spaceConfiguration":` + value + `}`
@@ -140,85 +118,66 @@ func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	}
 }
 
-func TestCreateSpaceCopyContract(t *testing.T) {
-	data := &spaceTestStore{}
-	server := testServer(t, data)
-	const valid = `{"name":"制作空间","sourceSpaceId":"source","sourceReleaseRevision":3}`
-	for _, tc := range []struct {
-		body   string
-		keys   []string
-		status int
-		match  string
-	}{
-		{`{"name":"A","sourceSpaceId":"source"}`, nil, 400, "invalid_space_copy_source"},
-		{`{"name":"A","sourceReleaseRevision":1}`, nil, 400, "invalid_space_copy_source"},
-		{`{"name":"A","sourceSpaceId":"source","sourceReleaseRevision":0}`, nil, 400, "invalid_space_copy_source"},
-		{`{"name":"A","sourceSpaceId":"","sourceReleaseRevision":1}`, nil, 400, "invalid_space_copy_source"},
-		{`{"name":"A","sourceSpaceId":"a/b","sourceReleaseRevision":1}`, nil, 400, "invalid_space_copy_source"},
-		{`{"name":"A","sourceSpaceId":null,"sourceReleaseRevision":1}`, nil, 400, "invalid_json"},
-		{`{"name":"A","sourceSpaceId":"source","\u017fourceSpaceId":"other","sourceReleaseRevision":1}`, nil, 400, "invalid_json"},
-		{valid, []string{"key-a", "key-b"}, 400, "invalid_idempotency_key"},
-		{valid, []string{"copy-key"}, 201, `"id":"copied-space"`},
-	} {
-		request := httptest.NewRequest(http.MethodPost, "/open/v1/spaces", strings.NewReader(tc.body))
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Authorization", "Bearer "+testToken)
-		for _, key := range tc.keys {
-			request.Header.Add("Idempotency-Key", key)
-		}
-		response := httptest.NewRecorder()
-		server.ServeHTTP(response, request)
-		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.match) {
-			t.Fatalf("space copy got %d: %s", response.Code, response.Body)
-		}
-	}
-	if data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.actor.RequestID == "" ||
-		data.copy.Name != "制作空间" || data.copy.SourceSpaceID != "source" || data.copy.SourceReleaseRevision != 3 || data.copyKey != "copy-key" {
-		t.Fatalf("space copy lost input or scope: %+v", data)
-	}
-}
-
-func TestSpaceConfigurationAndMemberInputs(t *testing.T) {
-	data := &spaceTestStore{}
+func TestProjectDefinitionDraftDecoding(t *testing.T) {
+	data := &projectDefinitionDraftHTTPStore{}
 	server := signedInTestServer(t, data)
-	const space = "/open/v1/spaces/example"
-	const config = space + "/configuration"
+	const path = "/open/v1/projects/project/definition-draft"
+	wrap := func(configuration string) string {
+		return `{"revision":1,"baseProjectRevision":1,"configuration":` + configuration + `}`
+	}
 	const draft = `{"revision":1,"types":[{"id":"requirement","key":"requirement","name":"需求","fieldBindings":[{"fieldId":"priority","required":true,"defaultValue":"high"}],"roleIds":[],"workflowIds":[]}],
 		"fields":[{"id":"priority","key":"priority","name":"优先级","kind":"select","options":[{"id":"high","label":"高"}]}],
 		"roles":[],"relations":[],"workflows":[],"forms":[]}`
 	for _, tc := range []struct {
-		method, path, body string
-		status             int
-		contains           string
+		body     string
+		status   int
+		contains string
 	}{
-		{http.MethodPut, config + "/draft", `{"revision":1,"types":[]}`, 400, "invalid_space_configuration"},
-		{http.MethodPut, config + "/draft", `{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"forms":[],
-			"workflows":[{"transitions":[{"from":"todo","to":"done","roleIds":["qa"],"RoleIds":[]}]}]}`, 400, "invalid_json"},
-		{http.MethodPut, config + "/draft", `{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"forms":[],
-			"workflows":[{"statuses":[{"id":"todo","name":"待处理","category":"todo"}],"\u017ftatuses":[]}]}`, 400, "invalid_json"},
-		{http.MethodPut, config + "/draft", `{"revision":1,"types":[{"fieldBindings":[{"fieldId":"priority","defaultValue":null}]}],
-			"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]}`, 400, "invalid_json"},
-		{http.MethodPut, config + "/draft", draft, 200, `"revision":2`},
-		{http.MethodPost, config + ":publish", `{"revision":2}`, 400, "invalid_json"},
-		{http.MethodPost, config + ":publish", `{"draftRevision":2}`, 200, `"draftRevision":2`},
-		{http.MethodGet, config + "/releases/a", "", 400, "invalid_revision"},
-		{http.MethodGet, config + "/releases/3", "", 200, `"revision":3`},
-		{http.MethodPut, space + "/members/other", `{"role":"editor"}`, 400, "invalid_space_role"},
-		{http.MethodPut, space + "/members/other", `{"role":"member"}`, 200, ""},
+		{wrap(`{"revision":1,"types":[]}`), 400, "invalid_project_definition"},
+		{wrap(`{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"forms":[],
+			"workflows":[{"transitions":[{"from":"todo","to":"done","roleIds":["qa"],"RoleIds":[]}]}]}`), 400, "invalid_json"},
+		{wrap(`{"revision":1,"types":[],"fields":[],"roles":[],"relations":[],"forms":[],
+			"workflows":[{"statuses":[{"id":"todo","name":"待处理","category":"todo"}],"ſtatuses":[]}]}`), 400, "invalid_json"},
+		{wrap(`{"revision":1,"types":[{"fieldBindings":[{"fieldId":"priority","defaultValue":null}]}],
+			"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]}`), 400, "invalid_json"},
+		{wrap(draft), 200, `"revision":2`},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-		if tc.body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, req)
 		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.contains) || res.Header().Get("X-Request-ID") == "" {
-			t.Fatalf("%s %s got %d: %s", tc.method, tc.path, res.Code, res.Body)
+			t.Fatalf("PUT %s got %d: %s", path, res.Code, res.Body)
 		}
 	}
-	if data.space != "example" || data.member != "other" || data.role != "member" || data.revision != 3 ||
-		len(data.draft.Types) != 1 || len(data.draft.Types[0].FieldBindings) != 1 ||
-		string(data.draft.Types[0].FieldBindings[0].DefaultValue) != `"high"` {
-		t.Fatalf("space configuration inputs lost: %+v", data)
+	configuration := data.save.Configuration
+	if data.projectID != "project" || len(configuration.Types) != 1 || len(configuration.Types[0].FieldBindings) != 1 ||
+		string(configuration.Types[0].FieldBindings[0].DefaultValue) != `"high"` {
+		t.Fatalf("definition draft inputs lost: %+v", data.save)
+	}
+}
+
+func TestSpaceMemberInputs(t *testing.T) {
+	data := &spaceTestStore{}
+	server := signedInTestServer(t, data)
+	const space = "/open/v1/spaces/example"
+	for _, tc := range []struct {
+		body     string
+		status   int
+		contains string
+	}{
+		{`{"role":"editor"}`, 400, "invalid_space_role"},
+		{`{"role":"member"}`, 200, ""},
+	} {
+		req := httptest.NewRequest(http.MethodPut, space+"/members/other", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.contains) || res.Header().Get("X-Request-ID") == "" {
+			t.Fatalf("PUT member got %d: %s", res.Code, res.Body)
+		}
+	}
+	if data.space != "example" || data.member != "other" || data.role != "member" {
+		t.Fatalf("space member inputs lost: %+v", data)
 	}
 }

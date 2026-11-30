@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"reflect"
-	"time"
 )
 
 const (
@@ -382,20 +381,19 @@ func persistCrossSpaceSyncDirection(ctx context.Context, tx *sql.Tx, tenantID, r
 
 func auditCrossSpaceSyncChange(ctx context.Context, tx *sql.Tx, actor Principal, initiator string, relation CrossSpaceRelation,
 	state CrossSpaceSyncDirection, grant bool) error {
-	eventType, resourceType := "space.cross_space_sync_rule_updated", "cross_space_sync_rule"
+	eventType, resourceType := "project.cross_space_sync_rule_updated", "cross_space_sync_rule"
 	revision, enabled := state.Rule.Revision, state.Rule.Enabled
 	if grant {
-		eventType, resourceType = "space.cross_space_sync_grant_updated", "cross_space_sync_grant"
+		eventType, resourceType = "project.cross_space_sync_grant_updated", "cross_space_sync_grant"
 		revision, enabled = state.Grant.Revision, state.Grant.Enabled
 	}
 	resource := eventResource{Type: resourceType, ID: relation.ID, Revision: revision}
-	occurredAt := time.Now().UTC()
-	for _, spaceID := range []string{relation.Source.SpaceID, relation.Target.SpaceID} {
+	for _, endpoint := range []CrossSpaceRelationEndpoint{relation.Source, relation.Target} {
 		details := map[string]any{
 			"relationId": relation.ID, "direction": state.Direction, "revision": revision,
-			"enabled": enabled, "initiatedHere": spaceID == initiator,
+			"enabled": enabled, "initiatedHere": endpoint.SpaceID == initiator,
 		}
-		if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, resource, nil, occurredAt, details, details); err != nil {
+		if err := appendEvent(ctx, tx, actor, endpoint.ProjectID, eventType, resource, details); err != nil {
 			return err
 		}
 	}

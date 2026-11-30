@@ -30,7 +30,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	})
 	project := func(name string) store.Project {
 		t.Helper()
-		result, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}

@@ -145,14 +145,14 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	_, err = repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, invalid)
 	requireStatus(t, err, http.StatusBadRequest)
 	assertQuery(collaborator, base, firstItem, secondItem)
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_panorama_membership_rollback
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_membership_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
 	must(t, err)
 	if _, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change); err == nil {
 		t.Fatal("fixed membership was allowed to commit without its event")
 	}
 	assertQuery(collaborator, base, firstItem, secondItem)
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_panorama_membership_rollback`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_membership_rollback`)
 	must(t, err)
 	updated, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
 	must(t, err)
@@ -206,7 +206,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	assertQuery(reader, base)
 	var membershipRows, leakedEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM panorama_view_records WHERE (tenant_id,view_id)=($1,$2)`, owner.TenantID, view.ID).Scan(&membershipRows))
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox WHERE tenant_id=$1 AND payload->'resource'->>'id'=$2
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox WHERE tenant_id=$1 AND payload->'resource'->>'id'=$2
 		AND payload->'data' IS DISTINCT FROM jsonb_build_object('viewId',$2::text,'revision',(payload->'resource'->>'revision')::bigint)`,
 		owner.TenantID, view.ID).Scan(&leakedEvents))
 	if membershipRows != 1 || leakedEvents != 0 {

@@ -5,7 +5,16 @@ import (
 	"encoding/json"
 )
 
-func (scope configScope) persist(ctx context.Context, previous, next ProjectConfig) error {
+// definitionPublication records how a definition draft became a configuration revision.
+type definitionPublication struct {
+	draftRevision int64
+	restoredFrom  int64
+	confirmation  string
+}
+
+// persist writes configuration revision next, which runs on definition. A revision published from
+// a definition draft carries its publication; one that only changes project content does not.
+func (scope configScope) persist(ctx context.Context, previous, next ProjectConfig, definition SpaceConfiguration, publication definitionPublication) error {
 	for position, kind := range next.Types {
 		if err := scope.saveType(ctx, kind, position); err != nil {
 			return err
@@ -42,18 +51,19 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 	if err != nil {
 		return err
 	}
-	var templateID string
-	var templateRevision, projectDefinitionRevision int64
-	if source := next.DefinitionSource; source != nil {
-		templateID, templateRevision = source.TemplateID, source.TemplateRevision
-		projectDefinitionRevision = source.ProjectRevision
+	definition.Revision = 0
+	encodedDefinition, err := json.Marshal(definition)
+	if err != nil {
+		return err
 	}
-	if err := scope.exec(ctx, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, space_id, space_release_revision,
-		definition_template_id, definition_template_revision, definition_project_revision)
-		SELECT tenant_id, id, $3, $4, CASE WHEN $5::bigint > 0 OR $6::text <> '' THEN space_id END,
-			NULLIF($5, 0), NULLIF($6, ''), NULLIF($7::bigint, 0), NULLIF($8::bigint, 0)
-		FROM projects WHERE tenant_id = $1 AND id = $2`, next.Revision, string(snapshot), next.SpaceReleaseRevision,
-		templateID, templateRevision, projectDefinitionRevision); err != nil {
+	if len(encodedDefinition) > maxSpaceConfigurationBytes {
+		return invalid("space_configuration_limit", "项目配置超出 1 MiB 上限")
+	}
+	if err := scope.exec(ctx, `INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition,
+		definition_draft_revision, preview_confirmation_digest, restored_from_revision)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6::bigint, 0), NULLIF($7, ''), NULLIF($8::bigint, 0))`,
+		next.Revision, string(snapshot), string(encodedDefinition),
+		publication.draftRevision, publication.confirmation, publication.restoredFrom); err != nil {
 		return err
 	}
 	return scope.exec(ctx, `UPDATE projects SET current_config_revision = $3 WHERE tenant_id = $1 AND id = $2`, next.Revision)

@@ -49,35 +49,31 @@ type RecordWorkflowMigrationRoleChange struct {
 }
 
 type RecordWorkflowMigrationItem struct {
-	RecordID                   string                              `json:"recordId"`
-	Title                      string                              `json:"title"`
-	RecordRevision             int64                               `json:"recordRevision"`
-	SourceWorkflowID           string                              `json:"sourceWorkflowId,omitempty"`
-	TargetWorkflowID           string                              `json:"targetWorkflowId,omitempty"`
-	SourceSpaceReleaseRevision int64                               `json:"sourceSpaceReleaseRevision,omitempty"`
-	TargetSpaceReleaseRevision int64                               `json:"targetSpaceReleaseRevision,omitempty"`
-	SourceDefinitionSource     *ProjectTemplateDefinitionSource    `json:"sourceDefinitionSource,omitempty"`
-	TargetDefinitionSource     *ProjectTemplateDefinitionSource    `json:"targetDefinitionSource,omitempty"`
-	SourceStatusID             string                              `json:"sourceStatusId"`
-	TargetStatusID             string                              `json:"targetStatusId,omitempty"`
-	AvailableWorkflows         []RecordWorkflowMigrationOption     `json:"availableWorkflows"`
-	AvailableStatuses          []WorkflowStatus                    `json:"availableStatuses"`
-	AvailableRoles             []RecordWorkflowMigrationOption     `json:"availableRoles"`
-	SourceNodes                []RecordWorkflowMigrationOption     `json:"sourceNodes"`
-	TargetNodes                []RecordWorkflowMigrationOption     `json:"targetNodes"`
-	NodeChanges                []RecordWorkflowMigrationNodeChange `json:"nodeChanges"`
-	RoleChanges                []RecordWorkflowMigrationRoleChange `json:"roleChanges"`
-	Issues                     []ProjectSpaceReleaseIssue          `json:"issues"`
-	Action                     string                              `json:"action"`
+	RecordID         string `json:"recordId"`
+	Title            string `json:"title"`
+	RecordRevision   int64  `json:"recordRevision"`
+	SourceWorkflowID string `json:"sourceWorkflowId,omitempty"`
+	TargetWorkflowID string `json:"targetWorkflowId,omitempty"`
+	// SourceConfigRevision is the project configuration revision whose flow the item runs on.
+	SourceConfigRevision int64                               `json:"sourceConfigRevision,omitempty"`
+	SourceStatusID       string                              `json:"sourceStatusId"`
+	TargetStatusID       string                              `json:"targetStatusId,omitempty"`
+	AvailableWorkflows   []RecordWorkflowMigrationOption     `json:"availableWorkflows"`
+	AvailableStatuses    []WorkflowStatus                    `json:"availableStatuses"`
+	AvailableRoles       []RecordWorkflowMigrationOption     `json:"availableRoles"`
+	SourceNodes          []RecordWorkflowMigrationOption     `json:"sourceNodes"`
+	TargetNodes          []RecordWorkflowMigrationOption     `json:"targetNodes"`
+	NodeChanges          []RecordWorkflowMigrationNodeChange `json:"nodeChanges"`
+	RoleChanges          []RecordWorkflowMigrationRoleChange `json:"roleChanges"`
+	Issues               []ConfigurationIssue                `json:"issues"`
+	Action               string                              `json:"action"`
 }
 
 type RecordWorkflowMigrationPreview struct {
-	ProjectConfigRevision      int64                            `json:"projectConfigRevision"`
-	TargetSpaceReleaseRevision int64                            `json:"targetSpaceReleaseRevision,omitempty"`
-	TargetDefinitionSource     *ProjectTemplateDefinitionSource `json:"targetDefinitionSource,omitempty"`
-	Items                      []RecordWorkflowMigrationItem    `json:"items"`
-	CanApply                   bool                             `json:"canApply"`
-	PreviewHash                string                           `json:"previewHash,omitempty"`
+	ProjectConfigRevision int64                         `json:"projectConfigRevision"`
+	Items                 []RecordWorkflowMigrationItem `json:"items"`
+	CanApply              bool                          `json:"canApply"`
+	PreviewHash           string                        `json:"previewHash,omitempty"`
 }
 
 type RecordWorkflowMigrationResult struct {
@@ -85,11 +81,11 @@ type RecordWorkflowMigrationResult struct {
 }
 
 type recordWorkflowMigrationScope struct {
-	access  recordAccess
-	release SpaceRelease
-	config  int64
-	kinds   map[string]SpaceType
-	flows   map[string]SpaceWorkflow
+	access     recordAccess
+	definition SpaceConfiguration
+	config     int64
+	kinds      map[string]SpaceType
+	flows      map[string]SpaceWorkflow
 }
 
 type recordWorkflowMigrationEntry struct {
@@ -156,29 +152,30 @@ func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return recordWorkflowMigrationScope{}, err
 	}
+	// Project administrators and administrators of the project's space may upgrade work items.
 	if role != "admin" {
-		return recordWorkflowMigrationScope{}, &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
-	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, project.SpaceID, write); err != nil {
-		return recordWorkflowMigrationScope{}, err
+		if _, err := requireSpaceAdmin(ctx, tx, actor, project.SpaceID, write); err != nil {
+			var denied *Error
+			if errors.As(err, &denied) {
+				return recordWorkflowMigrationScope{}, &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
+			}
+			return recordWorkflowMigrationScope{}, err
+		}
 	}
 	if revision != input.ExpectedConfigRevision {
 		return recordWorkflowMigrationScope{}, conflict("stale_config_revision", "项目配置已更新，请刷新后重新预览")
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return recordWorkflowMigrationScope{}, err
-	}
-	if release == nil {
-		return recordWorkflowMigrationScope{}, invalid("workflow_migration_requires_space_release", "请先为项目采用已发布的空间配置")
 	}
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return recordWorkflowMigrationScope{}, err
 	}
-	return recordWorkflowMigrationScope{access: access, release: *release, config: revision,
-		kinds: indexBy(release.Configuration.Types, func(kind SpaceType) string { return kind.ID }),
-		flows: indexBy(release.Configuration.Workflows, func(flow SpaceWorkflow) string { return flow.ID })}, nil
+	return recordWorkflowMigrationScope{access: access, definition: definition, config: revision,
+		kinds: indexBy(definition.Types, func(kind SpaceType) string { return kind.ID }),
+		flows: indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })}, nil
 }
 
 func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) error {
@@ -202,9 +199,8 @@ func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) er
 }
 
 func (scope recordWorkflowMigrationScope) plan(ctx context.Context, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, []recordWorkflowMigrationEntry, error) {
-	preview := RecordWorkflowMigrationPreview{ProjectConfigRevision: scope.config, TargetSpaceReleaseRevision: scope.release.Revision,
-		TargetDefinitionSource: scope.release.TemplateDefinitionSource,
-		Items:                  make([]RecordWorkflowMigrationItem, 0, len(input.Records)), CanApply: true}
+	preview := RecordWorkflowMigrationPreview{ProjectConfigRevision: scope.config,
+		Items: make([]RecordWorkflowMigrationItem, 0, len(input.Records)), CanApply: true}
 	entries := make([]recordWorkflowMigrationEntry, 0, len(input.Records))
 	for _, item := range input.Records {
 		entry, err := scope.planEntry(ctx, item)
@@ -306,10 +302,10 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessors(ctx context.Con
 
 func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input RecordWorkflowMigrationRecordInput) (recordWorkflowMigrationEntry, error) {
 	entry := recordWorkflowMigrationEntry{item: RecordWorkflowMigrationItem{
-		RecordID: input.RecordID, TargetSpaceReleaseRevision: scope.release.Revision, TargetDefinitionSource: scope.release.TemplateDefinitionSource, Action: "blocked",
+		RecordID: input.RecordID, Action: "blocked",
 		AvailableWorkflows: []RecordWorkflowMigrationOption{}, AvailableStatuses: []WorkflowStatus{},
 		AvailableRoles: []RecordWorkflowMigrationOption{}, SourceNodes: []RecordWorkflowMigrationOption{}, TargetNodes: []RecordWorkflowMigrationOption{},
-		NodeChanges: []RecordWorkflowMigrationNodeChange{}, RoleChanges: []RecordWorkflowMigrationRoleChange{}, Issues: []ProjectSpaceReleaseIssue{},
+		NodeChanges: []RecordWorkflowMigrationNodeChange{}, RoleChanges: []RecordWorkflowMigrationRoleChange{}, Issues: []ConfigurationIssue{},
 	}}
 	actor, tx, projectID := scope.access.actor, scope.access.tx, scope.access.projectID
 	before, err := findRecord(ctx, tx, actor.TenantID, projectID, input.RecordID)
@@ -323,8 +319,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	}
 	entry.before, entry.after = before, before
 	entry.item.Title, entry.item.RecordRevision = before.Title, before.Revision
-	entry.item.SourceWorkflowID, entry.item.SourceSpaceReleaseRevision = before.WorkflowID, before.SpaceReleaseRevision
-	entry.item.SourceDefinitionSource = before.DefinitionSource
+	entry.item.SourceWorkflowID = before.WorkflowID
 	entry.item.SourceStatusID = before.Status
 	if input.ExpectedRevision != before.Revision {
 		entry.issue("stale_revision", "工作项已更新，请刷新列表后重新预览")
@@ -345,7 +340,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 			workflowID = before.WorkflowID
 		}
 	}
-	target, err := buildRecordFlow(scope.release.Configuration, kind, workflowID, defaultWorkflow())
+	target, err := buildRecordFlow(scope.definition, kind, workflowID, defaultWorkflow())
 	if err != nil {
 		err = entry.validationIssue(err)
 		return entry, err
@@ -370,11 +365,11 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	for _, role := range availableRoles {
 		entry.item.AvailableRoles = append(entry.item.AvailableRoles, RecordWorkflowMigrationOption{ID: role.ID, Name: role.Name})
 	}
-	entry.sourceRevision = sourceRevision
+	entry.sourceRevision, entry.item.SourceConfigRevision = sourceRevision, sourceRevision
 	entry.item.SourceNodes = workflowMigrationNodeOptions(source)
 	entry.item.TargetNodes = workflowMigrationNodeOptions(&target)
-	if before.SpaceReleaseRevision == scope.release.Revision && before.WorkflowID == workflowID &&
-		sameTemplateDefinitionSource(before.DefinitionSource, scope.release.TemplateDefinitionSource) {
+	// A work item already runs on the current flow when its pinned flow equals the one it would get.
+	if before.WorkflowID == workflowID && source != nil && sameDefinition(*source, target) {
 		if len(input.NodeMappings)+len(input.RoleMappings)+len(input.CompleteNodeIDs) > 0 ||
 			(input.TargetStatusID != "" && input.TargetStatusID != before.Status) {
 			entry.issue("workflow_migration_already_current", "工作项已采用此流程版本，请选择其他流程或清除迁移映射")
@@ -400,8 +395,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		return entry, err
 	}
 	if len(entry.item.Issues) == 0 {
-		target.apply(&entry.after, workflowID, scope.release.Revision)
-		entry.after.DefinitionSource = scope.release.TemplateDefinitionSource
+		target.apply(&entry.after, workflowID)
 		entry.after.Revision++
 		if source, required := scope.migrationDeliverableSource(entry); required {
 			remaining := maxGeneratedPlanDeliverables
@@ -487,7 +481,7 @@ func workflowMigrationStatus(before Record, target recordFlowSnapshot, requested
 }
 
 func (entry *recordWorkflowMigrationEntry) issue(code, message string) {
-	entry.item.Issues = append(entry.item.Issues, ProjectSpaceReleaseIssue{Code: code, Message: message})
+	entry.item.Issues = append(entry.item.Issues, ConfigurationIssue{Code: code, Message: message})
 }
 
 func (entry *recordWorkflowMigrationEntry) validationIssue(err error) error {
@@ -551,14 +545,9 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	data := map[string]any{
 		"batchId": batchID, "migrationId": migrationID, "previousStatus": entry.before.Status, "status": entry.after.Status,
 		"previousWorkflowId": entry.before.WorkflowID, "workflowId": entry.after.WorkflowID,
-		"previousSpaceReleaseRevision": entry.before.SpaceReleaseRevision,
-		"previousProjectRevision":      entry.sourceRevision, "projectRevision": scope.config,
+		"previousProjectRevision": entry.sourceRevision, "projectRevision": scope.config,
 		"nodeChanges": entry.item.NodeChanges, "roleChanges": entry.item.RoleChanges,
 	}
-	if entry.before.DefinitionSource != nil {
-		data["previousDefinitionSource"] = entry.before.DefinitionSource
-	}
-	addRecordDefinitionEventSource(data, entry.after)
 	details, err := json.Marshal(data)
 	if err != nil {
 		return err

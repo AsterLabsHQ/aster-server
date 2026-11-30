@@ -18,7 +18,7 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 	)
 	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
 		SpaceFieldBinding{FieldID: formulaID}, SpaceFieldBinding{FieldID: selectID})
-	release := &SpaceRelease{Configuration: definition}
+	release := &definition
 	viewRef := SpaceDefinitionRef{Kind: projectTemplateComponentSharedView, ID: "criteria-view"}
 	formulaRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: formulaID}
 	selectRef := SpaceDefinitionRef{Kind: spaceDefinitionField, ID: selectID}
@@ -34,9 +34,8 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 			}},
 		}},
 	}}
-	source := projectTemplateContents{release: release, config: materializeProjectRelease(*release), independent: true,
-		views: []ProjectTemplateSharedView{original}}
-	target := projectTemplateContents{release: &SpaceRelease{Configuration: SpaceConfiguration{Revision: 1}}, independent: true}
+	source := projectTemplateContents{definition: (*release), config: materializeProjectDefinition(*release), views: []ProjectTemplateSharedView{original}}
+	target := projectTemplateContents{definition: SpaceConfiguration{Revision: 1}}
 	renames := []SpaceTemplateImportRename{
 		{SpaceDefinitionRef: formulaRef, TargetKey: "new-total", TargetName: "总交付数量"},
 		{SpaceDefinitionRef: selectRef, TargetKey: "delivery-category", TargetName: "交付类别"},
@@ -65,7 +64,7 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 		imported.Filter.All[1].Any[0].Operator != "eq" || string(imported.Filter.All[1].Any[0].Value) != `"normal"` {
 		t.Fatalf("imported view lost criteria meaning: %+v", imported)
 	}
-	if err := validateSpacePublication(merged.release.Configuration); err != nil {
+	if err := validateSpacePublication(merged.definition); err != nil {
 		t.Fatalf("imported definitions are invalid: %v", err)
 	}
 	if err := merged.validate(); err != nil {
@@ -129,10 +128,10 @@ func TestTemplateViewProjectionHidesProtectedFormulaDependencies(t *testing.T) {
 			Formula: &FormulaDefinition{ResultKind: "number", Expression: expr}})
 	}
 	definition.Rollups[0].Operation, definition.Rollups[0].FieldID = "sum", "private-base"
-	release := &SpaceRelease{Configuration: definition}
-	config := materializeProjectRelease(*release)
+	release := &definition
+	config := materializeProjectDefinition(*release)
 	config.Modules = []Module{{ID: "module", TypeID: "request", DefaultViewID: "hidden-aggregate"}}
-	contents := projectTemplateContents{release: release, config: config, views: []templateViewSnapshot{
+	contents := projectTemplateContents{definition: (*release), config: config, views: []templateViewSnapshot{
 		{SourceID: "public", ViewInput: ViewInput{TypeID: "request", Filter: &RecordQueryFilter{FieldID: "evidence", Operator: "is_set"}}},
 		{SourceID: "hidden-local", ViewInput: ViewInput{TypeID: "request", FormulaSort: &RecordFormulaSort{FieldID: "local-score", Direction: "asc"}}},
 		{SourceID: "hidden-aggregate", ViewInput: ViewInput{TypeID: "request",

@@ -24,7 +24,7 @@ type AutomationCollectionPreview struct {
 	FilterDate       string                       `json:"filterDate,omitempty"`
 	Samples          []AutomationCollectionSample `json:"samples"`
 	Truncated        bool                         `json:"truncated"`
-	ActionIssue      *ProjectSpaceReleaseIssue    `json:"actionIssue,omitempty"`
+	ActionIssue      *ConfigurationIssue          `json:"actionIssue,omitempty"`
 }
 
 type AutomationCollectionBatch struct {
@@ -90,7 +90,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 			return AutomationCollectionPreview{}, err
 		}
 		if disabled {
-			result.ActionIssue = &ProjectSpaceReleaseIssue{Code: workItemTypeDisabledCode, Message: workItemTypeDisabled().Error()}
+			result.ActionIssue = &ConfigurationIssue{Code: workItemTypeDisabledCode, Message: workItemTypeDisabled().Error()}
 		}
 	}
 	var scheduledFor sql.NullTime

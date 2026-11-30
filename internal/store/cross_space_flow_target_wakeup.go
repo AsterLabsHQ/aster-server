@@ -38,32 +38,43 @@ func enqueueCrossSpaceFlowOnLinkChange(ctx context.Context, tx *sql.Tx, tenantID
 	if !ok {
 		return nil
 	}
-	var recordID string
+	// A link changes the gates of the record that receives through it: the target for flows from
+	// the source, and the source for flows from the target. A record is linked through one
+	// relation per peer project, so the record's gates on every relation are rechecked.
+	var recordID, side string
 	switch projectID {
 	case event.SourceProjectID:
-		recordID = event.SourceRecordID
+		recordID, side = event.SourceRecordID, crossSpaceFlowReceiverSource
 	case event.TargetProjectID:
-		recordID = event.TargetRecordID
+		recordID, side = event.TargetRecordID, crossSpaceFlowReceiverTarget
 	default:
 		return nil
 	}
-	return enqueueCrossSpaceFlowTargetWake(ctx, tx, tenantID, projectID, recordID, eventID, event.RelationID, crossSpaceFlowEvent{})
+	return enqueueCrossSpaceFlowTargetWake(ctx, tx, tenantID, projectID, recordID, eventID, side, crossSpaceFlowEvent{})
 }
 
 // Enqueue every eligible edge even when its origin is not ready. Each job
 // acquires its origin project lock alongside the receiver. A source change
 // which could not yet observe the receiver's activation will commit before
 // that edge's target wake checks the full gate, or queue its own source wake.
+// Receiver sides limit a wake to the gates a record holds as a relation's target or source.
+const (
+	crossSpaceFlowReceiverTarget = "target"
+	crossSpaceFlowReceiverSource = "source"
+)
+
+// enqueueCrossSpaceFlowTargetWake queues gate checks for the record. An empty side checks the
+// gates it holds on both sides.
 func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, eventID,
-	relationID string, activation crossSpaceFlowEvent) error {
+	side string, activation crossSpaceFlowEvent) error {
 	_, err := tx.ExecContext(ctx, `WITH edges AS (
 		SELECT id, relation_id, source_project_id AS origin_project_id, source_record_id AS origin_record_id, 'source_to_target' AS direction
 		FROM cross_space_record_links WHERE (tenant_id,target_project_id,target_record_id)=($1,$2,$3)
-		AND ($5='' OR relation_id=$5)
+		AND $5 IN ('', 'target')
 		UNION ALL
 		SELECT id, relation_id, target_project_id, target_record_id, 'target_to_source'
 		FROM cross_space_record_links WHERE (tenant_id,source_project_id,source_record_id)=($1,$2,$3)
-		AND ($5='' OR relation_id=$5)
+		AND $5 IN ('', 'source')
 	)
 	INSERT INTO cross_space_sync_jobs (tenant_id, target_event_id, relation_id, direction,
 		grant_revision, rule_revision, source_definition_revision, target_definition_revision, edge_id, source_project_id,
@@ -101,7 +112,7 @@ func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, 
 		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
 		AND `+recordVisibilitySQL("receiver", "NULL::text", "false")+`
 	ON CONFLICT (tenant_id,target_event_id,edge_id,direction,workflow_rule_id,target_node_id,target_node_attempt)
-		WHERE target_event_id IS NOT NULL DO NOTHING`, tenantID, projectID, recordID, eventID, relationID,
+		WHERE target_event_id IS NOT NULL DO NOTHING`, tenantID, projectID, recordID, eventID, side,
 		activation.WorkflowID, activation.NodeID, activation.Attempt)
 	return err
 }
@@ -115,9 +126,8 @@ func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossS
 				OR (trigger.event_type='work_item.node_activated'
 					AND (trigger.details->>'nodeId',trigger.details->'attempt')=($7,to_jsonb($8::integer)))))
 		OR (trigger.resource_type='cross_space_link' AND trigger.event_type IN ('work_item.cross_space_linked','work_item.cross_space_unlinked')
-			AND trigger.details->>'relationId'=$9 AND (
-				($10='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
-				OR ($10='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4)))))`,
+			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
+				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4)))))`,
 		job.TenantID, job.TargetProjectID, job.TargetEventID, job.TargetRecordID, job.TargetRevision,
-		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.RelationID, job.Direction))
+		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.Direction))
 }

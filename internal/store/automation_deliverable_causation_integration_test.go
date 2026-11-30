@@ -47,7 +47,7 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 			{ID: "artifact-flow", Key: "artifact-flow", Name: "即刻交付", InitialStatusID: "accepted", Statuses: statuses[2:]},
 		},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "自动化事件项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化事件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	installation := installLinkTestApplication(t, repo, admin, project, "事件执行身份", "editor",

@@ -32,7 +32,7 @@ func (scope configScope) checkCompatibility(ctx context.Context, previous, next 
 			}
 		}
 		if stays {
-			if err := scope.checkFields(ctx, old, current, next.managedDefinitions()); err != nil {
+			if err := scope.checkFields(ctx, old, current); err != nil {
 				return err
 			}
 			if workTimeTrackingAllowsNode(old.WorkTimeTracking) && !workTimeTrackingAllowsNode(current.WorkTimeTracking) {
@@ -61,7 +61,9 @@ func (scope configScope) checkCompatibility(ctx context.Context, previous, next 
 	return nil
 }
 
-func (scope configScope) checkFields(ctx context.Context, previous, next Type, spaceManaged bool) error {
+// checkFields keeps a definition change compatible with stored work items. Work items stay
+// pinned to the definition they were created with, so removing a field never strands values.
+func (scope configScope) checkFields(ctx context.Context, previous, next Type) error {
 	fields := indexBy(next.Fields, func(field Field) string { return field.ID })
 	keys := indexBy(next.Fields, func(field Field) string { return field.Key })
 	oldFields := indexBy(previous.Fields, func(field Field) string { return field.ID })
@@ -79,16 +81,12 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type, s
 					return err
 				}
 			}
-			usesField := `SELECT EXISTS (SELECT 1 FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2
-				AND r.type_id = $3 AND r.attributes ? $4`
-			if !stays && spaceManaged {
-				usesField += ` AND EXISTS (SELECT 1 FROM project_config_revisions c
-					WHERE (c.tenant_id, c.project_id, c.revision) = (r.tenant_id, r.project_id, r.config_revision)
-					  AND c.space_release_revision IS NULL AND c.definition_template_id IS NULL AND c.definition_project_revision IS NULL)`
-			}
-			if err := scope.requireNoMatch(ctx, "field_in_use", "已填写的字段不可删除或更换数据类型",
-				usesField+`)`, previous.ID, old.ID); err != nil {
-				return err
+			if stays {
+				if err := scope.requireNoMatch(ctx, "field_in_use", "已填写的字段不可更换数据类型",
+					`SELECT EXISTS (SELECT 1 FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2
+					AND r.type_id = $3 AND r.attributes ? $4)`, previous.ID, old.ID); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -123,7 +121,7 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type, s
 				return err
 			}
 		}
-		if spaceManaged && oldFields[field.ID].ID == "" {
+		if oldFields[field.ID].ID == "" {
 			if err := scope.checkHistoricalField(ctx, next.ID, field); err != nil {
 				return err
 			}
@@ -131,15 +129,7 @@ func (scope configScope) checkFields(ctx context.Context, previous, next Type, s
 		if !field.Required || oldFields[field.ID].Required {
 			continue
 		}
-		constraint := ""
-		switch field.Kind {
-		case "text", "number", "boolean", "select":
-			if !spaceManaged {
-				// Preserve the historical legacy exemption for these four kinds.
-				constraint = " AND archived_at IS NULL"
-			}
-		}
-		valid, err := scope.storedFieldValuesMatch(ctx, next.ID, field, constraint)
+		valid, err := scope.storedFieldValuesMatch(ctx, next.ID, field, "")
 		if err != nil {
 			return err
 		}

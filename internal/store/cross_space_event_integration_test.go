@@ -60,8 +60,8 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		t.Helper()
 		r, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "（反向）",
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: sourceType},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: targetType},
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: sourceType},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: targetType},
 		})
 		must(t, err)
 		active, err := repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, r.ID, r.Revision)
@@ -97,7 +97,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	second := connect(relation.ID, anchor.ID, peer.ID)
 	for _, project := range []store.Project{source, target} {
 		_, err := repo.DeleteProject(ctx, owner, project.ID, 1)
-		requireDomainError(t, err, http.StatusConflict, "project_has_cross_space_links")
+		requireDomainError(t, err, http.StatusConflict, "project_has_cross_space_relations")
 	}
 
 	pull := func(actor store.Principal, subscriptionID string, count int) []store.SubscriptionEvent {
@@ -170,7 +170,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	must(t, err)
 	setVisibility := func(project store.Project, bugVisibility string) {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, owner, project.SpaceID)
+		draft, err := spaceDefinitionDraft(ctx, repo, owner, project.SpaceID)
 		must(t, err)
 		for index := range draft.Types {
 			switch draft.Types[index].ID {
@@ -183,7 +183,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 		release := publishAccessPolicyRelease(t, repo, owner, project.SpaceID, draft)
 		current, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
-		_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, current.Revision, release.Revision)
+		_, err = adoptDefinition(ctx, repo, owner, project.ID, current.Revision, release.Revision)
 		must(t, err)
 	}
 	for _, project := range []store.Project{source, target} {

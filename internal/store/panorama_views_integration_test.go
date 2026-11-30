@@ -30,7 +30,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	draft.Revision = 1
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	secondRelease := publishAccessPolicyRelease(t, repo, owner, secondSpace.ID, draft)
-	second, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "受限来源", SpaceID: secondSpace.ID, SpaceReleaseRevision: secondRelease.Revision})
+	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "受限来源", SpaceID: secondSpace.ID}, secondRelease.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, viewer} {
 		_, err := repo.SetProjectMember(ctx, owner, first.ID, actor.MemberID, "viewer")
@@ -126,8 +126,8 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	must(t, repo.DeletePanoramaView(ctx, viewer, private.ID, private.Revision))
 	var sharedAudit, allAudit, events int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE details->>'viewId' = $3), count(*),
-		(SELECT count(*) FROM space_config_outbox WHERE tenant_id = $1 AND space_id = $2 AND event_type LIKE 'space.panorama_view_%')
-		FROM space_config_audit_events WHERE tenant_id = $1 AND space_id = $2 AND event_type LIKE 'space.panorama_view_%'`,
+		(SELECT count(*) FROM space_event_outbox WHERE tenant_id = $1 AND space_id = $2 AND event_type LIKE 'space.panorama_view_%')
+		FROM space_audit_events WHERE tenant_id = $1 AND space_id = $2 AND event_type LIKE 'space.panorama_view_%'`,
 		owner.TenantID, home.ID, view.ID).Scan(&sharedAudit, &allAudit, &events))
 	if sharedAudit != 3 || allAudit != 3 || events != 3 {
 		t.Fatalf("unexpected shared audit/outbox coverage: %d/%d/%d", sharedAudit, allAudit, events)
@@ -156,9 +156,8 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 	draft.Revision = 1
 	draft.Types[0].ReadGroupIDs = []string{group.ID}
 	release := publishAccessPolicyRelease(t, repo, owner, secondSpace.ID, draft)
-	second, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "待移除的来源", SpaceID: secondSpace.ID, SpaceReleaseRevision: release.Revision,
-	})
+	second, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "待移除的来源", SpaceID: secondSpace.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, first.ID, editor.MemberID, "viewer")
 	must(t, err)

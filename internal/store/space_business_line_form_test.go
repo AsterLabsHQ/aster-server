@@ -88,14 +88,14 @@ func TestSpaceBusinessLineFormImportRewritesFieldAndPreservesRoutingKey(t *testi
 
 func TestSpaceBusinessLineFormOmittedFromRestrictedTypePublicDefinitions(t *testing.T) {
 	policy := &SpaceBusinessLineForm{CreateMode: "required", DefaultRoutingKey: "delivery"}
-	release := SpaceRelease{Configuration: SpaceConfiguration{Types: []SpaceType{
+	release := SpaceConfiguration{Types: []SpaceType{
 		{ID: "public", BusinessLineForm: policy},
 		{ID: "limited", ReadGroupIDs: []string{"private"}, BusinessLineForm: policy},
-	}}}
+	}}
 	projected := release
 	redactRestrictedDefinitionData(&projected)
-	if projected.Configuration.Types[0].BusinessLineForm == nil || projected.Configuration.Types[1].BusinessLineForm != nil ||
-		release.Configuration.Types[1].BusinessLineForm == nil {
+	if projected.Types[0].BusinessLineForm == nil || projected.Types[1].BusinessLineForm != nil ||
+		release.Types[1].BusinessLineForm == nil {
 		t.Fatal("public definition redaction did not preserve the source and respect type access")
 	}
 }

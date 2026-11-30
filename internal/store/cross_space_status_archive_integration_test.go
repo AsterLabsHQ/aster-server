@@ -21,15 +21,15 @@ func TestCrossSpaceStatusArchivesTargetOnPostgres(t *testing.T) {
 		definition.Revision = 1
 		definition.Workflows[0].Statuses[1].ArchiveOnEnter = archive
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-		result, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}
 	source, target := project("归档联动发送", false), project("归档联动接收", true)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "完成时联动归档", ReverseName: "归档来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)

@@ -30,14 +30,17 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	viaDraft.Revision = 1
 	viaDraft.Types[0].Name = "路线图"
 	viaDraft.Types[0].ReadGroupIDs = []string{group.ID}
-	publishAccessPolicyRelease(t, repo, admin, via.ID, viaDraft)
+	viaRelease := publishAccessPolicyRelease(t, repo, admin, via.ID, viaDraft)
+	viaProject, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "路线图项目", SpaceID: via.ID}, viaRelease.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, viaProject.ID, otherAdmin.MemberID, "viewer")
+	must(t, err)
 	sourceDraft := sampleSpaceConfiguration()
 	sourceDraft.Revision = 1
 	sourceDraft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "iteration", Name: "规划迭代", Contexts: []string{"create", "detail"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, source.ID, sourceDraft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "需求项目", SpaceID: source.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "需求项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
@@ -51,13 +54,13 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 		must(t, err)
 		return relation
 	}
-	sourceEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "bug"}
-	targetEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"}
-	viaEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: via.ID, TypeID: "bug"}
+	sourceEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: project.ID, TypeID: "bug"}
+	targetEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"}
+	viaEndpoint := store.CrossSpaceRelationEndpoint{SpaceID: via.ID, ProjectID: viaProject.ID, TypeID: "bug"}
 	main := connect(sourceEndpoint, targetEndpoint, "规划迭代", "迭代需求")
 	first := connect(viaEndpoint, sourceEndpoint, "路线需求", "所属路线")
 	second := connect(targetEndpoint, viaEndpoint, "迭代所属路线", "路线迭代")
-	wrong := connect(targetEndpoint, store.CrossSpaceRelationEndpoint{SpaceID: via.ID, TypeID: "requirement"}, "其他路线类型", "其他路线迭代")
+	wrong := connect(targetEndpoint, store.CrossSpaceRelationEndpoint{SpaceID: via.ID, ProjectID: viaProject.ID, TypeID: "requirement"}, "其他路线类型", "其他路线迭代")
 	path := store.CrossSpaceCandidateSharedPath{SourceRelationID: first.ID, TargetRelationID: second.ID}
 	read := func(actor store.Principal) []store.CrossSpaceCandidateSharedPathOption {
 		t.Helper()

@@ -20,9 +20,8 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	config := batchWorkflowMigrationConfiguration()
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
 	v1 := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "节点排期计划表", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "节点排期计划表", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -64,13 +63,13 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_plan_node")
 
-	nextDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[1].Name = "新版本会签"
 	v2 := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
 	before, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, before.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
 	must(t, err)
 	unchanged, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	must(t, err)

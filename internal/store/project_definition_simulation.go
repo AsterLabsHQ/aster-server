@@ -75,8 +75,7 @@ func (scope configScope) replayProjectDefinitionSimulation(ctx context.Context, 
 	if err != nil {
 		return ProjectDefinitionSimulationResult{}, err
 	}
-	release := SpaceRelease{Configuration: draft.Configuration}
-	config := materializeProjectRelease(release)
+	config := materializeProjectDefinition(draft.Configuration)
 	config.TaskTemplates, err = materializeTaskTemplateResources(templates, &draft.Configuration, true)
 	if err != nil {
 		return ProjectDefinitionSimulationResult{}, err
@@ -96,7 +95,7 @@ func (scope configScope) replayProjectDefinitionSimulation(ctx context.Context, 
 	sample := input.TemplateSimulationInput
 	sample.NodeAssigneeBindings = nodeBindings
 	result, err := replayDefinitionSimulation(ctx, scope.tx, scope.tenant, spaceID,
-		projectTemplateContents{config: config, release: &release}, sample, definitionSimulationOptions{roleDefaultBindings: roleBindings})
+		projectTemplateContents{config: config, definition: draft.Configuration}, sample, definitionSimulationOptions{roleDefaultBindings: roleBindings})
 	if err != nil {
 		return ProjectDefinitionSimulationResult{}, err
 	}

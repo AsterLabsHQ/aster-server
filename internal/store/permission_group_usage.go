@@ -47,7 +47,7 @@ func (s *Store) SpacePermissionGroupUsage(ctx context.Context, actor Principal, 
 	}
 	filter := permissionGroupUsageKindRank(query.SourceKind)
 	if filter == 0 && query.SourceKind != "" {
-		return PermissionGroupUsagePage{}, invalid("invalid_permission_group_usage_filter", "请选择空间、项目或模板作为引用来源")
+		return PermissionGroupUsagePage{}, invalid("invalid_permission_group_usage_filter", "请选择项目或模板作为引用来源")
 	}
 	if query.Limit == 0 {
 		query.Limit = 20
@@ -114,8 +114,6 @@ func loadSpacePermissionGroupActive(ctx context.Context, tx *sql.Tx, tenantID, s
 
 func permissionGroupUsageKindRank(kind string) int {
 	switch kind {
-	case "space":
-		return 1
 	case "project":
 		return 2
 	case "template":
@@ -173,15 +171,6 @@ const permissionGroupUsageSourcesSQL = `WITH manageable_projects AS (
 	JOIN project_members member ON (member.tenant_id,member.project_id,member.member_id)=(p.tenant_id,p.id,$3)
 	WHERE (p.tenant_id,p.space_id)=($1,$2) AND member.role='admin'
 ), sources (kind_rank,kind,id,name,state,revision) AS (
-	SELECT 1,'space',s.id,s.name,'draft',draft.revision FROM spaces s
-	JOIN space_config_drafts draft ON (draft.tenant_id,draft.space_id)=(s.tenant_id,s.id)
-	WHERE (s.tenant_id,s.id)=($1,$2)
-	UNION ALL
-	SELECT 1,'space',s.id,s.name,'published',head.revision FROM spaces s
-	JOIN LATERAL (SELECT release.revision FROM space_config_releases release
-		WHERE (release.tenant_id,release.space_id)=(s.tenant_id,s.id) ORDER BY release.revision DESC LIMIT 1) head ON true
-	WHERE (s.tenant_id,s.id)=($1,$2)
-	UNION ALL
 	SELECT 2,'project',p.id,p.name,'draft',draft.revision FROM manageable_projects p
 	JOIN project_definition_drafts draft ON (draft.tenant_id,draft.project_id)=(p.tenant_id,p.id)
 	UNION ALL

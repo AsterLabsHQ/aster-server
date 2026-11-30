@@ -52,7 +52,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		IsTask: true, ActionPolicy: teamPolicy, RoleIDs: []string{"lead", "developer", "qa"},
 		FieldBindings: []store.SpaceFieldBinding{{FieldID: "extended"}}, WorkflowIDs: []string{nestedFlow.ID}, DefaultWorkflowID: nestedFlow.ID})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "同屏排期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "同屏排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	must(t, err)

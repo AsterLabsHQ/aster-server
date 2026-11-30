@@ -13,7 +13,6 @@ import (
 )
 
 func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
-	space := &spaceTestStore{}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
 	for _, writer := range []struct {
@@ -23,9 +22,6 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 		wrap     func(string) string
 		received func() *store.SpaceConfiguration
 	}{
-		{"space", "/open/v1/spaces/allowed/configuration/draft", space,
-			func(configuration string) string { return configuration },
-			func() *store.SpaceConfiguration { return &space.draft }},
 		{"template", "/open/v1/templates/allowed/draft", template,
 			func(configuration string) string {
 				return `{"draftRevision":1,"name":"Delivery","spaceConfiguration":` + configuration + `}`
@@ -146,12 +142,10 @@ func assertTransportOverallSchedule(t *testing.T, binding *store.WorkItemOverall
 	}
 }
 
-func TestOverallScheduleProjectConfigTransport(t *testing.T) {
-	data := &configurationTestStore{}
+func TestOverallScheduleDefinitionTransport(t *testing.T) {
+	data := &projectDefinitionDraftHTTPStore{}
 	server := testServer(t, data)
-	const path = "/open/v1/projects/allowed/configuration"
-	const prefix = `{"revision":2,"types":[{"id":"story",`
-	const suffix = `}],"relations":[]}`
+	const path = "/open/v1/projects/allowed/definition-draft"
 	for _, member := range []string{
 		`"overallSchedule":null`, `"overallSchedule":{}`, `"overallSchedule":[]`, `"OverallSchedule":` + testOverallSchedule,
 		`"overallSchedule":` + testOverallSchedule + `,"overallSchedule":` + testOverallSchedule,
@@ -159,17 +153,17 @@ func TestOverallScheduleProjectConfigTransport(t *testing.T) {
 		`"overallSchedule":{"dateRangeFieldId":"release-dates","estimateFieldId":"effort","roleIds":[null]}`,
 		`"overallSchedule":{"dateRangeFieldId":"release-dates","estimateFieldId":"effort","roleIds":["lead"],"mode":"manual"}`,
 	} {
-		response := serveWorkTimeTrackingConfiguration(server, path, prefix+member+suffix)
-		if response.Code != http.StatusBadRequest || len(data.published.Types) != 0 ||
+		response := serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(member))
+		if response.Code != http.StatusBadRequest || len(data.save.Configuration.Types) != 0 ||
 			!strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 			t.Fatalf("malformed overall schedule reached Store: HTTP %d %s", response.Code, response.Body)
 		}
 	}
-	response := serveWorkTimeTrackingConfiguration(server, path, prefix+`"overallSchedule":`+testOverallSchedule+suffix)
-	if response.Code != http.StatusOK || len(data.published.Types) != 1 || !strings.Contains(response.Body.String(), `"overallSchedule":`+testOverallSchedule) {
-		t.Fatalf("round-tripped project config lost its overall schedule: HTTP %d %s", response.Code, response.Body)
+	response := serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(`"overallSchedule":`+testOverallSchedule))
+	if response.Code != http.StatusOK || len(data.save.Configuration.Types) != 1 || !strings.Contains(response.Body.String(), `"overallSchedule":`+testOverallSchedule) {
+		t.Fatalf("round-tripped definition lost its overall schedule: HTTP %d %s", response.Code, response.Body)
 	}
-	assertTransportOverallSchedule(t, data.published.Types[0].OverallSchedule)
+	assertTransportOverallSchedule(t, data.save.Configuration.Types[0].OverallSchedule)
 }
 
 type overallScheduleSchemaHTTPStore struct{ testStore }
@@ -216,12 +210,12 @@ func assertTransportTeamWorkloadRule(t *testing.T, policy *store.WorkItemActionP
 	}
 }
 
-func TestProjectConfigTeamWorkloadTransport(t *testing.T) {
-	const path = "/open/v1/projects/allowed/configuration"
-	repo := &configurationTestStore{}
+func TestDefinitionTeamWorkloadTransport(t *testing.T) {
+	const path = "/open/v1/projects/allowed/definition-draft"
+	repo := &projectDefinitionDraftHTTPStore{}
 	server := testServer(t, repo)
 	send := func(policy string) *httptest.ResponseRecorder {
-		return serveWorkTimeTrackingConfiguration(server, path, `{"revision":2,"types":[{"id":"story","actionPolicy":`+policy+`}],"relations":[]}`)
+		return serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(`"actionPolicy":`+policy))
 	}
 	for _, invalid := range []string{
 		`{"teamWorkload":null}`,
@@ -234,32 +228,28 @@ func TestProjectConfigTeamWorkloadTransport(t *testing.T) {
 		`null,"actionPolicy":{"teamWorkload":{}}`,
 	} {
 		res := send(invalid)
-		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) || len(repo.published.Types) != 0 {
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) || len(repo.save.Configuration.Types) != 0 {
 			t.Fatalf("malformed team workload policy reached Store: HTTP %d %s", res.Code, res.Body)
 		}
 	}
 	res := send(testEnabledTeamWorkload)
-	if res.Code != http.StatusOK || len(repo.published.Types) != 1 || !strings.Contains(res.Body.String(), `"teamWorkload":{`) {
+	if res.Code != http.StatusOK || len(repo.save.Configuration.Types) != 1 || !strings.Contains(res.Body.String(), `"teamWorkload":{`) {
 		t.Fatalf("team workload action policy did not round-trip: HTTP %d %s", res.Code, res.Body)
 	}
-	assertTransportTeamWorkloadRule(t, repo.published.Types[0].ActionPolicy, true)
-	res = send(`{"teamWorkload":{},"teamWorkTime":null}`)
+	assertTransportTeamWorkloadRule(t, repo.save.Configuration.Types[0].ActionPolicy, true)
+	res = send(`{"teamWorkload":{}}`)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"teamWorkload":{}`) {
-		t.Fatalf("admin-only workload or legacy null sibling was lost: HTTP %d %s", res.Code, res.Body)
+		t.Fatalf("admin-only workload was lost: HTTP %d %s", res.Code, res.Body)
 	}
-	assertTransportTeamWorkloadRule(t, repo.published.Types[0].ActionPolicy, false)
-	res = send(`{"teamWorkTime":null}`)
-	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"teamWorkload"`) {
-		t.Fatalf("a legacy write unexpectedly configured team workload: HTTP %d %s", res.Code, res.Body)
-	}
+	assertTransportTeamWorkloadRule(t, repo.save.Configuration.Types[0].ActionPolicy, false)
 }
 
-func TestProjectConfigRecordRecyclePolicyTransport(t *testing.T) {
-	const path = "/open/v1/projects/allowed/configuration"
-	repo := &configurationTestStore{}
+func TestDefinitionRecordRecyclePolicyTransport(t *testing.T) {
+	const path = "/open/v1/projects/allowed/definition-draft"
+	repo := &projectDefinitionDraftHTTPStore{}
 	server := testServer(t, repo)
 	send := func(policy string) *httptest.ResponseRecorder {
-		return serveWorkTimeTrackingConfiguration(server, path, `{"revision":2,"types":[{"id":"story","actionPolicy":`+policy+`}],"relations":[]}`)
+		return serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(`"actionPolicy":`+policy))
 	}
 	for _, invalid := range []string{
 		`{"delete":null}`,
@@ -273,30 +263,30 @@ func TestProjectConfigRecordRecyclePolicyTransport(t *testing.T) {
 		`null,"actionPolicy":{"delete":{}}`,
 	} {
 		res := send(invalid)
-		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) || len(repo.published.Types) != 0 {
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) || len(repo.save.Configuration.Types) != 0 {
 			t.Fatalf("malformed recycle action policy reached Store: HTTP %d %s", res.Code, res.Body)
 		}
 	}
-	res := send(`{"delete":{"creator":true,"roleIds":["lead"]},"recover":{"assignees":true,"groupIds":["recovery-editors"]},"restore":null}`)
-	if res.Code != http.StatusOK || len(repo.published.Types) != 1 || !strings.Contains(res.Body.String(), `"recover":{`) {
+	res := send(`{"delete":{"creator":true,"roleIds":["lead"]},"recover":{"assignees":true,"groupIds":["recovery-editors"]}}`)
+	if res.Code != http.StatusOK || len(repo.save.Configuration.Types) != 1 || !strings.Contains(res.Body.String(), `"recover":{`) {
 		t.Fatalf("recycle action policies did not round-trip: HTTP %d %s", res.Code, res.Body)
 	}
-	policy := repo.published.Types[0].ActionPolicy
+	policy := repo.save.Configuration.Types[0].ActionPolicy
 	if policy == nil || policy.Delete == nil || !policy.Delete.Creator || !slices.Equal(policy.Delete.RoleIDs, []string{"lead"}) ||
 		policy.Recover == nil || !policy.Recover.Assignees || !slices.Equal(policy.Recover.GroupIDs, []string{"recovery-editors"}) || policy.Restore != nil {
 		t.Fatalf("recycle action selectors changed: %+v", policy)
 	}
 }
 
-func TestProjectConfigWorkTimeTrackingTransport(t *testing.T) {
-	const path = "/open/v1/projects/allowed/configuration"
-	data := &configurationTestStore{}
+func TestDefinitionWorkTimeTrackingTransport(t *testing.T) {
+	const path = "/open/v1/projects/allowed/definition-draft"
+	data := &projectDefinitionDraftHTTPStore{}
 	server := testServer(t, data)
 	for _, mode := range []string{"disabled", "work_item", "node", "all"} {
-		body := `{"revision":2,"types":[{"id":"story","workTimeTracking":"` + mode + `"}],"relations":[]}`
+		body := definitionDraftWithStory(`"workTimeTracking":"` + mode + `"`)
 		response := serveWorkTimeTrackingConfiguration(server, path, body)
-		if response.Code != http.StatusOK || len(data.published.Types) != 1 ||
-			data.published.Types[0].WorkTimeTracking != mode || !strings.Contains(response.Body.String(), `"workTimeTracking":"`+mode+`"`) {
+		if response.Code != http.StatusOK || len(data.save.Configuration.Types) != 1 ||
+			data.save.Configuration.Types[0].WorkTimeTracking != mode || !strings.Contains(response.Body.String(), `"workTimeTracking":"`+mode+`"`) {
 			t.Fatalf("mode %q failed to round-trip: HTTP %d %s", mode, response.Code, response.Body)
 		}
 	}
@@ -307,7 +297,7 @@ func TestProjectConfigWorkTimeTrackingTransport(t *testing.T) {
 		`"WorkTimeTracking":"node"`,
 		`"workTimeTracking":"all","workTimeTracking":"node"`,
 	} {
-		body := `{"revision":2,"types":[{"id":"story",` + invalid + `}],"relations":[]}`
+		body := definitionDraftWithStory(invalid)
 		response := serveWorkTimeTrackingConfiguration(server, path, body)
 		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 			t.Fatalf("invalid mode %s reached domain configuration: HTTP %d %s", invalid, response.Code, response.Body)
@@ -322,4 +312,9 @@ func serveWorkTimeTrackingConfiguration(server http.Handler, path, body string) 
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
 	return response
+}
+
+func definitionDraftWithStory(members string) string {
+	return `{"revision":0,"baseProjectRevision":4,"configuration":{"revision":1,"types":[{"id":"story",` + members +
+		`}],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]}}`
 }

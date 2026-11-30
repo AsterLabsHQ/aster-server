@@ -24,9 +24,8 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 			ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"},
 		}}
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
@@ -43,8 +42,8 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)

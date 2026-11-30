@@ -311,6 +311,6 @@ func appendSpaceAccessRequestEvent(ctx context.Context, tx *sql.Tx, actor Princi
 	occurredAt time.Time,
 ) error {
 	data := map[string]any{"status": status}
-	return appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, eventResource{Type: "space_access_request", ID: requestID},
-		nil, occurredAt.UTC(), data, data)
+	return appendSpaceEvent(ctx, tx, actor, spaceID, eventType, eventResource{Type: "space_access_request", ID: requestID},
+		occurredAt.UTC(), data, data)
 }

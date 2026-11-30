@@ -33,7 +33,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	createProject := func(name string, members ...string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, member := range members {
 			_, err = repo.SetProjectMember(ctx, admin, project.ID, member, "editor")
@@ -80,7 +80,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	excluded := ordinary(first.ID, old.ID, pinned, "被节点来源限制的普通任务", schedule(500))
 	retained := ordinary(second.ID, other.ID, highRows, "未筛选来源的普通任务", schedule(20))
 	blank := ordinary(second.ID, other.ID, missing, "没有分钟可排序", nil)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	graph := draft.Workflows[0].NodeFlow
 	graph.Nodes[0].Name = "新版受理"
@@ -96,7 +96,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	projectConfig, err := repo.Config(ctx, admin, first.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, first.ID, projectConfig.Revision, updatedRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, first.ID, projectConfig.Revision, updatedRelease.Revision)
 	must(t, err)
 	newItem := parent(first.ID, pinned, "固定新版节点定义", 30, 0)
 	filter := store.PanoramaWorkloadTimelineNodeFilter{ProjectID: first.ID, TypeID: "delivery", NodeIDs: []string{"intake"}}

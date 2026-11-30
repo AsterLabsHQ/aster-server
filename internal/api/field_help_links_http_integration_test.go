@@ -54,7 +54,6 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	editor := addMember("field-help-editor", "项目编辑")
 	reviewerAuth, editorAuth := memberAuth(reviewer.ID), memberAuth(editor.ID)
 	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
-	draftPath := spaces + "/" + space.ID + "/configuration/draft"
 	oldLinks := []store.FieldHelpLink{
 		{Label: "交付填写指南", URL: "https://docs.example.test/guide?role=member#delivery"},
 		{Label: "检查清单", URL: "http://docs.example.test/checklist"},
@@ -103,38 +102,48 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			},
 		}
 	}
-	readDraft := func(path string) store.SpaceConfiguration {
-		return configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, path, admin, nil, http.StatusOK)
-	}
-	publishSpace := func(config store.SpaceConfiguration) store.SpaceRelease {
-		t.Helper()
-		config = configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodPut, draftPath, admin, config, http.StatusOK)
-		return configurationHTTPDecode[store.SpaceRelease](h, http.MethodPost, spaces+"/"+space.ID+"/configuration:publish", admin,
-			map[string]int64{"draftRevision": config.Revision}, http.StatusOK)
-	}
-	first := publishSpace(definition(readDraft(draftPath).Revision, oldLinks))
-	checkDefinition(first.Configuration, oldLinks)
-	beforeInvalid := readDraft(draftPath)
-	for i, badURL := range []string{"docs.example.test/no-scheme", "https://user:credential@example.test/review", "javascript:alert(1)"} {
-		invalid := definition(beforeInvalid.Revision, oldLinks)
-		links := [][]store.FieldHelpLink{invalid.Fields[0].HelpLinks, invalid.Fields[1].HelpLinks, invalid.Fields[1].Children[0].HelpLinks}
-		links[i][0].URL = badURL
-		h.expectProblem(http.MethodPut, draftPath, admin, invalid, http.StatusBadRequest, "invalid_field_help_links")
-	}
-	if after := readDraft(draftPath); !reflect.DeepEqual(after, beforeInvalid) {
-		t.Fatal("an invalid help link mutated the saved space draft")
-	}
-
-	createProject := func(name string, spaceRevision, templateRevision int64, templateID string) store.Project {
+	createProject := func(name string, templateRevision int64, templateID string) store.Project {
 		t.Helper()
 		project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-			store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: spaceRevision,
-				TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
+			store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		for _, member := range []store.TenantMember{editor, reviewer} {
 			h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+member.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
 		}
 		return project
 	}
+	project := createProject("项目自有定义", 0, "")
+	projectPath := projects + "/" + project.ID
+	draftPath := projectPath + "/definition-draft"
+	readDraft := func() store.ProjectDefinitionDraft {
+		t.Helper()
+		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
+	}
+	draftInput := func(draft store.ProjectDefinitionDraft, config store.SpaceConfiguration) store.SaveProjectDefinitionDraftInput {
+		return store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: config}
+	}
+	saveDraft := func(config store.SpaceConfiguration) store.ProjectDefinitionDraft {
+		t.Helper()
+		return configurationHTTPDecode[store.ProjectDefinitionDraft](h, http.MethodPut, draftPath, admin, draftInput(readDraft(), config), http.StatusOK)
+	}
+	publishDraft := func(draft store.ProjectDefinitionDraft) {
+		t.Helper()
+		h.request(http.MethodPost, draftPath+":publish", admin,
+			store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}, http.StatusOK)
+	}
+	firstDraft := saveDraft(definition(0, oldLinks))
+	checkDefinition(firstDraft.Configuration, oldLinks)
+	publishDraft(firstDraft)
+	beforeInvalid := readDraft()
+	for i, badURL := range []string{"docs.example.test/no-scheme", "https://user:credential@example.test/review", "javascript:alert(1)"} {
+		invalid := definition(0, oldLinks)
+		links := [][]store.FieldHelpLink{invalid.Fields[0].HelpLinks, invalid.Fields[1].HelpLinks, invalid.Fields[1].Children[0].HelpLinks}
+		links[i][0].URL = badURL
+		h.expectProblem(http.MethodPut, draftPath, admin, draftInput(beforeInvalid, invalid), http.StatusBadRequest, "invalid_field_help_links")
+	}
+	if after := readDraft(); !reflect.DeepEqual(after, beforeInvalid) {
+		t.Fatal("an invalid help link mutated the saved definition draft")
+	}
+
 	assertForm := func(path, auth string, links []store.FieldHelpLink, restricted bool) store.RecordForm {
 		t.Helper()
 		raw := h.request(http.MethodGet, path, auth, nil, http.StatusOK)
@@ -170,11 +179,9 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 			store.CreateRecordInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
 	}
 	createFormSuffix := "/record-types/" + typeID + "/create-form"
-	project := createProject("空间发布项目", first.Revision, 0, "")
-	projectPath := projects + "/" + project.ID
 	record := createRecord(projectPath)
 	detailPath := projectPath + "/records/" + record.ID + "/detail-form"
-	pinned := assertForm(projectPath+createFormSuffix, editorAuth, oldLinks, false)
+	assertForm(projectPath+createFormSuffix, editorAuth, oldLinks, false)
 	assertForm(projectPath+createFormSuffix, admin, oldLinks, true)
 	assertForm(detailPath, reviewerAuth, oldLinks, true)
 	assertForm(detailPath, editorAuth, oldLinks, false)
@@ -209,28 +216,25 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		checkLinks(schema.Types[0].Fields[0].HelpLinks, oldLinks)
 	}
 
-	second := publishSpace(definition(beforeInvalid.Revision, newLinks))
-	checkDefinition(second.Configuration, newLinks)
+	secondDraft := saveDraft(definition(0, newLinks))
+	checkDefinition(secondDraft.Configuration, newLinks)
 	assertForm(projectPath+createFormSuffix, admin, oldLinks, true)
 	assertForm(detailPath, reviewerAuth, oldLinks, true)
-	copy := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin,
-		store.CopySpaceFromReleaseInput{Name: "复制历史版本", SourceSpaceID: space.ID, SourceReleaseRevision: first.Revision}, http.StatusCreated)
-	checkDefinition(readDraft(spaces+"/"+copy.ID+"/configuration/draft"), oldLinks)
 
-	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet, projectPath+"/template-capture-preview?independentDefinitions=true", admin, nil, http.StatusOK)
+	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet, projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
 	if preview.SpaceConfiguration == nil {
-		t.Fatal("independent template copy omitted the published space configuration")
+		t.Fatal("template capture omitted the published project definition")
 	}
 	checkDefinition(*preview.SpaceConfiguration, oldLinks)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "独立字段说明模板", DraftOnly: true, IndependentDefinitions: true,
+		store.CreateTemplateInput{ProjectID: project.ID, Name: "字段说明模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
 	templateDraftPath := templates + "/" + template.ID + "/draft"
 	readTemplate := func() store.ProjectTemplateDraft {
 		t.Helper()
 		draft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
 		if draft.SpaceConfiguration == nil {
-			t.Fatal("independent template omitted its field definitions")
+			t.Fatal("template omitted its field definitions")
 		}
 		return draft
 	}
@@ -242,7 +246,7 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	captured := readTemplate()
 	checkDefinition(*captured.SpaceConfiguration, oldLinks)
 	templateV1 := publishTemplate(captured.DraftRevision)
-	templateProject := createProject("已有模板项目", 0, templateV1.Revision, template.ID)
+	templateProject := createProject("已有模板项目", templateV1.Revision, template.ID)
 	templateProjectPath := projects + "/" + templateProject.ID
 	templateRecord := createRecord(templateProjectPath)
 	assertWorkspace(templateProjectPath)
@@ -261,16 +265,15 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 	templateV2 := publishTemplate(updated.DraftRevision)
 	assertForm(templateProjectPath+createFormSuffix, admin, oldLinks, true)
 	assertForm(templateProjectPath+"/records/"+templateRecord.ID+"/detail-form", reviewerAuth, oldLinks, true)
-	historical := createProject("按历史模板新建项目", 0, templateV1.Revision, template.ID)
+	historical := createProject("按历史模板新建项目", templateV1.Revision, template.ID)
 	assertForm(projects+"/"+historical.ID+createFormSuffix, admin, oldLinks, true)
-	latest := createProject("按新版模板新建项目", 0, templateV2.Revision, template.ID)
+	latest := createProject("按新版模板新建项目", templateV2.Revision, template.ID)
 	latestPath := projects + "/" + latest.ID
 	latestRecord := createRecord(latestPath)
 	assertForm(latestPath+createFormSuffix, editorAuth, templateLinks, false)
 	assertForm(latestPath+"/records/"+latestRecord.ID+"/detail-form", reviewerAuth, templateLinks, true)
 
-	h.request(http.MethodPost, projectPath+"/configuration:adopt-space-release", admin,
-		map[string]int64{"expectedRevision": pinned.ConfigRevision, "releaseRevision": second.Revision}, http.StatusOK)
+	publishDraft(secondDraft)
 	assertForm(projectPath+createFormSuffix, admin, newLinks, true)
 	assertForm(detailPath, reviewerAuth, newLinks, true)
 	assertForm(detailPath, application, newLinks, false)

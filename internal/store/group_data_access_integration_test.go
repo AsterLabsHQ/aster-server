@@ -33,7 +33,7 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 		Fields: []store.SpaceField{{ID: "budget", Key: "budget", Name: "报价", Kind: "number"}},
 	}
 	first := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "分组数据权限验收", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "分组数据权限验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	lin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
@@ -133,19 +133,22 @@ func exerciseGroupDataAccess(t *testing.T, repo *store.Store, admin store.Princi
 		}
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ReadGroupIDs = []string{"unknown-permission-group"}
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	// Group references are checked against the project's space when the definition is published.
+	invalidTarget, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "拒绝未知权限组", SpaceID: space.ID})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, admin, invalidTarget.ID, draft)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_permission_group_references")
 	draft.Types[0].ReadGroupIDs = []string{shotTeam.ID}
 	draft.Types[0].FieldBindings = []store.SpaceFieldBinding{{FieldID: "budget", DefaultValue: json.RawMessage("80")}}
 	draft.Types[1].FieldBindings[0].ReadGroupIDs = []string{finance.ID}
 	draft.Types[1].FieldBindings[0].WriteGroupIDs = []string{shotTeam.ID}
 	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, second.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	exerciseAuthorizedTemplatePreview(t, repo, admin, zhou, chen, project.ID, space.ID, adopted)
 	for _, job := range []*store.WebhookJob{oldShotLease, oldBudgetLease} {
@@ -248,18 +251,11 @@ func exerciseAuthorizedTemplatePreview(t *testing.T, repo *store.Store, admin, a
 		_, err := repo.SetSpaceMember(ctx, admin, spaceID, actor.MemberID, "member")
 		must(t, err)
 	}
-	release, err := repo.SpaceRelease(ctx, denied, spaceID, config.SpaceReleaseRevision)
-	must(t, err)
-	for _, kind := range release.Configuration.Types {
-		if kind.ID == "shot" && len(kind.FieldBindings[0].DefaultValue) != 0 {
-			t.Fatal("shared release exposed the restricted type's default value")
-		}
-	}
 	config.TaskTemplates = []store.TaskTemplate{{
 		ID: "shot-prep", Name: "内部镜头工序", ParentTypeID: "shot",
 		Items: []store.TaskTemplateItem{{ID: "prep", Title: "内部工序预填标题", TypeID: "asset"}},
 	}}
-	_, err = repo.PublishConfig(ctx, admin, projectID, config)
+	_, err := repo.PublishConfig(ctx, admin, projectID, projectContent(config))
 	must(t, err)
 	saved, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: projectID, Name: "按组预览的发布模板"})
 	must(t, err)

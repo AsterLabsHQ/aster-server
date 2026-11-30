@@ -24,9 +24,8 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		{ID: "secondary-roadmap", Name: "次级 Roadmap", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, draft)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "需求", SpaceID: sourceSpace.ID, SpaceReleaseRevision: release.Revision,
-	})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "需求", SpaceID: sourceSpace.ID}, release.Revision)
 	must(t, err)
 	roadmap := createLinkTestProject(t, repo, admin, "Roadmap 项目")
 	iterationSpace, err := repo.CreateSpace(ctx, admin, "迭代空间")
@@ -37,9 +36,8 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		{ID: "demand", Name: "所属需求", Contexts: []string{"create", "detail"}, WorkflowIDs: []string{"regular"}},
 	}
 	iterationRelease := publishAccessPolicyRelease(t, repo, admin, iterationSpace.ID, iterationDraft)
-	iteration, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "迭代项目", SpaceID: iterationSpace.ID, SpaceReleaseRevision: iterationRelease.Revision,
-	})
+	iteration, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "迭代项目", SpaceID: iterationSpace.ID}, iterationRelease.Revision)
 	must(t, err)
 	for _, project := range []store.Project{source, roadmap, iteration} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
@@ -49,8 +47,8 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		t.Helper()
 		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: name + "（反向）", TargetMax: toMax,
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: from.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: to.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: from.SpaceID, ProjectID: from.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: to.SpaceID, ProjectID: to.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		})
 		must(t, err)
 		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, to.SpaceID, relation.ID, relation.Revision)
@@ -282,11 +280,11 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	privateDraft, err := repo.SpaceDraft(ctx, admin, roadmap.SpaceID)
+	privateDraft, err := spaceDefinitionDraft(ctx, repo, admin, roadmap.SpaceID)
 	must(t, err)
 	privateDraft.Types[0].Visibility = "participants"
 	privateRelease := publishAccessPolicyRelease(t, repo, admin, roadmap.SpaceID, privateDraft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, roadmap.ID, 1, privateRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, roadmap.ID, 1, privateRelease.Revision)
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	_, err = link(app, main, source, badAnchor, iteration, second)

@@ -39,16 +39,21 @@ type ProjectDefinitionReleaseComparison struct {
 	Changes      []ProjectDefinitionReleaseChange `json:"changes"`
 }
 
-const projectDefinitionReleaseSummaryColumns = `revision, draft_revision, base_project_revision,
+// A definition version is a configuration revision that changed the definition: the project's
+// first revision, copied from its template, and every publication of a definition draft.
+const projectDefinitionVersionSQL = `(revision = 1 OR definition_draft_revision IS NOT NULL)`
+
+const projectDefinitionReleaseSummaryColumns = `revision, COALESCE(definition_draft_revision, 0), revision - 1,
 	COALESCE(restored_from_revision, 0), published_at`
 
+// currentProjectDefinitionRevision returns the definition version a configuration revision runs on.
 func currentProjectDefinitionRevision(ctx context.Context, tx *sql.Tx, tenantID, projectID string, projectRevision int64) (int64, error) {
 	if projectRevision == 0 {
 		return 0, nil
 	}
 	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(definition_project_revision, 0)
-		FROM project_config_revisions WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`,
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(revision), 0) FROM project_config_revisions
+		WHERE (tenant_id, project_id) = ($1, $2) AND revision <= $3 AND `+projectDefinitionVersionSQL,
 		tenantID, projectID, projectRevision).Scan(&revision)
 	return revision, err
 }
@@ -86,8 +91,8 @@ func (s *Store) ProjectDefinitionReleases(ctx context.Context, actor Principal, 
 		item.PublishedAt = item.PublishedAt.UTC()
 		item.IsCurrent = item.Revision == current
 		return item, err
-	}, `SELECT `+projectDefinitionReleaseSummaryColumns+` FROM project_definition_releases
-		WHERE (tenant_id, project_id) = ($1, $2) AND ($3::bigint = 0 OR revision < $3)
+	}, `SELECT `+projectDefinitionReleaseSummaryColumns+` FROM project_config_revisions
+		WHERE (tenant_id, project_id) = ($1, $2) AND `+projectDefinitionVersionSQL+` AND ($3::bigint = 0 OR revision < $3)
 		ORDER BY revision DESC LIMIT $4`, actor.TenantID, projectID, beforeRevision, limit+1)
 	if err != nil {
 		return ProjectDefinitionReleasePage{}, err
@@ -123,8 +128,8 @@ func (s *Store) ProjectDefinitionRelease(ctx context.Context, actor Principal, p
 func loadProjectDefinitionRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision, currentDefinitionRevision int64) (ProjectDefinitionRelease, error) {
 	var release ProjectDefinitionRelease
 	var snapshot []byte
-	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionReleaseSummaryColumns+`, snapshot FROM project_definition_releases
-		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)`, tenantID, projectID, revision).
+	err := tx.QueryRowContext(ctx, `SELECT `+projectDefinitionReleaseSummaryColumns+`, definition FROM project_config_revisions
+		WHERE (tenant_id, project_id, revision) = ($1, $2, $3) AND `+projectDefinitionVersionSQL, tenantID, projectID, revision).
 		Scan(&release.Revision, &release.DraftRevision, &release.BaseProjectRevision, &release.RestoredFromRevision, &release.PublishedAt, &snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectDefinitionRelease{}, missing("project_definition_release_not_found", "项目定义版本不存在或无法访问")

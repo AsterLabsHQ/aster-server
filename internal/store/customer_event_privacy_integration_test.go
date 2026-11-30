@@ -30,18 +30,17 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		store.SpaceType{ID: "public-parent", Key: "public-parent", Name: "初始项目可见", Visibility: "project"},
 		store.SpaceType{ID: "privacy-task", Key: "privacy-task", Name: "公开子任务", IsTask: true},
 	)
-	publish := func(draft store.SpaceConfiguration) store.SpaceRelease {
+	publish := func(draft store.SpaceConfiguration) definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
 	v1 := publish(config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "外发事件可见性验证", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "外发事件可见性验证", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
@@ -164,7 +163,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 	suppressedTail := create("public-parent", "")
 
-	config, err = repo.SpaceDraft(ctx, admin, space.ID)
+	config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range config.Types {
 		kind := &config.Types[i]
@@ -186,7 +185,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		}
 	}
 	v2 := publish(config)
-	appliedV2, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, v2.Revision)
+	appliedV2, err := adoptDefinition(ctx, repo, admin, project.ID, 1, v2.Revision)
 	must(t, err)
 	processedTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: beforeTail})
 	must(t, err)
@@ -246,7 +245,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if len(page.Items) != 1 || page.Items[0].Resource.ID != newPublic.ID {
 		t.Fatalf("new public events did not resume when the type became visible: %+v", page.Items)
 	}
-	config, err = repo.SpaceDraft(ctx, admin, space.ID)
+	config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range config.Types {
 		if config.Types[i].ID == "public-parent" {
@@ -254,7 +253,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		}
 	}
 	v3 := publish(config)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, appliedV2.Revision, v3.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, appliedV2.Revision, v3.Revision)
 	must(t, err)
 	afterTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: processedTail.NextCursor})
 	must(t, err)

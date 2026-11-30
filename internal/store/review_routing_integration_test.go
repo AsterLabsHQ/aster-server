@@ -78,13 +78,13 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 			must(t, err)
 			invalid := reviewRoutingConfiguration()
 			change.mutate(&invalid)
-			draft, err := repo.SaveSpaceDraft(ctx, admin, scratch.ID, invalid)
+			draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, scratch.ID, invalid)
 			if change.status != 0 {
 				requireDomainError(t, err, change.status, change.code)
 				return
 			}
 			must(t, err)
-			_, err = repo.PublishSpaceDraft(ctx, admin, scratch.ID, draft.Revision)
+			_, err = publishSpaceDefinition(ctx, repo, admin, scratch.ID, draft.Revision)
 			requireDomainError(t, err, http.StatusBadRequest, change.code)
 		})
 	}
@@ -92,7 +92,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "评审分支空间")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, reviewRoutingConfiguration())
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评审分支项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审分支项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
 	nodeFlow := func(id string) store.RecordNodeFlow {

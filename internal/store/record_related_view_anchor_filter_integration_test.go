@@ -50,7 +50,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{reviewer, editor} {
 			_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
@@ -74,8 +74,8 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		Fields: []store.SpaceField{{ID: peerField, Key: portableKey, Name: "对端团队", Kind: "text"}, {ID: peerFlag, Key: flagKey, Name: "公开", Kind: "boolean"}},
 	})
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "跨空间交付", ReverseName: "需求", Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, TypeID: "request"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, TypeID: "delivery"},
+		Name: "跨空间交付", ReverseName: "需求", Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "request"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, right.SpaceID, relation.ID, relation.Revision)

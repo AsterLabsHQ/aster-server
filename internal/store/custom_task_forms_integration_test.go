@@ -15,18 +15,17 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "自定义任务与表单")
 	must(t, err)
-	publish := func(config store.SpaceConfiguration) store.SpaceRelease {
+	publish := func(config store.SpaceConfiguration) definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
 	v1 := publish(customTaskFormConfiguration())
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "多类型任务交付", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "多类型任务交付", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	builder := store.Principal{TenantID: admin.TenantID, MemberID: "lin", RequestID: "s11-builder"}
 	reviewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "s11-reviewer"}
@@ -41,7 +40,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		{ID: "inspect", TypeID: "qa-task", Title: "审验交付件", DependsOn: []string{"implement"},
 			Values: map[string]json.RawMessage{"finding": json.RawMessage(`"待复核的交付证据"`)}},
 	}}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 
 	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "qa-task")
@@ -115,13 +114,13 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		t.Fatalf("review task lost its conditional value, workflow, dependencies or per-item assignments: %+v", qa)
 	}
 	for _, item := range result.Items {
-		if item.OwnerID != parent.ID || item.SpaceReleaseRevision != v1.Revision || item.Schedule == nil || item.Schedule.StartDate != application.AnchorDate {
+		if item.OwnerID != parent.ID || item.Schedule == nil || item.Schedule.StartDate != application.AnchorDate {
 			t.Fatalf("generated task lost the batch owner, schedule or source release: %+v", item)
 		}
 	}
 	flow, err := repo.RecordNodeFlow(ctx, builder, project.ID, build.ID)
 	must(t, err)
-	if flow.WorkflowID != "build-flow" || flow.SpaceReleaseRevision != v1.Revision || requireNodeState(t, flow, "implement", "active").Attempt != 1 {
+	if flow.WorkflowID != "build-flow" || requireNodeState(t, flow, "implement", "active").Attempt != 1 {
 		t.Fatalf("generated build task did not open its pinned first node: %+v", flow)
 	}
 
@@ -139,7 +138,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		t.Fatal("ordinary project editor received a restricted review field value")
 	}
 
-	newDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	newDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	newDraft.Workflows[1].InitialStatusID = "review-queue-v2"
 	newDraft.Workflows[1].Statuses[0].ID = "review-queue-v2"
@@ -150,7 +149,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		}
 	}
 	v2 := publish(newDraft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
 	updatedDetail, err := repo.RecordDetailForm(ctx, reviewer, project.ID, qa.ID)
 	must(t, err)
@@ -160,7 +159,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	replayed, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "mixed-pack", application)
 	must(t, err)
-	if len(replayed.Items) != 2 || replayed.Items[1].ID != qa.ID || replayed.Items[1].SpaceReleaseRevision != v1.Revision || replayed.Items[1].Status != "review-queue" {
+	if len(replayed.Items) != 2 || replayed.Items[1].ID != qa.ID || replayed.Items[1].Status != "review-queue" {
 		t.Fatalf("adoption changed an existing task's pinned workflow or pack replay: %+v", replayed.Items)
 	}
 	newParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "后续交付件"}, "")
@@ -173,7 +172,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 		RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
 	fresh, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, newParent.ID, "mixed-pack", application)
 	must(t, err)
-	if len(fresh.Items) != 2 || fresh.Items[1].ID == qa.ID || fresh.Items[1].SpaceReleaseRevision != v2.Revision || fresh.Items[1].Status != "review-queue-v2" {
+	if len(fresh.Items) != 2 || fresh.Items[1].ID == qa.ID || fresh.Items[1].Status != "review-queue-v2" {
 		t.Fatalf("new pack failed to use the newly adopted workflow version: %+v", fresh.Items)
 	}
 	if len(fresh.Items[0].AssigneeIDs) != 0 || !slices.Equal(fresh.Items[1].AssigneeIDs, application.AssigneeIDs) {

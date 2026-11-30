@@ -39,7 +39,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "批量关联项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "批量关联项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

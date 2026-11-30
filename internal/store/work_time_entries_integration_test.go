@@ -27,7 +27,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, alternate.ID)
 	config.Types = append(config.Types, store.SpaceType{ID: "regular-task", Key: "regular-task", Name: "子任务", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工时项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{author, peer} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -205,7 +205,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "retry-after-rollback")
 	must(t, err)
-	nextDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i, kind := range nextDraft.Types {
 		if kind.ID == "regular-task" {
@@ -213,7 +213,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 		}
 	}
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	_, err = repo.CreateWorkTimeEntry(ctx, author, project.ID, child.ID, request, "child-entry")
 	requireStatus(t, err, http.StatusForbidden)

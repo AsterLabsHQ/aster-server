@@ -28,9 +28,8 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 			Options: []store.Option{{ID: "ios", Label: "iOS"}, {ID: "android", Label: "Android"}, {ID: "web", Label: "Web"}},
 		})
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
@@ -43,8 +42,8 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付版本", ReverseName: "交付需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
@@ -148,13 +147,13 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	_, err = repo.CreateRecord(ctx, editor, source.ID, create, "")
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, admin, source.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, source.SpaceID)
 	must(t, err)
 	// Restrict a field referenced only by the AND branch. Its other predicate
 	// is false for unmatched, which must still not bypass the invalid check.
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	next := publishAccessPolicyRelease(t, repo, admin, source.SpaceID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, source.ID, 1, next.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, source.ID, 1, next.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{admin, editor, app} {
 		preview(actor, store.CrossSpaceFieldCandidateQueryInput{})

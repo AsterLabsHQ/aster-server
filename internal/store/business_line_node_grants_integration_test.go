@@ -114,7 +114,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		WorkflowIDs: []string{returnFlow.ID}, DefaultWorkflowID: returnFlow.ID,
 	})
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "节点授权项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点授权项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, editor := range []store.Principal{lineAdmin, superAdmin, reviewer} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")

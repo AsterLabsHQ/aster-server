@@ -16,7 +16,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	configuration := nodeFlowConfiguration()
 	configuration.Types = append(configuration.Types, store.SpaceType{ID: "draft-task", Key: "draft_task", Name: "任务", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "草稿依赖", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "草稿依赖", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)

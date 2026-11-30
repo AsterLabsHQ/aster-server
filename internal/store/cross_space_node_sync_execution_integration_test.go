@@ -20,9 +20,8 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, owner, name+"空间")
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, memberID := range []string{alice, bob} {
 			_, err := repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
@@ -47,8 +46,8 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	}
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "节点资源同步", ReverseName: "节点资源来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)

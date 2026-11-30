@@ -22,23 +22,14 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		ID: "delivery", Name: "交付", Contexts: []string{"create", "detail"},
 	}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "关联来源项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "关联来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, admin, "会采用停用配置的项目")
-	sibling, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "继续使用旧配置的项目", SpaceID: target.SpaceID, SpaceReleaseRevision: 1,
-	})
-	must(t, err)
-	// Put the disabled candidates first in the query's project ordering.
-	if target.ID > sibling.ID {
-		target, sibling = sibling, target
-	}
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "交付来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
@@ -49,7 +40,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	install := installLinkTestApplication(t, repo, admin, source, "跨空间关联应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	for _, project := range []store.Project{source, target, sibling} {
+	for _, project := range []store.Project{source, target} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
 		if project.ID != source.ID {
@@ -66,7 +57,6 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	}
 	peer := makePeer(target, "已关联工作项")
 	alternate := makePeer(target, "待关联工作项")
-	otherProjectPeer := makePeer(sibling, "旧配置可关联工作项")
 	input := store.CreateRecordInput{
 		TypeID: "bug", Title: "已有跨空间关联的工作项",
 		ExpectedCrossSpaceFieldBindingsRevision: &binding.Revision,
@@ -90,9 +80,9 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		}
 		return page
 	}
-	publish := func(project store.Project, disabled bool) store.SpaceRelease {
+	publish := func(project store.Project, disabled bool) definitionVersion {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, admin, project.SpaceID)
+		draft, err := spaceDefinitionDraft(ctx, repo, admin, project.SpaceID)
 		must(t, err)
 		for i := range draft.Types {
 			if draft.Types[i].ID == "bug" {
@@ -101,14 +91,14 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		}
 		return publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
 	}
-	adopt := func(project store.Project, expected int64, release store.SpaceRelease) int64 {
+	adopt := func(project store.Project, expected int64, release definitionVersion) int64 {
 		t.Helper()
-		cfg, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, expected, release.Revision)
+		cfg, err := adoptDefinition(ctx, repo, admin, project.ID, expected, release.Revision)
 		must(t, err)
 		return cfg.Revision
 	}
 	peerDisabled := publish(target, true)
-	lookup(editor, source, anchor, 3)
+	lookup(editor, source, anchor, 2)
 	targetRevision := adopt(target, 1, peerDisabled)
 	doLink := func(actor store.Principal, targetRecord store.Record, field *store.CrossSpaceFieldLinkGuard) (store.CrossSpaceRecordLink, error) {
 		return repo.CreateCrossSpaceRecordLink(ctx, actor, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
@@ -141,13 +131,13 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 			RelationID: relation.ID, Limit: 1,
 		})
 		must(t, err)
-		if len(page.Items) != 1 || page.Items[0].ID != otherProjectPeer.ID || page.NextCursor != "" {
+		if len(page.Items) != 0 || page.NextCursor != "" {
 			t.Fatalf("disabled candidates must be filtered before pagination: %+v", page)
 		}
 		lookup(actor, target, peer, 0)
 		candidates, err := repo.CrossSpaceFieldCandidates(ctx, actor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{Limit: 1})
 		must(t, err)
-		if len(candidates.Items) != 1 || candidates.Items[0].ID != otherProjectPeer.ID || candidates.NextCursor != "" {
+		if len(candidates.Items) != 0 || candidates.NextCursor != "" {
 			t.Fatalf("disabled create-form candidates must be filtered before pagination: %+v", candidates)
 		}
 		links, err := repo.ListCrossSpaceRecordLinks(ctx, actor, target.ID, peer.ID, store.CrossSpaceLinkQueryInput{})
@@ -185,10 +175,9 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 
 	sourceRevision := adopt(source, 1, publish(source, true))
 	lookup(editor, source, anchor, 0)
-	lookup(editor, sibling, otherProjectPeer, 0)
 	_, err = repo.CrossSpaceFieldCandidates(ctx, editor, source.ID, "bug", "delivery", store.CrossSpaceFieldCandidateQueryInput{})
 	requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-	_, err = repo.CreateCrossSpaceRecordLink(ctx, editor, sibling.ID, otherProjectPeer.ID, store.CreateCrossSpaceRecordLinkInput{
+	_, err = repo.CreateCrossSpaceRecordLink(ctx, editor, target.ID, alternate.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: source.ID, TargetRecordID: anchor.ID,
 	})
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
@@ -197,7 +186,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	adopt(target, targetRevision, publish(target, false))
 	lookup(editor, source, anchor, 0)
 	adopt(source, sourceRevision, publish(source, false))
-	lookup(editor, source, anchor, 3)
+	lookup(editor, source, anchor, 2)
 	resumed, err := doLink(app, alternate, nil)
 	must(t, err)
 	if resumed.ID == link.ID || resumed.TargetRecordID != alternate.ID {

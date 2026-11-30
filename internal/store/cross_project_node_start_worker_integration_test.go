@@ -20,9 +20,8 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		result, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		result, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}
@@ -56,16 +55,15 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 		Nodes: []store.SpaceWorkflowNode{{ID: automaticID, Name: "自动接收交付", Completion: "automatic"}},
 	}
 	receivingRelease := publishAccessPolicyRelease(t, repo, actor, receivingSpace.ID, receivingConfig)
-	receivingProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "依赖启动联动接收项目", SpaceID: receivingSpace.ID, SpaceReleaseRevision: receivingRelease.Revision,
-	})
+	receivingProject, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "依赖启动联动接收项目", SpaceID: receivingSpace.ID}, receivingRelease.Revision)
 	must(t, err)
 	receivingRecord, err := repo.CreateRecord(ctx, actor, receivingProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, actor, space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "实施启动联动", ReverseName: "实施来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: receivingSpace.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: receivingSpace.ID, ProjectID: receivingProject.ID, TypeID: "delivery", WorkflowIDs: []string{workflowID}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, actor, receivingSpace.ID, relation.ID, relation.Revision)

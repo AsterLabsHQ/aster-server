@@ -49,11 +49,11 @@ func requireDeliverablePublication(ctx context.Context, access recordAccess, rev
 	if record.OwnerID == "" && !record.HasNodeFlow {
 		return nil
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
-	if err != nil || release == nil {
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(release.Configuration.Types, func(kind SpaceType) bool {
+	if slices.ContainsFunc(definition.Types, func(kind SpaceType) bool {
 		return kind.ID == record.TypeID && kind.IsTask && kind.PlanDeliverables != nil && matches(kind.PlanDeliverables)
 	}) {
 		return requireRecordSchedulePublication(ctx, access, record)

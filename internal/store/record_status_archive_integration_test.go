@@ -49,7 +49,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	first := publish(definition)
+	_ = publish(definition)
 	const open, closed = "open", "closed"
 	create := func(title string) store.Record {
 		t.Helper()
@@ -62,17 +62,12 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	pinned := create("沿用归档状态的旧工作项")
 	child, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
 	must(t, err)
-	assertProjectDefinitionOwner(t, pinned.DefinitionSource, project.ID)
 
 	// The new definition disables auto-archive and changes the current action policy.
 	definition.Workflows[0].Statuses[1].ArchiveOnEnter = false
 	definition.Types[0].ActionPolicy.Archive = &store.WorkItemActionRule{RoleIDs: []string{"developer"}}
-	second := publish(definition)
+	_ = publish(definition)
 	fresh := create("使用取消自动归档的新工作项")
-	assertProjectDefinitionOwner(t, fresh.DefinitionSource, project.ID)
-	if pinned.DefinitionSource.ProjectRevision != first.Revision || fresh.DefinitionSource.ProjectRevision != second.Revision {
-		t.Fatalf("fixture did not create records pinned to different definition releases: old=%+v new=%+v", pinned.DefinitionSource, fresh.DefinitionSource)
-	}
 	changeStatus := func(actor store.Principal, record store.Record, to string) (store.Record, error) {
 		t.Helper()
 		return repo.UpdateRecord(ctx, actor, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &to})
@@ -137,8 +132,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 
 	archived, err := changeStatus(developer, pinned, closed)
 	must(t, err)
-	if archived.Status != closed || archived.Revision != pinned.Revision+1 || archived.ArchivedAt == nil ||
-		archived.DefinitionSource == nil || archived.DefinitionSource.ProjectRevision != first.Revision {
+	if archived.Status != closed || archived.Revision != pinned.Revision+1 || archived.ArchivedAt == nil {
 		t.Fatalf("transition did not archive in the same revision using the pinned definition: %+v", archived)
 	}
 	assertArchiveTransitionEvents(t, db, owner, project.ID, archived, open, developer.MemberID)
@@ -153,8 +147,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 
 	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, false)
 	must(t, err)
-	if restored.Status != closed || restored.ArchivedAt != nil || restored.Revision != archived.Revision+1 ||
-		restored.DefinitionSource == nil || restored.DefinitionSource.ProjectRevision != first.Revision {
+	if restored.Status != closed || restored.ArchivedAt != nil || restored.Revision != archived.Revision+1 {
 		t.Fatalf("restore changed status, the pinned workflow, or unrelated state: %+v", restored)
 	}
 	beforeNoop := snapshot(restored.ID)
@@ -196,7 +189,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 			Transitions: []store.SpaceWorkflowTransition{{From: open, To: review}, {From: review, To: closed}},
 		}},
 	})
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "自动化归档", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "自动化归档", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, owner, project)
 	createRule := func(ruleID, typeID string) {

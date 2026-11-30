@@ -31,6 +31,8 @@ type ProjectDefinitionPublishPreview struct {
 }
 
 type projectDefinitionPublication struct {
+	// invalid is the draft's own validation failure. Other issues are conflicts with the project.
+	invalid           error
 	previous          ProjectConfig
 	next              ProjectConfig
 	roleDefaultLimits map[string]int
@@ -62,8 +64,8 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	var alreadyPublished bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_definition_releases
-		WHERE (tenant_id, project_id, draft_revision) = ($1, $2, $3))`, scope.args(draft.Revision)...).
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_config_revisions
+		WHERE (tenant_id, project_id, definition_draft_revision) = ($1, $2, $3))`, scope.args(draft.Revision)...).
 		Scan(&alreadyPublished); err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
@@ -124,7 +126,7 @@ func staleProjectDefinitionPreview() error {
 }
 
 func (preview *ProjectDefinitionPublishPreview) check(err error, location TemplatePublicationLocation) error {
-	if err == nil || preview == nil {
+	if err == nil {
 		return err
 	}
 	problem, ok := templatePublicationProblem(err)
@@ -165,7 +167,7 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 	definitionErr := validateSpacePublicationInScope(ctx, scope.tx, scope.tenant, spaceID, draft.Configuration)
 	if definitionErr != nil {
 		primary, problem := templatePublicationProblem(definitionErr)
-		if preview == nil || !problem {
+		if !problem {
 			return plan, definitionErr
 		}
 		var diagnosticErr error
@@ -188,67 +190,52 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 			}
 		}
 	}
-	if err := preview.check(scope.checkProjectDefinitionLinkScope(ctx, spaceID, draft.Configuration), TemplatePublicationLocation{}); err != nil {
+	if err := preview.check(scope.checkProjectDefinitionLinkScope(ctx, draft.Configuration), TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
 	previous, err := readConfig(ctx, scope.tx, scope.tenant, scope.project, draft.BaseProjectRevision)
 	if err != nil {
 		return plan, err
 	}
-	prior, err := loadAdoptedSpaceRelease(ctx, scope.tx, scope.tenant, scope.project, previous.Revision)
+	prior, err := loadProjectDefinition(ctx, scope.tx, scope.tenant, scope.project, previous.Revision)
 	if err != nil {
 		return plan, err
 	}
-	if preview != nil {
-		var baseline SpaceConfiguration
-		var ambiguousFields map[string]bool
-		if prior != nil {
-			baseline = prior.Configuration
-		} else {
-			baseline, ambiguousFields, err = projectDefinitionLegacyBaseline(scope.tenant, scope.project, previous)
-			if err != nil {
-				return plan, err
-			}
-		}
-		preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, baseline, draft.Configuration, ambiguousFields)
-		if err != nil || definitionErr != nil {
-			return plan, err
-		}
+	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, prior, draft.Configuration, nil)
+	if err != nil || definitionErr != nil {
+		plan.invalid = definitionErr
+		return plan, err
 	}
 	revision := previous.Revision + 1
-	target := SpaceRelease{Configuration: draft.Configuration, TemplateDefinitionSource: projectDefinitionSource(scope.project, revision)}
-	next := materializeProjectRelease(target)
+	target := draft.Configuration
+	next := materializeProjectDefinition(target)
 	next.Revision, next.Modules, next.RecordNumberSeries = revision, previous.Modules, previous.RecordNumberSeries
 	next.AutomationTemplates = previous.AutomationTemplates
 	next.TaskTemplates, err = materializeTaskTemplateResources(previous.TaskTemplates, &draft.Configuration, true)
 	if err != nil {
 		return plan, preview.check(err, TemplatePublicationLocation{})
 	}
-	next, err = normalizeConfigWithCatalog(next, next.managedDefinitions(), &draft.Configuration)
+	next, err = normalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
 		return plan, preview.check(err, TemplatePublicationLocation{})
 	}
 	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: projectRoleDefaultKeyLimits(&target)}
-	plan.crossSpaceFields, err = (projectReleaseScope{configScope: scope, spaceID: spaceID}).planCrossSpaceFieldAdoption(ctx, &target)
+	plan.crossSpaceFields, err = scope.planCrossSpaceFieldAdoption(ctx, target)
 	if err := preview.check(err, TemplatePublicationLocation{}); err != nil {
 		return plan, err
 	}
-	return plan, scope.checkProjectDefinitionPublication(ctx, plan, prior, &target, preview)
+	return plan, scope.checkProjectDefinitionPublication(ctx, plan, &prior, &target, preview)
 }
 
 func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, plan projectDefinitionPublication,
-	prior, target *SpaceRelease, preview *ProjectDefinitionPublishPreview) error {
+	prior, target *SpaceConfiguration, preview *ProjectDefinitionPublishPreview) error {
 	previous, next := plan.previous, plan.next
 	checks := []func() error{
 		func() error { return scope.checkCompatibility(ctx, previous, next) },
 		func() error { return scope.checkModuleDefaultViews(ctx, previous, next) },
-		func() error {
-			return (projectReleaseScope{configScope: scope}).checkAdoptionViews(ctx, previous, next, prior, target)
-		},
-		func() error { return validateTaskTemplateCreateForms(target.Configuration, next.TaskTemplates) },
-		func() error {
-			return validateAutomationTemplates(next.AutomationTemplates, next.Types, &target.Configuration)
-		},
+		func() error { return scope.checkDefinitionViews(ctx, previous, next, prior, target) },
+		func() error { return validateTaskTemplateCreateForms(*target, next.TaskTemplates) },
+		func() error { return validateAutomationTemplates(next.AutomationTemplates, next.Types, target) },
 	}
 	for _, check := range checks {
 		if err := preview.check(check(), TemplatePublicationLocation{}); err != nil {
@@ -260,4 +247,31 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 		return err
 	}
 	return preview.check(checkProjectRoleDefaultAdoption(bindings, plan.roleDefaultLimits), TemplatePublicationLocation{})
+}
+
+// checkDefinitionViews keeps the project's shared views valid: a definition change may not break
+// a view that the current definition supports.
+func (scope configScope) checkDefinitionViews(ctx context.Context, previous, next ProjectConfig, prior, target *SpaceConfiguration) error {
+	views, err := queryRows(ctx, scope.tx, scanView, `SELECT id, revision, settings FROM project_views
+		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND deleted_at IS NULL
+		ORDER BY id`, scope.args()...)
+	if err != nil || len(views) == 0 {
+		return err
+	}
+	oldCatalog, err := readViewCatalogAtRelease(ctx, scope.tx, scope.tenant, scope.project, views,
+		indexBy(previous.Types, func(kind Type) string { return kind.ID }), prior)
+	if err != nil {
+		return err
+	}
+	nextCatalog, err := readViewCatalogAtRelease(ctx, scope.tx, scope.tenant, scope.project, views,
+		indexBy(next.Types, func(kind Type) string { return kind.ID }), target)
+	if err != nil {
+		return err
+	}
+	for _, view := range views {
+		if oldCatalog.validate(view.ViewInput) == nil && nextCatalog.validate(view.ViewInput) != nil {
+			return conflict("project_view_incompatible_with_definition", "新配置会使项目视图「"+view.Name+"」失效，请先修复该视图")
+		}
+	}
+	return nil
 }

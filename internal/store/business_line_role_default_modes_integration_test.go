@@ -37,49 +37,19 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	directory := writeDirectory(0)
 	configuration := businessLineRoleDefaultModesTestConfiguration()
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "父子业务线角色模板", SpaceID: source.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "父子业务线角色模板", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration,
 	})
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
 	must(t, err)
-	targetDraft, err := repo.SpaceDraft(ctx, admin, target.ID)
+	release := publishAccessPolicyRelease(t, repo, admin, target.ID, configuration)
+	dev := "developer"
 	must(t, err)
-	importInput := store.SpaceTemplateImportInput{
-		SourceTemplateID: template.ID, SourceTemplateRevision: published.Revision, ExpectedDraftRevision: targetDraft.Revision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "issue"}, {Kind: "type", ID: "task"}},
-		Renames: []store.SpaceTemplateImportRename{{
-			SpaceDefinitionRef: store.SpaceDefinitionRef{Kind: "role", ID: "developer"},
-			TargetKey:          "delivery-team", TargetName: "交付协作者",
-		}},
-	}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, admin, target.ID, importInput)
-	must(t, err)
-	if !importPreview.CanImport {
-		t.Fatalf("the target could not import the types and roles: %+v", importPreview)
-	}
-	dev := ""
-	for _, item := range importPreview.Items {
-		if item.Kind == "role" && item.ID == "developer" {
-			dev = item.TargetID
-		}
-	}
-	if dev == "" || dev == "developer" {
-		t.Fatalf("expected import to remap the developer role: %+v", importPreview.Items)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, admin, target.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	for _, kind := range imported.Types {
-		if kind.RoleDefaultBusinessLineModes[dev] != "union" || kind.RoleDefaultBusinessLineModes["developer"] != "" {
-			t.Fatalf("the role policy kept the source role ID after import: %+v", kind)
-		}
-	}
-	release, err := repo.PublishSpaceDraft(ctx, admin, target.ID, imported.Revision)
-	must(t, err)
-	input := store.CreateProjectInput{Name: "父子业务线协作项目", SpaceID: target.ID, SpaceReleaseRevision: release.Revision}
+	input := definitionProjectInput(t, repo, admin, "父子业务线协作项目", target.ID, release.Revision)
 	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
 	must(t, err)
 	if !preview.CanCreate || preview.Dependencies.BusinessLineRouting == nil ||
@@ -87,7 +57,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 		t.Fatalf("project preview omitted the destination role rule aliases: %+v", preview)
 	}
 	input.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, input)
+	project, err := createProjectFromDefinition(ctx, repo, admin, input, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{editor.MemberID, "zhou"} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, memberID, "editor")
@@ -99,7 +69,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 		ID: "delivery-pack", Name: "交付工序", ParentTypeID: "issue",
 		Items: []store.TaskTemplateItem{{ID: "deliver", TypeID: "task", Title: "交付验收"}},
 	}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, projectConfig)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(projectConfig))
 	must(t, err)
 	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, admin, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

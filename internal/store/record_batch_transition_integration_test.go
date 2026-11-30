@@ -106,10 +106,8 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		TypeID: "delivery", Title: "流程节点负责状态", RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	assertProjectDefinitionOwner(t, old.DefinitionSource, project.ID)
-	assertProjectDefinitionOwner(t, fresh.DefinitionSource, project.ID)
-	if old.DefinitionSource.ProjectRevision != oldConfig.Revision || fresh.DefinitionSource.ProjectRevision != config.Revision || !node.HasNodeFlow {
-		t.Fatalf("fixture failed to use distinct workflow pins and a node flow: old=%+v fresh=%+v node=%+v", old.DefinitionSource, fresh.DefinitionSource, node)
+	if !node.HasNodeFlow {
+		t.Fatalf("fixture failed to use distinct workflow pins and a node flow: old=%+v fresh=%+v node=%+v", old, fresh, node)
 	}
 
 	const headerKey = "Idempotency-Key"
@@ -261,8 +259,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	}{{archived, oldConfig.Revision, privateOld}, {current, config.Revision, privateNew}} {
 		var evidence string
 		must(t, json.Unmarshal(result.row.Values["evidence"], &evidence))
-		if result.row.Status != target || result.row.WorkflowID != workflow || result.row.DefinitionSource == nil ||
-			result.row.DefinitionSource.ProjectRevision != result.revision || evidence != result.evidence {
+		if result.row.Status != target || result.row.WorkflowID != workflow || evidence != result.evidence {
 			t.Fatalf("batch lost row-specific form value or workflow pin: %+v", result.row)
 		}
 	}

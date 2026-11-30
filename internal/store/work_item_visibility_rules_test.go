@@ -31,7 +31,7 @@ func TestVisibilityRuleDraftAndPublication(t *testing.T) {
 	if err := validateSpacePublication(draft); err != nil {
 		t.Fatalf("valid rule could not be published: %v", err)
 	}
-	compiled := materializeProjectRelease(SpaceRelease{Configuration: draft})
+	compiled := materializeProjectDefinition(draft)
 	compiled.Types[0].VisibilityRules[0].Conditions[0].Value[1] = 'R'
 	if string(draft.Types[0].VisibilityRules[0].Conditions[0].Value) != `"restricted"` {
 		t.Fatal("compiling a project exposed a mutable alias into the release")
@@ -53,15 +53,13 @@ func TestVisibilityRulesComponentRemapAndRedaction(t *testing.T) {
 	if got := component.Definition.(SpaceType).VisibilityRules[0].Conditions[0].FieldID; got != "imported-priority" {
 		t.Fatalf("component import rewrote the binding but left the visibility condition on %q", got)
 	}
-	contents := projectTemplateContents{release: &SpaceRelease{Configuration: SpaceConfiguration{Types: []SpaceType{source}}}}
-	for _, ids := range copyTemplateSpaceGroupReferences(&contents) {
-		*ids = remappedTemplateSpaceGroupIDs(*ids, map[string]string{"old-group": "new-group"})
-	}
-	if !slices.Equal(contents.release.Configuration.Types[0].VisibilityRules[0].GroupIDs, []string{"new-group"}) ||
+	contents := projectTemplateContents{definition: SpaceConfiguration{Types: []SpaceType{source}}}
+	remapProjectDefinitionGroups(&contents.definition, map[string]string{"old-group": "new-group"})
+	if !slices.Equal(contents.definition.Types[0].VisibilityRules[0].GroupIDs, []string{"new-group"}) ||
 		!slices.Equal(source.VisibilityRules[0].GroupIDs, []string{"old-group"}) {
 		t.Fatal("copy group mapping missed the rule or mutated its source")
 	}
-	contents.config = materializeProjectRelease(*contents.release)
+	contents.config = materializeProjectDefinition(contents.definition)
 	preview, definition, _ := contents.preview(false)
 	if len(preview.Types[0].VisibilityRules) != 0 || len(definition.Types[0].VisibilityRules) != 0 || len(source.VisibilityRules) != 1 {
 		t.Fatal("member template preview returned rule authoring configuration or modified its source")
@@ -99,7 +97,7 @@ func TestWorkItemVisibilityManagerAudienceValidation(t *testing.T) {
 	if err := validateSpacePublication(draft); err != nil {
 		t.Fatal(err)
 	}
-	project := materializeProjectRelease(SpaceRelease{Configuration: draft})
+	project := materializeProjectDefinition(draft)
 	project.Types[0].VisibilityRules[0].ManagersOf[0].Scope = "chain"
 	if draft.Types[0].VisibilityRules[0].ManagersOf[0] != creator {
 		t.Fatal("materialized visibility rules share selectors with the source release")
@@ -168,7 +166,7 @@ func TestRelatedParticipantTemplateImportAndSync(t *testing.T) {
 	root := SpaceDefinitionRef{Kind: spaceDefinitionType, ID: "bug"}
 	relation := SpaceDefinitionRef{Kind: spaceDefinitionRelation, ID: "parent"}
 	rename := SpaceTemplateImportRename{SpaceDefinitionRef: relation, TargetName: "Imported parent"}
-	merged, imported, items, err := planSpaceTemplateImport(source, target, []SpaceDefinitionRef{root}, []SpaceTemplateImportRename{rename})
+	merged, imported, _, err := planDefinitionImport(source, target, []SpaceDefinitionRef{root}, []SpaceTemplateImportRename{rename})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,21 +186,11 @@ func TestRelatedParticipantTemplateImportAndSync(t *testing.T) {
 	}
 	checkMapping(merged)
 	checkMapping(imported)
-	mappings, claims := syncPlanTestInitialState(t, items, rename)
-	source.Types[0].VisibilityRules[0].Name = "Updated inherited access"
-	synchronized, _, _, _, err := planSpaceTemplateSync(source, merged, []SpaceDefinitionRef{root}, mappings, claims, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkMapping(synchronized)
-	if synchronized.Types[0].VisibilityRules[0].Name != "Updated inherited access" {
-		t.Fatal("synchronization omitted updated rule definition")
-	}
-	cloned := materializeProjectRelease(SpaceRelease{Configuration: source})
+	cloned := materializeProjectDefinition(source)
 	cloned.Types[0].VisibilityRules[0].RelatedParticipants[0].RoleIDs[0] = "changed"
 	selector := source.Types[0].VisibilityRules[0].RelatedParticipants[0]
 	if selector.RelationID != relation.ID || !slices.Equal(selector.RoleIDs, []string{"owner"}) {
-		t.Fatal("import, sync or release materialization changed the source selector")
+		t.Fatal("import or materialization changed the source selector")
 	}
 }
 

@@ -47,7 +47,7 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 		Forms: []store.SpaceForm{makeForm("request-detail", "request", "outbound", filter), makeForm("issue-detail", "issue", "inbound", nil)},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "关联候选", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联候选", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -137,11 +137,11 @@ func TestRecordLinkCandidatesOnPostgres(t *testing.T) {
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
 	_, err = repo.ListRecordLinkCandidates(ctx, app, project.ID, anchor.ID, store.RecordLinkCandidateQuery{ViewID: query.ViewID, SourceID: sourceID})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	changedDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	changedDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	changedDraft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Name = "待跟踪新版本"
 	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, changedDraft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, page.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
 	_, err = repo.ListRecordLinkCandidates(ctx, editor, project.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
@@ -187,7 +187,7 @@ func TestAdjustableRecordLinkCandidatesOnPostgres(t *testing.T) {
 		}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "可调整关联候选", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "可调整关联候选", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

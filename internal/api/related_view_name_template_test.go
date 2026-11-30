@@ -37,7 +37,6 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 		`"nameTemplate":[{"recordTitle":true}]` + `,"NameTemplate":[{"fieldId":"episode"}]`,
 		`"nameTemplate":[` + strings.Repeat(`{"recordTitle":true},`, 12) + `{"recordTitle":true}]`,
 	}
-	space := &spaceTestStore{}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
 	for _, route := range []struct {
@@ -46,8 +45,6 @@ func TestRelatedViewNameTemplateConfigurationRoutes(t *testing.T) {
 		body       func(string) string
 		saved      func() *store.SpaceConfiguration
 	}{
-		{"space", "/open/v1/spaces/sp/configuration/draft", space, definition,
-			func() *store.SpaceConfiguration { return &space.draft }},
 		{"template", "/open/v1/templates/tpl/draft", template, func(parts string) string {
 			return `{"name":"制作","draftRevision":1,"spaceConfiguration":` + definition(parts) + `}`
 		}, func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},

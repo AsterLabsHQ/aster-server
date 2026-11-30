@@ -103,18 +103,16 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	var detailConfig *SpaceConfiguration
 	var detailType SpaceType
 	if input.Values != nil || form != nil {
-		release, err := loadAdoptedSpaceRelease(ctx, tx, tenantID, projectID, revision)
+		definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
 			return nil, nil, err
 		}
-		if release != nil {
-			kind, err := configuredSpaceType(release.Configuration, before.TypeID)
-			if err != nil {
-				return nil, nil, err
-			}
-			currentFields = spaceTypeFields(release.Configuration, kind)
-			detailConfig, detailType = &release.Configuration, kind
+		kind, err := configuredSpaceType(definition, before.TypeID)
+		if err != nil {
+			return nil, nil, err
 		}
+		currentFields = spaceTypeFields(definition, kind)
+		detailConfig, detailType = &definition, kind
 	}
 	scope := configScope{tx: tx, tenant: tenantID, project: projectID}
 	if err := scope.checkUnavailableAttachmentSubmission(ctx, before, currentFields, input, form); err != nil {

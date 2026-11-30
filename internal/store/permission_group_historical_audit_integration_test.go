@@ -45,7 +45,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	}
 	definition.Forms[0].Fields = append(definition.Forms[0].Fields, store.SpaceFormField{FieldID: "memo"})
 	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "可迁移审计项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "可迁移审计项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")
@@ -69,11 +69,11 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	archived := create(map[string]json.RawMessage{"phase": value, "phase_two": value})
 	adopt := func(previous int64, update func(*store.SpaceConfiguration)) store.ProjectConfig {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+		draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 		must(t, err)
 		update(&draft)
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, previous, release.Revision)
+		adopted, err := adoptDefinition(ctx, repo, owner, project.ID, previous, release.Revision)
 		must(t, err)
 		return adopted
 	}
@@ -301,7 +301,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	definition.Forms = definition.Forms[:1]
 	definition.Forms[0].Fields = []store.SpaceFormField{{FieldID: "evidence", Required: true}}
 	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "节点表单历史项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "节点表单历史项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
@@ -310,7 +310,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Types[0].FieldBindings[1].ReadGroupIDs = nil
 	for i := range draft.Fields {
@@ -319,7 +319,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 		}
 	}
 	second := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, config.Revision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	const answer = `"node-only audit evidence"`
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "intake", store.RecordNodeActionInput{

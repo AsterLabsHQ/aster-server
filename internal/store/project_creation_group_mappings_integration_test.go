@@ -30,7 +30,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := sampleSpaceConfiguration()
@@ -104,13 +104,11 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.CreateProject(ctx, owner, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
-	var projectCount, mappingCount int
-	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM projects WHERE tenant_id=$1 AND space_id=$2),
-		(SELECT count(*) FROM project_permission_group_mappings WHERE tenant_id=$1)`, owner.TenantID, space.ID).
-		Scan(&projectCount, &mappingCount))
-	if projectCount != 0 || mappingCount != 0 {
-		t.Fatalf("rejected create or preview wrote state: %d projects, %d mappings", projectCount, mappingCount)
+	var projectCount int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE tenant_id=$1 AND space_id=$2`, owner.TenantID, space.ID).
+		Scan(&projectCount))
+	if projectCount != 0 {
+		t.Fatalf("rejected create or preview wrote %d projects", projectCount)
 	}
 
 	request := input

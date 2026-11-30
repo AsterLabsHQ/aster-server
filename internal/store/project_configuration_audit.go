@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-type ProjectConfigurationAuditQuery = SpaceConfigurationAuditQuery
+type ProjectConfigurationAuditQuery = SpaceAuditQuery
 
 type ProjectConfigurationAuditEntry struct {
-	ID         string                          `json:"id"`
-	Type       string                          `json:"type"`
-	OccurredAt time.Time                       `json:"occurredAt"`
-	Actor      SpaceConfigurationAuditActor    `json:"actor"`
-	Resource   SpaceConfigurationAuditResource `json:"resource"`
+	ID         string             `json:"id"`
+	Type       string             `json:"type"`
+	OccurredAt time.Time          `json:"occurredAt"`
+	Actor      SpaceAuditActor    `json:"actor"`
+	Resource   SpaceAuditResource `json:"resource"`
 }
 
 type ProjectConfigurationAuditPage struct {
@@ -112,13 +112,13 @@ func (s *Store) ProjectConfigurationAuditEvent(ctx context.Context, actor Princi
 }
 
 func normalizeProjectConfigurationAuditQuery(query ProjectConfigurationAuditQuery) (ProjectConfigurationAuditQuery, error) {
-	normalized, err := normalizeSpaceConfigurationAuditQuery(query)
+	normalized, err := normalizeSpaceAuditQuery(query)
 	var domain *Error
 	if errors.As(err, &domain) {
 		switch domain.Code {
-		case "invalid_space_configuration_audit_filter":
+		case "invalid_space_audit_filter":
 			return ProjectConfigurationAuditQuery{}, invalid("invalid_project_configuration_audit_filter", domain.Message)
-		case "invalid_space_configuration_audit_time_range":
+		case "invalid_space_audit_time_range":
 			return ProjectConfigurationAuditQuery{}, invalid("invalid_project_configuration_audit_time_range", domain.Message)
 		}
 	}
@@ -132,7 +132,7 @@ func projectConfigurationAuditEventMissing() error {
 func projectConfigurationAuditCursorScope(actor Principal, projectID string, query ProjectConfigurationAuditQuery) string {
 	// Share normalized filters with space audit while keeping both cursor
 	// domains distinct, even if a legacy project and its space share an ID.
-	filterScope := spaceConfigurationAuditCursorScope(actor, projectID, query)
+	filterScope := spaceAuditCursorScope(actor, projectID, query)
 	digest := sha256.Sum256([]byte("project_configuration_audit\x00" + filterScope))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }

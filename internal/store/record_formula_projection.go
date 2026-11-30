@@ -278,14 +278,12 @@ func (access recordAccess) formulaRollupDefinitions(ctx context.Context) (map[st
 		access.actor.TenantID, access.projectID).Scan(&revision); err != nil {
 		return nil, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
 	if err != nil {
 		return nil, err
 	}
 	definitions := make(map[string]SpaceRollup)
-	if release != nil {
-		definitions = indexBy(release.Configuration.Rollups, func(rollup SpaceRollup) string { return rollup.ID })
-	}
+	definitions = indexBy(definition.Rollups, func(rollup SpaceRollup) string { return rollup.ID })
 	if cache != nil {
 		cache.rollups = definitions
 	}

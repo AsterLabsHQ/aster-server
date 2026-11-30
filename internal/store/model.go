@@ -20,7 +20,6 @@ type Principal struct {
 	AppTokenDigest             [32]byte `json:"-"`
 	automation                 *automationPrincipal
 	crossSpaceSync             *crossSpaceSyncAuthority
-	spaceTemplateSyncLinkID    string
 	crossProjectNodeStart      bool
 	deliverableAutomaticNode   bool
 	crossSpacePrerequisiteWake bool
@@ -118,28 +117,26 @@ type Relation struct {
 }
 
 type Record struct {
-	ID                      string                           `json:"id"`
-	DisplayCode             string                           `json:"displayCode,omitempty"`
-	TypeID                  string                           `json:"typeId"`
-	BusinessLineID          string                           `json:"businessLineId,omitempty"`
-	Title                   string                           `json:"title"`
-	Status                  string                           `json:"status"`
-	Values                  map[string]json.RawMessage       `json:"values"`
-	Revision                int64                            `json:"revision"`
-	OwnerID                 string                           `json:"ownerId,omitempty"`
-	AssigneeIDs             []string                         `json:"assigneeIds"`
-	PredecessorIDs          []string                         `json:"predecessorIds,omitempty"`
-	Workflow                *Workflow                        `json:"workflow,omitempty"`
-	Schedule                *Schedule                        `json:"schedule,omitempty"`
-	ArchivedAt              *time.Time                       `json:"archivedAt,omitempty"`
-	WorkflowID              string                           `json:"workflowId,omitempty"`
-	SpaceReleaseRevision    int64                            `json:"spaceReleaseRevision,omitempty"`
-	DefinitionSource        *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	RoleAssignments         map[string][]string              `json:"roleAssignments,omitempty"`
-	FlowTransitions         []RecordFlowTransition           `json:"flowTransitions,omitempty"`
-	RoleDefinitions         []SpaceRole                      `json:"roleDefinitions,omitempty"`
-	HasNodeFlow             bool                             `json:"hasNodeFlow,omitempty"`
-	TaskTemplateApplication *CreatedTaskTemplateApplication  `json:"taskTemplateApplication,omitempty"`
+	ID                      string                          `json:"id"`
+	DisplayCode             string                          `json:"displayCode,omitempty"`
+	TypeID                  string                          `json:"typeId"`
+	BusinessLineID          string                          `json:"businessLineId,omitempty"`
+	Title                   string                          `json:"title"`
+	Status                  string                          `json:"status"`
+	Values                  map[string]json.RawMessage      `json:"values"`
+	Revision                int64                           `json:"revision"`
+	OwnerID                 string                          `json:"ownerId,omitempty"`
+	AssigneeIDs             []string                        `json:"assigneeIds"`
+	PredecessorIDs          []string                        `json:"predecessorIds,omitempty"`
+	Workflow                *Workflow                       `json:"workflow,omitempty"`
+	Schedule                *Schedule                       `json:"schedule,omitempty"`
+	ArchivedAt              *time.Time                      `json:"archivedAt,omitempty"`
+	WorkflowID              string                          `json:"workflowId,omitempty"`
+	RoleAssignments         map[string][]string             `json:"roleAssignments,omitempty"`
+	FlowTransitions         []RecordFlowTransition          `json:"flowTransitions,omitempty"`
+	RoleDefinitions         []SpaceRole                     `json:"roleDefinitions,omitempty"`
+	HasNodeFlow             bool                            `json:"hasNodeFlow,omitempty"`
+	TaskTemplateApplication *CreatedTaskTemplateApplication `json:"taskTemplateApplication,omitempty"`
 	inactiveRoleIDs         []string
 	recoveredRevision       int64
 }
@@ -156,18 +153,17 @@ type Link struct {
 }
 
 type Workspace struct {
-	Project                 Project                          `json:"project"`
-	Role                    string                           `json:"role"`
-	ConfigRevision          int64                            `json:"configRevision,omitempty"`
-	Types                   []Type                           `json:"types"`
-	Modules                 []Module                         `json:"modules"`
-	Relations               []Relation                       `json:"relations"`
-	Records                 []Record                         `json:"records"`
-	Members                 []Member                         `json:"members"`
-	Links                   []Link                           `json:"links"`
-	SpaceRelease            *SpaceRelease                    `json:"spaceRelease,omitempty"`
-	DefinitionSource        *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	DefinitionConfiguration *SpaceConfiguration              `json:"definitionConfiguration,omitempty"`
+	Project        Project    `json:"project"`
+	Role           string     `json:"role"`
+	ConfigRevision int64      `json:"configRevision,omitempty"`
+	Types          []Type     `json:"types"`
+	Modules        []Module   `json:"modules"`
+	Relations      []Relation `json:"relations"`
+	Records        []Record   `json:"records"`
+	Members        []Member   `json:"members"`
+	Links          []Link     `json:"links"`
+	// Definition is the project's own definition at ConfigRevision.
+	Definition *SpaceConfiguration `json:"definition,omitempty"`
 }
 
 type CreateRecordInput struct {

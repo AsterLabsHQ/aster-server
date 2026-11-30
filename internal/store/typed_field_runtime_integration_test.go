@@ -41,7 +41,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 		Statuses:    []store.WorkflowStatus{{ID: "intended", Name: "预备", Category: "todo"}, {ID: "passed", Name: "通过", Category: "done"}},
 		Transitions: []store.SpaceWorkflowTransition{{From: "intended", To: "passed", FormID: "status-form"}}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "类型字段运行时", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型字段运行时", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, id := range []string{removedMember, reader.MemberID} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, id, "editor")
@@ -190,7 +190,7 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *store.Store, admin s
 		{ID: "contact", Key: "contact", Name: "联系人", Kind: "member"},
 		{ID: "labels", Key: "labels", Name: "标签", Kind: "multi_select", Options: []store.Option{{ID: "tag", Label: "Tag"}}},
 	}}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"zhou"`), "labels": json.RawMessage(`["tag"]`),
@@ -234,7 +234,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		Statuses:    []store.WorkflowStatus{{ID: "pending", Name: "待处理", Category: "todo"}, {ID: "passed", Name: "已通过", Category: "done"}},
 		Transitions: []store.SpaceWorkflowTransition{{From: "pending", To: "passed", FormID: "status-form"}}})
 	first := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "固定表单兼容", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "固定表单兼容", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, "zhou", "editor")
 	must(t, err)
@@ -246,7 +246,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		return record
 	}
 	node, status, retired := create("delivery-flow"), create("status-flow"), create("delivery-flow")
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Fields {
 		field := &draft.Fields[i]
@@ -260,7 +260,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		}
 	}
 	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, second.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	for _, record := range []*store.Record{&node, &status, &retired} {
 		*record, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision,
@@ -306,14 +306,14 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 		})
 	}
 	// The remaining old node form has no live field kind after unbinding.
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool { return binding.FieldID == "old-staff" })
 	for i := range draft.Forms {
 		draft.Forms[i].Fields = slices.DeleteFunc(draft.Forms[i].Fields, func(field store.SpaceFormField) bool { return field.FieldID == "old-staff" })
 	}
 	third := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, adopted.Revision, third.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, adopted.Revision, third.Revision)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, retired.ID, "intake", store.RecordNodeActionInput{
 		Revision: retired.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},

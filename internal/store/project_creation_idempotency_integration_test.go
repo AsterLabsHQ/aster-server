@@ -98,31 +98,27 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *store.St
 	must(t, err)
 	draft := sampleSpaceConfiguration()
 	draft.Revision = 1
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	direct := store.CreateProjectInput{Name: "从空间发布版本建项", SpaceID: space.ID, SpaceReleaseRevision: release.Revision, IdempotencyKey: "release-source"}
+	direct := store.CreateProjectInput{Name: "从空间发布版本建项", SpaceID: space.ID, IdempotencyKey: "release-source"}
 	project := create(owner, direct)
 	if create(owner, direct) != project {
 		t.Fatal("release creation did not replay")
 	}
 	draft.Types[0].Name = "版本二缺陷"
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	secondRelease, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	newRelease := direct
-	newRelease.SpaceReleaseRevision = secondRelease.Revision
-	_, err = repo.CreateProject(ctx, owner, newRelease)
-	requireSpaceError(t, err, http.StatusConflict, "idempotency_conflict")
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
 	must(t, err)
 	fromTemplate := store.CreateProjectInput{Name: "从项目模板建项", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-source"}
 	copy := create(owner, fromTemplate)
 	config, err := repo.Config(ctx, owner, copy.ID)
 	must(t, err)
-	if create(owner, fromTemplate) != copy || config.SpaceReleaseRevision != release.Revision {
+	if create(owner, fromTemplate) != copy {
 		t.Fatalf("template replay lost its pinned version: %+v", config)
 	}
 	fromTemplate.TemplateID = "blank"

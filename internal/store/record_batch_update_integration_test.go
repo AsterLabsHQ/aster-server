@@ -41,7 +41,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		Relations: []store.Relation{{ID: "anchor", Name: "权限来源", ReverseName: "授权对象", SourceTypeID: "linked", TargetTypeID: "linked"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "批量修改验收项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量修改验收项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, ordinary} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")

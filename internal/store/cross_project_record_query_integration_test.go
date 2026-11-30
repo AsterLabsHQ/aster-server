@@ -31,11 +31,11 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 			draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 		}
 		draft.Types[1].Visibility = "participants"
-		draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -130,16 +130,16 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	if len(result.Items) != 1 || result.Items[0].ID != secondKeep.ID || len(result.Items[0].Values) != 0 {
 		t.Fatalf("hidden value contributed to a filter or projection: %+v", result)
 	}
-	draft, err := repo.SpaceDraft(ctx, admin, first.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, first.SpaceID)
 	must(t, err)
 	draft.Fields[1].Name = "第二版验证意见"
-	draft, err = repo.SaveSpaceDraft(ctx, admin, first.SpaceID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, first.SpaceID, draft)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, first.SpaceID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, first.SpaceID, draft.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, first.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, first.ID, config.Revision, release.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, first.ID, config.Revision, release.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, request)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

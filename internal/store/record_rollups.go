@@ -51,17 +51,17 @@ func (s *Store) RecordRollups(ctx context.Context, actor Principal, projectID, r
 		return RecordRollups{}, err
 	}
 	result := RecordRollups{RecordID: recordID, ConfigRevision: revision, Items: []RecordRollupItem{}}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return RecordRollups{}, err
 	}
-	if release != nil && len(release.Configuration.Rollups) != 0 {
+	if len(definition.Rollups) != 0 {
 		// Fast indexed paths still receive large cost estimates when planner statistics are stale.
 		// Skip per-statement JIT compilation on this request-oriented path.
 		if _, err := tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
 			return RecordRollups{}, err
 		}
-		for _, definition := range release.Configuration.Rollups {
+		for _, definition := range definition.Rollups {
 			if definition.SourceTypeID != sourceTypeID {
 				continue
 			}

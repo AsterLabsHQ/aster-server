@@ -28,9 +28,8 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	must(t, err)
 	config := store.SpaceConfiguration{Revision: 1, Types: []store.SpaceType{{ID: "issue", Key: "issue", Name: "事项"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, source.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "来源视图项目", SpaceID: source.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "来源视图项目", SpaceID: source.ID}, release.Revision)
 	must(t, err)
 	portable := &store.BusinessLineFilter{RoutingKeys: []string{"review"}, IncludeDescendants: true, IncludeUnassigned: true}
 	shared, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
@@ -56,7 +55,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	}
 
 	destination, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "目标空间的审批模板", SpaceID: target.ID, IndependentDefinitions: true, DraftOnly: true,
+		Name: "目标空间的审批模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
 	selection := store.ProjectTemplateImportInput{

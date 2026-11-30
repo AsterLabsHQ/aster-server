@@ -35,7 +35,7 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
 	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{Relations: []store.SpacePlanDeliverableRelation{{RelationID: relationID, Direction: "outbound"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "计划交付物项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "计划交付物项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")

@@ -26,13 +26,13 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 		{ID: "downstream", Name: "交付工作", Contexts: []string{"detail"}, WorkflowIDs: []string{"regular"}},
 		{ID: "any-flow", Name: "通用工作", Contexts: []string{"create"}},
 	}
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "使用关联字段", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "使用关联字段", SpaceID: space.ID}, release.Revision)
 	must(t, err)
-	other, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "独立项目映射", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	other, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "独立项目映射", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -41,10 +41,18 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 
 	limit := 1
 	input := store.CreateCrossSpaceRelationInput{Name: "交付对象", ReverseName: "来源对象", TargetMax: &limit,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, TypeID: "requirement"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "requirement"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	}
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, peer.SpaceID, input)
+	must(t, err)
+	// The other project in the space needs its own relation: an endpoint applies to one project.
+	otherInput := input
+	otherInput.Name, otherInput.ReverseName = "其他项目交付对象", "其他项目来源对象"
+	otherInput.Target.ProjectID = other.ID
+	otherRelation, err := repo.CreateCrossSpaceRelation(ctx, admin, peer.SpaceID, otherInput)
+	must(t, err)
+	otherRelation, err = repo.AcceptCrossSpaceRelation(ctx, admin, space.ID, otherRelation.ID, otherRelation.Revision)
 	must(t, err)
 	makeBinding := func(field string) store.ProjectCrossSpaceFieldBinding {
 		return store.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: field, RelationID: relation.ID}
@@ -87,19 +95,19 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 
 	draft.Types[0].CrossSpaceFields[0].WorkflowIDs = nil
 	broadened := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, broadened.Revision)
+	preview, err := previewDefinition(ctx, repo, admin, project.ID, broadened.Revision)
 	must(t, err)
 	if len(preview.Issues) != 1 || preview.Issues[0].Code != "cross_space_field_binding_incompatible" {
 		t.Fatalf("workflow broadening did not block incompatible grant: %+v", preview)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, saved.ConfigRevision, broadened.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, broadened.Revision)
 	requireDomainError(t, err, http.StatusConflict, "cross_space_field_binding_incompatible")
 
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].CrossSpaceFields = draft.Types[0].CrossSpaceFields[1:]
 	withoutField := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, saved.ConfigRevision, withoutField.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, withoutField.Revision)
 	must(t, err)
 	current, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
 	must(t, err)
@@ -120,11 +128,11 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	defer revocation.Rollback()
 	var blocker int
 	must(t, revocation.QueryRowContext(overlap, `UPDATE cross_space_relations SET state = 'revoked', revision = revision + 1
-		WHERE tenant_id = $1 AND id = $2 RETURNING pg_backend_pid()`, admin.TenantID, relation.ID).Scan(&blocker))
+		WHERE tenant_id = $1 AND id = $2 RETURNING pg_backend_pid()`, admin.TenantID, otherRelation.ID).Scan(&blocker))
 	result := make(chan error, 1)
 	go func() {
 		_, err := repo.ReplaceProjectCrossSpaceFieldBindings(overlap, admin, other.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: 0, Bindings: []store.ProjectCrossSpaceFieldBinding{makeBinding("upstream")},
+			ExpectedRevision: 0, Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "upstream", RelationID: otherRelation.ID}},
 		})
 		result <- err
 	}()
@@ -156,96 +164,5 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	if separate.Revision != 0 || len(separate.Bindings) != 0 || len(separate.Options) != 0 {
 		t.Fatalf("binding save committed after losing authorization: %+v", separate)
-	}
-}
-
-func TestProjectTemplateCrossSpaceFieldBindingUpgradeOnPostgres(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-	defer cancel()
-	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
-	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "独立模板空间")
-	must(t, err)
-	peer := createLinkTestProject(t, repo, owner, "独立模板关联目标")
-	definition := sampleSpaceConfiguration()
-	definition.Revision = 1
-	definition.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{
-		{ID: "external", Name: "交付", Contexts: []string{"create", "detail"}},
-	}
-	native := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	nativeProject, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "原生项目", SpaceID: space.ID, SpaceReleaseRevision: native.Revision,
-	})
-	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "独立模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
-	})
-	must(t, err)
-	publish := func(revision int64) store.ProjectTemplateRelease {
-		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-			Name: template.Name, DraftRevision: revision, SpaceConfiguration: &definition,
-		})
-		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
-		must(t, err)
-		return release
-	}
-	first := publish(1)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "独立模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
-	})
-	must(t, err)
-	grant, err := repo.CreateCrossSpaceRelation(ctx, owner, space.ID, store.CreateCrossSpaceRelationInput{
-		Name: "交付", ReverseName: "上游",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TemplateID: template.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, TypeID: "requirement"},
-	})
-	must(t, err)
-	_, err = repo.AcceptCrossSpaceRelation(ctx, owner, peer.SpaceID, grant.ID, grant.Revision)
-	must(t, err)
-	binding := store.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "external", RelationID: grant.ID}
-	nativeBindings, err := repo.ProjectCrossSpaceFieldBindings(ctx, owner, nativeProject.ID)
-	must(t, err)
-	if len(nativeBindings.Fields) != 1 || len(nativeBindings.Options) != 0 {
-		t.Fatalf("project using same type ID from another definition family saw relation: %+v", nativeBindings)
-	}
-	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, owner, nativeProject.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []store.ProjectCrossSpaceFieldBinding{binding},
-	})
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_binding")
-	saved, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, owner, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []store.ProjectCrossSpaceFieldBinding{binding},
-	})
-	must(t, err)
-	definition.Types[0].CrossSpaceFields = nil
-	second := publish(first.DraftRevision)
-	upgrade := store.ProjectTemplateUpgradeInput{
-		TemplateRevision: second.Revision, ExpectedRevision: saved.ConfigRevision, Sections: []string{"spaceConfiguration"},
-	}
-	preview, err := repo.PreviewProjectTemplateUpgrade(ctx, owner, project.ID, upgrade)
-	must(t, err)
-	if !preview.CanApply {
-		t.Fatalf("expected removable mapping on upgrade: %+v", preview)
-	}
-	cleared, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, owner, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-		ExpectedRevision: saved.Revision, Bindings: []store.ProjectCrossSpaceFieldBinding{},
-	})
-	must(t, err)
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, owner, project.ID, upgrade, preview.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "stale_template_upgrade_preview")
-	rebound, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, owner, project.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-		ExpectedRevision: cleared.Revision, Bindings: []store.ProjectCrossSpaceFieldBinding{binding},
-	})
-	must(t, err)
-	preview, err = repo.PreviewProjectTemplateUpgrade(ctx, owner, project.ID, upgrade)
-	must(t, err)
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, owner, project.ID, upgrade, preview.PreviewHash)
-	must(t, err)
-	after, err := repo.ProjectCrossSpaceFieldBindings(ctx, owner, project.ID)
-	must(t, err)
-	if len(after.Bindings) != 0 || len(after.Fields) != 0 || after.Revision != rebound.Revision+1 {
-		t.Fatalf("template upgrade left obsolete mapping: %+v", after)
 	}
 }

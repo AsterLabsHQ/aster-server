@@ -28,7 +28,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 			{ID: "private", Key: "private", Name: "仅参与者可见", Visibility: "participants"},
 		},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评论的权限和生命周期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评论的权限和生命周期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []struct {
 		actor store.Principal

@@ -68,7 +68,7 @@ func (f crossScopeCauseFixture) release(t *testing.T, name string) (string, int6
 
 func (f crossScopeCauseFixture) project(t *testing.T, spaceID string, revision int64, name string) store.Project {
 	t.Helper()
-	project, err := f.CreateProject(t.Context(), f.owner, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: revision})
+	project, err := createProjectFromDefinition(t.Context(), f.Store, f.owner, store.CreateProjectInput{Name: name, SpaceID: spaceID}, revision)
 	must(t, err)
 	return project
 }
@@ -452,8 +452,8 @@ func TestAutomationCausationFromCrossSpacePrerequisiteOnPostgres(t *testing.T) {
 	const direction = store.CrossSpaceSyncSourceToTarget
 	relation, err := f.CreateCrossSpaceRelation(ctx, f.owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "部署依赖", ReverseName: "外部部署",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: causeTaskKind, WorkflowIDs: []string{causeTaskFlow}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: causeReviewKind, WorkflowIDs: []string{causeReviewFlow}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: causeTaskKind, WorkflowIDs: []string{causeTaskFlow}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: causeReviewKind, WorkflowIDs: []string{causeReviewFlow}},
 	})
 	must(t, err)
 	relation, err = f.AcceptCrossSpaceRelation(ctx, f.owner, target.SpaceID, relation.ID, relation.Revision)

@@ -58,7 +58,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
 	project := func(name string) store.Project {
 		t.Helper()
-		value, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		value, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, value.ID, author.MemberID, "editor")
 		must(t, err)

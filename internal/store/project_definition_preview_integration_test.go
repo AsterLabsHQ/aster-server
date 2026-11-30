@@ -28,7 +28,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -73,7 +73,7 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 		t.Helper()
 		var values [4]int
 		must(t, db.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM project_definition_releases WHERE tenant_id=$1 AND project_id=$2),
+			(SELECT count(*) FROM project_config_revisions WHERE tenant_id=$1 AND project_id=$2 AND definition_draft_revision IS NOT NULL),
 			(SELECT count(*) FROM project_config_revisions WHERE tenant_id=$1 AND project_id=$2),
 			(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND project_id=$2),
 			(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2)`, owner.TenantID, target.ID).
@@ -189,7 +189,6 @@ func TestProjectDefinitionDraftPreviewOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_project_definition_preview")
 	published, err := repo.PublishProjectDefinitionDraft(ctx, owner, target.ID, publication)
 	must(t, err)
-	assertProjectDefinitionOwner(t, published.DefinitionSource, target.ID)
 	if published.Revision != input.BaseProjectRevision+1 {
 		t.Fatalf("successful publication did not advance the config revision once: %+v", published)
 	}
@@ -222,13 +221,13 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, owner, "项目定义预检问题")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, nodeFlowConfiguration())
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "待修复项目定义", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "待修复项目定义", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, owner, "外部依赖项目")
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "现有空间关系", ReverseName: "来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "delivery"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "delivery"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
@@ -251,15 +250,15 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
 	preview, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, input)
 	must(t, err)
-	if preview.CanPublish || preview.IssuesTruncated || preview.PreviewHash != "" || len(preview.Issues) < 2 {
-		t.Fatalf("blocked preview should return independent issues and no usable digest: %+v", preview)
+	if preview.CanPublish || preview.IssuesTruncated || preview.PreviewHash != "" || len(preview.Issues) == 0 {
+		t.Fatalf("blocked preview should return its issues and no usable digest: %+v", preview)
 	}
 	codes := make([]string, 0, len(preview.Issues))
 	for _, issue := range preview.Issues {
 		codes = append(codes, issue.Code)
 	}
-	if !slices.Contains(codes, "project_definition_cross_space_in_use") || !slices.Contains(codes, "immutable_type_key") {
-		t.Fatalf("preview omitted cross-space or immutable-key blocker: %+v", preview.Issues)
+	if !slices.Contains(codes, "immutable_type_key") {
+		t.Fatalf("preview omitted the immutable-key blocker: %+v", preview.Issues)
 	}
 	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{Revision: input.Revision, BaseProjectRevision: input.BaseProjectRevision})
 	var actual *store.Error
@@ -268,77 +267,10 @@ func TestProjectDefinitionDraftPreviewReportsBlockersOnPostgres(t *testing.T) {
 	}
 	var releases, events int
 	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM project_definition_releases WHERE tenant_id=$1 AND project_id=$2),
+		(SELECT count(*) FROM project_config_revisions WHERE tenant_id=$1 AND project_id=$2 AND definition_draft_revision IS NOT NULL),
 		(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND project_id=$2 AND event_type='project.config_published')`,
 		owner.TenantID, project.ID).Scan(&releases, &events))
 	if releases != 0 || events != 0 {
 		t.Fatalf("blocked preview or publication wrote releases (%d) or events (%d)", releases, events)
 	}
-}
-
-func TestProjectDefinitionPreviewResolvesLegacyFieldKeyCollisionOnPostgres(t *testing.T) {
-	ctx := t.Context()
-	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
-	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "修复历史字段键冲突"})
-	must(t, err)
-	legacy, err := repo.Config(ctx, owner, project.ID)
-	must(t, err)
-	legacy.Types = []store.Type{
-		{ID: "brief", Key: "brief", Name: "简报", Fields: []store.Field{{ID: "brief-note", Key: "shared-note", Name: "简报备注", Kind: "text"}}},
-		{ID: "task", Key: "task", Name: "任务"},
-	}
-	legacy, err = repo.PublishConfig(ctx, owner, project.ID, legacy)
-	must(t, err)
-	compatible, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
-	must(t, err)
-	for index, kind := range legacy.Types {
-		if kind.ID == "task" {
-			legacy.Types[index].Fields = []store.Field{{ID: "task-note", Key: "shared-note", Name: "任务备注", Kind: "text"}}
-		}
-	}
-	legacy, err = repo.PublishConfig(ctx, owner, project.ID, legacy)
-	must(t, err)
-	_, err = repo.ProjectDefinitionDraft(ctx, owner, project.ID)
-	requireDomainError(t, err, http.StatusConflict, "space_import_field_conflict")
-
-	create := func(typeID, title string) store.Record {
-		t.Helper()
-		item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
-		must(t, err)
-		return item
-	}
-	create("brief", "不受影响的简报")
-	create("task", "运行中的任务")
-	archived := create("task", "已归档任务")
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, true)
-	must(t, err)
-
-	draft, err := repo.SaveProjectDefinitionDraft(ctx, owner, project.ID, store.SaveProjectDefinitionDraftInput{
-		Revision: compatible.Revision, BaseProjectRevision: legacy.Revision, Configuration: compatible.Configuration,
-	})
-	must(t, err)
-	input := store.PreviewProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision}
-	preview, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, input)
-	must(t, err)
-	if !preview.CanPublish || len(preview.PreviewHash) != 64 || len(preview.Issues) != 0 {
-		t.Fatalf("resolving draft was blocked by the conflicting legacy baseline: %+v", preview)
-	}
-	if !slices.ContainsFunc(preview.Changes, func(change store.ProjectDefinitionPublishChange) bool {
-		return change.Kind == "field" && change.ID == "task-note" && change.Action == "removed"
-	}) || slices.ContainsFunc(preview.Changes, func(change store.ProjectDefinitionPublishChange) bool {
-		return change.Kind == "field" && change.ID == "brief-note"
-	}) {
-		t.Fatalf("preview used the duplicate key instead of the actual field IDs: %+v", preview.Changes)
-	}
-	if len(preview.AffectedTypes) != 1 || preview.AffectedTypes[0].TypeID != "task" ||
-		preview.AffectedTypes[0].ActiveRecordCount != 1 || preview.AffectedTypes[0].ArchivedRecordCount != 1 {
-		t.Fatalf("preview reported the wrong record counts for the affected type: %+v", preview.AffectedTypes)
-	}
-	published, err := repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
-		Revision: input.Revision, BaseProjectRevision: input.BaseProjectRevision, PreviewHash: preview.PreviewHash,
-	})
-	must(t, err)
-	assertProjectDefinitionOwner(t, published.DefinitionSource, project.ID)
 }

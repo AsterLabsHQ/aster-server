@@ -31,7 +31,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		config.Types = append(config.Types, store.SpaceType{ID: "open-task", Key: "open-task", Name: "公开任务", IsTask: true},
 			store.SpaceType{ID: "private-task", Key: "private-task", Name: "内部任务", IsTask: true, Visibility: "participants"})
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
 		must(t, err)

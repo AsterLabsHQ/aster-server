@@ -55,14 +55,13 @@ var subscriptionEventTypes = map[string]struct {
 	fields      []string
 }{
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
-	"project.space_release_adopted":        {"项目已采用新的配置版本，请重新读取当前配置。", []string{"projectRevision"}},
-	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "spaceReleaseRevision", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "businessLineId", "displayCode"}},
+	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode"}},
 	recordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
 	recordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
 	recordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
 	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
 	"work_item.status_changed":             {"工作项从一个状态流转到另一个状态。", []string{"previousStatus", "status"}},
-	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "spaceReleaseRevision", "previousStatus", "status", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
+	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "previousStatus", "status", "projectRevision"}},
 	"work_item.archived":                   {"工作项归档。", []string{"archivedAt"}},
 	"work_item.restored":                   {"已归档的工作项恢复。", []string{"previousArchivedAt"}},
 	recordDeletedEvent:                     {"工作项已移入回收站。", []string{"deletedAt"}},
@@ -71,10 +70,10 @@ var subscriptionEventTypes = map[string]struct {
 	"work_item.unlinked":                   {"两个可见工作项解除关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
 	"work_item.cross_space_unlinked":       {"两个空间的工作项解除关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
-	"work_item.node_activated":             {"节点进入可处理的一轮。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision"}},
-	"work_item.node_confirmed":             {"具备执行权限的成员提交节点确认。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "completed", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "conclusionId", "conclusionRevised", "conclusionBlocked"}},
-	"work_item.node_completed":             {"节点满足完成规则或按业务线授权显式确认，并确定后续路径。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "selectedSuccessorIds", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"}},
-	"work_item.node_returned":              {"节点退回到允许的上游节点，目标轮次在满足启动条件后开始。", []string{"nodeId", "attempt", "workflowId", "spaceReleaseRevision", "targetNodeId", "targetAttempt", "definitionTemplateId", "definitionTemplateRevision", "definitionProjectRevision", "delegated"}},
+	"work_item.node_activated":             {"节点进入可处理的一轮。", []string{"nodeId", "attempt", "workflowId"}},
+	"work_item.node_confirmed":             {"具备执行权限的成员提交节点确认。", []string{"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"}},
+	"work_item.node_completed":             {"节点满足完成规则或按业务线授权显式确认，并确定后续路径。", []string{"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"}},
+	"work_item.node_returned":              {"节点退回到允许的上游节点，目标轮次在满足启动条件后开始。", []string{"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"}},
 	recordNodeAssigneesChangedEvent:        {"节点的独立负责人名单已更新。", []string{"nodeId", "workflowId"}},
 	"work_item.node_confirmations_revoked": {"项目成员或流程角色变更后，撤销尚在进行的节点确认。", []string{"attempts"}},
 }
@@ -98,51 +97,47 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	kind    eventFieldKind
 	example string
 }{
-	"revision":                   {eventInteger, `2`},
-	"projectRevision":            {eventInteger, `3`},
-	"typeId":                     {eventIdentifier, `"delivery"`},
-	"businessLineId":             {eventIdentifier, `"studio"`},
-	"displayCode":                {eventDisplayCode, `"REQ-1042"`},
-	"previousBusinessLineId":     {eventNullableIdentifier, `null`},
-	"roleIds":                    {eventIdentifiers, `["reviewer"]`},
-	"activatedRoleIds":           {eventIdentifiers, `["advisor"]`},
-	"deactivatedRoleIds":         {eventIdentifiers, `["reviewer"]`},
-	"ownerId":                    {eventIdentifier, `"work-item-123"`},
-	"relationId":                 {eventIdentifier, `"implements"`},
-	"sourceId":                   {eventIdentifier, `"requirement-123"`},
-	"targetId":                   {eventIdentifier, `"task-456"`},
-	"sourceProjectId":            {eventIdentifier, `"planning"`},
-	"sourceRecordId":             {eventIdentifier, `"shot-123"`},
-	"targetProjectId":            {eventIdentifier, `"production"`},
-	"targetRecordId":             {eventIdentifier, `"asset-456"`},
-	"workflowId":                 {eventIdentifier, `"delivery-flow"`},
-	"spaceReleaseRevision":       {eventInteger, `3`},
-	"definitionTemplateId":       {eventIdentifier, `"delivery-template"`},
-	"definitionTemplateRevision": {eventInteger, `2`},
-	"definitionProjectRevision":  {eventInteger, `4`},
-	"titleChanged":               {eventBoolean, `true`},
-	"fieldIds":                   {eventIdentifiers, `["priority"]`},
-	"previousStatus":             {eventIdentifier, `"in_progress"`},
-	"status":                     {eventIdentifier, `"completed"`},
-	"archivedAt":                 {eventTimestamp, `"2026-10-20T15:30:00Z"`},
-	"previousArchivedAt":         {eventTimestamp, `"2026-10-20T15:30:00Z"`},
-	"deletedAt":                  {eventTimestamp, `"2026-10-20T15:30:00Z"`},
-	"previousDeletedAt":          {eventTimestamp, `"2026-10-20T15:30:00Z"`},
-	"nodeId":                     {eventIdentifier, `"review"`},
-	"attempt":                    {eventInteger, `1`},
-	"completed":                  {eventBoolean, `true`},
-	"confirmationOverridden":     {eventBoolean, `true`},
-	"completionTrigger":          {eventIdentifier, `"deliverables"`},
-	"delegated":                  {eventBoolean, `true`},
-	"selectedSuccessorIds":       {eventIdentifiers, `["ship"]`},
-	"targetNodeId":               {eventIdentifier, `"build"`},
-	"targetAttempt":              {eventInteger, `2`},
-	"attempts":                   {eventAttempts, `[{"nodeId":"review","attempt":1}]`},
-	"conclusionId":               {eventIdentifier, `"go"`},
-	"conclusionOutcome":          {eventIdentifier, `"passed"`},
-	"conclusionSource":           {eventIdentifier, `"rule"`},
-	"conclusionRevised":          {eventBoolean, `true`},
-	"conclusionBlocked":          {eventBoolean, `true`},
+	"revision":               {eventInteger, `2`},
+	"projectRevision":        {eventInteger, `3`},
+	"typeId":                 {eventIdentifier, `"delivery"`},
+	"businessLineId":         {eventIdentifier, `"studio"`},
+	"displayCode":            {eventDisplayCode, `"REQ-1042"`},
+	"previousBusinessLineId": {eventNullableIdentifier, `null`},
+	"roleIds":                {eventIdentifiers, `["reviewer"]`},
+	"activatedRoleIds":       {eventIdentifiers, `["advisor"]`},
+	"deactivatedRoleIds":     {eventIdentifiers, `["reviewer"]`},
+	"ownerId":                {eventIdentifier, `"work-item-123"`},
+	"relationId":             {eventIdentifier, `"implements"`},
+	"sourceId":               {eventIdentifier, `"requirement-123"`},
+	"targetId":               {eventIdentifier, `"task-456"`},
+	"sourceProjectId":        {eventIdentifier, `"planning"`},
+	"sourceRecordId":         {eventIdentifier, `"shot-123"`},
+	"targetProjectId":        {eventIdentifier, `"production"`},
+	"targetRecordId":         {eventIdentifier, `"asset-456"`},
+	"workflowId":             {eventIdentifier, `"delivery-flow"`},
+	"titleChanged":           {eventBoolean, `true`},
+	"fieldIds":               {eventIdentifiers, `["priority"]`},
+	"previousStatus":         {eventIdentifier, `"in_progress"`},
+	"status":                 {eventIdentifier, `"completed"`},
+	"archivedAt":             {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousArchivedAt":     {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"deletedAt":              {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousDeletedAt":      {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"nodeId":                 {eventIdentifier, `"review"`},
+	"attempt":                {eventInteger, `1`},
+	"completed":              {eventBoolean, `true`},
+	"confirmationOverridden": {eventBoolean, `true`},
+	"completionTrigger":      {eventIdentifier, `"deliverables"`},
+	"delegated":              {eventBoolean, `true`},
+	"selectedSuccessorIds":   {eventIdentifiers, `["ship"]`},
+	"targetNodeId":           {eventIdentifier, `"build"`},
+	"targetAttempt":          {eventInteger, `2`},
+	"attempts":               {eventAttempts, `[{"nodeId":"review","attempt":1}]`},
+	"conclusionId":           {eventIdentifier, `"go"`},
+	"conclusionOutcome":      {eventIdentifier, `"passed"`},
+	"conclusionSource":       {eventIdentifier, `"rule"`},
+	"conclusionRevised":      {eventBoolean, `true`},
+	"conclusionBlocked":      {eventBoolean, `true`},
 }
 
 func EventCatalog() []EventType {
@@ -155,11 +150,6 @@ func EventCatalog() []EventType {
 			spec := subscriptionEventFieldSpecs[field]
 			properties[field] = subscriptionEventFieldSchema(subscriptionEventFieldKind(eventType, field))
 			example[field] = json.RawMessage(spec.example)
-		}
-		if _, exampleUsesSpaceRelease := example["spaceReleaseRevision"]; exampleUsesSpaceRelease {
-			delete(example, "definitionTemplateId")
-			delete(example, "definitionTemplateRevision")
-			delete(example, "definitionProjectRevision")
 		}
 		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
@@ -198,8 +188,6 @@ func projectConfigEventRevisionField(eventType string) string {
 	switch eventType {
 	case "project.config_published":
 		return "revision"
-	case "project.space_release_adopted":
-		return "projectRevision"
 	default:
 		return ""
 	}

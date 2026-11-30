@@ -182,13 +182,11 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 	if action.Kind == "create_record" || (!executing && action.Kind == automationTransitionStatus) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
 			collectionFiltersNeedWorkflows(trigger.Collection))) {
-		release, err := loadAdoptedSpaceRelease(ctx, tx, tenantID, projectID, configRevision)
+		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, configRevision)
 		if err != nil {
 			return err
 		}
-		if release != nil {
-			definition = &release.Configuration
-		}
+		definition = &loaded
 	}
 	kinds := indexBy(types, func(kind Type) string { return kind.ID })
 	if !executing {

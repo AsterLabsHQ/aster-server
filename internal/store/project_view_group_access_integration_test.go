@@ -57,7 +57,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	}
 	definitions.Types = append(definitions.Types, store.SpaceType{ID: "private-type", Key: "private-type", Name: "机密工作项", ReadGroupIDs: []string{typeGroup.ID}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "项目共享视图", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "项目共享视图", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{collaborator, reader, outsider} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
@@ -92,7 +92,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	config.Modules = append(config.Modules, store.Module{ID: "team-review", TypeID: "gate", Name: "团队评审入口", DefaultViewID: view.ID})
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	assertModule := func(actor store.Principal, want bool) {
 		t.Helper()

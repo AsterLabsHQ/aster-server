@@ -33,12 +33,14 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	canonical := sampleSpaceConfiguration()
 	canonical.Revision = 1
 	canonical.Types[1].ReadGroupIDs = []string{group.ID}
-	draft, err := repo.SaveSpaceDraft(ctx, sourceAdmin, source.ID, canonical)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, sourceAdmin, source.ID, canonical)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, sourceAdmin, source.ID, draft.Revision)
+	sourceRelease, err := publishSpaceDefinition(ctx, repo, sourceAdmin, source.ID, draft.Revision)
+	must(t, err)
+	sourceProject, err := createProjectFromDefinition(ctx, repo, sourceAdmin, store.CreateProjectInput{Name: "需求项目", SpaceID: source.ID}, sourceRelease.Revision)
 	must(t, err)
 	identity, err := repo.CreateTemplate(ctx, targetAdmin, store.CreateTemplateInput{
-		Name: "独立交付模板", SpaceID: target.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "独立交付模板", SpaceID: target.ID, DraftOnly: true,
 	})
 	must(t, err)
 	independent := sampleSpaceConfiguration()
@@ -47,14 +49,19 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 		Name: identity.Name, DraftRevision: 1, SpaceConfiguration: &independent,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, templateDraft.DraftRevision)
+	identityRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, templateDraft.DraftRevision)
+	must(t, err)
+	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "交付项目", SpaceID: target.ID,
+		TemplateID: identity.ID, TemplateRevision: identityRelease.Revision})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, targetAdmin, targetProject.ID, sourceAdmin.MemberID, "viewer")
 	must(t, err)
 
 	limit := 2
 	input := store.CreateCrossSpaceRelationInput{
 		Name: "  交付缺陷  ", ReverseName: "所属需求", SourceMax: &limit,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "requirement"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, TemplateID: identity.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "requirement"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 	}
 	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
@@ -65,10 +72,6 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	wrongFlow := input
 	wrongFlow.Target.WorkflowIDs = []string{"unknown"}
 	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, wrongFlow)
-	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
-	wrongFamily := input
-	wrongFamily.Target.TemplateID = ""
-	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, wrongFamily)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	_, err = db.ExecContext(ctx, `INSERT INTO tenants (id,name) VALUES ('outside-relation-tenant','另一组织');
 		INSERT INTO spaces (tenant_id,id,name) VALUES ('outside-relation-tenant','outside-relation-space','另一空间')`)
@@ -81,7 +84,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	relation, err := repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
 	must(t, err)
 	if relation.State != "pending" || relation.Revision != 1 || relation.Name != "交付缺陷" ||
-		relation.Target.TemplateID != identity.ID || !slices.Equal(relation.Target.WorkflowIDs, []string{"hotfix", "regular"}) {
+		!slices.Equal(relation.Target.WorkflowIDs, []string{"hotfix", "regular"}) {
 		t.Fatalf("incorrect proposed relation: %+v", relation)
 	}
 	_, err = repo.CreateCrossSpaceRelation(ctx, sourceAdmin, source.ID, input)
@@ -100,15 +103,15 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{"chen", sourceAdmin.MemberID, targetAdmin.MemberID},
 	})
 	must(t, err)
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT reject_cross_space_accept
-		CHECK (event_type <> 'space.cross_space_relation_accepted')`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_cross_space_accept
+		CHECK (event_type <> 'project.cross_space_relation_accepted') NOT VALID`)
 	must(t, err)
 	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, relation.Revision)
 	var enqueueError *pgconn.PgError
 	if !errors.As(err, &enqueueError) || enqueueError.ConstraintName != "reject_cross_space_accept" {
 		t.Fatalf("unexpected acceptance failure: %v", err)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT reject_cross_space_accept`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_cross_space_accept`)
 	must(t, err)
 	relations, err := repo.CrossSpaceRelations(ctx, targetAdmin, target.ID)
 	must(t, err)
@@ -130,12 +133,12 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.AcceptCrossSpaceRelation(ctx, targetAdmin, target.ID, relation.ID, revoked.Revision)
 	requireDomainError(t, err, http.StatusConflict, "invalid_cross_space_relation_state")
-	for _, side := range []string{source.ID, target.ID} {
+	for _, side := range []string{sourceProject.ID, targetProject.ID} {
 		var events, audits int
-		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox
-			WHERE tenant_id = $1 AND space_id = $2 AND payload->'resource'->>'id' = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&events))
-		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events
-			WHERE tenant_id = $1 AND space_id = $2 AND details->>'relationId' = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&audits))
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox
+			WHERE tenant_id = $1 AND project_id = $2 AND payload->'resource'->>'id' = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&events))
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events
+			WHERE tenant_id = $1 AND project_id = $2 AND resource_id = $3`, sourceAdmin.TenantID, side, relation.ID).Scan(&audits))
 		if events != 3 || audits != 3 {
 			t.Fatalf("unexpected audit and event counts for %s: %d %d", side, audits, events)
 		}

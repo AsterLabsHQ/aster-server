@@ -57,8 +57,8 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 	var allRecords, baselineRecords []expectedRecord
 	startingTime := time.Date(2025, time.February, 10, 0, 0, 0, 0, time.UTC)
 	for projectIndex := range projectCount {
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: fmt.Sprintf("规模项目 %02d", projectIndex),
-			SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: fmt.Sprintf("规模项目 %02d", projectIndex),
+			SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		role := "viewer"
 		if projectIndex%2 == 0 {

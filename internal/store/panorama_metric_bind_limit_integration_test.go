@@ -44,8 +44,8 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 		Columns: []store.PanoramaViewColumn{{ID: mappedRank, Name: "归一的级别"}}}
 	var matching []string
 	for p := range projectCount {
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: fmt.Sprintf("过滤来源项目 %d", p),
-			SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: fmt.Sprintf("过滤来源项目 %d", p),
+			SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for k, kind := range definition.Types {
 			viewInput.Sources = append(viewInput.Sources, store.PanoramaViewSource{ProjectID: project.ID, TypeID: kind.ID, Filter: filter(rank, 0)})

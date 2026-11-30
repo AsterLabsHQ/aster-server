@@ -25,7 +25,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	flow.Nodes[0].Restricted = true
 	config.Types = append(config.Types, store.SpaceType{ID: "step", Key: "step", Name: "工序", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工期计划", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工期计划", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

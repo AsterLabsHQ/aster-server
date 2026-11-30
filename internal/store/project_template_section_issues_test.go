@@ -7,11 +7,11 @@ import (
 )
 
 func TestCollectProjectTemplateSectionIssues(t *testing.T) {
-	release := &SpaceRelease{Configuration: SpaceConfiguration{Types: []SpaceType{
+	release := &SpaceConfiguration{Types: []SpaceType{
 		{ID: "parent", Key: "parent", Name: "父工作项"},
 		{ID: "child", Key: "child", Name: "工序", IsTask: true},
-	}}}
-	config := materializeProjectRelease(*release)
+	}}
+	config := materializeProjectDefinition(*release)
 	config.Modules = []Module{
 		{ID: "orphan", Name: "缺少类型", TypeID: "missing", DefaultViewID: "also-missing"},
 		{ID: "cascade", Name: "引用待修视图", TypeID: "parent", DefaultViewID: "bad-view"},
@@ -27,7 +27,7 @@ func TestCollectProjectTemplateSectionIssues(t *testing.T) {
 		}},
 	}
 	config.AutomationTemplates = []AutomationTemplate{{ID: "preset", Name: "缺少触发类型的自动化", Trigger: AutomationTrigger{EventType: "work_item.created", TypeID: "missing"}}}
-	contents := projectTemplateContents{config: config, release: release, independent: true, views: []ProjectTemplateSharedView{
+	contents := projectTemplateContents{config: config, definition: (*release), views: []ProjectTemplateSharedView{
 		{SourceID: "bad-view", ViewInput: ViewInput{Name: "无效视图模式", TypeID: "parent", Mode: "grid", Visibility: "shared"}},
 	}}
 	type expectation struct {

@@ -31,7 +31,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	})
 	makeProject := func(spaceID, name string, revision int64) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: spaceID}, revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 		must(t, err)
@@ -48,13 +48,13 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 		})
 		return makeProject(peer.ID, "交付-"+suffix, release.Revision), release.Configuration.Revision
 	}
-	left, peerDraft := makePeer("phase-a", "a", 1)
-	right, _ := makePeer("phase-b", "b", peerDraft)
+	// A relation connects two projects, so every candidate lives in the one peer project.
+	left, _ := makePeer("phase-a", "a", 1)
 	max := 2
 	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, main.ID, store.CreateCrossSpaceRelationInput{
 		Name: "关联交付", ReverseName: "需求来源", SourceMax: &max,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: main.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, TypeID: "delivery"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: main.ID, ProjectID: mainProject.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: left.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peer.ID, invitation.ID, invitation.Revision)
@@ -78,9 +78,9 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	}
 	anchor := create(mainProject, "bug", "需求", nil)
 	a := create(left, "delivery", "第一组结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
-	b := create(right, "delivery", "第二组结果", map[string]json.RawMessage{"phase-b": json.RawMessage(`"waiting-b"`)})
-	c := create(right, "delivery", "容量外结果", map[string]json.RawMessage{"phase-b": json.RawMessage(`"waiting-b"`)})
-	targets := []store.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: right.ID, RecordID: b.ID}}
+	b := create(left, "delivery", "第二组结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
+	c := create(left, "delivery", "容量外结果", map[string]json.RawMessage{"phase-a": json.RawMessage(`"waiting-a"`)})
+	targets := []store.RelatedViewAttachTarget{{ProjectID: left.ID, RecordID: a.ID}, {ProjectID: left.ID, RecordID: b.ID}}
 	guardFor := func() store.CrossSpaceRelatedViewGuard {
 		t.Helper()
 		page, err := repo.ListCrossSpaceLinkCandidates(ctx, editor, mainProject.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: sourceID})
@@ -114,13 +114,13 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	if plan.PreviewHash == "" || len(plan.Items) != 2 {
 		t.Fatalf("expected a complete confirmation preview: %+v", plan)
 	}
-	for i, field := range []string{"phase-a", "phase-b"} {
+	for i := range targets {
 		item := plan.Items[i]
 		if item.RelatedViewAttachTarget != targets[i] || len(item.Changes) != 1 {
 			t.Fatalf("wrong planned target or change set: %+v", item)
 		}
 		change := item.Changes[0]
-		if change.FieldID != field || change.BeforeLabel != "待确认" || change.AfterLabel != "可交付" || string(change.After) != `"ready-`+field[len(field)-1:]+`"` {
+		if change.FieldID != "phase-a" || change.BeforeLabel != "待确认" || change.AfterLabel != "可交付" || string(change.After) != `"ready-a"` {
 			t.Fatalf("portable filter did not map peer option labels to current IDs: %+v", change)
 		}
 	}
@@ -133,14 +133,14 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 			t.Fatalf("preview persisted a proposed change: %+v", record)
 		}
 	}
-	_, err = preview(guard, targets[0], targets[1], store.RelatedViewAttachTarget{ProjectID: right.ID, RecordID: c.ID})
+	_, err = preview(guard, targets[0], targets[1], store.RelatedViewAttachTarget{ProjectID: left.ID, RecordID: c.ID})
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	_, err = confirm(plan.PreviewHash, targets[1], targets[0])
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")
 	assertEffects(0, 0)
 
-	for _, value := range []string{"ready-b", "waiting-b"} {
-		bind(&store.CrossSpaceCandidateScope{FieldConditions: []store.CrossSpaceCandidateFieldCondition{{FieldID: "phase-b", Kind: "select", Operator: "eq", Value: value}}})
+	for _, value := range []string{"ready-a", "waiting-a"} {
+		bind(&store.CrossSpaceCandidateScope{FieldConditions: []store.CrossSpaceCandidateFieldCondition{{FieldID: "phase-a", Kind: "select", Operator: "eq", Value: value}}})
 		_, err = preview(guardFor(), targets[1])
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		assertEffects(0, 0)
@@ -150,7 +150,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	plan, err = preview(guard, targets...)
 	must(t, err)
 	title := "第二组更新结果"
-	_, err = repo.UpdateRecord(ctx, editor, right.ID, b.ID, store.UpdateRecordInput{Revision: b.Revision, Title: &title})
+	_, err = repo.UpdateRecord(ctx, editor, left.ID, b.ID, store.UpdateRecordInput{Revision: b.Revision, Title: &title})
 	must(t, err)
 	_, err = confirm(plan.PreviewHash, targets...)
 	requireDomainError(t, err, http.StatusConflict, "stale_related_view_attach_preview")

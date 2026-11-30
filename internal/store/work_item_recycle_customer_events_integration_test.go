@@ -37,9 +37,8 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -218,7 +217,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		t.Fatalf("expected another public tombstone event before policy changes: %+v", beforeTightening.Items)
 	}
 	leased := claim(beforeTightening.Items[0])
-	currentDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	currentDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range currentDraft.Types {
 		switch currentDraft.Types[i].ID {
@@ -229,7 +228,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		}
 	}
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, currentDraft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, nextRelease.Revision)
 	must(t, err)
 	if redacted := page(""); len(redacted.Items) != 0 {
 		t.Fatalf("policy change exposed private-at-write events or retained now-private events: %+v", redacted.Items)

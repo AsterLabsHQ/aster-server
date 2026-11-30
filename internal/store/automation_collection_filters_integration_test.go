@@ -38,9 +38,8 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		{FieldID: "evidence"}, {FieldID: "launch"}, {FieldID: "private_launch", ReadRoleIDs: []string{"qa"}},
 	}
 	firstRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "流程筛选验收", SpaceID: space.ID, SpaceReleaseRevision: firstRelease.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "流程筛选验收", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -207,7 +206,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		t.Fatal("fixture did not invalidate the previous completed review")
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Workflows {
 		flow := &draft.Workflows[i]
@@ -225,7 +224,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	secondRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, secondRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, secondRelease.Revision)
 	must(t, err)
 	fresh := createIssue("新流程版本重用了相同状态标识", day, true)
 	put("negative-v2-status", newRule("issue", "15:00", launch, map[string]any{

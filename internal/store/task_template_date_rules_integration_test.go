@@ -30,7 +30,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	templates := []store.TaskTemplate{{ID: "delivery-tasks", Name: "交付任务", ParentTypeID: "delivery", ParentWorkflowID: "delivery-flow", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "proof", Title: "准备材料", TypeID: "step", DurationWorkdays: &two, EstimateMinutes: &zero},
 			{ID: "notify", Title: "发布通知", TypeID: "step"}}, ScheduleRules: rules}}
-	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付项目模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true})
+	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "交付项目模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, projectTemplate.ID)
 	must(t, err)
@@ -90,7 +90,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 			published.TaskTemplates[0].ScheduleRules[index].OffsetWorkdays = 1
 		}
 	}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, published)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, published)
 	must(t, err)
 	latest := create("新版本项目工作项", nil)
 	if latest.TaskTemplateApplication == nil {

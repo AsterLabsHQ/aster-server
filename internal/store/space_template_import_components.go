@@ -405,3 +405,11 @@ func appendSpaceImportComponent(config *SpaceConfiguration, component spaceImpor
 		panic("unexpected space definition type")
 	}
 }
+
+func spaceSyncComponentIndex(components []spaceImportComponent) map[SpaceDefinitionRef]spaceImportComponent {
+	index := make(map[SpaceDefinitionRef]spaceImportComponent, len(components))
+	for _, component := range components {
+		index[component.Ref] = component
+	}
+	return index
+}

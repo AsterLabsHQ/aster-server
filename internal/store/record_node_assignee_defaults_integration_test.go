@@ -47,7 +47,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs = store.NodeAssigneeModeDirect, nil
 	graph.Nodes[4].AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsFirstMatch, Fallback: &store.NodeAssigneeDefaultSource{BindingKey: "normal"}}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	projectInput := store.CreateProjectInput{Name: "默认负责人项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision}
+	projectInput := definitionProjectInput(t, repo, owner, "默认负责人项目", space.ID, release.Revision)
 	preview, err := repo.PreviewProjectCreation(ctx, owner, projectInput)
 	must(t, err)
 	routing := preview.Dependencies.BusinessLineRouting
@@ -68,7 +68,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	projectConfig.TaskTemplates = []store.TaskTemplate{{ID: "delivery-pack", Name: "交付工序", ParentTypeID: "delivery",
 		Items: []store.TaskTemplateItem{{ID: "delivery-task", TypeID: "delivery", Title: "工序交付"}},
 	}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectConfig)
+	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(projectConfig))
 	must(t, err)
 	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

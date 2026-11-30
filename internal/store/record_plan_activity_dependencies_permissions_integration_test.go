@@ -22,7 +22,7 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 	flow.Nodes[1].Restricted = true
 	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{PublishRoleIDs: []string{"lead", "developer"}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "受限节点发布", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "受限节点发布", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{publisher, assignee} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")

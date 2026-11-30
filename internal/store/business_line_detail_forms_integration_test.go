@@ -33,29 +33,16 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	directory, err := repo.ReplaceSpaceBusinessLines(ctx, admin, target.ID, store.ReplaceBusinessLineDirectoryInput{Items: lines})
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "业务线详情表单模板", SpaceID: source.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "业务线详情表单模板", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config,
 	})
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
 	must(t, err)
-	targetDraft, err := repo.SpaceDraft(ctx, admin, target.ID)
-	must(t, err)
-	importInput := store.SpaceTemplateImportInput{
-		SourceTemplateID: template.ID, SourceTemplateRevision: published.Revision, ExpectedDraftRevision: targetDraft.Revision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "issue"}},
-	}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, admin, target.ID, importInput)
-	must(t, err)
-	if !importPreview.CanImport {
-		t.Fatalf("could not import the type and its dependent forms: %+v", importPreview)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, admin, target.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, target.ID, imported.Revision)
+	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
 	must(t, err)
 	if !slices.ContainsFunc(release.Configuration.Forms, func(form store.SpaceForm) bool {
 		return form.ID == "line-detail" && form.DetailLayout != nil && len(form.DetailLayout.Tabs) == 3
@@ -64,17 +51,12 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	}
 	_, err = repo.SetSpaceMember(ctx, admin, target.ID, editor.MemberID, "member")
 	must(t, err)
-	memberRelease, err := repo.SpaceRelease(ctx, editor, target.ID, release.Revision)
-	must(t, err)
-	if slices.ContainsFunc(memberRelease.Configuration.Forms, func(form store.SpaceForm) bool { return form.DetailLayout != nil }) {
-		t.Fatal("a non-admin definition response exposed unfiltered layout metadata")
-	}
-	build := store.CreateProjectInput{Name: "使用复核详情布局", SpaceID: target.ID, SpaceReleaseRevision: release.Revision}
+	build := definitionProjectInput(t, repo, admin, "使用复核详情布局", target.ID, release.Revision)
 	preflight, err := repo.PreviewProjectCreation(ctx, admin, build)
 	must(t, err)
 	if routing := preflight.Dependencies.BusinessLineRouting; !preflight.CanCreate || routing == nil ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "review", BusinessLineIDs: []string{}}}) ||
-		!slices.ContainsFunc(preflight.Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+		!slices.ContainsFunc(preflight.Issues, func(issue store.ConfigurationIssue) bool {
 			return issue.Code == "project_creation_business_line_routing_unmapped"
 		}) {
 		t.Fatalf("preflight did not report the layout's unmapped target-space routing key: %+v", preflight)
@@ -85,7 +67,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 	})
 	must(t, err)
 	build.PreviewHash = preflight.PreviewHash
-	_, err = repo.CreateProject(ctx, admin, build)
+	_, err = createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	build.PreviewHash = ""
 	preflight, err = repo.PreviewProjectCreation(ctx, admin, build)
@@ -96,7 +78,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		t.Fatalf("preflight did not resolve the layout key against the new target directory: %+v", preflight)
 	}
 	build.PreviewHash = preflight.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, build)
+	project, err := createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")

@@ -41,7 +41,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 			},
 			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审者"}},
 		})
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{reader, other} {
 			_, err = repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")

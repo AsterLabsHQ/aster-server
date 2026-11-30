@@ -28,33 +28,6 @@ type SpaceTemplateImportItem struct {
 	Dependencies   []SpaceDefinitionRef `json:"dependencies"`
 }
 
-func planSpaceTemplateImport(source, target SpaceConfiguration, selections []SpaceDefinitionRef, renames []SpaceTemplateImportRename) (SpaceConfiguration, SpaceConfiguration, []SpaceTemplateImportItem, error) {
-	targetComponents := spaceImportComponents(target)
-	added, imported, items, err := planTemplateImportComponents(spaceImportComponents(source), targetComponents, selections, renames)
-	if err != nil {
-		return SpaceConfiguration{}, SpaceConfiguration{}, nil, err
-	}
-	merged := SpaceConfiguration{
-		Revision: target.Revision,
-		Types:    slices.Clone(target.Types[:0]), Fields: slices.Clone(target.Fields[:0]), Roles: slices.Clone(target.Roles[:0]),
-		Workflows: slices.Clone(target.Workflows[:0]), Forms: slices.Clone(target.Forms[:0]),
-		Relations: slices.Clone(target.Relations[:0]), Rollups: slices.Clone(target.Rollups[:0]),
-		AggregateFields: slices.Clone(target.AggregateFields[:0]),
-	}
-	for _, component := range targetComponents {
-		appendSpaceImportComponent(&merged, component)
-	}
-	for _, component := range added {
-		appendSpaceImportComponent(&merged, component)
-	}
-	selected := SpaceConfiguration{Revision: target.Revision}
-	selected.initializeLists()
-	for _, component := range imported {
-		appendSpaceImportComponent(&selected, component)
-	}
-	return merged, selected, items, nil
-}
-
 func planTemplateImportComponents(sourceComponents, targetComponents []spaceImportComponent, selections []SpaceDefinitionRef, renames []SpaceTemplateImportRename) ([]spaceImportComponent, []spaceImportComponent, []SpaceTemplateImportItem, error) {
 	sourceByID := make(map[SpaceDefinitionRef]spaceImportComponent, len(sourceComponents))
 	for _, component := range sourceComponents {

@@ -38,10 +38,6 @@ type formulaRollupRef struct {
 	StatusCategory string
 }
 
-func cloneFieldFormula(definition *FormulaDefinition, rewriteField func(string) string) *FormulaDefinition {
-	return cloneFieldFormulaWithReferences(definition, rewriteField, nil)
-}
-
 func cloneFieldFormulaWithReferences(definition *FormulaDefinition, rewriteField, rewriteRollup func(string) string) *FormulaDefinition {
 	if definition == nil {
 		return nil
@@ -351,10 +347,6 @@ func formulaReadabilityWithRollups(fields map[string]Field, canRead func(string)
 		return allowed
 	}
 	return readable
-}
-
-func readableFormulaField(id string, fields map[string]Field, canRead func(string) bool) bool {
-	return formulaReadability(fields, canRead)(id)
 }
 
 type formulaValue struct {

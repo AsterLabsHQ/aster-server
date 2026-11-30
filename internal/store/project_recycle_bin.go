@@ -177,7 +177,7 @@ func (s *Store) changeProjectLifecycle(ctx context.Context, actor Principal, pro
 	if err := appendEvent(ctx, tx, actor, projectID, "project."+action, resource, data); err != nil {
 		return ProjectRecycleBinEntry{}, err
 	}
-	if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, "space.project_"+action, resource, nil, occurredAt, data, data); err != nil {
+	if err := appendSpaceEvent(ctx, tx, actor, spaceID, "space.project_"+action, resource, occurredAt, data, data); err != nil {
 		return ProjectRecycleBinEntry{}, err
 	}
 	return entry, tx.Commit()

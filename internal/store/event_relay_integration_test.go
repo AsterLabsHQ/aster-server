@@ -84,12 +84,12 @@ func TestEventRelayQueueOnPostgres(t *testing.T) {
 
 	// The space has the same ID as the first project. Its independent sequence
 	// is eligible even while the project's first event is locked by another relay.
-	_, err = db.ExecContext(ctx, `INSERT INTO space_config_audit_events
+	_, err = db.ExecContext(ctx, `INSERT INTO space_audit_events
 		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at)
 		VALUES ('relay-first-1', $1, $2, $3, 'relay-test', 'space.config_copied', '{"secret":"audit"}', $4)`,
 		tenantID, spaceID, store.DemoMemberID, when)
 	must(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO space_config_outbox (event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
+	_, err = db.ExecContext(ctx, `INSERT INTO space_event_outbox (event_id, tenant_id, space_id, event_type, schema_version, payload, occurred_at)
 		VALUES ('relay-first-1', $1, $2, 'space.config_copied', 2, '{"secret":"payload"}', $3)`, tenantID, spaceID, when)
 	must(t, err)
 	locked, err := db.BeginTx(ctx, nil)

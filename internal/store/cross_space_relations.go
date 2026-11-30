@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,10 +18,10 @@ const (
 	crossSpaceRelationRevoked = "revoked"
 )
 
+// CrossSpaceRelationEndpoint is one project's work item type, which defines that type itself.
 type CrossSpaceRelationEndpoint struct {
 	SpaceID     string   `json:"spaceId"`
-	TemplateID  string   `json:"templateId,omitempty"`
-	ProjectID   string   `json:"projectId,omitempty"`
+	ProjectID   string   `json:"projectId"`
 	TypeID      string   `json:"typeId"`
 	WorkflowIDs []string `json:"workflowIds,omitempty"`
 }
@@ -49,16 +48,16 @@ type CreateCrossSpaceRelationInput struct {
 }
 
 const crossSpaceRelationColumns = `id, name, reverse_name,
-	source_space_id, COALESCE(source_template_id, ''), COALESCE(source_project_id, ''), source_type_id, to_jsonb(source_workflow_ids),
-	target_space_id, COALESCE(target_template_id, ''), COALESCE(target_project_id, ''), target_type_id, to_jsonb(target_workflow_ids),
+	source_space_id, source_project_id, source_type_id, to_jsonb(source_workflow_ids),
+	target_space_id, target_project_id, target_type_id, to_jsonb(target_workflow_ids),
 	source_max, target_max, state, revision`
 
 func scanCrossSpaceRelation(row scanner) (CrossSpaceRelation, error) {
 	var relation CrossSpaceRelation
 	var sourceWorkflowIDs, targetWorkflowIDs []byte
 	if err := row.Scan(&relation.ID, &relation.Name, &relation.ReverseName,
-		&relation.Source.SpaceID, &relation.Source.TemplateID, &relation.Source.ProjectID, &relation.Source.TypeID, &sourceWorkflowIDs,
-		&relation.Target.SpaceID, &relation.Target.TemplateID, &relation.Target.ProjectID, &relation.Target.TypeID, &targetWorkflowIDs,
+		&relation.Source.SpaceID, &relation.Source.ProjectID, &relation.Source.TypeID, &sourceWorkflowIDs,
+		&relation.Target.SpaceID, &relation.Target.ProjectID, &relation.Target.TypeID, &targetWorkflowIDs,
 		&relation.SourceMax, &relation.TargetMax, &relation.State, &relation.Revision); err != nil {
 		return CrossSpaceRelation{}, err
 	}
@@ -144,28 +143,23 @@ func (s *Store) CreateCrossSpaceRelation(ctx context.Context, actor Principal, s
 	if err := requireCrossSpaceProposalTargetRead(ctx, tx, actor, input.Target); err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	sourcePublication, err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, input.Source)
-	if err != nil {
+	if err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, input.Source); err != nil {
 		return CrossSpaceRelation{}, err
 	}
-	targetPublication, err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, input.Target)
-	if err != nil {
+	if err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, input.Target); err != nil {
 		return CrossSpaceRelation{}, err
 	}
 	relation := CrossSpaceRelation{ID: uuid.NewString(), Name: input.Name, ReverseName: input.ReverseName,
 		Source: input.Source, Target: input.Target, SourceMax: input.SourceMax, TargetMax: input.TargetMax,
 		State: crossSpaceRelationPending, Revision: 1}
 	_, err = tx.ExecContext(ctx, `INSERT INTO cross_space_relations
-		(tenant_id, id, name, reverse_name, source_space_id, source_template_id, source_template_revision, source_type_id, source_workflow_ids,
-		 target_space_id, target_template_id, target_template_revision, target_type_id, target_workflow_ids, source_max, target_max, state, revision,
-		 source_project_id, source_project_definition_revision, target_project_id, target_project_definition_revision)
-		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),CASE WHEN $6 <> '' THEN $7::bigint END,$8,COALESCE($9::text[],'{}'),
-		 $10,NULLIF($11,''),CASE WHEN $11 <> '' THEN $12::bigint END,$13,COALESCE($14::text[],'{}'),$15,$16,$17,$18,
-		 NULLIF($19,''),CASE WHEN $19 <> '' THEN $7::bigint END,NULLIF($20,''),CASE WHEN $20 <> '' THEN $12::bigint END)`,
+		(tenant_id, id, name, reverse_name, source_space_id, source_project_id, source_type_id, source_workflow_ids,
+		 target_space_id, target_project_id, target_type_id, target_workflow_ids, source_max, target_max, state, revision)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::text[],'{}'),$9,$10,$11,COALESCE($12::text[],'{}'),$13,$14,$15,$16)`,
 		actor.TenantID, relation.ID, relation.Name, relation.ReverseName,
-		relation.Source.SpaceID, relation.Source.TemplateID, sourcePublication, relation.Source.TypeID, relation.Source.WorkflowIDs,
-		relation.Target.SpaceID, relation.Target.TemplateID, targetPublication, relation.Target.TypeID, relation.Target.WorkflowIDs,
-		relation.SourceMax, relation.TargetMax, relation.State, relation.Revision, relation.Source.ProjectID, relation.Target.ProjectID)
+		relation.Source.SpaceID, relation.Source.ProjectID, relation.Source.TypeID, relation.Source.WorkflowIDs,
+		relation.Target.SpaceID, relation.Target.ProjectID, relation.Target.TypeID, relation.Target.WorkflowIDs,
+		relation.SourceMax, relation.TargetMax, relation.State, relation.Revision)
 	if err != nil {
 		var duplicate *pgconn.PgError
 		if errors.As(err, &duplicate) && duplicate.Code == "23505" && duplicate.ConstraintName == "cross_space_relations_live_name" {
@@ -173,7 +167,7 @@ func (s *Store) CreateCrossSpaceRelation(ctx context.Context, actor Principal, s
 		}
 		return CrossSpaceRelation{}, err
 	}
-	if err := appendCrossSpaceRelationEvent(ctx, tx, actor, spaceID, relation, "space.cross_space_relation_proposed"); err != nil {
+	if err := appendCrossSpaceRelationEvent(ctx, tx, actor, spaceID, relation, "project.cross_space_relation_proposed"); err != nil {
 		return CrossSpaceRelation{}, err
 	}
 	return relation, tx.Commit()
@@ -189,11 +183,9 @@ func normalizeCrossSpaceRelationInput(spaceID string, input *CreateCrossSpaceRel
 		return invalid("invalid_cross_space_relation", "请填写关系名称、两个不同的空间及有效的关联上限")
 	}
 	for _, endpoint := range []*CrossSpaceRelationEndpoint{&input.Source, &input.Target} {
-		if !configIdentifier.MatchString(endpoint.SpaceID) || !configIdentifier.MatchString(endpoint.TypeID) ||
-			(endpoint.TemplateID != "" && !configIdentifier.MatchString(endpoint.TemplateID)) ||
-			(endpoint.ProjectID != "" && (!configIdentifier.MatchString(endpoint.ProjectID) || endpoint.TemplateID != "")) ||
-			!validSpaceIDs(endpoint.WorkflowIDs, 80) {
-			return invalid("invalid_cross_space_relation_endpoint", "请选择有效的空间、工作项类型及流程范围")
+		if !configIdentifier.MatchString(endpoint.SpaceID) || !configIdentifier.MatchString(endpoint.ProjectID) ||
+			!configIdentifier.MatchString(endpoint.TypeID) || !validSpaceIDs(endpoint.WorkflowIDs, 80) {
+			return invalid("invalid_cross_space_relation_endpoint", "请选择有效的空间、项目、工作项类型及流程范围")
 		}
 		endpoint.WorkflowIDs = slices.Clone(endpoint.WorkflowIDs)
 		slices.Sort(endpoint.WorkflowIDs)
@@ -201,12 +193,9 @@ func normalizeCrossSpaceRelationInput(spaceID string, input *CreateCrossSpaceRel
 	return nil
 }
 
-func validateCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) (*int64, error) {
-	revision, _, _, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, true)
-	if err != nil || (endpoint.TemplateID == "" && endpoint.ProjectID == "") {
-		return nil, err
-	}
-	return &revision, nil
+func validateCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) error {
+	_, _, _, err := readCrossSpaceRelationEndpoint(ctx, tx, actor, endpoint, true)
+	return err
 }
 
 func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint, lockGroups bool) (int64, SpaceConfiguration, SpaceType, error) {
@@ -240,35 +229,17 @@ func readCrossSpaceRelationEndpoint(ctx context.Context, tx *sql.Tx, actor Princ
 // snapshot to recheck data the endpoint administrator explicitly granted.
 func readCrossSpaceEndpointDefinition(ctx context.Context, tx *sql.Tx, tenantID string, endpoint CrossSpaceRelationEndpoint) (int64, SpaceConfiguration, SpaceType, error) {
 	var revision int64
-	var snapshot []byte
-	var err error
-	switch {
-	case endpoint.ProjectID != "":
-		err = tx.QueryRowContext(ctx, `SELECT release.revision, release.snapshot FROM project_definition_releases release
-			JOIN active_projects project ON (project.tenant_id, project.id) = (release.tenant_id, release.project_id)
-			WHERE (release.tenant_id, release.project_id, release.revision) = ($1, $3, cross_space_project_definition_revision($1, $2, $3))`,
-			tenantID, endpoint.SpaceID, endpoint.ProjectID).Scan(&revision, &snapshot)
-	case endpoint.TemplateID == "":
-		err = tx.QueryRowContext(ctx, `SELECT release.revision, release.snapshot FROM space_config_releases release
-			JOIN active_spaces space ON (space.tenant_id, space.id) = (release.tenant_id, release.space_id)
-			WHERE release.tenant_id = $1 AND release.space_id = $2 ORDER BY release.revision DESC LIMIT 1`,
-			tenantID, endpoint.SpaceID).Scan(&revision, &snapshot)
-	default:
-		err = tx.QueryRowContext(ctx, `SELECT r.revision, r.snapshot->'definition' FROM project_templates t
-			JOIN project_template_revisions r ON (r.tenant_id, r.space_id, r.template_id, r.revision) =
-				(t.tenant_id, t.space_id, t.id, t.current_revision)
-			WHERE t.tenant_id = $1 AND t.space_id = $2 AND t.id = $3 AND t.deleted_at IS NULL AND r.owns_definition
-			AND `+templateHomeActiveSQL,
-			tenantID, endpoint.SpaceID, endpoint.TemplateID).Scan(&revision, &snapshot)
-	}
+	err := tx.QueryRowContext(ctx, `SELECT project.current_config_revision FROM active_projects project
+		WHERE (project.tenant_id, project.space_id, project.id) = ($1, $2, $3)`,
+		tenantID, endpoint.SpaceID, endpoint.ProjectID).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, SpaceConfiguration{}, SpaceType{}, crossSpaceRelationDefinitionNotFound()
 	}
 	if err != nil {
 		return 0, SpaceConfiguration{}, SpaceType{}, err
 	}
-	var definition SpaceConfiguration
-	if err := json.Unmarshal(snapshot, &definition); err != nil {
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, endpoint.ProjectID, revision)
+	if err != nil {
 		return 0, SpaceConfiguration{}, SpaceType{}, err
 	}
 	index := slices.IndexFunc(definition.Types, func(kind SpaceType) bool { return kind.ID == endpoint.TypeID })
@@ -345,15 +316,15 @@ func (s *Store) transitionCrossSpaceRelation(ctx context.Context, actor Principa
 	if relation.State == crossSpaceRelationRevoked || (next == crossSpaceRelationActive && relation.State != crossSpaceRelationPending) {
 		return CrossSpaceRelation{}, conflict("invalid_cross_space_relation_state", "当前跨空间关系状态无法执行此操作")
 	}
-	eventType := "space.cross_space_relation_revoked"
+	eventType := "project.cross_space_relation_revoked"
 	if next == crossSpaceRelationActive {
-		if _, err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, relation.Source); err != nil {
+		if err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, relation.Source); err != nil {
 			return CrossSpaceRelation{}, err
 		}
-		if _, err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, relation.Target); err != nil {
+		if err := validateCrossSpaceRelationEndpoint(ctx, tx, actor, relation.Target); err != nil {
 			return CrossSpaceRelation{}, err
 		}
-		eventType = "space.cross_space_relation_accepted"
+		eventType = "project.cross_space_relation_accepted"
 	}
 	relation.State, relation.Revision = next, relation.Revision+1
 	if _, err := tx.ExecContext(ctx, `UPDATE cross_space_relations SET state = $3, revision = $4
@@ -367,14 +338,9 @@ func (s *Store) transitionCrossSpaceRelation(ctx context.Context, actor Principa
 }
 
 func lockCrossSpaceDefinitionProjects(ctx context.Context, tx *sql.Tx, tenantID string, endpoints ...CrossSpaceRelationEndpoint) error {
-	var ids, spaces []string
+	ids, spaces := make([]string, 0, len(endpoints)), make([]string, 0, len(endpoints))
 	for _, endpoint := range endpoints {
-		if endpoint.ProjectID != "" {
-			ids, spaces = append(ids, endpoint.ProjectID), append(spaces, endpoint.SpaceID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
+		ids, spaces = append(ids, endpoint.ProjectID), append(spaces, endpoint.SpaceID)
 	}
 	locked, err := queryRows(ctx, tx, func(row scanner) (string, error) {
 		var id string
@@ -390,17 +356,11 @@ func lockCrossSpaceDefinitionProjects(ctx context.Context, tx *sql.Tx, tenantID 
 }
 
 func requireCrossSpaceEndpointProjectAdmin(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) error {
-	if endpoint.ProjectID == "" {
-		return nil
-	}
 	_, err := requireConfigAdmin(ctx, tx, actor, endpoint.ProjectID, false)
 	return err
 }
 
 func requireCrossSpaceProposalTargetRead(ctx context.Context, tx *sql.Tx, actor Principal, endpoint CrossSpaceRelationEndpoint) error {
-	if endpoint.ProjectID == "" {
-		return nil
-	}
 	project, _, err := projectAccess(ctx, tx, actor, endpoint.ProjectID, false)
 	var domain *Error
 	if (errors.As(err, &domain) && domain.Code == "project_not_found") || (err == nil && project.SpaceID != endpoint.SpaceID) {
@@ -409,36 +369,14 @@ func requireCrossSpaceProposalTargetRead(ctx context.Context, tx *sql.Tx, actor 
 	return err
 }
 
-func crossSpaceDefinitionEndpoint(release *SpaceRelease) (projectID, templateID string, supported bool) {
-	if release == nil {
-		return "", "", false
-	}
-	if source := release.TemplateDefinitionSource; source != nil {
-		switch source.Kind {
-		case "project":
-			return source.ProjectID, "", source.ProjectID != "" && source.ProjectRevision > 0
-		case "project_template":
-			return "", source.TemplateID, source.TemplateID != "" && source.TemplateRevision > 0
-		}
-		return "", "", false
-	}
-	return "", "", release.Revision > 0
-}
-
-func crossSpaceDefinitionMatchesEndpoint(release *SpaceRelease, endpoint CrossSpaceRelationEndpoint) bool {
-	projectID, templateID, supported := crossSpaceDefinitionEndpoint(release)
-	return supported && endpoint.ProjectID == projectID && endpoint.TemplateID == templateID
-}
-
 func appendCrossSpaceRelationEvent(ctx context.Context, tx *sql.Tx, actor Principal, initiator string, relation CrossSpaceRelation, eventType string) error {
-	occurredAt := time.Now().UTC().Truncate(time.Microsecond)
 	resource := eventResource{Type: "cross_space_relation", ID: relation.ID, Revision: relation.Revision}
-	for _, spaceID := range []string{relation.Source.SpaceID, relation.Target.SpaceID} {
+	for _, endpoint := range []CrossSpaceRelationEndpoint{relation.Source, relation.Target} {
 		data := map[string]any{
 			"relationId": relation.ID, "state": relation.State, "revision": relation.Revision,
-			"initiatedHere": initiator == spaceID,
+			"initiatedHere": initiator == endpoint.SpaceID,
 		}
-		if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, resource, nil, occurredAt, data, data); err != nil {
+		if err := appendEvent(ctx, tx, actor, endpoint.ProjectID, eventType, resource, data); err != nil {
 			return err
 		}
 	}

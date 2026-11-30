@@ -105,16 +105,16 @@ func TestSpaceCrossProjectDateRulePresetsSurviveTemplateAndPinnedFlow(t *testing
 		t.Fatal("import shared a mutable preset slice with its source")
 	}
 	definition := SpaceConfiguration{Workflows: []SpaceWorkflow{{ID: "delivery", NodeFlow: flow}}}
-	contents := projectTemplateContents{release: &SpaceRelease{Configuration: definition}, independent: true}
+	contents := projectTemplateContents{definition: definition}
 	templateBody, err := contents.snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := decodeProjectTemplateSnapshot(t.Context(), nil, "tenant", "space", 0, templateBody)
+	loaded, err := decodeProjectTemplateSnapshot(templateBody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinned, err := buildRecordFlow(loaded.release.Configuration, SpaceType{WorkflowIDs: []string{"delivery"}}, "delivery", nil)
+	pinned, err := buildRecordFlow(loaded.definition, SpaceType{WorkflowIDs: []string{"delivery"}}, "delivery", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

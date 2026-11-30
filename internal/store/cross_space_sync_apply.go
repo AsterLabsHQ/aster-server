@@ -126,31 +126,31 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	if err != nil {
 		return result, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, result.projectRevision)
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, result.projectRevision)
 	if err != nil {
 		return result, err
 	}
-	if !crossSpaceDefinitionMatchesEndpoint(release, endpoint) {
+	if endpoint.ProjectID != access.projectID {
 		return result, invisibleRecord()
 	}
-	kind, err := configuredSpaceType(release.Configuration, record.TypeID)
+	kind, err := configuredSpaceType(definition, record.TypeID)
 	if err != nil || kind.Disabled || !slices.Contains(kind.WorkflowIDs, record.flowKey) {
 		return result, invisibleRecord()
 	}
 	result.link = record
 	if !fields {
-		index := slices.IndexFunc(release.Configuration.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == record.flowKey })
+		index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == record.flowKey })
 		if index < 0 {
 			return result, invisibleRecord()
 		}
-		result.workflow = release.Configuration.Workflows[index]
+		result.workflow = definition.Workflows[index]
 		return result, nil
 	}
 	policies, err := access.fieldPolicies(ctx, record.TypeID)
 	if err != nil {
 		return result, err
 	}
-	result.fields = spaceTypeFields(release.Configuration, kind)
+	result.fields = spaceTypeFields(definition, kind)
 	for id, field := range result.fields {
 		policy, exists := policies[id]
 		if !exists || field.hasReadRestrictions() || field.hasWriteRestrictions() ||

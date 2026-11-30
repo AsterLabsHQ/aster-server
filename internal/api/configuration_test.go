@@ -12,7 +12,7 @@ import (
 
 type configurationTestStore struct {
 	Store
-	published   store.ProjectConfig
+	published   store.ProjectContentInput
 	newProject  store.CreateProjectInput
 	preview     store.CreateProjectInput
 	newTemplate store.CreateTemplateInput
@@ -27,13 +27,12 @@ func (s *configurationTestStore) Config(_ context.Context, _ store.Principal, pr
 	return store.ProjectConfig{Revision: 2, Types: []store.Type{}, Relations: []store.Relation{}}, nil
 }
 
-func (s *configurationTestStore) PublishConfig(_ context.Context, _ store.Principal, _ string, config store.ProjectConfig) (store.ProjectConfig, error) {
-	s.published = config
-	if config.Revision != 2 {
+func (s *configurationTestStore) PublishConfig(_ context.Context, _ store.Principal, _ string, input store.ProjectContentInput) (store.ProjectConfig, error) {
+	s.published = input
+	if input.Revision != 2 {
 		return store.ProjectConfig{}, &store.Error{Status: http.StatusConflict, Code: "stale_config_revision", Message: "reload configuration"}
 	}
-	config.Revision++
-	return config, nil
+	return store.ProjectConfig{Revision: input.Revision + 1, Modules: input.Modules, AutomationTemplates: input.AutomationTemplates}, nil
 }
 
 func (s *configurationTestStore) Templates(context.Context, store.Principal) ([]store.Template, error) {
@@ -126,10 +125,9 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 	}{
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusCreated},
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateId":"source-template"}`, http.StatusBadRequest},
-		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"independentDefinitions":true,"sourceTemplateRevision":0}`, http.StatusBadRequest},
+		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateRevision":0}`, http.StatusBadRequest},
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateId":"","sourceTemplateRevision":2}`, http.StatusBadRequest},
 		{`{"spaceId":"space-a","name":"变体","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
-		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"spaceReleaseRevision":1,"sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"projectId":"other-project","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
@@ -171,9 +169,10 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 	}{
 		{http.MethodGet, "/open/v1/projects/project/configuration", "", http.StatusOK, `"revision":2`},
 		{http.MethodGet, "/open/v1/projects/member-only/configuration", "", http.StatusForbidden, "project_admin_required"},
-		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":1,"types":[],"relations":[]}`, http.StatusConflict, "stale_config_revision"},
-		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"relations":[]}`, http.StatusBadRequest, "invalid_configuration"},
-		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"types":[{"id":"story","key":"story","name":"需求","fields":[],"workflow":{"initialStatusId":"backlog","statuses":[{"id":"backlog","name":"待评估","category":"todo"}],"transitions":[]}}],"relations":[]}`, http.StatusOK, `"revision":3`},
+		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":1,"modules":[]}`, http.StatusConflict, "stale_config_revision"},
+		{http.MethodPut, "/open/v1/projects/project/configuration", `{"modules":[]}`, http.StatusBadRequest, "invalid_configuration"},
+		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"types":[],"relations":[]}`, http.StatusBadRequest, "invalid_json"},
+		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"modules":[{"id":"board","typeId":"story","name":"需求"}]}`, http.StatusOK, `"revision":3`},
 		{http.MethodGet, "/open/v1/templates", "", http.StatusOK, `"items":[{"id":"software"`},
 		{http.MethodPost, "/open/v1/templates", `{"projectId":"project","name":"交付模板"}`, http.StatusCreated, `"id":"local-template"`},
 		{http.MethodPost, "/open/v1/projects", `{"templateId":"local-template","name":"新项目","spaceId":"space-a"}`, http.StatusCreated, `"id":"new-project"`},
@@ -197,9 +196,8 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 	if data.newTemplate.ProjectID != "project" || data.newProject.TemplateID != "local-template" || data.newProject.SpaceID != "space-a" {
 		t.Fatalf("template or project input lost: %#v %#v", data.newTemplate, data.newProject)
 	}
-	if len(data.published.Types) != 1 || data.published.Types[0].Workflow == nil ||
-		data.published.Types[0].Workflow.InitialStatusID != "backlog" {
-		t.Fatalf("workflow input lost: %#v", data.published)
+	if len(data.published.Modules) != 1 || data.published.Modules[0].TypeID != "story" {
+		t.Fatalf("project content input lost: %#v", data.published)
 	}
 	if data.deleted != (store.Link{RelationID: "implements", SourceID: httpTestRecordID, TargetID: httpTestPeerRecordID}) {
 		t.Fatalf("unexpected link: %#v", data.deleted)
@@ -212,7 +210,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 func TestProjectConfigurationAutomationJSON(t *testing.T) {
 	data := &configurationTestStore{}
 	server := signedInTestServer(t, data)
-	const prefix = `{"revision":2,"types":[],"relations":[],`
+	const prefix = `{"revision":2,`
 	for _, tc := range []struct {
 		content string
 		status  int
@@ -231,45 +229,6 @@ func TestProjectConfigurationAutomationJSON(t *testing.T) {
 	}
 	if presets := data.published.AutomationTemplates; len(presets) != 1 || string(presets[0].Action.Values["notes"]) != "null" {
 		t.Fatalf("clear-field preset was not forwarded to storage: %+v", presets)
-	}
-}
-
-func TestPublishProjectTypeAvailabilityJSON(t *testing.T) {
-	data := &configurationTestStore{}
-	server := signedInTestServer(t, data)
-	const prefix = `{"revision":2,"relations":[],"types":`
-	publish := func(body string) *httptest.ResponseRecorder {
-		t.Helper()
-		data.published = store.ProjectConfig{}
-		request := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/configuration", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		server.ServeHTTP(response, request)
-		return response
-	}
-	for _, invalid := range []string{
-		`[{"id":"entry","disabled":null}]`,
-		`[{"id":"entry","disabled":"false"}]`,
-		`[{"id":"entry","disabled":0}]`,
-		`[{"id":"entry","Disabled":false}]`,
-		`[{"id":"entry","di\u017fabled":false}]`,
-		`[{"id":"entry","disabled":true,"disabled":false}]`,
-		`[{"id":"entry","disabled":true,"DISABLED":false}]`,
-		`[{"id":"entry","disabled":false}],"type\u017f":[{"id":"entry"}]`,
-	} {
-		res := publish(prefix + invalid + `}`)
-		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_json") || data.published.Revision != 0 {
-			t.Errorf("invalid availability reached the store: %s → %d %s", invalid, res.Code, res.Body)
-		}
-	}
-	res := publish(prefix + `[{"id":"omitted","name":"old","name":"current"},{"id":"reenable","disabled": false},{"id":"disable","disabled": true}]}`)
-	if res.Code != http.StatusOK {
-		t.Fatalf("valid availability was rejected: %d %s", res.Code, res.Body)
-	}
-	types, specified := data.published.Types, data.published.TypeAvailabilitySpecified
-	if len(types) != 3 || len(specified) != 2 || specified[0] || !specified[1] || !specified[2] ||
-		types[0].Name != "current" || types[1].Disabled || !types[2].Disabled || strings.Contains(res.Body.String(), "TypeAvailabilitySpecified") {
-		t.Fatalf("configuration decoder lost the property presence or changed legacy behavior: %+v / %v", types, specified)
 	}
 }
 
@@ -341,7 +300,7 @@ func TestPublishProjectModules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"revision":2,"types":[{"id":"order","key":"order","name":"采购单","fields":[]}],"relations":[]` + tc.modules + `}`
+			body := `{"revision":2` + tc.modules + `}`
 			req := httptest.NewRequest(http.MethodPut, route, strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			res := httptest.NewRecorder()

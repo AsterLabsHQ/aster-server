@@ -21,9 +21,8 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, initialDraft)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: initial.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, initial.Revision)
 		must(t, err)
 		return project
 	}
@@ -33,7 +32,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, install, nil)
 	subscription, err := repo.CreateEventSubscription(ctx, app, store.CreateEventSubscriptionInput{
 		InstallationID: install.Installation.ID, ProjectID: project.ID,
-		EventTypes: []string{"project.config_published", "project.space_release_adopted"},
+		EventTypes: []string{"project.config_published"},
 	})
 	must(t, err)
 
@@ -61,9 +60,9 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	publish := func(disabled bool) store.SpaceRelease {
+	publish := func(disabled bool) definitionVersion {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+		draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		for i := range draft.Types {
 			if draft.Types[i].ID == "bug" {
@@ -81,9 +80,9 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected app schema and revision: %+v", schema)
 		}
 	}
-	adopt := func(release store.SpaceRelease, revision int64) store.ProjectConfig {
+	adopt := func(release definitionVersion, revision int64) store.ProjectConfig {
 		t.Helper()
-		preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, release.Revision)
+		preview, err := previewDefinition(ctx, repo, admin, project.ID, release.Revision)
 		must(t, err)
 		if preview.ProjectRevision != revision || len(preview.Issues) != 0 || len(preview.RemovedTypeIDs) != 0 ||
 			!slices.Equal(preview.UpdatedTypeIDs, []string{"bug"}) {
@@ -93,7 +92,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 			!release.Configuration.Types[0].Disabled && !slices.Equal(preview.ReenabledTypeIDs, []string{"bug"}) {
 			t.Fatalf("adoption did not explain the direction of the change: %+v", preview)
 		}
-		config, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, revision, release.Revision)
+		config, err := adoptDefinition(ctx, repo, admin, project.ID, revision, release.Revision)
 		must(t, err)
 		return config
 	}
@@ -110,7 +109,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	after, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: before.NextCursor})
 	must(t, err)
 	if !slices.ContainsFunc(after.Items, func(event store.SubscriptionEvent) bool {
-		return event.Type == "project.space_release_adopted" && event.Resource.Revision == config.Revision
+		return event.Type == "project.config_published" && event.Resource.Revision == config.Revision
 	}) {
 		t.Fatalf("application subscription did not receive the configuration revision: %+v", after)
 	}
@@ -130,7 +129,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	closed := "closed"
 	updated, err := repo.UpdateRecord(ctx, admin, project.ID, bug.ID, store.UpdateRecordInput{Revision: bug.Revision, Status: &closed})
 	must(t, err)
-	if updated.Status != closed || updated.SpaceReleaseRevision != initial.Revision {
+	if updated.Status != closed {
 		t.Fatalf("existing work lost its pinned workflow: %+v", updated)
 	}
 	workspace, err := repo.Workspace(ctx, admin, project.ID)

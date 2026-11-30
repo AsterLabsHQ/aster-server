@@ -39,7 +39,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "private-child", Key: "private-child", Name: "受限子任务", Visibility: "participants", IsTask: true},
 	)
 	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "回收工作项权限", SpaceID: space.ID, SpaceReleaseRevision: initial.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "回收工作项权限", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	for _, member := range []struct {
 		actor store.Principal
@@ -98,7 +98,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	assertItems(list(admin, store.RecordPageQuery{}), legacy)
 
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Types {
 		kind := &draft.Types[i]
@@ -123,7 +123,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		}
 	}
 	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}))
 	_, err = repo.SetRecordArchived(ctx, editor, project.ID, mine.ID, mine.Revision, true)
@@ -228,7 +228,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	flow, err := repo.RecordNodeFlow(ctx, editor, project.ID, roleItem.ID)
 	must(t, err)
-	if flow.WorkflowID != roleItem.WorkflowID || flow.SpaceReleaseRevision != initial.Revision {
+	if flow.WorkflowID != roleItem.WorkflowID {
 		t.Fatalf("recovery repinned a preserved workflow instance: %+v", flow)
 	}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "viewer")

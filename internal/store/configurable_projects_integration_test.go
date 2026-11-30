@@ -34,7 +34,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 	config.Relations = []store.Relation{{
 		ID: "requirement-bugs", Name: "关联缺陷", ReverseName: "关联需求", SourceTypeID: "requirement", TargetTypeID: "bug",
 	}}
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "缺少必填字段"}, "")
 	requireStatus(t, err, http.StatusBadRequest)
@@ -66,7 +66,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "研发模板复验"})
 	must(t, err)
-	projectB, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发项目 B", TemplateID: template.ID})
+	projectB, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发项目 B", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, actor, projectB.ID)
 	must(t, err)
@@ -92,7 +92,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 	}
 	editable.Workflow.Statuses = append(editable.Workflow.Statuses, store.WorkflowStatus{ID: "review", Name: "待评审", Category: "in_progress"})
 	editable.Workflow.Transitions = []store.WorkflowTransition{{From: "backlog", To: "review"}, {From: "review", To: "implementing"}, {From: "implementing", To: "released"}}
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	newRecord, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
 	must(t, err)
@@ -106,7 +106,7 @@ func exerciseConfigurableProjects(t *testing.T, repo *store.Store, actor store.P
 		t.Fatalf("pinned transition or field update did not persist: %+v", updated)
 	}
 	config.Revision = oldRevision
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	requireStatus(t, err, http.StatusConflict)
 	_, err = repo.CreateLink(ctx, actor, projectB.ID, store.Link{"requirement-bugs", requirement.ID, bug.ID})
 	requireStatus(t, err, http.StatusNotFound)

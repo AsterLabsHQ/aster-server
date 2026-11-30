@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -42,18 +40,17 @@ type ProjectTemplateRelease struct {
 }
 
 type SaveProjectTemplateDraftInput struct {
-	DraftRevision        int64                        `json:"draftRevision"`
-	Name                 string                       `json:"name"`
-	Description          string                       `json:"description,omitempty"`
-	ProjectID            string                       `json:"projectId,omitempty"`
-	CapturePreviewHash   string                       `json:"capturePreviewHash,omitempty"`
-	SpaceReleaseRevision *int64                       `json:"spaceReleaseRevision,omitempty"`
-	SpaceConfiguration   *SpaceConfiguration          `json:"spaceConfiguration,omitempty"`
-	Modules              *[]Module                    `json:"modules,omitempty"`
-	TaskTemplates        *[]TaskTemplate              `json:"taskTemplates,omitempty"`
-	SharedViews          *[]ProjectTemplateSharedView `json:"sharedViews,omitempty"`
-	AutomationTemplates  *[]AutomationTemplate        `json:"automationTemplates,omitempty"`
-	RecordNumberSeries   *[]RecordNumberSeries        `json:"recordNumberSeries,omitempty"`
+	DraftRevision       int64                        `json:"draftRevision"`
+	Name                string                       `json:"name"`
+	Description         string                       `json:"description,omitempty"`
+	ProjectID           string                       `json:"projectId,omitempty"`
+	CapturePreviewHash  string                       `json:"capturePreviewHash,omitempty"`
+	SpaceConfiguration  *SpaceConfiguration          `json:"spaceConfiguration,omitempty"`
+	Modules             *[]Module                    `json:"modules,omitempty"`
+	TaskTemplates       *[]TaskTemplate              `json:"taskTemplates,omitempty"`
+	SharedViews         *[]ProjectTemplateSharedView `json:"sharedViews,omitempty"`
+	AutomationTemplates *[]AutomationTemplate        `json:"automationTemplates,omitempty"`
+	RecordNumberSeries  *[]RecordNumberSeries        `json:"recordNumberSeries,omitempty"`
 }
 
 func normalizeProjectTemplateTitle(name, description *string) error {
@@ -64,97 +61,50 @@ func normalizeProjectTemplateTitle(name, description *string) error {
 	return nil
 }
 
+// projectTemplateContents is a template version in memory. config is materialized from the
+// template's own definition and carries its project content.
 type projectTemplateContents struct {
 	config                      ProjectConfig
+	definition                  SpaceConfiguration
 	views                       []ProjectTemplateSharedView
-	release                     *SpaceRelease
-	independent                 bool
 	sourceProjectConfigRevision int64
 }
 
 func (contents projectTemplateContents) snapshot() ([]byte, error) {
-	if contents.release != nil {
-		snapshot := releaseProjectTemplateSnapshot{
-			Modules: contents.config.Modules, TaskTemplates: contents.config.TaskTemplates, SharedViews: contents.views,
-			AutomationTemplates: contents.config.AutomationTemplates,
-			RecordNumberSeries:  contents.config.RecordNumberSeries,
-		}
-		if contents.independent {
-			snapshot.Definition = &contents.release.Configuration
-		}
-		return json.Marshal(snapshot)
-	}
-	return json.Marshal(projectTemplateSnapshot{ProjectConfig: contents.config, SharedViews: contents.views})
+	definition := contents.definition
+	definition.Revision = 0
+	return json.Marshal(projectTemplateSnapshot{
+		Modules: contents.config.Modules, TaskTemplates: contents.config.TaskTemplates, SharedViews: contents.views,
+		AutomationTemplates: contents.config.AutomationTemplates, RecordNumberSeries: contents.config.RecordNumberSeries,
+		Definition: definition,
+	})
 }
 
-func decodeProjectTemplateSnapshot(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, releaseRevision int64, raw []byte) (projectTemplateContents, error) {
-	if spaceID != "" {
-		var snapshot releaseProjectTemplateSnapshot
-		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			return projectTemplateContents{}, err
-		}
-		var release SpaceRelease
-		independent := releaseRevision == 0
-		if independent {
-			if snapshot.Definition == nil {
-				return projectTemplateContents{}, fmt.Errorf("template definition snapshot missing for space %q", spaceID)
-			}
-			release.Configuration = *snapshot.Definition
-		} else {
-			var err error
-			release, err = loadScopedSpaceRelease(ctx, tx, tenantID, spaceID, releaseRevision)
-			if err != nil {
-				return projectTemplateContents{}, err
-			}
-		}
-		config := materializeProjectRelease(release)
-		config.Modules, config.TaskTemplates = snapshot.Modules, snapshot.TaskTemplates
-		config.AutomationTemplates = snapshot.AutomationTemplates
-		config.RecordNumberSeries = snapshot.RecordNumberSeries
-		if err := normalizeTemplateViewSnapshots(snapshot.SharedViews); err != nil {
-			return projectTemplateContents{}, err
-		}
-		return projectTemplateContents{config: config, views: snapshot.SharedViews, release: &release, independent: independent}, nil
-	}
+func decodeProjectTemplateSnapshot(raw []byte) (projectTemplateContents, error) {
 	var snapshot projectTemplateSnapshot
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return projectTemplateContents{}, err
 	}
-	snapshot.SpaceReleaseRevision = 0
-	if snapshot.Modules == nil {
-		snapshot.Modules = defaultModulesForTypes(snapshot.Types)
-	}
 	if err := normalizeTemplateViewSnapshots(snapshot.SharedViews); err != nil {
 		return projectTemplateContents{}, err
 	}
-	seen := make(map[string]bool, len(snapshot.SharedViews)+len(snapshot.Modules))
-	for _, view := range snapshot.SharedViews {
-		seen[view.SourceID] = true
-	}
-	for _, module := range snapshot.Modules {
-		seen[module.DefaultViewID] = true
-	}
-	for i, candidate := 0, 1; i < len(snapshot.SharedViews); i++ {
-		if snapshot.SharedViews[i].SourceID != "" {
-			continue
-		}
-		for {
-			id := "portable-template-view-" + strconv.Itoa(candidate)
-			candidate++
-			if !seen[id] {
-				snapshot.SharedViews[i].SourceID = id
-				seen[id] = true
-				break
-			}
-		}
-	}
-	return projectTemplateContents{config: snapshot.ProjectConfig, views: snapshot.SharedViews}, nil
+	return projectTemplateContentsFor(snapshot.Definition, snapshot.Modules, snapshot.TaskTemplates,
+		snapshot.AutomationTemplates, snapshot.RecordNumberSeries, snapshot.SharedViews), nil
+}
+
+func projectTemplateContentsFor(definition SpaceConfiguration, modules []Module, tasks []TaskTemplate,
+	automations []AutomationTemplate, series []RecordNumberSeries, views []ProjectTemplateSharedView) projectTemplateContents {
+	config := materializeProjectDefinition(definition)
+	config.Modules, config.TaskTemplates = modules, tasks
+	config.AutomationTemplates, config.RecordNumberSeries = automations, series
+	return projectTemplateContents{config: config, definition: definition, views: views}
 }
 
 func (contents *projectTemplateContents) applyDraftEdits(input SaveProjectTemplateDraftInput) error {
 	if input.SpaceConfiguration != nil {
+		// A template's definition has no revision of its own: the draft revision tracks edits.
 		definition := *input.SpaceConfiguration
-		definition.Revision = input.DraftRevision + 1
+		definition.Revision = 0
 		if err := normalizeSpaceConfiguration(&definition); err != nil {
 			return err
 		}
@@ -165,11 +115,8 @@ func (contents *projectTemplateContents) applyDraftEdits(input SaveProjectTempla
 		if len(serialized) > maxSpaceConfigurationBytes {
 			return invalid("space_configuration_limit", "模板定义草稿超出 1 MiB 上限")
 		}
-		config := materializeProjectRelease(SpaceRelease{Configuration: definition})
-		config.Modules, config.TaskTemplates = contents.config.Modules, contents.config.TaskTemplates
-		config.AutomationTemplates = contents.config.AutomationTemplates
-		config.RecordNumberSeries = contents.config.RecordNumberSeries
-		contents.config, contents.release.Configuration = config, definition
+		*contents = projectTemplateContentsFor(definition, contents.config.Modules, contents.config.TaskTemplates,
+			contents.config.AutomationTemplates, contents.config.RecordNumberSeries, contents.views)
 	}
 	if input.Modules != nil {
 		contents.config.Modules = slices.Clone(*input.Modules)
@@ -229,38 +176,29 @@ func (contents *projectTemplateContents) applyDraftEdits(input SaveProjectTempla
 			return err
 		}
 	}
-	if contents.independent {
-		// As with space drafts, structural editing can temporarily leave references
-		// unresolved. The release command validates the complete definition graph.
-		contents.release.Configuration.Revision = input.DraftRevision + 1
-		var err error
-		contents.config.TaskTemplates, err = materializeTaskTemplateResources(contents.config.TaskTemplates, &contents.release.Configuration, false)
-		return err
-	}
-	return contents.validate()
+	// Structural editing can temporarily leave references unresolved; publication validates the
+	// complete definition graph.
+	var err error
+	contents.config.TaskTemplates, err = materializeTaskTemplateResources(contents.config.TaskTemplates, &contents.definition, false)
+	return err
 }
 
 func (contents *projectTemplateContents) validate() error {
-	var definition *SpaceConfiguration
-	if contents.release != nil {
-		definition = &contents.release.Configuration
-	}
+	definition := &contents.definition
 	templates, err := materializeTaskTemplateResources(contents.config.TaskTemplates, definition, true)
 	if err != nil {
 		return err
 	}
 	contents.config.TaskTemplates = templates
-	config, err := normalizeConfigWithCatalog(contents.config, contents.independent || contents.config.managedDefinitions(), definition)
+	config, err := normalizeConfigWithCatalog(contents.config, definition)
 	if err != nil {
 		return err
 	}
 	contents.config = config
-	if contents.release != nil {
-		if err := validateTaskTemplateCreateForms(contents.release.Configuration, config.TaskTemplates); err != nil {
-			return err
-		}
+	if err := validateTaskTemplateCreateForms(contents.definition, config.TaskTemplates); err != nil {
+		return err
 	}
-	catalog := viewCatalog{types: indexBy(config.Types, func(kind Type) string { return kind.ID }), workflowStatuses: viewWorkflowStatuses(contents.release)}
+	catalog := viewCatalog{types: indexBy(config.Types, func(kind Type) string { return kind.ID }), workflowStatuses: viewWorkflowStatuses(definition)}
 	views := make(map[string]ViewInput, len(contents.views))
 	for i := range contents.views {
 		view := &contents.views[i]
@@ -304,10 +242,8 @@ func validateProjectTemplateDefaultView(module Module, views map[string]ViewInpu
 }
 
 func (contents *projectTemplateContents) validateForPublication(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
-	if contents.independent {
-		if err := validateSpacePublicationInScope(ctx, tx, tenantID, spaceID, contents.release.Configuration); err != nil {
-			return err
-		}
+	if err := validateSpacePublicationInScope(ctx, tx, tenantID, spaceID, contents.definition); err != nil {
+		return err
 	}
 	if err := contents.validate(); err != nil {
 		return err
@@ -319,11 +255,7 @@ func (contents *projectTemplateContents) validateForPublication(ctx context.Cont
 }
 
 func (contents *projectTemplateContents) validateAutomationPresets() error {
-	var definition *SpaceConfiguration
-	if contents.release != nil {
-		definition = &contents.release.Configuration
-	}
-	return validateAutomationTemplates(contents.config.AutomationTemplates, contents.config.Types, definition)
+	return validateAutomationTemplates(contents.config.AutomationTemplates, contents.config.Types, &contents.definition)
 }
 
 func (contents projectTemplateContents) preview(includeRestricted bool) (ProjectConfig, *SpaceConfiguration, []ProjectTemplateSharedView) {
@@ -342,17 +274,11 @@ func (contents projectTemplateContents) preview(includeRestricted bool) (Project
 		contents.views = []ProjectTemplateSharedView{}
 	}
 	if !includeRestricted {
-		contents.views = redactRestrictedTemplateViews(contents.views, &contents.config, contents.release)
+		contents.views = redactRestrictedTemplateViews(contents.views, &contents.config, &contents.definition)
 	}
-	var spaceConfig *SpaceConfiguration
-	if contents.release != nil {
-		release := contents.release
-		if !includeRestricted {
-			projected := *release
-			redactRestrictedDefinitionData(&projected)
-			release = &projected
-		}
-		spaceConfig = &release.Configuration
+	definition := contents.definition
+	if !includeRestricted {
+		redactRestrictedDefinitionData(&definition)
 	}
 	if !includeRestricted {
 		contents.config.Types = slices.Clone(contents.config.Types)
@@ -386,7 +312,7 @@ func (contents projectTemplateContents) preview(includeRestricted bool) (Project
 			}
 		}
 	}
-	return contents.config, spaceConfig, contents.views
+	return contents.config, &definition, contents.views
 }
 
 func (preview *ProjectTemplateRelease) filterGroupRestrictedTypes(groups []string) {
@@ -422,7 +348,6 @@ func (preview *ProjectTemplateRelease) filterGroupRestrictedTypes(groups []strin
 		return view.TypeID == "" || types[view.TypeID].ID != ""
 	})
 	if preview.SpaceConfiguration != nil {
-		release := projectRuntimeRelease(&SpaceRelease{Configuration: *preview.SpaceConfiguration}, config.Types)
-		preview.SpaceConfiguration = &release.Configuration
+		preview.SpaceConfiguration = projectRuntimeDefinition(preview.SpaceConfiguration, config.Types)
 	}
 }

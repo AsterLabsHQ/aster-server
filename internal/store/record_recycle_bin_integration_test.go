@@ -300,9 +300,8 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
 		create := func(name string) (store.Project, store.Record) {
 			t.Helper()
-			project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-				Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-			})
+			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+				Name: name, SpaceID: space.ID}, release.Revision)
 			must(t, err)
 			record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 				Title: name, TypeID: "delivery", RoleAssignments: map[string][]string{
@@ -340,8 +339,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		must(t, err)
 		afterFlow, err := repo.RecordNodeFlow(ctx, admin, sourceProject.ID, source.ID)
 		must(t, err)
-		if afterFlow.Revision != recovered.Revision || afterFlow.WorkflowID != beforeFlow.WorkflowID ||
-			afterFlow.SpaceReleaseRevision != beforeFlow.SpaceReleaseRevision || !reflect.DeepEqual(afterFlow.Attempts, beforeFlow.Attempts) {
+		if afterFlow.Revision != recovered.Revision || afterFlow.WorkflowID != beforeFlow.WorkflowID || !reflect.DeepEqual(afterFlow.Attempts, beforeFlow.Attempts) {
 			t.Fatalf("recovery changed the pinned workflow or its attempts: before=%+v after=%+v", beforeFlow, afterFlow)
 		}
 	})
@@ -356,8 +354,8 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		must(t, err)
 		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceProject.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: "下游关系", ReverseName: "上游关系",
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceProject.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: targetProject.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceProject.SpaceID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: targetProject.SpaceID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 		})
 		must(t, err)
 		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, targetProject.SpaceID, relation.ID, relation.Revision)

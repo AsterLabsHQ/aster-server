@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -29,30 +28,19 @@ func (s service) spaces(ctx kratoshttp.Context, actor store.Principal) error {
 
 func (s service) createSpace(ctx kratoshttp.Context, actor store.Principal) error {
 	input, ok := readJSONWithValidator[struct {
-		Name                  string  `json:"name"`
-		SourceSpaceID         *string `json:"sourceSpaceId"`
-		SourceReleaseRevision *int64  `json:"sourceReleaseRevision"`
-	}](ctx, maxJSONBody, validateConfigurationJSON)
+		Name string `json:"name"`
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectMembers(raw, false, func(name string, _ json.RawMessage) error {
+			if name != "name" {
+				return errors.New("unknown object property")
+			}
+			return nil
+		})
+	})
 	if !ok {
 		return nil
 	}
-	var space store.Space
-	var err error
-	if input.SourceSpaceID == nil && input.SourceReleaseRevision == nil {
-		space, err = s.storage.CreateSpace(ctx, actor, input.Name)
-	} else {
-		if input.SourceSpaceID == nil || !validIdentifier(*input.SourceSpaceID) ||
-			input.SourceReleaseRevision == nil || *input.SourceReleaseRevision < 1 {
-			return writeError(ctx, http.StatusBadRequest, "invalid_space_copy_source", "supply a source space ID and a positive source release revision")
-		}
-		key, ok := readIdempotencyKey(ctx)
-		if !ok {
-			return nil
-		}
-		space, err = s.storage.CopySpaceFromRelease(ctx, actor, store.CopySpaceFromReleaseInput{
-			Name: input.Name, SourceSpaceID: *input.SourceSpaceID, SourceReleaseRevision: *input.SourceReleaseRevision,
-		}, key)
-	}
+	space, err := s.storage.CreateSpace(ctx, actor, input.Name)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
@@ -100,51 +88,6 @@ func (s service) removeSpaceMember(ctx kratoshttp.Context, actor store.Principal
 	}
 	ctx.Response().WriteHeader(http.StatusNoContent)
 	return nil
-}
-
-func (s service) spaceDraft(ctx kratoshttp.Context, actor store.Principal) error {
-	draft, err := s.storage.SpaceDraft(ctx, actor, ctx.Vars().Get("spaceId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, draft)
-}
-
-func (s service) saveSpaceDraft(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.SpaceConfiguration](ctx, maxConfigJSONBody, validateConfigurationJSON)
-	if !ok {
-		return nil
-	}
-	if input.Revision < 1 || input.Types == nil || input.Fields == nil || input.Roles == nil ||
-		input.Relations == nil || input.Workflows == nil || input.Forms == nil {
-		return writeError(ctx, http.StatusBadRequest, "invalid_space_configuration", "supply the draft revision and all configuration collections")
-	}
-	draft, err := s.storage.SaveSpaceDraft(ctx, actor, ctx.Vars().Get("spaceId"), input)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, draft)
-}
-
-func (s service) importProjectSpaceDraft(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[struct {
-		ProjectID             string `json:"projectId"`
-		ExpectedDraftRevision int64  `json:"expectedDraftRevision"`
-	}](ctx)
-	if !ok {
-		return nil
-	}
-	if !validIdentifier(input.ProjectID) {
-		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
-	}
-	if input.ExpectedDraftRevision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current space draft revision")
-	}
-	draft, err := s.storage.ImportProjectSpaceDraft(ctx, actor, ctx.Vars().Get("spaceId"), input.ProjectID, input.ExpectedDraftRevision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, draft)
 }
 
 func validateConfigurationJSON(raw []byte) error {
@@ -219,42 +162,4 @@ func readConfigurationValue(decoder *json.Decoder, depth int) error {
 	}
 	_, err = decoder.Token()
 	return err
-}
-
-func (s service) publishSpaceDraft(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[struct {
-		DraftRevision int64 `json:"draftRevision"`
-	}](ctx)
-	if !ok {
-		return nil
-	}
-	if input.DraftRevision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current space draft revision")
-	}
-	release, err := s.storage.PublishSpaceDraft(ctx, actor, ctx.Vars().Get("spaceId"), input.DraftRevision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, release)
-}
-
-func (s service) spaceReleases(ctx kratoshttp.Context, actor store.Principal) error {
-	items, err := s.storage.SpaceReleases(ctx, actor, ctx.Vars().Get("spaceId"))
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return spaceItems(ctx, items)
-}
-
-func (s service) spaceRelease(ctx kratoshttp.Context, actor store.Principal) error {
-	vars := ctx.Vars()
-	revision, err := strconv.ParseInt(vars.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive space release revision")
-	}
-	release, err := s.storage.SpaceRelease(ctx, actor, vars.Get("spaceId"), revision)
-	if err != nil {
-		return s.storeError(ctx, actor.RequestID, err)
-	}
-	return ctx.JSON(http.StatusOK, release)
 }

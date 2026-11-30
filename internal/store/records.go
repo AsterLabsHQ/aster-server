@@ -392,112 +392,81 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 		Values: input.Values, Revision: 1, OwnerID: input.OwnerID, AssigneeIDs: input.AssigneeIDs, Workflow: workflow,
 		Schedule: input.Schedule,
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, principal.TenantID, projectID, configRevision)
+	definition, err := loadProjectDefinition(ctx, tx, principal.TenantID, projectID, configRevision)
 	if err != nil {
 		return recordCreation{}, err
 	}
-	if release == nil {
-		if len(input.CrossSpaceFieldValues) != 0 || input.ExpectedCrossSpaceFieldBindingsRevision != nil {
-			return recordCreation{}, invalid("invalid_cross_space_field", "当前项目没有跨空间关联字段")
-		}
-		if input.WorkflowID != "" || len(input.RoleAssignments) > 0 {
-			return recordCreation{}, invalid("record_flow_not_configured", "当前项目未采用空间流程与角色配置")
-		}
-		if len(input.RoleAppearanceOverrides) > 0 {
-			return recordCreation{}, invalidRecordRoleAppearanceOverride()
-		}
-		if err := access.checkFieldWrites(ctx, result, input.Values); err != nil {
-			return recordCreation{}, err
-		}
-		if err := validateFields(ctx, tx, principal.TenantID, projectID, input.TypeID, result.Values, nil); err != nil {
-			return recordCreation{}, err
-		}
-		if input.ExpectedWorkflowID != nil {
-			return recordCreation{}, staleWorkflowSelection()
-		}
-		selection, err := resolveProjectCreateBusinessLine(ctx, tx, principal.TenantID, projectID, nil, result.Values, input.businessLineChoice(), write)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
-	} else {
-		kind, err := configuredSpaceType(release.Configuration, input.TypeID)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		if isTask {
-			creation.taskDeliverables = kind.PlanDeliverables
-		}
-		if len(input.RoleAssignments) > 0 {
-			roles := spaceWorkflowRoleDefinitions(release.Configuration, kind)
-			result.RoleAssignments, err = validateRecordRoles(ctx, tx, principal, projectID, roles, input.RoleAssignments)
-			if err != nil {
-				return recordCreation{}, err
-			}
-		}
-		if err := access.checkFieldWrites(ctx, result, input.Values); err != nil {
-			return recordCreation{}, err
-		}
-		result.Values, err = recordDefaults(input.Values, release.Configuration, kind)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		fields := spaceTypeFields(release.Configuration, kind)
-		members := make(map[string]struct{})
-		for id, value := range input.Values {
-			collectNewFieldMembers(members, fields[id], nil, value)
-		}
-		if err := validateNewFieldMembers(ctx, tx, principal.TenantID, projectID, members); err != nil {
-			return recordCreation{}, err
-		}
-		if err := validateCreateFormFields(release.Configuration, kind, result.Values); err != nil {
-			return recordCreation{}, err
-		}
-		selection, err := resolveProjectCreateBusinessLine(ctx, tx, principal.TenantID, projectID, kind.BusinessLineForm, result.Values, input.businessLineChoice(), write)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
-		workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
-		if input.ExpectedWorkflowID != nil && workflowID != *input.ExpectedWorkflowID {
-			return recordCreation{}, staleWorkflowSelection()
-		}
-		result.inactiveRoleIDs, err = effectiveInactiveRecordRoleIDs(kind, input.RoleAppearanceOverrides, selection.routingKey, result.Values)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		if err := validateInactiveRoleAssignments(result.RoleAssignments, result.inactiveRoleIDs); err != nil {
-			return recordCreation{}, err
-		}
-		flow, err := buildRecordFlow(release.Configuration, kind, workflowID, workflow)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		flow.apply(&result, workflowID, release.Revision)
-		if _, _, supported := crossSpaceDefinitionEndpoint(release); supported {
-			creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues,
-				input.ExpectedCrossSpaceFieldBindingsRevision, input.crossSpaceViewAttachment)
-			if err != nil {
-				return recordCreation{}, err
-			}
-		} else if len(input.CrossSpaceFieldValues) != 0 || input.ExpectedCrossSpaceFieldBindingsRevision != nil {
-			return recordCreation{}, invalid("invalid_cross_space_field", "当前项目没有跨空间关联字段")
-		}
-		// Configured defaults can grant record roles after the submitted field writes pass authorization.
-		if err := access.applyRecordRoleDefaults(ctx, kind, input.RoleAssignments, &result, selection.routingKey, selection.ancestorRoutingKeys...); err != nil {
-			return recordCreation{}, err
-		}
-		if err := validateCreateFormRoles(release.Configuration, kind, result.RoleAssignments, result.inactiveRoleIDs...); err != nil {
-			return recordCreation{}, err
-		}
-		creation.nodeAssignees, err = access.planRecordNodeAssigneeDefaults(ctx, flow, result, selection.routingKey)
-		if err != nil {
-			return recordCreation{}, err
-		}
-		result.DefinitionSource = release.TemplateDefinitionSource
-		result.Status = flow.InitialStatusID
-		creation.flow = &flow
+	kind, err := configuredSpaceType(definition, input.TypeID)
+	if err != nil {
+		return recordCreation{}, err
 	}
+	if isTask {
+		creation.taskDeliverables = kind.PlanDeliverables
+	}
+	if len(input.RoleAssignments) > 0 {
+		roles := spaceWorkflowRoleDefinitions(definition, kind)
+		result.RoleAssignments, err = validateRecordRoles(ctx, tx, principal, projectID, roles, input.RoleAssignments)
+		if err != nil {
+			return recordCreation{}, err
+		}
+	}
+	if err := access.checkFieldWrites(ctx, result, input.Values); err != nil {
+		return recordCreation{}, err
+	}
+	result.Values, err = recordDefaults(input.Values, definition, kind)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	fields := spaceTypeFields(definition, kind)
+	members := make(map[string]struct{})
+	for id, value := range input.Values {
+		collectNewFieldMembers(members, fields[id], nil, value)
+	}
+	if err := validateNewFieldMembers(ctx, tx, principal.TenantID, projectID, members); err != nil {
+		return recordCreation{}, err
+	}
+	if err := validateCreateFormFields(definition, kind, result.Values); err != nil {
+		return recordCreation{}, err
+	}
+	selection, err := resolveProjectCreateBusinessLine(ctx, tx, principal.TenantID, projectID, kind.BusinessLineForm, result.Values, input.businessLineChoice(), write)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
+	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
+	if input.ExpectedWorkflowID != nil && workflowID != *input.ExpectedWorkflowID {
+		return recordCreation{}, staleWorkflowSelection()
+	}
+	result.inactiveRoleIDs, err = effectiveInactiveRecordRoleIDs(kind, input.RoleAppearanceOverrides, selection.routingKey, result.Values)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	if err := validateInactiveRoleAssignments(result.RoleAssignments, result.inactiveRoleIDs); err != nil {
+		return recordCreation{}, err
+	}
+	flow, err := buildRecordFlow(definition, kind, workflowID, workflow)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	flow.apply(&result, workflowID)
+	creation.crossSpaceLinks, err = prepareCrossSpaceFieldLinks(ctx, access, kind, workflowID, input.CrossSpaceFieldValues,
+		input.ExpectedCrossSpaceFieldBindingsRevision, input.crossSpaceViewAttachment)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	// Configured defaults can grant record roles after the submitted field writes pass authorization.
+	if err := access.applyRecordRoleDefaults(ctx, kind, input.RoleAssignments, &result, selection.routingKey, selection.ancestorRoutingKeys...); err != nil {
+		return recordCreation{}, err
+	}
+	if err := validateCreateFormRoles(definition, kind, result.RoleAssignments, result.inactiveRoleIDs...); err != nil {
+		return recordCreation{}, err
+	}
+	creation.nodeAssignees, err = access.planRecordNodeAssigneeDefaults(ctx, flow, result, selection.routingKey)
+	if err != nil {
+		return recordCreation{}, err
+	}
+	result.Status = flow.InitialStatusID
+	creation.flow = &flow
 	creation.Record = result
 	return creation, nil
 }
@@ -679,7 +648,6 @@ func finishRecordCreation(ctx context.Context, access recordAccess, creation rec
 	if result.Schedule != nil {
 		data["schedule"] = result.Schedule
 	}
-	addRecordDefinitionEventSource(data, result)
 	if result.WorkflowID != "" {
 		data["workflowId"] = result.WorkflowID
 	}

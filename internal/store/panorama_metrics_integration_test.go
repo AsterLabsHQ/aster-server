@@ -50,7 +50,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 			},
 			Roles: []store.SpaceRole{{ID: "review", Key: "review", Name: "评审"}},
 		})
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: prefix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{editor, reader, outsider} {
 			_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "viewer")
@@ -219,7 +219,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	}
 	value(key(saved, "待处理"), "sum", "9007199254740993.25")
 	chartInput.Revision, chartInput.Name = chart.Revision, "按阶段汇总"
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
 		CHECK(event_type <> 'space.panorama_metric_chart_updated') NOT VALID`)
 	must(t, err)
 	if _, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput); err == nil {
@@ -230,7 +230,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	if retained.Revision != chart.Revision || retained.Name != chart.Name {
 		t.Fatalf("outbox failure partially committed chart update: %+v", retained)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_panorama_metrics_outbox_rollback`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_metrics_outbox_rollback`)
 	must(t, err)
 	updated, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
 	must(t, err)
@@ -273,17 +273,17 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusNotFound)
 	var entries int
 	var payloads string
-	must(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(string_agg((payload->'data')::text, ''), '') FROM space_config_outbox
+	must(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(string_agg((payload->'data')::text, ''), '') FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND payload->'data'->>'chartId'=$3`, owner.TenantID, home.ID, chart.ID).Scan(&entries, &payloads))
 	if entries != 3 || strings.Contains(payloads, "measures") || strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
 		t.Fatalf("metric chart events missing or leaked saved criteria: %d %s", entries, payloads)
 	}
-	audit, err := repo.SpaceConfigurationAudit(ctx, owner, home.ID, store.SpaceConfigurationAuditQuery{EventType: "space.panorama_metric_chart_updated"})
+	audit, err := repo.SpaceAudit(ctx, owner, home.ID, store.SpaceAuditQuery{EventType: "space.panorama_metric_chart_updated"})
 	must(t, err)
 	if len(audit.Items) != 1 || audit.Items[0].Resource == nil || audit.Items[0].Resource.ID != chart.ID {
 		t.Fatalf("shared chart update was not recorded in the space audit: %+v", audit)
 	}
-	auditDetail, err := repo.SpaceConfigurationAuditEvent(ctx, owner, home.ID, audit.Items[0].ID)
+	auditDetail, err := repo.SpaceAuditEvent(ctx, owner, home.ID, audit.Items[0].ID)
 	must(t, err)
 	if len(auditDetail.Details) != 3 || auditDetail.Details["chartId"] != chart.ID || auditDetail.Details["viewId"] != view.ID ||
 		auditDetail.Details["revision"] != updated.Revision {

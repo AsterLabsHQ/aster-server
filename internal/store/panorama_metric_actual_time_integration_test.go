@@ -44,7 +44,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 			store.SpaceType{ID: "hidden-task-time", Key: "hidden-task-time", Name: "未开启统计的任务", IsTask: true},
 			store.SpaceType{ID: "internal-task", Key: "internal-task", Name: "内部任务", IsTask: true, Visibility: "participants", ActionPolicy: openSummary})
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
 		must(t, err)

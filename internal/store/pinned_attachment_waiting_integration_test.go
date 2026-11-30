@@ -44,9 +44,8 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
 			createProject := func(name string) store.Project {
 				t.Helper()
-				project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-					Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-				})
+				project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+					Name: name, SpaceID: space.ID}, release.Revision)
 				must(t, err)
 				return project
 			}
@@ -75,7 +74,7 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 				requireNodeState(t, waiting, "verify", "skipped")
 			}
 
-			config, err = repo.SpaceDraft(ctx, admin, space.ID)
+			config, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 			must(t, err)
 			evidence := slices.IndexFunc(config.Fields, func(field store.SpaceField) bool { return field.ID == "evidence" })
 			if evidence < 0 {
@@ -83,26 +82,21 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			}
 			config.Fields[evidence].Kind = "text"
 			candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-			preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, candidate.Revision)
+			preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
 			must(t, err)
 			const blockedCode = "pinned_attachment_field_in_use"
-			blocked := slices.ContainsFunc(preview.Issues, func(issue store.ProjectSpaceReleaseIssue) bool { return issue.Code == blockedCode })
+			blocked := slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == blockedCode })
 			if blocked != tc.proofNeeded {
 				t.Fatalf("preview disagreed with the settled branch (needs proof=%t): %+v", tc.proofNeeded, preview)
 			}
-			_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, preview.ProjectRevision, candidate.Revision)
-			wantRelease := candidate.Revision
+			_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 			if tc.proofNeeded {
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
-				wantRelease = release.Revision
 			} else {
 				must(t, err)
 			}
-			current, err := repo.Config(ctx, admin, project.ID)
+			_, err = repo.Config(ctx, admin, project.ID)
 			must(t, err)
-			if current.SpaceReleaseRevision != wantRelease {
-				t.Fatalf("adoption changed the release incorrectly: got %d, want %d", current.SpaceReleaseRevision, wantRelease)
-			}
 		})
 	}
 }

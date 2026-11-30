@@ -57,9 +57,8 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "participant-task", Key: "participant-task", Name: "限参与者任务", IsTask: true, Visibility: "participants"},
 		store.SpaceType{ID: "retired-task", Key: "retired-task", Name: "停用任务", IsTask: true, Disabled: true})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "正式排期项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "正式排期项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{reader, scheduleReader} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
@@ -138,11 +137,11 @@ func TestPanoramaWorkloadSourceOptionsOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
 	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, ordinary.ConfigRevision, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, ordinary.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	updated := read(reader)
 	if updated.ConfigRevision <= ordinary.ConfigRevision || !slices.ContainsFunc(assertKind(updated, "delivery", "node").Nodes,

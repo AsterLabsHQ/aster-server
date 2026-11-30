@@ -28,7 +28,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	graph.ScheduleRules = []store.SpaceNodeScheduleRule{firstDateRule}
 	first := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "预设流程依赖项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "预设流程依赖项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	create := func(title string) store.Record {
 		t.Helper()
@@ -65,7 +65,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	second := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
 	projectConfig, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, projectConfig.Revision, second.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, projectConfig.Revision, second.Revision)
 	must(t, err)
 	assertPlanEdge := func(recordID, targetID, predecessorID, kind string, scheduleLinked bool) {
 		t.Helper()
@@ -128,7 +128,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 		currentFlow, err = confirm(current.ID, id, currentFlow.Revision, 1)
 		must(t, err)
 	}
-	if currentFlow.Status != "released" || currentFlow.SpaceReleaseRevision != second.Revision {
+	if currentFlow.Status != "released" {
 		t.Fatalf("new record did not finish on the adopted preset version: %+v", currentFlow)
 	}
 	override := create("移除实例的预设")
@@ -151,7 +151,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	blocked, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration(oldActive.ID, started.Revision))
 	must(t, err)
-	if blocked.CanApply || !slices.ContainsFunc(blocked.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if blocked.CanApply || !slices.ContainsFunc(blocked.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "workflow_migration_plan_dependency_incomplete"
 	}) {
 		t.Fatalf("migrating past an unmet preset gate was not blocked: %+v", blocked)

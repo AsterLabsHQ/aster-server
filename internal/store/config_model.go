@@ -9,49 +9,19 @@ import (
 )
 
 type ProjectConfig struct {
-	Revision             int64                            `json:"revision"`
-	SpaceReleaseRevision int64                            `json:"spaceReleaseRevision,omitempty"`
-	Types                []Type                           `json:"types"`
-	Modules              []Module                         `json:"modules"`
-	Relations            []Relation                       `json:"relations"`
-	TaskTemplates        []TaskTemplate                   `json:"taskTemplates,omitempty"`
-	AutomationTemplates  []AutomationTemplate             `json:"automationTemplates,omitempty"`
-	RecordNumberSeries   []RecordNumberSeries             `json:"recordNumberSeries,omitzero"`
-	DefinitionSource     *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	// The HTTP editor supplies a non-nil map keyed by the request's type index.
-	TypeAvailabilitySpecified map[int]bool `json:"-"`
+	Revision            int64                `json:"revision"`
+	Types               []Type               `json:"types"`
+	Modules             []Module             `json:"modules"`
+	Relations           []Relation           `json:"relations"`
+	TaskTemplates       []TaskTemplate       `json:"taskTemplates,omitempty"`
+	AutomationTemplates []AutomationTemplate `json:"automationTemplates,omitempty"`
+	RecordNumberSeries  []RecordNumberSeries `json:"recordNumberSeries,omitzero"`
 }
 
 type RecordNumberSeries struct {
 	ID      string   `json:"id"`
 	Prefix  string   `json:"prefix"`
 	TypeIDs []string `json:"typeIds"`
-}
-
-type ProjectTemplateDefinitionSource struct {
-	Kind             string `json:"kind"`
-	TemplateID       string `json:"templateId,omitempty"`
-	TemplateRevision int64  `json:"templateRevision,omitempty"`
-	ProjectID        string `json:"projectId,omitempty"`
-	ProjectRevision  int64  `json:"projectRevision,omitempty"`
-}
-
-func templateDefinitionSource(templateID string, revision int64) *ProjectTemplateDefinitionSource {
-	if templateID == "" {
-		return nil
-	}
-	return &ProjectTemplateDefinitionSource{Kind: "project_template", TemplateID: templateID, TemplateRevision: revision}
-}
-
-func projectDefinitionSource(projectID string, revision int64) *ProjectTemplateDefinitionSource {
-	if revision == 0 {
-		return nil
-	}
-	return &ProjectTemplateDefinitionSource{Kind: "project", ProjectID: projectID, ProjectRevision: revision}
-}
-
-func (config ProjectConfig) managedDefinitions() bool {
-	return config.SpaceReleaseRevision > 0 || config.DefinitionSource != nil
 }
 
 type Workflow struct {
@@ -82,28 +52,24 @@ func statusArchivesOnEnter(workflow *Workflow, statusID string) bool {
 }
 
 type Template struct {
-	ID                     string `json:"id"`
-	Name                   string `json:"name"`
-	Description            string `json:"description,omitempty"`
-	SpaceID                string `json:"spaceId,omitempty"`
-	SpaceReleaseRevision   int64  `json:"spaceReleaseRevision,omitempty"`
-	Revision               int64  `json:"revision,omitempty"`
-	LifecycleRevision      int64  `json:"lifecycleRevision,omitempty"`
-	SampleDataAvailable    bool   `json:"sampleDataAvailable,omitempty"`
-	IndependentDefinitions bool   `json:"independentDefinitions,omitempty"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Description         string `json:"description,omitempty"`
+	SpaceID             string `json:"spaceId,omitempty"`
+	Revision            int64  `json:"revision,omitempty"`
+	LifecycleRevision   int64  `json:"lifecycleRevision,omitempty"`
+	SampleDataAvailable bool   `json:"sampleDataAvailable,omitempty"`
 }
 
 type CreateTemplateInput struct {
 	ProjectID              string `json:"projectId,omitempty"`
 	CapturePreviewHash     string `json:"capturePreviewHash,omitempty"`
 	SpaceID                string `json:"spaceId,omitempty"`
-	SpaceReleaseRevision   int64  `json:"spaceReleaseRevision,omitempty"`
 	SourceTemplateID       string `json:"sourceTemplateId,omitempty"`
 	SourceTemplateRevision int64  `json:"sourceTemplateRevision,omitempty"`
 	Name                   string `json:"name"`
 	Description            string `json:"description,omitempty"`
 	DraftOnly              bool   `json:"draftOnly,omitempty"`
-	IndependentDefinitions bool   `json:"independentDefinitions,omitempty"`
 }
 
 type CreateProjectInput struct {
@@ -112,7 +78,6 @@ type CreateProjectInput struct {
 	TemplateRevision             int64                                `json:"templateRevision,omitempty"`
 	TemplateParts                *[]string                            `json:"templateParts,omitempty"`
 	SpaceID                      string                               `json:"spaceId,omitempty"`
-	SpaceReleaseRevision         int64                                `json:"spaceReleaseRevision,omitempty"`
 	GroupMappings                map[string]string                    `json:"groupMappings,omitempty"`
 	CrossProjectDateRuleBindings []ProjectCrossProjectDateRuleBinding `json:"crossProjectDateRuleBindings,omitempty"`
 	IncludeSampleData            bool                                 `json:"includeSampleData,omitempty"`
@@ -172,15 +137,9 @@ func configText(value string, max int) bool {
 	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= max
 }
 
-func normalizeConfig(config ProjectConfig) (ProjectConfig, error) {
-	return normalizeConfigWithDefinitions(config, config.managedDefinitions())
-}
-
-func normalizeConfigWithDefinitions(config ProjectConfig, managed bool) (ProjectConfig, error) {
-	return normalizeConfigWithCatalog(config, managed, nil)
-}
-
-func normalizeConfigWithCatalog(config ProjectConfig, managed bool, definition *SpaceConfiguration) (ProjectConfig, error) {
+// normalizeConfigWithCatalog normalizes a configuration materialized from definition, the
+// project's own definition, and validates its project content against it.
+func normalizeConfigWithCatalog(config ProjectConfig, definition *SpaceConfiguration) (ProjectConfig, error) {
 	if config.Types == nil {
 		config.Types = []Type{}
 	}
@@ -196,7 +155,7 @@ func normalizeConfigWithCatalog(config ProjectConfig, managed bool, definition *
 	typeIDs := make(map[string]Type, len(config.Types))
 	typeKeys := make(map[string]bool, len(config.Types))
 	var rollups map[string]SpaceRollup
-	if managed && definition != nil {
+	if definition != nil {
 		rollups = indexBy(definition.Rollups, func(rollup SpaceRollup) string { return rollup.ID })
 	}
 	for index := range config.Types {
@@ -212,9 +171,6 @@ func normalizeConfigWithCatalog(config ProjectConfig, managed bool, definition *
 		if err := normalizeFields(kind); err != nil {
 			return ProjectConfig{}, err
 		}
-		if !managed && kind.OverallSchedule != nil {
-			return ProjectConfig{}, invalid("invalid_work_item_overall_schedule", "请通过工作项类型定义配置整体排期")
-		}
 		if err := validateProjectOverallSchedule(*kind, definition); err != nil {
 			return ProjectConfig{}, err
 		}
@@ -225,12 +181,6 @@ func normalizeConfigWithCatalog(config ProjectConfig, managed bool, definition *
 		}
 		if err := normalizeProjectTypeAccess(kind); err != nil {
 			return ProjectConfig{}, err
-		}
-		if !managed && kind.ActionPolicy != nil {
-			return ProjectConfig{}, invalid("invalid_work_item_action_policy", "仅空间发布版本可设置工作项操作权限")
-		}
-		if !managed && !projectTypeAccessIsOpen(*kind) {
-			return ProjectConfig{}, invalid("record_access_requires_space_release", "仅空间发布版本可设置工作项可见性和字段读写权限")
 		}
 		if kind.Workflow == nil {
 			kind.Workflow = defaultWorkflow()
@@ -274,21 +224,10 @@ func normalizeConfigWithCatalog(config ProjectConfig, managed bool, definition *
 			return ProjectConfig{}, invalid("restricted_relation_field", "关系分类限制不能使用读取权限受限的字段")
 		}
 	}
-	if err := normalizeTaskTemplates(config.TaskTemplates, typeIDs, relationIDs, !managed); err != nil {
+	if err := normalizeTaskTemplates(config.TaskTemplates, typeIDs, relationIDs); err != nil {
 		return ProjectConfig{}, err
 	}
 	return config, nil
-}
-
-func projectConfigUsesFormulaRollups(config ProjectConfig) bool {
-	for _, kind := range config.Types {
-		for _, field := range kind.Fields {
-			if field.Formula != nil && !walkFormulaRollups(field.Formula.Expression, func(formulaRollupRef) bool { return false }) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func normalizeRecordNumberSeries(series []RecordNumberSeries, projectTypes map[string]Type) ([]RecordNumberSeries, error) {
@@ -349,12 +288,6 @@ func normalizeProjectTypeAccess(kind *Type) error {
 		return normalizeWorkItemVisibilityRules(kind.VisibilityRules, indexBy(kind.Fields, func(field Field) string { return field.ID }))
 	}
 	return nil
-}
-
-func projectTypeAccessIsOpen(kind Type) bool {
-	return kind.Visibility == "" && len(kind.ReadGroupIDs) == 0 && len(kind.VisibilityRules) == 0 && !slices.ContainsFunc(kind.Fields, func(field Field) bool {
-		return field.hasReadRestrictions() || field.hasWriteRestrictions()
-	})
 }
 
 func normalizeFields(kind *Type) error {

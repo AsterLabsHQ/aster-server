@@ -42,14 +42,14 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 		}},
 	}
 	config.TaskTemplates[1].DefaultOnCreate = true
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "duplicate_default_task_template")
 	config.TaskTemplates[1].DefaultOnCreate = false
 	config.TaskTemplates[1].Items[1].InputFieldIDs = []string{"evidence", "evidence"}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_input_fields")
 	config.TaskTemplates[1].Items[1].InputFieldIDs = []string{"evidence"}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 
 	counts := func() [6]int {
@@ -190,7 +190,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 
 	projectTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板化交付", TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision})
+	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板化交付", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision})
 	must(t, err)
 	clonedConfig, err := repo.Config(ctx, admin, clone.ID)
 	must(t, err)
@@ -211,7 +211,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *store.Store, a
 			pack.DefaultOnCreate = pack.ID == "with-evidence"
 		}
 	}
-	_, err = repo.PublishConfig(ctx, admin, clone.ID, clonedConfig)
+	_, err = publishLegacyConfig(ctx, repo, admin, clone.ID, clonedConfig)
 	must(t, err)
 	cloneFile, err := repo.UploadWorkItemAttachment(ctx, admin, clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	must(t, err)
@@ -262,11 +262,11 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "任务模板可见性发布空间")
 	must(t, err)
-	publish := func(config store.SpaceConfiguration) store.SpaceRelease {
+	publish := func(config store.SpaceConfiguration) definitionVersion {
 		t.Helper()
-		draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+		draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
@@ -274,14 +274,14 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 		{ID: "parent", Key: "parent", Name: "公开父项"},
 		{ID: "child", Key: "child", Name: "可收紧权限的子项", IsTask: true},
 	}})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "任务模板可见性应用", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "任务模板可见性应用", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	config.TaskTemplates = []store.TaskTemplate{{ID: "child-pack", Name: "子任务模板", ParentTypeID: "parent", DefaultOnCreate: true,
 		Items: []store.TaskTemplateItem{{ID: "child", TypeID: "child", Title: "当前可见子任务"}},
 	}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "子项权限应用", "editor", scopes)
@@ -318,7 +318,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, child.ID, archivedChild.Revision, false)
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Types {
 		if draft.Types[i].ID == "child" {
@@ -326,7 +326,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *store.Store, admin 
 		}
 	}
 	second := publish(draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	catalog, err = repo.TaskTemplateCatalog(ctx, app, project.ID)
 	must(t, err)

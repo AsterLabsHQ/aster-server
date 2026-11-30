@@ -23,11 +23,11 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "限制编辑任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}},
 	)
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "流程节点依赖项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "流程节点依赖项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

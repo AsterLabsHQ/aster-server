@@ -40,7 +40,7 @@ func projectTemplateImportSubset(merged projectTemplateContents, items []SpaceTe
 }
 
 func projectTemplateImportComponents(contents projectTemplateContents) []spaceImportComponent {
-	components := spaceImportComponents(contents.release.Configuration)
+	components := spaceImportComponents(contents.definition)
 	add := func(kind, id, name string, definition any) {
 		component := spaceImportComponent{Ref: SpaceDefinitionRef{Kind: kind, ID: id}, Definition: definition}
 		components = append(components, rewriteSpaceImportComponent(component, nil, "", name))
@@ -61,12 +61,10 @@ func projectTemplateImportComponents(contents projectTemplateContents) []spaceIm
 }
 
 func projectTemplateContentsFromComponents(target projectTemplateContents, components []spaceImportComponent) projectTemplateContents {
-	release := *target.release
-	release.Configuration = SpaceConfiguration{Revision: release.Configuration.Revision}
-	release.Configuration.initializeLists()
-	result := projectTemplateContents{release: &release, independent: target.independent}
+	result := projectTemplateContents{definition: SpaceConfiguration{Revision: target.definition.Revision}}
+	result.definition.initializeLists()
 	existingTasks := indexBy(target.config.TaskTemplates, func(template TaskTemplate) string { return template.ID })
-	existingResources := taskResourceIndex(&target.release.Configuration)
+	existingResources := taskResourceIndex(&target.definition)
 	for _, component := range components {
 		switch value := component.Definition.(type) {
 		case Module:
@@ -81,10 +79,10 @@ func projectTemplateContentsFromComponents(target projectTemplateContents, compo
 		case AutomationTemplate:
 			result.config.AutomationTemplates = append(result.config.AutomationTemplates, value)
 		default:
-			appendSpaceImportComponent(&result.release.Configuration, component)
+			appendSpaceImportComponent(&result.definition, component)
 		}
 	}
-	config := materializeProjectRelease(*result.release)
+	config := materializeProjectDefinition(result.definition)
 	if result.config.Modules != nil {
 		config.Modules = result.config.Modules
 	}

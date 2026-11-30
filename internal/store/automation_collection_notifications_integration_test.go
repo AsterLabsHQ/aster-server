@@ -34,9 +34,8 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
 	published := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "筛选未关闭事项并提醒", SpaceID: space.ID, SpaceReleaseRevision: published.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "筛选未关闭事项并提醒", SpaceID: space.ID}, published.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{original, replacement} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")

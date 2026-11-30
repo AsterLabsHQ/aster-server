@@ -22,18 +22,16 @@ type RecordNodeActionInput struct {
 }
 
 type RecordNodeFlow struct {
-	RecordID             string                           `json:"recordId"`
-	Revision             int64                            `json:"revision"`
-	WorkflowID           string                           `json:"workflowId"`
-	SpaceReleaseRevision int64                            `json:"spaceReleaseRevision,omitempty"`
-	DefinitionSource     *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	Status               string                           `json:"status"`
-	State                string                           `json:"state"`
-	NodeFlow             SpaceNodeFlow                    `json:"nodeFlow"`
-	Forms                map[string]*RecordTransitionForm `json:"forms"`
-	Nodes                []RecordNode                     `json:"nodes"`
-	Attempts             []RecordNodeAttempt              `json:"attempts"`
-	HasOlderAttempts     bool                             `json:"hasOlderAttempts"`
+	RecordID         string                           `json:"recordId"`
+	Revision         int64                            `json:"revision"`
+	WorkflowID       string                           `json:"workflowId"`
+	Status           string                           `json:"status"`
+	State            string                           `json:"state"`
+	NodeFlow         SpaceNodeFlow                    `json:"nodeFlow"`
+	Forms            map[string]*RecordTransitionForm `json:"forms"`
+	Nodes            []RecordNode                     `json:"nodes"`
+	Attempts         []RecordNodeAttempt              `json:"attempts"`
+	HasOlderAttempts bool                             `json:"hasOlderAttempts"`
 }
 
 type RecordNode struct {
@@ -447,7 +445,7 @@ func projectRecordNodeFlow(record Record, flow recordFlowSnapshot, state recordN
 	}
 	return RecordNodeFlow{
 		RecordID: record.ID, Revision: record.Revision, WorkflowID: record.WorkflowID,
-		SpaceReleaseRevision: record.SpaceReleaseRevision, DefinitionSource: record.DefinitionSource, Status: record.Status, State: status,
+		Status: record.Status, State: status,
 		NodeFlow: *flow.NodeFlow, Forms: forms, Nodes: nodes, Attempts: spaceList(state.Attempts[start:]), HasOlderAttempts: start > 0,
 	}
 }

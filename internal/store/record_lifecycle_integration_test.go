@@ -23,15 +23,14 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		_, err := repo.SetProjectMember(ctx, actor, project.ID, member.id, member.role)
 		must(t, err)
 	}
-	config, err := repo.Config(ctx, actor, project.ID)
-	must(t, err)
 	limit := 1
-	for i := range config.Relations {
-		if config.Relations[i].ID == "cast" {
-			config.Relations[i].SourceMax = &limit
+	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(definition *store.SpaceConfiguration) {
+		for i := range definition.Relations {
+			if definition.Relations[i].ID == "cast" {
+				definition.Relations[i].SourceMax = &limit
+			}
 		}
-	}
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	})
 	must(t, err)
 	shot, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "归档角色镜头"}, "")
 	must(t, err)

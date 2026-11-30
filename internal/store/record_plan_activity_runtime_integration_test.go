@@ -23,7 +23,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	config.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	config.Workflows[0].NodeFlow.Nodes[1].FormID = "evidence-form"
 	first := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "计划活动依赖运行项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "计划活动依赖运行项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -119,8 +119,10 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	config = first.Configuration
 	config.Workflows[0].Name = "新版交付流程"
 	config.Workflows[1].Name = "新版缺陷流程"
+	reviseWorkflow(&config.Workflows[0])
+	reviseWorkflow(&config.Workflows[1])
 	second := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, beforeConfig.Revision, second.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, beforeConfig.Revision, second.Revision)
 	must(t, err)
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
@@ -131,7 +133,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for i, expected := range []string{"workflow_migration_has_plan_activity_dependencies", "plan_activity_predecessors_incomplete_for_finish"} {
-		if preview.CanApply || !slices.ContainsFunc(preview.Items[i].Issues, func(issue store.ProjectSpaceReleaseIssue) bool { return issue.Code == expected }) {
+		if preview.CanApply || !slices.ContainsFunc(preview.Items[i].Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == expected }) {
 			t.Fatalf("migration didn't enforce related activity dependency %q: %+v", expected, preview)
 		}
 	}

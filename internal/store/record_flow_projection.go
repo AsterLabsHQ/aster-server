@@ -29,11 +29,12 @@ func withoutNodeDeliverableGeneration(flow *SpaceNodeFlow) *SpaceNodeFlow {
 	return &projected
 }
 
-func projectRuntimeRelease(release *SpaceRelease, types []Type) *SpaceRelease {
+// projectRuntimeDefinition narrows a definition to the given visible types and what they use.
+func projectRuntimeDefinition(definition *SpaceConfiguration, types []Type) *SpaceConfiguration {
 	visibleTypes := indexBy(types, func(kind Type) string { return kind.ID })
 	var selectedTypes []SpaceType
 	fields, roles, workflows, transitionForms := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for _, kind := range release.Configuration.Types {
+	for _, kind := range definition.Types {
 		if _, ok := visibleTypes[kind.ID]; !ok {
 			continue
 		}
@@ -48,8 +49,8 @@ func projectRuntimeRelease(release *SpaceRelease, types []Type) *SpaceRelease {
 			workflows[workflow] = true
 		}
 	}
-	projection := *release
-	config := &projection.Configuration
+	projection := *definition
+	config := &projection
 	config.Types = spaceList(selectedTypes)
 	config.Fields = filterReleaseItems(config.Fields, func(field SpaceField) bool { return fields[field.ID] })
 	config.Roles = filterReleaseItems(config.Roles, func(role SpaceRole) bool { return roles[role.ID] })

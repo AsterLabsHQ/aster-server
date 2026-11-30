@@ -33,9 +33,8 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	portfolio.FieldBindings = []store.SpaceFieldBinding{{FieldID: "score"}, {FieldID: "category"}, {FieldID: "contact"},
 		{FieldID: "internal-number", ReadRoleIDs: []string{"finance"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "配置共享视图的来源项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "配置共享视图的来源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, member.MemberID, "editor")
 	must(t, err)
@@ -58,10 +57,10 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	sourceConfig, err := repo.Config(ctx, admin, source.ID)
 	must(t, err)
 	sourceConfig.Modules = []store.Module{{ID: "portfolio-entry", Name: "组合入口", TypeID: "portfolio", DefaultViewID: protected.ID}}
-	_, err = repo.PublishConfig(ctx, admin, source.ID, sourceConfig)
+	_, err = repo.PublishConfig(ctx, admin, source.ID, projectContent(sourceConfig))
 	must(t, err)
 
-	preview, err := repo.PreviewProjectTemplateCapture(ctx, admin, source.ID, true)
+	preview, err := repo.PreviewProjectTemplateCapture(ctx, admin, source.ID)
 	must(t, err)
 	capturedByID := func(views []store.ProjectTemplateSharedView, id string) store.ProjectTemplateSharedView {
 		index := slices.IndexFunc(views, func(view store.ProjectTemplateSharedView) bool { return view.SourceID == id })
@@ -77,7 +76,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		t.Fatalf("capture omitted portable criteria or included an explicit project member: %+v", preview.SharedViews)
 	}
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "共享视图另存模板", ProjectID: source.ID, IndependentDefinitions: true, DraftOnly: true, CapturePreviewHash: preview.PreviewHash,
+		Name: "共享视图另存模板", ProjectID: source.ID, DraftOnly: true, CapturePreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
@@ -145,17 +144,6 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		Name: draft.Name, DraftRevision: draft.DraftRevision, SharedViews: &draft.SharedViews,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, admin, template.ID, nextDraft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, nextDraft.DraftRevision)
 	must(t, err)
-	upgrade := store.ProjectTemplateUpgradeInput{ExpectedRevision: 1, TemplateRevision: second.Revision, Sections: []string{"sharedViews"}}
-	upgradePreview, err := repo.PreviewProjectTemplateUpgrade(ctx, admin, project.ID, upgrade)
-	must(t, err)
-	requireTemplateUpgradeReady(t, upgradePreview)
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, admin, project.ID, upgrade, upgradePreview.PreviewHash)
-	must(t, err)
-	updated := projectUpgradeView(t, repo, admin, project.ID, copied.ID)
-	if updated.Revision != copied.Revision+1 || !reflect.DeepEqual(updated.FormulaSort, copied.FormulaSort) {
-		t.Fatalf("criteria upgrade did not preserve the project view identity and ordering: %+v", updated)
-	}
-	checkQuery(top)
 }

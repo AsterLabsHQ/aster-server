@@ -73,7 +73,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, owner, fixtureID)
 	must(t, err)
 	config.Types = []store.Type{{ID: "type", Key: "type", Name: "事项"}}
-	_, err = repo.PublishConfig(ctx, owner, fixtureID, config)
+	_, err = publishLegacyConfig(ctx, repo, owner, fixtureID, config)
 	must(t, err)
 	entryInput := store.CreateRecordInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
 	entry, err := repo.CreateRecord(ctx, owner, fixtureID, entryInput, "fixture-create")
@@ -224,44 +224,17 @@ func TestSpacesOnPostgres(t *testing.T) {
 		must(t, secondErr)
 		requireSpaceError(t, firstErr, http.StatusConflict, "last_space_admin")
 	}
-	t.Run("adopt published space releases", func(t *testing.T) {
-		exerciseProjectSpaceRelease(t, db, repo, owner, editor, fixtureID)
-	})
-	t.Run("copy a published space configuration", func(t *testing.T) {
-		exerciseCopySpaceFromRelease(t, db, repo, owner, editor, viewer, ungranted, other)
-	})
-	t.Run("rebind fields written after record creation", func(t *testing.T) {
-		exerciseReintroducedField(t, repo, owner)
-	})
 	t.Run("space project templates pin releases and scopes", func(t *testing.T) {
 		exerciseSpaceProjectTemplates(t, db, repo, owner, editor, viewer, ungranted, other)
 	})
 	t.Run("project template drafts releases and instantiation preserve scope", func(t *testing.T) {
 		exerciseProjectTemplateLifecycle(t, db, repo, owner, editor, viewer, ungranted, other)
 	})
-	t.Run("space authored template publishes before any project and pins two versions", func(t *testing.T) {
-		exerciseSpaceAuthoredProjectTemplate(t, db, repo, owner, editor, other)
-	})
-	t.Run("independent project template definitions", func(t *testing.T) {
-		exerciseIndependentTemplateDefinitions(t, db, repo, owner, editor, other)
-	})
 	t.Run("template simulation replays drafts without writes", func(t *testing.T) {
 		exerciseProjectTemplateSimulation(t, db, repo, owner, editor, other)
 	})
 	t.Run("automation templates carry configuration through selected project upgrades", func(t *testing.T) {
 		exerciseAutomationTemplateLifecycle(t, repo, owner)
-	})
-	t.Run("copy a published project template to a new space", func(t *testing.T) {
-		exerciseTemplateSpaceCopy(t, db, repo, owner, editor, viewer, other)
-	})
-	t.Run("import selected template definitions into an existing space", func(t *testing.T) {
-		exerciseSpaceTemplateImport(t, db, repo, owner, editor, viewer, other)
-	})
-	t.Run("three way upgrade of selected project template sections", func(t *testing.T) {
-		exerciseProjectTemplateUpgrade(t, db, repo, owner, editor, other)
-	})
-	t.Run("follow published template configuration between spaces", func(t *testing.T) {
-		exerciseSpaceTemplateSync(t, db, repo, owner, editor, viewer, other)
 	})
 	t.Run("migrate mixed workflow records as an atomic batch", func(t *testing.T) {
 		exerciseRecordWorkflowMigrationBatch(t, db, repo, owner, editor)

@@ -15,7 +15,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	const viewID, slotID = "delivery-view", "deliverables"
-	publish := func(name string) (store.Space, store.SpaceRelease) {
+	publish := func(name string) (store.Space, definitionVersion) {
 		t.Helper()
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
@@ -36,7 +36,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	peerSpace, peerRelease := publish("交付关系对端")
 	project := func(space store.Space, revision int64, role string) store.Project {
 		t.Helper()
-		result, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: space.Name + role, SpaceID: space.ID, SpaceReleaseRevision: revision})
+		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: space.Name + role, SpaceID: space.ID}, revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, result.ID, editor.MemberID, role)
 		must(t, err)
@@ -44,18 +44,12 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	}
 	source := project(sourceSpace, sourceRelease.Revision, "editor")
 	peer := project(peerSpace, peerRelease.Revision, "editor")
-	readOnlyPeer := project(peerSpace, peerRelease.Revision, "viewer")
-	restrictedDraft, err := repo.SpaceDraft(ctx, admin, peerSpace.ID)
-	must(t, err)
-	restrictedDraft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
-	restrictedRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, restrictedDraft)
-	restrictedPeer := project(peerSpace, restrictedRelease.Revision, "editor")
-	_, err = repo.SetProjectMember(ctx, admin, source.ID, viewer.MemberID, "viewer")
+	_, err := repo.SetProjectMember(ctx, admin, source.ID, viewer.MemberID, "viewer")
 	must(t, err)
 	approval, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付件", ReverseName: "计划",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: peer.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, approval.ID, approval.Revision)
@@ -83,8 +77,6 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	first := record(peer, "交付二")
 	second := record(peer, "交付三")
 	scopeBlocked := record(peer, "范围之外")
-	readOnly := record(readOnlyPeer, "交付只读")
-	restricted := record(restrictedPeer, "交付仅创建者可修改")
 	_, err = repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: peer.ID, TargetRecordID: alreadyLinked.ID,
 	})
@@ -116,10 +108,13 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 			TargetProjectID: target.ID, TargetRecordID: record.ID, View: guard,
 		})
 	}
-	_, err = attach(editor, anchor, readOnlyPeer, readOnly, start.ViewGuard)
+	// A read-only member of the peer project cannot attach its work items.
+	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "viewer")
+	must(t, err)
+	_, err = attach(editor, anchor, peer, first, start.ViewGuard)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = attach(editor, anchor, restrictedPeer, restricted, start.ViewGuard)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "editor")
+	must(t, err)
 	_, err = attach(editor, anchor, peer, scopeBlocked, start.ViewGuard)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = attach(admin, anchor, peer, first, start.ViewGuard)
@@ -191,6 +186,14 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	if len(afterRevocation.Items) != 0 || afterRevocation.NextCursor != "" {
 		t.Fatalf("revoked opposite-project access still returned results: %+v", afterRevocation)
 	}
+	// The peer project's action policy still applies to an attached work item.
+	restrictedDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerSpace.ID)
+	must(t, err)
+	restrictedDraft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}
+	publishToProject(t, repo, admin, peer, restrictedDraft)
+	restricted := record(peer, "交付仅创建者可修改")
+	_, err = attach(editor, anchor, peer, restricted, list(editor, source, anchor, query).ViewGuard)
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = repo.RevokeCrossSpaceRelation(ctx, admin, sourceSpace.ID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = attach(editor, anchor, peer, third, start.ViewGuard)

@@ -27,7 +27,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "节点排期自动化", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "节点排期自动化", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -271,14 +271,14 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	pinned := newRecord("变更流程前保存节点排期")
 	setPlan(pinned.ID, 0, nodePlan("intake", due, due), nodePlan("review", replanned, replanned))
 	oldReview := putRule("pinned-review", "node_planned_due", "review")
-	nextDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[1].ID = "quality-review"
 	nextDraft.Workflows[0].NodeFlow.Edges[0].To = "quality-review"
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, nextRelease.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, nextRelease.Revision)
 	must(t, err)
 	if got := preview(reopenRule.ID, pinned.ID, "intake"); got.ScheduledFor == nil || !got.ScheduledFor.Equal(due) {
 		t.Fatalf("adoption prematurely removed the pinned plan: %+v", got)

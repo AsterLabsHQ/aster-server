@@ -31,16 +31,16 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		t.Fatalf("task template catalog reports revision %d, want %d", preview.ConfigRevision, config.Revision)
 	}
 	config.TaskTemplates[0].Items[0].DependsOn = []string{config.TaskTemplates[0].Items[1].ID}
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	_, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
 	requireStatus(t, err, http.StatusBadRequest)
 	config, err = repo.Config(ctx, actor, project.ID)
 	must(t, err)
 	estimate := 120
 	config.TaskTemplates[0].Items[0].EstimateMinutes = &estimate
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
 	must(t, err)
 	config.TaskTemplates = nil
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
 	must(t, err)
 	if len(config.TaskTemplates) != 1 {
 		t.Fatalf("publishing with omitted task templates removed the existing template: %+v", config)
@@ -156,7 +156,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	must(t, err)
 	projectTemplate, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "交付项目模板"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "交付项目副本", TemplateID: projectTemplate.ID})
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "交付项目副本", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID})
 	must(t, err)
 	clonedTemplates, err := repo.TaskTemplates(ctx, actor, clone.ID)
 	must(t, err)
@@ -166,7 +166,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		t.Fatalf("project template copy should inherit task rules: %+v", clonedTemplates)
 	}
 	config.TaskTemplates = []store.TaskTemplate{}
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	_, err = repo.PublishConfig(ctx, actor, project.ID, projectContent(config))
 	must(t, err)
 	templates, err = repo.TaskTemplates(ctx, actor, project.ID)
 	must(t, err)
@@ -195,7 +195,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	contentConfig, err := repo.Config(ctx, actor, content.ID)
 	must(t, err)
 	contentConfig.TaskTemplates[0].Items[0].Values["task_step"] = json.RawMessage(`"not_a_step"`)
-	_, err = repo.PublishConfig(ctx, actor, content.ID, contentConfig)
+	_, err = repo.PublishConfig(ctx, actor, content.ID, projectContent(contentConfig))
 	requireStatus(t, err, http.StatusBadRequest)
 	shot, err := repo.CreateRecord(ctx, actor, content.ID, store.CreateRecordInput{TypeID: "shot", Title: "SH010"}, "")
 	must(t, err)

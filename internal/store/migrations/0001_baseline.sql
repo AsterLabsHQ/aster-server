@@ -180,12 +180,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM cross_space_relations definition
         WHERE (definition.tenant_id, definition.id) = (NEW.tenant_id, NEW.relation_id)
-          AND ((definition.source_project_id IS NOT NULL AND (definition.source_project_id <> NEW.source_project_id
-                OR NOT cross_space_local_record_has_definition(NEW.tenant_id, definition.source_space_id,
-                    NEW.source_project_id, NEW.source_record_id)))
-            OR (definition.target_project_id IS NOT NULL AND (definition.target_project_id <> NEW.target_project_id
-                OR NOT cross_space_local_record_has_definition(NEW.tenant_id, definition.target_space_id,
-                    NEW.target_project_id, NEW.target_record_id))))
+          AND (definition.source_project_id <> NEW.source_project_id OR definition.target_project_id <> NEW.target_project_id)
     ) THEN
         RAISE EXCEPTION 'cross-space link does not match project endpoints' USING ERRCODE = '23514';
     END IF;
@@ -225,35 +220,24 @@ CREATE FUNCTION cross_space_candidate_field_condition_result(condition jsonb, re
       )
 $$;
 
-CREATE FUNCTION cross_space_candidate_path_mediators(path_tenant text, hop_id text, endpoint_project text, endpoint_record uuid, endpoint_space text, endpoint_type text, endpoint_template text, endpoint_workflow text, draft_links jsonb, fresh_endpoint boolean) RETURNS TABLE(mediator_project_id text, mediator_record_id uuid)
-    LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$
-    SELECT * FROM cross_space_candidate_path_mediators(path_tenant, hop_id, endpoint_project, endpoint_record,
-        endpoint_space, endpoint_type, endpoint_template, NULL::text, endpoint_workflow, draft_links, fresh_endpoint)
-$$;
-
-CREATE FUNCTION cross_space_candidate_path_mediators(path_tenant text, hop_id text, endpoint_project text, endpoint_record uuid, endpoint_space text, endpoint_type text, endpoint_template text, endpoint_definition_project text, endpoint_workflow text, draft_links jsonb, fresh_endpoint boolean) RETURNS TABLE(mediator_project_id text, mediator_record_id uuid)
+CREATE FUNCTION cross_space_candidate_path_mediators(path_tenant text, hop_id text, endpoint_project text, endpoint_record uuid, endpoint_space text, endpoint_type text, endpoint_workflow text, draft_links jsonb, fresh_endpoint boolean) RETURNS TABLE(mediator_project_id text, mediator_record_id uuid)
     LANGUAGE sql STABLE PARALLEL SAFE
     AS $$
     WITH direction AS (
         SELECT true AS outbound, rel.target_space_id AS space_id, rel.target_type_id AS type_id,
-            rel.target_project_id AS project_id, rel.target_template_id AS template_id, rel.target_workflow_ids AS workflow_ids
+            rel.target_project_id AS project_id, rel.target_workflow_ids AS workflow_ids
         FROM cross_space_relations rel
-        WHERE (rel.tenant_id, rel.id, rel.source_space_id, rel.source_type_id) =
-            (path_tenant, hop_id, endpoint_space, endpoint_type)
+        WHERE (rel.tenant_id, rel.id, rel.source_space_id, rel.source_project_id, rel.source_type_id) =
+            (path_tenant, hop_id, endpoint_space, endpoint_project, endpoint_type)
           AND rel.state = 'active'
-          AND rel.source_project_id IS NOT DISTINCT FROM NULLIF(endpoint_definition_project, '')
-          AND rel.source_template_id IS NOT DISTINCT FROM NULLIF(endpoint_template, '')
           AND (cardinality(rel.source_workflow_ids) = 0 OR endpoint_workflow = ANY(rel.source_workflow_ids))
         UNION ALL
         SELECT false, rel.source_space_id, rel.source_type_id,
-            rel.source_project_id, rel.source_template_id, rel.source_workflow_ids
+            rel.source_project_id, rel.source_workflow_ids
         FROM cross_space_relations rel
-        WHERE (rel.tenant_id, rel.id, rel.target_space_id, rel.target_type_id) =
-            (path_tenant, hop_id, endpoint_space, endpoint_type)
+        WHERE (rel.tenant_id, rel.id, rel.target_space_id, rel.target_project_id, rel.target_type_id) =
+            (path_tenant, hop_id, endpoint_space, endpoint_project, endpoint_type)
           AND rel.state = 'active'
-          AND rel.target_project_id IS NOT DISTINCT FROM NULLIF(endpoint_definition_project, '')
-          AND rel.target_template_id IS NOT DISTINCT FROM NULLIF(endpoint_template, '')
           AND (cardinality(rel.target_workflow_ids) = 0 OR endpoint_workflow = ANY(rel.target_workflow_ids))
     )
     SELECT mediator.project_id, mediator.id
@@ -278,20 +262,10 @@ CREATE FUNCTION cross_space_candidate_path_mediators(path_tenant text, hop_id te
     JOIN records mediator ON (mediator.tenant_id, mediator.project_id, mediator.id, mediator.type_id) =
         (path_tenant, endpoint.project_id, endpoint.record_id, direction.type_id)
     JOIN projects project ON (project.tenant_id, project.id, project.space_id) =
-        (mediator.tenant_id, mediator.project_id, direction.space_id)
+        (mediator.tenant_id, mediator.project_id, direction.space_id) AND project.id = direction.project_id
     JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) =
         (mediator.tenant_id, mediator.project_id, mediator.type_id)
-    JOIN project_config_revisions pinned ON (pinned.tenant_id, pinned.project_id, pinned.revision) =
-        (mediator.tenant_id, mediator.project_id, COALESCE(mediator.flow_config_revision, mediator.config_revision))
     WHERE mediator.archived_at IS NULL AND mediator.deleted_at IS NULL AND NOT kind.disabled
-      AND (NULLIF(endpoint_definition_project, '') IS NULL OR (
-          endpoint_project = endpoint_definition_project AND
-          cross_space_project_definition_revision(path_tenant, endpoint_space, endpoint_project) IS NOT NULL
-      ))
-      AND cross_space_definition_matches_pin(direction.project_id, direction.template_id,
-          pinned.project_id, pinned.definition_project_revision, pinned.definition_template_id, pinned.space_release_revision)
-      AND (direction.project_id IS NULL OR
-          cross_space_project_definition_revision(path_tenant, direction.space_id, direction.project_id) IS NOT NULL)
       AND (cardinality(direction.workflow_ids) = 0 OR mediator.flow_key = ANY(direction.workflow_ids))
       -- An unchecked path-dependent edge cannot establish another fresh edge.
       AND (NOT fresh_endpoint OR NOT EXISTS (
@@ -363,40 +337,6 @@ CREATE FUNCTION cross_space_candidate_scope_allows(scope jsonb, source_line text
             )
         )
     )
-$$;
-
-CREATE FUNCTION cross_space_definition_matches_pin(endpoint_project text, endpoint_template text, pinned_project text, pinned_project_definition bigint, pinned_template text, pinned_space_release bigint) RETURNS boolean
-    LANGUAGE sql IMMUTABLE
-    AS $$
-    SELECT CASE
-        WHEN endpoint_project IS NOT NULL THEN endpoint_template IS NULL AND pinned_project_definition IS NOT NULL
-            AND COALESCE(endpoint_project = pinned_project, false)
-        WHEN endpoint_template IS NOT NULL THEN pinned_project_definition IS NULL
-            AND COALESCE(endpoint_template = pinned_template, false)
-        ELSE pinned_project_definition IS NULL AND pinned_template IS NULL AND pinned_space_release IS NOT NULL
-    END
-$$;
-
-CREATE FUNCTION cross_space_local_record_has_definition(scope_tenant text, scope_space text, scope_project text, scope_record uuid) RETURNS boolean
-    LANGUAGE sql STABLE
-    AS $$
-    SELECT cross_space_project_definition_revision(scope_tenant, scope_space, scope_project) IS NOT NULL
-        AND EXISTS (
-            SELECT FROM records item JOIN project_config_revisions pin
-                ON (pin.tenant_id, pin.project_id, pin.revision) =
-                   (item.tenant_id, item.project_id, COALESCE(item.flow_config_revision, item.config_revision))
-            WHERE (item.tenant_id, item.project_id, item.id) = (scope_tenant, scope_project, scope_record)
-              AND pin.definition_project_revision IS NOT NULL
-        )
-$$;
-
-CREATE FUNCTION cross_space_project_definition_revision(scope_tenant text, scope_space text, scope_project text) RETURNS bigint
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT config.definition_project_revision FROM projects project
-    JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision) =
-        (project.tenant_id, project.id, project.current_config_revision)
-    WHERE (project.tenant_id, project.space_id, project.id) = (scope_tenant, scope_space, scope_project)
 $$;
 
 CREATE FUNCTION customer_event_project_scopes_active(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS boolean
@@ -597,7 +537,6 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.restored', 'project_lifecycle'),
         ('project.config_published', 'project_config'),
         ('project.definition_draft_restored', 'project_definition_draft'),
-        ('project.space_release_adopted', 'project_config'),
         ('project.template_created', 'project_template'),
         ('project.template_published', 'project_template'),
         ('project.template_upgraded', 'project_config'),
@@ -606,6 +545,15 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.member_removed', 'project_member'),
         ('project.role_default_bindings_updated', 'project_role_default_bindings'),
         ('project.cross_space_field_bindings_updated', 'project_cross_space_field_bindings'),
+        ('project.cross_space_relation_proposed', 'cross_space_relation'),
+        ('project.cross_space_relation_accepted', 'cross_space_relation'),
+        ('project.cross_space_relation_revoked', 'cross_space_relation'),
+        ('project.cross_space_sync_grant_updated', 'cross_space_sync_grant'),
+        ('project.cross_space_sync_rule_updated', 'cross_space_sync_rule'),
+        ('project.cross_space_flow_grant_updated', 'cross_space_flow_grant'),
+        ('project.cross_space_flow_rules_updated', 'cross_space_flow_rule'),
+        ('project.cross_space_node_sync_grant_updated', 'cross_space_node_sync_grant'),
+        ('project.cross_space_node_sync_rules_updated', 'cross_space_node_sync_rule'),
         ('project.cross_project_date_rule_bindings_updated', 'project'),
         ('project.view_created', 'project_view'),
         ('project.view_updated', 'project_view'),
@@ -627,17 +575,13 @@ CREATE FUNCTION project_cross_space_customer_event(scope_tenant text, scope_proj
         'targetProjectId', target.project_id, 'targetRecordId', target.id))
     FROM cross_space_relations definition
     JOIN projects source_project ON (source_project.tenant_id, source_project.space_id, source_project.id) =
-        (definition.tenant_id, definition.source_space_id, event_payload #>> '{data,sourceProjectId}')
+        (definition.tenant_id, definition.source_space_id, definition.source_project_id)
     JOIN projects target_project ON (target_project.tenant_id, target_project.space_id, target_project.id) =
-        (definition.tenant_id, definition.target_space_id, event_payload #>> '{data,targetProjectId}')
+        (definition.tenant_id, definition.target_space_id, definition.target_project_id)
     JOIN records source ON (source.tenant_id, source.project_id, source.type_id, source.id) =
         (source_project.tenant_id, source_project.id, definition.source_type_id, parse_work_item_uuid(event_payload #>> '{data,sourceRecordId}'))
     JOIN records target ON (target.tenant_id, target.project_id, target.type_id, target.id) =
         (target_project.tenant_id, target_project.id, definition.target_type_id, parse_work_item_uuid(event_payload #>> '{data,targetRecordId}'))
-    JOIN project_config_revisions source_config ON (source_config.tenant_id, source_config.project_id, source_config.revision) =
-        (source.tenant_id, source.project_id, COALESCE(source.flow_config_revision, source.config_revision))
-    JOIN project_config_revisions target_config ON (target_config.tenant_id, target_config.project_id, target_config.revision) =
-        (target.tenant_id, target.project_id, COALESCE(target.flow_config_revision, target.config_revision))
     JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id) =
         (source.tenant_id, source.project_id, source.type_id)
     JOIN entity_types target_kind ON (target_kind.tenant_id, target_kind.project_id, target_kind.id) =
@@ -664,14 +608,6 @@ CREATE FUNCTION project_cross_space_customer_event(scope_tenant text, scope_proj
       AND event_payload #> '{data,targetRecordId}' = to_jsonb(target.id)
       AND source.archived_at IS NULL AND target.archived_at IS NULL
       AND source.deleted_at IS NULL AND target.deleted_at IS NULL
-      AND cross_space_definition_matches_pin(definition.source_project_id, definition.source_template_id,
-          source_config.project_id, source_config.definition_project_revision, source_config.definition_template_id, source_config.space_release_revision)
-      AND cross_space_definition_matches_pin(definition.target_project_id, definition.target_template_id,
-          target_config.project_id, target_config.definition_project_revision, target_config.definition_template_id, target_config.space_release_revision)
-      AND (definition.source_project_id IS NULL OR cross_space_project_definition_revision(
-          definition.tenant_id, definition.source_space_id, definition.source_project_id) IS NOT NULL)
-      AND (definition.target_project_id IS NULL OR cross_space_project_definition_revision(
-          definition.tenant_id, definition.target_space_id, definition.target_project_id) IS NOT NULL)
       AND (cardinality(definition.source_workflow_ids) = 0 OR source.flow_key = ANY(definition.source_workflow_ids))
       AND (cardinality(definition.target_workflow_ids) = 0 OR target.flow_key = ANY(definition.target_workflow_ids))
       AND source_kind.visibility = 'project' AND target_kind.visibility = 'project'
@@ -695,10 +631,9 @@ $$;
 CREATE FUNCTION project_customer_non_link_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
     LANGUAGE sql STABLE STRICT
     AS $_$
-    SELECT CASE WHEN source_type IN ('project.config_published', 'project.space_release_adopted') THEN (
-        SELECT jsonb_set(event_payload, '{data}', jsonb_build_object(field.name, config_value.revision))
+    SELECT CASE WHEN source_type = 'project.config_published' THEN (
+        SELECT jsonb_set(event_payload, '{data}', jsonb_build_object('revision', config_value.revision))
         FROM project_config_revisions config
-        CROSS JOIN LATERAL (SELECT CASE source_type WHEN 'project.config_published' THEN 'revision' ELSE 'projectRevision' END AS name) field
         CROSS JOIN LATERAL (SELECT event_payload #> '{resource,revision}' AS revision) config_value
         WHERE (config.tenant_id, config.project_id) = (scope_tenant, scope_project)
             AND config.revision = CASE WHEN jsonb_typeof(config_value.revision) = 'number'
@@ -711,7 +646,7 @@ CREATE FUNCTION project_customer_non_link_event(scope_tenant text, scope_project
             AND event_payload->'schema_version' = '1'::jsonb
             AND event_payload #> '{resource,type}' = '"project_config"'::jsonb
             AND event_payload #> '{resource,id}' = to_jsonb(scope_project)
-            AND (event_payload->'data'->field.name) = config_value.revision
+            AND (event_payload->'data'->'revision') = config_value.revision
     ) ELSE project_customer_work_item_event(scope_tenant, scope_project, source_type, event_payload) END
 $_$;
 
@@ -1172,17 +1107,6 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION space_config_audit_actor_is_local(event_type text, scope_space text, details jsonb) RETURNS boolean
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    SET search_path TO 'pg_catalog'
-    AS $$
-    SELECT details->'initiatedHere' IS DISTINCT FROM 'false'::jsonb
-       AND (NOT starts_with(event_type, 'space.cross_space_')
-            OR details->'initiatedHere' IS NOT DISTINCT FROM 'true'::jsonb)
-       AND (event_type <> 'space.template_sync_detached'
-            OR details->>'detachedFromSpaceId' IS NOT DISTINCT FROM scope_space)
-$$;
-
 CREATE FUNCTION subscription_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb, consumer_installation text) RETURNS jsonb
     LANGUAGE sql STABLE STRICT
     AS $$
@@ -1328,6 +1252,51 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+CREATE FUNCTION space_audit_actor_is_local(details jsonb) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+    SELECT details->'initiatedHere' IS DISTINCT FROM 'false'::jsonb
+$$;
+
+CREATE TABLE space_audit_events (
+    id text NOT NULL,
+    tenant_id text NOT NULL,
+    space_id text NOT NULL,
+    actor_member_id text NOT NULL,
+    request_id text NOT NULL,
+    event_type text NOT NULL,
+    details jsonb NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    resource_type text,
+    resource_id text,
+    resource_revision bigint,
+    CONSTRAINT space_audit_events_details_check CHECK ((jsonb_typeof(details) = 'object'::text)),
+    CONSTRAINT space_audit_resource_shape CHECK ((((resource_type IS NULL) AND (resource_id IS NULL) AND (resource_revision IS NULL)) OR ((resource_type IS NOT NULL) AND (resource_id IS NOT NULL) AND ((resource_type COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((resource_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((resource_revision IS NULL) OR (resource_revision > 0)))))
+);
+
+CREATE TABLE space_event_outbox (
+    "position" bigint NOT NULL,
+    event_id text NOT NULL,
+    tenant_id text NOT NULL,
+    space_id text NOT NULL,
+    event_type text NOT NULL,
+    schema_version integer NOT NULL,
+    payload jsonb NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    CONSTRAINT space_event_outbox_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
+    CONSTRAINT space_event_outbox_schema_version_check CHECK ((schema_version > 0))
+);
+
+ALTER TABLE space_event_outbox ALTER COLUMN "position" ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME space_event_outbox_position_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 CREATE TABLE spaces (
     tenant_id text NOT NULL,
@@ -1878,28 +1847,18 @@ CREATE TABLE cross_space_relations (
     name text NOT NULL,
     reverse_name text NOT NULL,
     source_space_id text NOT NULL,
-    source_template_id text,
-    source_template_revision bigint,
-    source_owns_definition boolean GENERATED ALWAYS AS ((source_template_id IS NOT NULL)) STORED,
     source_type_id text NOT NULL,
     source_workflow_ids text[] DEFAULT '{}'::text[] NOT NULL,
     target_space_id text NOT NULL,
-    target_template_id text,
-    target_template_revision bigint,
-    target_owns_definition boolean GENERATED ALWAYS AS ((target_template_id IS NOT NULL)) STORED,
     target_type_id text NOT NULL,
     target_workflow_ids text[] DEFAULT '{}'::text[] NOT NULL,
     source_max integer,
     target_max integer,
     state text NOT NULL,
     revision bigint NOT NULL,
-    source_project_id text,
-    source_project_definition_revision bigint,
-    target_project_id text,
-    target_project_definition_revision bigint,
+    source_project_id text NOT NULL,
+    target_project_id text NOT NULL,
     CONSTRAINT cross_space_relations_check CHECK ((source_space_id <> target_space_id)),
-    CONSTRAINT cross_space_relations_check1 CHECK (((source_template_id IS NULL) = (source_template_revision IS NULL))),
-    CONSTRAINT cross_space_relations_check2 CHECK (((target_template_id IS NULL) = (target_template_revision IS NULL))),
     CONSTRAINT cross_space_relations_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT cross_space_relations_reverse_name_check CHECK (((length(btrim(reverse_name)) >= 1) AND (length(btrim(reverse_name)) <= 120))),
     CONSTRAINT cross_space_relations_revision_check CHECK ((revision > 0)),
@@ -1907,9 +1866,7 @@ CREATE TABLE cross_space_relations (
     CONSTRAINT cross_space_relations_source_workflow_ids_check CHECK (((cardinality(source_workflow_ids) <= 80) AND (array_position(source_workflow_ids, NULL::text) IS NULL))),
     CONSTRAINT cross_space_relations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'revoked'::text]))),
     CONSTRAINT cross_space_relations_target_max_check CHECK (((target_max >= 1) AND (target_max <= 10000))),
-    CONSTRAINT cross_space_relations_target_workflow_ids_check CHECK (((cardinality(target_workflow_ids) <= 80) AND (array_position(target_workflow_ids, NULL::text) IS NULL))),
-    CONSTRAINT cross_space_source_project_pair CHECK ((((source_project_id IS NULL) = (source_project_definition_revision IS NULL)) AND ((source_project_id IS NULL) OR (source_template_id IS NULL)))),
-    CONSTRAINT cross_space_target_project_pair CHECK ((((target_project_id IS NULL) = (target_project_definition_revision IS NULL)) AND ((target_project_id IS NULL) OR (target_template_id IS NULL))))
+    CONSTRAINT cross_space_relations_target_workflow_ids_check CHECK (((cardinality(target_workflow_ids) <= 80) AND (array_position(target_workflow_ids, NULL::text) IS NULL)))
 );
 
 CREATE TABLE cross_space_sync_directions (
@@ -2498,14 +2455,14 @@ CREATE TABLE project_config_revisions (
     revision bigint NOT NULL,
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT now() NOT NULL,
-    space_id text,
-    space_release_revision bigint,
-    definition_template_id text,
-    definition_template_revision bigint,
-    definition_is_independent boolean GENERATED ALWAYS AS ((definition_template_id IS NOT NULL)) STORED,
-    definition_project_revision bigint,
-    CONSTRAINT project_config_definition_project_exclusive CHECK (((definition_project_revision IS NULL) OR ((space_id IS NULL) AND (definition_project_revision <= revision)))),
-    CONSTRAINT project_config_definition_source_check CHECK ((((space_id IS NULL) AND (space_release_revision IS NULL) AND (definition_template_id IS NULL) AND (definition_template_revision IS NULL)) OR ((space_id IS NOT NULL) AND (space_release_revision IS NOT NULL) AND (definition_template_id IS NULL) AND (definition_template_revision IS NULL)) OR ((space_id IS NOT NULL) AND (space_release_revision IS NULL) AND (definition_template_id IS NOT NULL) AND (definition_template_revision IS NOT NULL)))),
+    definition jsonb NOT NULL,
+    definition_draft_revision bigint,
+    preview_confirmation_digest text,
+    restored_from_revision bigint,
+    CONSTRAINT project_config_definition_check CHECK ((jsonb_typeof(definition) = 'object'::text)),
+    CONSTRAINT project_config_definition_draft_revision_check CHECK ((definition_draft_revision > 0)),
+    CONSTRAINT project_config_preview_digest_valid CHECK (((preview_confirmation_digest IS NULL) OR (preview_confirmation_digest ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT project_config_restore_order CHECK ((restored_from_revision < revision)),
     CONSTRAINT project_config_revisions_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_config_revisions_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
 );
@@ -2562,38 +2519,12 @@ CREATE TABLE project_definition_drafts (
     CONSTRAINT project_definition_drafts_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
 );
 
-CREATE TABLE project_definition_releases (
-    tenant_id text NOT NULL,
-    project_id text NOT NULL,
-    revision bigint NOT NULL,
-    draft_revision bigint NOT NULL,
-    base_project_revision bigint NOT NULL,
-    snapshot jsonb NOT NULL,
-    published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    preview_confirmation_digest text,
-    restored_from_revision bigint,
-    CONSTRAINT project_definition_preview_digest_valid CHECK (((preview_confirmation_digest IS NULL) OR (preview_confirmation_digest ~ '^[0-9a-f]{64}$'::text))),
-    CONSTRAINT project_definition_release_restore_order CHECK ((restored_from_revision <= base_project_revision)),
-    CONSTRAINT project_definition_releases_check CHECK ((revision = (base_project_revision + 1))),
-    CONSTRAINT project_definition_releases_draft_revision_check CHECK ((draft_revision > 0)),
-    CONSTRAINT project_definition_releases_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
-);
-
 CREATE TABLE project_members (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     member_id text NOT NULL,
     role text NOT NULL,
     CONSTRAINT project_members_role_check CHECK ((role = ANY (ARRAY['admin'::text, 'editor'::text, 'viewer'::text])))
-);
-
-CREATE TABLE project_permission_group_mappings (
-    tenant_id text NOT NULL,
-    project_id text NOT NULL,
-    source_group_id text NOT NULL,
-    target_group_id text NOT NULL,
-    CONSTRAINT project_permission_group_mappings_check CHECK ((source_group_id <> target_group_id)),
-    CONSTRAINT project_permission_group_mappings_source_group_id_check CHECK ((source_group_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text))
 );
 
 CREATE TABLE project_record_flows (
@@ -2639,13 +2570,11 @@ CREATE TABLE project_template_drafts (
     source_project_id text,
     name text NOT NULL,
     description text NOT NULL,
-    space_id text,
-    space_release_revision bigint,
-    scope_space_id text GENERATED ALWAYS AS (COALESCE(space_id, ''::text)) STORED,
+    space_id text NOT NULL,
     snapshot jsonb NOT NULL,
     source_project_config_revision bigint,
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
-    CONSTRAINT project_template_draft_definition_source_check CHECK ((((space_id IS NULL) AND (space_release_revision IS NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NOT NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NULL) AND (NOT (jsonb_typeof((snapshot -> 'definition'::text)) IS DISTINCT FROM 'object'::text))))),
+    CONSTRAINT project_template_draft_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
     CONSTRAINT project_template_draft_source_config_requires_project CHECK (((source_project_config_revision IS NULL) OR (source_project_id IS NOT NULL))),
     CONSTRAINT project_template_drafts_description_check CHECK ((length(description) <= 500)),
     CONSTRAINT project_template_drafts_draft_revision_check CHECK ((draft_revision > 0)),
@@ -2672,39 +2601,18 @@ CREATE TABLE project_template_revisions (
     draft_revision bigint,
     name text NOT NULL,
     description text NOT NULL,
-    space_id text,
-    space_release_revision bigint,
-    scope_space_id text GENERATED ALWAYS AS (COALESCE(space_id, ''::text)) STORED,
+    space_id text NOT NULL,
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    owns_definition boolean GENERATED ALWAYS AS ((snapshot ? 'definition'::text)) STORED,
     source_project_id text,
     source_project_config_revision bigint,
-    CONSTRAINT project_template_release_definition_source_check CHECK ((((space_id IS NULL) AND (space_release_revision IS NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NOT NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NULL) AND (NOT (jsonb_typeof((snapshot -> 'definition'::text)) IS DISTINCT FROM 'object'::text))))),
+    CONSTRAINT project_template_release_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
     CONSTRAINT project_template_release_source_config_pair CHECK (((source_project_id IS NULL) = (source_project_config_revision IS NULL))),
     CONSTRAINT project_template_revisions_description_check CHECK ((length(description) <= 500)),
     CONSTRAINT project_template_revisions_draft_revision_check CHECK ((draft_revision > 0)),
     CONSTRAINT project_template_revisions_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT project_template_revisions_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_template_revisions_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
-);
-
-CREATE TABLE project_template_upgrade_state (
-    tenant_id text NOT NULL,
-    project_id text NOT NULL,
-    template_id text NOT NULL,
-    space_configuration_revision bigint NOT NULL,
-    modules_revision bigint NOT NULL,
-    task_templates_revision bigint NOT NULL,
-    shared_views_revision bigint NOT NULL,
-    excluded_sections jsonb NOT NULL,
-    view_ids jsonb NOT NULL,
-    module_base jsonb NOT NULL,
-    legacy_view_mapping_incomplete boolean NOT NULL,
-    automation_templates_revision bigint NOT NULL,
-    CONSTRAINT project_template_upgrade_state_excluded_sections_check CHECK ((jsonb_typeof(excluded_sections) = 'object'::text)),
-    CONSTRAINT project_template_upgrade_state_module_base_check CHECK ((jsonb_typeof(module_base) = 'array'::text)),
-    CONSTRAINT project_template_upgrade_state_view_ids_check CHECK ((jsonb_typeof(view_ids) = 'object'::text))
 );
 
 CREATE TABLE project_templates (
@@ -2715,17 +2623,14 @@ CREATE TABLE project_templates (
     created_by_member_id text NOT NULL,
     snapshot jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    space_id text,
-    space_release_revision bigint,
+    space_id text NOT NULL,
     current_revision bigint,
-    scope_space_id text GENERATED ALWAYS AS (COALESCE(space_id, ''::text)) STORED,
     space_authored boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     lifecycle_revision bigint DEFAULT 1 NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
-    CONSTRAINT project_template_definition_source_check CHECK ((((space_id IS NULL) AND (space_release_revision IS NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NOT NULL) AND (NOT (snapshot ? 'definition'::text))) OR ((space_id IS NOT NULL) AND (space_release_revision IS NULL) AND (NOT (jsonb_typeof((snapshot -> 'definition'::text)) IS DISTINCT FROM 'object'::text))))),
-    CONSTRAINT project_template_space_authored_scope CHECK (((NOT space_authored) OR (space_id IS NOT NULL))),
+    CONSTRAINT project_template_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
     CONSTRAINT project_template_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT project_template_tombstone_complete CHECK (((deleted_at IS NULL) = (deleted_by_member_id IS NULL))),
     CONSTRAINT project_templates_current_revision_check CHECK ((current_revision > 0)),
@@ -3156,7 +3061,7 @@ CREATE TABLE relation_defs (
 CREATE VIEW runtime_table_write_policy AS
  SELECT relation_name,
     update_column
-   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_definition_releases'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('space_config_audit_events'::name,NULL::name), ('space_config_outbox'::name,NULL::name), ('space_config_releases'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
+   FROM ( VALUES ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('member_oidc_session_revocations'::name,NULL::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
 CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
  WITH ledger AS (
@@ -3282,83 +3187,6 @@ CREATE TABLE space_business_lines (
     CONSTRAINT space_business_lines_timestamp_order CHECK ((updated_at >= created_at))
 );
 
-CREATE TABLE space_config_audit_events (
-    id text NOT NULL,
-    tenant_id text NOT NULL,
-    space_id text NOT NULL,
-    release_revision bigint,
-    actor_member_id text,
-    request_id text NOT NULL,
-    event_type text NOT NULL,
-    details jsonb NOT NULL,
-    occurred_at timestamp with time zone NOT NULL,
-    actor_space_template_sync_link_id text,
-    resource_type text,
-    resource_id text,
-    resource_revision bigint,
-    CONSTRAINT space_config_audit_actor_required CHECK ((num_nonnulls(actor_member_id, actor_space_template_sync_link_id) = 1)),
-    CONSTRAINT space_config_audit_events_details_check CHECK ((jsonb_typeof(details) = 'object'::text)),
-    CONSTRAINT space_config_audit_resource_shape CHECK ((((resource_type IS NULL) AND (resource_id IS NULL) AND (resource_revision IS NULL)) OR ((resource_type IS NOT NULL) AND (resource_id IS NOT NULL) AND ((resource_type COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((resource_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((resource_revision IS NULL) OR (resource_revision > 0))))),
-    CONSTRAINT space_config_event_release_scope CHECK ((((event_type <> 'space.config_published'::text) OR (release_revision IS NOT NULL)) AND ((event_type <> 'space.config_copied'::text) OR (release_revision IS NULL))))
-);
-
-CREATE TABLE space_config_copies (
-    tenant_id text NOT NULL,
-    target_space_id text NOT NULL,
-    source_space_id text NOT NULL,
-    source_release_revision bigint NOT NULL,
-    actor_member_id text NOT NULL,
-    name text NOT NULL,
-    idempotency_key text,
-    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT space_config_copies_check CHECK ((target_space_id <> source_space_id)),
-    CONSTRAINT space_config_copies_idempotency_key_check CHECK ((idempotency_key ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
-    CONSTRAINT space_config_copies_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 120)))
-);
-
-CREATE TABLE space_config_drafts (
-    tenant_id text NOT NULL,
-    space_id text NOT NULL,
-    revision bigint NOT NULL,
-    snapshot jsonb NOT NULL,
-    CONSTRAINT space_config_drafts_revision_check CHECK ((revision > 0)),
-    CONSTRAINT space_config_drafts_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
-);
-
-CREATE TABLE space_config_outbox (
-    "position" bigint NOT NULL,
-    event_id text NOT NULL,
-    tenant_id text NOT NULL,
-    space_id text NOT NULL,
-    event_type text NOT NULL,
-    schema_version integer NOT NULL,
-    payload jsonb NOT NULL,
-    occurred_at timestamp with time zone NOT NULL,
-    CONSTRAINT space_config_outbox_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
-    CONSTRAINT space_config_outbox_schema_version_check CHECK ((schema_version > 0))
-);
-
-ALTER TABLE space_config_outbox ALTER COLUMN "position" ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME space_config_outbox_position_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-CREATE TABLE space_config_releases (
-    tenant_id text NOT NULL,
-    space_id text NOT NULL,
-    revision bigint NOT NULL,
-    draft_revision bigint NOT NULL,
-    snapshot jsonb NOT NULL,
-    published_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT space_config_releases_draft_revision_check CHECK ((draft_revision > 0)),
-    CONSTRAINT space_config_releases_revision_check CHECK ((revision > 0)),
-    CONSTRAINT space_config_releases_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
-);
-
 CREATE TABLE space_department_grant_revisions (
     tenant_id text NOT NULL,
     space_id text NOT NULL,
@@ -3454,67 +3282,6 @@ CREATE VIEW space_effective_members AS
      JOIN tenant_members member ON (((member.tenant_id = membership.tenant_id) AND (member.id = membership.member_id))))
   WHERE (member.disabled_at IS NULL)
   GROUP BY membership.tenant_id, membership.space_id, membership.member_id;
-
-CREATE TABLE space_template_copies (
-    tenant_id text NOT NULL,
-    target_space_id text NOT NULL,
-    target_space_release_revision bigint NOT NULL,
-    target_template_id text NOT NULL,
-    target_template_revision bigint NOT NULL,
-    source_space_id text NOT NULL,
-    source_space_release_revision bigint,
-    source_template_id text NOT NULL,
-    source_template_revision bigint NOT NULL,
-    actor_member_id text NOT NULL,
-    idempotency_key text,
-    request_hash bytea NOT NULL,
-    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    source_owns_definition boolean GENERATED ALWAYS AS ((source_space_release_revision IS NULL)) STORED,
-    CONSTRAINT space_template_copies_check CHECK ((target_space_id <> source_space_id)),
-    CONSTRAINT space_template_copies_idempotency_key_check CHECK ((idempotency_key ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),
-    CONSTRAINT space_template_copies_request_hash_check CHECK ((octet_length(request_hash) = 32))
-);
-
-CREATE TABLE space_template_sync_claims (
-    tenant_id text NOT NULL,
-    target_space_id text NOT NULL,
-    link_id text NOT NULL,
-    kind text NOT NULL,
-    target_item_id text NOT NULL,
-    CONSTRAINT space_template_sync_claims_kind_check CHECK ((kind = ANY (ARRAY['type'::text, 'field'::text, 'role'::text, 'workflow'::text, 'form'::text, 'relation'::text, 'rollup'::text, 'aggregateField'::text, 'nodeResource'::text, 'taskResource'::text]))),
-    CONSTRAINT space_template_sync_claims_target_item_id_check CHECK ((target_item_id ~ '^[a-zA-Z0-9_.-]{1,128}$'::text))
-);
-
-CREATE TABLE space_template_sync_links (
-    tenant_id text NOT NULL,
-    id text NOT NULL,
-    source_space_id text NOT NULL,
-    target_space_id text NOT NULL,
-    source_template_id text NOT NULL,
-    initial_template_revision bigint NOT NULL,
-    initial_space_release_revision bigint,
-    applied_template_revision bigint NOT NULL,
-    applied_space_release_revision bigint,
-    selections jsonb NOT NULL,
-    mappings jsonb NOT NULL,
-    created_by_member_id text NOT NULL,
-    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    detached_at timestamp with time zone,
-    last_attempted_source_revision bigint,
-    last_attempted_target_draft_revision bigint,
-    last_issue_code text,
-    last_issue_message text,
-    source_owns_definition boolean GENERATED ALWAYS AS ((initial_space_release_revision IS NULL)) STORED,
-    CONSTRAINT space_template_sync_links_check CHECK ((source_space_id <> target_space_id)),
-    CONSTRAINT space_template_sync_links_check1 CHECK ((applied_template_revision >= initial_template_revision)),
-    CONSTRAINT space_template_sync_links_check2 CHECK (((last_attempted_source_revision IS NULL) OR (last_attempted_source_revision > applied_template_revision))),
-    CONSTRAINT space_template_sync_links_check3 CHECK ((num_nonnulls(last_attempted_source_revision, last_issue_code, last_issue_message) = ANY (ARRAY[0, 3]))),
-    CONSTRAINT space_template_sync_links_check4 CHECK (((last_attempted_target_draft_revision IS NULL) OR (last_attempted_source_revision IS NOT NULL))),
-    CONSTRAINT space_template_sync_links_last_attempted_target_draft_rev_check CHECK ((last_attempted_target_draft_revision > 0)),
-    CONSTRAINT space_template_sync_links_mappings_check CHECK (((jsonb_typeof(mappings) = 'array'::text) AND (jsonb_array_length(mappings) > 0))),
-    CONSTRAINT space_template_sync_links_selections_check CHECK (((jsonb_typeof(selections) = 'array'::text) AND (jsonb_array_length(selections) > 0))),
-    CONSTRAINT space_template_sync_source_mode_check CHECK (((initial_space_release_revision IS NULL) = (applied_space_release_revision IS NULL)))
-);
 
 CREATE TABLE task_dependencies (
     tenant_id text NOT NULL,
@@ -4156,6 +3923,9 @@ ALTER TABLE ONLY project_attachments
 ALTER TABLE ONLY project_config_revisions
     ADD CONSTRAINT project_config_revisions_pkey PRIMARY KEY (tenant_id, project_id, revision);
 
+ALTER TABLE ONLY project_config_revisions
+    ADD CONSTRAINT project_config_revisions_definition_draft_key UNIQUE (tenant_id, project_id, definition_draft_revision);
+
 ALTER TABLE ONLY project_creation_idempotency
     ADD CONSTRAINT project_creation_idempotency_pkey PRIMARY KEY (tenant_id, member_id, key);
 
@@ -4177,17 +3947,8 @@ ALTER TABLE ONLY project_cross_space_field_bindings
 ALTER TABLE ONLY project_definition_drafts
     ADD CONSTRAINT project_definition_drafts_pkey PRIMARY KEY (tenant_id, project_id);
 
-ALTER TABLE ONLY project_definition_releases
-    ADD CONSTRAINT project_definition_releases_pkey PRIMARY KEY (tenant_id, project_id, revision);
-
-ALTER TABLE ONLY project_definition_releases
-    ADD CONSTRAINT project_definition_releases_tenant_id_project_id_draft_revi_key UNIQUE (tenant_id, project_id, draft_revision);
-
 ALTER TABLE ONLY project_members
     ADD CONSTRAINT project_members_pkey PRIMARY KEY (tenant_id, project_id, member_id);
-
-ALTER TABLE ONLY project_permission_group_mappings
-    ADD CONSTRAINT project_permission_group_mappings_pkey PRIMARY KEY (tenant_id, project_id, source_group_id);
 
 ALTER TABLE ONLY project_record_flows
     ADD CONSTRAINT project_record_flows_pkey PRIMARY KEY (tenant_id, project_id, config_revision, type_id, flow_key);
@@ -4211,25 +3972,19 @@ ALTER TABLE ONLY project_template_lifecycle_audit
     ADD CONSTRAINT project_template_lifecycle_audit_pkey PRIMARY KEY (tenant_id, template_id, revision);
 
 ALTER TABLE ONLY project_template_revisions
-    ADD CONSTRAINT project_template_release_scoped_unique UNIQUE (tenant_id, space_id, template_id, revision, owns_definition);
+    ADD CONSTRAINT project_template_release_scoped_unique UNIQUE (tenant_id, space_id, template_id, revision);
 
 ALTER TABLE ONLY project_template_revisions
     ADD CONSTRAINT project_template_revisions_pkey PRIMARY KEY (tenant_id, template_id, revision);
 
 ALTER TABLE ONLY project_template_revisions
-    ADD CONSTRAINT project_template_revisions_scoped_release UNIQUE (tenant_id, template_id, scope_space_id, revision, space_release_revision);
-
-ALTER TABLE ONLY project_template_revisions
     ADD CONSTRAINT project_template_revisions_tenant_id_template_id_draft_revi_key UNIQUE (tenant_id, template_id, draft_revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_state_pkey PRIMARY KEY (tenant_id, project_id);
 
 ALTER TABLE ONLY project_templates
     ADD CONSTRAINT project_templates_pkey PRIMARY KEY (tenant_id, id);
 
 ALTER TABLE ONLY project_templates
-    ADD CONSTRAINT project_templates_scoped_identity UNIQUE (tenant_id, id, scope_space_id);
+    ADD CONSTRAINT project_templates_scoped_identity UNIQUE (tenant_id, id, space_id);
 
 ALTER TABLE ONLY project_view_group_grants
     ADD CONSTRAINT project_view_group_grants_pkey PRIMARY KEY (tenant_id, project_id, view_id, group_id);
@@ -4354,36 +4109,6 @@ ALTER TABLE ONLY space_business_line_node_grants
 ALTER TABLE ONLY space_business_lines
     ADD CONSTRAINT space_business_lines_pkey PRIMARY KEY (tenant_id, space_id, id);
 
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_tenant_id_space_id_id_key UNIQUE (tenant_id, space_id, id);
-
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_tenant_id_space_id_release_revisi_key UNIQUE (tenant_id, space_id, release_revision);
-
-ALTER TABLE ONLY space_config_copies
-    ADD CONSTRAINT space_config_copies_pkey PRIMARY KEY (tenant_id, target_space_id);
-
-ALTER TABLE ONLY space_config_copies
-    ADD CONSTRAINT space_config_copies_tenant_id_actor_member_id_idempotency_k_key UNIQUE (tenant_id, actor_member_id, idempotency_key);
-
-ALTER TABLE ONLY space_config_drafts
-    ADD CONSTRAINT space_config_drafts_pkey PRIMARY KEY (tenant_id, space_id);
-
-ALTER TABLE ONLY space_config_outbox
-    ADD CONSTRAINT space_config_outbox_event_id_key UNIQUE (event_id);
-
-ALTER TABLE ONLY space_config_outbox
-    ADD CONSTRAINT space_config_outbox_pkey PRIMARY KEY ("position");
-
-ALTER TABLE ONLY space_config_releases
-    ADD CONSTRAINT space_config_releases_pkey PRIMARY KEY (tenant_id, space_id, revision);
-
-ALTER TABLE ONLY space_config_releases
-    ADD CONSTRAINT space_config_releases_tenant_id_space_id_draft_revision_key UNIQUE (tenant_id, space_id, draft_revision);
-
 ALTER TABLE ONLY space_department_grant_revisions
     ADD CONSTRAINT space_department_grant_revisions_pkey PRIMARY KEY (tenant_id, space_id);
 
@@ -4392,21 +4117,6 @@ ALTER TABLE ONLY space_department_grants
 
 ALTER TABLE ONLY space_members
     ADD CONSTRAINT space_members_pkey PRIMARY KEY (tenant_id, space_id, member_id);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copies_pkey PRIMARY KEY (tenant_id, target_space_id);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copies_tenant_id_actor_member_id_idempotency_key UNIQUE (tenant_id, actor_member_id, idempotency_key);
-
-ALTER TABLE ONLY space_template_sync_claims
-    ADD CONSTRAINT space_template_sync_claims_pkey PRIMARY KEY (tenant_id, target_space_id, kind, target_item_id);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_pkey PRIMARY KEY (tenant_id, id);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_tenant_id_target_space_id_id_key UNIQUE (tenant_id, target_space_id, id);
 
 ALTER TABLE ONLY spaces
     ADD CONSTRAINT spaces_pkey PRIMARY KEY (tenant_id, id);
@@ -4609,7 +4319,7 @@ CREATE INDEX cross_space_relations_by_target ON cross_space_relations USING btre
 
 CREATE INDEX cross_space_relations_by_target_project ON cross_space_relations USING btree (tenant_id, target_project_id) WHERE (target_project_id IS NOT NULL);
 
-CREATE UNIQUE INDEX cross_space_relations_live_name ON cross_space_relations USING btree (tenant_id, source_space_id, source_project_id, source_template_id, source_type_id, target_space_id, target_project_id, target_template_id, target_type_id, name) NULLS NOT DISTINCT WHERE (state <> 'revoked'::text);
+CREATE UNIQUE INDEX cross_space_relations_live_name ON cross_space_relations USING btree (tenant_id, source_space_id, source_project_id, source_type_id, target_space_id, target_project_id, target_type_id, name) WHERE (state <> 'revoked'::text);
 
 CREATE INDEX cross_space_sync_jobs_direction_receipts ON cross_space_sync_jobs USING btree (tenant_id, relation_id, direction, created_at DESC, id DESC);
 
@@ -4679,12 +4389,6 @@ CREATE INDEX panorama_workload_view_pins_by_view ON panorama_workload_view_pins 
 
 CREATE INDEX project_attachments_pending_expiry ON project_attachments USING btree (tenant_id, project_id, expires_at) WHERE (record_id IS NULL);
 
-CREATE INDEX project_config_by_project_definition ON project_config_revisions USING btree (tenant_id, project_id, definition_project_revision) WHERE (definition_project_revision IS NOT NULL);
-
-CREATE INDEX project_config_by_space_release ON project_config_revisions USING btree (tenant_id, space_id, space_release_revision) WHERE (space_release_revision IS NOT NULL);
-
-CREATE INDEX project_config_by_template_definition ON project_config_revisions USING btree (tenant_id, space_id, definition_template_id, definition_template_revision) WHERE (definition_template_id IS NOT NULL);
-
 CREATE INDEX project_configuration_audit_by_member ON audit_events USING btree (tenant_id, project_id, actor_member_id, occurred_at DESC, id DESC) WHERE ((actor_member_id IS NOT NULL) AND project_configuration_audit_allows(event_type, resource_type));
 
 CREATE INDEX project_configuration_audit_by_type ON audit_events USING btree (tenant_id, project_id, event_type, occurred_at DESC, id DESC) WHERE project_configuration_audit_allows(event_type, resource_type);
@@ -4693,13 +4397,9 @@ CREATE INDEX project_configuration_audit_chronology ON audit_events USING btree 
 
 CREATE INDEX project_members_by_member ON project_members USING btree (tenant_id, member_id, project_id);
 
-CREATE INDEX project_permission_group_mappings_target_idx ON project_permission_group_mappings USING btree (tenant_id, target_group_id);
-
 CREATE INDEX project_role_default_binding_members_member_idx ON project_role_default_binding_members USING btree (tenant_id, project_id, member_id);
 
 CREATE INDEX project_template_lifecycle_audit_actor ON project_template_lifecycle_audit USING btree (tenant_id, actor_member_id, occurred_at);
-
-CREATE INDEX project_templates_by_space_release ON project_templates USING btree (tenant_id, space_id, space_release_revision) WHERE (space_id IS NOT NULL);
 
 CREATE INDEX project_templates_recycle_bin ON project_templates USING btree (tenant_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
 
@@ -4785,25 +4485,11 @@ CREATE INDEX space_access_requests_chronology ON space_access_requests USING btr
 
 CREATE UNIQUE INDEX space_access_requests_one_pending ON space_access_requests USING btree (tenant_id, space_id, applicant_member_id) WHERE (status = 'pending'::text);
 
-CREATE INDEX space_config_audit_by_member ON space_config_audit_events USING btree (tenant_id, space_id, actor_member_id, occurred_at DESC, id DESC) WHERE ((actor_member_id IS NOT NULL) AND space_config_audit_actor_is_local(event_type, space_id, details));
-
-CREATE INDEX space_config_audit_by_type ON space_config_audit_events USING btree (tenant_id, space_id, event_type, occurred_at DESC, id DESC);
-
-CREATE INDEX space_config_audit_chronology ON space_config_audit_events USING btree (tenant_id, space_id, occurred_at DESC, id DESC);
-
-CREATE INDEX space_config_outbox_by_space ON space_config_outbox USING btree (tenant_id, space_id, "position");
-
 CREATE INDEX space_department_grants_by_department ON space_department_grants USING btree (tenant_id, department_id, space_id);
 
 CREATE INDEX space_members_by_member ON space_members USING btree (tenant_id, member_id, space_id);
 
 CREATE UNIQUE INDEX space_permission_group_name_unique ON tenant_permission_groups USING btree (tenant_id, space_id, name) WHERE (space_id IS NOT NULL);
-
-CREATE INDEX space_template_sync_by_source ON space_template_sync_links USING btree (tenant_id, source_space_id, source_template_id, id);
-
-CREATE INDEX space_template_sync_claims_by_link ON space_template_sync_claims USING btree (tenant_id, target_space_id, link_id);
-
-CREATE INDEX space_template_sync_pending ON space_template_sync_links USING btree (tenant_id, source_template_id, applied_template_revision) WHERE (detached_at IS NULL);
 
 CREATE INDEX spaces_recycle_bin ON spaces USING btree (tenant_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
 
@@ -4892,8 +4578,6 @@ CREATE TRIGGER records_sync_status_dwell_clock BEFORE INSERT OR UPDATE OF status
 CREATE TRIGGER records_touch_updated_at BEFORE UPDATE OF revision ON records FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
 CREATE TRIGGER relay_event_outbox_insert AFTER INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION enqueue_event_relay('project');
-
-CREATE TRIGGER relay_space_config_outbox_insert AFTER INSERT ON space_config_outbox FOR EACH ROW EXECUTE FUNCTION enqueue_event_relay('space');
 
 CREATE TRIGGER space_business_lines_touch_updated_at BEFORE UPDATE OF name, parent_id, sort_position, active, routing_key ON space_business_lines FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.parent_id IS DISTINCT FROM new.parent_id) OR (old.sort_position IS DISTINCT FROM new.sort_position) OR (old.active IS DISTINCT FROM new.active) OR (old.routing_key IS DISTINCT FROM new.routing_key))) EXECUTE FUNCTION set_core_entity_updated_at();
 
@@ -5111,28 +4795,16 @@ ALTER TABLE ONLY cross_space_record_links
     ADD CONSTRAINT cross_space_record_links_tenant_id_target_space_id_target__fkey FOREIGN KEY (tenant_id, target_space_id, target_project_id) REFERENCES projects(tenant_id, space_id, id);
 
 ALTER TABLE ONLY cross_space_relations
-    ADD CONSTRAINT cross_space_relations_tenant_id_source_project_id_source_p_fkey FOREIGN KEY (tenant_id, source_project_id, source_project_definition_revision) REFERENCES project_definition_releases(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY cross_space_relations
     ADD CONSTRAINT cross_space_relations_tenant_id_source_space_id_fkey FOREIGN KEY (tenant_id, source_space_id) REFERENCES spaces(tenant_id, id);
 
 ALTER TABLE ONLY cross_space_relations
     ADD CONSTRAINT cross_space_relations_tenant_id_source_space_id_source_pro_fkey FOREIGN KEY (tenant_id, source_space_id, source_project_id) REFERENCES projects(tenant_id, space_id, id);
 
 ALTER TABLE ONLY cross_space_relations
-    ADD CONSTRAINT cross_space_relations_tenant_id_source_space_id_source_tem_fkey FOREIGN KEY (tenant_id, source_space_id, source_template_id, source_template_revision, source_owns_definition) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
-
-ALTER TABLE ONLY cross_space_relations
-    ADD CONSTRAINT cross_space_relations_tenant_id_target_project_id_target_p_fkey FOREIGN KEY (tenant_id, target_project_id, target_project_definition_revision) REFERENCES project_definition_releases(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY cross_space_relations
     ADD CONSTRAINT cross_space_relations_tenant_id_target_space_id_fkey FOREIGN KEY (tenant_id, target_space_id) REFERENCES spaces(tenant_id, id);
 
 ALTER TABLE ONLY cross_space_relations
     ADD CONSTRAINT cross_space_relations_tenant_id_target_space_id_target_pro_fkey FOREIGN KEY (tenant_id, target_space_id, target_project_id) REFERENCES projects(tenant_id, space_id, id);
-
-ALTER TABLE ONLY cross_space_relations
-    ADD CONSTRAINT cross_space_relations_tenant_id_target_space_id_target_tem_fkey FOREIGN KEY (tenant_id, target_space_id, target_template_id, target_template_revision, target_owns_definition) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
 
 ALTER TABLE ONLY cross_space_sync_directions
     ADD CONSTRAINT cross_space_sync_directions_tenant_id_relation_id_fkey FOREIGN KEY (tenant_id, relation_id) REFERENCES cross_space_relations(tenant_id, id);
@@ -5279,19 +4951,13 @@ ALTER TABLE ONLY project_attachments
     ADD CONSTRAINT project_attachments_tenant_id_uploader_member_id_fkey FOREIGN KEY (tenant_id, uploader_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY project_config_revisions
-    ADD CONSTRAINT project_config_definition_project_fk FOREIGN KEY (tenant_id, project_id, definition_project_revision) REFERENCES project_definition_releases(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY project_config_revisions
-    ADD CONSTRAINT project_config_owned_space_fk FOREIGN KEY (tenant_id, space_id, project_id) REFERENCES projects(tenant_id, space_id, id);
-
-ALTER TABLE ONLY project_config_revisions
     ADD CONSTRAINT project_config_revisions_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
 
 ALTER TABLE ONLY project_config_revisions
-    ADD CONSTRAINT project_config_space_release_fk FOREIGN KEY (tenant_id, space_id, space_release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
+    ADD CONSTRAINT project_config_restore_source_fk FOREIGN KEY (tenant_id, project_id, restored_from_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
 
-ALTER TABLE ONLY project_config_revisions
-    ADD CONSTRAINT project_config_template_definition_fk FOREIGN KEY (tenant_id, space_id, definition_template_id, definition_template_revision, definition_is_independent) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
+ALTER TABLE ONLY project_definition_drafts
+    ADD CONSTRAINT project_definition_draft_restore_source_fk FOREIGN KEY (tenant_id, project_id, restored_from_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
 
 ALTER TABLE ONLY project_creation_idempotency
     ADD CONSTRAINT project_creation_idempotency_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
@@ -5312,28 +4978,13 @@ ALTER TABLE ONLY project_cross_space_field_bindings
     ADD CONSTRAINT project_cross_space_field_bindings_tenant_id_relation_id_fkey FOREIGN KEY (tenant_id, relation_id) REFERENCES cross_space_relations(tenant_id, id);
 
 ALTER TABLE ONLY project_definition_drafts
-    ADD CONSTRAINT project_definition_draft_restore_source_fk FOREIGN KEY (tenant_id, project_id, restored_from_revision) REFERENCES project_definition_releases(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY project_definition_drafts
     ADD CONSTRAINT project_definition_drafts_tenant_id_project_id_base_projec_fkey FOREIGN KEY (tenant_id, project_id, base_project_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY project_definition_releases
-    ADD CONSTRAINT project_definition_release_restore_source_fk FOREIGN KEY (tenant_id, project_id, restored_from_revision) REFERENCES project_definition_releases(tenant_id, project_id, revision);
-
-ALTER TABLE ONLY project_definition_releases
-    ADD CONSTRAINT project_definition_releases_tenant_id_project_id_base_proj_fkey FOREIGN KEY (tenant_id, project_id, base_project_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
 
 ALTER TABLE ONLY project_members
     ADD CONSTRAINT project_members_tenant_id_member_id_fkey FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY project_members
     ADD CONSTRAINT project_members_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
-
-ALTER TABLE ONLY project_permission_group_mappings
-    ADD CONSTRAINT project_permission_group_mapping_tenant_id_target_group_id_fkey FOREIGN KEY (tenant_id, target_group_id) REFERENCES tenant_permission_groups(tenant_id, id);
-
-ALTER TABLE ONLY project_permission_group_mappings
-    ADD CONSTRAINT project_permission_group_mappings_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY project_record_flows
     ADD CONSTRAINT project_record_flows_tenant_id_project_id_config_revision_fkey FOREIGN KEY (tenant_id, project_id, config_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
@@ -5366,10 +5017,7 @@ ALTER TABLE ONLY project_template_drafts
     ADD CONSTRAINT project_template_drafts_tenant_id_space_id_source_project__fkey FOREIGN KEY (tenant_id, space_id, source_project_id) REFERENCES projects(tenant_id, space_id, id);
 
 ALTER TABLE ONLY project_template_drafts
-    ADD CONSTRAINT project_template_drafts_tenant_id_space_id_space_release_r_fkey FOREIGN KEY (tenant_id, space_id, space_release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
-
-ALTER TABLE ONLY project_template_drafts
-    ADD CONSTRAINT project_template_drafts_tenant_id_template_id_scope_space__fkey FOREIGN KEY (tenant_id, template_id, scope_space_id) REFERENCES project_templates(tenant_id, id, scope_space_id);
+    ADD CONSTRAINT project_template_drafts_tenant_id_template_id_scope_space__fkey FOREIGN KEY (tenant_id, template_id, space_id) REFERENCES project_templates(tenant_id, id, space_id);
 
 ALTER TABLE ONLY project_template_lifecycle_audit
     ADD CONSTRAINT project_template_lifecycle_audit_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
@@ -5387,31 +5035,7 @@ ALTER TABLE ONLY project_template_revisions
     ADD CONSTRAINT project_template_release_source_project_space_fk FOREIGN KEY (tenant_id, space_id, source_project_id) REFERENCES projects(tenant_id, space_id, id);
 
 ALTER TABLE ONLY project_template_revisions
-    ADD CONSTRAINT project_template_revisions_tenant_id_space_id_space_releas_fkey FOREIGN KEY (tenant_id, space_id, space_release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
-
-ALTER TABLE ONLY project_template_revisions
-    ADD CONSTRAINT project_template_revisions_tenant_id_template_id_scope_spa_fkey FOREIGN KEY (tenant_id, template_id, scope_space_id) REFERENCES project_templates(tenant_id, id, scope_space_id);
-
-ALTER TABLE ONLY project_templates
-    ADD CONSTRAINT project_template_space_release_fk FOREIGN KEY (tenant_id, space_id, space_release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_project_id_templat_fkey FOREIGN KEY (tenant_id, project_id, template_id) REFERENCES projects(tenant_id, id, template_id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_automa_fkey FOREIGN KEY (tenant_id, template_id, automation_templates_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_module_fkey FOREIGN KEY (tenant_id, template_id, modules_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_shared_fkey FOREIGN KEY (tenant_id, template_id, shared_views_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_space__fkey FOREIGN KEY (tenant_id, template_id, space_configuration_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
-
-ALTER TABLE ONLY project_template_upgrade_state
-    ADD CONSTRAINT project_template_upgrade_stat_tenant_id_template_id_task_t_fkey FOREIGN KEY (tenant_id, template_id, task_templates_revision) REFERENCES project_template_revisions(tenant_id, template_id, revision);
+    ADD CONSTRAINT project_template_revisions_tenant_id_template_id_scope_spa_fkey FOREIGN KEY (tenant_id, template_id, space_id) REFERENCES project_templates(tenant_id, id, space_id);
 
 ALTER TABLE ONLY project_templates
     ADD CONSTRAINT project_templates_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
@@ -5665,36 +5289,6 @@ ALTER TABLE ONLY space_business_lines
 ALTER TABLE ONLY space_business_lines
     ADD CONSTRAINT space_business_lines_tenant_id_space_id_parent_id_fkey FOREIGN KEY (tenant_id, space_id, parent_id) REFERENCES space_business_lines(tenant_id, space_id, id) DEFERRABLE INITIALLY DEFERRED;
 
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
-
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
-
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_events_tenant_id_space_id_release_revis_fkey FOREIGN KEY (tenant_id, space_id, release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
-
-ALTER TABLE ONLY space_config_audit_events
-    ADD CONSTRAINT space_config_audit_sync_link_fk FOREIGN KEY (tenant_id, space_id, actor_space_template_sync_link_id) REFERENCES space_template_sync_links(tenant_id, target_space_id, id);
-
-ALTER TABLE ONLY space_config_copies
-    ADD CONSTRAINT space_config_copies_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
-
-ALTER TABLE ONLY space_config_copies
-    ADD CONSTRAINT space_config_copies_tenant_id_source_space_id_source_relea_fkey FOREIGN KEY (tenant_id, source_space_id, source_release_revision) REFERENCES space_config_releases(tenant_id, space_id, revision);
-
-ALTER TABLE ONLY space_config_copies
-    ADD CONSTRAINT space_config_copies_tenant_id_target_space_id_fkey FOREIGN KEY (tenant_id, target_space_id) REFERENCES spaces(tenant_id, id);
-
-ALTER TABLE ONLY space_config_drafts
-    ADD CONSTRAINT space_config_drafts_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
-
-ALTER TABLE ONLY space_config_outbox
-    ADD CONSTRAINT space_config_outbox_tenant_id_space_id_event_id_fkey FOREIGN KEY (tenant_id, space_id, event_id) REFERENCES space_config_audit_events(tenant_id, space_id, id);
-
-ALTER TABLE ONLY space_config_releases
-    ADD CONSTRAINT space_config_releases_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
-
 ALTER TABLE ONLY space_department_grant_revisions
     ADD CONSTRAINT space_department_grant_revisions_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
 
@@ -5709,39 +5303,6 @@ ALTER TABLE ONLY space_members
 
 ALTER TABLE ONLY space_members
     ADD CONSTRAINT space_members_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copies_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copies_tenant_id_source_template_id_source__fkey FOREIGN KEY (tenant_id, source_template_id, source_space_id, source_template_revision, source_space_release_revision) REFERENCES project_template_revisions(tenant_id, template_id, scope_space_id, revision, space_release_revision);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copies_tenant_id_target_template_id_target__fkey FOREIGN KEY (tenant_id, target_template_id, target_space_id, target_template_revision, target_space_release_revision) REFERENCES project_template_revisions(tenant_id, template_id, scope_space_id, revision, space_release_revision);
-
-ALTER TABLE ONLY space_template_copies
-    ADD CONSTRAINT space_template_copy_source_definition_fk FOREIGN KEY (tenant_id, source_space_id, source_template_id, source_template_revision, source_owns_definition) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_applied_definition_fk FOREIGN KEY (tenant_id, source_space_id, source_template_id, applied_template_revision, source_owns_definition) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
-
-ALTER TABLE ONLY space_template_sync_claims
-    ADD CONSTRAINT space_template_sync_claims_tenant_id_target_space_id_link__fkey FOREIGN KEY (tenant_id, target_space_id, link_id) REFERENCES space_template_sync_links(tenant_id, target_space_id, id);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_initial_definition_fk FOREIGN KEY (tenant_id, source_space_id, source_template_id, initial_template_revision, source_owns_definition) REFERENCES project_template_revisions(tenant_id, space_id, template_id, revision, owns_definition);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_tenant_id_source_template_id_so_fkey1 FOREIGN KEY (tenant_id, source_template_id, source_space_id, applied_template_revision, applied_space_release_revision) REFERENCES project_template_revisions(tenant_id, template_id, scope_space_id, revision, space_release_revision);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_tenant_id_source_template_id_sou_fkey FOREIGN KEY (tenant_id, source_template_id, source_space_id, initial_template_revision, initial_space_release_revision) REFERENCES project_template_revisions(tenant_id, template_id, scope_space_id, revision, space_release_revision);
-
-ALTER TABLE ONLY space_template_sync_links
-    ADD CONSTRAINT space_template_sync_links_tenant_id_target_space_id_fkey FOREIGN KEY (tenant_id, target_space_id) REFERENCES spaces(tenant_id, id);
 
 ALTER TABLE ONLY spaces
     ADD CONSTRAINT spaces_deleted_by_member_fkey FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id);
@@ -5898,3 +5459,34 @@ ALTER TABLE ONLY work_time_entries
 
 ALTER TABLE ONLY work_time_entries
     ADD CONSTRAINT work_time_entries_tenant_id_project_id_workflow_config_rev_fkey FOREIGN KEY (tenant_id, project_id, workflow_config_revision, workflow_type_id, workflow_id) REFERENCES project_record_flows(tenant_id, project_id, config_revision, type_id, flow_key);
+
+ALTER TABLE ONLY space_audit_events
+    ADD CONSTRAINT space_audit_events_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY space_audit_events
+    ADD CONSTRAINT space_audit_events_tenant_id_space_id_id_key UNIQUE (tenant_id, space_id, id);
+
+ALTER TABLE ONLY space_event_outbox
+    ADD CONSTRAINT space_event_outbox_event_id_key UNIQUE (event_id);
+
+ALTER TABLE ONLY space_event_outbox
+    ADD CONSTRAINT space_event_outbox_pkey PRIMARY KEY ("position");
+
+CREATE INDEX space_audit_by_member ON space_audit_events USING btree (tenant_id, space_id, actor_member_id, occurred_at DESC, id DESC) WHERE space_audit_actor_is_local(details);
+
+CREATE INDEX space_audit_by_type ON space_audit_events USING btree (tenant_id, space_id, event_type, occurred_at DESC, id DESC);
+
+CREATE INDEX space_audit_chronology ON space_audit_events USING btree (tenant_id, space_id, occurred_at DESC, id DESC);
+
+CREATE INDEX space_event_outbox_by_space ON space_event_outbox USING btree (tenant_id, space_id, "position");
+
+CREATE TRIGGER relay_space_event_outbox_insert AFTER INSERT ON space_event_outbox FOR EACH ROW EXECUTE FUNCTION enqueue_event_relay('space');
+
+ALTER TABLE ONLY space_audit_events
+    ADD CONSTRAINT space_audit_events_tenant_id_actor_member_id_fkey FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id);
+
+ALTER TABLE ONLY space_audit_events
+    ADD CONSTRAINT space_audit_events_tenant_id_space_id_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id);
+
+ALTER TABLE ONLY space_event_outbox
+    ADD CONSTRAINT space_event_outbox_tenant_id_space_id_event_id_fkey FOREIGN KEY (tenant_id, space_id, event_id) REFERENCES space_audit_events(tenant_id, space_id, id);

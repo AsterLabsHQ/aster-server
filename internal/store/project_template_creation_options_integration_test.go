@@ -22,7 +22,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	draft.Revision = 1
 	draft.Types = append(draft.Types, store.SpaceType{ID: "task", Key: "task", Name: "处理任务", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	source, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "部分复用来源", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	source, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部分复用来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, source.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -36,7 +36,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	config.TaskTemplates = []store.TaskTemplate{{ID: "review-pack", Name: "复核流程包", ParentTypeID: "bug", Items: []store.TaskTemplateItem{
 		{ID: "check", TypeID: "task", Title: "复核"},
 	}}}
-	_, err = repo.PublishConfig(ctx, owner, source.ID, config)
+	_, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(config))
 	must(t, err)
 	sourceConfig, err := repo.Config(ctx, owner, source.ID)
 	must(t, err)
@@ -60,14 +60,13 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 		t.Helper()
 		config, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
-		if project.TemplateID != template.ID || project.TemplateRevision != template.Revision || config.SpaceReleaseRevision != release.Revision ||
+		if project.TemplateID != template.ID || project.TemplateRevision != template.Revision ||
 			!reflect.DeepEqual(config.Types, sourceConfig.Types) || !reflect.DeepEqual(config.Relations, sourceConfig.Relations) {
 			t.Fatalf("template parts changed adopted schema or provenance: %+v / %+v", project, config)
 		}
 		workspace, err := repo.Workspace(ctx, owner, project.ID)
 		must(t, err)
-		if workspace.SpaceRelease == nil || workspace.SpaceRelease.Revision != release.Revision || len(workspace.SpaceRelease.Configuration.Workflows) == 0 ||
-			len(workspace.SpaceRelease.Configuration.Roles) == 0 || len(workspace.Records) != 0 || len(workspace.Links) != 0 ||
+		if len(workspace.Records) != 0 || len(workspace.Links) != 0 ||
 			len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
 			t.Fatalf("template cloned business state or lost its definitions: %+v", workspace)
 		}
@@ -128,7 +127,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 			}
 			item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "用固定定义新建", WorkflowID: "hotfix"}, "")
 			must(t, err)
-			if item.WorkflowID != "hotfix" || item.SpaceReleaseRevision != release.Revision || string(item.Values["priority"]) != `"urgent"` {
+			if item.WorkflowID != "hotfix" || string(item.Values["priority"]) != `"urgent"` {
 				t.Fatalf("explicit empty selection did not retain the pinned fields and workflows: %+v", item)
 			}
 		}
@@ -154,11 +153,9 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	emptyParts := []string{}
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "无模板不能选部分", TemplateParts: &emptyParts})
 	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "直接采用空间版本", SpaceID: space.ID, SpaceReleaseRevision: release.Revision, TemplateParts: &emptyParts})
-	requireSpaceError(t, err, http.StatusBadRequest, "invalid_template_parts")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "定制模板无样本", SpaceID: space.ID, TemplateID: template.ID, IncludeSampleData: true})
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空间发布无样本", SpaceID: space.ID, SpaceReleaseRevision: release.Revision, IncludeSampleData: true})
+	_, err = createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "空间发布无样本", SpaceID: space.ID, IncludeSampleData: true}, release.Revision)
 	requireSpaceError(t, err, http.StatusBadRequest, "sample_data_unavailable")
 }
 

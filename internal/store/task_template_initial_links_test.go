@@ -29,7 +29,7 @@ func TestTaskTemplateInitialLinksValidation(t *testing.T) {
 	}
 	for _, managed := range []bool{false, true} {
 		config := newConfig()
-		normalized, err := normalizeConfigWithDefinitions(config, managed)
+		normalized, err := normalizeConfigWithCatalog(config, nil)
 		if err != nil || !reflect.DeepEqual(normalized.TaskTemplates, config.TaskTemplates) {
 			t.Fatalf("parent and forward-declared sibling links should be portable (managed=%t): %v", managed, err)
 		}
@@ -72,7 +72,7 @@ func TestTaskTemplateInitialLinksValidation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := newConfig()
 			test.change(&config)
-			_, err := normalizeConfig(config)
+			_, err := normalizeConfigWithCatalog(config, nil)
 			var problem *Error
 			if !errors.As(err, &problem) || problem.Code != "invalid_task_template_initial_links" {
 				t.Fatalf("unexpected validation result: %v", err)

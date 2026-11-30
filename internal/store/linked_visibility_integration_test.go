@@ -28,7 +28,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "关联权限研发空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "研发交付关联权限", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "研发交付关联权限", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	relatedRule := func(id, relation string, roles ...string) store.WorkItemVisibilityRule {

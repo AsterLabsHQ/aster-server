@@ -39,10 +39,10 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 		{ID: "public-entry", Name: "公开入口", TypeID: kind},
 		{ID: "restricted-entry", Name: "按组可见入口", TypeID: kind, Hidden: true, VisibleGroupIDs: []string{foreignGroup.ID}},
 	}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_visibility")
 	config.Modules[1].VisibleGroupIDs = []string{group.ID}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: "数据权限独立"}, "")
 	must(t, err)
@@ -64,12 +64,15 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *store.Store,
 	checkWorkspace(ungrouped, 1)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
 	must(t, err)
+	// Templates belong to the space, so its members can read them.
+	_, err = repo.SetSpaceMember(ctx, admin, project.SpaceID, ungrouped.MemberID, "member")
+	must(t, err)
 	preview, err := repo.TemplateRelease(ctx, ungrouped, template.ID, template.Revision)
 	must(t, err)
 	if len(preview.Configuration.Modules) != 1 || preview.Configuration.Modules[0].ID != "public-entry" {
 		t.Fatalf("tenant template preview exposed a restricted module: %+v", preview.Configuration.Modules)
 	}
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限模板实例", TemplateID: template.ID})
+	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模块权限模板实例", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	cloned, err := repo.Config(ctx, admin, clone.ID)
 	must(t, err)
@@ -115,14 +118,14 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *store.Store, actor 
 		t.Fatalf("built-in preset should provide one module per type: %+v", config.Modules)
 	}
 	config.Modules = []store.Module{}
-	config, err = repo.PublishConfig(ctx, actor, builtIn.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, builtIn.ID, config)
 	must(t, err)
 	if config.Modules == nil || len(config.Modules) != 0 {
 		t.Fatalf("explicit empty module array did not clear existing modules: %+v", config.Modules)
 	}
 	template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "无模块副本", TemplateID: template.ID})
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "无模块副本", SpaceID: builtIn.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
 	must(t, err)
@@ -145,7 +148,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		}},
 		{ID: "bug", Key: "bug", Name: "缺陷"},
 	}
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	if len(config.Modules) != 0 {
 		t.Fatalf("creating types implicitly created navigation: %+v", config.Modules)
@@ -173,7 +176,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	foreignConfig, err := repo.Config(ctx, actor, foreignProject.ID)
 	must(t, err)
 	foreignConfig.Types = config.Types
-	_, err = repo.PublishConfig(ctx, actor, foreignProject.ID, foreignConfig)
+	_, err = publishLegacyConfig(ctx, repo, actor, foreignProject.ID, foreignConfig)
 	must(t, err)
 	foreignView, err := repo.CreateView(ctx, actor, foreignProject.ID, store.ViewInput{
 		Name: "其他项目共享请求", TypeID: "ticket", Mode: "list", Visibility: "shared",
@@ -195,7 +198,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	for _, id := range []string{personal.ID, wrongType.ID, foreignView.ID, "other-tenant-view"} {
 		invalid := config
 		invalid.Modules = []store.Module{{ID: "invalid", Name: "无效", TypeID: "ticket", DefaultViewID: id}}
-		_, err := repo.PublishConfig(ctx, actor, project.ID, invalid)
+		_, err := publishLegacyConfig(ctx, repo, actor, project.ID, invalid)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
 	}
 	config.Modules = []store.Module{
@@ -203,9 +206,9 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 		{ID: "priority-board", TypeID: "ticket", Name: "优先级看板", Icon: "board", DefaultViewID: board.ID},
 		{ID: "defects", TypeID: "bug", Name: "缺陷区", Icon: "box"},
 	}
-	_, err = repo.PublishConfig(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID, config)
+	_, err = repo.PublishConfig(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, store.Principal{TenantID: actor.TenantID, MemberID: "zhou"}, project.ID)
 	must(t, err)
@@ -237,7 +240,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	renamed.Name = "已经改名的源视图"
 	board, err = repo.UpdateView(ctx, actor, project.ID, board.ID, renamed)
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "导航副本", TemplateID: template.ID})
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "导航副本", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)
 	cloned, err := repo.Workspace(ctx, actor, clone.ID)
 	must(t, err)
@@ -261,31 +264,36 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	invalid := config
 	invalid.Types = slices.Clone(config.Types)
 	invalid.Types[0].Fields = nil
-	_, err = repo.PublishConfig(ctx, actor, project.ID, invalid)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
+	// A definition change that breaks current project content is a conflict with that content.
+	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, invalid)
+	requireDomainError(t, err, http.StatusConflict, "invalid_module_default_view")
 	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, "zhou"))
 	invalid = config
 	invalid.Modules = append(slices.Clone(config.Modules), store.Module{ID: "stale", TypeID: "ticket", Name: "无效的新绑定", DefaultViewID: assigned.ID})
-	_, err = repo.PublishConfig(ctx, actor, project.ID, invalid)
+	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_module_default_view")
 
 	reordered := slices.Clone(config.Modules)
 	reordered[0], reordered[1] = reordered[1], reordered[0]
 	config.Modules = reordered
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	config.Types = config.Types[:1]
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_module")
-	config.Modules = nil
+	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
+	requireDomainError(t, err, http.StatusConflict, "invalid_module")
+	// Remove the type's navigation entry before removing the type from the definition.
+	withoutDefects, err := repo.PublishConfig(ctx, actor, project.ID, store.ProjectContentInput{Revision: config.Revision, Modules: reordered[:2]})
+	must(t, err)
+	must(t, repo.DeleteView(ctx, actor, project.ID, wrongType.ID, wrongType.Revision))
+	config.Revision, config.Modules = withoutDefects.Revision, nil
 	config.Types[0].Name = "更新后的请求类型"
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	if !reflect.DeepEqual(config.Modules, reordered[:2]) {
-		t.Fatalf("omitting modules did not retain ordered surviving bindings: %+v", config.Modules)
+		t.Fatalf("removing the type changed the remaining ordered bindings: %+v", config.Modules)
 	}
 	config.Modules[0].DefaultViewID = ""
-	config, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	move = board.ViewInput
 	move.TypeID, move.GroupFieldID = "", ""
@@ -300,7 +308,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *store.Store, act
 	config.Modules[0].DefaultViewID = raceView.ID
 	published, deleted := make(chan error, 1), make(chan error, 1)
 	go func() {
-		_, err := repo.PublishConfig(ctx, actor, project.ID, config)
+		_, err := publishLegacyConfig(ctx, repo, actor, project.ID, config)
 		published <- err
 	}()
 	go func() {

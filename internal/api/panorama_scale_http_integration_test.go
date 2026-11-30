@@ -64,14 +64,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft, err := repo.SaveSpaceDraft(ctx, owner, delivery.ID, workItemDeliveryDefinition("panorama", "发布检查", "选择本项目的交付状态。"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, err := repo.PublishSpaceDraft(ctx, owner, delivery.ID, draft.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
+	definition := workItemDeliveryDefinition("panorama", "发布检查", "选择本项目的交付状态。")
 
 	type expectedRecord struct {
 		projectID string
@@ -95,9 +88,9 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		return record
 	}
 	for i := range sourceCount + 1 {
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-			Name: fmt.Sprintf("发布项目 %03d", i+1), SpaceID: delivery.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createDefinedProject(ctx, repo, owner, store.CreateProjectInput{
+			Name: fmt.Sprintf("发布项目 %03d", i+1), SpaceID: delivery.ID,
+		}, definition)
 		if err != nil {
 			t.Fatalf("create project %d: %v", i+1, err)
 		}

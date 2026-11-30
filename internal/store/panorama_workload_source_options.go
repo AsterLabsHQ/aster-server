@@ -50,7 +50,7 @@ func (s *Store) PanoramaWorkloadSourceOptions(ctx context.Context, actor Princip
 	if err != nil {
 		return PanoramaWorkloadSourceOptions{}, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return PanoramaWorkloadSourceOptions{}, err
 	}
@@ -62,16 +62,16 @@ func (s *Store) PanoramaWorkloadSourceOptions(ctx context.Context, actor Princip
 			return PanoramaWorkloadSourceOptions{}, err
 		}
 	}
-	result.Types = projectPanoramaWorkloadSourceOptions(types, release, admin, groups)
+	result.Types = projectPanoramaWorkloadSourceOptions(types, &definition, admin, groups)
 	return result, tx.Commit()
 }
 
-func projectPanoramaWorkloadSourceOptions(types []Type, release *SpaceRelease, admin bool, groups []string) []PanoramaWorkloadSourceOption {
+func projectPanoramaWorkloadSourceOptions(types []Type, definition *SpaceConfiguration, admin bool, groups []string) []PanoramaWorkloadSourceOption {
 	var definitions map[string]SpaceType
 	var workflows map[string]SpaceWorkflow
-	if release != nil {
-		definitions = indexBy(release.Configuration.Types, func(kind SpaceType) string { return kind.ID })
-		workflows = indexBy(release.Configuration.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	if definition != nil {
+		definitions = indexBy(definition.Types, func(kind SpaceType) string { return kind.ID })
+		workflows = indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
 	}
 	options := make([]PanoramaWorkloadSourceOption, 0, len(types))
 	for _, kind := range types {

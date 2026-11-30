@@ -84,13 +84,14 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	engineering := createSpace("软件研发")
 	operations := createSpace("发布运营")
 	engineeringPath, operationsPath := spaces+"/"+engineering.ID, spaces+"/"+operations.ID
-	engineeringDraftPath := engineeringPath + "/configuration/draft"
-	initial := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, engineeringDraftPath, adminAuth, nil, http.StatusOK)
-	if initial.Revision < 1 || len(initial.Types)+len(initial.Fields)+len(initial.Forms)+len(initial.Workflows)+len(initial.Roles)+len(initial.Relations) != 0 {
-		t.Fatalf("new space did not start with a blank configuration: %+v", initial)
+	first := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, adminAuth,
+		store.CreateProjectInput{Name: "客户端迭代", SpaceID: engineering.ID}, http.StatusCreated)
+	firstDefinition := h.definitionDraft(adminAuth, first.ID)
+	initial := firstDefinition.read().Configuration
+	if len(initial.Types)+len(initial.Fields)+len(initial.Forms)+len(initial.Workflows)+len(initial.Roles)+len(initial.Relations) != 0 {
+		t.Fatalf("blank project did not start with an empty definition: %+v", initial)
 	}
 	engineeringConfig := workItemDeliveryDefinition("engineering", "研发任务", "填写这项研发任务的交付状态。")
-	engineeringConfig.Revision = initial.Revision
 	engineeringConfig.Fields = append(engineeringConfig.Fields, store.SpaceField{ID: groupReviewFieldID, Key: groupReviewFieldID,
 		Name: "评审组结果", Kind: "select", Options: []store.Option{{ID: "review-complete", Label: "内部通过"}}})
 	engineeringConfig.Types[0].FieldBindings = append(engineeringConfig.Types[0].FieldBindings,
@@ -117,25 +118,15 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		}},
 	})
 	addWorkItemDeliveryRelationshipView(&engineeringConfig)
-	saveEngineering := func(config store.SpaceConfiguration) store.SpaceRelease {
-		t.Helper()
-		draft := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodPut, engineeringDraftPath, adminAuth, config, http.StatusOK)
-		return configurationHTTPDecode[store.SpaceRelease](h, http.MethodPost, engineeringPath+"/configuration:publish", adminAuth,
-			map[string]int64{"draftRevision": draft.Revision}, http.StatusOK)
-	}
-	engineeringRelease := saveEngineering(engineeringConfig)
-	first := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, adminAuth,
-		store.CreateProjectInput{Name: "客户端迭代", SpaceID: engineering.ID, SpaceReleaseRevision: engineeringRelease.Revision}, http.StatusCreated)
-	sibling := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, adminAuth,
-		store.CreateProjectInput{Name: "同配置独立项目", SpaceID: engineering.ID, SpaceReleaseRevision: engineeringRelease.Revision}, http.StatusCreated)
+	firstDefinition.publish(firstDefinition.save(engineeringConfig))
+	sibling := h.createDefinedProject(adminAuth, store.CreateProjectInput{Name: "同配置独立项目", SpaceID: engineering.ID}, engineeringConfig)
 
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, adminAuth,
-		store.CreateTemplateInput{Name: "独立发布模板", SpaceID: operations.ID, DraftOnly: true, IndependentDefinitions: true}, http.StatusCreated)
+		store.CreateTemplateInput{Name: "发布模板", SpaceID: operations.ID, DraftOnly: true}, http.StatusCreated)
 	templateDraftPath := templates + "/" + template.ID + "/draft"
 	templateDraft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, adminAuth, nil, http.StatusOK)
-	if !templateDraft.IndependentDefinitions || templateDraft.SpaceConfiguration == nil || len(templateDraft.SpaceConfiguration.Types) != 0 ||
-		templateDraft.SpaceReleaseRevision != 0 {
-		t.Fatal("independent template did not start with its own empty definition draft")
+	if templateDraft.SpaceConfiguration == nil || len(templateDraft.SpaceConfiguration.Types) != 0 {
+		t.Fatal("blank template did not start with its own empty definition draft")
 	}
 	operationsConfig := workItemDeliveryDefinition("operations", "发布检查", "填写发布检查的交付状态。")
 	for _, field := range []store.SpaceField{
@@ -170,9 +161,11 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		map[string]int64{"draftRevision": templateDraft.DraftRevision}, http.StatusOK)
 	second := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, adminAuth,
 		store.CreateProjectInput{Name: "发布验收", SpaceID: operations.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision}, http.StatusCreated)
-	stillBlank := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, operationsPath+"/configuration/draft", adminAuth, nil, http.StatusOK)
-	if len(stillBlank.Types)+len(stillBlank.Fields) != 0 {
-		t.Fatal("publishing an independent template altered the hosting space draft")
+	listed := configurationHTTPDecode[struct{ Items []store.Project }](h, http.MethodGet, projects, adminAuth, nil, http.StatusOK)
+	if !slices.ContainsFunc(listed.Items, func(project store.Project) bool {
+		return project.ID == second.ID && project.TemplateID == template.ID && project.TemplateRevision == templateRelease.Revision
+	}) {
+		t.Fatalf("template project did not record its template source: %+v", listed.Items)
 	}
 
 	firstPath, secondPath := projects+"/"+first.ID, projects+"/"+second.ID
@@ -185,9 +178,6 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	assertWorkItemConfigurationHelp(t, createForm, "engineering", "填写这项研发任务的交付状态。", false)
 	templateCreateForm := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, secondPath+"/record-types/ticket-operations/create-form", adminAuth, nil, http.StatusOK)
 	assertWorkItemConfigurationHelp(t, templateCreateForm, "operations", "填写发布检查的交付状态。", true)
-	if templateCreateForm.DefinitionSource == nil || templateCreateForm.DefinitionSource.TemplateID != template.ID {
-		t.Fatalf("template project did not use its independent definition: %+v", templateCreateForm.DefinitionSource)
-	}
 
 	createRecord := func(path, kind, title string, values map[string]json.RawMessage) store.Record {
 		t.Helper()
@@ -280,8 +270,8 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	}
 	pending := configurationHTTPDecode[store.CrossSpaceRelation](h, http.MethodPost, engineeringPath+"/cross-space-relations", adminAuth,
 		store.CreateCrossSpaceRelationInput{Name: "关联发布检查", ReverseName: "需求来源",
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: engineering.ID, TypeID: "feature"},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: operations.ID, TemplateID: template.ID, TypeID: "ticket-operations"}}, http.StatusCreated)
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: engineering.ID, ProjectID: first.ID, TypeID: "feature"},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: operations.ID, ProjectID: second.ID, TypeID: "ticket-operations"}}, http.StatusCreated)
 	relation := configurationHTTPDecode[store.CrossSpaceRelation](h, http.MethodPost, operationsPath+"/cross-space-relations/"+pending.ID+":accept", adminAuth,
 		map[string]int64{"expectedRevision": pending.Revision}, http.StatusOK)
 	h.request(http.MethodPut, firstPath+"/cross-space-field-bindings", adminAuth,
@@ -326,13 +316,12 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	assertWorkItemConfigurationReadOnlySource(h, db, admin.TenantID, first.ID, firstPath, anchorPath, typedViewPath, memberAuth, options, unlinked)
 
 	workItemConfigurationQueryAcceptance(h, adminAuth, memberAuth, first, second, local, releasePackage, remote, viewPath, verifyTypeViews, func() {
-		config := engineeringRelease.Configuration
+		config := firstDefinition.read().Configuration
 		config.Fields[0].HelpText = "第二版研发交付状态说明。"
-		secondRelease := saveEngineering(config)
+		draft := firstDefinition.save(config)
 		pinned := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
 		assertWorkItemConfigurationHelp(t, pinned, "engineering", "填写这项研发任务的交付状态。", false)
-		h.request(http.MethodPost, firstPath+"/configuration:adopt-space-release", adminAuth,
-			map[string]int64{"expectedRevision": pinned.ConfigRevision, "releaseRevision": secondRelease.Revision}, http.StatusOK)
+		firstDefinition.publish(draft)
 		adopted := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, createFormPath, memberAuth, nil, http.StatusOK)
 		assertWorkItemConfigurationHelp(t, adopted, "engineering", "第二版研发交付状态说明。", false)
 		unchanged := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, secondPath+"/records/"+remote.ID+"/detail-form", memberAuth, nil, http.StatusOK)

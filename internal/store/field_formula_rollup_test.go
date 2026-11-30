@@ -50,14 +50,11 @@ func TestRollupFormulaPublication(t *testing.T) {
 				t.Fatalf("publication = %v, want code %q", err, test.want)
 			}
 			if err == nil && test.boundType != "" {
-				config := materializeProjectRelease(SpaceRelease{SpaceReleaseSummary: SpaceReleaseSummary{Revision: 1}, Configuration: definition})
-				if _, err := normalizeConfigWithCatalog(config, true, &definition); err != nil {
+				config := materializeProjectDefinition(definition)
+				if _, err := normalizeConfigWithCatalog(config, &definition); err != nil {
 					t.Fatalf("managed materialization: %v", err)
 				}
-				if _, err := normalizeConfigWithCatalog(config, false, &definition); formulaTestErrCode(err) != "invalid_formula_reference" {
-					t.Fatalf("legacy configuration accepted rollup: %v", err)
-				}
-				if _, err := normalizeConfig(config); formulaTestErrCode(err) != "invalid_formula_reference" {
+				if _, err := normalizeConfigWithCatalog(config, nil); formulaTestErrCode(err) != "invalid_formula_reference" {
 					t.Fatalf("missing catalog accepted rollup: %v", err)
 				}
 			}

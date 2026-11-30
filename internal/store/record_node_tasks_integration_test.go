@@ -31,9 +31,8 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "locked-task", Key: "locked-task", Name: "创建者任务", IsTask: true,
 			ActionPolicy: &store.WorkItemActionPolicy{Update: &store.WorkItemActionRule{Creator: true}}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "节点任务归属", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "节点任务归属", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for actor, role := range map[store.Principal]string{owner: "editor", worker: "editor", viewer: "viewer"} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, role)

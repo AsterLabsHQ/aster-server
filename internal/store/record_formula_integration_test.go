@@ -32,7 +32,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		return store.SpaceField{ID: id, Key: id, Name: id, Kind: "formula",
 			Formula: &store.FormulaDefinition{ResultKind: "number", Expression: expression}}
 	}
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Fields = []store.SpaceField{
 		{ID: "amount", Key: "amount", Name: "金额", Kind: "number"},
@@ -50,17 +50,17 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 			{FieldID: "secret", ReadRoleIDs: []string{"lead"}}, {FieldID: "optional"},
 			{FieldID: "subtotal"}, {FieldID: "fallback"}, {FieldID: "private"}, {FieldID: "chain"}},
 	}}
-	publish := func() store.SpaceRelease {
+	publish := func() definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
 		draft = saved
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
 	first := publish()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "公式报价验收", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "公式报价验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{lead, other} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
@@ -164,8 +164,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	workspace, err := repo.Workspace(ctx, other, project.ID)
 	must(t, err)
 	checkValues(workspace.Records[0].Values, map[string]string{"subtotal": `"-4503599627370496.555"`, "chain": ""})
-	if workspace.SpaceRelease == nil || slices.ContainsFunc(workspace.SpaceRelease.Configuration.Fields, func(field store.SpaceField) bool { return field.Formula != nil }) ||
-		slices.ContainsFunc(workspace.Types[0].Fields, func(field store.Field) bool { return field.Formula != nil }) {
+	if slices.ContainsFunc(workspace.Types[0].Fields, func(field store.Field) bool { return field.Formula != nil }) {
 		t.Fatalf("nonadmin workspace exposed formula expressions: %+v", workspace)
 	}
 	assigned, err := repo.MyWork(ctx, lead, store.MyWorkQuery{Limit: 100})
@@ -205,7 +204,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	second := publish()
 	cfg, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, cfg.Revision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, cfg.Revision, second.Revision)
 	must(t, err)
 	archive, err := repo.ArchivedRecords(ctx, other, project.ID, store.RecordPageQuery{})
 	must(t, err)
@@ -226,7 +225,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "公式回执空间")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	formula := &store.FormulaDefinition{ResultKind: "number", Expression: store.FormulaExpression{Op: "field", FieldID: "source"}}
 	draft.Fields = []store.SpaceField{
@@ -237,17 +236,17 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	draft.Types = []store.SpaceType{{ID: "entry", Key: "entry", Name: "报价任务", IsTask: true, FieldBindings: []store.SpaceFieldBinding{
 		{FieldID: "source", ReadGroupIDs: []string{group.ID}}, {FieldID: "converted"}, {FieldID: "removed"},
 	}}}
-	publish := func() store.SpaceRelease {
+	publish := func() definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
 		draft = saved
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
 	first := publish()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "公式回执验收", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "公式回执验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
 	must(t, err)
@@ -257,7 +256,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 		Items: []store.TaskTemplateItem{{ID: "child", Title: "报价子任务", TypeID: "entry",
 			Values: map[string]json.RawMessage{"source": json.RawMessage(`14`)}}},
 	}}
-	configuration, err = repo.PublishConfig(ctx, admin, project.ID, configuration)
+	configuration, err = publishLegacyConfig(ctx, repo, admin, project.ID, configuration)
 	must(t, err)
 	input := store.CreateRecordInput{TypeID: "entry", Title: "历史报价", Values: map[string]json.RawMessage{"source": json.RawMessage(`9`)}}
 	const key = "formula-receipt"
@@ -288,7 +287,7 @@ func TestFormulaIsNotStoredInRecordReceiptsOnPostgres(t *testing.T) {
 	converted := &draft.Fields[1]
 	converted.Kind, converted.Formula = "text", nil
 	second := publish()
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, configuration.Revision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, configuration.Revision, second.Revision)
 	must(t, err)
 	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
 		Revision: group.Revision, Name: group.Name, Active: true, MemberIDs: []string{},

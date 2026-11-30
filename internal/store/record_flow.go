@@ -31,9 +31,8 @@ type recordFlowSnapshot struct {
 	NodeFlow        *SpaceNodeFlow                   `json:"nodeFlow,omitempty"`
 }
 
-func (flow recordFlowSnapshot) apply(record *Record, workflowID string, spaceReleaseRevision int64) {
+func (flow recordFlowSnapshot) apply(record *Record, workflowID string) {
 	record.WorkflowID = workflowID
-	record.SpaceReleaseRevision = spaceReleaseRevision
 	record.RoleDefinitions = activeRecordRoles(flow.Roles, record.inactiveRoleIDs)
 	record.HasNodeFlow = flow.NodeFlow != nil
 	record.Workflow = &Workflow{
@@ -46,21 +45,6 @@ func (flow recordFlowSnapshot) apply(record *Record, workflowID string, spaceRel
 		record.FlowTransitions = append(record.FlowTransitions, RecordFlowTransition{
 			From: edge.From, To: edge.To, RoleIDs: edge.RoleIDs, Form: flow.Forms[edge.FormID],
 		})
-	}
-}
-
-func addRecordDefinitionEventSource(data map[string]any, record Record) {
-	if record.SpaceReleaseRevision > 0 {
-		data["spaceReleaseRevision"] = record.SpaceReleaseRevision
-	}
-	if source := record.DefinitionSource; source != nil {
-		switch source.Kind {
-		case "project_template":
-			data["definitionTemplateId"] = source.TemplateID
-			data["definitionTemplateRevision"] = source.TemplateRevision
-		case "project":
-			data["definitionProjectRevision"] = source.ProjectRevision
-		}
 	}
 }
 

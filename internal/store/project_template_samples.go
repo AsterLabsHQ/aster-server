@@ -27,7 +27,7 @@ func projectTemplateOffersSamples(templateID string) bool {
 	return builtinProjectSamples[templateID] != nil
 }
 
-func projectTemplateSampleTypeIssues(templateID string, types []Type) []ProjectSpaceReleaseIssue {
+func projectTemplateSampleTypeIssues(templateID string, types []Type) []ConfigurationIssue {
 	factory := builtinProjectSamples[templateID]
 	if factory == nil {
 		return nil
@@ -38,10 +38,10 @@ func projectTemplateSampleTypeIssues(templateID string, types []Type) []ProjectS
 			disabledNames[kind.ID] = kind.Name
 		}
 	}
-	var issues []ProjectSpaceReleaseIssue
+	var issues []ConfigurationIssue
 	for _, sample := range factory().records {
 		if name, disabled := disabledNames[sample.input.TypeID]; disabled {
-			issues = append(issues, ProjectSpaceReleaseIssue{Code: workItemTypeDisabledCode,
+			issues = append(issues, ConfigurationIssue{Code: workItemTypeDisabledCode,
 				Message: "示例数据使用了已停用的工作项类型「" + name + "」。请关闭示例数据选项后重新预检"})
 			delete(disabledNames, sample.input.TypeID)
 		}

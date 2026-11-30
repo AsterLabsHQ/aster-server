@@ -47,7 +47,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 			must(t, err)
 		}
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		for _, actor := range []store.Principal{first, second, analyst, outsider} {
 			role := "viewer"

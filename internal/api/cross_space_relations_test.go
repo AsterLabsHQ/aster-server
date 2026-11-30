@@ -155,11 +155,11 @@ func TestCreateCrossSpaceRelationProjectEndpoint(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/open/v1/spaces/source-space/cross-space-relations", strings.NewReader(`{
 		"name":"交付","reverseName":"来源",
 		"source":{"spaceId":"source-space","projectId":"source-project","typeId":"asset"},
-		"target":{"spaceId":"target-space","templateId":"target-template","typeId":"requirement"}}`))
+		"target":{"spaceId":"target-space","projectId":"target-project","typeId":"requirement"}}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
-	if response.Code != http.StatusCreated || data.created.Source.ProjectID != "source-project" || data.created.Target.TemplateID != "target-template" ||
+	if response.Code != http.StatusCreated || data.created.Source.ProjectID != "source-project" || data.created.Target.ProjectID != "target-project" ||
 		!strings.Contains(response.Body.String(), `"projectId":"source-project"`) {
 		t.Fatalf("project endpoint returned %d: %s", response.Code, response.Body)
 	}

@@ -113,7 +113,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	if err == nil {
 		t.Fatal("removed approver still decided a request")
 	}
-	_, err = repo.SpaceDraft(ctx, reviewer, space.ID)
+	_, err = repo.SpaceAudit(ctx, reviewer, space.ID, store.SpaceAuditQuery{})
 	requireStatus(t, err, http.StatusForbidden)
 	list := func(actor store.Principal, spaceID string, query store.SpaceAccessRequestQuery) store.SpaceAccessRequestPage {
 		t.Helper()
@@ -151,7 +151,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	}
 	last, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "another-attempt", requestInput)
 	must(t, err)
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT reject_test_access_decision CHECK
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_test_access_decision CHECK
 		(event_type <> 'space.access_request_decided') NOT VALID`)
 	must(t, err)
 	approve := store.DecideSpaceAccessRequestInput{Decision: "approve"}
@@ -163,7 +163,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	if page := list(applicant, space.ID, store.SpaceAccessRequestQuery{Status: "pending"}); len(page.Items) != 1 || page.Items[0].ID != last.ID {
 		t.Fatalf("failed atomic approval lost its pending request: %+v", page)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT reject_test_access_decision`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT reject_test_access_decision`)
 	must(t, err)
 	accepted, err := repo.DecideSpaceAccessRequest(ctx, reviewer, space.ID, last.ID, approve)
 	must(t, err)
@@ -180,7 +180,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	_, err = repo.Workspace(ctx, applicant, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
 
-	log, err := repo.SpaceConfigurationAudit(ctx, owner, space.ID, store.SpaceConfigurationAuditQuery{})
+	log, err := repo.SpaceAudit(ctx, owner, space.ID, store.SpaceAuditQuery{})
 	must(t, err)
 	counts := map[string]int{}
 	for _, entry := range log.Items {
@@ -188,7 +188,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 		if !strings.HasPrefix(entry.Type, "space.access_") {
 			continue
 		}
-		detail, err := repo.SpaceConfigurationAuditEvent(ctx, owner, space.ID, entry.ID)
+		detail, err := repo.SpaceAuditEvent(ctx, owner, space.ID, entry.ID)
 		must(t, err)
 		body, err := json.Marshal(detail.Details)
 		must(t, err)
@@ -202,7 +202,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 		t.Fatalf("missing or duplicate access audit records: %+v", counts)
 	}
 	var leaked int
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND (payload::text LIKE '%reason-private-marker%'
 			OR payload::text LIKE '%different reason%' OR payload::text LIKE '%first-key%')`,
 		owner.TenantID, space.ID).Scan(&leaked)
@@ -297,7 +297,7 @@ func TestSpaceAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 		t.Fatalf("space access disagrees with the single decision: %+v", winner)
 	}
 	var receipts int
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,'space.access_request_decided')
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,'space.access_request_decided')
 		AND payload->'resource'->>'id'=$3`, owner.TenantID, space.ID, pending.ID).Scan(&receipts)
 	must(t, err)
 	if receipts != 1 {

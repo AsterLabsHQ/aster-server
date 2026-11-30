@@ -31,9 +31,8 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	draft.Revision = 1
 	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "候选条件", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "候选条件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.ReplaceSpaceBusinessLines(ctx, admin, space.ID, store.ReplaceBusinessLineDirectoryInput{
 		Items: []store.BusinessLineDefinition{{ID: "mobile", Name: "移动端", Active: true}},
@@ -53,11 +52,15 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 		store.SpaceFieldBinding{FieldID: "internal", ReadGroupIDs: []string{group.ID}},
 		store.SpaceFieldBinding{FieldID: "qa-note", ReadRoleIDs: []string{"qa"}},
 	)
-	publishAccessPolicyRelease(t, repo, owner, peer.ID, peerDraft)
+	peerRelease := publishAccessPolicyRelease(t, repo, owner, peer.ID, peerDraft)
+	peerProject, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "交付对端", SpaceID: peer.ID}, peerRelease.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, owner, peerProject.ID, admin.MemberID, "viewer")
+	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "反向交付",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.ID, ProjectID: peerProject.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, peer.ID, relation.ID, relation.Revision)

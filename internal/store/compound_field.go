@@ -37,13 +37,6 @@ func cloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
 	return cloned
 }
 
-func equalCompoundChildren(left, right []CompoundFieldChild) bool {
-	return slices.EqualFunc(left, right, func(a, b CompoundFieldChild) bool {
-		return a.ID == b.ID && a.Name == b.Name && a.HelpText == b.HelpText && slices.Equal(a.HelpLinks, b.HelpLinks) &&
-			a.Kind == b.Kind && a.Required == b.Required && slices.Equal(a.Options, b.Options)
-	})
-}
-
 func compoundChildrenHaveHelp(children []CompoundFieldChild) bool {
 	return slices.ContainsFunc(children, func(child CompoundFieldChild) bool { return child.HelpText != "" || len(child.HelpLinks) != 0 })
 }

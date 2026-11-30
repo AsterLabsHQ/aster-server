@@ -141,7 +141,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = repo.Workspace(ctx, member, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SpaceDraft(ctx, member, project.SpaceID)
+	_, err = repo.SpaceMembers(ctx, member, project.SpaceID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	_, err = repo.CreateProject(ctx, member, store.CreateProjectInput{Name: "禁用成员不能新建"})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")

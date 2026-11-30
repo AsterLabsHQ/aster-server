@@ -22,12 +22,12 @@ type TemplateRecycleBinPage struct {
 	NextCursor string                    `json:"nextCursor,omitempty"`
 }
 
-const templateManageableToMember = `(t.space_id IS NULL AND t.created_by_member_id = $2) OR EXISTS (
+const templateManageableToMember = `EXISTS (
 	SELECT 1 FROM space_effective_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (t.tenant_id, t.space_id, $2)
 	AND m.role = 'admin')`
 
 const templateLifecycleQuery = `SELECT t.id, COALESCE(d.name, t.name), COALESCE(d.description, t.description),
-	COALESCE(t.space_id, ''), t.lifecycle_revision, t.deleted_at, COALESCE(t.deleted_by_member_id, '')
+	t.space_id, t.lifecycle_revision, t.deleted_at, COALESCE(t.deleted_by_member_id, '')
 	FROM project_templates t LEFT JOIN project_template_drafts d ON (d.tenant_id, d.template_id) = (t.tenant_id, t.id)
 	WHERE t.tenant_id = $1 AND ` + templateHomeActiveSQL + ` AND (` + templateManageableToMember + `)`
 
@@ -117,9 +117,6 @@ func (s *Store) changeTemplateLifecycle(ctx context.Context, actor Principal, te
 		return TemplateRecycleBinEntry{}, staleTemplateLifecycle()
 	}
 	if deleting && entry.SpaceID != "" {
-		if err := checkTemplateLifecycleDependencies(ctx, tx, actor.TenantID, entry.SpaceID, templateID); err != nil {
-			return TemplateRecycleBinEntry{}, err
-		}
 	}
 	var occurredAt time.Time
 	err = tx.QueryRowContext(ctx, `UPDATE project_templates
@@ -149,7 +146,7 @@ func (s *Store) changeTemplateLifecycle(ctx context.Context, actor Principal, te
 	if entry.SpaceID != "" {
 		resource := eventResource{Type: "project_template_lifecycle", ID: entry.ID, Revision: entry.Revision}
 		data := map[string]any{"templateId": entry.ID, "lifecycleRevision": entry.Revision}
-		if err := appendSpaceConfigEvent(ctx, tx, actor, entry.SpaceID, "space.project_template_"+action, resource, nil, occurredAt, data, data); err != nil {
+		if err := appendSpaceEvent(ctx, tx, actor, entry.SpaceID, "space.project_template_"+action, resource, occurredAt, data, data); err != nil {
 			return TemplateRecycleBinEntry{}, err
 		}
 	}
@@ -158,20 +155,4 @@ func (s *Store) changeTemplateLifecycle(ctx context.Context, actor Principal, te
 
 func staleTemplateLifecycle() error {
 	return conflict("stale_template_lifecycle_revision", "模板生命周期已更改，请刷新后重试")
-}
-
-func checkTemplateLifecycleDependencies(ctx context.Context, tx *sql.Tx, tenantID, spaceID, templateID string) error {
-	var activeSync, liveRelation bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM space_template_sync_links
-		WHERE (tenant_id, source_space_id, source_template_id) = ($1, $2, $3) AND detached_at IS NULL),
-		EXISTS (SELECT 1 FROM cross_space_relations WHERE tenant_id = $1 AND state <> 'revoked'
-		AND ((source_space_id, source_template_id) = ($2, $3) OR (target_space_id, target_template_id) = ($2, $3)))`,
-		tenantID, spaceID, templateID).Scan(&activeSync, &liveRelation)
-	if err != nil {
-		return err
-	}
-	if activeSync || liveRelation {
-		return conflict("template_has_live_dependencies", "模板仍用于空间同步或跨空间关联，请先解除关联")
-	}
-	return nil
 }

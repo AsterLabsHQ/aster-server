@@ -91,10 +91,10 @@ func TestSpaceRecycleLifecycleHTTPOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Workspace(ctx, owner, parked.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	audit, err := repo.SpaceConfigurationAudit(ctx, owner, space.ID, store.SpaceConfigurationAuditQuery{})
+	audit, err := repo.SpaceAudit(ctx, owner, space.ID, store.SpaceAuditQuery{})
 	must(t, err)
 	for _, eventType := range []string{"space.deleted", "space.restored"} {
-		if !slices.ContainsFunc(audit.Items, func(item store.SpaceConfigurationAuditEntry) bool {
+		if !slices.ContainsFunc(audit.Items, func(item store.SpaceAuditEntry) bool {
 			return item.Type == eventType && item.Actor.MemberID == owner.MemberID && item.Resource != nil &&
 				item.Resource.Type == "space_lifecycle" && item.Resource.ID == space.ID
 		}) {

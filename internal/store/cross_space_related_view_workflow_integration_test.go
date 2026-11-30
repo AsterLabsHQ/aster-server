@@ -41,15 +41,15 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		config.Forms = append(config.Forms, crossSpaceViewDetailForm("workflow-detail",
 			view(scoped, []string{"regular", unapproved}, filter), view(unscoped, nil, nil), view(disjoint, []string{unapproved}, nil)))
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		result, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		result, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}
 	left, right := project("工作流范围甲"), project("工作流范围乙")
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "发版关联", ReverseName: "归属事项",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "hotfix"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, right.SpaceID, relation.ID, relation.Revision)

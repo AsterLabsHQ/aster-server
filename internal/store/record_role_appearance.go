@@ -66,11 +66,11 @@ func loadRecordRoleAppearanceDefinition(ctx context.Context, access recordAccess
 	if err != nil || flow == nil || len(flow.Roles) == 0 {
 		return nil, nil, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
-	if err != nil || release == nil {
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	if err != nil {
 		return nil, nil, err
 	}
-	kind, err := configuredSpaceType(release.Configuration, record.TypeID)
+	kind, err := configuredSpaceType(definition, record.TypeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -141,13 +141,18 @@ func validateInactiveRoleAssignments(assignments map[string][]string, inactive [
 	return nil
 }
 
+// activeRecordRoles returns the record's active roles, or nil when it has none, so a record
+// read from a stored snapshot and one built in memory compare equal.
 func activeRecordRoles(roles []SpaceRole, inactive []string) []SpaceRole {
-	if len(inactive) == 0 {
-		return roles
+	if len(inactive) > 0 {
+		roles = slices.DeleteFunc(slices.Clone(roles), func(role SpaceRole) bool {
+			return slices.Contains(inactive, role.ID)
+		})
 	}
-	return slices.DeleteFunc(slices.Clone(roles), func(role SpaceRole) bool {
-		return slices.Contains(inactive, role.ID)
-	})
+	if len(roles) == 0 {
+		return nil
+	}
+	return roles
 }
 
 func recordInactiveRoleIDsColumn(ids []string) (any, error) {

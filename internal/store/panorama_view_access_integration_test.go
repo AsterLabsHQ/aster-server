@@ -43,7 +43,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		configuration.Revision = 1
 		configuration.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -281,7 +281,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	clear := store.ViewAccessInput{
 		Revision: policy.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "space", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{}},
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_panorama_acl_rollback
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_acl_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
 	must(t, err)
 	if _, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, clear); err == nil {
@@ -293,7 +293,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if retained.Mode != "restricted" || retained.Revision != policy.Revision || !slices.Equal(retained.GroupGrants, policy.GroupGrants) {
 		t.Fatalf("failed event partially applied access policy: %+v", retained)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_panorama_acl_rollback`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_acl_rollback`)
 	must(t, err)
 	cleared, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, clear)
 	must(t, err)
@@ -308,7 +308,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	var eventCount, unexpectedPayloads int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE payload->'data' IS DISTINCT FROM jsonb_build_object(
 		'viewId', $3::text, 'revision', (payload->'resource'->>'revision')::bigint))
-		FROM space_config_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`,
+		FROM space_event_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`,
 		admin.TenantID, home.ID, view.ID).Scan(&eventCount, &unexpectedPayloads))
 	if eventCount != 4 || unexpectedPayloads != 0 {
 		t.Fatalf("unexpected event count or roster leakage: events=%d unexpected=%d", eventCount, unexpectedPayloads)

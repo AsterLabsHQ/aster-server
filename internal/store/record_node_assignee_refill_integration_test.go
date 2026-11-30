@@ -63,7 +63,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 		Fallback: &store.NodeAssigneeDefaultSource{BindingKey: "routine"},
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "补齐项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "补齐项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, memberID := range []string{matched, fallback, viewer} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
@@ -158,22 +158,19 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	assertRoster(noOp, "intake", "active")
 
 	// Adopt a policy with a different winner. The old work item keeps the old node policy.
-	draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].AssigneeDefaults.Rules[0].BindingKey = "routine"
 	newRelease := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, 1, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, project.ID, 1, newRelease.Revision)
 	must(t, err)
 	newItem := create("新版工作项", "routine", "", true)
 	assertRoster(newItem, "intake", "active", fallback)
-	if newItem.SpaceReleaseRevision != newRelease.Revision {
-		t.Fatalf("new work item did not use the adopted release: %+v", newItem)
-	}
 	priorRevision := item.Revision
 	item = setExtended(item, "true")
 	assertRoster(item, "intake", "active", matched)
 	assertRoster(item, "ship", "inactive", owner.MemberID)
-	if item.Revision != priorRevision+1 || readFlow(item).SpaceReleaseRevision != release.Revision {
+	if item.Revision != priorRevision+1 {
 		t.Fatalf("refill changed the revision more than once or escaped the pinned release: %+v", item)
 	}
 	var updates, refills, publicRedacted int
@@ -292,7 +289,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 		})
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "批量更新项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量更新项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
 			SELECT 'refill-member-' || i AS member_id, ('019b76da-a803-7a87-858d-' || lpad(i::text,12,'0'))::uuid AS user_id,
@@ -375,7 +372,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -389,21 +386,21 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	item, err := repo.CreateRecord(ctx, owner, retained.ID, store.CreateRecordInput{TypeID: "delivery", Title: "历史固定流程实例"}, "")
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].AssigneeDefaults = nil
 	draft.Types[0].FieldBindings[0].ReadRoleIDs = []string{"lead"}
 	target := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, owner, retained.ID, target.Revision)
+	preview, err := previewDefinition(ctx, repo, owner, retained.ID, target.Revision)
 	must(t, err)
-	if !slices.ContainsFunc(preview.Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "restricted_pinned_node_condition_field"
 	}) {
 		t.Fatalf("adoption preview missed a condition referenced only by a pinned assignee rule: %+v", preview)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, retained.ID, 1, target.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, retained.ID, 1, target.Revision)
 	requireDomainError(t, err, http.StatusConflict, "restricted_pinned_node_condition_field")
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, unused.ID, 1, target.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, unused.ID, 1, target.Revision)
 	must(t, err)
 
 	// An older deployment could have adopted this restriction before the compatibility check existed.

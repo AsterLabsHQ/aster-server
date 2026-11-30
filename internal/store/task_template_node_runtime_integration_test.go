@@ -74,7 +74,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 				{TaskItemID: "bridge", NodeID: "finance", Direction: "task_before_node", Kind: fs},
 			}},
 	}
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{SpaceID: space.ID, Name: "工序项目模板", DraftOnly: true, IndependentDefinitions: true})
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{SpaceID: space.ID, Name: "工序项目模板", DraftOnly: true})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, owner, template.ID)
 	must(t, err)

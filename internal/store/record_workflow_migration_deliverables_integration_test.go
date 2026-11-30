@@ -23,7 +23,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		ID: "evidence", TargetTypeID: "artifact", Title: "原验收交付物",
 	}}}
 	v1 := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "流程升级交付物", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "流程升级交付物", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "可升级工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}}, "")
@@ -47,19 +47,19 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	originalDeliverable := readIntakeDeliverable()
 	before, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	binding := &draft.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0]
 	binding.Title, binding.RequireCompletion = "新版必需验收交付物", true
 	v2 := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, before.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, before.Revision, v2.Revision)
 	must(t, err)
 
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: originalFlow.Revision, CompleteNodeIDs: []string{"intake"}}}}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 	must(t, err)
-	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "workflow_migration_deliverables_required"
 	}) {
 		t.Fatalf("migration told to complete the gated node was not blocked: %+v", preview)

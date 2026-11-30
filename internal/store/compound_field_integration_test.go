@@ -21,7 +21,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	outsider := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, admin, "供应商报价复合字段")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	phase := store.CompoundFieldChild{ID: "phase", Name: "阶段", Kind: "select", Options: []store.Option{{ID: "open", Label: "可选"}, {ID: "hold", Label: "保留"}}}
 	initialChildren := []store.CompoundFieldChild{
@@ -44,18 +44,18 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	draft.Forms = []store.SpaceForm{{ID: "review", Key: "review", Name: "审核报价", TypeID: "purchase", Context: "transition",
 		Fields: []store.SpaceFormField{{FieldID: "bids", Required: true}},
 	}}
-	publish := func(children []store.CompoundFieldChild) store.SpaceRelease {
+	publish := func(children []store.CompoundFieldChild) definitionVersion {
 		t.Helper()
 		draft.Fields[0].Children = children
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
 		draft = saved
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
 	initial := publish(initialChildren)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "实际报价运行项目", SpaceID: space.ID, SpaceReleaseRevision: initial.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "实际报价运行项目", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, outsider.MemberID, "editor")
 	must(t, err)
@@ -156,12 +156,12 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			version := publish(change(check.edit))
-			preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, version.Revision)
+			preview, err := previewDefinition(ctx, repo, admin, project.ID, version.Revision)
 			must(t, err)
-			if !slices.ContainsFunc(preview.Issues, func(issue store.ProjectSpaceReleaseIssue) bool { return issue.Code == "compound_field_in_use" }) {
+			if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == "compound_field_in_use" }) {
 				t.Fatalf("compatibility preview accepted a destructive change: %+v", preview)
 			}
-			_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, before.Revision, version.Revision)
+			_, err = adoptDefinition(ctx, repo, admin, project.ID, before.Revision, version.Revision)
 			requireDomainError(t, err, http.StatusConflict, "compound_field_in_use")
 			if !reflect.DeepEqual(before, getConfig()) {
 				t.Fatal("rejected adoption changed the active configuration")
@@ -175,12 +175,12 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		return append(fields, store.CompoundFieldChild{ID: "terms", Name: "商务条款", Kind: "text"})
 	})
 	allowed := publish(allowedChildren)
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, allowed.Revision)
+	preview, err := previewDefinition(ctx, repo, admin, project.ID, allowed.Revision)
 	must(t, err)
 	if len(preview.Issues) != 0 || !slices.Contains(preview.UpdatedTypeIDs, "purchase") {
 		t.Fatalf("add, rename and reorder did not appear as a compatible definition update: %+v", preview)
 	}
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, before.Revision, allowed.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, before.Revision, allowed.Revision)
 	must(t, err)
 	if !reflect.DeepEqual(adopted.Types[0].Fields[0].Children, allowedChildren) {
 		t.Fatalf("adopted field lost child definitions or order: %+v", adopted.Types[0].Fields[0])
@@ -250,7 +250,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	draft.Forms = nil
 	draft.Workflows[0].Transitions[0].FormID = ""
 	unbound := publish(allowedChildren)
-	unboundConfig, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, adopted.Revision, unbound.Revision)
+	unboundConfig, err := adoptDefinition(ctx, repo, admin, project.ID, adopted.Revision, unbound.Revision)
 	must(t, err)
 	draft.Types[0] = originalType
 	draft.Forms = []store.SpaceForm{originalForm}
@@ -263,6 +263,6 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 		}
 	}
 	rebound := publish(incompatibleChildren)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, unboundConfig.Revision, rebound.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, unboundConfig.Revision, rebound.Revision)
 	requireDomainError(t, err, http.StatusConflict, "historical_field_incompatible")
 }

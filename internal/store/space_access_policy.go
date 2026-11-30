@@ -79,8 +79,8 @@ func (s *Store) ReplaceSpaceAccessPolicy(ctx context.Context, actor Principal, s
 	if err := writeSpaceAccessPolicy(ctx, tx, actor.TenantID, spaceID, after); err != nil {
 		return SpaceAccessPolicy{}, err
 	}
-	if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, spaceAccessPolicyUpdatedEvent,
-		eventResource{Type: "space_access_policy", ID: spaceID, Revision: after.Revision}, nil, time.Now().UTC(),
+	if err := appendSpaceEvent(ctx, tx, actor, spaceID, spaceAccessPolicyUpdatedEvent,
+		eventResource{Type: "space_access_policy", ID: spaceID, Revision: after.Revision}, time.Now().UTC(),
 		map[string]any{"revision": after.Revision}, map[string]any{"revision": after.Revision, "before": before, "after": after}); err != nil {
 		return SpaceAccessPolicy{}, err
 	}

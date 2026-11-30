@@ -23,7 +23,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
 	newSource := func(name string, release int64, moduleName string) (store.Project, store.ProjectConfig, store.SavedView) {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, spaceMember.MemberID, "admin")
 		must(t, err)
@@ -36,7 +36,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		config, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
 		config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: moduleName, DefaultViewID: view.ID}}
-		config, err = repo.PublishConfig(ctx, owner, project.ID, config)
+		config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 		must(t, err)
 		_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "不应复制的实例",
 			AssigneeIDs: []string{spaceMember.MemberID}, RoleAssignments: map[string][]string{"qa": {spaceMember.MemberID}}}, "")
@@ -68,10 +68,12 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	for _, actor := range []store.Principal{owner, spaceAdminOnly, spaceMember, foreign} {
 		drafts, err := repo.TemplateDrafts(ctx, actor)
 		must(t, err)
-		visible := slices.ContainsFunc(drafts, func(item store.ProjectTemplateDraftSummary) bool {
-			return item.ID == template.ID && item.DraftRevision == 1 && item.ProjectID == firstSource.ID
+		index := slices.IndexFunc(drafts, func(item store.ProjectTemplateDraftSummary) bool {
+			return item.ID == template.ID && item.DraftRevision == 1
 		})
-		if visible != (actor == owner || actor == spaceAdminOnly) {
+		// Space administrators manage the draft; only source project administrators see its provenance.
+		if (index >= 0) != (actor == owner || actor == spaceAdminOnly) ||
+			(index >= 0 && (drafts[index].ProjectID == firstSource.ID) != (actor == owner)) {
 			t.Fatalf("incorrect draft catalog scope for %+v: %+v", actor, drafts)
 		}
 	}
@@ -94,7 +96,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "未发布不能建项", SpaceID: space.ID, TemplateID: template.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	sourceConfig.Modules[0].Name = "来源草稿之后变动"
-	_, err = repo.PublishConfig(ctx, owner, firstSource.ID, sourceConfig)
+	_, err = repo.PublishConfig(ctx, owner, firstSource.ID, projectContent(sourceConfig))
 	must(t, err)
 	draft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: "模板第一版", Description: "固定首版来源",
@@ -104,7 +106,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	requireSpaceError(t, err, http.StatusConflict, "stale_template_draft")
 	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
 	must(t, err)
-	if first.ID != template.ID || first.Revision != 1 || first.SpaceReleaseRevision != v1.Revision || first.PublishedAt.IsZero() ||
+	if first.ID != template.ID || first.Revision != 1 || first.PublishedAt.IsZero() ||
 		len(first.Configuration.Modules) != 1 || first.Configuration.Modules[0].Name != "首版模块" || len(first.SharedViews) != 1 || first.SharedViews[0].Name != firstView.Name {
 		t.Fatalf("publish re-read the source or lost the captured config: %+v", first)
 	}
@@ -130,7 +132,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		return project
 	}
 	oldProject := create(latestRequest)
-	configuration, err = repo.SpaceDraft(ctx, owner, space.ID)
+	configuration, err = spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	configuration.Types[0].Name = "第二版缺陷"
 	v2 := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
@@ -175,7 +177,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	must(t, secondCall.err)
 	requireSpaceError(t, staleErr, http.StatusConflict, "stale_template_draft")
 	second := firstCall.release
-	if !reflect.DeepEqual(second, secondCall.release) || second.ID != template.ID || second.Revision != 2 || second.SpaceReleaseRevision != v2.Revision ||
+	if !reflect.DeepEqual(second, secondCall.release) || second.ID != template.ID || second.Revision != 2 ||
 		len(second.SharedViews) != 1 || second.SharedViews[0].Name != secondView.Name {
 		t.Fatalf("concurrent publication changed immutable results: %+v / %+v", firstCall, secondCall)
 	}
@@ -232,8 +234,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		}
 		workspace, err := repo.Workspace(ctx, owner, clone.project.ID)
 		must(t, err)
-		if workspace.Project.TemplateID != template.ID || workspace.Project.TemplateRevision != clone.version || workspace.SpaceRelease == nil ||
-			workspace.SpaceRelease.Revision != clone.spaceVersion || len(workspace.Modules) != 1 || workspace.Modules[0].Name != clone.module ||
+		if workspace.Project.TemplateID != template.ID || workspace.Project.TemplateRevision != clone.version || len(workspace.Modules) != 1 || workspace.Modules[0].Name != clone.module ||
 			len(workspace.Records) != 0 || len(workspace.Links) != 0 || len(workspace.Members) != 1 || workspace.Members[0].ID != owner.MemberID {
 			t.Fatalf("clone did not use its isolated scope/version: %+v", workspace)
 		}

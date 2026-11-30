@@ -93,7 +93,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
@@ -127,8 +127,8 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 	normal := create(target, "delivery", "对端普通", `{"effort-peer":5,"priority-peer":"normal-peer","note-peer":"可见","remote-type-peer":"乙",
 		"stages-peer":["complete"],"window-peer":{"startDate":"2025-01-02","endDate":"2025-01-10"}}`, "reviewer")
 	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "request"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "delivery"},
+		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "request"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	cross, err := repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, invitation.ID, invitation.Revision)

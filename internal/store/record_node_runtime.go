@@ -226,7 +226,6 @@ func (access recordAccess) prepareRecordNodeAction(ctx context.Context, configRe
 		record: before, openedFrom: len(state.Attempts),
 		data: map[string]any{"nodeId": nodeID, "attempt": input.Attempt, "workflowId": before.WorkflowID},
 	}
-	addRecordDefinitionEventSource(mutation.data, before)
 	if delegationRole != "" {
 		mutation.data["businessLineId"] = before.BusinessLineID
 		mutation.data["delegationRole"] = delegationRole
@@ -536,7 +535,6 @@ func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt
 		mutation.completionData["conclusionOutcome"] = conclusion.Outcome
 		mutation.completionData["conclusionSource"] = conclusion.Source
 	}
-	addRecordDefinitionEventSource(mutation.completionData, mutation.record)
 }
 
 func recordNodeConfirmation(attempt RecordNodeAttempt, memberID, completion string, eligible map[string]bool) (alreadyConfirmed, complete bool) {
