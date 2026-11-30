@@ -1,0 +1,116 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"ones.local/backend/internal/store"
+)
+
+func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	// The rule worker only needs channel metadata. Delivery and secret handling
+	// are exercised independently with a configured sender.
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	inside, err := repo.CreateSpace(ctx, admin, "同空间通知渠道")
+	must(t, err)
+	outside, err := repo.CreateSpace(ctx, admin, "另一个空间")
+	must(t, err)
+	release := publishDefinitionFixture(t, repo, admin, inside.ID, store.ProjectDefinition{
+		Revision: 1, Types: []store.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},
+	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "交付项目", SpaceID: inside.ID,
+	}, release.Revision)
+	must(t, err)
+	installation := installStatusAutomationApp(t, repo, admin, project)
+	seedChannel := func(spaceID string) string {
+		t.Helper()
+		id, err := uuid.NewV7()
+		must(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO notification_channels
+			(tenant_id,space_id,id,name,kind,endpoint_host,endpoint_ciphertext,webhook_signing_seed,
+				enabled,created_by_member_id,updated_by_member_id)
+			VALUES ($1,$2,$3,'交付通知','webhook','example.org',$4,$5,true,$6,$6)`,
+			admin.TenantID, spaceID, id, make([]byte, 29), make([]byte, 32), admin.MemberID)
+		must(t, err)
+		return id.String()
+	}
+	homeChannel := seedChannel(inside.ID)
+	otherChannel := seedChannel(outside.ID)
+	input := store.AutomationRuleInput{
+		Name: "通知交付频道", InstallationID: installation.Installation.ID, Enabled: true,
+		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
+		Action: store.AutomationAction{
+			Kind: "send_channel_message", ChannelID: otherChannel,
+			NotificationTemplate: &store.NotificationTemplate{Title: "新建 {{workItem.title}}"},
+		},
+	}
+	const ruleID = "notify-delivery-channel"
+	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	requireDomainError(t, err, http.StatusBadRequest, "automation_notification_channel_unavailable")
+	input.Action.ChannelID = homeChannel
+	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	must(t, err)
+	if rule.Action.ChannelID != homeChannel {
+		t.Fatalf("rule did not save its scoped delivery destination: %+v", rule.Action)
+	}
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
+		Name: "从通知项目另存", ProjectID: project.ID,
+	})
+	must(t, err)
+	templateRelease, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
+	must(t, err)
+	if slices.ContainsFunc(templateRelease.Configuration.AutomationTemplates, func(preset store.AutomationTemplate) bool {
+		return preset.ID == ruleID || preset.Action.Kind == "send_channel_message"
+	}) {
+		t.Fatal("a space-local destination became part of a portable template")
+	}
+
+	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "演示交付"}, "")
+	must(t, err)
+	eventID := statusAutomationEventID(t, db, admin, project, record, "work_item.created")
+	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: eventID})
+	must(t, err)
+	if preview.Status != "would_apply" || preview.ActionKind != "send_channel_message" {
+		t.Fatalf("channel rule preview did not resolve a usable destination: %+v", preview)
+	}
+	var enqueued int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM notification_channel_deliveries
+		WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&enqueued))
+	if enqueued != 0 {
+		t.Fatal("preview enqueued a real channel message")
+	}
+	drainAutomation(t, ctx, repo)
+	run := func() store.AutomationRun {
+		t.Helper()
+		page, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
+		must(t, err)
+		if len(page.Items) != 1 || page.Items[0].Status != "succeeded" || page.Items[0].ChannelDelivery == nil {
+			t.Fatalf("automation did not expose its channel receipt: %+v", page.Items)
+		}
+		return page.Items[0]
+	}
+	delivery := run().ChannelDelivery
+	if delivery.ChannelID != homeChannel || delivery.ChannelKind != "webhook" || delivery.Status != "pending" ||
+		delivery.AttemptCount != 0 || delivery.NextAttemptAt == nil {
+		t.Fatalf("unexpected initial delivery receipt: %+v", delivery)
+	}
+	must(t, repo.DeleteSpaceNotificationChannel(ctx, admin, inside.ID, homeChannel, 1))
+	canceled := run().ChannelDelivery
+	if canceled.ID != delivery.ID || canceled.Status != "canceled" || canceled.NextAttemptAt != nil || canceled.FinishedAt == nil {
+		t.Fatalf("channel deletion did not cancel and retain the pending receipt: %+v", canceled)
+	}
+	preview, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: eventID})
+	must(t, err)
+	if preview.Status != "failed" || preview.ReasonCode != "automation_notification_channel_unavailable" {
+		t.Fatalf("deleted channel was still accepted by preview: %+v", preview)
+	}
+	input.ExpectedRevision, input.Enabled = rule.Revision, false
+	_, err = repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
+	requireDomainError(t, err, http.StatusBadRequest, "automation_notification_channel_unavailable")
+}

@@ -33,23 +33,24 @@ type AutomationPreview struct {
 }
 
 type AutomationRun struct {
-	ID                string     `json:"id"`
-	RuleID            string     `json:"ruleId"`
-	RuleRevision      int64      `json:"ruleRevision"`
-	EventID           string     `json:"eventId,omitempty"`
-	ScheduledFor      *time.Time `json:"scheduledFor,omitempty"`
-	OccurrenceDate    string     `json:"occurrenceDate,omitempty"`
-	DatePhase         string     `json:"datePhase,omitempty"`
-	CollectionBatchID string     `json:"collectionBatchId,omitempty"`
-	SourceRecordID    string     `json:"sourceRecordId"`
-	SourceNodeID      string     `json:"sourceNodeId,omitempty"`
-	SourceNodeAttempt int        `json:"sourceNodeAttempt,omitempty"`
-	SourceStatusID    string     `json:"sourceStatusId,omitempty"`
-	SourceEnteredAt   *time.Time `json:"sourceEnteredAt,omitempty"`
-	ResultRecordID    string     `json:"resultRecordId,omitempty"`
-	Status            string     `json:"status"`
-	ReasonCode        string     `json:"reasonCode,omitempty"`
-	ProcessedAt       time.Time  `json:"processedAt"`
+	ID                string                              `json:"id"`
+	RuleID            string                              `json:"ruleId"`
+	RuleRevision      int64                               `json:"ruleRevision"`
+	EventID           string                              `json:"eventId,omitempty"`
+	ScheduledFor      *time.Time                          `json:"scheduledFor,omitempty"`
+	OccurrenceDate    string                              `json:"occurrenceDate,omitempty"`
+	DatePhase         string                              `json:"datePhase,omitempty"`
+	CollectionBatchID string                              `json:"collectionBatchId,omitempty"`
+	SourceRecordID    string                              `json:"sourceRecordId"`
+	SourceNodeID      string                              `json:"sourceNodeId,omitempty"`
+	SourceNodeAttempt int                                 `json:"sourceNodeAttempt,omitempty"`
+	SourceStatusID    string                              `json:"sourceStatusId,omitempty"`
+	SourceEnteredAt   *time.Time                          `json:"sourceEnteredAt,omitempty"`
+	ResultRecordID    string                              `json:"resultRecordId,omitempty"`
+	Status            string                              `json:"status"`
+	ReasonCode        string                              `json:"reasonCode,omitempty"`
+	ProcessedAt       time.Time                           `json:"processedAt"`
+	ChannelDelivery   *NotificationChannelDeliveryReceipt `json:"channelDelivery,omitempty"`
 }
 
 type AutomationRunPage struct {
@@ -294,6 +295,9 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 	page := AutomationRunPage{Items: items}
 	if len(items) > limit {
 		page.Items, page.NextCursor = items[:limit], items[limit-1].ID
+	}
+	if err := loadAutomationRunChannelDeliveries(ctx, tx, actor.TenantID, projectID, page.Items); err != nil {
+		return AutomationRunPage{}, err
 	}
 	return page, tx.Commit()
 }

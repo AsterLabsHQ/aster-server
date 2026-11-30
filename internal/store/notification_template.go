@@ -44,6 +44,7 @@ type NotificationContentField struct {
 type NotificationLink struct {
 	ProjectID   string `json:"projectId"`
 	WorkItemID  string `json:"workItemId"`
+	URL         string `json:"url,omitempty"`
 	NodeID      string `json:"nodeId,omitempty"`
 	NodeAttempt int    `json:"nodeAttempt,omitempty"`
 	CommentID   string `json:"commentId,omitempty"`

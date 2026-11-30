@@ -169,6 +169,11 @@ func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	if err := validateAutomationDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, input.Conditions, input.Action); err != nil {
 		return AutomationRule{}, err
 	}
+	if input.Action.Kind == automationSendChannelMessage {
+		if _, err := requireProjectNotificationChannel(ctx, tx, actor.TenantID, projectID, input.Action.ChannelID, true); err != nil {
+			return AutomationRule{}, err
+		}
+	}
 	input.Trigger.normalizeSelectors()
 	var timeZone string
 	if deadline := input.Trigger.Deadline; deadline != nil {

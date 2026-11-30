@@ -23,6 +23,7 @@ const (
 	automationCollectionWeek           = "week"
 	automationCollectionMonth          = "month"
 	automationTransitionStatus         = "transition_status"
+	automationSendChannelMessage       = "send_channel_message"
 )
 
 type AutomationTrigger struct {
@@ -104,13 +105,14 @@ type AutomationAction struct {
 	ToStatusID           string                            `json:"toStatusId,omitempty"`
 	Recipients           []AutomationNotificationRecipient `json:"recipients,omitempty"`
 	NotificationTemplate *NotificationTemplate             `json:"notificationTemplate,omitempty"`
+	ChannelID            string                            `json:"channelId,omitempty"`
 }
 
 func (action *AutomationAction) normalize() {
 	switch action.Kind {
 	case "create_record":
 		action.Title = strings.TrimSpace(action.Title)
-	case automationSendNotification:
+	case automationSendNotification, automationSendChannelMessage:
 		action.NotificationTemplate = action.NotificationTemplate.normalized()
 	}
 }
@@ -477,10 +479,12 @@ func validateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, defini
 			return validateAutomationNotificationNodeWorkflow(definition, trigger)
 		}
 		return nil
+	case automationSendChannelMessage:
+		return validateNotificationTemplate(action.NotificationTemplate, source.Fields, true)
 	case automationTransitionStatus:
 		return nil
 	default:
-		return invalidAutomationDefinition("请选择设置字段、创建工作项、状态流转或发送通知动作")
+		return invalidAutomationDefinition("请选择设置字段、创建工作项、状态流转或通知动作")
 	}
 	targetFields := indexBy(target.Fields, func(field Field) string { return field.ID })
 	for id, value := range action.Values {

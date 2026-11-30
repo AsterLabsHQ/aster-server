@@ -1,0 +1,74 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"slices"
+	"time"
+
+	"ones.local/backend/internal/webhook"
+)
+
+type notificationChannelSender struct {
+	client *webhook.Client
+}
+
+func NewNotificationChannelSender() NotificationChannelSender {
+	return notificationChannelSender{client: webhook.NewClient()}
+}
+
+func (sender notificationChannelSender) SendNotificationChannel(ctx context.Context, kind, endpoint string, secret []byte,
+	deliveryID string, content NotificationContent,
+) WebhookDeliveryResult {
+	var status int
+	var delay time.Duration
+	var err error
+	switch kind {
+	case notificationChannelWebhook:
+		if len(secret) == 0 {
+			return WebhookDeliveryResult{FailureReason: "signing_unavailable"}
+		}
+		message := NotificationContent{Title: content.Title, Paragraphs: content.Paragraphs, Fields: content.Fields}
+		if content.Link != nil {
+			message.Link = &NotificationLink{
+				ProjectID: content.Link.ProjectID, WorkItemID: content.Link.WorkItemID, URL: content.Link.URL,
+			}
+		}
+		var payload []byte
+		payload, err = json.Marshal(message)
+		if err != nil {
+			return WebhookDeliveryResult{FailureReason: "delivery_error"}
+		}
+		status, delay, err = sender.client.Send(ctx, endpoint, deliveryID, secret, payload)
+	case notificationChannelFeishu:
+		if content.Link == nil || content.Link.URL == "" {
+			return WebhookDeliveryResult{FailureReason: "delivery_error"}
+		}
+		lines := slices.Clone(content.Paragraphs)
+		for _, field := range content.Fields {
+			lines = append(lines, field.Label+"："+field.Value)
+		}
+		status, delay, err = sender.client.SendFeishu(ctx, endpoint, secret, content.Title, lines, content.Link.URL)
+	default:
+		return WebhookDeliveryResult{FailureReason: "delivery_error"}
+	}
+	result := WebhookDeliveryResult{StatusCode: status, RetryAfter: delay}
+	if err != nil {
+		var networkError net.Error
+		switch {
+		case errors.Is(err, webhook.ErrUnsafeEndpoint):
+			result.FailureReason = "unsafe_endpoint"
+		case errors.Is(err, webhook.ErrProviderRateLimited):
+			result.FailureReason = "provider_rate_limited"
+		case errors.Is(err, webhook.ErrProviderRejected):
+			result.FailureReason = "provider_rejected"
+		case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) && networkError.Timeout():
+			result.FailureReason = "timeout"
+		default:
+			result.FailureReason = "network_error"
+		}
+	}
+	return result
+}

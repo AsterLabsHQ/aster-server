@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,15 @@ func readWebhookSigningKey() ([]byte, error) {
 	return key, nil
 }
 
-func deliverEvents(data *store.Store) error {
+func readNotificationChannelOption(signingKey []byte) (store.StoreOption, error) {
+	option, err := store.WithNotificationChannels(signingKey, os.Getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE"))
+	if err != nil {
+		return nil, operatorInputError("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE must be a trusted HTTPS URL template with projectId and workItemId")
+	}
+	return option, nil
+}
+
+func deliverEvents(db *sql.DB) error {
 	key, err := readWebhookSigningKey()
 	if err != nil {
 		return err
@@ -37,21 +46,28 @@ func deliverEvents(data *store.Store) error {
 	if len(key) == 0 {
 		return errors.New("ONES_WEBHOOK_SIGNING_KEY is required to deliver events")
 	}
+	channelOption, err := readNotificationChannelOption(key)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	data := store.New(db, channelOption)
 	client := webhook.NewClient()
+	channelSender := store.NewNotificationChannelSender()
 	for ctx.Err() == nil {
+		webhookWorked, webhookErr := deliverNextWebhook(ctx, data, client, key)
 		attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
-		job, err := data.LeaseWebhookDelivery(attempt)
-		if err == nil && job != nil {
-			err = sendWebhookDelivery(attempt, data, client, key, *job)
-		}
+		channelWorked, channelErr := data.RunNextNotificationChannelDelivery(attempt, channelSender)
 		cancel()
-		if err == nil && job != nil {
+		if webhookErr == nil && channelErr == nil && (webhookWorked || channelWorked) {
 			continue
 		}
-		if err != nil && ctx.Err() == nil {
-			slog.Error("webhook delivery queue failed", "error_type", fmt.Sprintf("%T", err))
+		if webhookErr != nil && ctx.Err() == nil {
+			slog.Error("webhook delivery queue failed", "error_type", fmt.Sprintf("%T", webhookErr))
+		}
+		if channelErr != nil && ctx.Err() == nil {
+			slog.Error("notification channel delivery queue failed", "error_type", fmt.Sprintf("%T", channelErr))
 		}
 		select {
 		case <-ctx.Done():
@@ -59,6 +75,16 @@ func deliverEvents(data *store.Store) error {
 		}
 	}
 	return nil
+}
+
+func deliverNextWebhook(ctx context.Context, data *store.Store, client webhookSender, master []byte) (bool, error) {
+	attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	job, err := data.LeaseWebhookDelivery(attempt)
+	if err != nil || job == nil {
+		return false, err
+	}
+	return true, sendWebhookDelivery(attempt, data, client, master, *job)
 }
 
 type webhookSender interface {

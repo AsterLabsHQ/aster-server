@@ -25,6 +25,7 @@ const Timeout = 8 * time.Second
 var (
 	ErrUnsafeEndpoint     = errors.New("webhook endpoint must be public HTTPS")
 	ErrVerificationFailed = errors.New("webhook endpoint did not echo the challenge")
+	errRequestFailed      = errors.New("webhook request failed")
 )
 
 type Client struct {
@@ -33,28 +34,28 @@ type Client struct {
 
 func NewClient() *Client {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
+	return newClient(net.DefaultResolver, dialer.DialContext)
+}
+
+type ipResolver interface {
+	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
+}
+
+func newClient(resolver ipResolver, dial func(context.Context, string, string) (net.Conn, error)) *Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(address)
 			if err != nil || port != "443" || !validHostname(host) {
 				return nil, ErrUnsafeEndpoint
 			}
-			addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			addresses, err := resolvePublicAddresses(ctx, resolver, host)
 			if err != nil {
 				return nil, err
-			}
-			if len(addresses) == 0 || len(addresses) > 32 {
-				return nil, ErrUnsafeEndpoint
-			}
-			for _, ip := range addresses {
-				if !publicIP(ip.Unmap()) {
-					return nil, ErrUnsafeEndpoint
-				}
 			}
 			for _, ip := range addresses {
 				// TLS still authenticates the original HTTP host. The TCP hop uses the checked IP.
 				var conn net.Conn
-				conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+				conn, err = dial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 				if err == nil {
 					return conn, nil
 				}
@@ -71,6 +72,42 @@ func NewClient() *Client {
 		Transport: transport, Timeout: Timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// ValidatePublicEndpoint checks the current DNS answers without connecting.
+// Delivery independently resolves the host again and dials the verified IP.
+func ValidatePublicEndpoint(ctx context.Context, raw string) error {
+	return validatePublicEndpoint(ctx, raw, net.DefaultResolver)
+}
+
+func validatePublicEndpoint(ctx context.Context, raw string, resolver ipResolver) error {
+	if err := ValidateEndpoint(raw); err != nil {
+		return err
+	}
+	endpoint, _ := url.Parse(raw)
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	_, err := resolvePublicAddresses(ctx, resolver, endpoint.Hostname())
+	if err != nil {
+		return ErrUnsafeEndpoint
+	}
+	return nil
+}
+
+func resolvePublicAddresses(ctx context.Context, resolver ipResolver, host string) ([]netip.Addr, error) {
+	addresses, err := resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addresses) == 0 || len(addresses) > 32 {
+		return nil, ErrUnsafeEndpoint
+	}
+	for _, ip := range addresses {
+		if !publicIP(ip.Unmap()) {
+			return nil, ErrUnsafeEndpoint
+		}
+	}
+	return addresses, nil
 }
 
 func ValidateEndpoint(raw string) error {
@@ -139,22 +176,46 @@ func DeriveSecret(master []byte, subscriptionID string, seed []byte) []byte {
 func FormatSecret(secret []byte) string { return "whsec_" + base64.StdEncoding.EncodeToString(secret) }
 
 func (c *Client) post(ctx context.Context, endpoint, id string, secret, payload []byte) (*http.Response, error) {
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(id + "." + timestamp + "."))
+	mac.Write(payload)
+	return c.postJSON(ctx, endpoint, payload, http.Header{
+		"Webhook-Id":        {id},
+		"Webhook-Timestamp": {timestamp},
+		"Webhook-Signature": {"v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))},
+	})
+}
+
+func (c *Client) postJSON(ctx context.Context, endpoint string, payload []byte, headers http.Header) (*http.Response, error) {
 	if err := ValidateEndpoint(endpoint); err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, ErrUnsafeEndpoint
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(id + "." + timestamp + "."))
-	mac.Write(payload)
+	if headers != nil {
+		request.Header = headers
+	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Webhook-Id", id)
-	request.Header.Set("Webhook-Timestamp", timestamp)
-	request.Header.Set("Webhook-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-	return c.http.Do(request)
+	response, err := c.http.Do(request)
+	if err == nil {
+		return response, nil
+	}
+	// Bot URLs can carry credentials in the path. A redirect error may also
+	// include a complete URL received from the remote endpoint.
+	var networkError net.Error
+	switch {
+	case errors.Is(err, ErrUnsafeEndpoint):
+		return nil, ErrUnsafeEndpoint
+	case errors.Is(err, context.Canceled):
+		return nil, context.Canceled
+	case errors.As(err, &networkError) && networkError.Timeout():
+		return nil, context.DeadlineExceeded
+	default:
+		return nil, errRequestFailed
+	}
 }
 
 func (c *Client) Verify(ctx context.Context, endpoint string, secret []byte) error {

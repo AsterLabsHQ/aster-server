@@ -33,6 +33,8 @@ func validPathIdentifier(name, value string) bool {
 	case "recordId", "taskId", "sourceId", "targetId":
 		// The link deletion route uses sourceId and targetId for its two work items.
 		return store.ValidWorkItemID(value)
+	case "channelId":
+		return store.ValidNotificationChannelID(value)
 	default:
 		return validIdentifier(value)
 	}

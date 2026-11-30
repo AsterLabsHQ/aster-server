@@ -2583,6 +2583,115 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/spaces/{spaceId}/notification-channels:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      operationId: listSpaceNotificationChannels
+      tags: [Spaces]
+      summary: List current space notification channels
+      description: Requires current space administrator access. Includes enabled and disabled channels with endpoint hosts and signing status.
+      responses:
+        '200':
+          description: The space's current channels.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationChannelList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createSpaceNotificationChannel
+      tags: [Spaces]
+      summary: Create a space notification channel
+      description: Requires current space administrator access. The endpoint must pass public HTTPS validation. A generic Webhook creation returns its signing secret once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateNotificationChannelInput' }
+      responses:
+        '201':
+          description: The new channel and its initial generic Webhook secret when applicable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationChannelResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/spaces/{spaceId}/notification-channels/{channelId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: channelId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/NotificationChannelId' }
+    get:
+      operationId: getSpaceNotificationChannel
+      tags: [Spaces]
+      summary: Read one space notification channel
+      description: Requires current space administrator access. Shows the endpoint host and signing status.
+      responses:
+        '200':
+          description: The current channel.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationChannel' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateSpaceNotificationChannel
+      tags: [Spaces]
+      summary: Edit a space notification channel
+      description: |
+        Requires current space administrator access and the current channel revision.
+        Only the supplied properties change. Disabling the channel or changing its
+        endpoint or signing credentials cancels queued deliveries for the old configuration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateNotificationChannelInput' }
+      responses:
+        '200':
+          description: The current channel and the new generic Webhook secret when rotated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationChannelResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteSpaceNotificationChannel
+      tags: [Spaces]
+      summary: Delete a space notification channel
+      description: Requires current space administrator access and the current channel revision. Deletion cancels queued deliveries. The command takes no body.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '204': { description: The channel was deleted. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/spaces/{spaceId}/access-policy:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -7424,6 +7533,25 @@ paths:
         '200': { $ref: '#/components/responses/AutomationRuleResult' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/notification-channels:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectNotificationChannels
+      tags: [Automation]
+      summary: List channels available for project rules
+      description: Requires current project administrator access. Returns enabled channels in the project's space as choices for a channel message action.
+      responses:
+        '200':
+          description: Available channel choices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationChannelChoiceList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/automation-rules:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -7457,7 +7585,11 @@ paths:
       operationId: putAutomationRule
       tags: [Automation]
       summary: Publish a project automation rule revision
-      description: An enabled event-triggered revision starts after the current project event position. Scheduled triggers use either the configured calendar date or the elapsed time in a status or node. The installation must hold a current editor grant and approved events and work item scopes.
+      description: |
+        An enabled event-triggered revision starts after the current project event position.
+        Scheduled triggers use the configured calendar date or elapsed time in a status or node.
+        The installation must hold a current editor grant and approved events and work item scopes.
+        A channel message requires an enabled channel in this project's space.
       requestBody:
         required: true
         content:
@@ -7513,7 +7645,13 @@ paths:
       operationId: previewAutomationRule
       tags: [Automation]
       summary: Check a rule against a recorded event or a selected work item
-      description: A read-only trial using the installation's current permissions. A date or dwell trial evaluates the selected work item and resolves the trigger time, including future times. For a rule based on nodes, omit nodeId to use the earliest eligible node. An enabled dwell rule reports skipped with timing details if the threshold was reached before this rule revision was enabled. Use the collection-preview operation for collection rules.
+      description: |
+        A read-only trial using the installation's current permissions. A date or dwell trial
+        evaluates the selected work item and resolves the trigger time, including future times.
+        For a rule based on nodes, omit nodeId to use the earliest eligible node. An enabled
+        dwell rule reports skipped with timing details if the threshold was reached before this
+        rule revision was enabled. A channel trial checks whether the destination is available.
+        Use the collection-preview operation for collection rules.
       requestBody:
         required: true
         content:
@@ -7538,7 +7676,7 @@ paths:
       summary: List scoped execution receipts across rule revisions
       responses:
         '200':
-          description: Execution receipts in descending trigger order.
+          description: Execution receipts in descending trigger order, with current external delivery results when applicable.
           content:
             application/json:
               schema:
@@ -7559,7 +7697,7 @@ paths:
       description: |
         Read-only trial for project administrators. It returns up to 25 matches
         visible to both the execution installation and the caller, without
-        executing the rule. A disabled creation target is reported separately
+        executing the rule. A disabled creation target or unavailable channel is reported separately
         while retaining the matches. For notification actions, each sample
         indicates whether it has eligible work item assignees.
       parameters:
@@ -10151,6 +10289,98 @@ components:
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MemberNotification' } }
         nextCursor: { type: string, minLength: 1, maxLength: 512 }
         unreadCount: { type: integer, format: int64, minimum: 0 }
+    NotificationChannelKind:
+      type: string
+      enum: [webhook, feishu_bot]
+    NotificationChannelId:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    NotificationChannel:
+      type: object
+      additionalProperties: false
+      required: [id, spaceId, kind, name, enabled, endpointHost, signingConfigured, revision, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/NotificationChannelId' }
+        spaceId: { $ref: '#/components/schemas/Id' }
+        kind: { $ref: '#/components/schemas/NotificationChannelKind' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        enabled: { type: boolean }
+        endpointHost: { type: string, minLength: 1, maxLength: 253 }
+        signingConfigured: { type: boolean }
+        revision: { $ref: '#/components/schemas/Revision' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    NotificationChannelList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/NotificationChannel' } }
+    NotificationChannelChoice:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name]
+      properties:
+        id: { $ref: '#/components/schemas/NotificationChannelId' }
+        kind: { $ref: '#/components/schemas/NotificationChannelKind' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+    NotificationChannelChoiceList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/NotificationChannelChoice' } }
+    NotificationChannelEndpoint:
+      type: string
+      format: uri
+      pattern: '^https://[^?#]+$'
+      maxLength: 2048
+      writeOnly: true
+      description: Credential-bearing endpoint up to 2048 UTF-8 bytes with a public HTTPS DNS hostname on port 443. Address resolution is validated when saving and dispatching.
+    NotificationChannelSigningSecret:
+      type: string
+      maxLength: 512
+      writeOnly: true
+      description: Signing secret from the Feishu custom bot, up to 512 UTF-8 bytes. An empty value clears signing when editing a Feishu channel.
+    CreateNotificationChannelInput:
+      type: object
+      additionalProperties: false
+      required: [name, kind, endpointUrl]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { $ref: '#/components/schemas/NotificationChannelKind' }
+        endpointUrl: { $ref: '#/components/schemas/NotificationChannelEndpoint' }
+        enabled: { type: boolean, default: true }
+        signingSecret: { $ref: '#/components/schemas/NotificationChannelSigningSecret' }
+      if:
+        properties:
+          kind: { const: webhook }
+      then:
+        not: { required: [signingSecret] }
+    UpdateNotificationChannelInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: { $ref: '#/components/schemas/Revision' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        endpointUrl: { $ref: '#/components/schemas/NotificationChannelEndpoint' }
+        enabled: { type: boolean }
+        signingSecret: { $ref: '#/components/schemas/NotificationChannelSigningSecret' }
+        rotateWebhookSecret:
+          type: boolean
+          description: Issue a new signing secret for a generic Webhook channel.
+    NotificationChannelResult:
+      type: object
+      additionalProperties: false
+      required: [channel]
+      properties:
+        channel: { $ref: '#/components/schemas/NotificationChannel' }
+        webhookSecret:
+          type: string
+          minLength: 1
+          description: One-time signing secret for a newly created or explicitly rotated generic Webhook channel.
     SpaceAccessApproverMemberIds:
       type: array
       maxItems: 50
@@ -11636,7 +11866,7 @@ components:
       additionalProperties: false
       required: [kind]
       properties:
-        kind: { enum: [set_fields, create_record, transition_status, send_notification] }
+        kind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message] }
         typeId:
           $ref: '#/components/schemas/Id'
           description: Work item type for create_record.
@@ -11661,7 +11891,12 @@ components:
           maxItems: 8
           description: One selector per kind. Recipients are deduplicated by member and must be active project members who can read the work item. The member who triggered the rule is excluded unless trigger_actor is included.
           items: { $ref: '#/components/schemas/AutomationNotificationRecipient' }
-        notificationTemplate: { $ref: '#/components/schemas/NotificationTemplate' }
+        channelId:
+          $ref: '#/components/schemas/NotificationChannelId'
+          description: Enabled channel from the project's space, used by send_channel_message.
+        notificationTemplate:
+          $ref: '#/components/schemas/NotificationTemplate'
+          description: Channel messages mask fields with read restrictions as "***" and include a work item link.
       allOf:
         - if: { properties: { kind: { const: create_record } } }
           then: { required: [typeId, title] }
@@ -11686,8 +11921,18 @@ components:
             not:
               anyOf: [{ required: [typeId] }, { required: [title] }, { required: [values] }]
           else:
+            not: { required: [recipients] }
+        - if: { properties: { kind: { const: send_channel_message } } }
+          then:
+            required: [channelId, notificationTemplate]
             not:
-              anyOf: [{ required: [recipients] }, { required: [notificationTemplate] }]
+              anyOf: [{ required: [typeId] }, { required: [title] }, { required: [values] }]
+          else:
+            not: { required: [channelId] }
+        - if: { properties: { kind: { enum: [send_notification, send_channel_message] } } }
+          else:
+            not:
+              required: [notificationTemplate]
     NotificationTemplate:
       type: object
       additionalProperties: false
@@ -11818,9 +12063,12 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         trigger: { $ref: '#/components/schemas/AutomationTrigger' }
         conditions: { $ref: '#/components/schemas/AutomationConditions' }
-        action: { $ref: '#/components/schemas/AutomationAction' }
+        action:
+          $ref: '#/components/schemas/AutomationAction'
+          properties:
+            kind: { not: { const: send_channel_message } }
     AutomationTemplate:
-      description: Portable rule definition. A copied rule requires activation with an eligible application installation in the destination project.
+      description: Portable rule definition. A copied rule requires activation with an eligible application installation in the destination project. Channel messages are configured on individual project rules.
       allOf:
         - $ref: '#/components/schemas/AutomationTemplateFields'
       unevaluatedProperties: false
@@ -11902,7 +12150,7 @@ components:
               - required: [scheduledFor]
               - required: [eventId]
                 properties:
-                  actionKind: { const: send_notification }
+                  actionKind: { enum: [send_notification, send_channel_message] }
       properties:
         ruleId: { $ref: '#/components/schemas/Id' }
         ruleRevision: { $ref: '#/components/schemas/Revision' }
@@ -11936,14 +12184,14 @@ components:
           type: string
           format: date-time
           description: UTC time at which the selected status or node dwell began.
-        actionKind: { enum: [set_fields, create_record, transition_status, send_notification] }
+        actionKind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message] }
         status: { enum: [would_apply, skipped, failed] }
         recipientResolution:
           type: array
           items: { $ref: '#/components/schemas/AutomationNotificationRecipientResolution' }
         reasonCode:
           type: string
-          description: Includes recurrence_stopped for a stopped recurrence, automation_notification_no_recipients when the action has no eligible recipients, and automation_notification_source_node_mismatch when the referenced node attempt is unavailable for the action.
+          description: Includes recurrence_stopped for a stopped recurrence, automation_notification_no_recipients for an empty recipient set, automation_notification_source_node_mismatch for an unavailable node attempt, and automation_notification_channel_unavailable for an unavailable channel.
     AutomationNotificationRecipientResolution:
       type: object
       required: [kind, memberIds, skipped]
@@ -12021,6 +12269,27 @@ components:
         status: { enum: [succeeded, skipped, failed] }
         reasonCode: { type: string }
         processedAt: { type: string, format: date-time }
+        channelDelivery:
+          $ref: '#/components/schemas/NotificationChannelDeliveryReceipt'
+          description: Current external delivery outcome for a queued channel message. The automation run's success records that it was queued.
+    NotificationChannelDeliveryReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, channelId, channelKind, status, attemptCount, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        channelId: { $ref: '#/components/schemas/NotificationChannelId' }
+        channelKind: { $ref: '#/components/schemas/NotificationChannelKind' }
+        status: { type: string, enum: [pending, leased, retrying, delivered, failed, canceled] }
+        attemptCount: { type: integer, minimum: 0, maximum: 10 }
+        createdAt: { type: string, format: date-time }
+        lastAttemptAt: { type: string, format: date-time }
+        nextAttemptAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        failureReason:
+          type: string
+          description: Sanitized delivery reason. For example, retry_limit_reached indicates the retry cap was reached.
+        lastStatusCode: { type: integer, minimum: 100, maximum: 599 }
     AutomationCollectionPreview:
       type: object
       required: [samples, truncated]
@@ -12041,9 +12310,9 @@ components:
           type: object
           additionalProperties: false
           required: [code, message]
-          description: The configured creation action is blocked by current type availability.
+          description: The action is blocked by a disabled creation target or an unavailable notification channel.
           properties:
-            code: { type: string, enum: [work_item_type_disabled] }
+            code: { type: string, enum: [work_item_type_disabled, automation_notification_channel_unavailable] }
             message: { type: string }
     AutomationCollectionSample:
       type: object

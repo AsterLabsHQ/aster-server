@@ -3,11 +3,21 @@ package store
 import "slices"
 
 func validateAutomationActionShape(trigger AutomationTrigger, action AutomationAction) error {
-	if action.Kind == automationSendNotification {
+	switch action.Kind {
+	case automationSendNotification:
+		if action.ChannelID != "" {
+			return invalidAutomationDefinition("站内通知使用成员收件人")
+		}
 		return validateAutomationNotificationAction(trigger, action)
+	case automationSendChannelMessage:
+		if !validSystemID(action.ChannelID) || action.Recipients != nil || action.TypeID != "" || action.Title != "" ||
+			action.Values != nil || action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {
+			return invalidAutomationDefinition("外部通知动作只配置当前空间的渠道和通知模板")
+		}
+		return validateNotificationTemplate(action.NotificationTemplate, nil, false)
 	}
-	if action.Recipients != nil || action.NotificationTemplate != nil {
-		return invalidAutomationDefinition("收件人和消息只适用于发送通知动作")
+	if action.Recipients != nil || action.NotificationTemplate != nil || action.ChannelID != "" {
+		return invalidAutomationDefinition("收件人、渠道和模板用于通知动作")
 	}
 	if action.Kind != automationTransitionStatus {
 		if action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {

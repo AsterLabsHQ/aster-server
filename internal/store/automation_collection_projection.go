@@ -83,6 +83,14 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		return AutomationCollectionPreview{}, err
 	}
 	var result AutomationCollectionPreview
+	if rule.Action.Kind == automationSendChannelMessage {
+		if _, err := requireProjectNotificationChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID, false); err != nil {
+			if automationDomainCode(err) != automationNotificationChannelUnavailableCode {
+				return AutomationCollectionPreview{}, err
+			}
+			result.ActionIssue = &ConfigurationIssue{Code: automationNotificationChannelUnavailableCode, Message: err.Error()}
+		}
+	}
 	if rule.Action.Kind == "create_record" {
 		var disabled bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -139,6 +147,11 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	result.Truncated = len(result.Samples) > automationCollectionPreviewSampleLimit
 	if result.Truncated {
 		result.Samples = result.Samples[:automationCollectionPreviewSampleLimit]
+	}
+	if rule.Action.Kind == automationSendChannelMessage && result.ActionIssue == nil {
+		for i := range result.Samples {
+			result.Samples[i].ActionStatus = "would_apply"
+		}
 	}
 	if rule.Action.Kind == automationSendNotification && len(result.Samples) > 0 {
 		ids := make([]string, len(result.Samples))

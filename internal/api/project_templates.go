@@ -157,7 +157,7 @@ func validateAutomationTemplateJSON(raw []byte) error {
 	}); err != nil {
 		return err
 	}
-	return validateAutomationAuthoringJSON(trigger, matchConditions, action)
+	return validateAutomationAuthoringJSON(trigger, matchConditions, action, true)
 }
 
 // Field assignments use null to clear optional fields.

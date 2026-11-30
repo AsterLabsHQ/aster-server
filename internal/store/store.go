@@ -9,10 +9,19 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db       *sql.DB
+	channels notificationChannelConfig
 }
 
-func New(db *sql.DB) *Store { return &Store{db: db} }
+type StoreOption func(*Store)
+
+func New(db *sql.DB, options ...StoreOption) *Store {
+	store := &Store{db: db}
+	for _, option := range options {
+		option(store)
+	}
+	return store
+}
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 

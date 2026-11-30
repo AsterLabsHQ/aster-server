@@ -149,7 +149,7 @@ func run(args []string) (runErr error) {
 	case "bind-member-oidc":
 		return store.New(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
-		return deliverEvents(store.New(db))
+		return deliverEvents(db)
 	case "relay-events":
 		return runEventRelay(processContext, store.New(db), eventConfig)
 	case "project-events":
@@ -218,11 +218,15 @@ func serve(db *sql.DB, inlineWorkflowJobs bool) error {
 	if err != nil {
 		return processFailure{operation: "configure_member_oidc", cause: err}
 	}
+	channelOption, err := readNotificationChannelOption(webhookSigningKey)
+	if err != nil {
+		return err
+	}
 	config := api.Config{PlainHTTP: plainHTTP, WebhookSigningKey: webhookSigningKey, MemberOIDC: memberLogin}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(address), kratoshttp.Timeout(10*time.Second),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := store.New(db)
+	repo := store.New(db, channelOption)
 	if err := api.Register(server, repo, config); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

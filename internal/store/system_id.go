@@ -24,6 +24,10 @@ func newSystemUUID() (uuid.UUID, error) {
 
 // ValidWorkItemID accepts the canonical form stored and exposed for work items.
 func ValidWorkItemID(value string) bool {
+	return validSystemID(value)
+}
+
+func validSystemID(value string) bool {
 	id, err := uuid.Parse(value)
 	return err == nil && id.Version() == 7 && id.Variant() == uuid.RFC4122 && id.String() == value
 }

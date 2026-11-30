@@ -2820,6 +2820,89 @@ CREATE TABLE record_links (
     CONSTRAINT record_links_check CHECK ((source_id <> target_id))
 );
 
+CREATE TABLE notification_channels (
+    tenant_id text NOT NULL,
+    space_id text NOT NULL,
+    id uuid NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    endpoint_host text NOT NULL,
+    endpoint_ciphertext bytea NOT NULL,
+    webhook_signing_seed bytea,
+    feishu_secret_ciphertext bytea,
+    enabled boolean NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    generation bigint DEFAULT 1 NOT NULL,
+    created_by_member_id text NOT NULL,
+    updated_by_member_id text NOT NULL,
+    created_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+    deleted_by_member_id text,
+    deleted_at timestamptz,
+    PRIMARY KEY (tenant_id, space_id, id),
+    UNIQUE (tenant_id, space_id, id, kind),
+    CONSTRAINT notification_channels_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT notification_channels_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
+    CONSTRAINT notification_channels_endpoint_check CHECK (
+        char_length(endpoint_host) BETWEEN 1 AND 253 AND octet_length(endpoint_ciphertext) BETWEEN 29 AND 2076),
+    CONSTRAINT notification_channels_signing_check CHECK (
+        (kind = 'webhook' AND webhook_signing_seed IS NOT NULL AND octet_length(webhook_signing_seed) = 32
+            AND feishu_secret_ciphertext IS NULL)
+        OR (kind = 'feishu_bot' AND webhook_signing_seed IS NULL
+            AND (feishu_secret_ciphertext IS NULL OR octet_length(feishu_secret_ciphertext) BETWEEN 29 AND 540))),
+    CONSTRAINT notification_channels_revision_check CHECK (generation >= 1 AND revision >= generation AND updated_at >= created_at),
+    CONSTRAINT notification_channels_tombstone_check CHECK (
+        (deleted_at IS NULL AND deleted_by_member_id IS NULL)
+        OR (deleted_at IS NOT NULL AND deleted_by_member_id IS NOT NULL AND NOT enabled AND deleted_at >= created_at))
+);
+
+CREATE INDEX notification_channels_active_by_space ON notification_channels (tenant_id, space_id, name, id) WHERE deleted_at IS NULL;
+
+CREATE TABLE notification_channel_deliveries (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    run_id text NOT NULL,
+    record_id uuid NOT NULL,
+    space_id text NOT NULL,
+    channel_id uuid NOT NULL,
+    channel_kind text NOT NULL,
+    channel_generation bigint NOT NULL,
+    id uuid NOT NULL,
+    notification_template jsonb NOT NULL,
+    status text DEFAULT 'pending' NOT NULL,
+    attempt_count integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamptz DEFAULT statement_timestamp(),
+    lease_token uuid,
+    lease_expires_at timestamptz,
+    last_attempt_at timestamptz,
+    deadline_at timestamptz,
+    last_status_code integer,
+    failure_reason text,
+    created_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+    finished_at timestamptz,
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, project_id, run_id),
+    CONSTRAINT notification_channel_deliveries_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT notification_channel_deliveries_template_check CHECK (jsonb_typeof(notification_template) = 'object'),
+    CONSTRAINT notification_channel_deliveries_status_check CHECK (
+        status IN ('pending', 'leased', 'retrying', 'delivered', 'failed', 'canceled')
+        AND ((status IN ('pending', 'retrying')) = (next_attempt_at IS NOT NULL))
+        AND ((status = 'leased') = (lease_token IS NOT NULL))
+        AND ((status = 'leased') = (lease_expires_at IS NOT NULL))
+        AND ((status IN ('delivered', 'failed', 'canceled')) = (finished_at IS NOT NULL))),
+    CONSTRAINT notification_channel_deliveries_attempt_check CHECK (
+        channel_generation > 0 AND attempt_count BETWEEN 0 AND 10
+        AND ((attempt_count = 0) = (last_attempt_at IS NULL))
+        AND ((attempt_count = 0) = (deadline_at IS NULL))
+        AND (last_status_code IS NULL OR last_status_code BETWEEN 100 AND 599)),
+    CONSTRAINT notification_channel_deliveries_reason_check CHECK (failure_reason ~ '^[a-z][a-z0-9_]{0,79}$')
+);
+
+CREATE INDEX notification_channel_deliveries_due ON notification_channel_deliveries (COALESCE(next_attempt_at, lease_expires_at), id)
+    WHERE status IN ('pending', 'leased', 'retrying');
+CREATE INDEX notification_channel_deliveries_unsettled_channel ON notification_channel_deliveries (tenant_id, space_id, channel_id)
+    WHERE status IN ('pending', 'leased', 'retrying');
+
 CREATE TABLE record_comment_mentions (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -5370,6 +5453,21 @@ ALTER TABLE ONLY record_comments
 
 ALTER TABLE ONLY record_comments
     ADD CONSTRAINT record_comments_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY notification_channels
+    ADD CONSTRAINT notification_channels_space_fkey FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id),
+    ADD CONSTRAINT notification_channels_creator_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id),
+    ADD CONSTRAINT notification_channels_updater_fkey FOREIGN KEY (tenant_id, updated_by_member_id) REFERENCES tenant_members(tenant_id, id),
+    ADD CONSTRAINT notification_channels_deleter_fkey FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id);
+
+ALTER TABLE ONLY automation_runs
+    ADD CONSTRAINT automation_runs_source_scope_key UNIQUE (tenant_id, project_id, id, source_record_id);
+
+ALTER TABLE ONLY notification_channel_deliveries
+    ADD CONSTRAINT notification_channel_deliveries_channel_fkey FOREIGN KEY (tenant_id, space_id, channel_id, channel_kind)
+        REFERENCES notification_channels(tenant_id, space_id, id, kind),
+    ADD CONSTRAINT notification_channel_deliveries_run_fkey FOREIGN KEY (tenant_id, project_id, run_id, record_id)
+        REFERENCES automation_runs(tenant_id, project_id, id, source_record_id);
 
 ALTER TABLE ONLY record_comment_mentions
     ADD CONSTRAINT record_comment_mentions_scope_comment_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id)

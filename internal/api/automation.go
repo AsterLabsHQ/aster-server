@@ -16,6 +16,7 @@ import (
 
 const automationCollectionScheduled = "automation.collection_scheduled"
 const automationSendNotification = "send_notification"
+const automationSendChannelMessage = "send_channel_message"
 
 func (s service) recordRollups(ctx kratoshttp.Context, actor store.Principal) error {
 	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
@@ -97,12 +98,12 @@ func validateAutomationRuleJSON(raw []byte) error {
 	}); err != nil {
 		return err
 	}
-	return validateAutomationAuthoringJSON(trigger, conditions, action)
+	return validateAutomationAuthoringJSON(trigger, conditions, action, false)
 }
 
-func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage) error {
+func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage, templateAction bool) error {
 	if action != nil {
-		if err := validateAutomationActionJSON(action, trigger); err != nil {
+		if err := validateAutomationActionJSON(action, trigger, templateAction); err != nil {
 			return err
 		}
 	}
@@ -112,8 +113,8 @@ func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage
 	return validateAutomationTriggerJSON(trigger, conditions)
 }
 
-func validateAutomationActionJSON(raw, trigger []byte) error {
-	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "notificationTemplate"); err != nil {
+func validateAutomationActionJSON(raw, trigger []byte, templateAction bool) error {
+	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -126,14 +127,28 @@ func validateAutomationActionJSON(raw, trigger []byte) error {
 			return err
 		}
 	}
-	if kind == automationSendNotification {
+	switch kind {
+	case automationSendNotification:
 		if len(fields) != 3 || fields["recipients"] == nil || fields["notificationTemplate"] == nil {
 			return errors.New("notification actions require only kind, recipients and notificationTemplate")
 		}
-		return validateAutomationNotificationJSON(fields["recipients"], fields["notificationTemplate"], trigger)
+		if err := validateAutomationRecipientsJSON(fields["recipients"], trigger); err != nil {
+			return err
+		}
+		return validateAutomationNotificationTemplateJSON(fields["notificationTemplate"])
+	case automationSendChannelMessage:
+		if templateAction {
+			return errors.New("space-scoped channel actions require a project rule")
+		}
+		var channelID string
+		if len(fields) != 3 || fields["notificationTemplate"] == nil ||
+			json.Unmarshal(fields["channelId"], &channelID) != nil || !store.ValidNotificationChannelID(channelID) {
+			return errors.New("channel actions require only kind, a valid channelId and notificationTemplate")
+		}
+		return validateAutomationNotificationTemplateJSON(fields["notificationTemplate"])
 	}
-	if fields["recipients"] != nil || fields["notificationTemplate"] != nil {
-		return errors.New("recipients and notificationTemplate require a notification action")
+	if fields["recipients"] != nil || fields["channelId"] != nil || fields["notificationTemplate"] != nil {
+		return errors.New("recipients, channelId and notificationTemplate require a notification action")
 	}
 	if values := fields["values"]; values != nil {
 		return validateFieldAssignmentsJSON(values)
@@ -141,7 +156,7 @@ func validateAutomationActionJSON(raw, trigger []byte) error {
 	return nil
 }
 
-func validateAutomationNotificationJSON(recipientJSON, templateJSON, trigger []byte) error {
+func validateAutomationRecipientsJSON(recipientJSON, trigger []byte) error {
 	var selectors []json.RawMessage
 	if err := json.Unmarshal(recipientJSON, &selectors); err != nil {
 		return err
@@ -163,10 +178,10 @@ func validateAutomationNotificationJSON(recipientJSON, templateJSON, trigger []b
 			return err
 		}
 	}
-	if err := store.ValidateAutomationNotificationRecipients(source, recipients); err != nil {
-		return err
-	}
+	return store.ValidateAutomationNotificationRecipients(source, recipients)
+}
 
+func validateAutomationNotificationTemplateJSON(templateJSON []byte) error {
 	if err := validateObjectProperties(templateJSON, "title", "paragraphs", "fields"); err != nil {
 		return err
 	}
