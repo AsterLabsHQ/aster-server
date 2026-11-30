@@ -7,6 +7,8 @@ import (
 	"errors"
 )
 
+// requireConfigAdmin requires a direct project administrator for commands
+// such as membership, application grants and cross-space operations.
 func requireConfigAdmin(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (int64, error) {
 	_, revision, err := projectAccess(ctx, tx, principal, projectID, write)
 	if err != nil {
@@ -22,6 +24,63 @@ func requireConfigAdmin(ctx context.Context, tx *sql.Tx, principal Principal, pr
 		return 0, &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
 	}
 	return revision, nil
+}
+
+// manageProjectConfiguration grants project and space administrators authority
+// over this project's configuration. memberRole remains the actor's actual
+// project role for callers that also need to enforce work item access.
+func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (revision int64, memberRole string, err error) {
+	if principal.IsApplication() {
+		return 0, "", applicationOperationForbidden()
+	}
+	if write {
+		if err := lockTenantDirectory(ctx, tx, principal.TenantID, false); err != nil {
+			return 0, "", err
+		}
+	}
+	const query = `SELECT COALESCE(p.current_config_revision, 0), p.space_id, COALESCE(m.role, ''), COALESCE(s.role, '')
+		FROM projects p
+		JOIN tenant_members tm ON (tm.tenant_id,tm.id)=(p.tenant_id,$3) AND tm.disabled_at IS NULL
+		LEFT JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(p.tenant_id,p.id,tm.id)
+		LEFT JOIN space_effective_members s ON (s.tenant_id,s.space_id,s.member_id)=(p.tenant_id,p.space_id,tm.id)
+		WHERE (p.tenant_id,p.id)=($1,$2) AND project_scope_is_active(p.tenant_id,p.id)
+		AND (m.role IS NOT NULL OR s.role = 'admin')`
+	var spaceID, spaceRole string
+	read := func(lock bool) error {
+		statement := query
+		if lock {
+			statement += " FOR UPDATE OF p"
+		}
+		err := tx.QueryRowContext(ctx, statement, principal.TenantID, projectID, principal.MemberID).
+			Scan(&revision, &spaceID, &memberRole, &spaceRole)
+		if errors.Is(err, sql.ErrNoRows) {
+			return missing("project_not_found", "项目不存在或无法访问")
+		}
+		return err
+	}
+	if err := read(write); err != nil {
+		return 0, "", err
+	}
+	if write {
+		if err := read(false); err != nil {
+			return 0, "", err
+		}
+		if memberRole != "admin" && spaceRole == "admin" {
+			// Hold the home space after the project to serialize changes to
+			// effective space membership with this mutation.
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM spaces WHERE (tenant_id,id)=($1,$2) FOR UPDATE`,
+				principal.TenantID, spaceID).Scan(&spaceID); err != nil {
+				return 0, "", err
+			}
+			if err := read(false); err != nil {
+				return 0, "", err
+			}
+		}
+	}
+	if memberRole != "admin" && spaceRole != "admin" {
+		return 0, "", &Error{Code: "project_admin_required", Message: "需要项目或空间管理员权限", Status: 403}
+	}
+	return revision, memberRole, nil
 }
 
 func readConfig(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64) (ProjectConfig, error) {
@@ -72,7 +131,7 @@ func (s *Store) Config(ctx context.Context, principal Principal, projectID strin
 		return ProjectConfig{}, err
 	}
 	defer tx.Rollback()
-	revision, err := requireConfigAdmin(ctx, tx, principal, projectID, false)
+	revision, _, err := manageProjectConfiguration(ctx, tx, principal, projectID, false)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
@@ -100,7 +159,7 @@ func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectI
 		return ProjectConfig{}, err
 	}
 	defer tx.Rollback()
-	revision, err := requireConfigAdmin(ctx, tx, principal, projectID, true)
+	revision, _, err := manageProjectConfiguration(ctx, tx, principal, projectID, true)
 	if err != nil {
 		return ProjectConfig{}, err
 	}

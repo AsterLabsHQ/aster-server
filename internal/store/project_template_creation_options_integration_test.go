@@ -95,7 +95,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *store.Store, o
 	request := store.CreateProjectInput{Name: "模板全部部分", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-parts-all"}
 	all := create(request)
 	assertParts(all, true, true, true)
-	full := []string{"taskTemplates", "modules", "sharedViews"}
+	full := []string{"taskTemplates", "modules", "sharedViews", "automationTemplates"}
 	request.TemplateParts = &full
 	if replay := create(request); replay != all {
 		t.Fatalf("explicit full selection failed to replay omission: %+v", replay)

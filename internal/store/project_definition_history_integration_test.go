@@ -50,8 +50,21 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	// A blank project starts with an empty definition at its first configuration revision.
 	initial, err := repo.ProjectDefinitionReleases(ctx, owner, project.ID, 0, 1)
 	must(t, err)
-	if len(initial.Items) != 1 || initial.Items[0].Revision != 1 || !initial.Items[0].IsCurrent || initial.NextBeforeRevision != 0 {
+	if len(initial.Items) != 1 || initial.Items[0].Revision != 1 || initial.Items[0].DraftRevision != 0 ||
+		initial.Items[0].BaseProjectRevision != 0 || !initial.Items[0].IsCurrent || initial.NextBeforeRevision != 0 {
 		t.Fatalf("blank project did not report its initial definition: %+v", initial)
+	}
+	initialRelease, err := repo.ProjectDefinitionRelease(ctx, owner, project.ID, 1)
+	must(t, err)
+	if initialRelease.Configuration.Revision != initialRelease.Revision {
+		t.Fatalf("initial definition has a different version than its release: %+v", initialRelease)
+	}
+	summaryJSON, err := json.Marshal(initialRelease.ProjectDefinitionReleaseSummary)
+	must(t, err)
+	var summary map[string]json.RawMessage
+	must(t, json.Unmarshal(summaryJSON, &summary))
+	if summary["draftRevision"] != nil || summary["baseProjectRevision"] != nil {
+		t.Fatalf("initial definition falsely claims a draft or base: %s", summaryJSON)
 	}
 	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
 	must(t, err)

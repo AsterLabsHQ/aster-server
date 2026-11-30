@@ -211,23 +211,14 @@ func (query *recordRollupQuery) aggregate(definition SpaceRollup, strictMeasure 
 				= (r.tenant_id, r.project_id, r.type_id, ` + field + `::text) AND measure.kind = 'number'
 			CROSS JOIN LATERAL (SELECT measure.id IS NOT NULL AND ` + recordFieldReadableSQL("r", "measure", "$4", "$5") + ` AS readable) grant_check`, nil
 	case rollupStatusCount:
-		legacyStatuses, err := json.Marshal(defaultWorkflow().Statuses)
-		if err != nil {
-			return "", err
-		}
-		defaults := query.bind(string(legacyStatuses))
 		return `SELECT jsonb_build_object('todo', count(*) FILTER (WHERE pinned_status.category = 'todo'),
 			'inProgress', count(*) FILTER (WHERE pinned_status.category = 'in_progress'),
 			'done', count(*) FILTER (WHERE pinned_status.category = 'done')) AS value, false AS withheld` + terminalRecords + `
-			JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision)
-				= (r.tenant_id, r.project_id, r.config_revision)
-			LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+			JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 				= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
 			LEFT JOIN LATERAL (
 				SELECT candidates.definition->>'category' AS category
-				FROM jsonb_array_elements(COALESCE(flow.snapshot->'statuses', (
-					SELECT kinds.definition->'workflow'->'statuses' FROM jsonb_array_elements(config.snapshot->'types') AS kinds(definition)
-					WHERE kinds.definition->>'id' = r.type_id), ` + defaults + `::jsonb)) AS candidates(definition)
+				FROM jsonb_array_elements(flow.snapshot->'statuses') AS candidates(definition)
 				WHERE candidates.definition->>'id' = r.status LIMIT 1
 			) pinned_status ON true`, nil
 	default:

@@ -298,7 +298,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		must(t, err)
 		priorRelease, err := repo.TemplateRelease(ctx, otherAdmin, independent.ID, independentRelease.Revision)
 		must(t, err)
-		if priorDraft.SpaceAuthored || priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
+		if priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorRelease.SourceProjectID != firstSource.ID || priorRelease.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorDraft.SpaceConfiguration == nil || priorRelease.SpaceConfiguration == nil || len(priorRelease.SharedViews) != 1 {
 			t.Fatalf("independent capture lacked source provenance or portable contents before demotion: draft=%+v release=%+v", priorDraft, priorRelease)

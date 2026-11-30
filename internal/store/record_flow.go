@@ -147,6 +147,11 @@ func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Princi
 	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
 		return nil, err
 	}
+	return checkRecordRoleAssignments(ctx, tx, actor.TenantID, projectID, definitions, input, retained, requireEditor)
+}
+
+func checkRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, definitions []SpaceRole,
+	input, retained map[string][]string, requireEditor bool) (map[string][]string, error) {
 	byID := indexBy(definitions, func(role SpaceRole) string { return role.ID })
 	assignments := make(map[string][]string, len(input))
 	memberSet := map[string]bool{}
@@ -173,7 +178,7 @@ func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor Princi
 			JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
 			WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.member_id = ANY($3::text[]) AND m.disabled_at IS NULL
 			AND (NOT $4 OR pm.role IN ('admin','editor'))`,
-			actor.TenantID, projectID, slices.AppendSeq([]string{}, maps.Keys(memberSet)), requireEditor).Scan(&found); err != nil {
+			tenantID, projectID, slices.AppendSeq([]string{}, maps.Keys(memberSet)), requireEditor).Scan(&found); err != nil {
 			return nil, err
 		}
 		if found != len(memberSet) {

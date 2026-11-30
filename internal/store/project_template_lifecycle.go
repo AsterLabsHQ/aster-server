@@ -73,7 +73,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 		}
 	}
 	template.ID, template.Name, template.Description = uuid.NewString(), input.Name, input.Description
-	draft, err := insertProjectTemplateDraft(ctx, tx, actor, template, contents, input.ProjectID, spaceAuthored)
+	draft, err := insertProjectTemplateDraft(ctx, tx, actor, template, contents, input.ProjectID)
 	if err != nil {
 		return Template{}, err
 	}
@@ -94,6 +94,9 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 			return Template{}, err
 		}
 		template = release.Template
+		if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, release.ProjectTemplateRelease); err != nil {
+			return Template{}, err
+		}
 		data := projectTemplateEventData(template)
 		data["configRevision"] = contents.sourceProjectConfigRevision
 		if err := appendEvent(ctx, tx, actor, input.ProjectID, "project.template_created",
@@ -182,13 +185,13 @@ func (s *Store) TemplateDrafts(ctx context.Context, actor Principal) ([]ProjectT
 	items, err := queryRows(ctx, tx, func(row scanner) (ProjectTemplateDraftSummary, error) {
 		var summary ProjectTemplateDraftSummary
 		err := row.Scan(&summary.ID, &summary.Name, &summary.Description, &summary.SpaceID,
-			&summary.Revision, &summary.DraftRevision, &summary.ProjectID, &summary.SourceProjectConfigRevision, &summary.SpaceAuthored,
+			&summary.Revision, &summary.DraftRevision, &summary.ProjectID, &summary.SourceProjectConfigRevision,
 			&summary.LifecycleRevision)
 		return summary, err
 	}, `SELECT t.id, d.name, d.description, d.space_id, COALESCE(t.current_revision, 0), d.draft_revision,
 		CASE WHEN source_admin.member_id IS NOT NULL THEN COALESCE(d.source_project_id,'') ELSE '' END,
 		CASE WHEN source_admin.member_id IS NOT NULL THEN COALESCE(d.source_project_config_revision,0) ELSE 0 END,
-		t.space_authored, t.lifecycle_revision
+		t.lifecycle_revision
 		FROM project_template_drafts d JOIN project_templates t ON (t.tenant_id, t.id) = (d.tenant_id, d.template_id)
 		LEFT JOIN project_members source_admin ON (source_admin.tenant_id,source_admin.project_id,source_admin.member_id)=
 			(d.tenant_id,d.source_project_id,$2) AND source_admin.role='admin'
@@ -320,12 +323,12 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
+	if _, err := requireSpaceAdmin(ctx, tx, actor, root.SpaceID, true); err != nil {
+		return ProjectTemplateRelease{}, err
+	}
 	prior, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND draft_revision = $3`, actor.TenantID, templateID, draftRevision))
 	if err == nil {
 		prior.LifecycleRevision = root.LifecycleRevision
-		if _, err := requireSpaceAdmin(ctx, tx, actor, root.SpaceID, true); err != nil {
-			return ProjectTemplateRelease{}, err
-		}
 		result, err := prior.preview(ctx, tx, actor.TenantID, true)
 		if err != nil {
 			return ProjectTemplateRelease{}, err
@@ -338,11 +341,11 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if !errors.Is(err, sql.ErrNoRows) {
 		return ProjectTemplateRelease{}, err
 	}
-	draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor, root, draftRevision, true)
+	draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID, root, draftRevision)
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	if err := validateProjectTemplatePublication(ctx, tx, actor.TenantID, draft, &contents); err != nil {
+	if err := contents.validateForPublication(ctx, tx, actor.TenantID, draft.SpaceID); err != nil {
 		return ProjectTemplateRelease{}, err
 	}
 	draft.snapshot, err = contents.snapshot()
@@ -353,17 +356,8 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	if draft.SpaceAuthored {
-		if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, stored.ProjectTemplateRelease); err != nil {
-			return ProjectTemplateRelease{}, err
-		}
-	} else {
-		data := projectTemplateEventData(stored.Template)
-		data["templateRevision"], data["draftRevision"] = stored.Revision, stored.DraftRevision
-		if err := appendEvent(ctx, tx, actor, draft.ProjectID, "project.template_published",
-			eventResource{Type: "project_template", ID: templateID, Revision: stored.Revision}, data); err != nil {
-			return ProjectTemplateRelease{}, err
-		}
+	if err := appendSpaceProjectTemplatePublished(ctx, tx, actor, stored.ProjectTemplateRelease); err != nil {
+		return ProjectTemplateRelease{}, err
 	}
 	result := stored.previewContents(&contents, true)
 	if err := stored.addCaptureSource(ctx, tx, actor, true, &result); err != nil {

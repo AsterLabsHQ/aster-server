@@ -373,23 +373,20 @@ func scanLink(row scanner) (Link, error) {
 const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revision, COALESCE(t.owner_id::text, ''),
 	COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
-	(SELECT kind.value->'workflow' FROM jsonb_array_elements(c.snapshot->'types') kind WHERE kind.value->>'id' = r.type_id),
 	COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 	COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''),
 	r.estimate_minutes,
 	COALESCE((SELECT jsonb_agg(d.predecessor_id ORDER BY d.predecessor_id) FROM task_dependencies d
 		WHERE (d.tenant_id, d.project_id, d.task_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb), r.archived_at,
-	COALESCE(flow.flow_key, ''), flow.snapshot,
+	r.flow_key, flow.snapshot,
 	(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 		SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
 	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL
 
 const recordFrom = ` FROM records r
-	JOIN project_config_revisions c
-		ON (c.tenant_id, c.project_id, c.revision) = (r.tenant_id, r.project_id, r.config_revision)
 	LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
-	LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+	JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 		= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)`
 
 const recordQuery = `SELECT ` + recordColumns + recordFrom
@@ -400,11 +397,11 @@ func scanRecord(row scanner) (Record, error) {
 
 func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 	var result Record
-	var values, assignees, workflow, predecessors, flow, roles, inactiveRoleIDs []byte
+	var values, assignees, predecessors, flow, roles, inactiveRoleIDs []byte
 	var schedule Schedule
 	var minutes sql.NullInt32
 	if err := row.Scan(append(prefix, &result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
-		&result.OwnerID, &assignees, &workflow, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
+		&result.OwnerID, &assignees, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &result.recoveredRevision,
 		&result.DisplayCode)...); err != nil {
@@ -440,17 +437,12 @@ func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 			return Record{}, err
 		}
 	}
-	if len(flow) > 0 {
-		var snapshot recordFlowSnapshot
-		if err := json.Unmarshal(flow, &snapshot); err != nil {
-			return Record{}, err
-		}
-		snapshot.apply(&result, result.WorkflowID)
-		return result, nil
+	var snapshot recordFlowSnapshot
+	if err := json.Unmarshal(flow, &snapshot); err != nil {
+		return Record{}, err
 	}
-	var err error
-	result.Workflow, err = decodeWorkflow(workflow)
-	return result, err
+	snapshot.apply(&result, result.WorkflowID)
+	return result, nil
 }
 
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (Record, error) {

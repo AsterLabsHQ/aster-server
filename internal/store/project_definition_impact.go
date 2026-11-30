@@ -20,10 +20,10 @@ type ProjectDefinitionPublishTypeImpact struct {
 	ArchivedRecordCount int64  `json:"archivedRecordCount"`
 }
 
-func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed SpaceConfiguration, ambiguousFields map[string]bool) (
+func projectDefinitionImpact(ctx context.Context, scope configScope, previous, proposed SpaceConfiguration) (
 	[]ProjectDefinitionPublishChange, []ProjectDefinitionPublishTypeImpact, error,
 ) {
-	changes, affectedTypes, affectedTaskResources := diffProjectDefinitions(previous, proposed, ambiguousFields)
+	changes, affectedTypes, affectedTaskResources := diffProjectDefinitions(previous, proposed)
 	if len(affectedTaskResources) > 0 {
 		var revision int64
 		if err := scope.tx.QueryRowContext(ctx, `SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, $2)`,
@@ -61,7 +61,7 @@ func projectDefinitionImpact(ctx context.Context, scope configScope, previous, p
 	return changes, impacts, nil
 }
 
-func diffProjectDefinitions(previous, proposed SpaceConfiguration, ambiguousFields map[string]bool) ([]ProjectDefinitionPublishChange, map[string]bool, map[string]bool) {
+func diffProjectDefinitions(previous, proposed SpaceConfiguration) ([]ProjectDefinitionPublishChange, map[string]bool, map[string]bool) {
 	oldCatalog := spaceSyncComponentIndex(spaceImportComponents(previous))
 	newCatalog := spaceSyncComponentIndex(spaceImportComponents(proposed))
 	changes := []ProjectDefinitionPublishChange{}
@@ -82,7 +82,7 @@ func diffProjectDefinitions(previous, proposed SpaceConfiguration, ambiguousFiel
 	for ref, definition := range newCatalog {
 		if old, exists := oldCatalog[ref]; !exists {
 			recordChange(definition, "added")
-		} else if (ref.Kind == spaceDefinitionField && ambiguousFields[ref.ID]) || !sameDefinition(old.Definition, definition.Definition) {
+		} else if !sameDefinition(old.Definition, definition.Definition) {
 			recordChange(definition, "updated")
 		}
 	}

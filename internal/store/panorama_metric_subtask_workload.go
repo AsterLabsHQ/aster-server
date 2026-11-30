@@ -101,7 +101,7 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 	unscheduled := `false`
 	if includeBlank {
 		unscheduled = panoramaTaskWorkloadScheduleBlankSQL
-		hasSchedule = `(` + hasSchedule + ` OR ` + panoramaRecordWorkloadOpenStatusSQL(query) + `)`
+		hasSchedule = `(` + hasSchedule + ` OR ` + panoramaRecordWorkloadOpenStatusSQL + `)`
 	}
 	// Explicitly selected children take precedence over expanded direct subtasks.
 	statement := `SELECT owner.id,r.type_id,kind.name,r.title,r.status,r.revision,r.created_at,r.id,` +

@@ -54,7 +54,7 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
@@ -201,7 +201,7 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 	if err != nil {
 		return plan, err
 	}
-	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, prior, draft.Configuration, nil)
+	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, prior, draft.Configuration)
 	if err != nil || definitionErr != nil {
 		plan.invalid = definitionErr
 		return plan, err

@@ -39,7 +39,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 	parts := []string{"modules"}
 	input := store.CreateProjectInput{Name: "预检后创建", SpaceID: space.ID, TemplateID: identity.ID, TemplateParts: &parts}
 	_, err = repo.PreviewProjectCreation(ctx, editor, input)
-	must(t, err)
+	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 	_, err = previewProjectInOwnSpace(repo, ctx, foreign, input)
 	requireStatus(t, err, http.StatusNotFound)
 	preview, err := previewProjectInOwnSpace(repo, ctx, owner, input)

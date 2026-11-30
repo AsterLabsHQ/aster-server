@@ -110,7 +110,7 @@ func (s *Store) SimulateTemplateDraft(ctx context.Context, actor Principal, temp
 	if err != nil {
 		return TemplateSimulationResult{}, err
 	}
-	_, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor, root, input.DraftRevision, false)
+	_, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID, root, input.DraftRevision)
 	if err != nil {
 		return TemplateSimulationResult{}, err
 	}
@@ -162,7 +162,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	if kind.Disabled {
 		creationErr = workItemTypeDisabled()
 	} else {
-		creationErr = prepareTemplateSimulationRecord(&record, &contents.definition, spaceKind, fields, input)
+		creationErr = prepareTemplateSimulationRecord(&record, contents.definition, spaceKind, input)
 	}
 	var selection createBusinessLineSelection
 	if creationErr == nil {
@@ -328,7 +328,7 @@ func checkSimulatedTaskTemplateTargets(record Record, config ProjectConfig) (str
 	return template.ID, nil
 }
 
-func prepareTemplateSimulationRecord(record *Record, definition *SpaceConfiguration, kind SpaceType, fields map[string]Field, input TemplateSimulationInput) error {
+func prepareTemplateSimulationRecord(record *Record, definition SpaceConfiguration, kind SpaceType, input TemplateSimulationInput) error {
 	roles := indexBy(record.RoleDefinitions, func(role SpaceRole) string { return role.ID })
 	assignments, err := normalizeRecordRoles(input.RoleAssignments)
 	if err != nil {
@@ -347,30 +347,11 @@ func prepareTemplateSimulationRecord(record *Record, definition *SpaceConfigurat
 			record.RoleAssignments[id] = members
 		}
 	}
-	if definition != nil {
-		record.Values, err = recordDefaults(input.Values, *definition, kind)
-		if err != nil {
-			return err
-		}
-		return validateCreateFormFields(*definition, kind, record.Values)
+	record.Values, err = recordDefaults(input.Values, definition, kind)
+	if err != nil {
+		return err
 	}
-	record.Values = make(map[string]json.RawMessage, len(input.Values))
-	for id, value := range input.Values {
-		field, exists := fields[id]
-		if !exists {
-			return invalid("unknown_field", "字段不属于当前工作项类型")
-		}
-		if err := validateRecordFieldValue(field, value); err != nil {
-			return err
-		}
-		applyRecordValue(record.Values, id, value)
-	}
-	for id, field := range fields {
-		if field.Required && record.Values[id] == nil {
-			return invalid("required_field", "请填写所有必填字段")
-		}
-	}
-	return nil
+	return validateCreateFormFields(definition, kind, record.Values)
 }
 
 func templateSimulationIssue(err error) *ConfigurationIssue {

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 )
 
 const (
@@ -307,16 +306,14 @@ func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID,
 	if len(ids) == 0 {
 		return nil
 	}
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	var incomplete bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
-		JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=(r.tenant_id,r.project_id,r.config_revision)
-		LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND NOT EXISTS (
-			SELECT 1 FROM jsonb_array_elements(`+pinnedRecordStatusesSQL("$4")+`) AS status_definition
+			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 			WHERE status_definition->>'id'=r.status AND status_definition->>'category'='done'
-		))`, tenantID, projectID, ids, string(defaults)).Scan(&incomplete)
+		))`, tenantID, projectID, ids).Scan(&incomplete)
 	if err == nil && incomplete {
 		return conflict("task_dependency_predecessor_incomplete", "前置任务未完成，无法为已越过相应阶段的任务设定此依赖")
 	}

@@ -130,8 +130,7 @@ func projectConfigurationAuditEventMissing() error {
 }
 
 func projectConfigurationAuditCursorScope(actor Principal, projectID string, query ProjectConfigurationAuditQuery) string {
-	// Share normalized filters with space audit while keeping both cursor
-	// domains distinct, even if a legacy project and its space share an ID.
+	// Share normalized filters with space audit while keeping both cursor domains distinct.
 	filterScope := spaceAuditCursorScope(actor, projectID, query)
 	digest := sha256.Sum256([]byte("project_configuration_audit\x00" + filterScope))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
@@ -139,9 +138,9 @@ func projectConfigurationAuditCursorScope(actor Principal, projectID string, que
 
 const projectConfigurationAuditAllowlist = `project_configuration_audit_allows(event.event_type,event.resource_type)`
 
-// A legacy template can have a separate, creator-only audience. Identify the
-// current project as the affected resource without exposing that template ID.
-const projectConfigurationAuditLegacyTemplate = `event.event_type IN ('project.template_created','project.template_published')`
+// A captured template has its own audience. Use the source project as the audit
+// resource without exposing the template ID to other project members.
+const projectConfigurationAuditTemplateCapture = `event.event_type = 'project.template_created'`
 
 const projectConfigurationAuditProjectResource = `event.resource_type IN ('project','project_lifecycle','project_config','project_definition_draft',
 	'project_role_default_bindings','project_cross_space_field_bindings')`
@@ -149,10 +148,10 @@ const projectConfigurationAuditProjectResource = `event.resource_type IN ('proje
 const projectConfigurationAuditColumns = `event.id,event.event_type,event.occurred_at,
 	CASE WHEN event.actor_member_id IS NOT NULL THEN 'member' ELSE 'system' END,
 	COALESCE(member.id,''),COALESCE(member.name,actor_user.nickname, actor_user.name,''),
-	CASE WHEN ` + projectConfigurationAuditLegacyTemplate + ` THEN 'project' ELSE event.resource_type END,
-	CASE WHEN ` + projectConfigurationAuditLegacyTemplate + ` OR ` + projectConfigurationAuditProjectResource + `
+	CASE WHEN ` + projectConfigurationAuditTemplateCapture + ` THEN 'project' ELSE event.resource_type END,
+	CASE WHEN ` + projectConfigurationAuditTemplateCapture + ` OR ` + projectConfigurationAuditProjectResource + `
 		THEN event.project_id ELSE event.resource_id END,
-	COALESCE(CASE WHEN NOT (` + projectConfigurationAuditLegacyTemplate + `) THEN event.resource_revision END,0)`
+	COALESCE(CASE WHEN NOT (` + projectConfigurationAuditTemplateCapture + `) THEN event.resource_revision END,0)`
 
 const projectConfigurationAuditFrom = ` FROM audit_events event
 	LEFT JOIN tenant_members member ON (member.tenant_id,member.id)=(event.tenant_id,event.actor_member_id)

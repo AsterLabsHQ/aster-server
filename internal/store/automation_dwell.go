@@ -20,32 +20,15 @@ const automationDwellSettingsSQL = `
 const automationDwellPinnedFlowSQL = `(pinned.tenant_id, pinned.project_id, pinned.config_revision, pinned.type_id, pinned.flow_key) =
 	(item.tenant_id, item.project_id, item.flow_config_revision, item.type_id, item.flow_key)`
 
-const automationDwellStatusDefinitionsSQL = `
-	LEFT JOIN LATERAL (
-		SELECT listed_type.entry->'workflow' AS workflow
-		FROM project_config_revisions config
-		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
-			THEN config.snapshot->'types' ELSE '[]'::jsonb END) listed_type(entry)
-		WHERE item.flow_key IS NULL AND (config.tenant_id, config.project_id, config.revision) =
-			(item.tenant_id, item.project_id, item.config_revision)
-		AND listed_type.entry->>'id' = item.type_id
-	) legacy ON true
-	CROSS JOIN LATERAL (SELECT
-		CASE WHEN item.flow_key IS NULL THEN legacy.workflow->'statuses' ELSE pinned.snapshot->'statuses' END AS statuses,
-		item.flow_key IS NULL AND COALESCE(legacy.workflow, 'null'::jsonb) = 'null'::jsonb AS is_legacy_default
-	) status_definition`
-
 const automationDwellNonterminalSQL = `(
-	(status_definition.is_legacy_default AND item.status IN ('todo', 'in_progress'))
-	OR status_definition.statuses @> jsonb_build_array(jsonb_build_object('id', item.status, 'category', 'todo'))
-	OR status_definition.statuses @> jsonb_build_array(jsonb_build_object('id', item.status, 'category', 'in_progress'))
+	pinned.snapshot->'statuses' @> jsonb_build_array(jsonb_build_object('id', item.status, 'category', 'todo'))
+	OR pinned.snapshot->'statuses' @> jsonb_build_array(jsonb_build_object('id', item.status, 'category', 'in_progress'))
 )`
 
 var automationDwellStatusSourceSQL = `
 	SELECT item.id, ''::text, item.status_entered_revision, item.status_entered_at, item.status
 	FROM records item
-	LEFT JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
-	` + automationDwellStatusDefinitionsSQL + `
+	JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
 	WHERE settings.source = 'status' AND item.archived_at IS NULL AND item.deleted_at IS NULL
 	AND (item.tenant_id, item.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 	AND item.status = r.trigger->>'statusId'
@@ -60,7 +43,6 @@ var automationDwellNodeSourceSQL = `
 	FROM record_node_attempts node
 	JOIN records item ON (item.tenant_id, item.project_id, item.id) = (node.tenant_id, node.project_id, node.record_id)
 	JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
-	CROSS JOIN LATERAL (SELECT pinned.snapshot->'statuses' AS statuses, false AS is_legacy_default) status_definition
 	WHERE settings.source = 'node' AND item.archived_at IS NULL AND item.deleted_at IS NULL
 	AND (node.tenant_id, node.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 	AND item.flow_key = r.trigger->>'workflowId'

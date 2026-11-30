@@ -123,9 +123,6 @@ func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principa
 		return RecordWorkflowMigrationResult{}, err
 	}
 	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return RecordWorkflowMigrationResult{}, err
-	}
 	scope, err := prepareRecordWorkflowMigration(ctx, tx, actor, projectID, input, true)
 	if err != nil {
 		return RecordWorkflowMigrationResult{}, err
@@ -148,19 +145,9 @@ func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	if err := validateRecordWorkflowMigrationInput(input); err != nil {
 		return recordWorkflowMigrationScope{}, err
 	}
-	project, revision, role, err := projectAccessWithRole(ctx, tx, actor, projectID, write)
+	revision, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, write)
 	if err != nil {
 		return recordWorkflowMigrationScope{}, err
-	}
-	// Project administrators and administrators of the project's space may upgrade work items.
-	if role != "admin" {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, project.SpaceID, write); err != nil {
-			var denied *Error
-			if errors.As(err, &denied) {
-				return recordWorkflowMigrationScope{}, &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
-			}
-			return recordWorkflowMigrationScope{}, err
-		}
 	}
 	if revision != input.ExpectedConfigRevision {
 		return recordWorkflowMigrationScope{}, conflict("stale_config_revision", "项目配置已更新，请刷新后重新预览")
@@ -169,10 +156,10 @@ func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return recordWorkflowMigrationScope{}, err
 	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return recordWorkflowMigrationScope{}, err
-	}
+	access := newRecordAccess(tx, actor, projectID)
+	// A space administrator can perform this operation but does not acquire
+	// the project administrator's bypass of work item policies.
+	access.admin, access.projectEditor, access.writing = role == "admin", role == "editor", write
 	return recordWorkflowMigrationScope{access: access, definition: definition, config: revision,
 		kinds: indexBy(definition.Types, func(kind SpaceType) string { return kind.ID }),
 		flows: indexBy(definition.Workflows, func(flow SpaceWorkflow) string { return flow.ID })}, nil
@@ -308,12 +295,15 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		NodeChanges: []RecordWorkflowMigrationNodeChange{}, RoleChanges: []RecordWorkflowMigrationRoleChange{}, Issues: []ConfigurationIssue{},
 	}}
 	actor, tx, projectID := scope.access.actor, scope.access.tx, scope.access.projectID
-	before, err := findRecord(ctx, tx, actor.TenantID, projectID, input.RecordID)
-	var domain *Error
-	if errors.As(err, &domain) && domain.Code == "record_not_found" {
-		entry.issue("record_not_found", "工作项不存在、已归档或无法访问")
-		return entry, nil
+	if err := scope.access.requireRecordVisibility(ctx, input.RecordID, true); err != nil {
+		var domain *Error
+		if errors.As(err, &domain) && domain.Code == "record_not_found" {
+			entry.issue("record_not_found", "工作项不存在、已归档或无法访问")
+			return entry, nil
+		}
+		return entry, err
 	}
+	before, err := findRecord(ctx, tx, actor.TenantID, projectID, input.RecordID)
 	if err != nil {
 		return entry, err
 	}
@@ -327,7 +317,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	}
 	kind, exists := scope.kinds[before.TypeID]
 	if !exists {
-		entry.issue("workflow_migration_type_missing", "当前空间版本缺少此工作项的类型")
+		entry.issue("workflow_migration_type_missing", "当前项目定义缺少此工作项的类型")
 		return entry, nil
 	}
 	for _, id := range kind.WorkflowIDs {
@@ -369,7 +359,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.item.SourceNodes = workflowMigrationNodeOptions(source)
 	entry.item.TargetNodes = workflowMigrationNodeOptions(&target)
 	// A work item already runs on the current flow when its pinned flow equals the one it would get.
-	if before.WorkflowID == workflowID && source != nil && sameDefinition(*source, target) {
+	if before.WorkflowID == workflowID && sameDefinition(*source, target) {
 		if len(input.NodeMappings)+len(input.RoleMappings)+len(input.CompleteNodeIDs) > 0 ||
 			(input.TargetStatusID != "" && input.TargetStatusID != before.Status) {
 			entry.issue("workflow_migration_already_current", "工作项已采用此流程版本，请选择其他流程或清除迁移映射")
@@ -398,6 +388,12 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	if err != nil {
 		err = entry.validationIssue(err)
 		return entry, err
+	}
+	if changed := changedRecordRoles(before.RoleAssignments, entry.after.RoleAssignments); len(changed) > 0 {
+		if _, err := checkRecordRoleAssignments(ctx, tx, actor.TenantID, projectID, availableRoles, entry.after.RoleAssignments, nil, false); err != nil {
+			err = entry.validationIssue(err)
+			return entry, err
+		}
 	}
 	if err := scope.planEntryState(ctx, &entry, source, input); err != nil {
 		return entry, err
@@ -533,6 +529,11 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 	}
 	result := RecordWorkflowMigrationResult{Items: make([]Record, 0, len(entries))}
 	for _, entry := range entries {
+		if !scope.access.admin {
+			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, true); err != nil {
+				return RecordWorkflowMigrationResult{}, err
+			}
+		}
 		if len(changed) != 0 || slices.Contains(owners, entry.after.ID) {
 			entry.after, err = findRecord(ctx, scope.access.tx, scope.access.actor.TenantID, scope.access.projectID, entry.after.ID)
 			if err != nil {
@@ -561,9 +562,6 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 		return err
 	}
 	if changed := changedRecordRoles(entry.before.RoleAssignments, entry.after.RoleAssignments); len(changed) > 0 {
-		if _, err := validateRecordRoles(ctx, tx, actor, projectID, entry.after.RoleDefinitions, entry.after.RoleAssignments); err != nil {
-			return err
-		}
 		if err := replaceRecordRoles(ctx, tx, actor.TenantID, projectID, entry.before.ID, entry.after.RoleAssignments); err != nil {
 			return err
 		}

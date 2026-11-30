@@ -36,7 +36,7 @@ func (s *Store) SimulateProjectDefinitionDraft(ctx context.Context, actor Princi
 		return ProjectDefinitionSimulationResult{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectDefinitionSimulationResult{}, err
 	}

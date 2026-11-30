@@ -361,7 +361,6 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 		projects = append(projects, sources[row.source].source.ProjectID)
 		ids = append(ids, row.ID)
 	}
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	type status struct {
 		projectID, recordID, name, category string
 	}
@@ -372,12 +371,10 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 	}, `SELECT r.project_id, r.id, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', '')
 		FROM unnest($2::text[], $3::uuid[]) requested(project_id, record_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, requested.project_id, requested.record_id)
-		JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision)
-			= (r.tenant_id, r.project_id, r.config_revision)
-		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-		CROSS JOIN LATERAL jsonb_array_elements(`+pinnedRecordStatusesSQL("$4")+`) AS status_definition
-		WHERE status_definition->>'id' = r.status`, tenantID, projects, ids, string(defaults))
+		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
+		WHERE status_definition->>'id' = r.status`, tenantID, projects, ids)
 	if err != nil {
 		return err
 	}

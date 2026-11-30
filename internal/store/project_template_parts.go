@@ -16,8 +16,8 @@ func normalizeProjectTemplateParts(input *CreateProjectInput) error {
 	if input.TemplateID == "" {
 		return invalid("invalid_template_parts", "选择模板内容时须明确指定项目模板")
 	}
-	const legacyPartCount = 3
-	if len(*input.TemplateParts) > legacyPartCount+1 {
+	const partCount = 4
+	if len(*input.TemplateParts) > partCount {
 		return invalid("invalid_template_parts", "模板内容只能选择模块、任务模板、共享视图和自动化规则")
 	}
 	// Make an owned, non-nil slice so an explicitly empty list stays [] in JSON.
@@ -34,8 +34,8 @@ func normalizeProjectTemplateParts(input *CreateProjectInput) error {
 			return invalid("invalid_template_parts", "模板内容只能选择模块、任务模板、共享视图和自动化规则")
 		}
 	}
-	if len(parts) == legacyPartCount && !slices.Contains(parts, templatePartAutomationTemplates) {
-		// Preserve the original default and the idempotency digest of older clients.
+	if len(parts) == partCount {
+		// An explicit selection of every section is the default request.
 		input.TemplateParts = nil
 	} else {
 		input.TemplateParts = &parts
@@ -44,10 +44,7 @@ func normalizeProjectTemplateParts(input *CreateProjectInput) error {
 }
 
 func includesProjectTemplatePart(parts *[]string, part string) bool {
-	if parts == nil {
-		return part != templatePartAutomationTemplates
-	}
-	return slices.Contains(*parts, part)
+	return parts == nil || slices.Contains(*parts, part)
 }
 
 func selectProjectTemplateParts(config *ProjectConfig, views []templateViewSnapshot, parts *[]string) []templateViewSnapshot {

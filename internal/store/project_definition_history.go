@@ -10,8 +10,8 @@ import (
 
 type ProjectDefinitionReleaseSummary struct {
 	Revision             int64     `json:"revision"`
-	DraftRevision        int64     `json:"draftRevision"`
-	BaseProjectRevision  int64     `json:"baseProjectRevision"`
+	DraftRevision        int64     `json:"draftRevision,omitempty"`
+	BaseProjectRevision  int64     `json:"baseProjectRevision,omitempty"`
 	RestoredFromRevision int64     `json:"restoredFromRevision,omitempty"`
 	PublishedAt          time.Time `json:"publishedAt"`
 	IsCurrent            bool      `json:"isCurrent"`
@@ -66,7 +66,7 @@ func currentProjectDefinitionRevision(ctx context.Context, tx *sql.Tx, tenantID,
 }
 
 func projectDefinitionHistoryRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (int64, error) {
-	projectRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	projectRevision, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return 0, err
 	}
@@ -147,7 +147,7 @@ func loadProjectDefinitionRelease(ctx context.Context, tx *sql.Tx, tenantID, pro
 	if err := json.Unmarshal(snapshot, &release.Configuration); err != nil {
 		return ProjectDefinitionRelease{}, err
 	}
-	release.Configuration.Revision = release.DraftRevision
+	release.Configuration.Revision = release.Revision
 	release.PublishedAt = release.PublishedAt.UTC()
 	release.IsCurrent = release.Revision == currentDefinitionRevision
 	return release, nil
@@ -162,7 +162,7 @@ func (s *Store) CompareProjectDefinitionReleases(ctx context.Context, actor Prin
 		return ProjectDefinitionReleaseComparison{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	if _, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false); err != nil {
 		return ProjectDefinitionReleaseComparison{}, err
 	}
 	previous, err := loadProjectDefinitionRelease(ctx, tx, actor.TenantID, projectID, fromRevision, 0)
@@ -181,7 +181,7 @@ func (s *Store) CompareProjectDefinitionReleases(ctx context.Context, actor Prin
 }
 
 func compareProjectDefinitionHistory(previous, next SpaceConfiguration) ([]ProjectDefinitionReleaseChange, error) {
-	changes, _, _ := diffProjectDefinitions(previous, next, nil)
+	changes, _, _ := diffProjectDefinitions(previous, next)
 	result := make([]ProjectDefinitionReleaseChange, 0, len(changes))
 	if len(changes) == 0 {
 		return result, nil

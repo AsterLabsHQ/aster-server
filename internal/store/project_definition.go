@@ -34,7 +34,7 @@ func (s *Store) ProjectDefinitionDraft(ctx context.Context, actor Principal, pro
 		return ProjectDefinitionDraft{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, false)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectDefinitionDraft{}, err
 	}
@@ -85,7 +85,7 @@ func (s *Store) SaveProjectDefinitionDraft(ctx context.Context, actor Principal,
 		return ProjectDefinitionDraft{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return ProjectDefinitionDraft{}, err
 	}
@@ -149,7 +149,7 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectConfig{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return ProjectConfig{}, err
 	}

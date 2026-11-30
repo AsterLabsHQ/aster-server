@@ -252,7 +252,6 @@ func projectRecordPlanTaskEditAccess(ctx context.Context, access recordAccess, r
 }
 
 func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID string) ([]RecordPlanRow, bool, error) {
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	// Limit the recursive walk itself. Only matched active children enter the
 	// next frontier, so a hidden owner also keeps its subtree out of the plan.
 	rows, err := queryRows(ctx, access.tx, scanRecordPlanRow, `WITH RECURSIVE plan_tree(id, parent_id) AS (
@@ -283,15 +282,14 @@ func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID strin
 			WHERE (d.tenant_id,d.project_id,d.task_id)=(r.tenant_id,r.project_id,r.id)), '[]'::jsonb)
 	FROM selected picked
 	JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,picked.id)
-	JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=(r.tenant_id,r.project_id,r.config_revision)
 	LEFT JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
-	LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+	JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		= (r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 	LEFT JOIN LATERAL (
-		SELECT status_definition FROM jsonb_array_elements(`+pinnedRecordStatusesSQL("$7")+`) AS status_definition
+		SELECT status_definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id'=r.status LIMIT 1
 	) status ON true`, access.actor.TenantID, access.projectID, rootID, access.memberID(), access.admin,
-		maxRecordPlanDescendants+2, string(defaults))
+		maxRecordPlanDescendants+2)
 	if err != nil {
 		return nil, false, err
 	}

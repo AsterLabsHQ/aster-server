@@ -85,9 +85,11 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_creation_group_mapping")
 
 	input.GroupMappings = map[string]string{source.ID: target.ID, moduleGroup.ID: target.ID}
-	// Space members create projects in their space, so they may preview the creation too.
+	// A destination group mapping cannot authorize copying a hidden source definition or module.
 	_, err = repo.PreviewProjectCreation(ctx, member, input)
-	must(t, err)
+	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
+	_, err = repo.CreateProject(ctx, member, input)
+	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusBadRequest, "project_creation_group_mapping_preview_required")
 	preview, err = previewProjectInOwnSpace(repo, ctx, owner, input)

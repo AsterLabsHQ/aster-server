@@ -18,7 +18,6 @@ type ProjectTemplateDraftSummary struct {
 	DraftRevision               int64  `json:"draftRevision"`
 	ProjectID                   string `json:"projectId,omitempty"`
 	SourceProjectConfigRevision int64  `json:"sourceProjectConfigRevision,omitempty"`
-	SpaceAuthored               bool   `json:"spaceAuthored,omitempty"`
 }
 
 type ProjectTemplateDraft struct {

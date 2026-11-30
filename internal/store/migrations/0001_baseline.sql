@@ -538,8 +538,6 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.config_published', 'project_config'),
         ('project.definition_draft_restored', 'project_definition_draft'),
         ('project.template_created', 'project_template'),
-        ('project.template_published', 'project_template'),
-        ('project.template_upgraded', 'project_config'),
         ('project.member_added', 'project_member'),
         ('project.member_role_changed', 'project_member'),
         ('project.member_removed', 'project_member'),
@@ -1909,7 +1907,6 @@ CREATE TABLE cross_space_sync_jobs (
     source_record_id uuid NOT NULL,
     source_revision bigint NOT NULL,
     target_project_id text NOT NULL,
-    target_project_revision bigint NOT NULL,
     target_record_id uuid NOT NULL,
     target_revision bigint NOT NULL,
     field_ids text[] NOT NULL,
@@ -1940,7 +1937,6 @@ CREATE TABLE cross_space_sync_jobs (
     CONSTRAINT cross_space_sync_jobs_source_revision_check CHECK ((source_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT cross_space_sync_jobs_target_definition_revision_check CHECK ((target_definition_revision > 0)),
-    CONSTRAINT cross_space_sync_jobs_target_project_revision_check CHECK ((target_project_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_target_revision_check CHECK ((target_revision > 0)),
     CONSTRAINT cross_space_sync_jobs_work_kind CHECK ((((workflow_rule_id = ''::text) AND ((cardinality(field_ids) >= 1) AND (cardinality(field_ids) <= 80)) AND (array_position(field_ids, NULL::text) IS NULL)) OR (((workflow_rule_id COLLATE "C") ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text) AND (cardinality(field_ids) = 0))))
 );
@@ -2579,7 +2575,7 @@ CREATE TABLE project_template_drafts (
     snapshot jsonb NOT NULL,
     source_project_config_revision bigint,
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
-    CONSTRAINT project_template_draft_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
+    CONSTRAINT project_template_draft_definition_check CHECK (jsonb_typeof(snapshot -> 'definition') IS NOT DISTINCT FROM 'object'),
     CONSTRAINT project_template_draft_source_config_requires_project CHECK (((source_project_config_revision IS NULL) OR (source_project_id IS NOT NULL))),
     CONSTRAINT project_template_drafts_description_check CHECK ((length(description) <= 500)),
     CONSTRAINT project_template_drafts_draft_revision_check CHECK ((draft_revision > 0)),
@@ -2611,7 +2607,7 @@ CREATE TABLE project_template_revisions (
     published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     source_project_id text,
     source_project_config_revision bigint,
-    CONSTRAINT project_template_release_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
+    CONSTRAINT project_template_release_definition_check CHECK (jsonb_typeof(snapshot -> 'definition') IS NOT DISTINCT FROM 'object'),
     CONSTRAINT project_template_release_source_config_pair CHECK (((source_project_id IS NULL) = (source_project_config_revision IS NULL))),
     CONSTRAINT project_template_revisions_description_check CHECK ((length(description) <= 500)),
     CONSTRAINT project_template_revisions_draft_revision_check CHECK ((draft_revision > 0)),
@@ -2630,12 +2626,11 @@ CREATE TABLE project_templates (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     space_id text NOT NULL,
     current_revision bigint,
-    space_authored boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     lifecycle_revision bigint DEFAULT 1 NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
-    CONSTRAINT project_template_definition_source_check CHECK ((jsonb_typeof((snapshot -> 'definition'::text)) = 'object'::text)),
+    CONSTRAINT project_template_definition_check CHECK (jsonb_typeof(snapshot -> 'definition') IS NOT DISTINCT FROM 'object'),
     CONSTRAINT project_template_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT project_template_tombstone_complete CHECK (((deleted_at IS NULL) = (deleted_by_member_id IS NULL))),
     CONSTRAINT project_templates_current_revision_check CHECK ((current_revision > 0)),
@@ -2978,7 +2973,7 @@ CREATE TABLE record_workflow_migrations (
     record_revision bigint NOT NULL,
     source_config_revision bigint NOT NULL,
     target_config_revision bigint NOT NULL,
-    source_workflow_id text,
+    source_workflow_id text NOT NULL,
     target_workflow_id text NOT NULL,
     source_status_id text NOT NULL,
     target_status_id text NOT NULL,
@@ -3004,14 +2999,10 @@ CREATE TABLE records (
     planned_start_date date,
     planned_due_date date,
     estimate_minutes integer,
-    flow_key text,
+    flow_key text NOT NULL,
     created_by_member_id text,
     flow_revision_override bigint,
-    flow_config_revision bigint GENERATED ALWAYS AS (
-CASE
-    WHEN (flow_key IS NOT NULL) THEN COALESCE(flow_revision_override, config_revision)
-    ELSE NULL::bigint
-END) STORED,
+    flow_config_revision bigint GENERATED ALWAYS AS (COALESCE(flow_revision_override, config_revision)) STORED NOT NULL,
     business_line_id text,
     business_line_space_id text,
     inactive_role_ids jsonb,
@@ -3028,7 +3019,6 @@ END) STORED,
     CONSTRAINT records_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT records_business_line_columns_match CHECK (((business_line_id IS NULL) = (business_line_space_id IS NULL))),
     CONSTRAINT records_collection_position_check CHECK ((collection_position > 0)),
-    CONSTRAINT records_flow_revision_override_requires_pin CHECK (((flow_revision_override IS NULL) OR (flow_key IS NOT NULL))),
     CONSTRAINT records_id_uuid_version CHECK ((NOT (uuid_extract_version(id) IS DISTINCT FROM (7)::smallint))),
     CONSTRAINT records_inactive_role_ids_check CHECK (((inactive_role_ids IS NULL) OR ((jsonb_typeof(inactive_role_ids) = 'array'::text) AND (jsonb_array_length(inactive_role_ids) <= 80) AND (NOT jsonb_path_exists(inactive_role_ids, '$[*]?(@.type() != "string")'::jsonpath))))),
     CONSTRAINT records_number_series_pair CHECK ((((number_series_id IS NULL) = (record_number IS NULL)) AND ((record_number IS NULL) OR (record_number > 0)))),
@@ -3925,9 +3915,6 @@ ALTER TABLE ONLY panorama_views
 
 ALTER TABLE ONLY panorama_workload_view_pins
     ADD CONSTRAINT panorama_workload_view_pins_pkey PRIMARY KEY (tenant_id, member_id, view_id);
-CREATE INDEX project_config_revisions_definition_versions ON project_config_revisions (tenant_id, project_id, revision)
-    WHERE (revision = 1 OR definition_draft_revision IS NOT NULL);
-
 
 ALTER TABLE ONLY project_attachments
     ADD CONSTRAINT project_attachments_pkey PRIMARY KEY (tenant_id, project_id, id);
@@ -3937,6 +3924,9 @@ ALTER TABLE ONLY project_config_revisions
 
 ALTER TABLE ONLY project_config_revisions
     ADD CONSTRAINT project_config_revisions_definition_draft_key UNIQUE (tenant_id, project_id, definition_draft_revision);
+
+CREATE INDEX project_config_revisions_definition_versions ON project_config_revisions (tenant_id, project_id, revision)
+    WHERE (revision = 1 OR definition_draft_revision IS NOT NULL);
 
 ALTER TABLE ONLY project_creation_idempotency
     ADD CONSTRAINT project_creation_idempotency_pkey PRIMARY KEY (tenant_id, member_id, key);

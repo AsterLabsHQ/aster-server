@@ -18,7 +18,7 @@
 
 | type | 提交条件 | data |
 |---|---|---|
-| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `schedule`、`businessLineId`、`displayCode`。基于空间版本的工作项包含 `spaceReleaseRevision`，使用已配置流程时包含 `workflowId` |
+| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId` |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
 | `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |
@@ -26,12 +26,12 @@
 | `work_item.status_changed` | 状态变化 | `previousStatus`、`status` |
 | `work_item.roles_changed` | 实例角色指派变化，包括从节点修改指定联动角色的人选 | `roleIds`。客户订阅按工作项可见权限接收变更角色 ID 和工作项修订。成员明细由工作项接口按权限返回 |
 | `work_item.role_appearance_changed` | 活跃工作项启用或停用流程角色 | `activatedRoleIds`、`deactivatedRoleIds`。两项均为数组，随工作项修订提交，客户应用按工作项可见权限订阅 |
-| `work_item.node_activated` | 有效节点轮次实际进入进行中，包括前置完成或依赖变更后自动激活。跨项目后台唤醒产生的事件在内部以系统身份记录，客户投影省略操作者 | `nodeId`、`attempt`、`workflowId` 和定义来源 |
-| `work_item.node_confirmed` | 负责人提交本轮确认，或在整体结论未通过时修改个人结论 | `nodeId`、`attempt`、`workflowId`、`completed` 和定义来源。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见不进入事件正文，通过节点流接口读取 |
-| `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds` 和定义来源。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
+| `work_item.node_activated` | 有效节点轮次实际进入进行中，包括前置完成或依赖变更后自动激活。跨项目后台唤醒产生的事件在内部以系统身份记录，客户投影省略操作者 | `nodeId`、`attempt`、`workflowId` |
+| `work_item.node_confirmed` | 负责人提交本轮确认，或在整体结论未通过时修改个人结论 | `nodeId`、`attempt`、`workflowId`、`completed`。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见正文留在受限的节点和工作项历史中 |
+| `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds`。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
-| `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status` 和定义来源 |
-| `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt` 和定义来源。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
+| `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status` |
+| `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId`、`workflowId`，以及创建或触发变更的工作项修订。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
 | `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null` |
@@ -42,14 +42,12 @@
 | `work_item.deleted` | 有删除权限的成员将工作项移入回收站 | `deletedAt`、工作项 ID 与新修订，符合应用可见条件时可订阅 |
 | `work_item.recovered` | 有恢复权限的成员从回收站恢复工作项 | `previousDeletedAt`、工作项 ID 与新修订，符合应用可见条件时可订阅 |
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |
-| `project.created` | 从空白、项目模板或空间发布版本创建项目 | `spaceId`。模板和空白路径包含 `templateId`，自定义模板路径记录实际采用的 `templateRevision`。采用空间发布版本的路径包含 `spaceReleaseRevision`。选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。映射明细保存在项目作用域的关系表。 |
+| `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |
 | `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |
 | `project.cross_project_date_rule_bindings_updated` | 项目管理员改动跨项目日期规则默认绑定 | `revision`、`bindingCount`，供内部 outbox 使用 |
-| `project.space_release_adopted` | 项目初次选择或切换所属空间的发布版本 | `spaceId`、`spaceReleaseRevision`、`projectRevision`，已有来源版本时包含 `previousSpaceReleaseRevision` |
 | `project.template_created` | 从已发布的配置保存模板，事件归属来源项目 | `templateId`、`configRevision`，空间模板附带 `spaceId` 和版本来源 |
-| `project.template_published` | 将模板草稿发布为不可变版本，事件归属来源项目 | `templateId`、`templateRevision`、`draftRevision`，空间模板附带 `spaceId` 和版本来源 |
 | `project.member_added` | 组织成员加入项目 | `memberId`、`role` |
 | `project.member_role_changed` | 成员的项目角色变化 | `memberId`、`previousRole`、`role` |
 | `project.member_removed` | 成员移出项目 | `memberId`、`previousRole` |
@@ -72,9 +70,9 @@
 
 角色停用和人员清除在同一工作项修订提交。成员仍通过其他角色有确认资格时，其活动节点确认保留。撤销活动确认时在同一事务发出 `work_item.node_confirmations_revoked`。角色启停公开事件只携带角色 ID。
 
-项目创建时直接选择发布版本或使用固定该版本的模板，创建和采用事件在同一事务提交。同一幂等键和参数的项目创建请求只在首次成功时写入这些事件。再次采用当前版本沿用已提交的配置修订。字段值通过受控的工作项和审计接口读取。角色事件使用角色定义 ID，具体指派通过工作项读取。
+项目创建时保存首个项目配置修订。使用模板时，同一事务复制所选版本的配置。相同幂等键和参数只在首次成功时写入创建事件。
 
-显式发布同一模板草稿修订时，只在首次成功提交时写入模板发布事件。直接保存并发布第 1 版沿用 `project.template_created`。模板事件用于项目审计和内部 outbox，客户订阅事件以公开目录为准。
+从项目直接另存并发布首版时，来源项目记录 `project.template_created`。每次模板发布由模板所属空间记录 `space.project_template_published`。重试同一草稿修订沿用已发布版本和事件。客户订阅事件以公开目录为准。
 
 从项目定义历史版本恢复为草稿时写入内部事件 `project.definition_draft_restored`。资源类型为 `project_definition_draft`，资源 ID 为项目 ID。数据包含历史来源 `sourceDefinitionRevision`、新 `draftRevision` 和当前 `baseProjectRevision`。草稿与审计和 outbox 同事务提交。通过普通发布流程提交后，发布审计附带 `restoredFromRevision`，客户从 `project.config_published` 读取配置 `revision`。 [项目定义版本历史](../../docs/technical-design.md#项目与模板的配置归属)
 
@@ -84,7 +82,7 @@
 
 节点轮次由工作项 ID、节点 ID 和轮次号定位。会签的每笔新增确认独立记录。最后一票可在同一次修订中产生节点完成、后继节点到达和工作项状态变化。退回后的新轮次产生独立到达事件。工作项历史按项目成员访问权限提供退回原因与表单变更，outbox 提供流程、轮次和变更标识。
 
-工作项的创建、流程迁移和节点事件按其固定的定义来源填充版本。引用空间版本时提供 `spaceReleaseRevision`。采用独立模板定义时提供 `definitionTemplateId` 和 `definitionTemplateRevision`。使用项目自有定义时提供 `definitionProjectRevision`，信封中的 `project_id` 即定义所属项目。这些版本字段按公开事件目录投影。发布项目自有定义时，`project.config_published` 仍向客户提供项目配置 `revision`。内部审计同时保留发布的 `definitionProjectRevision`。
+工作项流程和节点事件使用其固定流程。项目配置发布通过 `project.config_published` 告知客户当前 `revision`。
 
 共享视图事件通过资源修订号追踪变更，事件仅包含视图 ID。个人视图的内容和变更只供本人使用。套用任务模板时，每条任务产生自己的 `work_item.created` 事件，批次事件、依赖和任务在同一事务写入，等价重试沿用原批次。
 
@@ -118,31 +116,31 @@
 
 `GET /open/v1/event-types` 列出可订阅的类型和公开数据字段。补拉与投递共用该投影，提供稳定 ID、修订号、状态及轮次等元数据。成员操作者只返回种类，应用操作者返回应用和安装 ID。原始自定义字段值、标题、排期、成员指派和退回原因通过对应的受控业务接口或审计查阅。
 
-`project.config_published` 的公开数据为 `revision`，`project.space_release_adopted` 的公开数据为 `projectRevision`。两类信号的资源均为 `project_config`，资源 ID 是项目 ID，资源修订号对应数据中的项目配置修订。应用使用项目授权和 `events:read` 获取这些信号，再用项目授权和 `work_items:read` 调用 `GET /open/v1/projects/{projectId}/record-schema` 刷新定义。以已返回的配置修订作为刷新进度，较早到达的信号可跳过。旧的内部配置事件按原来状态保留。
+`project.config_published` 的公开数据为 `revision`。资源类型是 `project_config`，资源 ID 为项目 ID。应用使用项目授权和 `events:read` 获取信号，再用项目授权和 `work_items:read` 调用 `GET /open/v1/projects/{projectId}/record-schema` 刷新定义。客户端可用已读取的配置修订比较到达的信号。
 
-工作项类型启停沿用项目配置发布信号。应用刷新记录定义后，使用可读类型上的 `disabled` 控制新建入口。停用类型的现有工作项和关系仍按项目授权返回。空间发布版本后，项目在采用时才产生对应的项目事件。
+工作项类型启停沿用项目配置发布信号。应用刷新记录定义后，使用可读类型上的 `disabled` 控制新建入口。停用类型的现有工作项和关系仍按项目授权返回。
 
 `work_item.linked` 和 `work_item.unlinked` 的公开数据为 `relationId`、`sourceId`、`targetId`。资源类型为 `record_link`，同一条关系边在建立和解除时使用同一个资源 ID。事件要求两端是应用可见的活动工作项，目标分类字段可公开读取。提交时生成的公开快照在补拉和推送时继续按当前权限过滤。收到信号后可读取当前关联，Webhook 接收端可按 `event_id` 去重。
 
 单值关联替换在同一事务内依次产生旧边的 `work_item.unlinked` 和新边的 `work_item.linked`。补拉按项目内提交顺序返回符合权限条件的事件。Webhook 可能乱序，接收端可按事件重新读取该工作项的当前关联。
 
-跨空间申请、接受和撤销分别产生内部 `space.cross_space_relation_proposed`、`space.cross_space_relation_accepted` 和 `space.cross_space_relation_revoked`，两侧各有一条空间审计和 outbox。资源 `cross_space_relation` 带关系 ID 与修订，数据包含 `relationId`、`state`、`revision` 和 `initiatedHere`。
+跨空间申请、接受和撤销分别产生内部 `project.cross_space_relation_proposed`、`project.cross_space_relation_accepted` 和 `project.cross_space_relation_revoked`，两端项目分别写入审计和 outbox。资源 `cross_space_relation` 带关系 ID 与修订，数据包含 `relationId`、`state`、`revision` 和 `initiatedHere`。
 
-跨空间联动配置发生变化时，两侧各有一条内部空间审计和 outbox。来源授权事件为 `space.cross_space_sync_grant_updated`，接收映射事件为 `space.cross_space_sync_rule_updated`。数据包含 `relationId`、`direction`、`revision`、`enabled` 和 `initiatedHere`。字段列表、映射和业务值遵循各自的读取权限。
+跨空间联动配置发生变化时，两端项目分别写入内部审计和 outbox。来源授权事件为 `project.cross_space_sync_grant_updated`，接收映射事件为 `project.cross_space_sync_rule_updated`。数据包含 `relationId`、`direction`、`revision`、`enabled` 和 `initiatedHere`。字段列表、映射和业务值遵循各自的读取权限。
 
 跨空间字段联动写回目标工作项时，沿用客户事件 `work_item.updated`。客户投影只有目标项目中可读的变更字段标识，内部任务 ID、来源工作项和字段值留在私有链路。目标动态以系统身份记录变更，写入仍受当前字段权限和订阅投影限制。字段联动和基于事件的项目自动化互相排除生成的工作项变更，防止反向规则循环触发。
 
-跨空间流程自动推进复用目标项目的客户事件 `work_item.status_changed`。公开数据仍为 `previousStatus` 与 `status`，内部任务 ID 和来源资源留在私有审计链路。流程授权及接收规则变更分别写入双方的内部空间审计和 outbox，公开订阅目录沿用现有工作项事件。[OpenAPI](./openapi.yaml)
+跨空间流程自动推进复用目标项目的客户事件 `work_item.status_changed`。公开数据仍为 `previousStatus` 与 `status`，内部任务 ID 和来源资源留在私有审计链路。流程授权及接收规则变更分别写入两端项目的内部审计和 outbox，公开订阅目录沿用现有工作项事件。[OpenAPI](./openapi.yaml)
 
-跨空间节点同步的授权和接收规则变更分别使用 `space.cross_space_node_sync_grant_updated` 和 `space.cross_space_node_sync_rules_updated` 写入双方空间的内部审计和 outbox。事件只记录关系、方向、修订、启用状态和操作发起侧。节点映射与授权清单通过空间管理员接口查询。[OpenAPI](./openapi.yaml)
+跨空间节点同步的授权和接收规则变更分别使用 `project.cross_space_node_sync_grant_updated` 和 `project.cross_space_node_sync_rules_updated` 写入两端项目的内部审计和 outbox。事件只记录关系、方向、修订、启用状态和操作发起侧。节点映射与授权清单通过空间管理员接口查询。[OpenAPI](./openapi.yaml)
 
 节点同步写回负责人时，独立指派发出 `work_item.node_assignees_changed`，联动角色发出 `work_item.roles_changed`。排期变更沿用内部 `work_item.plan_updated`。客户订阅使用目标工作项的现有权限过滤，只投影目标节点或角色标识及工作项修订。执行回执的类型为 `node_sync`，内部任务和来源数据留在审计链路。[OpenAPI](./openapi.yaml)
 
 自动节点完成复用目标项目的 `work_item.node_completed`。同一事务也记录由本轮完成产生的后继 `work_item.node_activated` 和实际发生的 `work_item.status_changed`。公开事件使用目标工作项和当前订阅权限。系统任务与来源信息留在审计链路，人工确认事件只在成员实际确认时产生。[OpenAPI](./openapi.yaml)
 
-客户可订阅 `work_item.cross_space_linked` 和 `work_item.cross_space_unlinked`。资源类型是 `cross_space_link`，数据仅含 `relationId`、`sourceProjectId`、`sourceRecordId`、`targetProjectId` 和 `targetRecordId`。同一次关联操作在两端项目各产生一个独立的 `event_id`，共享同一关联资源 ID。每端订阅按各自项目的顺序补拉。重复提交同一条已有边沿用原记录。空间授权撤销使用内部空间事件。[OpenAPI](./openapi.yaml)
+客户可订阅 `work_item.cross_space_linked` 和 `work_item.cross_space_unlinked`。资源类型是 `cross_space_link`，数据仅含 `relationId`、`sourceProjectId`、`sourceRecordId`、`targetProjectId` 和 `targetRecordId`。同一次关联操作在两端项目各产生一个独立的 `event_id`，共享同一关联资源 ID。每端订阅按各自项目的顺序补拉。重复提交同一条已有边沿用原记录。空间授权撤销记录项目内部事件。[OpenAPI](./openapi.yaml)
 
-关系绑定项目自有定义时，投影核对授权项目、工作项固定的定义来源和该项目当前生效的定义范围。补拉和 Webhook 同时复核两端应用授权和关系当前状态。兼容的项目自有定义仍按原有事件结构投影。 [项目端点授权](../../docs/technical-design.md#项目与模板的配置归属)
+补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../../docs/technical-design.md#项目与模板的配置归属)
 
 事件发生时，安装须具备 `events:read` 和两端项目授权。出队、补拉、发送前核验及重投均检查两端授权代次、关系状态、工作项可见性与实际采用的流程。以成员身份直接补拉还要求该成员本身属于两端项目。任一端项目权限移除后，重新授予会产生新代次，之前的事件继续不可见。新增权限和升级前仅内部可见的事件均无历史回填。用关联事件回查工作项时，应用还须具备相应的 `work_items:read` 权限。已发送的副本由接收端处理。[OpenAPI](./openapi.yaml)
 
@@ -156,9 +154,9 @@
 
 附件暂存仅建立项目内的上传记录。附件字段的绑定、解除或顺序变化随工作项提交，沿用工作项事件和字段投影。订阅方可根据资源修订号重新读取工作项，再按当前权限下载其中引用的文件。公开事件载荷只提供相应的工作项变更元数据。[OpenAPI](./openapi.yaml)
 
-工作项类型的操作权限随项目采用的空间版本生效，项目配置采用事件仍使用 `project.space_release_adopted`。工作项命令通过当前操作权限后才提交业务记录、审计和相应事件。
+工作项类型的操作权限随项目定义发布生效。工作项命令通过当前操作权限检查后，业务记录、审计和事件一起提交。
 
-补拉的 `hasMore` 只表示同一快照内还有可见事件。最后一页会把 `nextCursor` 推进到该快照的项目水位，即使本页没有可见事件。消费者每页处理完成后保存该游标。已经跳过的事件不会因后续权限放宽而从这个游标重放。补拉游标经过认证和加密，绑定订阅、授权代次、事件位置和该位置的事件 ID。第 172 号迁移启用新补拉游标。旧补拉游标返回 `400 invalid_cursor`，按新检查点重新对账。Webhook 投递历史游标沿用现有格式。
+补拉的 `hasMore` 只表示同一快照内还有可见事件。最后一页会把 `nextCursor` 推进到该快照的项目水位，即使本页没有可见事件。消费者每页处理完成后保存该游标。已经跳过的事件不会因后续权限放宽而从这个游标重放。补拉游标经过认证和加密，绑定订阅、授权代次、事件位置和该位置的事件 ID。
 
 需要从过期游标恢复时，先获取新的订阅检查点，再通过 `GET /open/v1/projects/{projectId}/records` 分页读取应用可见的活动工作项并核对本地记录。完成对账后从保存的检查点继续补拉，按资源修订号合并后续事件。
 
@@ -169,8 +167,6 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 从较早快照恢复后，接收端可能再次收到已确认的事件。接收端按订阅和 `event_id` 持久去重，验签后再确认已持久化的处理结果。该规则也涵盖升级前使用随机投递 ID、且投递行未进备份的历史事件。恢复对外投递前需恢复原签名主密钥并核对备份之后发生的撤权。 [恢复演练](../../docs/recovery-drill.md)
 
 ## 空间配置事件
-
-`space.config_published` 使用租户和空间作用域，与配置版本、空间审计及空间 outbox 在同一事务写入。事件信封以 `space_id` 标识空间，数据包含发布 `revision`。读取配置快照需通过空间成员授权。重试已发布的草稿版本返回原版本，沿用原事件 ID。旧的 `project.created` 事件可能没有 `spaceId`。
 
 `space.settings_updated` 记录空间资料或节点延期设置的有效变更。资源类型为 `space_settings`，资源 ID 为所属空间 ID。数据含独立的设置 `revision` 与按固定顺序排列的 `changedFields`，字段名沿用 OpenAPI 命名。数据值可用空间成员身份读取，变更前后快照保存在空间审计。设置、审计和内部 outbox 同事务提交。相同内容且修订匹配时沿用当前修订。项目订阅的事件目录维持项目作用域。
 
@@ -190,9 +186,7 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 
 共享全景图表新增、修改、移入回收站和恢复时写入内部 `space.panorama_metric_chart_created`、`space.panorama_metric_chart_updated`、`space.panorama_metric_chart_deleted` 和 `space.panorama_metric_chart_restored`。资源为 `panorama_metric_chart`，数据只包含 `chartId`、`viewId` 和本次变更后的图表 `revision`。图表变更与审计及 outbox 同事务提交。图表中的筛选、维度、指标和查询结果通过各自的授权接口读取。
 
-`space.config_copied` 是新空间的内部事件。资源类型为 `space_configuration_draft`，数据包含 `sourceSpaceId`、`sourceReleaseRevision` 和目标 `draftRevision`。事件与目标空间、成员、草稿及来源记录同事务提交。等价重试返回原目标，沿用原事件 ID。目标管理员显式发布时产生独立的 `space.config_published`。
-
-`space.project_template_published` 记录空间管理的项目模板发布，涵盖空间管理员直接编写的模板，以及通过 `independentDefinitions: true` 从项目正式另存的独立模板。资源为 `project_template`，数据包含 `templateId`、`spaceId`、模板及草稿修订号。独立定义模板附带 `independentDefinitions: true`，引用空间版本的模板附带 `spaceReleaseRevision`。另存来源由模板版本记录，并受项目管理权限保护。模板版本、空间审计和 outbox 同事务提交，重试已发布草稿沿用原版本和事件。兼容的项目归属草稿在发布时继续记录 `project.template_published`。
+`space.project_template_published` 记录模板所属空间发布的不可变版本。资源为 `project_template`，数据包含 `templateId`、`spaceId`、`templateRevision` 和 `draftRevision`。空间管理员凭模板所属空间的权限发布。采集来源由模板版本记录，来源元数据受项目权限保护。模板版本、空间审计和 outbox 同事务提交。
 
 `space.project_template_deleted` 和 `space.project_template_restored` 记录空间范围内的项目模板删除与恢复。资源为 `project_template_lifecycle`，数据包含 `templateId` 和 `lifecycleRevision`。生命周期修订独立于草稿和发布修订。空间审计和内部 outbox 随模板状态同事务写入，管理员可在空间配置审计中按事件类型和资源查询。客户项目订阅仍使用公开项目事件目录。
 
@@ -202,17 +196,9 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 
 `space.project_template_draft_derived` 记录空间管理员从确切发布版本创建独立模板草稿。资源为新建的 `project_template`，数据记录新模板、空间、草稿修订以及 `sourceTemplateId` 和 `sourceTemplateRevision`。模板草稿、空间审计和内部 outbox 同事务提交。客户项目订阅使用公开项目事件目录。
 
-`space.project_template_copied` 是目标空间的内部事件。资源为目标 `project_template`，数据记录目标及来源的空间 ID、模板 ID 和模板版本。来源为独立模板时附带 `sourceIndependentDefinitions: true`，引用空间版本时附带 `sourceSpaceReleaseRevision`。`space.config_published`、`space.project_template_published` 和复制来源事件与同一次建空间事务提交。幂等重试沿用原事件。客户项目订阅继续使用公开项目事件目录。
+`space.project_template_components_imported` 记录模板草稿导入组件。资源为 `project_template_draft`。数据包含目标 `templateId`、`draftRevision`、来源 `sourceSpaceId`、`sourceTemplateId`、`sourceTemplateRevision`，以及 `added` 组件的 `kind`、`sourceId` 和 `targetId`。草稿、审计和 outbox 同事务提交。
 
-`space.config_template_imported` 是已有目标空间的内部事件。资源为 `space_configuration_draft`，数据包含来源空间 ID、来源模板 ID 及版本、目标草稿修订和新增组件的种类与标识。与复制事件一样，来源用 `sourceIndependentDefinitions` 或 `sourceSpaceReleaseRevision` 表达。事件、审计和草稿在同一事务写入。预览及全量等价复用沿用当前修订，发布时产生 `space.config_published`。
-
-`space.project_template_components_imported` 是独立模板草稿的内部空间事件，资源为 `project_template_draft`。数据包含目标 `templateId`、`draftRevision`、来源 `sourceSpaceId`、`sourceTemplateId`、`sourceTemplateRevision`、`sourceIndependentDefinitions` 或 `sourceSpaceReleaseRevision`，以及 `added` 组件的 `kind`、`sourceId` 和 `targetId`。草稿、审计和 outbox 原子写入。预览及全量等价复用沿用当前修订，模板发布另产生 `space.project_template_published`。
-
-`space.template_sync_linked`、`space.template_sync_applied`、`space.template_sync_blocked` 和 `space.template_sync_detached` 是目标空间的内部事件。创建和解除记录操作成员。自动同步使用 `actor.kind=system` 和 `actor.spaceTemplateSyncLinkId`，记录处理的来源模板发布版本与目标草稿修订。使用独立来源时，事件附带 `sourceIndependentDefinitions: true`。自动发布时同一事务写入 `space.config_published`。客户项目订阅继续使用公开项目事件目录。
-
-`project.template_upgraded` 记录项目选择性模板升级。内部审计与 outbox 数据含模板标识、目标模板版本、项目配置修订、所选范围、范围升级前后的基准版本和显式冲突决策。客户订阅沿用 `project.config_published` 获取新配置修订。空间发布版本发生变更时，同批产生 `project.space_release_adopted`。
-
-`work_item.workflow_migrated` 每条实际迁移的工作项写入一条。内部审计记录批次、迁移凭证、来源和目标版本、节点与角色对应关系。客户订阅按当前工作项权限投影，仅返回当前流程和版本以及前后状态。标记新增节点完成或沿用历史完成记录归入迁移事件，成员审批事件由日常节点操作产生。
+`work_item.workflow_migrated` 每条实际迁移的工作项写入一条。内部审计记录批次、迁移凭证、来源和目标版本、节点与角色对应关系。客户订阅按当前工作项权限投影，包含当前流程和前后状态。标记新增节点完成或沿用历史完成记录归入迁移事件，成员审批事件由日常节点操作产生。
 
 ## 租户权限组审计
 

@@ -34,24 +34,11 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		t.Fatalf("first template release lost its portable automation: %+v", first.Configuration.AutomationTemplates)
 	}
 
-	create := store.CreateProjectInput{Name: "显式采用自动化的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision}
-	defaultPreview, err := previewProjectInOwnSpace(repo, ctx, owner, create)
-	must(t, err)
-	if !defaultPreview.CanCreate || defaultPreview.Summary.AutomationTemplates != 0 {
-		t.Fatalf("legacy creation unexpectedly included automation: %+v", defaultPreview)
-	}
-	defaultProject, err := createProjectInOwnSpace(repo, ctx, owner, create)
-	must(t, err)
-	defaultConfig, err := repo.Config(ctx, owner, defaultProject.ID)
-	must(t, err)
-	if len(defaultConfig.AutomationTemplates) != 0 {
-		t.Fatal("legacy creation carried an automation template")
-	}
-	sections := []string{"automationTemplates"}
-	create.Name, create.TemplateParts = "带有待启用规则的项目", &sections
+	create := store.CreateProjectInput{Name: "带有待启用规则的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision}
 	preview, err := previewProjectInOwnSpace(repo, ctx, owner, create)
 	must(t, err)
-	if !preview.CanCreate || preview.Summary.AutomationTemplates != 1 || !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
+	if !preview.CanCreate || preview.Summary.AutomationTemplates != 1 || preview.TemplateParts == nil ||
+		!slices.Contains(*preview.TemplateParts, "automationTemplates") || !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "project_creation_automation_binding_pending"
 	}) {
 		t.Fatalf("creation preview missed the pending executor: %+v", preview)
@@ -68,6 +55,15 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 	must(t, err)
 	if len(config.AutomationTemplates) != 1 || config.AutomationTemplates[0].Name != presets[0].Name {
 		t.Fatalf("creation lost the portable rule: %+v", config.AutomationTemplates)
+	}
+	sections := []string{"modules"}
+	create.Name, create.TemplateParts, create.PreviewHash = "仅复制模块的项目", &sections, ""
+	partialProject, err := repo.CreateProject(ctx, owner, create)
+	must(t, err)
+	partialConfig, err := repo.Config(ctx, owner, partialProject.ID)
+	must(t, err)
+	if len(partialConfig.AutomationTemplates) != 0 {
+		t.Fatalf("partial selection copied automation: %+v", partialConfig.AutomationTemplates)
 	}
 	config.AutomationTemplates = nil
 	preserved, err := repo.PublishConfig(ctx, owner, project.ID, projectContent(config))

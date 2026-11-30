@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"slices"
 )
 
@@ -135,10 +134,6 @@ func viewWorkflowStatuses(definition *SpaceConfiguration) map[string]map[string]
 }
 
 func historicalViewStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string) (map[string]map[string]bool, error) {
-	legacyStatuses, err := json.Marshal(defaultWorkflow().Statuses)
-	if err != nil {
-		return nil, err
-	}
 	type statusRef struct{ typeID, statusID string }
 	items, err := queryRows(ctx, tx, func(row scanner) (statusRef, error) {
 		var ref statusRef
@@ -146,19 +141,13 @@ func historicalViewStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID
 		return ref, err
 	}, `SELECT DISTINCT pinned.type_id, status->>'id'
 		FROM (
-			SELECT DISTINCT type_id, config_revision, flow_config_revision, flow_key FROM records
+			SELECT DISTINCT type_id, flow_config_revision, flow_key FROM records
 			WHERE tenant_id = $1 AND project_id = $2 AND type_id = ANY($3::text[]) AND archived_at IS NULL
 		) pinned
-		JOIN project_config_revisions cfg
-			ON (cfg.tenant_id, cfg.project_id, cfg.revision) = ($1, $2, pinned.config_revision)
-		LEFT JOIN project_record_flows actual ON (actual.tenant_id, actual.project_id, actual.config_revision, actual.type_id, actual.flow_key)
+		JOIN project_record_flows actual ON (actual.tenant_id, actual.project_id, actual.config_revision, actual.type_id, actual.flow_key)
 			= ($1, $2, pinned.flow_config_revision, pinned.type_id, pinned.flow_key)
-		LEFT JOIN LATERAL (
-			SELECT kind.value->'workflow'->'statuses' AS statuses FROM jsonb_array_elements(cfg.snapshot->'types') kind
-			WHERE kind.value->>'id' = pinned.type_id
-		) workflow ON true
-		CROSS JOIN LATERAL jsonb_array_elements(COALESCE(actual.snapshot->'statuses', workflow.statuses, $4::jsonb)) status`,
-		tenantID, projectID, typeIDs, string(legacyStatuses))
+		CROSS JOIN LATERAL jsonb_array_elements(actual.snapshot->'statuses') status`,
+		tenantID, projectID, typeIDs)
 	if err != nil {
 		return nil, err
 	}

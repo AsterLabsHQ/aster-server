@@ -165,8 +165,11 @@ func exerciseRecordLinkPages(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	}
 	other := createLinkTestProject(t, repo, admin, "相同关联标识的隔离项目")
 	// IDs are local to the project. Make only the cursor's project differ.
-	_, err = db.ExecContext(ctx, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision)
-		VALUES ($1,$2,$3,'bug','其他项目同一标识','open',1)`, admin.TenantID, other.ID, anchor.ID)
+	peer, err := repo.CreateRecord(ctx, admin, other.ID, store.CreateRecordInput{TypeID: "bug", Title: "为隔离项目生成流程快照"}, "")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
+		SELECT tenant_id,project_id,$3,type_id,'其他项目同一标识',status,config_revision,flow_key FROM records
+		WHERE (tenant_id,project_id,id)=($1,$2,$4)`, admin.TenantID, other.ID, anchor.ID, peer.ID)
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, app, other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")

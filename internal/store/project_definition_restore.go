@@ -19,7 +19,7 @@ func (s *Store) RestoreProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionDraft{}, err
 	}
 	defer tx.Rollback()
-	current, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	current, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return ProjectDefinitionDraft{}, err
 	}

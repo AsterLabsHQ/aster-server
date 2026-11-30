@@ -140,12 +140,18 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 }
 
 func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, input CreateProjectInput, write bool) (projectCreationPlan, error) {
-	if _, err := spaceAccess(ctx, tx, actor, input.SpaceID, write); err != nil {
+	space, err := spaceAccess(ctx, tx, actor, input.SpaceID, write)
+	if err != nil {
 		return projectCreationPlan{}, err
 	}
 	source, err := loadProjectTemplate(ctx, tx, actor, input)
 	if err != nil {
 		return projectCreationPlan{}, err
+	}
+	if source.revision > 0 && space.Role != "admin" {
+		if err := authorizeProjectTemplateUse(ctx, tx, actor, input, source.contents, write); err != nil {
+			return projectCreationPlan{}, err
+		}
 	}
 	plan := projectCreationPlan{config: source.contents.config, definition: &source.contents.definition, templateRevision: source.revision}
 	plan.sharedViews = selectProjectTemplateParts(&plan.config, source.contents.views, input.TemplateParts)
@@ -175,6 +181,39 @@ func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, in
 	config.Revision = 1
 	plan.config = config
 	return plan, nil
+}
+
+// The creator becomes a project administrator who can read everything copied
+// into the project. A space member can instantiate only content their template
+// release projection already allows them to see.
+func authorizeProjectTemplateUse(ctx context.Context, tx *sql.Tx, actor Principal, input CreateProjectInput, contents projectTemplateContents, write bool) error {
+	if write {
+		groupIDs := projectCreationGroupIDs(contents.config)
+		groupIDs = slices.AppendSeq(groupIDs, maps.Values(input.GroupMappings))
+		if len(groupIDs) > 0 {
+			if _, err := tx.ExecContext(ctx, `SELECT id FROM tenant_permission_groups
+				WHERE tenant_id = $1 AND id = ANY($2::text[]) AND (space_id IS NULL OR space_id = $3)
+				ORDER BY id FOR SHARE`, actor.TenantID, groupIDs, input.SpaceID); err != nil {
+				return err
+			}
+		}
+	}
+	fullConfig, fullDefinition, fullViews := contents.preview(true)
+	config, definition, views := contents.preview(false)
+	visible := ProjectTemplateRelease{Configuration: config, SpaceConfiguration: definition, SharedViews: views}
+	if err := visible.filterMemberVisibility(ctx, tx, actor, input.SpaceID); err != nil {
+		return err
+	}
+	// Selecting sections may clear module references to omitted views.
+	fullConfig.Modules = slices.Clone(fullConfig.Modules)
+	visible.Configuration.Modules = slices.Clone(visible.Configuration.Modules)
+	fullViews = selectProjectTemplateParts(&fullConfig, fullViews, input.TemplateParts)
+	visible.SharedViews = selectProjectTemplateParts(&visible.Configuration, visible.SharedViews, input.TemplateParts)
+	if !sameDefinition(fullConfig, visible.Configuration) || !sameDefinition(fullDefinition, visible.SpaceConfiguration) ||
+		!sameDefinition(fullViews, visible.SharedViews) {
+		return &Error{Code: "project_template_full_use_forbidden", Message: "需要空间管理员权限才能复制此模板包含的受限配置", Status: 403}
+	}
+	return nil
 }
 
 func (s *Store) PreviewProjectCreation(ctx context.Context, actor Principal, input CreateProjectInput) (ProjectCreationPreview, error) {
@@ -211,7 +250,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 	if input.TemplateID != "" && input.TemplateID != "blank" {
 		preview.TemplateID = input.TemplateID
 		preview.TemplateRevision = max(plan.templateRevision, 1)
-		parts := []string{templatePartModules, templatePartSharedViews, templatePartTaskTemplates}
+		parts := []string{templatePartAutomationTemplates, templatePartModules, templatePartSharedViews, templatePartTaskTemplates}
 		if input.TemplateParts != nil {
 			parts = *input.TemplateParts
 		}

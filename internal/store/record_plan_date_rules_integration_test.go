@@ -127,11 +127,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 		t.Fatalf("authorized repair did not restore the pinned preset: %+v", repaired)
 	}
 
-	taskOnly := create("locked-task", "", "没有绑定流程的计划")
-	// Records created before workflow pinning can still have a null flow key.
-	_, err = db.ExecContext(ctx, `UPDATE records SET flow_key = NULL
-		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, taskOnly.ID)
-	must(t, err)
+	taskOnly := create("locked-task", "", "默认状态流程的任务计划")
 	first := create("locked-task", taskOnly.ID, "前置任务")
 	second := create("locked-task", taskOnly.ID, "后续任务")
 	taskRules := []store.RecordPlanDateRule{{

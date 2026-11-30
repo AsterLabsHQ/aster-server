@@ -30,8 +30,6 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 		addProjectAuditRevisions(details, recorded, "sourceDefinitionRevision", "draftRevision", "baseProjectRevision")
 	case "project.template_created":
 		addProjectAuditRevisions(details, recorded, "configRevision")
-	case "project.template_published":
-		addProjectAuditRevisions(details, recorded, "templateRevision", "draftRevision")
 	case "project.cross_space_relation_proposed", "project.cross_space_relation_accepted", "project.cross_space_relation_revoked":
 		projectSpaceAuditFields(details, recorded, "relationId", "state", "revision", "initiatedHere")
 	case "project.cross_space_sync_grant_updated", "project.cross_space_sync_rule_updated",

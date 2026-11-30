@@ -265,6 +265,18 @@ func exerciseAuthorizedTemplatePreview(t *testing.T, repo *store.Store, admin, a
 	if slices.ContainsFunc(preview.Configuration.Types, containsShot) || len(preview.Configuration.TaskTemplates) != 0 {
 		t.Fatal("template preview exposed a restricted type or its task presets")
 	}
+	create := store.CreateProjectInput{Name: "从受限模板建项", SpaceID: spaceID, TemplateID: saved.ID, TemplateRevision: saved.Revision}
+	_, err = repo.PreviewProjectCreation(ctx, denied, create)
+	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
+	_, err = repo.CreateProject(ctx, denied, create)
+	requireDomainError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
+	clone, err := repo.CreateProject(ctx, admin, create)
+	must(t, err)
+	cloneConfig, err := repo.Config(ctx, admin, clone.ID)
+	must(t, err)
+	if !slices.ContainsFunc(cloneConfig.Types, containsShot) || len(cloneConfig.TaskTemplates) != 1 {
+		t.Fatal("authorized template creation lost restricted type or task presets")
+	}
 	preview, err = repo.TemplateRelease(ctx, allowed, saved.ID, saved.Revision)
 	must(t, err)
 	if !slices.ContainsFunc(preview.Configuration.Types, containsShot) || len(preview.Configuration.TaskTemplates) != 1 {

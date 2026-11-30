@@ -3,10 +3,13 @@ package store_test
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"ones.local/backend/internal/store"
 )
@@ -57,6 +60,21 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	must(t, err)
 	if template.ID == "" || template.Revision != 0 || template.SpaceID != space.ID {
 		t.Fatalf("draft creation did not allocate an unpublished template: %+v", template)
+	}
+	for _, check := range []struct {
+		statement, constraint string
+	}{
+		{`UPDATE project_templates SET snapshot='{}' WHERE tenant_id=$1 AND id=$2`, "project_template_definition_check"},
+		{`UPDATE project_template_drafts SET snapshot='{}' WHERE tenant_id=$1 AND template_id=$2`, "project_template_draft_definition_check"},
+		{`INSERT INTO project_template_revisions (tenant_id,template_id,revision,name,description,space_id,snapshot)
+			SELECT tenant_id,id,1,name,description,space_id,'{}' FROM project_templates WHERE tenant_id=$1 AND id=$2`,
+			"project_template_release_definition_check"},
+	} {
+		_, err = db.ExecContext(ctx, check.statement, owner.TenantID, template.ID)
+		var violation *pgconn.PgError
+		if !errors.As(err, &violation) || violation.Code != "23514" || violation.ConstraintName != check.constraint {
+			t.Fatalf("missing template definition was not rejected by %s: %v", check.constraint, err)
+		}
 	}
 	draft, err := repo.TemplateDraft(ctx, owner, template.ID)
 	must(t, err)
@@ -121,11 +139,8 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.TemplateRelease(ctx, foreign, template.ID, first.Revision)
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	memberProject, err := repo.CreateProject(ctx, spaceMember, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID, TemplateID: template.ID})
-	must(t, err)
-	if memberProject.SpaceID != space.ID {
-		t.Fatalf("space member could not create a project from the space template: %+v", memberProject)
-	}
+	_, err = repo.CreateProject(ctx, spaceMember, store.CreateProjectInput{Name: "空间成员建项", SpaceID: space.ID, TemplateID: template.ID})
+	requireSpaceError(t, err, http.StatusForbidden, "project_template_full_use_forbidden")
 
 	latestRequest := store.CreateProjectInput{Name: "发布当时采用首版", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-lifecycle-v1"}
 	create := func(input store.CreateProjectInput) store.Project {
@@ -152,8 +167,13 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		t.Fatalf("recapture did not preserve the stable identity and updated draft: %+v", nextDraft)
 	}
 	assertListed(owner, 1, first.Name)
-	_, err = repo.PublishTemplateDraft(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
-	requireSpaceError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.DeleteProject(ctx, owner, secondSource.ID, secondSource.LifecycleRevision)
+	must(t, err)
+	ready, err := repo.ValidateTemplateDraftPublication(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
+	must(t, err)
+	if !ready.CanPublish {
+		t.Fatalf("source lifecycle affected publication readiness: %+v", ready)
+	}
 
 	type publication struct {
 		release store.ProjectTemplateRelease
@@ -164,7 +184,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	for range 2 {
 		go func() {
 			<-start
-			release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, nextDraft.DraftRevision)
+			release, err := repo.PublishTemplateDraft(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
 			publications <- publication{release, err}
 		}()
 	}
@@ -181,7 +201,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	requireSpaceError(t, staleErr, http.StatusConflict, "stale_template_draft")
 	second := firstCall.release
 	if !reflect.DeepEqual(second, secondCall.release) || second.ID != template.ID || second.Revision != 2 ||
-		len(second.SharedViews) != 1 || second.SharedViews[0].Name != secondView.Name {
+		len(second.SharedViews) != 1 || second.SharedViews[0].Name != secondView.Name || second.SourceProjectID != "" {
 		t.Fatalf("concurrent publication changed immutable results: %+v / %+v", firstCall, secondCall)
 	}
 	replayFirst, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
@@ -202,9 +222,9 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	}
 	var audit, outbox int
 	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND resource_id=$2 AND event_type='project.template_published'),
-		(SELECT count(*) FROM event_outbox WHERE tenant_id=$1 AND payload #>> '{resource,id}'=$2 AND event_type='project.template_published')`,
-		owner.TenantID, template.ID).Scan(&audit, &outbox))
+		(SELECT count(*) FROM space_audit_events WHERE (tenant_id,space_id,resource_id)=($1,$2,$3) AND event_type='space.project_template_published'),
+		(SELECT count(*) FROM space_event_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload #>> '{resource,id}'=$3 AND event_type='space.project_template_published')`,
+		owner.TenantID, space.ID, template.ID).Scan(&audit, &outbox))
 	if audit != 2 || outbox != 2 {
 		t.Fatalf("publication or retry wrote duplicate or missing events: audit=%d outbox=%d", audit, outbox)
 	}

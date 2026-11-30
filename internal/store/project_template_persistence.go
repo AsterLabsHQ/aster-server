@@ -73,31 +73,26 @@ func projectTemplateCaptureSourceVisible(ctx context.Context, tx *sql.Tx, actor 
 	return visible, err
 }
 
-type projectTemplateRoot struct {
-	Template
-	spaceAuthored bool
-}
-
-func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, templateID string, edit, lock bool) (projectTemplateRoot, error) {
+func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, templateID string, edit, lock bool) (Template, error) {
 	if lock {
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-			return projectTemplateRoot{}, err
+			return Template{}, err
 		}
 	}
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return projectTemplateRoot{}, err
+		return Template{}, err
 	}
-	query := `SELECT t.id, t.space_id, COALESCE(t.current_revision, 0), t.space_authored, t.lifecycle_revision
+	query := `SELECT t.id, t.space_id, COALESCE(t.current_revision, 0), t.lifecycle_revision
 		FROM project_templates t WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND ` + templateHomeActiveSQL + `
 		AND (` + templateVisibleToMember + `) AND t.id = $3`
 	if lock {
 		query += ` FOR UPDATE OF t`
 	}
-	var root projectTemplateRoot
+	var root Template
 	err := tx.QueryRowContext(ctx, query, actor.TenantID, actor.MemberID, templateID).
-		Scan(&root.ID, &root.SpaceID, &root.Revision, &root.spaceAuthored, &root.LifecycleRevision)
+		Scan(&root.ID, &root.SpaceID, &root.Revision, &root.LifecycleRevision)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !edit && root.Revision == 0) {
-		return projectTemplateRoot{}, missing("template_not_found", "模板不存在或无法访问")
+		return Template{}, missing("template_not_found", "模板不存在或无法访问")
 	}
 	if err != nil || !edit {
 		return root, err
@@ -106,9 +101,9 @@ func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, t
 	return root, err
 }
 
-func readProjectTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID string, root projectTemplateRoot) (projectTemplateDraftState, error) {
+func readProjectTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID string, root Template) (projectTemplateDraftState, error) {
 	result := projectTemplateDraftState{
-		ProjectTemplateDraftSummary: ProjectTemplateDraftSummary{Template: root.Template, SpaceAuthored: root.spaceAuthored},
+		ProjectTemplateDraftSummary: ProjectTemplateDraftSummary{Template: root},
 	}
 	err := tx.QueryRowContext(ctx, `SELECT draft_revision, COALESCE(source_project_id, ''), COALESCE(source_project_config_revision, 0), name, description,
 		snapshot FROM project_template_drafts WHERE tenant_id = $1 AND template_id = $2`, tenantID, root.ID).
@@ -123,21 +118,21 @@ func staleProjectTemplateDraft() error {
 	return conflict("stale_template_draft", "模板草稿已更新，请重新加载后再修改或发布")
 }
 
-func insertProjectTemplateDraft(ctx context.Context, tx *sql.Tx, actor Principal, template Template, contents projectTemplateContents, sourceProjectID string, spaceAuthored bool) (projectTemplateDraftState, error) {
+func insertProjectTemplateDraft(ctx context.Context, tx *sql.Tx, actor Principal, template Template, contents projectTemplateContents, sourceProjectID string) (projectTemplateDraftState, error) {
 	template.LifecycleRevision = 1
 	snapshot, err := contents.snapshot()
 	if err != nil {
 		return projectTemplateDraftState{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_templates
-		(tenant_id, id, name, description, created_by_member_id, snapshot, space_id, space_authored)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		actor.TenantID, template.ID, template.Name, template.Description, actor.MemberID, string(snapshot), template.SpaceID, spaceAuthored); err != nil {
+		(tenant_id, id, name, description, created_by_member_id, snapshot, space_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		actor.TenantID, template.ID, template.Name, template.Description, actor.MemberID, string(snapshot), template.SpaceID); err != nil {
 		return projectTemplateDraftState{}, err
 	}
 	draft := projectTemplateDraftState{
 		ProjectTemplateDraftSummary: ProjectTemplateDraftSummary{Template: template, DraftRevision: 1, ProjectID: sourceProjectID,
-			SourceProjectConfigRevision: contents.sourceProjectConfigRevision, SpaceAuthored: spaceAuthored},
+			SourceProjectConfigRevision: contents.sourceProjectConfigRevision},
 		snapshot: snapshot,
 	}
 	return draft, writeProjectTemplateDraft(ctx, tx, actor.TenantID, draft)
@@ -253,7 +248,6 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 		return ProjectTemplateRelease{}, err
 	}
 	includeRestricted := space.Role == "admin"
-	canManageModules := includeRestricted
 	stored, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND revision = $3`, actor.TenantID, templateID, revision))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectTemplateRelease{}, missing("template_release_not_found", "模板发布版本不存在或无法访问")
@@ -266,22 +260,24 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	scope := permissionGroupScope{spaceID: root.SpaceID}
 	if !includeRestricted {
-		groups, err := activePermissionGroupIDs(ctx, tx, actor, scope)
-		if err != nil {
-			return ProjectTemplateRelease{}, err
-		}
-		result.filterGroupRestrictedTypes(groups)
-	}
-	if !canManageModules {
-		result.Configuration.Modules, err = filterModuleVisibility(ctx, tx, actor, scope, result.Configuration.Modules)
-		if err != nil {
+		if err := result.filterMemberVisibility(ctx, tx, actor, root.SpaceID); err != nil {
 			return ProjectTemplateRelease{}, err
 		}
 	}
-	if err := stored.addCaptureSource(ctx, tx, actor, canManageModules, &result); err != nil {
+	if err := stored.addCaptureSource(ctx, tx, actor, includeRestricted, &result); err != nil {
 		return ProjectTemplateRelease{}, err
 	}
 	return result, tx.Commit()
+}
+
+func (preview *ProjectTemplateRelease) filterMemberVisibility(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) error {
+	scope := permissionGroupScope{spaceID: spaceID}
+	groups, err := activePermissionGroupIDs(ctx, tx, actor, scope)
+	if err != nil {
+		return err
+	}
+	preview.filterGroupRestrictedTypes(groups)
+	preview.Configuration.Modules, err = filterModuleVisibility(ctx, tx, actor, scope, preview.Configuration.Modules)
+	return err
 }

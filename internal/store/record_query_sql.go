@@ -199,21 +199,11 @@ func (query *recordQueryStatement) addAssignee(memberID string) {
 func (query *recordQueryStatement) statusCategory(category string) string {
 	// A record keeps the workflow with which it was created. The project may have
 	// since published another workflow or reused a status ID in a different category.
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
-	return `EXISTS (SELECT 1 FROM project_config_revisions config
-		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+	return `EXISTS (SELECT 1 FROM project_record_flows flow
+		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
+		WHERE (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-		CROSS JOIN LATERAL jsonb_array_elements(` + pinnedRecordStatusesSQL(query.bind(string(defaults))) + `) AS status_definition
-		WHERE (config.tenant_id, config.project_id, config.revision) = (r.tenant_id, r.project_id, r.config_revision)
 			AND status_definition->>'id' = r.status AND status_definition->>'category' = ` + query.bind(category) + `)`
-}
-
-// The aliases belong to queries joined to the record's pinned config and flow.
-func pinnedRecordStatusesSQL(defaults string) string {
-	return `COALESCE(flow.snapshot->'statuses', (
-		SELECT snapshot_kind.definition->'workflow'->'statuses'
-		FROM jsonb_array_elements(config.snapshot->'types') AS snapshot_kind(definition)
-		WHERE snapshot_kind.definition->>'id' = r.type_id), ` + defaults + `::jsonb)`
 }
 
 // The field alias is internal SQL; both field filters and projection use this

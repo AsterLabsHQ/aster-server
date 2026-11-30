@@ -133,8 +133,8 @@ func TestSystemIdentityUUIDv7OnPostgres(t *testing.T) {
 			{id: "asset-alan", code: "22P02"},
 			{id: uuid.NewString(), code: "23514", constraint: "records_id_uuid_version"},
 		} {
-			_, err := db.ExecContext(ctx, `INSERT INTO records (tenant_id, project_id, id, type_id, title, config_revision)
-				SELECT tenant_id, project_id, $3::text::uuid, type_id, '无效标识', config_revision FROM records
+			_, err := db.ExecContext(ctx, `INSERT INTO records (tenant_id, project_id, id, type_id, title, config_revision, flow_key)
+				SELECT tenant_id, project_id, $3::text::uuid, type_id, '无效标识', config_revision, flow_key FROM records
 				WHERE (tenant_id,project_id)=($1,$2) LIMIT 1`, actor.TenantID, store.DemoProjectID, fixture.id)
 			var pgErr *pgconn.PgError
 			if !errors.As(err, &pgErr) || pgErr.Code != fixture.code || pgErr.ConstraintName != fixture.constraint {

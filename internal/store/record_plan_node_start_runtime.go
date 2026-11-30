@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"time"
 )
 
@@ -21,14 +20,13 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 		originAttempt int
 		cause         automationCause
 	}
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	dependencies, err := queryRows(ctx, tx, func(row scanner) (dependency, error) {
 		var edge dependency
 		err := row.Scan(&edge.targetNodeID, &edge.localNodeID, &edge.done, &edge.originAttempt, &edge.cause.ProjectID, &edge.cause.RunID)
 		return edge, err
 	}, `SELECT d.target_node_id, d.local_node_id, CASE WHEN d.local_node_id = ''
 		THEN (d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id))
-			AND (`+planActivityDoneSQL("d.predecessor_node_id", "$4")+`) ELSE false END,
+			AND (`+planActivityDoneSQL("d.predecessor_node_id")+`) ELSE false END,
 		COALESCE(origin.node_attempt, 0), COALESCE(origin.project_id, ''), COALESCE(origin.run_id, '')
 		FROM (
 			SELECT target_node_id, project_id AS predecessor_project_id, predecessor_record_id,
@@ -43,9 +41,9 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 				AND target_node_id <> '' AND kind = 'finish_to_start'
 		) d JOIN records r
 		ON (r.tenant_id, r.project_id, r.id) = ($1, d.predecessor_project_id, d.predecessor_record_id)
-		`+planActivityPredecessorVersionsSQL+`
-		`+planActivityAutomationOriginSQL("d.predecessor_node_id", "$5::boolean AND (d.local_node_id = '' OR d.predecessor_record_id = $3)"),
-		tenantID, projectID, recordID, string(defaults), collectCause)
+		`+planActivityPredecessorFlowSQL+`
+		`+planActivityAutomationOriginSQL("d.predecessor_node_id", "$4::boolean AND (d.local_node_id = '' OR d.predecessor_record_id = $3)"),
+		tenantID, projectID, recordID, collectCause)
 	if err != nil {
 		return err
 	}

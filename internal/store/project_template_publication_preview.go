@@ -47,13 +47,13 @@ func (s *Store) ValidateTemplateDraftPublication(ctx context.Context, actor Prin
 	if err != nil {
 		return ProjectTemplatePublicationPreview{}, err
 	}
-	draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor, root, draftRevision, false)
+	draft, contents, err := loadProjectTemplatePublicationDraft(ctx, tx, actor.TenantID, root, draftRevision)
 	if err != nil {
 		return ProjectTemplatePublicationPreview{}, err
 	}
 	result := ProjectTemplatePublicationPreview{DraftRevision: draft.DraftRevision, CanPublish: true,
 		Issues: []TemplatePublicationIssue{}, Summary: summarizeTemplateConfiguration(contents.config, &contents.definition, len(contents.views))}
-	if err := validateProjectTemplatePublication(ctx, tx, actor.TenantID, draft, &contents); err != nil {
+	if err := contents.validateForPublication(ctx, tx, actor.TenantID, draft.SpaceID); err != nil {
 		issue, ok := templatePublicationProblem(err)
 		if !ok {
 			return ProjectTemplatePublicationPreview{}, err
@@ -75,9 +75,6 @@ func templatePublicationProblem(err error) (*Error, bool) {
 
 func explainTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState, primary *Error) ([]TemplatePublicationIssue, bool, error) {
 	issues := []TemplatePublicationIssue{{Code: primary.Code, Message: primary.Message}}
-	if primary.Code == "template_source_required" {
-		return issues, false, nil
-	}
 	// Publication normalization can mutate the decoded configuration. Diagnose the
 	// saved snapshot so locations and messages still refer to the original inputs.
 	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
@@ -142,31 +139,14 @@ func validTemplatePublicationItemID(id string) bool {
 	return configIdentifier.MatchString(from) && (!edge || configIdentifier.MatchString(to))
 }
 
-func loadProjectTemplatePublicationDraft(ctx context.Context, tx *sql.Tx, actor Principal, root projectTemplateRoot, draftRevision int64, lock bool) (projectTemplateDraftState, projectTemplateContents, error) {
-	draft, err := readProjectTemplateDraft(ctx, tx, actor.TenantID, root)
+func loadProjectTemplatePublicationDraft(ctx context.Context, tx *sql.Tx, tenantID string, root Template, draftRevision int64) (projectTemplateDraftState, projectTemplateContents, error) {
+	draft, err := readProjectTemplateDraft(ctx, tx, tenantID, root)
 	if err != nil {
 		return projectTemplateDraftState{}, projectTemplateContents{}, err
 	}
 	if draft.DraftRevision != draftRevision {
 		return projectTemplateDraftState{}, projectTemplateContents{}, staleProjectTemplateDraft()
 	}
-	if !draft.SpaceAuthored && draft.ProjectID != "" {
-		if _, err := requireConfigAdmin(ctx, tx, actor, draft.ProjectID, lock); err != nil {
-			return projectTemplateDraftState{}, projectTemplateContents{}, err
-		}
-	}
-	if draft.SpaceID != "" && lock {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, draft.SpaceID, true); err != nil {
-			return projectTemplateDraftState{}, projectTemplateContents{}, err
-		}
-	}
 	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	return draft, contents, err
-}
-
-func validateProjectTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState, contents *projectTemplateContents) error {
-	if !draft.SpaceAuthored && draft.ProjectID == "" {
-		return invalid("template_source_required", "发布前请重新采集来源项目")
-	}
-	return contents.validateForPublication(ctx, tx, tenantID, draft.SpaceID)
 }

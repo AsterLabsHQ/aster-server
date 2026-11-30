@@ -667,21 +667,20 @@ func checkTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID 
 		done  bool
 		cause automationCause
 	}
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	dependencies, err := queryRows(ctx, tx, func(row scanner) (predecessor, error) {
 		var entry predecessor
 		err := row.Scan(&entry.kind, &entry.found, &entry.done, &entry.cause.ProjectID, &entry.cause.RunID)
 		return entry, err
-	}, `SELECT dependency.kind, r.id IS NOT NULL AND config.revision IS NOT NULL, readiness.done,
+	}, `SELECT dependency.kind, r.id IS NOT NULL AND flow.snapshot IS NOT NULL, readiness.done,
 		COALESCE(origin.project_id, ''), COALESCE(origin.run_id, '')
 		FROM task_dependencies dependency LEFT JOIN records r
 		ON (r.tenant_id,r.project_id,r.id)=(dependency.tenant_id,dependency.project_id,dependency.predecessor_id)
-		`+planActivityPredecessorVersionsSQL+`
-		CROSS JOIN LATERAL (SELECT `+planActivityDoneSQL("''::text", "$6")+` AS done) readiness
-		LEFT JOIN LATERAL (`+automationStatusOriginSelectSQL("r", "$7::boolean AND readiness.done")+`) origin ON true
+		`+planActivityPredecessorFlowSQL+`
+		CROSS JOIN LATERAL (SELECT `+planActivityDoneSQL("''::text")+` AS done) readiness
+		LEFT JOIN LATERAL (`+automationStatusOriginSelectSQL("r", "$6::boolean AND readiness.done")+`) origin ON true
 		WHERE (dependency.tenant_id,dependency.project_id,dependency.task_id)=($1,$2,$3)
 		AND (($4 AND dependency.kind='finish_to_start') OR ($5 AND dependency.kind='finish_to_finish'))
-		ORDER BY dependency.predecessor_id`, tenantID, projectID, current.ID, checkStart, checkFinish, string(defaults), collectCause)
+		ORDER BY dependency.predecessor_id`, tenantID, projectID, current.ID, checkStart, checkFinish, collectCause)
 	if err != nil {
 		return automationCause{}, err
 	}

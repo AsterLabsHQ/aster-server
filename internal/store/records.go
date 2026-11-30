@@ -561,12 +561,8 @@ func stageRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, p
 	}
 	creation.DisplayCode = number.displayCode
 	result := creation.Record
-	var flowKey any
-	if creation.flow != nil {
-		if err := pinRecordFlow(ctx, tx, principal.TenantID, projectID, configRevision, result, *creation.flow); err != nil {
-			return recordCreation{}, err
-		}
-		flowKey = result.WorkflowID
+	if err := pinRecordFlow(ctx, tx, principal.TenantID, projectID, configRevision, result, *creation.flow); err != nil {
+		return recordCreation{}, err
 	}
 	attributes, err := json.Marshal(result.Values)
 	if err != nil {
@@ -584,7 +580,7 @@ func stageRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, p
 		VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, NULLIF($9, '')::date, NULLIF($10, '')::date, $11, $12,
 			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), $16, NULLIF($17, ''), $18)`,
 		principal.TenantID, projectID, result.ID, result.TypeID, result.Title, result.Status, string(attributes), configRevision,
-		startDate, dueDate, estimateMinutes, flowKey, principal.MemberID, result.BusinessLineID, creation.businessLineSpaceID, inactiveRoleIDs,
+		startDate, dueDate, estimateMinutes, result.WorkflowID, principal.MemberID, result.BusinessLineID, creation.businessLineSpaceID, inactiveRoleIDs,
 		number.seriesID, number.number); err != nil {
 		return recordCreation{}, err
 	}

@@ -3362,7 +3362,7 @@ paths:
       operationId: createProject
       tags: [Projects]
       summary: Create a project from a template or an empty definition
-      description: For a space-scoped template, supply its home space and optionally the exact template revision. The project receives its own copy of that version's definitions. Later template revisions do not change the project. Supply previewHash to confirm an earlier preview against the current authorized plan. Nonempty groupMappings or crossProjectDateRuleBindings require that confirmation. Date rule bindings provide defaults for future work items. An idempotent replay of an already created project does not revalidate the preview.
+      description: For a space-scoped template, supply its home space and optionally the exact template revision. Instantiating the template requires access to every copied definition and selected section; restricted content returns project_template_full_use_forbidden. The project receives its own copy of that version's definitions. Later template revisions do not change the project. Supply previewHash to confirm an earlier preview against the current authorized plan. Nonempty groupMappings or crossProjectDateRuleBindings require that confirmation. Date rule bindings provide defaults for future work items. An idempotent replay of an already created project does not revalidate the preview.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -3505,7 +3505,7 @@ paths:
       operationId: previewProjectCreation
       tags: [Projects]
       summary: Preview the selected project definitions and their dependencies
-      description: Resolves the same authorized source as project creation without creating a space, project, records, or audit events. For a managed source, dependencies can include source and effective permission-group bindings, business line routing keys, and workflow slots for cross-project date presets. Supplied date rule bindings are checked against current peer access and work item revisions. An omitted template revision resolves to the latest published version visible at preview time. Use the resolved revision to pin an exact version during creation.
+      description: Resolves the same authorized source as project creation without creating a space, project, records, or audit events. A template with restricted content returns project_template_full_use_forbidden when the member lacks access to any copied definition or selected section. For a managed source, dependencies can include source and effective permission-group bindings, business line routing keys, and workflow slots for cross-project date presets. Supplied date rule bindings are checked against current peer access and work item revisions. An omitted template revision resolves to the latest published version visible at preview time. Use the resolved revision to pin an exact version during creation.
       requestBody:
         required: true
         content:
@@ -3535,7 +3535,8 @@ paths:
     get:
       operationId: getProjectConfiguration
       tags: [Configuration]
-      summary: Read the current published configuration as a project administrator
+      summary: Read the current published configuration
+      description: Requires a member who administers the project or its space.
       responses:
         '200':
           description: Configuration and current revision used for optimistic concurrency.
@@ -3554,6 +3555,7 @@ paths:
       tags: [Configuration]
       summary: Publish project content
       description: |
+        Requires a member who administers the project or its space.
         Supply the current revision. This operation changes project content: modules,
         task templates, automation templates and numbering series. Work item types,
         fields, workflows and relationships belong to the project definition and are
@@ -3667,7 +3669,7 @@ paths:
       tags: [Configuration]
       summary: Read the editable business definitions for a project
       description: |
-        Requires a project administrator with a member identity. When no draft is
+        Requires a member who administers the project or its space. When no draft is
         saved, returns revision 0 and a copy of the project's published definition.
       responses:
         '200':
@@ -3694,7 +3696,7 @@ paths:
       tags: [Configuration]
       summary: Save a project business definition draft
       description: |
-        Requires a project administrator with a member identity. Send the complete
+        Requires a member who administers the project or its space. Send the complete
         definition configuration with the draft revision and the published project
         configuration revision it is based on. The first save uses draft revision 0.
         A save changes the draft only. This operation accepts a JSON body of up to 1 MiB.
@@ -3735,7 +3737,7 @@ paths:
       tags: [Configuration]
       summary: Preview publishing a saved project definition draft
       description: |
-        Requires a project administrator with a member identity. Evaluates the exact
+        Requires a member who administers the project or its space. Evaluates the exact
         saved draft and base project configuration against current publication checks.
         Returns definition changes, active and archived work item counts for affected
         types, and any publication blockers. Counts exclude recycle bin entries and
@@ -3783,7 +3785,7 @@ paths:
       tags: [Configuration]
       summary: Simulate a workflow from a saved project definition draft
       description: |
-        Requires a project administrator with a member identity. Runs the selected
+        Requires a member who administers the project or its space. Runs the selected
         draft workflow against sample field values, participants, and up to 50 replay
         steps, stopping at the first rejected step. Omitted people-binding keys use
         the current project's active defaults.
@@ -3827,7 +3829,7 @@ paths:
       tags: [Configuration]
       summary: Publish the saved definitions as a version owned by this project
       description: |
-        Requires a project administrator with a member identity. Validates the exact
+        Requires a member who administers the project or its space. Validates the exact
         saved draft and its base project configuration. Publication applies the
         definitions to the current project and creates an immutable version for it.
         Existing work items retain their pinned workflow definitions until explicitly
@@ -3877,7 +3879,7 @@ paths:
       operationId: listProjectDefinitionReleases
       tags: [Configuration]
       summary: List immutable project-owned definition releases
-      description: Requires a project administrator with a member identity. Lists releases in descending revision order. Reuse nextBeforeRevision as beforeRevision to continue.
+      description: Requires a member who administers the project or its space. Lists releases in descending revision order. Reuse nextBeforeRevision as beforeRevision to continue.
       parameters:
         - name: beforeRevision
           in: query
@@ -3907,7 +3909,7 @@ paths:
       operationId: getProjectDefinitionRelease
       tags: [Configuration]
       summary: Read an exact project-owned definition release
-      description: Requires a project administrator with a member identity. Returns publication metadata and the immutable business definition configuration.
+      description: Requires a member who administers the project or its space. Returns publication metadata and the immutable business definition configuration.
       responses:
         '200':
           description: The selected project definition release.
@@ -3934,7 +3936,7 @@ paths:
       operationId: compareProjectDefinitionReleases
       tags: [Configuration]
       summary: Compare two immutable definition releases in the project
-      description: Requires a project administrator with a member identity. Returns changes from the first revision to the second. Comparing a revision to itself returns an empty change list. This operation is read-only.
+      description: Requires a member who administers the project or its space. Returns changes from the first revision to the second. Comparing a revision to itself returns an empty change list. This operation is read-only.
       requestBody:
         required: true
         content:
@@ -3970,7 +3972,7 @@ paths:
       tags: [Configuration]
       summary: Copy an immutable definition release into a new draft revision
       description: |
-        Requires a project administrator with a member identity. Supply the current
+        Requires a member who administers the project or its space. Supply the current
         draft revision and current project configuration revision to replace the draft
         with the selected release. Use draft revision 0 when the project has no saved
         draft. The new draft records its source release. The regular publication
@@ -6801,7 +6803,7 @@ paths:
       operationId: previewRecordWorkflowMigration
       tags: [Records, Configuration]
       summary: Preview migrating existing records to workflows in the project's published definition
-      description: Requires project and space administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Changing the workflow or its version for a review element still referenced by its source reports workflow_migration_pinned_review_element. Returns a digest only when the entire batch can migrate.
+      description: Requires a member who administers the project or its space. Work item visibility rules still apply to space administrators who lack project administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Changing the workflow or its version for a review element still referenced by its source reports workflow_migration_pinned_review_element. Returns a digest only when the entire batch can migrate.
       requestBody:
         required: true
         content:
@@ -6828,7 +6830,7 @@ paths:
       operationId: applyRecordWorkflowMigration
       tags: [Records, Configuration]
       summary: Atomically migrate a previewed batch of existing records
-      description: Rechecks permissions, the project configuration revision, all record revisions and the digest. A stale or blocked record prevents the batch from writing. Historical node attempts and submitted field values are retained.
+      description: Rechecks administrator permissions and work item visibility, the project configuration revision, all record revisions and the digest. A stale or blocked record prevents the batch from writing. Historical node attempts and submitted field values are retained.
       requestBody:
         required: true
         content:
@@ -8942,7 +8944,7 @@ components:
         direction: { $ref: '#/components/schemas/CrossSpaceSyncDirectionId' }
         sourceSpaceId: { $ref: '#/components/schemas/Id' }
         targetSpaceId: { $ref: '#/components/schemas/Id' }
-        definitionRevision: { type: integer, minimum: 0, description: Current published configuration revision of the viewing space endpoint. Zero means unavailable. }
+        definitionRevision: { type: integer, minimum: 0, description: Current published definition revision of the viewing space endpoint. Project content edits do not change it. Zero means unavailable. }
         effective: { type: boolean, description: The saved configuration is valid against the current directional grant and node definitions. }
         grant:
           type: object
@@ -13214,7 +13216,7 @@ components:
           maxItems: 4
           uniqueItems: true
           items: { type: string, enum: [modules, taskTemplates, sharedViews, automationTemplates] }
-          description: Omission includes modules, task templates and shared views. Include automationTemplates explicitly to copy portable rules pending activation in the destination project. An empty array copies only the base work item configuration. If shared views are left out, copied modules start without a default view. Ordering is immaterial.
+          description: Omission copies all portable sections. Automation presets require separate activation in the destination project. An empty array copies only the base work item configuration. If shared views are left out, copied modules start without a default view. Ordering is immaterial.
         includeSampleData:
           type: boolean
           default: false
@@ -13468,10 +13470,15 @@ components:
             sourceProjectConfigRevision:
               $ref: '#/components/schemas/Revision'
               description: Published project configuration revision recorded at capture, with the same access requirements as projectId.
-            spaceAuthored:
-              type: boolean
-              default: false
-              description: The draft was started in its home space rather than captured from a project.
+    ProjectTemplateDefinition:
+      allOf:
+        - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
+        - type: object
+          required: [revision]
+          properties:
+            revision:
+              const: 0
+              description: The enclosing template or draft carries the revision.
     ProjectTemplateDraft:
       allOf:
         - $ref: '#/components/schemas/ProjectTemplateDraftSummary'
@@ -13481,7 +13488,7 @@ components:
             configuration:
               $ref: '#/components/schemas/ProjectConfiguration'
               description: Preview of the configuration for a newly created project at initial revision 1.
-            spaceConfiguration: { $ref: '#/components/schemas/SpaceConfiguration' }
+            spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
             sharedViews:
               type: array
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -13500,7 +13507,7 @@ components:
         configuration:
           $ref: '#/components/schemas/ProjectConfiguration'
           description: Portable configuration that would seed a project created from the template.
-        spaceConfiguration: { $ref: '#/components/schemas/SpaceConfiguration' }
+        spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
         sharedViews:
           type: array
           items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -13735,7 +13742,7 @@ components:
               format: date-time
               description: Publication time of a stored template revision. Built-in releases are shipped with the application.
             configuration: { $ref: '#/components/schemas/ProjectConfiguration' }
-            spaceConfiguration: { $ref: '#/components/schemas/SpaceConfiguration' }
+            spaceConfiguration: { $ref: '#/components/schemas/ProjectTemplateDefinition' }
             sharedViews:
               type: array
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
@@ -13882,13 +13889,13 @@ components:
         description: { type: string, maxLength: 500 }
         projectId:
           $ref: '#/components/schemas/Id'
-          description: For a template already captured from a project, optionally recapture a project in the existing template scope. For a space-scoped template, the member must administer the source project and that same home space.
+          description: Optionally capture a project in the template's home space. Capturing requires administration of both the source project and the home space.
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
           description: Confirmation hash for the source snapshot, checked before applying edits to the draft.
         spaceConfiguration:
-          $ref: '#/components/schemas/SpaceConfiguration'
-          description: Complete replacement of the draft definition. During project recapture, omission keeps the captured definitions. During other edits, omission keeps the draft definitions. Publication validates the relationship between project sections and definitions. The outer draftRevision controls concurrency and the server assigns the nested revision.
+          $ref: '#/components/schemas/BusinessDefinitionConfiguration'
+          description: Complete replacement of the draft definition. During project capture, omission keeps the captured definition. During other edits, omission keeps the draft definition. Publication validates the relationship between project sections and definitions. The outer draftRevision controls concurrency.
         modules:
           type: array
           maxItems: 160
@@ -14064,13 +14071,15 @@ components:
         location: { $ref: '#/components/schemas/TemplatePublicationLocation' }
     ProjectDefinitionReleaseSummary:
       type: object
-      required: [revision, draftRevision, baseProjectRevision, publishedAt, isCurrent]
+      required: [revision, publishedAt, isCurrent]
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
-        draftRevision: { $ref: '#/components/schemas/Revision' }
+        draftRevision:
+          $ref: '#/components/schemas/Revision'
+          description: The published draft revision. Project creation directly publishes the first definition without a draft.
         baseProjectRevision:
           $ref: '#/components/schemas/Revision'
-          description: Project configuration revision used as the publication's base.
+          description: Project configuration revision used as the publication's base. Absent in the first release created with the project.
         restoredFromRevision:
           $ref: '#/components/schemas/Revision'
           description: Project definition release used to restore the published draft.
@@ -14096,7 +14105,9 @@ components:
         - type: object
           required: [configuration]
           properties:
-            configuration: { $ref: '#/components/schemas/SpaceConfiguration' }
+            configuration:
+              $ref: '#/components/schemas/SpaceConfiguration'
+              description: Published definition. Its revision is the project's configuration revision recorded by this release.
     CompareProjectDefinitionReleases:
       type: object
       additionalProperties: false

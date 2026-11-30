@@ -26,7 +26,7 @@ func TestProjectDefinitionImpactTracksStableIDsAndDependents(t *testing.T) {
 	proposed.Relations = []Relation{{ID: "assets", Name: "Related assets", SourceTypeID: "project", TargetTypeID: "asset"}}
 	proposed.NodeResources = []SpaceNodeResource{{ID: "risk", Name: "Risk confirmation", FormID: "handoff"}}
 	proposed.TaskResources = []SpaceTaskResource{{ID: "prep", Name: "Prepare task", TypeID: "task"}}
-	changes, types, resources := diffProjectDefinitions(previous, proposed, nil)
+	changes, types, resources := diffProjectDefinitions(previous, proposed)
 	want := []ProjectDefinitionPublishChange{
 		{Kind: "field", ID: "new", Name: "New field", Action: "added"},
 		{Kind: "field", ID: "risk", Name: "Risk level", Action: "updated"},
@@ -44,7 +44,7 @@ func TestProjectDefinitionImpactTracksStableIDsAndDependents(t *testing.T) {
 func TestProjectDefinitionImpactIgnoresRevisionAndCatalogOrder(t *testing.T) {
 	previous := SpaceConfiguration{Revision: 1, Types: []SpaceType{{ID: "a"}, {ID: "b"}}}
 	proposed := SpaceConfiguration{Revision: 2, Types: []SpaceType{{ID: "b"}, {ID: "a"}}}
-	changes, types, resources := diffProjectDefinitions(previous, proposed, nil)
+	changes, types, resources := diffProjectDefinitions(previous, proposed)
 	if len(changes)+len(types)+len(resources) != 0 {
 		t.Fatalf("catalog order or revision created changes: changes=%+v types=%v task resources=%v", changes, types, resources)
 	}

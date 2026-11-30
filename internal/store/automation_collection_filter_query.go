@@ -49,27 +49,19 @@ func automationCollectionNodePlanDateSQL(column, firstDate, lastDate string) str
 			AND plan.node_id = definition->>'id' AND plan.`+column+` BETWEEN `+firstDate+` AND `+lastDate+`)`)
 }
 
-// A status must exist in the exact record workflow (or legacy pinned type
-// workflow) even for a negative predicate.
+// A status must exist in the work item's pinned workflow even for a negative predicate.
 const automationCollectionStatusMatchSQL = `EXISTS (
-	SELECT 1 FROM (SELECT 1) base
-	LEFT JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
-	` + automationDwellStatusDefinitionsSQL + `
-	CROSS JOIN LATERAL (SELECT CASE
-		WHEN status_definition.is_legacy_default THEN
-			'[{"id":"todo","category":"todo"},{"id":"in_progress","category":"in_progress"},{"id":"done","category":"done"}]'::jsonb
-		WHEN jsonb_typeof(status_definition.statuses) = 'array' THEN status_definition.statuses
-		ELSE '[]'::jsonb END AS statuses) available
-	CROSS JOIN LATERAL jsonb_array_elements(available.statuses) entry
+	SELECT 1 FROM project_record_flows pinned
+	CROSS JOIN LATERAL jsonb_array_elements(pinned.snapshot->'statuses') entry
 	CROSS JOIN LATERAL (SELECT CASE
 		WHEN predicate->>'kind' = 'status' THEN predicate->'statusIds' ? (entry->>'id')
 		ELSE predicate->'categories' ? (entry->>'category') END AS is_member) selected
-	WHERE entry->>'id' = item.status
-	AND (CASE WHEN predicate->>'kind' = 'status' THEN item.flow_key IS NOT DISTINCT FROM (predicate->>'workflowId')
+	WHERE ` + automationDwellPinnedFlowSQL + ` AND entry->>'id' = item.status
+	AND (CASE WHEN predicate->>'kind' = 'status' THEN item.flow_key = COALESCE(predicate->>'workflowId', '')
 		ELSE entry->>'category' IN ('todo','in_progress','done') END)
 	AND (predicate->>'kind' <> 'status' OR predicate->>'operator' <> 'not_in' OR NOT EXISTS (
 		SELECT 1 FROM jsonb_array_elements_text(predicate->'statusIds') chosen(id)
-		WHERE NOT (available.statuses @> jsonb_build_array(jsonb_build_object('id',chosen.id)))))
+		WHERE NOT (pinned.snapshot->'statuses' @> jsonb_build_array(jsonb_build_object('id',chosen.id)))))
 	AND CASE predicate->>'operator' WHEN 'in' THEN selected.is_member WHEN 'not_in' THEN NOT selected.is_member ELSE false END)`
 
 // Workflow membership comes from the record's pinned graph. Current node

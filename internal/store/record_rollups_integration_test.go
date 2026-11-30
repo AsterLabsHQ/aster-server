@@ -137,7 +137,7 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	changeStatus(restricted, "finished")
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
 	must(t, err)
-	create(store.CreateRecordInput{TypeID: "task", Title: "选定子任务", OwnerID: root.ID})
+	task := create(store.CreateRecordInput{TypeID: "task", Title: "选定子任务", OwnerID: root.ID})
 	create(store.CreateRecordInput{TypeID: "other-task", Title: "其他子任务", OwnerID: root.ID})
 
 	get := func(actor store.Principal, recordID string) store.RecordRollups {
@@ -221,12 +221,14 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 
 	wide := create(store.CreateRecordInput{TypeID: "portfolio", Title: "超宽子任务路径"})
 	_, err = db.ExecContext(ctx, `WITH added AS (
-		INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision)
-		SELECT $1, $2, ('019232bc-0080-7000-8003-' || lpad(to_hex(number), 12, '0'))::uuid, 'task', '宽路径', 'todo', $3
-		FROM generate_series(1, 10001) number RETURNING tenant_id, project_id, id
+		INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key)
+		SELECT tenant_id, project_id, ('019232bc-0080-7000-8003-' || lpad(to_hex(number), 12, '0'))::uuid,
+			type_id, '宽路径', status, config_revision, flow_key
+		FROM records CROSS JOIN generate_series(1, 10001) number
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) RETURNING tenant_id, project_id, id
 	)
 	INSERT INTO tasks (tenant_id, project_id, id, owner_id) SELECT tenant_id, project_id, id, $4 FROM added`,
-		admin.TenantID, project.ID, adopted.Revision, wide.ID)
+		admin.TenantID, project.ID, task.ID, wide.ID)
 	must(t, err)
 	_, err = repo.RecordRollups(ctx, member, project.ID, wide.ID)
 	requireDomainError(t, err, http.StatusConflict, "rollup_traversal_limit")

@@ -22,21 +22,20 @@ func hasCurrentReviewElementConclusionBinding(ctx context.Context, tx *sql.Tx, t
 	return pinned, err
 }
 
-// recordWorkflowMigrationOrigin returns the actual flow revision when pinned.
-// Legacy records still use their creation revision and embedded fallback workflow.
+// recordWorkflowMigrationOrigin returns the work item's pinned workflow revision and snapshot.
 func recordWorkflowMigrationOrigin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *recordFlowSnapshot, error) {
 	var revision int64
 	var snapshot []byte
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(r.flow_config_revision, r.config_revision), flow.snapshot
-		FROM records r LEFT JOIN project_record_flows flow
+	err := tx.QueryRowContext(ctx, `SELECT r.flow_config_revision, flow.snapshot
+		FROM records r JOIN project_record_flows flow
 		  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 		   = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`, tenantID, projectID, recordID).Scan(&revision, &snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, missing("record_not_found", "工作项不存在或无法访问")
 	}
-	if err != nil || len(snapshot) == 0 {
-		return revision, nil, err
+	if err != nil {
+		return 0, nil, err
 	}
 	var flow recordFlowSnapshot
 	if err := json.Unmarshal(snapshot, &flow); err != nil {
@@ -55,7 +54,7 @@ func persistRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return err
 	}
-	var sourceWorkflowID sql.NullString
+	var sourceWorkflowID string
 	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
 		SELECT flow_key FROM records WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
 	), changed AS (

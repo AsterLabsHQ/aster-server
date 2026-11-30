@@ -32,11 +32,6 @@ func TestProjectProjectConfigurationAuditDetails(t *testing.T) {
 			want: map[string]any{"configRevision": int64(3)},
 		},
 		{
-			kind: "project.template_published",
-			raw:  `{"templateId":"private-template","templateRevision":4,"draftRevision":5,"spaceReleaseRevision":6,"spaceId":"peer-space","sourceProjectConfigRevision":9,"requestId":"private"}`,
-			want: map[string]any{"templateRevision": int64(4), "draftRevision": int64(5)},
-		},
-		{
 			kind: "project.member_added",
 			raw:  `{"role":"editor","previousRole":"viewer","memberId":"local-user","name":"private"}`,
 			want: map[string]any{"role": "editor"},

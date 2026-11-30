@@ -55,15 +55,11 @@ const panoramaTaskWorkloadScheduleSQL = `COALESCE(to_char(r.planned_start_date,'
 
 const panoramaTaskWorkloadScheduleBlankSQL = `(r.planned_start_date IS NULL AND r.planned_due_date IS NULL AND r.estimate_minutes IS NULL)`
 
-func panoramaRecordWorkloadOpenStatusSQL(query *recordQueryStatement) string {
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
-	return `EXISTS (SELECT 1 FROM project_config_revisions config
-		LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
-			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-		CROSS JOIN LATERAL jsonb_array_elements(` + pinnedRecordStatusesSQL(query.bind(string(defaults))) + `) AS status_definition
-		WHERE (config.tenant_id,config.project_id,config.revision)=(r.tenant_id,r.project_id,r.config_revision)
-			AND status_definition->>'id'=r.status AND status_definition->>'category' IN ('todo','in_progress'))`
-}
+const panoramaRecordWorkloadOpenStatusSQL = `EXISTS (SELECT 1 FROM project_record_flows flow
+	CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
+	WHERE (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+		AND status_definition->>'id'=r.status AND status_definition->>'category' IN ('todo','in_progress'))`
 
 // Any persisted binding for this task identity prevents a second attribution
 // here, even when its owner's workflow epoch has changed.
@@ -133,7 +129,7 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 	if includeBlank {
 		// An invalid or out-of-range stored value cannot masquerade as an
 		// empty schedule just because projection omits its parsed result.
-		unscheduled = `(` + blankValues + ` AND ` + panoramaRecordWorkloadOpenStatusSQL(query) + `)`
+		unscheduled = `(` + blankValues + ` AND ` + panoramaRecordWorkloadOpenStatusSQL + `)`
 	}
 	// Load the schedule only within the caller's current record visibility.
 	predicates = append(predicates, recordVisibilitySQL("r", "$4", "$5"))

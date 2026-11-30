@@ -3,12 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 )
 
-const planActivityPredecessorVersionsSQL = `LEFT JOIN project_config_revisions config ON (config.tenant_id, config.project_id, config.revision)
-		= (r.tenant_id, r.project_id, r.config_revision)
-	LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+const planActivityPredecessorFlowSQL = `LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 		= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)`
 
 const planActivityAuditAutomationCauseSQL = `COALESCE(audit.caused_by_automation_project_id, audit.project_id) AS project_id,
@@ -46,22 +43,21 @@ func planActivityAutomationOriginSQL(nodeID, collect string) string {
 }
 
 // A branch skip or a completed attempt invalidated by a return cannot fulfill an explicit dependency.
-func planActivityDoneSQL(nodeID, defaultStatuses string) string {
+func planActivityDoneSQL(nodeID string) string {
 	return `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN (` + nodeID + `) <> '' THEN EXISTS (
 		SELECT 1 FROM record_node_attempts a WHERE (a.tenant_id, a.project_id, a.record_id, a.current_node_id)
 			= (r.tenant_id, r.project_id, r.id, (` + nodeID + `)) AND a.snapshot->>'state' = 'completed'
 	) ELSE EXISTS (
-		SELECT 1 FROM jsonb_array_elements(` + pinnedRecordStatusesSQL(defaultStatuses) + `) AS status_definition
+		SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id' = r.status AND status_definition->>'category' = 'done'
 	) END`
 }
 
 func planActivityRecordDone(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, nodeID string) (bool, error) {
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
 	var done bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r `+planActivityPredecessorVersionsSQL+`
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3) AND `+planActivityDoneSQL("$4::text", "$5")+`)`,
-		tenantID, projectID, recordID, nodeID, string(defaults)).Scan(&done)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r `+planActivityPredecessorFlowSQL+`
+		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3) AND `+planActivityDoneSQL("$4::text")+`)`,
+		tenantID, projectID, recordID, nodeID).Scan(&done)
 	return done, err
 }
 
@@ -85,12 +81,11 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 		done  bool
 		cause automationCause
 	}
-	defaults, _ := json.Marshal(defaultWorkflow().Statuses)
-	readiness := planActivityDoneSQL("d.predecessor_node_id", "$7")
-	args := []any{tenantID, projectID, recordID, nodeID, checkStart, checkFinish, string(defaults), collectCause}
+	readiness := planActivityDoneSQL("d.predecessor_node_id")
+	args := []any{tenantID, projectID, recordID, nodeID, checkStart, checkFinish, collectCause}
 	if completedLocalNodes != nil {
 		readiness = `CASE WHEN (d.predecessor_project_id, d.predecessor_record_id) = ($2, $3) AND d.predecessor_node_id <> ''
-			THEN d.predecessor_node_id = ANY($9::text[]) ELSE ` + readiness + ` END`
+			THEN d.predecessor_node_id = ANY($8::text[]) ELSE ` + readiness + ` END`
 		args = append(args, completedLocalNodes)
 	}
 	readiness = `(d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id)) AND (` + readiness + `)`
@@ -109,12 +104,12 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 			WHERE (tenant_id, target_project_id, target_record_id, target_node_id) = ($1, $2, $3, $4)
 		) d LEFT JOIN records r
 			ON (r.tenant_id, r.project_id, r.id) = ($1, d.predecessor_project_id, d.predecessor_record_id)
-		`+planActivityPredecessorVersionsSQL+`
+		`+planActivityPredecessorFlowSQL+`
 		CROSS JOIN LATERAL (SELECT `+readiness+` AS done) readiness
-		`+planActivityAutomationOriginSQL("d.predecessor_node_id", "$8::boolean AND readiness.done")+`
+		`+planActivityAutomationOriginSQL("d.predecessor_node_id", "$7::boolean AND readiness.done")+`
 		WHERE (($5 AND d.kind = 'finish_to_start') OR ($6 AND d.kind = 'finish_to_finish'))
 		AND (NOT readiness.done OR origin.run_id IS NOT NULL)
-		ORDER BY d.kind DESC LIMIT (CASE WHEN $8::boolean THEN NULL ELSE 1 END)`, args...)
+		ORDER BY d.kind DESC LIMIT (CASE WHEN $7::boolean THEN NULL ELSE 1 END)`, args...)
 	if err != nil {
 		return automationCause{}, err
 	}
