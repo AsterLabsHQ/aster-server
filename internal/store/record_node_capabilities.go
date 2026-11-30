@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot, state recordNodeState, result *RecordNodeFlow) error {
@@ -67,29 +68,33 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 				node.ReturnTargetNodeIDs = append(node.ReturnTargetNodeIDs, target)
 			}
 		}
+		attempt := state.Attempts[current[node.NodeID]]
 		var already, completes bool
+		var completingConclusions []string
+		var overallConclusionRequired bool
 		if assigned {
-			already, completes = recordNodeConfirmation(state.Attempts[current[node.NodeID]], access.actor.MemberID, definition.Completion, eligible)
+			already, completes = recordNodeConfirmation(attempt, access.actor.MemberID, definition.Completion, eligible)
+			completingConclusions, overallConclusionRequired = previewRecordNodeConclusion(
+				definition, attempt, eligible, access.actor.MemberID, completes)
 		}
 		finishBlock := ""
 		normalFinish := completes && (definition.Completion != "all" || allAssigned)
 		if predecessorBlock == "" && (normalFinish || delegated) {
 			err := validatePlanActivityPredecessors(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID, node.NodeID, false, true)
+			if err == nil {
+				err = access.requireRecordNodeCompletionRequirements(ctx, record, definition, node.Attempt)
+			}
 			if err != nil {
 				var domain *Error
-				if !errors.As(err, &domain) || domain.Code != "plan_activity_predecessors_incomplete_for_finish" {
+				if !errors.As(err, &domain) {
 					return err
 				}
-				finishBlock = domain.Message
-			}
-			if finishBlock == "" {
-				err := access.requireRecordNodeWorkTime(ctx, record.ID, definition, node.Attempt)
-				if err != nil {
-					var domain *Error
-					if !errors.As(err, &domain) || domain.Code != recordNodeWorkTimeRequiredCode {
-						return err
-					}
+				switch domain.Code {
+				case "plan_activity_predecessors_incomplete_for_finish", crossSpaceFlowPrerequisiteUnmetCode,
+					"plan_deliverable_incomplete", planDeliverableConclusionUnmetCode, recordNodeWorkTimeRequiredCode:
 					finishBlock = domain.Message
+				default:
+					return err
 				}
 			}
 		}
@@ -105,16 +110,19 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 			node.BlockingReason = recordNodeOwnerUnassigned(definition).Error()
 		case predecessorBlock != "":
 			node.BlockingReason = predecessorBlock
-		case completes && finishBlock != "":
+		case completes && finishBlock != "" &&
+			!recordNodeCanConfirmWithoutClosing(definition, attempt, eligible, access.actor.MemberID, already, overallConclusionRequired):
 			node.BlockingReason = finishBlock
 		case already && !completes:
 			node.BlockingReason = "已确认本轮节点，正在等待其他成员会签"
 		default:
-			node.CanConfirm, node.ConfirmationCompletes = true, completes
+			node.CanConfirm, node.ConfirmationCompletes = true, completes && finishBlock == ""
 			if definition.Conclusion != nil {
 				node.ConclusionRequired = true
-				node.CompletingConclusionIDs, node.OverallConclusionRequired = previewRecordNodeConclusion(
-					definition, state.Attempts[current[node.NodeID]], eligible, access.actor.MemberID, completes)
+				node.OverallConclusionRequired = overallConclusionRequired
+				if node.ConfirmationCompletes {
+					node.CompletingConclusionIDs = completingConclusions
+				}
 			}
 		}
 		form := result.Forms[definition.FormID]
@@ -139,4 +147,43 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 		}
 	}
 	return nil
+}
+
+func recordNodeCanConfirmWithoutClosing(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool,
+	memberID string, alreadyConfirmed, independentChoice bool,
+) bool {
+	conclusion := node.Conclusion
+	if conclusion == nil || !conclusion.RequirePass {
+		return false
+	}
+	// When comments are permitted, even an identical opinion can be changed.
+	comment := ""
+	if conclusion.Comment != NodeConclusionCommentNone {
+		comment = "调整意见"
+		for _, vote := range attempt.Votes {
+			if vote.MemberID == memberID && vote.RevokedAt == nil && vote.Comment == comment {
+				comment = "补充意见"
+			}
+		}
+	}
+	canKeepOpen := func(option, overall string) bool {
+		result, complete, err := checkRecordNodeConclusion(node, attempt, eligible, memberID,
+			RecordNodeActionInput{ConclusionID: option, Comment: comment, OverallConclusionID: overall},
+			alreadyConfirmed, true, false, time.Time{})
+		return err == nil && !complete && result != nil
+	}
+	for _, option := range conclusion.Options {
+		if !independentChoice {
+			if canKeepOpen(option.ID, "") {
+				return true
+			}
+			continue
+		}
+		for _, overall := range conclusion.Options {
+			if overall.Outcome == NodeConclusionFailed && canKeepOpen(option.ID, overall.ID) {
+				return true
+			}
+		}
+	}
+	return false
 }

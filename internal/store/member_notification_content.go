@@ -14,19 +14,21 @@ type notificationRecordReference struct {
 }
 
 type memberNotificationContentSource struct {
-	id          string
-	template    NotificationTemplate
-	record      notificationRecordReference
-	title       string
-	number      string
-	typeName    string
-	status      string
-	node        string
-	nodeID      string
-	nodeAttempt int
-	projectName string
-	ruleName    string
-	actorName   string
+	id             string
+	template       NotificationTemplate
+	record         notificationRecordReference
+	title          string
+	number         string
+	typeName       string
+	status         string
+	node           string
+	nodeID         string
+	nodeAttempt    int
+	projectName    string
+	ruleName       string
+	actorName      string
+	role           string
+	restrictedNode *ProjectWorkflowNode
 }
 
 var memberNotificationContentQuery = `SELECT notification.id, automation.notification_template,
@@ -39,12 +41,14 @@ var memberNotificationContentQuery = `SELECT notification.id, automation.notific
 			THEN '***' ELSE source_node.item->>'name' END
 		ELSE active_nodes.names END, ''),
 	COALESCE(CASE WHEN source_node.item IS NOT NULL
-		AND (COALESCE(source_node.item->>'restricted', 'false') <> 'true' OR recipient.role = 'admin')
 		AND (r.flow_key, r.flow_config_revision) = (automation.source_flow_key, automation.source_flow_config_revision)
 		THEN automation.source_node_id END, ''),
 	COALESCE(automation.source_node_attempt, 0),
 	notification_project.name, rule_revision.name,
-	COALESCE(op_member.name, op_user.nickname, op_user.name, op_app.name, '')
+	COALESCE(op_member.name, op_user.nickname, op_user.name, op_app.name, ''), recipient.role,
+	CASE WHEN source_node.item->>'restricted' = 'true' AND recipient.role <> 'admin'
+		AND (r.flow_key, r.flow_config_revision) = (automation.source_flow_key, automation.source_flow_config_revision)
+		THEN source_node.item END
 	` + memberNotificationFrom + `
 	JOIN automation_rule_revisions rule_revision ON (rule_revision.tenant_id, rule_revision.project_id, rule_revision.rule_id, rule_revision.revision) =
 		(run.tenant_id, run.project_id, run.rule_id, run.rule_revision)
@@ -80,11 +84,15 @@ var memberNotificationContentQuery = `SELECT notification.id, automation.notific
 
 func scanMemberNotificationContentSource(row scanner) (memberNotificationContentSource, error) {
 	var source memberNotificationContentSource
-	var template []byte
+	var template, node []byte
 	err := row.Scan(&source.id, &template, &source.record.projectID, &source.record.recordID, &source.title, &source.number,
-		&source.typeName, &source.status, &source.node, &source.nodeID, &source.nodeAttempt, &source.projectName, &source.ruleName, &source.actorName)
+		&source.typeName, &source.status, &source.node, &source.nodeID, &source.nodeAttempt, &source.projectName, &source.ruleName,
+		&source.actorName, &source.role, &node)
 	if err == nil {
 		err = json.Unmarshal(template, &source.template)
+	}
+	if err == nil && len(node) != 0 {
+		err = json.Unmarshal(node, &source.restrictedNode)
 	}
 	return source, err
 }
@@ -116,6 +124,19 @@ func renderMemberNotificationContents(ctx context.Context, tx *sql.Tx, actor Pri
 			continue
 		}
 		link := &NotificationLink{ProjectID: source.record.projectID, WorkItemID: source.record.recordID}
+		if source.restrictedNode != nil {
+			access := newRecordAccess(tx, actor, source.record.projectID)
+			access.projectEditor = source.role == "editor"
+			visible, err := memberNotificationNodeLinkVisible(ctx, access, source.record.recordID, *source.restrictedNode)
+			if err != nil {
+				return err
+			}
+			if visible {
+				source.node = source.restrictedNode.Name
+			} else {
+				source.nodeID = ""
+			}
+		}
 		if source.nodeID != "" {
 			link.NodeID, link.NodeAttempt = source.nodeID, source.nodeAttempt
 		}

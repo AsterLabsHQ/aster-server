@@ -61,7 +61,7 @@ func TestMemberNotificationReadMarksRecheckRevokedReviewerAfterLockOnPostgres(t 
 		results <- result{operation: "single", err: err}
 	}()
 	go func() {
-		count, err := repo.MarkAllMemberNotificationsRead(ctx, reviewer)
+		count, err := repo.MarkAllMemberNotificationsRead(ctx, reviewer, "")
 		results <- result{operation: "bulk", count: count, err: err}
 	}()
 	for {

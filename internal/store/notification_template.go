@@ -33,6 +33,7 @@ type NotificationContent struct {
 	Paragraphs []string                   `json:"paragraphs,omitempty"`
 	Fields     []NotificationContentField `json:"fields,omitempty"`
 	Link       *NotificationLink          `json:"link,omitempty"`
+	Actions    []NotificationAction       `json:"actions,omitempty"`
 }
 
 type NotificationContentField struct {

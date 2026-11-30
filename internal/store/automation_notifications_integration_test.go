@@ -145,7 +145,10 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		}
 		notification := page.Items[0]
 		if notification.Kind != "automation_work_item" || notification.ProjectID != project.ID ||
-			notification.RecordID != source.ID || notification.Content == nil || notification.Content.Title != noticeMessage || notification.Actionable {
+			notification.RecordID != source.ID || notification.Content == nil || notification.Content.Title != noticeMessage || notification.Actionable ||
+			notification.SourceRule == nil || notification.SourceRule.ID != rule.ID ||
+			notification.SourceRule.Name != rule.Name || notification.SourceRule.Revision != rule.Revision ||
+			notification.TriggerActor == nil || notification.TriggerActor.Kind != "member" || notification.TriggerActor.ID != admin.MemberID {
 			t.Fatalf("invalid automation inbox projection: %+v", notification)
 		}
 		body, err := json.Marshal(notification)
@@ -206,7 +209,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, restricted.Revision)
 	must(t, err)
 	assertEmpty(zhou)
-	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou)
+	marked, err := repo.MarkAllMemberNotificationsRead(ctx, zhou, "")
 	must(t, err)
 	if marked != 0 {
 		t.Fatalf("batch read bypassed the active work-item permission group: %d", marked)

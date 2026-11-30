@@ -87,7 +87,8 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	must(t, err)
 	page := inbox(viewer)
 	commentNotice := findNotice(page, "work_item.comment_created")
-	if len(page.Items) != 3 || replay.ID != comment.ID || commentNotice.Content.Link == nil || commentNotice.Content.Link.CommentID != comment.ID {
+	if len(page.Items) != 1 || commentNotice.ID != stateNotice.ID || commentNotice.MergeCount != 3 ||
+		replay.ID != comment.ID || commentNotice.Content.Link == nil || commentNotice.Content.Link.CommentID != comment.ID {
 		t.Fatalf("comment link or idempotency incorrect: %+v", page)
 	}
 	must(t, repo.DeleteRecordComment(ctx, owner, project.ID, item.ID, comment.ID, comment.Revision))

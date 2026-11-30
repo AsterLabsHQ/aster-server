@@ -98,7 +98,7 @@ func (source followerNotificationContentSource) content(ctx context.Context, tx 
 		link.CommentID = source.commentID
 	}
 	if source.node != nil {
-		visible, err := followerNodeLinkVisible(ctx, access, source.record.recordID, *source.node)
+		visible, err := memberNotificationNodeLinkVisible(ctx, access, source.record.recordID, *source.node)
 		if err != nil {
 			return NotificationContent{}, err
 		}
@@ -124,7 +124,7 @@ func followerRecycleLinkVisible(ctx context.Context, access recordAccess, record
 	return err == nil, err
 }
 
-func followerNodeLinkVisible(ctx context.Context, access recordAccess, recordID string, node ProjectWorkflowNode) (bool, error) {
+func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess, recordID string, node ProjectWorkflowNode) (bool, error) {
 	if !node.Restricted || access.admin {
 		return true, nil
 	}

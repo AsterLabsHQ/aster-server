@@ -86,16 +86,12 @@ func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, event 
 			return err
 		}
 	}
-	ids := make([]string, len(recipients))
-	for index := range ids {
-		id, err := newSystemID()
-		if err != nil {
-			return err
-		}
-		ids[index] = id
+	ids, actionSeeds, err := newMemberNotificationAddresses(len(recipients), source.nodeID != "")
+	if err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, insertFollowerNotificationsQuery, event.TenantID, event.ProjectID,
-		source.recordID, event.EventID, event.Type, event.OccurredAt, recipients, ids, source.commentID, source.nodeID, source.attempt)
+		source.recordID, event.EventID, event.Type, event.OccurredAt, recipients, ids, source.commentID, source.nodeID, source.attempt, actionSeeds)
 	return err
 }
 
@@ -120,30 +116,31 @@ var followerNotificationRecipientsQuery = `SELECT followed.member_id FROM record
 
 // The event and the new notifications commit under the caller's project lock.
 // Keep one typed detail for each recipient of an event.
-const insertFollowerNotificationsQuery = `WITH candidates AS MATERIALIZED (
-	SELECT selected.member_id, selected.notification_id FROM unnest($7::text[],$8::text[]) selected(member_id,notification_id)
-	WHERE NOT EXISTS (SELECT 1 FROM member_follower_notifications prior
-		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))
-), inserted AS (
-	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at)
-	SELECT $1,notification_id,member_id,'followed_work_item',$6 FROM candidates
-	RETURNING tenant_id,id,recipient_member_id,kind
-), source AS (
-	SELECT item.flow_key,item.flow_config_revision,node.node_id,node.attempt
+const insertFollowerNotificationsQuery = `WITH source AS (
+	SELECT item.tenant_id,item.project_id,item.id AS record_id,
+		node.node_id AS source_node_id,node.attempt AS source_node_attempt,
+		CASE WHEN node.node_id IS NOT NULL THEN item.flow_key END AS source_flow_key,
+		CASE WHEN node.node_id IS NOT NULL THEN item.flow_config_revision END AS source_flow_config_revision
 	FROM records item LEFT JOIN LATERAL (
 		SELECT attempt.node_id,attempt.attempt FROM record_node_attempts attempt
 		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.node_id)=($1,$2,$3,$10)
 			AND (($11::integer>0 AND attempt.attempt=$11) OR ($11=0 AND attempt.current_node_id=$10))
 	) node ON true
 	WHERE (item.tenant_id,item.project_id,item.id)=($1,$2,$3)
-)
+), candidates AS MATERIALIZED (
+	SELECT source.*,selected.member_id,selected.notification_id,'followed_work_item' AS kind,NULL::text AS rule_id,
+		$4::text AS source_id,$6::timestamptz AS source_at,CASE WHEN source.source_node_id IS NOT NULL THEN selected.action_seed END AS action_seed
+	FROM source CROSS JOIN unnest($7::text[],$8::text[],$12::bytea[]) selected(member_id,notification_id,action_seed)
+	WHERE NOT EXISTS (SELECT 1 FROM member_follower_notifications prior
+		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))
+), ` + memberNotificationMergeCTEs + `
 INSERT INTO member_follower_notifications (tenant_id,notification_id,recipient_member_id,kind,project_id,record_id,event_id,event_type,
 	comment_id,source_node_id,source_node_attempt,source_flow_key,source_flow_config_revision)
-SELECT inserted.tenant_id,inserted.id,inserted.recipient_member_id,inserted.kind,$2,$3,$4,$5,
-	NULLIF($9::text,'')::uuid,source.node_id,source.attempt,
-	CASE WHEN source.node_id IS NOT NULL THEN source.flow_key END,
-	CASE WHEN source.node_id IS NOT NULL THEN source.flow_config_revision END
-FROM inserted CROSS JOIN source`
+SELECT delivered.tenant_id,delivered.id,delivered.recipient_member_id,delivered.kind,candidate.project_id,
+	candidate.record_id,candidate.source_id,$5,NULLIF($9::text,'')::uuid,candidate.source_node_id,
+	candidate.source_node_attempt,candidate.source_flow_key,candidate.source_flow_config_revision
+FROM delivered_headers delivered JOIN candidates candidate
+	ON (delivered.tenant_id,delivered.recipient_member_id)=(candidate.tenant_id,candidate.member_id)`
 
 func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event eventEnvelope, source followerNotificationSource) (bool, error) {
 	flow, err := recordNodeFlow(ctx, tx, event.TenantID, event.ProjectID, source.recordID)

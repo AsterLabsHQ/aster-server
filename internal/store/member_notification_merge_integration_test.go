@@ -1,0 +1,246 @@
+package store_test
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestMemberNotificationMergeSerializesAndKeepsReceiptsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	follower := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	project := notificationMergeProject(t, repo, admin, "关注通知合并", batchWorkflowMigrationConfiguration())
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并行评论"}, "")
+	must(t, err)
+	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for _, body := range []string{"第一个并行评论", "第二个并行评论"} {
+		go func() {
+			<-start
+			_, err := repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: body}, "")
+			done <- err
+		}()
+	}
+	close(start)
+	for range cap(done) {
+		must(t, <-done)
+	}
+
+	type header struct {
+		id, latestSource string
+		first, latest    time.Time
+		count            int
+	}
+	projection := `SELECT id,latest_source_id,created_at,latest_at,merge_count FROM member_notifications
+		WHERE (tenant_id,recipient_member_id,kind)=($1,$2,'followed_work_item') ORDER BY latest_at DESC,id DESC`
+	newest := func() header {
+		t.Helper()
+		var result header
+		must(t, db.QueryRowContext(ctx, projection+` LIMIT 1`, admin.TenantID, follower.MemberID).
+			Scan(&result.id, &result.latestSource, &result.first, &result.latest, &result.count))
+		return result
+	}
+	var headerCount, receiptCount int
+	counts := func() {
+		t.Helper()
+		must(t, db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM member_notifications WHERE (tenant_id,recipient_member_id,kind)=($1,$3,'followed_work_item')),
+			(SELECT count(*) FROM member_follower_notifications WHERE (tenant_id,project_id,recipient_member_id)=($1,$2,$3))`,
+			admin.TenantID, project.ID, follower.MemberID).Scan(&headerCount, &receiptCount))
+	}
+	merged := newest()
+	counts()
+	var lastEvent string
+	must(t, db.QueryRowContext(ctx, `SELECT receipt.event_id FROM member_follower_notifications receipt
+		JOIN event_outbox event ON event.event_id=receipt.event_id
+		WHERE (receipt.tenant_id,receipt.project_id,receipt.record_id,receipt.recipient_member_id)=($1,$2,$3,$4)
+		ORDER BY event.position DESC LIMIT 1`, admin.TenantID, project.ID, item.ID, follower.MemberID).Scan(&lastEvent))
+	if headerCount != 1 || receiptCount != 2 || merged.count != 2 || merged.latestSource != lastEvent || !merged.latest.After(merged.first) {
+		t.Fatalf("concurrent inserts did not produce one latest header and two immutable receipts: headers=%d receipts=%d newest=%+v",
+			headerCount, receiptCount, merged)
+	}
+
+	marked, err := repo.MarkMemberNotificationRead(ctx, follower, merged.id)
+	must(t, err)
+	if marked.ReadAt == nil {
+		t.Fatal("merged notification was not marked read")
+	}
+	comment := func(body string) {
+		t.Helper()
+		_, err := repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: body}, "")
+		must(t, err)
+	}
+	comment("已读后重新生成")
+	postRead := newest()
+	counts()
+	if headerCount != 2 || receiptCount != 3 || postRead.count != 1 || postRead.id == merged.id {
+		t.Fatalf("notification after a read was reused: headers=%d receipts=%d newest=%+v", headerCount, receiptCount, postRead)
+	}
+	var future time.Time
+	must(t, db.QueryRowContext(ctx, `UPDATE member_notifications SET latest_at=statement_timestamp()+interval '1 minute'
+		WHERE (tenant_id,id)=($1,$2) RETURNING latest_at`, admin.TenantID, postRead.id).Scan(&future))
+	comment("较早的来源在窗口内到达")
+	outOfOrder := newest()
+	counts()
+	if headerCount != 2 || receiptCount != 4 || outOfOrder.count != 2 || outOfOrder.id != postRead.id ||
+		outOfOrder.latestSource != postRead.latestSource || !outOfOrder.latest.Equal(future) {
+		t.Fatalf("out-of-order receipt replaced newer content or created another header: headers=%d receipts=%d newest=%+v",
+			headerCount, receiptCount, outOfOrder)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE member_notifications
+		SET created_at=statement_timestamp()-interval '11 minutes',latest_at=statement_timestamp()-interval '11 minutes'
+		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, postRead.id)
+	must(t, err)
+	comment("合并窗口外重新生成")
+	expired := newest()
+	counts()
+	if headerCount != 3 || receiptCount != 5 || expired.count != 1 || expired.id == postRead.id {
+		t.Fatalf("notification outside the 10-minute window was merged: headers=%d receipts=%d newest=%+v", headerCount, receiptCount, expired)
+	}
+	_, err = db.ExecContext(ctx, `UPDATE member_notifications SET latest_at=statement_timestamp()+interval '11 minutes'
+		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, expired.id)
+	must(t, err)
+	comment("过远的未来通知也不合并")
+	counts()
+	if headerCount != 4 || receiptCount != 6 {
+		t.Fatalf("notification with a future timestamp outside the window was merged: headers=%d receipts=%d", headerCount, receiptCount)
+	}
+}
+
+func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	follower := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	definition := batchWorkflowMigrationConfiguration()
+	for i := range definition.Workflows[0].NodeFlow.Nodes {
+		node := &definition.Workflows[0].NodeFlow.Nodes[i]
+		node.AssigneeMode, node.RoleIDs = store.NodeAssigneeModeDirect, nil
+	}
+	project := notificationMergeProject(t, repo, admin, "按节点合并", definition)
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, follower.MemberID, "viewer")
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "节点负责人"}, "")
+	must(t, err)
+	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+
+	assignNode := func(node string, revision int64, members ...string) store.RecordNodeFlow {
+		t.Helper()
+		result, err := repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, node, store.SetRecordNodeAssigneesInput{
+			Revision: revision, MemberIDs: members,
+		})
+		must(t, err)
+		return result
+	}
+	intakeHeader := func() (id string, seed []byte, count int) {
+		t.Helper()
+		must(t, db.QueryRowContext(ctx, `SELECT h.id,h.action_seed,h.merge_count FROM member_notifications h
+			JOIN member_follower_notifications r ON (r.tenant_id,r.notification_id,r.event_id)=(h.tenant_id,h.id,h.latest_source_id)
+			WHERE (r.tenant_id,r.project_id,r.record_id,r.recipient_member_id,r.source_node_id)=($1,$2,$3,$4,'intake')`,
+			admin.TenantID, project.ID, item.ID, follower.MemberID).Scan(&id, &seed, &count))
+		return
+	}
+	flow := assignNode("intake", item.Revision, admin.MemberID)
+	id, seed, count := intakeHeader()
+	if len(seed) != 32 || count != 1 {
+		t.Fatalf("first node-linked header did not have its own random action seed: bytes=%d count=%d", len(seed), count)
+	}
+	flow = assignNode("intake", flow.Revision, owner.MemberID)
+	reusedID, reusedSeed, mergedCount := intakeHeader()
+	if reusedID != id || !bytes.Equal(seed, reusedSeed) || mergedCount != 2 {
+		t.Fatalf("node header lost its identity or seed on merge: id=%s count=%d", reusedID, mergedCount)
+	}
+	intake := requireNodeState(t, flow, "intake", "active")
+	flow, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake", store.RecordNodeActionInput{
+		Revision: flow.Revision, Attempt: intake.Attempt, Action: "confirm",
+	})
+	must(t, err)
+	assignNode("review", flow.Revision, owner.MemberID)
+	_, err = repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: "普通工作项通知"}, "")
+	must(t, err)
+
+	var seeded, distinctNodes, separateRecord int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE octet_length(h.action_seed)=32),
+		count(DISTINCT r.source_node_id),count(*) FILTER (WHERE h.action_seed IS NULL AND r.source_node_id IS NULL)
+		FROM member_notifications h JOIN member_follower_notifications r
+			ON (r.tenant_id,r.notification_id,r.event_id)=(h.tenant_id,h.id,h.latest_source_id)
+		WHERE (r.tenant_id,r.project_id,r.record_id,r.recipient_member_id)=($1,$2,$3,$4)`,
+		admin.TenantID, project.ID, item.ID, follower.MemberID).Scan(&seeded, &distinctNodes, &separateRecord))
+	if seeded != 2 || distinctNodes != 2 || separateRecord != 1 {
+		t.Fatalf("merge combined distinct nodes or a work-item source: seeds=%d nodes=%d workItem=%d", seeded, distinctNodes, separateRecord)
+	}
+}
+
+func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	recipient := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	project := notificationMergeProject(t, repo, admin, "按规则合并", batchWorkflowMigrationConfiguration())
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, recipient.MemberID, "viewer")
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则合并范围"}, "")
+	must(t, err)
+	credential := installStatusAutomationApp(t, repo, admin, project)
+	save := func(id, title string, revision int64) {
+		t.Helper()
+		_, err := repo.PutAutomationRule(ctx, admin, project.ID, id, store.AutomationRuleInput{
+			ExpectedRevision: revision, InstallationID: credential.Installation.ID, Enabled: true, Name: title,
+			Trigger: store.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
+			Action: store.AutomationAction{Kind: "send_notification",
+				Recipients:           []store.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{recipient.MemberID}}},
+				NotificationTemplate: &store.NotificationTemplate{Title: title}},
+		})
+		must(t, err)
+	}
+	update := func(title string) {
+		t.Helper()
+		var err error
+		item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+		must(t, err)
+		drainAutomation(t, ctx, repo)
+	}
+	save("first", "第一次规则", 0)
+	update("第一次修改")
+	save("first", "同规则第二版", 1)
+	save("second", "独立规则", 0)
+	update("第二次修改")
+
+	var headerCount, receiptCount, maxMergeCount int
+	var latestTitle string
+	must(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT h.id),count(*),max(h.merge_count),
+		max(receipt.notification_template->>'title') FILTER (WHERE run.rule_id='first' AND receipt.run_id=h.latest_source_id)
+		FROM member_notifications h JOIN member_automation_notifications receipt ON (receipt.tenant_id,receipt.notification_id)=(h.tenant_id,h.id)
+		JOIN automation_runs run ON (run.tenant_id,run.project_id,run.id)=(receipt.tenant_id,receipt.project_id,receipt.run_id)
+		WHERE (receipt.tenant_id,receipt.project_id,run.source_record_id,receipt.recipient_member_id)=($1,$2,$3,$4)`,
+		admin.TenantID, project.ID, item.ID, recipient.MemberID).Scan(&headerCount, &receiptCount, &maxMergeCount, &latestTitle))
+	if headerCount != 2 || receiptCount != 3 || maxMergeCount != 2 || latestTitle != "同规则第二版" {
+		t.Fatalf("rule revision or separate rule was grouped incorrectly: headers=%d receipts=%d count=%d latest=%q",
+			headerCount, receiptCount, maxMergeCount, latestTitle)
+	}
+}
+
+func notificationMergeProject(t *testing.T, repo *store.Store, admin store.Principal, name string, definition store.ProjectDefinition) store.Project {
+	t.Helper()
+	ctx := t.Context()
+	space, err := repo.CreateSpace(ctx, admin, name)
+	must(t, err)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, definition)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
+	must(t, err)
+	return project
+}

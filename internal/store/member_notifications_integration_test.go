@@ -80,7 +80,7 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	app := store.Principal{TenantID: owner.TenantID, AppID: "outside-inbox"}
 	_, err = repo.MemberNotifications(ctx, app, store.MemberNotificationQuery{})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.MarkAllMemberNotificationsRead(ctx, app)
+	_, err = repo.MarkAllMemberNotificationsRead(ctx, app, "")
 	requireStatus(t, err, http.StatusForbidden)
 
 	second, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "replacement-notification-key",
@@ -134,17 +134,17 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 	_, err = repo.SpaceAccessRequestDetail(ctx, initialReviewer, space.ID, initialPage.Items[0].RequestID)
 	requireDomainError(t, err, http.StatusNotFound, "space_access_request_not_found")
-	changed, err := repo.MarkAllMemberNotificationsRead(ctx, initialReviewer)
+	changed, err := repo.MarkAllMemberNotificationsRead(ctx, initialReviewer, "")
 	must(t, err)
 	if changed != 0 {
 		t.Fatalf("bulk read changed revoked notifications: %d", changed)
 	}
-	changed, err = repo.MarkAllMemberNotificationsRead(ctx, owner)
+	changed, err = repo.MarkAllMemberNotificationsRead(ctx, owner, "")
 	must(t, err)
 	if changed != 1 {
 		t.Fatalf("bulk read touched more than the remaining unread item: %d", changed)
 	}
-	changed, err = repo.MarkAllMemberNotificationsRead(ctx, owner)
+	changed, err = repo.MarkAllMemberNotificationsRead(ctx, owner, "")
 	must(t, err)
 	if changed != 0 {
 		t.Fatalf("repeat bulk read reported changes: %d", changed)

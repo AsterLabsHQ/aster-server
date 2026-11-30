@@ -485,8 +485,8 @@ CREATE FUNCTION produce_space_access_result_notification() RETURNS trigger
     AS $$
 BEGIN
     WITH inserted AS (
-        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at)
-        SELECT NEW.tenant_id, gen_random_uuid()::text, NEW.applicant_member_id, 'space_access_result', NEW.decided_at
+        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
+        SELECT NEW.tenant_id, gen_random_uuid()::text, NEW.applicant_member_id, 'space_access_result', NEW.decided_at, NEW.decided_at
         WHERE NOT EXISTS (
             SELECT 1 FROM member_space_access_notifications n
             WHERE (n.tenant_id, n.space_id, n.request_id, n.recipient_member_id, n.kind) =
@@ -516,8 +516,8 @@ BEGIN
                 (r.tenant_id, r.space_id, r.id, recipient.member_id, 'space_access_review')
         )
     ), inserted AS (
-        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at)
-        SELECT tenant_id, id, member_id, 'space_access_review', created_at FROM candidates
+        INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
+        SELECT tenant_id, id, member_id, 'space_access_review', created_at, created_at FROM candidates
         RETURNING tenant_id, id
     )
     INSERT INTO member_space_access_notifications (tenant_id, notification_id, space_id, request_id, recipient_member_id, kind)
@@ -2338,8 +2338,8 @@ CREATE TABLE member_follower_notifications (
     source_node_attempt integer,
     source_flow_key text,
     source_flow_config_revision bigint,
-    PRIMARY KEY (tenant_id, notification_id),
-    UNIQUE (tenant_id, project_id, event_id, recipient_member_id),
+    PRIMARY KEY (tenant_id, project_id, event_id, recipient_member_id),
+    UNIQUE (tenant_id, notification_id, event_id),
     CONSTRAINT member_follower_notifications_comment_check CHECK ((event_type = 'work_item.comment_created') = (comment_id IS NOT NULL)),
     CONSTRAINT member_follower_notifications_node_check CHECK (
         num_nonnulls(source_node_id, source_node_attempt, source_flow_key, source_flow_config_revision) = 0
@@ -2354,8 +2354,18 @@ CREATE TABLE member_notifications (
     recipient_member_id text NOT NULL,
     kind text NOT NULL,
     created_at timestamp with time zone NOT NULL,
+    latest_at timestamp with time zone NOT NULL,
+    latest_source_id text,
+    merge_count integer DEFAULT 1 NOT NULL,
+    action_seed bytea,
     read_at timestamp with time zone,
-    CONSTRAINT member_notifications_id_check CHECK (((id COLLATE "C") ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))
+    CONSTRAINT member_notifications_id_check CHECK (((id COLLATE "C") ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text)),
+    CONSTRAINT member_notifications_merge_check CHECK (
+        latest_at >= created_at AND merge_count > 0
+        AND ((latest_source_id IS NOT NULL) = (kind IN ('automation_work_item', 'followed_work_item')))
+        AND (latest_source_id IS NOT NULL OR (merge_count = 1 AND latest_at = created_at))),
+    CONSTRAINT member_notifications_action_seed_check CHECK (
+        action_seed IS NULL OR (latest_source_id IS NOT NULL AND octet_length(action_seed) = 32))
 );
 
 CREATE TABLE member_oidc_identities (
@@ -3964,10 +3974,10 @@ ALTER TABLE ONLY field_options
     ADD CONSTRAINT field_options_pkey PRIMARY KEY (tenant_id, project_id, type_id, field_id, id);
 
 ALTER TABLE ONLY member_automation_notifications
-    ADD CONSTRAINT member_automation_notificatio_tenant_id_project_id_run_id_r_key UNIQUE (tenant_id, project_id, run_id, recipient_member_id);
+    ADD CONSTRAINT member_automation_notifications_latest_source_key UNIQUE (tenant_id, notification_id, run_id);
 
 ALTER TABLE ONLY member_automation_notifications
-    ADD CONSTRAINT member_automation_notifications_pkey PRIMARY KEY (tenant_id, notification_id);
+    ADD CONSTRAINT member_automation_notifications_pkey PRIMARY KEY (tenant_id, project_id, run_id, recipient_member_id);
 
 ALTER TABLE ONLY member_access_tokens
     ADD CONSTRAINT member_access_tokens_digest_key UNIQUE (digest);
@@ -4460,9 +4470,9 @@ CREATE INDEX member_access_tokens_by_member ON member_access_tokens USING btree 
 
 CREATE INDEX member_login_attempts_by_expiry ON member_login_attempts USING btree (expires_at);
 
-CREATE INDEX member_notifications_recipient_chronology ON member_notifications USING btree (tenant_id, recipient_member_id, created_at DESC, id DESC);
+CREATE INDEX member_notifications_recipient_chronology ON member_notifications USING btree (tenant_id, recipient_member_id, latest_at DESC, id DESC);
 
-CREATE INDEX member_notifications_recipient_unread ON member_notifications USING btree (tenant_id, recipient_member_id, created_at DESC, id DESC) WHERE (read_at IS NULL);
+CREATE INDEX member_notifications_recipient_unread ON member_notifications USING btree (tenant_id, recipient_member_id, latest_at DESC, id DESC) WHERE (read_at IS NULL);
 
 CREATE INDEX member_oidc_identities_by_user ON member_oidc_identities USING btree (user_id);
 

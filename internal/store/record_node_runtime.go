@@ -329,6 +329,19 @@ func validateRecordNodeCompletionStart(ctx context.Context, access recordAccess,
 	return err
 }
 
+func (access recordAccess) requireRecordNodeCompletionRequirements(ctx context.Context,
+	record Record, node ProjectWorkflowNode, attempt int,
+) error {
+	if err := requireCrossSpaceFlowPrerequisites(ctx, access, record.ID, CrossSpaceFlowTarget{NodeID: node.ID}); err != nil {
+		return err
+	}
+	if err := requirePlanDeliverablesCompleted(ctx, access.tx, access.actor.TenantID, access.projectID,
+		record, node.ID, node.PlanDeliverables); err != nil {
+		return err
+	}
+	return access.requireRecordNodeWorkTime(ctx, record.ID, node, attempt)
+}
+
 func checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, before Record, collectCause bool) (automationCause, error) {
 	taskCause, err := checkTaskPredecessors(ctx, access.tx, access.actor.TenantID, access.projectID, before, true, false, collectCause)
 	if err != nil {
@@ -648,13 +661,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 		if err != nil {
 			return err
 		}
-		if err := requireCrossSpaceFlowPrerequisites(ctx, access, mutation.record.ID, CrossSpaceFlowTarget{NodeID: node.ID}); err != nil {
-			return err
-		}
-		if err := requirePlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, mutation.record, node.ID, node.PlanDeliverables); err != nil {
-			return err
-		}
-		if err := access.requireRecordNodeWorkTime(ctx, mutation.record.ID, node, attempt.Attempt); err != nil {
+		if err := access.requireRecordNodeCompletionRequirements(ctx, mutation.record, node, attempt.Attempt); err != nil {
 			return err
 		}
 		mutation.record.Values = values

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +22,13 @@ type memberNotificationHTTPStore struct {
 	page            store.MemberNotificationPage
 	notification    store.MemberNotification
 	marked          int64
+	unreadCount     int64
+	countProjectID  string
+	countKind       string
+	bulkProjectID   string
 	err             error
 	listCalls       int
+	countCalls      int
 	singleMarkCalls int
 	bulkMarkCalls   int
 }
@@ -43,10 +49,16 @@ func (s *memberNotificationHTTPStore) MarkMemberNotificationRead(_ context.Conte
 	return s.notification, s.err
 }
 
-func (s *memberNotificationHTTPStore) MarkAllMemberNotificationsRead(_ context.Context, actor store.Principal) (int64, error) {
-	s.actor = actor
+func (s *memberNotificationHTTPStore) MarkAllMemberNotificationsRead(_ context.Context, actor store.Principal, projectID string) (int64, error) {
+	s.actor, s.bulkProjectID = actor, projectID
 	s.bulkMarkCalls++
 	return s.marked, s.err
+}
+
+func (s *memberNotificationHTTPStore) CountUnreadMemberNotifications(_ context.Context, actor store.Principal, projectID, kind string) (int64, error) {
+	s.actor, s.countProjectID, s.countKind = actor, projectID, kind
+	s.countCalls++
+	return s.unreadCount, s.err
 }
 
 func TestMemberNotificationTransport(t *testing.T) {
@@ -112,7 +124,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 	}
 	created := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
 	notice := store.MemberNotification{ID: "notice-a", Kind: "space_access_review", SpaceID: "space-a",
-		RequestID: "request-a", Status: "pending", Actionable: true, CreatedAt: created}
+		RequestID: "request-a", Status: "pending", Actionable: true, CreatedAt: created, LatestAt: created, MergeCount: 1}
 	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{notice}, NextCursor: "next-a", UnreadCount: 12}
 	res = request(http.MethodGet, list+"?unreadOnly=true&limit=100&cursor=previous", testToken, nil)
 	var page store.MemberNotificationPage
@@ -148,7 +160,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 	data.marked = 9
 	res = request(http.MethodPost, markAll, testToken, nil)
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"markedCount":9}` ||
-		data.bulkMarkCalls != 1 || data.singleMarkCalls != 3 {
+		data.bulkMarkCalls != 1 || data.singleMarkCalls != 3 || data.bulkProjectID != "" {
 		t.Fatalf("bulk mark returned wrong count or used the wrong operation: %d %s", res.Code, res.Body)
 	}
 	data.marked = 0
@@ -158,7 +170,8 @@ func TestMemberNotificationTransport(t *testing.T) {
 	}
 
 	reminder := store.MemberNotification{ID: "notice-b", Kind: "automation_work_item", ProjectID: "project-a",
-		RecordID: "record-a", Content: &store.NotificationContent{Title: "请检查 <反馈>"}, CreatedAt: created}
+		RecordID: "record-a", Content: &store.NotificationContent{Title: "请检查 <反馈>"}, CreatedAt: created,
+		LatestAt: created.Add(7 * time.Minute), MergeCount: 3}
 	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{reminder}, UnreadCount: 1}
 	res = request(http.MethodGet, list, testToken, nil)
 	var payload struct {
@@ -167,9 +180,10 @@ func TestMemberNotificationTransport(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != http.StatusOK || len(payload.Items) != 1 || len(payload.Items[0]) != 7 ||
+	if res.Code != http.StatusOK || len(payload.Items) != 1 || len(payload.Items[0]) != 9 ||
 		string(payload.Items[0]["kind"]) != `"automation_work_item"` || string(payload.Items[0]["projectId"]) != `"project-a"` ||
-		string(payload.Items[0]["recordId"]) != `"record-a"` || string(payload.Items[0]["actionable"]) != "false" {
+		string(payload.Items[0]["recordId"]) != `"record-a"` || string(payload.Items[0]["actionable"]) != "false" ||
+		string(payload.Items[0]["mergeCount"]) != "3" || string(payload.Items[0]["latestAt"]) != `"`+reminder.LatestAt.Format(time.RFC3339)+`"` {
 		t.Fatalf("automated inbox variant lost definition or exposed other notification metadata: %d %s", res.Code, res.Body)
 	}
 	var content store.NotificationContent
@@ -189,7 +203,8 @@ func TestMemberNotificationTransport(t *testing.T) {
 	}
 
 	deletion := store.MemberNotification{ID: "notice-c", Kind: "followed_work_item", EventType: "work_item.deleted",
-		ProjectID: "project-a", Content: &store.NotificationContent{Title: "关注的工作项已移入回收站"}, CreatedAt: created}
+		ProjectID: "project-a", Content: &store.NotificationContent{Title: "关注的工作项已移入回收站"}, CreatedAt: created,
+		LatestAt: created, MergeCount: 1}
 	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{deletion}, UnreadCount: 1}
 	res = request(http.MethodGet, list, testToken, nil)
 	var followed store.MemberNotificationPage
@@ -201,5 +216,82 @@ func TestMemberNotificationTransport(t *testing.T) {
 		followed.Items[0].Content == nil || followed.Items[0].Content.Title != deletion.Content.Title ||
 		strings.Contains(res.Body.String(), `"recordId"`) || strings.Contains(res.Body.String(), `"link"`) {
 		t.Fatalf("redacted follower notification lost its kind or returned a work item target: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestMemberNotificationFiltersAndCount(t *testing.T) {
+	const list = "/open/v1/me/notifications"
+	const count = list + "/unread-count"
+	const markAll = list + ":mark-all-read"
+	data := &memberNotificationHTTPStore{unreadCount: 7, marked: 2}
+	server := testServer(t, data)
+	sendPanoramaMetricRequest(t, server, http.MethodGet, count, "", "", http.StatusUnauthorized)
+	sendPanoramaMetricRequest(t, server, http.MethodGet, count, "", oauthTestAccessToken, http.StatusForbidden)
+	for _, invalid := range []struct{ method, path string }{
+		{http.MethodGet, count + "?limit=2"}, {http.MethodGet, count + "?unreadOnly=true"},
+		{http.MethodGet, count + "?projectId="}, {http.MethodGet, count + "?projectId=a&projectId=b"},
+		{http.MethodGet, count + "?kind=a"}, {http.MethodGet, count + "?kind="},
+		{http.MethodGet, list + "?kind=automation_work_item&kind=comment_mention"},
+		{http.MethodGet, list + "?projectId=with%20space"},
+		{http.MethodPost, markAll + "?kind=comment_mention"}, {http.MethodPost, markAll + "?projectId="},
+		{http.MethodPost, list + "/notice-a:read?projectId=delivery"},
+	} {
+		response := sendPanoramaMetricRequest(t, server, invalid.method, invalid.path, "", testToken, http.StatusBadRequest)
+		if !strings.Contains(response.Body.String(), `"code":"invalid_query"`) {
+			t.Fatalf("%s %s returned the wrong error: %s", invalid.method, invalid.path, response.Body)
+		}
+	}
+	if data.listCalls != 0 || data.bulkMarkCalls != 0 || data.singleMarkCalls != 0 || data.countCalls != 0 {
+		t.Fatalf("invalid or unauthorized filter requests reached Store: %+v", data)
+	}
+	unread := sendPanoramaMetricRequest(t, server, http.MethodGet, count, "", testToken, http.StatusOK)
+	if strings.TrimSpace(unread.Body.String()) != `{"unreadCount":7}` ||
+		data.countProjectID != "" || data.countKind != "" || data.listCalls != 0 || data.countCalls != 1 {
+		t.Fatalf("default unread count did not use its dedicated Store method: %s %+v", unread.Body, data)
+	}
+	unread = sendPanoramaMetricRequest(t, server, http.MethodGet, count+"?projectId=delivery&kind=comment_mention", "", testToken, http.StatusOK)
+	if strings.TrimSpace(unread.Body.String()) != `{"unreadCount":7}` ||
+		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
+		data.countProjectID != "delivery" || data.countKind != "comment_mention" || data.countCalls != 2 {
+		t.Fatalf("unread count lost its member or filters: %s %+v", unread.Body, data)
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodGet, list+"?projectId=delivery&kind=followed_work_item&limit=3&cursor=next", "", testToken, http.StatusOK)
+	if data.query.ProjectID != "delivery" || data.query.Kind != "followed_work_item" ||
+		data.query.Limit != 3 || data.query.Cursor != "next" {
+		t.Fatalf("list lost its project, kind, or paging selector: %+v", data.query)
+	}
+	marked := sendPanoramaMetricRequest(t, server, http.MethodPost, markAll+"?projectId=delivery", "", testToken, http.StatusOK)
+	if strings.TrimSpace(marked.Body.String()) != `{"markedCount":2}` || data.bulkProjectID != "delivery" || data.bulkMarkCalls != 1 {
+		t.Fatalf("project mark-all lost its scope or count: %s %+v", marked.Body, data)
+	}
+}
+
+func TestMemberNotificationActionsTransport(t *testing.T) {
+	const list = "/open/v1/me/notifications"
+	now := time.Date(2026, time.December, 3, 8, 0, 0, 0, time.UTC)
+	actor := store.MemberNotificationActor{Kind: "member", ID: "author", Name: "发起人"}
+	rule := store.MemberNotificationRule{ID: "reminder", Name: "交付提醒", Revision: 5}
+	actions := []store.NotificationAction{
+		{Action: "confirm", NodeID: "review", Attempt: 2, Revision: 8, Token: "signed-confirm", ExpiresAt: now.Add(5 * time.Minute)},
+		{Action: "return", NodeID: "review", Attempt: 2, Revision: 8, TargetNodeID: "draft", Token: "signed-return", ExpiresAt: now.Add(5 * time.Minute)},
+	}
+	item := store.MemberNotification{
+		ID: "notice", Kind: "automation_work_item", ProjectID: "delivery", RecordID: httpTestRecordID,
+		Actionable: true, CreatedAt: now, LatestAt: now, MergeCount: 1, TriggerActor: &actor, SourceRule: &rule,
+		Content: &store.NotificationContent{Title: "审阅",
+			Link:    &store.NotificationLink{ProjectID: "delivery", WorkItemID: httpTestRecordID, NodeID: "review", NodeAttempt: 2},
+			Actions: actions},
+	}
+	data := &memberNotificationHTTPStore{page: store.MemberNotificationPage{Items: []store.MemberNotification{item}}}
+	response := sendPanoramaMetricRequest(t, testServer(t, data), http.MethodGet, list, "", testToken, http.StatusOK)
+	var page store.MemberNotificationPage
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 {
+		t.Fatalf("invalid inbox page: %v %s", err, response.Body)
+	}
+	got := page.Items[0]
+	if !got.Actionable || got.Content == nil || got.Content.Link == nil || *got.Content.Link != *item.Content.Link ||
+		!slices.Equal(got.Content.Actions, actions) || got.TriggerActor == nil || *got.TriggerActor != actor ||
+		got.SourceRule == nil || *got.SourceRule != rule {
+		t.Fatalf("inbox lost action, origin, or rule metadata: %s", response.Body)
 	}
 }

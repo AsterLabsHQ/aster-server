@@ -58,8 +58,8 @@ var insertCommentMentionNotificationsQuery = `WITH eligible AS MATERIALIZED (
 		AND project_scope_is_active(mention.tenant_id,mention.project_id)
 		AND ` + recordVisibilitySQL("item", "recipient.member_id", "recipient.role='admin'") + `
 ), inserted AS (
-	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at)
-	SELECT $1,eligible.notification_id,eligible.member_id,'comment_mention',$10 FROM eligible
+	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at,latest_at)
+	SELECT $1,eligible.notification_id,eligible.member_id,'comment_mention',$10,$10 FROM eligible
 	WHERE (SELECT count(*) FROM eligible)=cardinality($6::text[])
 		AND NOT EXISTS (SELECT 1 FROM member_comment_mention_notifications prior
 			WHERE (prior.tenant_id,prior.project_id,prior.record_id,prior.comment_id,prior.recipient_member_id)=

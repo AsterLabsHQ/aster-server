@@ -13,24 +13,30 @@ import (
 )
 
 type MemberNotification struct {
-	ID         string               `json:"id"`
-	Kind       string               `json:"kind"`
-	SpaceID    string               `json:"spaceId,omitempty"`
-	RequestID  string               `json:"requestId,omitempty"`
-	Status     string               `json:"status,omitempty"`
-	ProjectID  string               `json:"projectId,omitempty"`
-	RecordID   string               `json:"recordId,omitempty"`
-	EventType  string               `json:"eventType,omitempty"`
-	Content    *NotificationContent `json:"content,omitempty"`
-	Actionable bool                 `json:"actionable"`
-	CreatedAt  time.Time            `json:"createdAt"`
-	ReadAt     *time.Time           `json:"readAt,omitempty"`
+	ID           string                   `json:"id"`
+	Kind         string                   `json:"kind"`
+	SpaceID      string                   `json:"spaceId,omitempty"`
+	RequestID    string                   `json:"requestId,omitempty"`
+	Status       string                   `json:"status,omitempty"`
+	ProjectID    string                   `json:"projectId,omitempty"`
+	RecordID     string                   `json:"recordId,omitempty"`
+	EventType    string                   `json:"eventType,omitempty"`
+	Content      *NotificationContent     `json:"content,omitempty"`
+	TriggerActor *MemberNotificationActor `json:"triggerActor,omitempty"`
+	SourceRule   *MemberNotificationRule  `json:"sourceRule,omitempty"`
+	Actionable   bool                     `json:"actionable"`
+	CreatedAt    time.Time                `json:"createdAt"`
+	LatestAt     time.Time                `json:"latestAt"`
+	MergeCount   int                      `json:"mergeCount"`
+	ReadAt       *time.Time               `json:"readAt,omitempty"`
 }
 
 type MemberNotificationQuery struct {
 	UnreadOnly bool
 	Limit      int
 	Cursor     string
+	ProjectID  string
+	Kind       string
 }
 
 type MemberNotificationPage struct {
@@ -42,7 +48,8 @@ type MemberNotificationPage struct {
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(r.project_id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `' END,''),
-	COALESCE(notification.kind='space_access_review' AND request.status='pending',false), notification.created_at, notification.read_at,
+	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
+	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
 	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL`
 
 const memberNotificationFrom = ` FROM member_notifications notification
@@ -54,11 +61,13 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_automation_notifications automation
 		ON (automation.tenant_id,automation.notification_id,automation.recipient_member_id,automation.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+		AND automation.run_id=notification.latest_source_id
 	LEFT JOIN automation_runs run
 		ON (run.tenant_id,run.project_id,run.id)=(automation.tenant_id,automation.project_id,automation.run_id)
 	LEFT JOIN member_follower_notifications followed
 		ON (followed.tenant_id,followed.notification_id,followed.recipient_member_id,followed.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+		AND followed.event_id=notification.latest_source_id
 	LEFT JOIN member_comment_mention_notifications mention
 		ON (mention.tenant_id,mention.notification_id,mention.recipient_member_id,mention.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
@@ -101,10 +110,11 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var commentID, mentionedRecordTitle string
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
-		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &readAt,
+		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
 		&commentID, &mentionedRecordTitle, &archived)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
+		item.LatestAt = item.LatestAt.UTC()
 		if readAt.Valid {
 			when := readAt.Time.UTC()
 			item.ReadAt = &when
@@ -122,11 +132,14 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 	if actor.IsApplication() {
 		return MemberNotificationPage{}, applicationOperationForbidden()
 	}
+	if err := validateMemberNotificationFilter(query.ProjectID, query.Kind); err != nil {
+		return MemberNotificationPage{}, err
+	}
 	limit, err := recordPageLimit(query.Limit)
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
-	scope := memberNotificationCursorScope(actor, query.UnreadOnly)
+	scope := memberNotificationCursorScope(actor, query)
 	position, err := decodeRecordHistoryPosition(query.Cursor, scope)
 	if err != nil {
 		return MemberNotificationPage{}, invalid("invalid_cursor", "成员通知的分页标识无效")
@@ -140,41 +153,37 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 		return MemberNotificationPage{}, err
 	}
 
-	var page MemberNotificationPage
-	if err := tx.QueryRowContext(ctx, `SELECT count(*)`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+
-		` AND notification.read_at IS NULL`, actor.TenantID, actor.MemberID).Scan(&page.UnreadCount); err != nil {
-		return MemberNotificationPage{}, err
-	}
-	items, err := queryRows(ctx, tx, scanMemberNotification, `SELECT `+memberNotificationColumns+
-		memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
-			AND (NOT $3::boolean OR notification.read_at IS NULL)
-			AND ($4::timestamptz IS NULL OR (notification.created_at,notification.id)<($4,$5))
-		ORDER BY notification.created_at DESC,notification.id DESC LIMIT $6`, actor.TenantID, actor.MemberID,
-		query.UnreadOnly, position.At, position.ID, limit+1)
+	unreadCount, err := countUnreadMemberNotifications(ctx, tx, actor, query.ProjectID, query.Kind)
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
-	page.Items = items
+	items, err := queryRows(ctx, tx, scanMemberNotification, `SELECT `+memberNotificationColumns+
+		memberNotificationFrom+` WHERE `+memberNotificationVisibility+memberNotificationFilter+`
+			AND (NOT $5::boolean OR notification.read_at IS NULL)
+			AND ($6::timestamptz IS NULL OR (notification.latest_at,notification.id)<($6,$7))
+		ORDER BY notification.latest_at DESC,notification.id DESC LIMIT $8`, actor.TenantID, actor.MemberID,
+		query.ProjectID, query.Kind, query.UnreadOnly, position.At, position.ID, limit+1)
+	if err != nil {
+		return MemberNotificationPage{}, err
+	}
+	page := MemberNotificationPage{Items: items, UnreadCount: unreadCount}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		last := page.Items[limit-1]
-		raw, err := json.Marshal(recordHistoryPosition{Scope: scope, At: &last.CreatedAt, ID: last.ID})
+		raw, err := json.Marshal(recordHistoryPosition{Scope: scope, At: &last.LatestAt, ID: last.ID})
 		if err != nil {
 			return MemberNotificationPage{}, err
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
-	if err := renderMemberNotificationContents(ctx, tx, actor, page.Items); err != nil {
-		return MemberNotificationPage{}, err
-	}
-	if err := renderFollowerNotifications(ctx, tx, actor, page.Items); err != nil {
+	if err := renderMemberNotifications(ctx, tx, actor, page.Items); err != nil {
 		return MemberNotificationPage{}, err
 	}
 	return page, tx.Commit()
 }
 
-func memberNotificationCursorScope(actor Principal, unreadOnly bool) string {
-	parts := []string{"member_notifications", actor.TenantID, actor.MemberID, strconv.FormatBool(unreadOnly)}
+func memberNotificationCursorScope(actor Principal, query MemberNotificationQuery) string {
+	parts := []string{"member_notifications", actor.TenantID, actor.MemberID, query.ProjectID, query.Kind, strconv.FormatBool(query.UnreadOnly)}
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return base64.RawURLEncoding.EncodeToString(digest[:])
 }
@@ -193,11 +202,11 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 		return MemberNotification{}, err
 	}
 	defer tx.Rollback()
-	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, notificationID)
+	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, notificationID, "")
 	if err != nil {
 		return MemberNotification{}, err
 	}
-	if _, err := markVisibleMemberNotificationsRead(ctx, tx, actor, notificationID, scopes); err != nil {
+	if _, err := markVisibleMemberNotificationsRead(ctx, tx, actor, notificationID, "", scopes); err != nil {
 		return MemberNotification{}, err
 	}
 	// Read again after any concurrent mark waits so a retry returns the
@@ -212,29 +221,29 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 		return MemberNotification{}, err
 	}
 	items := []MemberNotification{item}
-	if err := renderMemberNotificationContents(ctx, tx, actor, items); err != nil {
-		return MemberNotification{}, err
-	}
-	if err := renderFollowerNotifications(ctx, tx, actor, items); err != nil {
+	if err := renderMemberNotifications(ctx, tx, actor, items); err != nil {
 		return MemberNotification{}, err
 	}
 	return items[0], tx.Commit()
 }
 
-func (s *Store) MarkAllMemberNotificationsRead(ctx context.Context, actor Principal) (int64, error) {
+func (s *Store) MarkAllMemberNotificationsRead(ctx context.Context, actor Principal, projectID string) (int64, error) {
 	if actor.IsApplication() {
 		return 0, applicationOperationForbidden()
+	}
+	if err := validateMemberNotificationFilter(projectID, ""); err != nil {
+		return 0, err
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, "")
+	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, "", projectID)
 	if err != nil {
 		return 0, err
 	}
-	count, err := markVisibleMemberNotificationsRead(ctx, tx, actor, "", scopes)
+	count, err := markVisibleMemberNotificationsRead(ctx, tx, actor, "", projectID, scopes)
 	if err != nil {
 		return 0, err
 	}
@@ -248,7 +257,7 @@ type memberNotificationWriteScopes struct {
 
 const memberNotificationWriteSelection = `(($3::text='' AND notification.read_at IS NULL) OR notification.id=$3)`
 
-func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principal, notificationID string) (memberNotificationWriteScopes, error) {
+func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principal, notificationID, projectID string) (memberNotificationWriteScopes, error) {
 	var scopes memberNotificationWriteScopes
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
 		return scopes, err
@@ -260,17 +269,20 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 	// source locks keep records, project rosters and space review policy stable.
 	var err error
 	scopes.projects, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT project.id FROM projects project
-		WHERE project.tenant_id=$1 AND project_scope_is_active(project.tenant_id,project.id) AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
+		WHERE project.tenant_id=$1 AND ($4::text='' OR project.id=$4) AND project_scope_is_active(project.tenant_id,project.id)
+		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 			AND r.project_id=project.id AND `+memberNotificationWriteSelection+`)
-		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, actor.TenantID, actor.MemberID, notificationID)
+		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, actor.TenantID, actor.MemberID, notificationID, projectID)
 	if err != nil {
 		return scopes, err
 	}
-	scopes.spaces, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT space.id FROM spaces space
+	if projectID == "" {
+		scopes.spaces, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT space.id FROM spaces space
 		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 			AND notification.kind='space_access_review' AND access.space_id=space.id
 			AND `+memberNotificationWriteSelection+`)
 		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, actor.TenantID, actor.MemberID, notificationID)
+	}
 	if err != nil || len(scopes.projects) == 0 {
 		return scopes, err
 	}
@@ -298,16 +310,17 @@ func scanMemberNotificationScopeID(row scanner) (string, error) {
 const memberNotificationScopeLocks = `(notification.kind NOT IN ('automation_work_item','followed_work_item','comment_mention') OR r.project_id=ANY($4::text[]))
 	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
 
-func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor Principal, notificationID string,
+func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor Principal, notificationID, projectID string,
 	scopes memberNotificationWriteScopes,
 ) (int64, error) {
 	result, err := tx.ExecContext(ctx, `WITH target AS MATERIALIZED (
 		SELECT notification.id`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
-			AND ($3::text='' OR notification.id=$3) AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
+			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR r.project_id=$6)
+			AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
 		ORDER BY notification.id COLLATE "C" FOR UPDATE OF notification
 	) UPDATE member_notifications notification SET read_at=clock_timestamp() FROM target
 		WHERE (notification.tenant_id,notification.recipient_member_id,notification.id)=($1,$2,target.id)
-			AND notification.read_at IS NULL`, actor.TenantID, actor.MemberID, notificationID, scopes.projects, scopes.spaces)
+			AND notification.read_at IS NULL`, actor.TenantID, actor.MemberID, notificationID, scopes.projects, scopes.spaces, projectID)
 	if err != nil {
 		return 0, err
 	}

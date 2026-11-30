@@ -64,8 +64,9 @@ type Store interface {
 	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
 	UpdatePlanningTeam(context.Context, store.Principal, string, store.UpdatePlanningTeamInput) (store.PlanningTeam, error)
 	MemberNotifications(context.Context, store.Principal, store.MemberNotificationQuery) (store.MemberNotificationPage, error)
+	CountUnreadMemberNotifications(context.Context, store.Principal, string, string) (int64, error)
 	MarkMemberNotificationRead(context.Context, store.Principal, string) (store.MemberNotification, error)
-	MarkAllMemberNotificationsRead(context.Context, store.Principal) (int64, error)
+	MarkAllMemberNotificationsRead(context.Context, store.Principal, string) (int64, error)
 	EventSubscriptions(context.Context, store.Principal, string) ([]store.EventSubscription, error)
 	CreateEventSubscription(context.Context, store.Principal, store.CreateEventSubscriptionInput) (store.EventSubscription, error)
 	DeleteEventSubscription(context.Context, store.Principal, string) error
@@ -405,6 +406,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.PUT("/open/v1/planning-teams/{teamId}", svc.authorized(svc.updatePlanningTeam))
 	root.GET("/open/v1/me", svc.authorizedForMemberOrApplication(svc.me))
 	root.GET("/open/v1/me/notifications", svc.authorized(svc.memberNotifications))
+	root.GET("/open/v1/me/notifications/unread-count", svc.authorized(svc.countUnreadMemberNotifications))
 	root.GET("/open/v1/me/followed-work-items", svc.authorized(svc.followedRecords))
 	root.POST("/open/v1/me/notifications/{notificationId}:read", svc.authorized(svc.markMemberNotificationRead))
 	root.POST("/open/v1/me/notifications:mark-all-read", svc.authorized(svc.markAllMemberNotificationsRead))
