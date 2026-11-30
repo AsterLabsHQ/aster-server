@@ -68,13 +68,24 @@ func validateDefinitionSimulationJSON(raw []byte, project bool) error {
 				}
 				return nil
 			})
+		case "taskDeliverableOutcomes":
+			return validateSimulationDeliverableOutcomesJSON(value)
+		case "nodeDeliverableOutcomes":
+			nodes := 0
+			return validateObjectMembers(value, false, func(nodeID string, outcomes json.RawMessage) error {
+				nodes++
+				if nodes > 50 || !validIdentifier(nodeID) {
+					return errors.New("invalid sample deliverable outcome node")
+				}
+				return validateSimulationDeliverableOutcomesJSON(outcomes)
+			})
 		case "steps":
 			var steps []json.RawMessage
 			if err := json.Unmarshal(value, &steps); err != nil {
 				return err
 			}
 			for _, step := range steps {
-				if err := validateObjectProperties(step, "actorId", "action", "targetStatusId", "nodeId", "targetNodeId", "reason", "values", "workTimeRegistered"); err != nil {
+				if err := validateDefinitionSimulationStepJSON(step); err != nil {
 					return err
 				}
 			}
@@ -88,6 +99,58 @@ func validateDefinitionSimulationJSON(raw []byte, project bool) error {
 	}
 	if hasBusinessLine && skipBusinessLineDefault {
 		return errors.New("supply a business line identifier or skip the default")
+	}
+	return nil
+}
+
+func validateSimulationDeliverableOutcomesJSON(raw []byte) error {
+	bindings := 0
+	return validateObjectMembers(raw, false, func(bindingID string, rawOutcome json.RawMessage) error {
+		bindings++
+		var outcome string
+		if bindings > 40 || !validIdentifier(bindingID) || json.Unmarshal(rawOutcome, &outcome) != nil {
+			return errors.New("invalid sample deliverable outcome")
+		}
+		switch outcome {
+		case store.NodeConclusionPassed, store.NodeConclusionNeutral, store.NodeConclusionFailed:
+			return nil
+		default:
+			return errors.New("invalid sample deliverable outcome")
+		}
+	})
+}
+
+func validateDefinitionSimulationStepJSON(raw []byte) error {
+	var action string
+	var hasConclusionInput bool
+	err := validateObjectMembers(raw, false, func(key string, value json.RawMessage) error {
+		switch key {
+		case "actorId", "targetStatusId", "nodeId", "targetNodeId", "reason", "values", "workTimeRegistered":
+			return nil
+		case "action":
+			return json.Unmarshal(value, &action)
+		case "conclusionId", "overallConclusionId":
+			hasConclusionInput = true
+			var id string
+			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+				return errors.New("invalid simulation conclusion identifier")
+			}
+		case "comment":
+			hasConclusionInput = true
+			var comment string
+			if json.Unmarshal(value, &comment) != nil || !validNodeConclusionComment(comment) {
+				return errors.New("invalid simulation conclusion comment")
+			}
+		default:
+			return errors.New("unknown simulation step property")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if hasConclusionInput && action != "confirm" {
+		return errors.New("simulation conclusion requires a confirmation step")
 	}
 	return nil
 }

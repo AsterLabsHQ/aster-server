@@ -383,6 +383,14 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		entry.item.TargetStatusID, entry.item.Action = before.Status, "unchanged"
 		return entry, nil
 	}
+	pinnedReview, err := hasCurrentReviewElementConclusionBinding(ctx, tx, actor.TenantID, projectID, before.ID)
+	if err != nil {
+		return entry, err
+	}
+	if pinnedReview {
+		entry.issue("workflow_migration_pinned_review_element", "此评审要素的结论仍被来源工作项的当前配置引用，无法升级流程")
+		return entry, nil
+	}
 	linked, err := recordHasPlanNodeDependencies(ctx, tx, actor.TenantID, projectID, before.ID)
 	if err != nil {
 		return entry, err

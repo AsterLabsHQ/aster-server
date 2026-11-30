@@ -71,6 +71,9 @@ func (s service) actOnRecordNode(ctx kratoshttp.Context, actor store.Principal) 
 	if input.TargetNodeID != "" && !validIdentifier(input.TargetNodeID) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid target node identifier")
 	}
+	if !validNodeConclusionComment(input.Comment) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_node_conclusion_comment", "supply a comment of up to 1000 characters without NUL characters")
+	}
 	for id := range input.Values {
 		if !validIdentifier(id) {
 			return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid node form field identifier")
@@ -82,4 +85,8 @@ func (s service) actOnRecordNode(ctx kratoshttp.Context, actor store.Principal) 
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
+}
+
+func validNodeConclusionComment(comment string) bool {
+	return !strings.ContainsRune(comment, 0) && utf8.RuneCountInString(comment) <= 1000
 }

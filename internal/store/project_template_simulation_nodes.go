@@ -3,7 +3,6 @@ package store
 import (
 	"maps"
 	"slices"
-	"strings"
 )
 
 func validateTemplateSimulationNodeAssignees(flow *SpaceNodeFlow, roles, assignments map[string][]string) error {
@@ -68,9 +67,9 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 	if deliverables.taskBlock != nil {
 		attempt.Votes = slices.Clone(attempt.Votes)
 	}
-	input := RecordNodeActionInput{Revision: record.Revision, Attempt: attempt.Attempt, Action: step.Action,
-		TargetNodeID: step.TargetNodeID, Reason: strings.TrimSpace(step.Reason), Values: step.Values,
-		ConclusionID: step.ConclusionID, Comment: strings.TrimSpace(step.Comment), OverallConclusionID: step.OverallConclusionID}
+	input := normalizeRecordNodeAction(RecordNodeActionInput{Revision: record.Revision, Attempt: attempt.Attempt, Action: step.Action,
+		TargetNodeID: step.TargetNodeID, Reason: step.Reason, Values: step.Values,
+		ConclusionID: step.ConclusionID, Comment: step.Comment, OverallConclusionID: step.OverallConclusionID})
 	if err := validateRecordNodeAction(input); err != nil {
 		return err
 	}
@@ -145,10 +144,10 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 }
 
 func advanceTemplateSimulationDeliverableNodes(record *Record, flow recordFlowSnapshot, state *recordNodeState, deliverables templateSimulationDeliverables) {
-	if len(deliverables.nodesCompleted) == 0 {
+	if !slices.ContainsFunc(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool { return node.AutoCompleteOnDeliverables }) {
 		return
 	}
-	// Like the runtime, automatic completion waits for unmet conclusions instead of failing.
+	// Evaluate the gate even without sample evidence: no evidence is owed if the node's required bindings did not apply at creation.
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	nodes := indexBy(flow.NodeFlow.Nodes, func(node SpaceWorkflowNode) string { return node.ID })
 	current := state.currentAttempts()

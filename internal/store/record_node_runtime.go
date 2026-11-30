@@ -15,6 +15,8 @@ const (
 	recordNodeOverrideAction            = "override_confirm"
 	recordNodeConfirmationOverrideEvent = "work_item.node_confirmation_overridden"
 	nodeConfirmationOverrideReasonField = "node_confirmation_override_reason"
+	recordNodeConfirmedEvent            = "work_item.node_confirmed"
+	nodeReviewOpinionHistoryField       = "node_review_opinion"
 )
 
 func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
@@ -94,7 +96,7 @@ func loadRequiredRecordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, proje
 }
 
 func (s *Store) ActOnRecordNode(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input RecordNodeActionInput) (RecordNodeFlow, error) {
-	input.Reason = strings.TrimSpace(input.Reason)
+	input = normalizeRecordNodeAction(input)
 	if err := validateRecordNodeAction(input); err != nil {
 		return RecordNodeFlow{}, err
 	}
@@ -483,6 +485,12 @@ func recordNodeMutationFinishesActivity(before Record, mutation recordNodeMutati
 	return mutation.completionData != nil && enteredRecordDone(before, mutation.record)
 }
 
+func normalizeRecordNodeAction(input RecordNodeActionInput) RecordNodeActionInput {
+	input.Reason = strings.TrimSpace(input.Reason)
+	input.Comment = strings.TrimSpace(input.Comment)
+	return input
+}
+
 func validateRecordNodeAction(input RecordNodeActionInput) error {
 	if input.Revision < 1 || input.Attempt < 1 {
 		return invalid("invalid_node_action", "提交有效的工作项修订号和节点处理轮次")
@@ -515,10 +523,10 @@ type recordNodeMutation struct {
 	record                 Record
 	event                  string
 	data                   map[string]any
+	eventChanges           []RecordHistoryChange
 	completionData         map[string]any
+	completionChanges      []RecordHistoryChange
 	openedFrom             int
-	privateChanges         []RecordHistoryChange
-	overrideReason         string
 	collectAutomationCause bool
 	automationCause        automationCause
 }
@@ -604,6 +612,23 @@ func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node SpaceWorkflowNo
 	return alreadyConfirmed, complete, conclusion, nil
 }
 
+type recordNodeReviewOpinion struct {
+	ConclusionID string `json:"conclusionId"`
+	Comment      string `json:"comment,omitempty"`
+}
+
+func recordNodeReviewOpinionChange(attempt RecordNodeAttempt, memberID string, input RecordNodeActionInput) RecordHistoryChange {
+	change := RecordHistoryChange{Field: nodeReviewOpinionHistoryField}
+	for _, vote := range attempt.Votes {
+		if vote.MemberID == memberID && vote.RevokedAt == nil && vote.ConclusionID != "" {
+			change.Before, _ = json.Marshal(recordNodeReviewOpinion{ConclusionID: vote.ConclusionID, Comment: vote.Comment})
+			break
+		}
+	}
+	change.After, _ = json.Marshal(recordNodeReviewOpinion{ConclusionID: input.ConclusionID, Comment: input.Comment})
+	return change
+}
+
 func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAccess, configRevision int64,
 	input RecordNodeActionInput, form *RecordTransitionForm, node SpaceWorkflowNode, eligible map[string]bool,
 	graph recordNodeGraph, state *recordNodeState, current map[string]int, index int) error {
@@ -635,7 +660,7 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 			return err
 		}
 		mutation.record.Values = values
-		mutation.privateChanges = historical
+		mutation.completionChanges = historical
 		// The pinned branch can read a historical submission that the current field no longer accepts.
 		branchValues = recordTransitionBranchValues(values, historical)
 	}
@@ -643,12 +668,16 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 		attempt.Conclusion = conclusion
 		attempt.finish(graph.outgoing[node.ID], branchValues, now)
 		mutation.event = recordNodeConfirmationOverrideEvent
-		mutation.overrideReason = input.Reason
+		reason, _ := json.Marshal(input.Reason)
+		mutation.eventChanges = []RecordHistoryChange{{Field: nodeConfirmationOverrideReasonField, After: reason}}
 	} else {
+		if node.Conclusion != nil {
+			mutation.eventChanges = []RecordHistoryChange{recordNodeReviewOpinionChange(*attempt, actor.MemberID, input)}
+		}
 		attempt.confirm(actor.MemberID, alreadyConfirmed, complete, input, conclusion, graph.outgoing[node.ID], branchValues, now)
 		// A review owner may revise their conclusion while a failed overall conclusion keeps the node open.
 		if !alreadyConfirmed || node.Conclusion != nil {
-			mutation.event = "work_item.node_confirmed"
+			mutation.event = recordNodeConfirmedEvent
 			mutation.data["completed"] = complete
 		}
 		if node.Conclusion != nil {
@@ -682,7 +711,7 @@ func (mutation *recordNodeMutation) returnTo(ctx context.Context, tx *sql.Tx, ac
 	mutation.data["targetNodeId"] = input.TargetNodeID
 	mutation.data["targetAttempt"] = state.nextAttempt(input.TargetNodeID)
 	reason, _ := json.Marshal(input.Reason)
-	mutation.privateChanges = []RecordHistoryChange{{Field: "node_return_reason", After: reason}}
+	mutation.eventChanges = []RecordHistoryChange{{Field: "node_return_reason", After: reason}}
 	return advanceRecordNodeStarts(ctx, tx, actor.TenantID, projectID, mutation.record.ID, graph, state, current, now)
 }
 
@@ -722,21 +751,13 @@ func persistRecordNodeMutation(ctx context.Context, access recordAccess, before 
 	mutation.automationCause = actor.automationCause
 	resource := recordResource(*record)
 	if mutation.event != "" {
-		var changes []RecordHistoryChange
-		if mutation.completionData == nil {
-			changes = mutation.privateChanges
-		}
-		if mutation.overrideReason != "" {
-			reason, _ := json.Marshal(mutation.overrideReason)
-			changes = []RecordHistoryChange{{Field: nodeConfirmationOverrideReasonField, After: reason}}
-		}
-		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, changes); err != nil {
+		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges); err != nil {
 			return err
 		}
 	}
 	if mutation.completionData != nil {
 		if err := appendEventWithChanges(ctx, tx, actor, projectID, "work_item.node_completed", resource,
-			mutation.completionData, mutation.privateChanges); err != nil {
+			mutation.completionData, mutation.completionChanges); err != nil {
 			return err
 		}
 	}

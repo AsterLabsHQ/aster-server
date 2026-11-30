@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 	plan := func(bindingID string) *SpacePlanDeliverables {
@@ -178,6 +181,36 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 	input.CompletedNodeDeliverableIDs = map[string][]string{"proof": {"proof-evidence"}}
 	if result := run(); result.Status != "done" || len(result.Steps) != 0 {
 		t.Fatalf("the sample should auto-complete the initial node after creation: %+v", result)
+	}
+
+	contents.release.Configuration.Fields = []SpaceField{{ID: "needs-proof", Key: "needs-proof", Name: "需要凭证", Kind: "boolean"}}
+	contents.release.Configuration.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "needs-proof"}}
+	flow.Nodes[0].PlanDeliverables.Generate[0].Conditions = []SpaceNodeCondition{{FieldID: "needs-proof", Equals: json.RawMessage(`true`)}}
+	for _, scenario := range []struct {
+		name          string
+		creationValue json.RawMessage
+		completed     map[string][]string
+		wantState     string
+	}{
+		{name: "no creation value or proof sample", wantState: nodeCompleted},
+		{name: "false creation value and empty proof map", creationValue: json.RawMessage(`false`), completed: map[string][]string{}, wantState: nodeCompleted},
+		{name: "matching creation value without proof", creationValue: json.RawMessage(`true`), wantState: nodeActive},
+		{name: "matching creation value with proof", creationValue: json.RawMessage(`true`), completed: map[string][]string{"proof": {"proof-evidence"}}, wantState: nodeCompleted},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			input.Values = nil
+			if scenario.creationValue != nil {
+				input.Values = map[string]json.RawMessage{"needs-proof": scenario.creationValue}
+			}
+			input.CompletedNodeDeliverableIDs = scenario.completed
+			result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+			if err != nil || result.CreationIssue != nil || result.NodeFlow == nil || len(result.NodeFlow.Nodes) != 1 {
+				t.Fatalf("could not create the sample: %+v %v", result, err)
+			}
+			if node := result.NodeFlow.Nodes[0]; node.NodeID != "proof" || node.State != scenario.wantState || len(node.ConfirmedMemberIDs) != 0 {
+				t.Fatalf("want proof to be %s with no confirmations, got %+v", scenario.wantState, node)
+			}
+		})
 	}
 }
 

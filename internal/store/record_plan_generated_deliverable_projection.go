@@ -84,6 +84,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 			SELECT attempt.node_id, attempt.snapshot->'conclusion' AS conclusion FROM record_node_attempts attempt
 			WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
 					= (r.tenant_id,r.project_id,r.id,g.conclusion_node_id)
+				AND `+currentPlanDeliverableConclusionPinSQL+`
 				AND jsonb_typeof(attempt.snapshot->'conclusion') = 'object'
 		) element ON true
 		LEFT JOIN LATERAL (

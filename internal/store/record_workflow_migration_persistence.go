@@ -7,6 +7,21 @@ import (
 	"errors"
 )
 
+// A retired source epoch cannot read the child conclusion again. The current
+// source binding remains authoritative even while its source is archived.
+func hasCurrentReviewElementConclusionBinding(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error) {
+	var pinned bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM record_plan_generated_deliverables g
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.source_id)
+		WHERE (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,$3) AND g.conclusion_node_id<>''
+		AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision)
+			OR (g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
+				=(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`)))
+	)`, tenantID, projectID, recordID).Scan(&pinned)
+	return pinned, err
+}
+
 // recordWorkflowMigrationOrigin returns the actual flow revision when pinned.
 // Legacy records still use their creation revision and embedded fallback workflow.
 func recordWorkflowMigrationOrigin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *recordFlowSnapshot, error) {

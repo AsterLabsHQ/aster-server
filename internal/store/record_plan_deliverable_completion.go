@@ -14,6 +14,12 @@ func planDeliverableIncomplete() error {
 
 const planDeliverableConclusionUnmetCode = "plan_deliverable_conclusion_unmet"
 
+// r is the generated child and g is its binding. The current attempt for a
+// reused node ID can only count in the child workflow the binding selected.
+const currentPlanDeliverableConclusionPinSQL = `g.conclusion_node_id <> ''
+	AND (r.flow_key,r.flow_config_revision,` + recordWorkflowEpochForRecordSQL + `)
+		= (g.conclusion_workflow_id,g.conclusion_flow_config_revision,g.conclusion_workflow_epoch)`
+
 func planDeliverableConclusionUnmet() error {
 	return conflict(planDeliverableConclusionUnmetCode, "要求的交付物尚未给出符合要求的结论")
 }
@@ -129,7 +135,8 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NULL
 	), generated AS MATERIALIZED (
-			SELECT g.binding_id, g.deliverable_id, g.conclusion_node_id FROM source
+			SELECT g.binding_id, g.deliverable_id, g.conclusion_node_id, g.conclusion_workflow_id,
+				g.conclusion_flow_config_revision, g.conclusion_workflow_epoch FROM source
 			JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id)=($1,$2,source.id)
 			WHERE g.source_node_id=$4 AND g.binding_id=ANY($5::text[])
 				AND (($4='' AND g.source_config_revision=source.config_revision) OR
@@ -151,6 +158,7 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 				SELECT attempt.snapshot->'conclusion'->>'outcome' AS outcome FROM record_node_attempts attempt
 				WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
 						=(r.tenant_id,r.project_id,r.id,g.conclusion_node_id)
+					AND `+currentPlanDeliverableConclusionPinSQL+`
 					AND attempt.snapshot->>'state'='completed' AND jsonb_typeof(attempt.snapshot->'conclusion')='object'
 			) element ON true
 			WHERE r.archived_at IS NULL AND r.deleted_at IS NULL

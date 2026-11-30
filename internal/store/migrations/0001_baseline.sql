@@ -2972,7 +2972,6 @@ CREATE TABLE record_plan_generated_deliverables (
     deliverable_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     requires_completion boolean DEFAULT false NOT NULL,
-    conclusion_node_id text DEFAULT ''::text NOT NULL,
     CONSTRAINT record_plan_generated_deliverables_binding_id_check CHECK ((binding_id <> ''::text)),
     CONSTRAINT record_plan_generated_deliverables_check CHECK (((source_node_id = ''::text) = (source_workflow_id = ''::text))),
     CONSTRAINT record_plan_generated_deliverables_check1 CHECK (((source_node_id <> ''::text) OR (source_workflow_epoch = 0))),
@@ -3481,7 +3480,7 @@ CREATE TABLE space_template_sync_claims (
     link_id text NOT NULL,
     kind text NOT NULL,
     target_item_id text NOT NULL,
-    CONSTRAINT space_template_sync_claims_kind_check CHECK ((kind = ANY (ARRAY['type'::text, 'field'::text, 'role'::text, 'workflow'::text, 'form'::text, 'relation'::text, 'rollup'::text, 'aggregateField'::text, 'nodeResource'::text, 'taskResource'::text]))),
+    CONSTRAINT space_template_sync_claims_kind_check CHECK ((kind = ANY (ARRAY['type'::text, 'field'::text, 'role'::text, 'workflow'::text, 'form'::text, 'relation'::text, 'rollup'::text, 'nodeResource'::text, 'taskResource'::text]))),
     CONSTRAINT space_template_sync_claims_target_item_id_check CHECK ((target_item_id ~ '^[a-zA-Z0-9_.-]{1,128}$'::text))
 );
 

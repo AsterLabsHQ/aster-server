@@ -276,6 +276,12 @@ func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, rec
 }
 
 func projectRecordHistoryEntry(ctx context.Context, access recordAccess, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *RecordHistoryEntry) error {
+	memberID := access.memberID()
+	if !access.admin && (memberID == "" || entry.Actor.ID != memberID) {
+		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
+			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
+		})
+	}
 	if entry.Type == recordNodeAssigneesChangedEvent {
 		var step struct {
 			NodeID     string `json:"nodeId"`
@@ -287,11 +293,6 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, readabl
 		var err error
 		entry.Data, err = json.Marshal(step)
 		return err
-	}
-	if entry.Type == recordNodeConfirmationOverrideEvent && !access.admin && entry.Actor.ID != access.memberID() {
-		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
-			return change.Field == nodeConfirmationOverrideReasonField
-		})
 	}
 	if readable == nil {
 		return nil

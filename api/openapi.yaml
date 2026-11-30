@@ -7250,7 +7250,7 @@ paths:
       operationId: previewRecordWorkflowMigration
       tags: [Records, Configuration]
       summary: Preview migrating existing records to workflows in the project's adopted definitions
-      description: Requires project and space administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Returns a digest only when the entire batch can migrate.
+      description: Requires project and space administrator access. Previews state, node and role mappings for up to 50 active records. The target type must allow node time registration when the destination workflow requires it. Newly requiring actual work time restarts a mapped node that completed under a less restrictive source. Changing the workflow or its version for a review element still referenced by its source reports workflow_migration_pinned_review_element. Returns a digest only when the entire batch can migrate.
       requestBody:
         required: true
         content:
@@ -14196,9 +14196,17 @@ components:
           type: boolean
           default: false
           description: On a final confirmation, simulates a valid work-time entry for the current sample attempt. If the node requires work time and this flag is false or omitted, the step reports node_work_time_required. This flag creates no ledger entry.
-        conclusionId: { $ref: '#/components/schemas/Id' }
-        comment: { type: string, maxLength: 1000 }
-        overallConclusionId: { $ref: '#/components/schemas/Id' }
+        conclusionId:
+          $ref: '#/components/schemas/Id'
+          description: The sample owner's personal conclusion on a review node confirmation.
+        comment:
+          type: string
+          maxLength: 1000
+          pattern: '^[^\x00]*$'
+          description: Sample completion opinion, subject to the review node's comment mode.
+        overallConclusionId:
+          $ref: '#/components/schemas/Id'
+          description: The overall conclusion selected by the confirmation that completes an independent countersigned review.
       allOf:
         - if: { properties: { action: { const: transition } } }
           then: { required: [targetStatusId] }
@@ -14206,6 +14214,9 @@ components:
           then: { required: [nodeId] }
         - if: { properties: { action: { const: return } } }
           then: { required: [nodeId, targetNodeId, reason] }
+        - if: { properties: { action: { enum: [transition, return] } } }
+          then:
+            not: { anyOf: [{ required: [conclusionId] }, { required: [comment] }, { required: [overallConclusionId] }] }
     TemplateSimulationIssue:
       type: object
       required: [code, message]
@@ -18481,7 +18492,7 @@ components:
           allOf: [{ $ref: '#/components/schemas/Id' }]
           description: >-
             The node of workflowId whose overall conclusion is the generated work item's conclusion, shown on the plan and used by requireConclusion.
-            Only that node's current attempt counts, so parallel or repeated review nodes cannot make the conclusion depend on their order.
+            Only that node's current attempt in the generated work item's initially pinned workflow version counts, so parallel or repeated review nodes cannot make the conclusion depend on their order.
             Requires workflowId; the node must have a completion conclusion. Without it the plan shows no conclusion for the item.
         requireConclusion:
           type: string
@@ -18575,8 +18586,8 @@ components:
         conclusion:
           type: object
           description: >-
-            The latest overall conclusion recorded in the generated work item's own node flow, such as a review element's Go or Not go.
-            Absent until a node of that work item records a conclusion. A blocked conclusion belongs to a node that is still active.
+            The overall conclusion of the configured conclusion node's current attempt in the generated work item's initially pinned workflow version.
+            The property is present once that attempt has an overall conclusion, including when a blocked conclusion keeps its node active.
           required: [nodeId, nodeName, optionId, optionName, outcome]
           properties:
             nodeId: { $ref: '#/components/schemas/Id' }
@@ -19959,7 +19970,7 @@ components:
           additionalProperties: true
         changes:
           type: array
-          description: Exact title and field changes where recorded. Older audit entries may omit this property.
+          description: Exact changes recorded with this event. An accepted review vote records one personal opinion change on work_item.node_confirmed, including the vote that completes the node. Opinion history and override reasons are only visible to the author and administrators with access to this work item. Older audit entries may omit this property.
           items: { $ref: '#/components/schemas/RecordHistoryChange' }
     RecordHistoryActor:
       type: object
@@ -19977,15 +19988,36 @@ components:
       type: object
       required: [field, before, after]
       properties:
-        field: { type: string, enum: [title, value, node_return_reason] }
+        field: { type: string, enum: [title, value, node_return_reason, node_confirmation_override_reason, node_review_opinion] }
         fieldId: { $ref: '#/components/schemas/Id' }
-        before: { $ref: '#/components/schemas/NullableFieldValue' }
-        after: { $ref: '#/components/schemas/NullableFieldValue' }
-      if:
-        properties:
-          field: { const: value }
-      then:
-        required: [fieldId]
+      allOf:
+        - if:
+            properties:
+              field: { const: value }
+          then:
+            required: [fieldId]
+        - if:
+            properties:
+              field: { const: node_review_opinion }
+          then:
+            properties:
+              before:
+                description: The voter's previous opinion in this attempt, or null for their first vote.
+                oneOf:
+                  - $ref: '#/components/schemas/RecordHistoryReviewOpinion'
+                  - type: 'null'
+              after: { $ref: '#/components/schemas/RecordHistoryReviewOpinion' }
+          else:
+            properties:
+              before: { $ref: '#/components/schemas/NullableFieldValue' }
+              after: { $ref: '#/components/schemas/NullableFieldValue' }
+    RecordHistoryReviewOpinion:
+      type: object
+      additionalProperties: false
+      required: [conclusionId]
+      properties:
+        conclusionId: { $ref: '#/components/schemas/Id' }
+        comment: { type: string, minLength: 1, maxLength: 1000 }
     CreateRecord:
       type: object
       required: [typeId, title]

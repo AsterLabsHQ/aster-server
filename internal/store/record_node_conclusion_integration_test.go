@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -31,6 +32,8 @@ func reviewConclusionConfiguration() store.SpaceConfiguration {
 }
 
 func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
+	const firstComment, revisedComment = "接口契约未评审", "补充契约评审后有条件通过"
+	const failedComment = "事务回滚时不得保存的意见"
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
@@ -82,7 +85,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		t.Fatalf("first reviewer capabilities = %+v", node)
 	}
 
-	flow, err = act(zhou, store.RecordNodeActionInput{ConclusionID: "nogo", Comment: "接口契约未评审"})
+	flow, err = act(zhou, store.RecordNodeActionInput{ConclusionID: "nogo", Comment: " \t" + firstComment + "\n"})
 	must(t, err)
 	flow, err = act(chen, store.RecordNodeActionInput{ConclusionID: "go"})
 	must(t, err)
@@ -104,7 +107,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		t.Fatalf("failed review = %+v", blocked)
 	}
 	attempt := requireNodeAttempt(t, flow, "verify", verify.Attempt)
-	if comment := attempt.Votes[0]; comment.ConclusionID != "nogo" || comment.Comment != "接口契约未评审" {
+	if comment := attempt.Votes[0]; comment.ConclusionID != "nogo" || comment.Comment != firstComment {
 		t.Fatalf("first vote = %+v", comment)
 	}
 	_, err = act(lin, store.RecordNodeActionInput{ConclusionID: "nogo"})
@@ -116,7 +119,23 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanConfirm || !slices.Equal(node.CompletingConclusionIDs, []string{"go", "risk"}) {
 		t.Fatalf("revising reviewer capabilities = %+v", node)
 	}
-	flow, err = act(zhou, store.RecordNodeActionInput{ConclusionID: "risk", Comment: "补充契约评审后有条件通过",
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT block_revised_opinion_fixture
+		CHECK (event_type <> 'work_item.node_confirmed' OR payload#>>'{data,conclusionRevised}' IS DISTINCT FROM 'true') NOT VALID`)
+	must(t, err)
+	_, rejected := act(zhou, store.RecordNodeActionInput{ConclusionID: "risk", Comment: failedComment,
+		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"事务失败"`)}})
+	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT block_revised_opinion_fixture`)
+	must(t, err)
+	if rejected == nil {
+		t.Fatal("a rejected outbox write committed the review opinion")
+	}
+	stillBlocked, err := repo.RecordNodeFlow(ctx, zhou, project.ID, item.ID)
+	must(t, err)
+	if previous := requireNodeAttempt(t, stillBlocked, "verify", verify.Attempt).Votes[0]; stillBlocked.Revision != flow.Revision ||
+		previous.ConclusionID != "nogo" || previous.Comment != firstComment {
+		t.Fatalf("failed mutation changed the stored opinion: %+v", previous)
+	}
+	flow, err = act(zhou, store.RecordNodeActionInput{ConclusionID: "risk", Comment: "  " + revisedComment + "\t ",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"评审纪要"`)}})
 	must(t, err)
 	completed := requireNodeState(t, flow, "verify", "completed")
@@ -130,19 +149,32 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	type event struct {
 		kind    string
 		details map[string]any
+		changes []store.RecordHistoryChange
 	}
-	rows, err := db.QueryContext(ctx, `SELECT event_type, details FROM audit_events
-		WHERE (tenant_id, project_id, resource_id) = ($1, $2, $3) AND details->>'nodeId' = 'verify'
-		AND event_type IN ('work_item.node_confirmed', 'work_item.node_completed') ORDER BY occurred_at, id`,
+	rows, err := db.QueryContext(ctx, `SELECT a.event_type, a.details, COALESCE(a.private_changes, '[]'::jsonb), o.payload, o.customer_payload
+		FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
+		WHERE (a.tenant_id, a.project_id, a.resource_id) = ($1, $2, $3) AND a.details->>'nodeId' = 'verify'
+		AND a.event_type IN ('work_item.node_confirmed', 'work_item.node_completed') ORDER BY a.occurred_at, a.id`,
 		admin.TenantID, project.ID, item.ID)
 	must(t, err)
 	defer rows.Close()
 	var events []event
 	for rows.Next() {
 		var item event
-		var raw []byte
-		must(t, rows.Scan(&item.kind, &raw))
-		must(t, json.Unmarshal(raw, &item.details))
+		var rawDetails, rawHistory, payload, customerPayload []byte
+		must(t, rows.Scan(&item.kind, &rawDetails, &rawHistory, &payload, &customerPayload))
+		must(t, json.Unmarshal(rawDetails, &item.details))
+		must(t, json.Unmarshal(rawHistory, &item.changes))
+		if len(customerPayload) == 0 {
+			t.Fatalf("expected a customer projection for %s", item.kind)
+		}
+		for _, body := range [][]byte{rawDetails, payload, customerPayload} {
+			for _, value := range []string{`"node_review_opinion"`, `"comment"`, firstComment, revisedComment, failedComment} {
+				if bytes.Contains(body, []byte(value)) {
+					t.Fatalf("private opinion leaked into %s: %s", item.kind, body)
+				}
+			}
+		}
 		events = append(events, item)
 	}
 	must(t, rows.Err())
@@ -160,10 +192,55 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		finished.details["conclusionOutcome"] != "passed" || finished.details["conclusionSource"] != "rule" {
 		t.Fatalf("completion event = %+v", finished)
 	}
-	for _, item := range events {
-		if _, leaked := item.details["comment"]; leaked {
-			t.Fatalf("review comment leaked into an event: %+v", item)
+	type opinion struct {
+		ConclusionID string `json:"conclusionId"`
+		Comment      string `json:"comment"`
+	}
+	for index, want := range []opinion{{"nogo", firstComment}, {"go", ""}, {"nogo", ""}, {"risk", revisedComment}} {
+		event := events[index]
+		if event.kind != "work_item.node_confirmed" || len(event.changes) != 1 || event.changes[0].Field != "node_review_opinion" {
+			t.Fatalf("confirmation did not record exactly one private opinion: %+v", event)
 		}
+		change := event.changes[0]
+		var before *opinion
+		var after opinion
+		must(t, json.Unmarshal(change.Before, &before))
+		must(t, json.Unmarshal(change.After, &after))
+		if (index < 3 && before != nil) || (index == 3 && (before == nil || *before != (opinion{"nogo", firstComment}))) || after != want {
+			t.Fatalf("confirmation %d history = %s → %s", index, change.Before, change.After)
+		}
+	}
+	if slices.ContainsFunc(finished.changes, func(change store.RecordHistoryChange) bool { return change.Field == "node_review_opinion" }) {
+		t.Fatalf("completion duplicated the private confirmation: %+v", finished.changes)
+	}
+	for _, reader := range []struct {
+		actor store.Principal
+		want  int
+	}{{admin, 4}, {zhou, 2}, {chen, 1}} {
+		history, err := repo.RecordHistory(ctx, reader.actor, project.ID, item.ID, store.RecordPageQuery{Limit: 100})
+		must(t, err)
+		visible := 0
+		var formPreserved bool
+		for _, entry := range history.Items {
+			for _, change := range entry.Changes {
+				if change.Field == "node_review_opinion" {
+					visible++
+					if reader.actor.MemberID != admin.MemberID && entry.Actor.ID != reader.actor.MemberID {
+						t.Fatalf("member %s received %s's opinion", reader.actor.MemberID, entry.Actor.ID)
+					}
+				}
+				if change.FieldID == "evidence" && string(change.After) == `"评审纪要"` {
+					formPreserved = true
+				}
+			}
+		}
+		if visible != reader.want || !formPreserved {
+			t.Fatalf("unexpected history for %s: review opinions=%d, form change=%t", reader.actor.MemberID, visible, formPreserved)
+		}
+	}
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, zhou.MemberID))
+	if _, err := repo.RecordHistory(ctx, zhou, project.ID, item.ID, store.RecordPageQuery{}); err == nil {
+		t.Fatal("former project member retained private opinion history access")
 	}
 }
 
@@ -243,6 +320,8 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	}
 	_, err = act(lin, independent, store.RecordNodeActionInput{ConclusionID: "go"})
 	requireDomainError(t, err, http.StatusBadRequest, "node_conclusion_comment_required")
+	_, err = act(lin, independent, store.RecordNodeActionInput{ConclusionID: "go", Comment: " \n\t　"})
+	requireDomainError(t, err, http.StatusBadRequest, "node_conclusion_comment_required")
 	independent, err = act(lin, independent, store.RecordNodeActionInput{ConclusionID: "go", Comment: "方案可行"})
 	must(t, err)
 	chenFlow, err := repo.RecordNodeFlow(ctx, chen, project.ID, independent.RecordID)
@@ -268,6 +347,25 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	if done := requireNodeState(t, overridden, "review", "completed"); done.Conclusion == nil || done.Conclusion.Source != store.NodeConclusionSourceOverride ||
 		done.Conclusion.Outcome != store.NodeConclusionFailed || done.Conclusion.Blocked {
 		t.Fatalf("override conclusion = %+v", done.Conclusion)
+	}
+	for _, reader := range []struct {
+		actor   store.Principal
+		changes int
+	}{{owner, 1}, {delegate, 1}, {lin, 0}} {
+		page, err := repo.RecordHistory(ctx, reader.actor, project.ID, overridden.RecordID, store.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(page.Items, func(entry store.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.node_confirmation_overridden"
+		})
+		if index < 0 || len(page.Items[index].Changes) != reader.changes {
+			t.Fatalf("unexpected override history for %s: %+v", reader.actor.MemberID, page.Items)
+		}
+		if reader.changes == 1 {
+			change := page.Items[index].Changes[0]
+			if change.Field != "node_confirmation_override_reason" || string(change.After) != `"评审会已线下结论"` {
+				t.Fatalf("override reason changed or was recorded as a personal opinion: %+v", change)
+			}
+		}
 	}
 
 	returned := start("退回后重新评审")

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -104,4 +106,84 @@ func TestSimulationWorkTimeRegisteredTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSimulationReviewConclusionTransport(t *testing.T) {
+	template := &templateSimulationTestStore{}
+	project := &projectDefinitionSimulationHTTPStore{}
+	for _, tc := range []struct {
+		name, path, projectFields string
+		repo                      Store
+		input                     func() store.TemplateSimulationInput
+	}{
+		{"template", "/open/v1/templates/allowed/draft:simulate", "", template,
+			func() store.TemplateSimulationInput { return template.input }},
+		{"project", "/open/v1/projects/allowed/definition-draft:simulate", `,"baseProjectRevision":4`, project,
+			func() store.TemplateSimulationInput { return project.input.TemplateSimulationInput }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := testServer(t, tc.repo)
+			prefix := `{"draftRevision":2,"typeId":"issue"` + tc.projectFields
+			for _, suffix := range []string{
+				`,"taskDeliverableOutcomes":null`,
+				`,"taskDeliverableOutcomes":[]`,
+				`,"taskDeliverableOutcomes":{"invalid/id":"passed"}`,
+				`,"taskDeliverableOutcomes":{"proof":"success"}`,
+				`,"taskDeliverableOutcomes":{"proof":null}`,
+				`,"taskDeliverableOutcomes":{"proof":"passed","proof":"failed"}`,
+				`,"taskDeliverableOutcomes":` + simulationOutcomeMapJSON("binding", `"passed"`, 41),
+				`,"nodeDeliverableOutcomes":` + simulationOutcomeMapJSON("node", `{}`, 51),
+				`,"nodeDeliverableOutcomes":{"review":null}`,
+				`,"nodeDeliverableOutcomes":{"bad/node":{}}`,
+				`,"nodeDeliverableOutcomes":{"review":[]}`,
+				`,"nodeDeliverableOutcomes":{"review":{},"review":{}}`,
+				`,"nodeDeliverableOutcomes":{"review":{"proof":false}}`,
+				`,"nodeDeliverableOutcomes":{"review":{"proof":null}}`,
+				`,"nodeDeliverableOutcomes":{"review":{"proof":"passed","proof":"neutral"}}`,
+				`,"steps":[{"action":"confirm","conclusionId":"x/y"}]`,
+				`,"steps":[{"action":"confirm","conclusionId":""}]`,
+				`,"steps":[{"action":"confirm","ConclusionId":"go"}]`,
+				`,"steps":[{"action":"confirm","conclusionId":"go","conclusionId":"no"}]`,
+				`,"steps":[{"action":"confirm","overallConclusionId":null}]`,
+				`,"steps":[{"action":"confirm","overallConclusionId":1}]`,
+				`,"steps":[{"action":"confirm","comment":null}]`,
+				`,"steps":[{"action":"confirm","comment":["x"]}]`,
+				`,"steps":[{"action":"confirm","comment":"a\u0000b"}]`,
+				`,"steps":[{"action":"confirm","comment":"` + strings.Repeat("评", 1001) + `"}]`,
+				`,"steps":[{"action":"transition","targetStatusId":"resolved","conclusionId":"go"}]`,
+				`,"steps":[{"action":"return","nodeId":"review","targetNodeId":"start","reason":"补充材料","comment":"请复核"}]`,
+			} {
+				response := serveBusinessLineRequest(server, http.MethodPost, tc.path, testToken, prefix+suffix+`}`)
+				if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) || tc.input().DraftRevision != 0 {
+					t.Fatalf("malformed review simulation input reached the store: HTTP %d %s for %.160s", response.Code, response.Body, suffix)
+				}
+			}
+
+			comment := strings.Repeat("评", 1000)
+			body := prefix + `,"completedTaskDeliverableIds":["proof"],"taskDeliverableOutcomes":{"proof":"passed"},` +
+				`"completedNodeDeliverableIds":{"review":["contract","security"]},` +
+				`"nodeDeliverableOutcomes":{"review":{"contract":"neutral","security":"failed"}},` +
+				`"steps":[{"conclusionId":"go","comment":"` + comment + `","overallConclusionId":"risk",` +
+				`"nodeId":"review","actorId":"sample","action":"confirm"}]}`
+			response := serveBusinessLineRequest(server, http.MethodPost, tc.path, testToken, body)
+			input := tc.input()
+			if response.Code != http.StatusOK || input.DraftRevision != 2 || len(input.Steps) != 1 ||
+				!maps.Equal(input.TaskDeliverableOutcomes, map[string]string{"proof": "passed"}) ||
+				len(input.NodeDeliverableOutcomes) != 1 ||
+				!maps.Equal(input.NodeDeliverableOutcomes["review"], map[string]string{"contract": "neutral", "security": "failed"}) {
+				t.Fatalf("review simulation lost input: HTTP %d %s, decoded input: %+v", response.Code, response.Body, input)
+			}
+			if step := input.Steps[0]; step.ConclusionID != "go" || step.OverallConclusionID != "risk" || step.Comment != comment {
+				t.Fatalf("review confirmation did not reach the store unchanged: %+v", step)
+			}
+		})
+	}
+}
+
+func simulationOutcomeMapJSON(keyPrefix, value string, count int) string {
+	members := make([]string, count)
+	for index := range members {
+		members[index] = fmt.Sprintf(`"%s-%d":%s`, keyPrefix, index, value)
+	}
+	return "{" + strings.Join(members, ",") + "}"
 }
