@@ -115,6 +115,11 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 		len(page.Items) != 2 || page.NextAfter == "" {
 		t.Fatalf("unexpected upgrade result: %+v", page)
 	}
+	must(t, db.QueryRowContext(ctx, `SELECT attempts FROM project_workflow_upgrade_jobs
+		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision).Scan(&attempts))
+	if attempts != 0 {
+		t.Fatalf("successful batch left %d consecutive failures", attempts)
+	}
 	tail, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, page.NextAfter, 2)
 	must(t, err)
 	if len(tail.Items) != 2 || tail.NextAfter != "" {
@@ -158,5 +163,86 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 		return release.Revision == published.Revision && release.WorkflowUpgradeState == "finished"
 	}) {
 		t.Fatalf("published definition did not expose its upgrade result: %+v", releases)
+	}
+}
+
+func TestProjectWorkflowUpgradeBlocksAfterConsecutiveFailuresOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, actor, "流程升级重试")
+	must(t, err)
+	definition := sampleProjectDefinition()
+	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "重试上限", SpaceID: space.ID}, template.Revision)
+	must(t, err)
+	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "旧流程工作项"}, "")
+	must(t, err)
+	reviseWorkflow(&definition.Workflows[0])
+	current, err := repo.ProjectDefinitionDraft(ctx, actor, project.ID)
+	must(t, err)
+	draft, err := repo.SaveProjectDefinitionDraft(ctx, actor, project.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: current.Revision, BaseProjectRevision: current.BaseProjectRevision, Configuration: definition,
+	})
+	must(t, err)
+	preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, project.ID, store.PreviewProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: true,
+	})
+	must(t, err)
+	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, store.PublishProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+		AutoUpgradeUnfinished: true, PreviewHash: preview.PreviewHash,
+	})
+	must(t, err)
+
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_automatic_upgrade_history
+		CHECK (event_type <> 'work_item.workflow_migrated') NOT VALID`)
+	must(t, err)
+	makeDue := func() {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE project_workflow_upgrade_jobs SET available_at=clock_timestamp()
+			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision)
+		must(t, err)
+	}
+	for attempt := 1; attempt <= 10; attempt++ {
+		makeDue()
+		processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+		if !processed || err == nil {
+			t.Fatalf("attempt %d did not report the migration failure: %t, %v", attempt, processed, err)
+		}
+		status, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
+		must(t, err)
+		var attempts int
+		var finished bool
+		must(t, db.QueryRowContext(ctx, `SELECT attempts,finished_at IS NOT NULL FROM project_workflow_upgrade_jobs
+			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, actor.TenantID, project.ID, published.Revision).Scan(&attempts, &finished))
+		wantState, wantCode := "pending", ""
+		if attempt == 10 {
+			wantState, wantCode = "blocked", "workflow_upgrade_retry_exhausted"
+		}
+		if attempts != attempt || finished != (attempt == 10) || status.State != wantState || status.ErrorCode != wantCode ||
+			status.Upgraded != 0 || len(status.Items) != 0 {
+			t.Fatalf("unexpected job after attempt %d: attempts=%d finished=%t status=%+v", attempt, attempts, finished, status)
+		}
+	}
+
+	release, err := repo.ProjectDefinitionRelease(ctx, actor, project.ID, published.Revision)
+	must(t, err)
+	if release.WorkflowUpgradeState != "blocked" {
+		t.Fatalf("definition release did not expose blocked upgrade: %+v", release)
+	}
+	after, err := repo.Record(ctx, actor, project.ID, item.ID)
+	must(t, err)
+	if after.Revision != item.Revision || !after.HasNewWorkflowVersion {
+		t.Fatalf("failed batches changed the work item: %+v", after)
+	}
+	_, err = db.ExecContext(ctx, "ALTER TABLE audit_events DROP CONSTRAINT reject_automatic_upgrade_history")
+	must(t, err)
+	makeDue()
+	processed, err := repo.RunNextProjectWorkflowUpgrade(ctx)
+	must(t, err)
+	if processed {
+		t.Fatal("blocked job was claimed again after the failure went away")
 	}
 }

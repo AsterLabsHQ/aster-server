@@ -14271,8 +14271,13 @@ components:
         sourceTypeId: { $ref: '#/components/schemas/Id' }
         sourceRevision: { type: integer, format: int64, minimum: 0 }
         targetProjectRevision: { type: integer, format: int64, minimum: 0 }
-        state: { type: string, enum: [pending, active, blocked, detached] }
-        issueCode: { type: string }
+        state:
+          type: string
+          enum: [pending, active, blocked, detached]
+          description: Blocked syncs are retried up to 10 consecutive failures. At that limit, the reuse keeps its last published configuration and stops syncing.
+        issueCode:
+          type: string
+          description: Last sync issue. Unexpected failures use work_item_type_reuse_retry_exhausted when the retry limit is reached.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         detachedAt: { type: string, format: date-time }
@@ -14425,6 +14430,7 @@ components:
     ProjectWorkflowUpgradeState:
       type: string
       enum: [pending, finished, superseded, blocked]
+      description: A blocked job has stopped. It may have lost authorization or reached the limit of 10 consecutive failed attempts.
     ProjectWorkflowUpgradeStatus:
       type: object
       additionalProperties: false
@@ -14432,7 +14438,9 @@ components:
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
         state: { $ref: '#/components/schemas/ProjectWorkflowUpgradeState' }
-        errorCode: { type: string }
+        errorCode:
+          type: string
+          description: Reason the job stopped. Uses workflow_upgrade_retry_exhausted when the retry limit is reached.
         upgraded: { type: integer, format: int64, minimum: 0 }
         needsConfirmation: { type: integer, format: int64, minimum: 0 }
         completed: { type: integer, format: int64, minimum: 0 }

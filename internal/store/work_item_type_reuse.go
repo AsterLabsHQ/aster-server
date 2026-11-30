@@ -37,13 +37,14 @@ type workItemTypeReuseState struct {
 	WorkItemTypeReuse
 	tenant, creator, sourceApprover string
 	groupMappings                   map[string]string
-	dueAt                           time.Time
+	dueAt                           sql.NullTime
+	consecutiveFailures             int
 }
 
 const workItemTypeReuseColumns = `tenant_id,id,target_project_id,COALESCE(target_type_id,''),source_space_id,
 	COALESCE(source_project_id,''),COALESCE(source_template_id,''),source_type_id,source_revision,target_project_revision,
 	state,COALESCE(last_issue_code,''),created_at,updated_at,detached_at,created_by_member_id,
-	COALESCE(source_approved_by_member_id,''),group_mappings,next_attempt_at`
+	COALESCE(source_approved_by_member_id,''),group_mappings,next_attempt_at,consecutive_failures`
 
 func scanWorkItemTypeReuse(row scanner) (workItemTypeReuseState, error) {
 	var item workItemTypeReuseState
@@ -51,7 +52,7 @@ func scanWorkItemTypeReuse(row scanner) (workItemTypeReuseState, error) {
 	err := row.Scan(&item.tenant, &item.ID, &item.TargetProjectID, &item.TargetTypeID,
 		&item.SourceSpaceID, &item.SourceProjectID, &item.SourceTemplateID, &item.SourceTypeID,
 		&item.SourceRevision, &item.TargetProjectRevision, &item.State, &item.IssueCode, &item.CreatedAt,
-		&item.UpdatedAt, &item.DetachedAt, &item.creator, &item.sourceApprover, &groups, &item.dueAt)
+		&item.UpdatedAt, &item.DetachedAt, &item.creator, &item.sourceApprover, &groups, &item.dueAt, &item.consecutiveFailures)
 	if err != nil {
 		return item, err
 	}

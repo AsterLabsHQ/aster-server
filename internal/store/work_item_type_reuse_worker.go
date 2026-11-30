@@ -10,6 +10,7 @@ import (
 
 const workItemTypeReusePollInterval = 20 * time.Second
 const workItemTypeReuseRetryInterval = 30 * time.Second
+const maxWorkItemTypeReuseFailures = 10
 
 // RunNextWorkItemTypeReuse processes one due link and pins both source and target
 // revisions. Every definition write shares the status and claim transaction.
@@ -40,27 +41,31 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 	if err := scope.lockWorkItemTypeReuseEndpoints(ctx, item); err != nil {
 		return false, err
 	}
-	actor := Principal{TenantID: tenant, MemberID: item.creator, RequestID: "work-item-type-reuse:" + id, workItemTypeReuseID: id}
-	current, _, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
 	item, err = readWorkItemTypeReuse(ctx, scope, id, true)
 	if err != nil {
 		return false, err
 	}
+	if !item.dueAt.Valid || (item.State != "active" && item.State != "blocked") {
+		return false, nil
+	}
 	var due bool
-	if err := tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, item.dueAt).Scan(&due); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, item.dueAt.Time).Scan(&due); err != nil {
 		return false, err
 	}
-	if !due || (item.State != "active" && item.State != "blocked") {
+	if !due {
 		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_type_reuse`); err != nil {
 		return false, err
 	}
+	actor := Principal{TenantID: tenant, MemberID: item.creator, RequestID: "work-item-type-reuse:" + id, workItemTypeReuseID: id}
+	current, _, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
 	next := item
 	if authorityErr == nil {
 		next, authorityErr = scope.applyWorkItemTypeReuse(ctx, actor, item, current)
 	}
 	if authorityErr == nil {
+		next.consecutiveFailures = 0
 		authorityErr = scope.updateWorkItemTypeReuseAttempt(ctx, actor, item, next)
 		if authorityErr == nil {
 			return true, tx.Commit()
@@ -70,7 +75,11 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 		return false, errors.Join(authorityErr, err)
 	}
 	next = item
+	next.consecutiveFailures++
 	next.State, next.IssueCode = "blocked", "work_item_type_reuse_retry"
+	if next.consecutiveFailures == maxWorkItemTypeReuseFailures {
+		next.IssueCode = "work_item_type_reuse_retry_exhausted"
+	}
 	var problem *Error
 	if errors.As(authorityErr, &problem) {
 		next.IssueCode = problem.Code
@@ -210,7 +219,7 @@ func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Conte
 }
 
 func (scope configScope) updateWorkItemTypeReuseAttempt(ctx context.Context, actor Principal, previous, next workItemTypeReuseState) error {
-	changed := previous.WorkItemTypeReuse != next.WorkItemTypeReuse
+	changed := previous.WorkItemTypeReuse != next.WorkItemTypeReuse || next.consecutiveFailures == maxWorkItemTypeReuseFailures
 	if err := scope.persistWorkItemTypeReuseAttempt(ctx, next, changed); err != nil || !changed {
 		return err
 	}
@@ -226,10 +235,15 @@ func (scope configScope) persistWorkItemTypeReuseAttempt(ctx context.Context, ne
 	if next.State == "blocked" {
 		delay = workItemTypeReuseRetryInterval
 	}
+	var delayMillis any
+	if next.consecutiveFailures < maxWorkItemTypeReuseFailures {
+		delayMillis = delay.Milliseconds()
+	}
+	// A null delay unschedules the relation. Source publications only accelerate scheduled work.
 	return scope.exec(ctx, `UPDATE work_item_type_reuses
 		SET next_attempt_at=clock_timestamp()+$4::bigint*interval '1 millisecond', state=$5,
 			last_issue_code=NULLIF($6,''), source_revision=$7, target_project_revision=$8, target_type_id=NULLIF($9,''),
-			updated_at=CASE WHEN $10 THEN clock_timestamp() ELSE updated_at END
-		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, next.ID, delay.Milliseconds(), next.State,
-		next.IssueCode, next.SourceRevision, next.TargetProjectRevision, next.TargetTypeID, changed)
+			updated_at=CASE WHEN $10 THEN clock_timestamp() ELSE updated_at END, consecutive_failures=$11
+		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, next.ID, delayMillis, next.State,
+		next.IssueCode, next.SourceRevision, next.TargetProjectRevision, next.TargetTypeID, changed, next.consecutiveFailures)
 }

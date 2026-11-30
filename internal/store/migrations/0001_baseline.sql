@@ -5187,7 +5187,8 @@ CREATE TABLE work_item_type_reuses (
     source_revision bigint NOT NULL DEFAULT 0 CHECK (source_revision >= 0),
     target_project_revision bigint NOT NULL DEFAULT 0 CHECK (target_project_revision >= 0),
     last_issue_code text,
-    next_attempt_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    consecutive_failures integer NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+    next_attempt_at timestamp with time zone DEFAULT clock_timestamp(),
     created_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
     detached_at timestamp with time zone,
@@ -5195,6 +5196,7 @@ CREATE TABLE work_item_type_reuses (
     CHECK ((source_project_id IS NULL) <> (source_template_id IS NULL)),
     CHECK (source_project_id IS DISTINCT FROM target_project_id),
     CHECK ((state = 'detached') = (detached_at IS NOT NULL)),
+    CHECK (next_attempt_at IS NOT NULL OR state IN ('blocked','detached')),
     CHECK ((target_type_id IS NULL) = (source_revision = 0) AND (source_revision = 0) = (target_project_revision = 0)),
     FOREIGN KEY (tenant_id, target_project_id) REFERENCES projects(tenant_id, id),
     FOREIGN KEY (tenant_id, source_project_id) REFERENCES projects(tenant_id, id),
@@ -5211,7 +5213,7 @@ CREATE UNIQUE INDEX work_item_type_reuses_unique_template_source ON work_item_ty
     (tenant_id, target_project_id, source_template_id, source_type_id) WHERE state <> 'detached' AND source_template_id IS NOT NULL;
 
 CREATE INDEX work_item_type_reuses_due ON work_item_type_reuses (next_attempt_at, id)
-    WHERE state IN ('active','blocked');
+    WHERE state IN ('active','blocked') AND next_attempt_at IS NOT NULL;
 
 CREATE INDEX work_item_type_reuses_active_project_source ON work_item_type_reuses (tenant_id, source_project_id)
     WHERE state IN ('active','blocked') AND source_project_id IS NOT NULL;

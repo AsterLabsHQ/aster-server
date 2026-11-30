@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const maxWorkflowUpgradeAttempts = 10
+
 type ProjectWorkflowUpgradeCounts struct {
 	Eligible          int64 `json:"eligible"`
 	NeedsConfirmation int64 `json:"needsConfirmation"`
@@ -235,8 +237,12 @@ func (s *Store) RunNextProjectWorkflowUpgrade(ctx context.Context) (bool, error)
 			return true, errors.Join(jobErr, err)
 		}
 		if err := scope.exec(ctx, `UPDATE project_workflow_upgrade_jobs SET attempts=attempts+1,
-			available_at=clock_timestamp()+make_interval(secs=>LEAST(300,1<<LEAST(attempts,9)))
-			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, target); err != nil {
+			state=CASE WHEN attempts+1 >= $4 THEN 'blocked' ELSE 'pending' END,
+			finished_at=CASE WHEN attempts+1 >= $4 THEN clock_timestamp() END,
+			error_code=CASE WHEN attempts+1 >= $4 THEN 'workflow_upgrade_retry_exhausted' END,
+			available_at=CASE WHEN attempts+1 >= $4 THEN available_at
+				ELSE clock_timestamp()+make_interval(secs=>LEAST(300,1<<LEAST(attempts,9))) END
+			WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, target, maxWorkflowUpgradeAttempts); err != nil {
 			return true, errors.Join(jobErr, err)
 		}
 		return true, errors.Join(jobErr, tx.Commit())
@@ -377,7 +383,8 @@ func sameTypeWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID st
 }
 
 func (scope configScope) finishProjectWorkflowUpgrade(ctx context.Context, revision int64, state, errorCode string) error {
-	return scope.exec(ctx, `UPDATE project_workflow_upgrade_jobs SET state=$4,finished_at=clock_timestamp(),error_code=NULLIF($5,'')
+	return scope.exec(ctx, `UPDATE project_workflow_upgrade_jobs SET state=$4,finished_at=clock_timestamp(),error_code=NULLIF($5,''),
+		attempts=CASE WHEN $4='finished' THEN 0 ELSE attempts END
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, revision, state, errorCode)
 }
 

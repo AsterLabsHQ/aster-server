@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -151,4 +152,107 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 	}
 	checkVersion(local, target.Revision)
 	checkVersion(unselected, first.Revision)
+}
+
+func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, owner, "模板视图升级空间")
+	must(t, err)
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
+		Name: "共享视图模板", SpaceID: space.ID, DraftOnly: true,
+	})
+	must(t, err)
+	definition := store.ProjectDefinition{Types: []store.ProjectWorkItemType{{ID: "issue", Key: "issue", Name: "工单"}}}
+	firstViews := []store.ProjectTemplateSharedView{
+		{SourceID: "template-obsolete", ViewInput: store.ViewInput{Name: "过时模板视图", Visibility: "shared", TypeID: "issue", Mode: "list"}},
+		{SourceID: "template-customizable", ViewInput: store.ViewInput{Name: "可修改模板视图", Visibility: "shared", TypeID: "issue", Mode: "list"}},
+	}
+	publishTemplate := func(base int64, views []store.ProjectTemplateSharedView) store.ProjectTemplateRelease {
+		t.Helper()
+		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
+			DraftRevision: base, Name: template.Name, Definition: &definition, SharedViews: &views,
+		})
+		must(t, err)
+		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+		must(t, err)
+		return release
+	}
+	first := publishTemplate(1, firstViews)
+	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
+		Name: "有自定义共享视图的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
+	})
+	must(t, err)
+	inherited, err := repo.Views(ctx, owner, project.ID)
+	must(t, err)
+	getInherited := func(name string) store.SavedView {
+		t.Helper()
+		index := slices.IndexFunc(inherited, func(view store.SavedView) bool { return view.Name == name })
+		if index < 0 {
+			t.Fatalf("inherited view %q missing: %+v", name, inherited)
+		}
+		return inherited[index]
+	}
+	obsolete, customized := getInherited(firstViews[0].Name), getInherited(firstViews[1].Name)
+	edit := customized.ViewInput
+	edit.Name = "项目改名后的模板视图"
+	customized, err = repo.UpdateView(ctx, owner, project.ID, customized.ID, edit)
+	must(t, err)
+	local, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{
+		Name: "项目自己新建的共享视图", Visibility: "shared", TypeID: "issue", Mode: "list", Search: "本地关键词",
+	})
+	must(t, err)
+
+	target := publishTemplate(first.DraftRevision, []store.ProjectTemplateSharedView{})
+	input := store.ProjectTemplateUpgradeInput{TemplateRevision: target.Revision,
+		Projects: []store.ProjectTemplateUpgradeSelection{{ProjectID: project.ID}}}
+	preview, err := repo.PreviewTemplateUpgrade(ctx, owner, template.ID, input)
+	must(t, err)
+	if len(preview.Projects) != 1 || preview.Projects[0].Status != "conflicts" {
+		t.Fatalf("deleting a customized inherited view must conflict: %+v", preview)
+	}
+	changes := preview.Projects[0].Changes
+	hasChange := func(id, action string) bool {
+		return slices.ContainsFunc(changes, func(change store.ProjectTemplateUpgradeChange) bool {
+			return change.Section == "sharedViews" && change.ObjectID == id && change.Action == action && change.Resolution == ""
+		})
+	}
+	if !hasChange(obsolete.ID, "remove") || !hasChange(customized.ID, "conflict") {
+		t.Fatalf("preview did not distinguish the unchanged and customized inherited views: %+v", changes)
+	}
+	applied, err := repo.ApplyTemplateUpgrade(ctx, owner, template.ID, store.ApplyProjectTemplateUpgradeInput{
+		ProjectTemplateUpgradeInput: input, PreviewHash: preview.PreviewHash, PublishConflictFree: true,
+	})
+	must(t, err)
+	if len(applied.Projects) != 1 || applied.Projects[0].Status != "drafted" {
+		t.Fatalf("view conflict should leave a draft for confirmation: %+v", applied)
+	}
+	draft, err := repo.ProjectDefinitionDraft(ctx, owner, project.ID)
+	must(t, err)
+	confirmation, err := repo.PreviewProjectDefinitionDraft(ctx, owner, project.ID, store.PreviewProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+	})
+	must(t, err)
+	if !confirmation.CanPublish {
+		t.Fatalf("upgrade could not publish after accepting default conflict resolution: %+v", confirmation)
+	}
+	_, err = repo.PublishProjectDefinitionDraft(ctx, owner, project.ID, store.PublishProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, PreviewHash: confirmation.PreviewHash,
+	})
+	must(t, err)
+	for _, expected := range []store.SavedView{local, customized} {
+		actual, err := repo.View(ctx, owner, project.ID, expected.ID)
+		must(t, err)
+		if !reflect.DeepEqual(actual.ViewInput, expected.ViewInput) {
+			t.Fatalf("upgrade changed the retained view %s: got %+v, want %+v", expected.ID, actual.ViewInput, expected.ViewInput)
+		}
+	}
+	_, err = repo.View(ctx, owner, project.ID, obsolete.ID)
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	recycled, err := repo.ViewRecycleBin(ctx, owner, project.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(recycled.Items) != 1 || recycled.Items[0].ID != obsolete.ID {
+		t.Fatalf("upgrade should recycle only the unchanged removed template view: %+v", recycled.Items)
+	}
 }
