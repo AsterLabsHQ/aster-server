@@ -56,12 +56,12 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 	if input.Revision < 1 || input.BaseProjectRevision < 1 {
 		return ProjectDefinitionPublishPreview{}, invalid("invalid_revision", "请提供项目配置及待预检草稿的修订号")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	defer tx.Rollback()
-	current, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, false)
+	current, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
@@ -80,11 +80,12 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionPublishPreview{}, staleProjectDefinitionDraft()
 	}
 	preview := newProjectDefinitionPublishPreview(draft)
-	if _, err := scope.planProjectDefinitionPublication(ctx, draft, preview); err != nil {
+	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
+	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
 	if len(preview.Issues) == 0 {
-		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, input.AutoUpgradeUnfinished, preview); err != nil {
+		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, plan, input.AutoUpgradeUnfinished, preview); err != nil {
 			return ProjectDefinitionPublishPreview{}, err
 		}
 	}
@@ -95,11 +96,25 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 }
 
 func (scope configScope) addWorkflowUpgradeCounts(ctx context.Context, actor Principal, role string,
-	draft ProjectDefinitionDraft, automatic bool, preview *ProjectDefinitionPublishPreview) error {
+	draft ProjectDefinitionDraft, plan projectDefinitionPublication, automatic bool, preview *ProjectDefinitionPublishPreview) error {
 	if automatic && preview.TemplateUpgrade != nil {
 		return invalid("template_upgrade_workflow_upgrade_separate", "模板升级发布后，请单独升级已有工作项")
 	}
-	counts, err := scope.countProjectWorkflowUpgrade(ctx, actor, draft.Configuration, draft.BaseProjectRevision, role)
+	// Creation and migration validation read both immutable definitions and their
+	// SQL projections. Install the candidate in a savepoint so both validators see
+	// the same configuration the worker will use, then discard every write.
+	if _, err := scope.tx.ExecContext(ctx, "SAVEPOINT workflow_upgrade_preview"); err != nil {
+		return err
+	}
+	publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision}
+	countErr := scope.persist(ctx, plan.previous, plan.next, draft.Configuration, publication)
+	var counts ProjectWorkflowUpgradeCounts
+	if countErr == nil {
+		counts, countErr = scope.countProjectWorkflowUpgrade(ctx, actor, draft.Configuration, plan.next.Revision, role)
+	}
+	_, rollbackErr := scope.tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT workflow_upgrade_preview")
+	_, releaseErr := scope.tx.ExecContext(ctx, "RELEASE SAVEPOINT workflow_upgrade_preview")
+	err := errors.Join(countErr, rollbackErr, releaseErr)
 	if err != nil {
 		return err
 	}

@@ -141,7 +141,7 @@ func (scope configScope) countProjectWorkflowUpgrade(ctx context.Context, actor 
 	runtime := workflowUpgradeScope(scope, actor, definition, revision, role, false)
 	var counts ProjectWorkflowUpgradeCounts
 	for after := ""; ; {
-		candidates, err := listWorkflowUpgradeCandidates(ctx, runtime, revision+1, after, "")
+		candidates, err := listWorkflowUpgradeCandidates(ctx, runtime, revision, after, "")
 		if err != nil || len(candidates) == 0 {
 			return counts, err
 		}
@@ -266,14 +266,11 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, acto
 		return err
 	}
 	if currentDefinition != target {
-		if typeID == "" {
-			return scope.finishProjectWorkflowUpgrade(ctx, target, "superseded", "")
-		}
 		latest, err := loadProjectDefinition(ctx, tx, scope.tenant, scope.project, currentDefinition)
 		if err != nil {
 			return err
 		}
-		same, err := sameTypeWorkflowUpgradeTarget(definition, latest, typeID)
+		same, err := sameWorkflowUpgradeTarget(definition, latest, typeID)
 		if err != nil {
 			return err
 		}
@@ -333,6 +330,19 @@ func (scope configScope) processProjectWorkflowUpgrade(ctx context.Context, acto
 	}
 	return scope.exec(ctx, `UPDATE project_workflow_upgrade_jobs SET last_record_id=$4,attempts=0,available_at=clock_timestamp()
 		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3)`, target, candidates[len(candidates)-1].id)
+}
+
+func sameWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID string) (bool, error) {
+	if typeID != "" {
+		return sameTypeWorkflowUpgradeTarget(previous, latest, typeID)
+	}
+	for _, kind := range previous.Types {
+		same, err := sameTypeWorkflowUpgradeTarget(previous, latest, kind.ID)
+		if err != nil || !same {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func sameTypeWorkflowUpgradeTarget(previous, latest ProjectDefinition, typeID string) (bool, error) {

@@ -134,6 +134,10 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		Revision: sourceDraft.Revision, BaseProjectRevision: sourceDraft.BaseProjectRevision,
 		AutoUpgradeUnfinished: true, PreviewHash: sourcePreview.PreviewHash})
 	must(t, err)
+	automaticRelease, err = editProjectDefinition(ctx, repo, actor, source.ID, func(def *store.ProjectDefinition) {
+		def.Types[0].Name += " unrelated release"
+	})
+	must(t, err)
 	automaticSync := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
 	if automaticSync.State != "active" || automaticSync.SourceRevision != automaticRelease.Revision {
 		t.Fatalf("automatic source release did not synchronize: %+v", automaticSync)
@@ -247,6 +251,14 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	publish.AutoUpgradeUnfinished = false
 	_, err = repo.PublishTemplateDraft(ctx, sourceAdmin, template.ID, publish)
 	requireWorkItemTypeReuseError(t, err, "project_template_release_options_changed")
+	draft, err = repo.TemplateDraft(ctx, sourceAdmin, template.ID)
+	must(t, err)
+	draft, err = repo.SaveTemplateDraft(ctx, sourceAdmin, template.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: draft.DraftRevision, Name: template.Name + " unrelated release",
+	})
+	must(t, err)
+	release, err = repo.PublishTemplateDraft(ctx, sourceAdmin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
+	must(t, err)
 	synced := runWorkItemTypeReuse(t, ctx, db, repo, targetAdmin, target.ID, link.ID)
 	if synced.SourceRevision != release.Revision || synced.TargetTypeID != link.TargetTypeID {
 		t.Fatalf("template update did not keep its local identity: %+v", synced)
@@ -274,6 +286,86 @@ func drainWorkItemTypeReuseUpgradeJobs(t *testing.T, ctx context.Context, repo *
 		}
 	}
 	t.Fatal("workflow upgrade worker did not become idle")
+}
+
+func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *testing.T) {
+	for _, templateSource := range []bool{false, true} {
+		name := "project"
+		if templateSource {
+			name = "template"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			db := openProjectModelTestDB(t, ctx)
+			repo := store.New(db)
+			actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+			source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "Source"})
+			must(t, err)
+			target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "Target", SpaceID: source.SpaceID})
+			must(t, err)
+			definition := sampleProjectDefinition()
+			_, err = publishProjectDefinition(ctx, repo, actor, source.ID, definition)
+			must(t, err)
+			input := store.CreateWorkItemTypeReuseInput{SourceProjectID: source.ID, SourceTypeID: "bug"}
+			templateID := ""
+			if templateSource {
+				template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: source.ID, Name: "Type source"})
+				must(t, err)
+				templateID = template.ID
+				input.SourceProjectID, input.SourceTemplateID = "", templateID
+			}
+			link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, input)
+			must(t, err)
+			link = runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
+			item, err := repo.CreateRecord(ctx, actor, target.ID, store.CreateRecordInput{TypeID: link.TargetTypeID, Title: "Pinned record"}, "")
+			must(t, err)
+			publish := func(automatic bool) {
+				t.Helper()
+				reviseWorkflow(&definition.Workflows[0])
+				if templateSource {
+					draft, err := repo.TemplateDraft(ctx, actor, templateID)
+					must(t, err)
+					draft, err = repo.SaveTemplateDraft(ctx, actor, templateID, store.SaveProjectTemplateDraftInput{
+						DraftRevision: draft.DraftRevision, Name: "Type source", Definition: &definition})
+					must(t, err)
+					_, err = repo.PublishTemplateDraft(ctx, actor, templateID, store.PublishProjectTemplateDraftInput{
+						DraftRevision: draft.DraftRevision, AutoUpgradeUnfinished: automatic})
+					must(t, err)
+					return
+				}
+				draft, err := repo.ProjectDefinitionDraft(ctx, actor, source.ID)
+				must(t, err)
+				draft, err = repo.SaveProjectDefinitionDraft(ctx, actor, source.ID, store.SaveProjectDefinitionDraftInput{
+					Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})
+				must(t, err)
+				preview, err := repo.PreviewProjectDefinitionDraft(ctx, actor, source.ID, store.PreviewProjectDefinitionDraftInput{
+					Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, AutoUpgradeUnfinished: automatic})
+				must(t, err)
+				_, err = repo.PublishProjectDefinitionDraft(ctx, actor, source.ID, store.PublishProjectDefinitionDraftInput{
+					Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+					AutoUpgradeUnfinished: automatic, PreviewHash: preview.PreviewHash})
+				must(t, err)
+			}
+			publish(true)
+			publish(false)
+			synced := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
+			if synced.State != "active" || synced.SourceRevision <= link.SourceRevision {
+				t.Fatalf("newest source flow was not synchronized: %+v", synced)
+			}
+			drainWorkItemTypeReuseUpgradeJobs(t, ctx, repo)
+			after, err := repo.Record(ctx, actor, target.ID, item.ID)
+			must(t, err)
+			if after.Revision != item.Revision || !after.HasNewWorkflowVersion {
+				t.Fatalf("earlier opt-in upgraded a different newer flow: %+v", after)
+			}
+			var queued int
+			must(t, db.QueryRowContext(ctx, "SELECT count(*) FROM project_workflow_upgrade_jobs WHERE tenant_id=$1 AND project_id=$2",
+				actor.TenantID, target.ID).Scan(&queued))
+			if queued != 0 {
+				t.Fatalf("newest workflow opted out but queued %d target jobs", queued)
+			}
+		})
+	}
 }
 
 func runWorkItemTypeReuse(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, actor store.Principal,

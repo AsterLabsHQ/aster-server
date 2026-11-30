@@ -73,6 +73,10 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	publish.PreviewHash = preview.PreviewHash
 	published, err := repo.PublishProjectDefinitionDraft(ctx, actor, project.ID, publish)
 	must(t, err)
+	_, err = editProjectDefinition(ctx, repo, actor, project.ID, func(current *store.ProjectDefinition) {
+		current.Fields[0].Name = "调整字段显示名称"
+	})
+	must(t, err)
 	staged, err := repo.ProjectWorkflowUpgrade(ctx, actor, project.ID, published.Revision, "", 10)
 	must(t, err)
 	if staged.State != "pending" || len(staged.Items) != 0 {
@@ -150,7 +154,9 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 	}
 	releases, err := repo.ProjectDefinitionReleases(ctx, actor, project.ID, 0, 5)
 	must(t, err)
-	if len(releases.Items) == 0 || releases.Items[0].WorkflowUpgradeState != "finished" {
+	if !slices.ContainsFunc(releases.Items, func(release store.ProjectDefinitionReleaseSummary) bool {
+		return release.Revision == published.Revision && release.WorkflowUpgradeState == "finished"
+	}) {
 		t.Fatalf("published definition did not expose its upgrade result: %+v", releases)
 	}
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -142,7 +143,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Princ
 			return item, err
 		}
 		if item.SourceRevision != 0 {
-			automatic, err := scope.workItemTypeReuseAutoUpgradeRequested(ctx, item, sourceRevision)
+			automatic, err := scope.workItemTypeReuseAutoUpgradeRequested(ctx, item, sourceRevision, source)
 			if err != nil {
 				return item, err
 			}
@@ -161,17 +162,51 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Princ
 	return item, nil
 }
 
-func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Context, item workItemTypeReuseState, revision int64) (bool, error) {
-	var requested bool
+func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Context, item workItemTypeReuseState, revision int64,
+	current ProjectDefinition) (bool, error) {
+	query := `SELECT definition, EXISTS(SELECT 1 FROM project_workflow_upgrade_jobs job
+		WHERE (job.tenant_id,job.project_id,job.definition_revision)=(release.tenant_id,release.project_id,release.revision)
+		AND (job.type_id IS NULL OR job.type_id=$5))
+		FROM project_config_revisions release WHERE (tenant_id,project_id)=($1,$2)
+		AND revision>$3 AND revision<=$4 AND ` + projectDefinitionVersionSQL + ` ORDER BY revision DESC`
+	args := []any{scope.tenant, item.SourceProjectID, item.SourceRevision, revision, item.SourceTypeID}
 	if item.SourceTemplateID != "" {
-		err := scope.tx.QueryRowContext(ctx, `SELECT auto_upgrade_unfinished FROM project_template_revisions
-			WHERE (tenant_id,template_id,revision)=($1,$2,$3)`, scope.tenant, item.SourceTemplateID, revision).Scan(&requested)
-		return requested, err
+		query = `SELECT snapshot,auto_upgrade_unfinished FROM project_template_revisions
+			WHERE (tenant_id,template_id)=($1,$2) AND revision>$3 AND revision<=$4 ORDER BY revision DESC`
+		args = []any{scope.tenant, item.SourceTemplateID, item.SourceRevision, revision}
 	}
-	err := scope.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_workflow_upgrade_jobs
-		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3) AND (type_id IS NULL OR type_id=$4))`,
-		scope.tenant, item.SourceProjectID, revision, item.SourceTypeID).Scan(&requested)
-	return requested, err
+	rows, err := scope.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	// A later unrelated release must not erase the choice made for this flow.
+	// Stop at a different flow so an older opt-in cannot authorize its replacement.
+	for rows.Next() {
+		var raw []byte
+		var requested bool
+		if err := rows.Scan(&raw, &requested); err != nil {
+			return false, err
+		}
+		var definition ProjectDefinition
+		if item.SourceTemplateID != "" {
+			contents, err := decodeProjectTemplateSnapshot(raw)
+			if err != nil {
+				return false, err
+			}
+			definition = contents.definition
+		} else if err := json.Unmarshal(raw, &definition); err != nil {
+			return false, err
+		}
+		same, err := sameTypeWorkflowUpgradeTarget(definition, current, item.SourceTypeID)
+		if err != nil || !same {
+			return false, err
+		}
+		if requested {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (scope configScope) updateWorkItemTypeReuseAttempt(ctx context.Context, actor Principal, previous, next workItemTypeReuseState) error {

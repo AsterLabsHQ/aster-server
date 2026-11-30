@@ -215,7 +215,7 @@ func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, acto
 		return ProjectConfig{}, err
 	}
 	if input.PreviewHash != "" && len(preview.Issues) == 0 {
-		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, input.AutoUpgradeUnfinished, preview); err != nil {
+		if err := scope.addWorkflowUpgradeCounts(ctx, actor, role, draft, plan, input.AutoUpgradeUnfinished, preview); err != nil {
 			return ProjectConfig{}, err
 		}
 	}
