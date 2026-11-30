@@ -191,6 +191,66 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	}
 }
 
+func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	follower := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{
+		Name: "关注隐私动态验证", TemplateID: "software",
+	})
+	must(t, err)
+	for _, member := range []store.Principal{viewer, follower} {
+		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		must(t, err)
+	}
+	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "关注动态"}, "")
+	must(t, err)
+	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	title := "更新关注动态"
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
+	must(t, err)
+	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", false))
+	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, true))
+	must(t, repo.SetRecordFollower(ctx, admin, project.ID, item.ID, follower.MemberID, false))
+	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, follower.MemberID))
+	roster, err := repo.RecordFollowers(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(roster.Items) != 0 {
+		t.Fatalf("a follower who lost project access remained in the roster: %+v", roster)
+	}
+
+	// Follow events must be removed before paginating, including a self-follow
+	// whose actor would otherwise identify the hidden follower.
+	var cursor string
+	for index, eventType := range []string{"work_item.updated", "work_item.created"} {
+		page, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1, Cursor: cursor})
+		must(t, err)
+		if len(page.Items) != 1 || page.Items[0].Type != eventType ||
+			page.Items[0].Actor.ID != admin.MemberID || (page.NextCursor != "") != (index == 0) {
+			t.Fatalf("unexpected ordinary history page for %s: %+v", eventType, page)
+		}
+		cursor = page.NextCursor
+	}
+
+	var selfAudit, adminAudit, publicSignals int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE audit.actor_member_id=$4 AND audit.details->>'memberId'=$4),
+		count(*) FILTER (WHERE audit.actor_member_id=$5 AND audit.details->>'memberId'=$4),
+		count(*) FILTER (WHERE outbox.customer_visible AND outbox.customer_payload->'data'='{}'::jsonb)
+		FROM audit_events audit JOIN event_outbox outbox ON outbox.event_id=audit.id
+		WHERE (audit.tenant_id,audit.project_id,audit.resource_id)=($1,$2,$3)
+			AND audit.event_type IN ('work_item.followed','work_item.unfollowed')`,
+		admin.TenantID, project.ID, item.ID, follower.MemberID, admin.MemberID).Scan(&selfAudit, &adminAudit, &publicSignals))
+	if selfAudit != 3 || adminAudit != 2 || publicSignals != 5 {
+		t.Fatalf("follow events lost internal attribution or redacted public signals: self=%d admin=%d public=%d",
+			selfAudit, adminAudit, publicSignals)
+	}
+}
+
 func assertHistoryChange(t *testing.T, got store.RecordHistoryChange, field, fieldID, before, after string) {
 	t.Helper()
 	if got.Field != field || got.FieldID != fieldID || string(got.Before) != before || string(got.After) != after {

@@ -20,6 +20,7 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 	const dwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","statusId":"in_progress","dwell":{"source":"status","durationMinutes":60}}`
 	const collection = `{"eventType":"automation.collection_scheduled","typeId":"task","collection":{"frequency":"day","every":1,"startDate":"2026-11-26","localTime":"09:00","timeZone":"UTC","filters":[{"kind":"status_category","operator":"not_in","categories":["done"]}]}}`
 	const notification = `{"kind":"send_notification", "recipients":[{"kind":"record_assignees"}],"notificationTemplate":{"title":"  请检查 <反馈>  "}}`
+	const newAssigneeNotification = `{"kind":"send_notification","recipients":[{"kind":"record_assignees","addedOnly":true}],"notificationTemplate":{"title":"  请检查 <反馈>  "}}`
 	const nodeNotification = `{"kind":"send_notification", "recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"  请检查 <反馈>  "}}`
 	const nodeStart = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeId":"review","deadline":{"source":"node_planned_start","localTime":"09:00","timeZone":"UTC"}}`
 	const recurringNodeDue = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeIds":["review","ship"],"deadline":{"source":"node_planned_due","localTime":"09:00","timeZone":"UTC","recurrence":{"everyDays":2}}}`
@@ -78,6 +79,9 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 				{"node completion assignees", node, nodeNotification, "send_notification", "  请检查 <反馈>  "},
 				{"activated node assignees with workflow-wide selection", activated, nodeNotification, "send_notification", "  请检查 <反馈>  "},
 				{"record assignee change", assignees, actorNotification, "send_notification", "  请检查 <反馈>  "},
+				{"new assignees", assignees, newAssigneeNotification, "send_notification", "  请检查 <反馈>  "},
+				{"new assignees with unrelated event", event, newAssigneeNotification, "", ""},
+				{"new assignees with unrelated selector", assignees, strings.Replace(newAssigneeNotification, "record_assignees", "followers", 1), "", ""},
 				{"creation cannot target actor", event, actorNotification, "", ""},
 				{"deadline cannot target actor", deadline, actorNotification, "", ""},
 				{"dwell cannot target actor", dwell, actorNotification, "", ""},
@@ -159,7 +163,9 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 							expectedRecipient = "trigger_actor"
 						}
 					}
-					if res.Code != http.StatusOK || got.Kind != test.kind || title != test.message || recipient != expectedRecipient {
+					addedOnly := len(got.Recipients) > 0 && got.Recipients[0].AddedOnly
+					if res.Code != http.StatusOK || got.Kind != test.kind || title != test.message || recipient != expectedRecipient ||
+						addedOnly != (test.action == newAssigneeNotification) {
 						t.Fatalf("valid action did not reach the common Store intake: status=%d %s, action=%+v", res.Code, res.Body, got)
 					}
 				})

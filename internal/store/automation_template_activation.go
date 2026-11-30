@@ -147,7 +147,9 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		return AutomationRule{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO automation_template_activations
-		(tenant_id, project_id, preset_id, project_config_revision, rule_id, activated_rule_revision) VALUES ($1, $2, $3, $4, $5, $6)`,
+		(tenant_id, project_id, preset_id, project_config_revision, rule_id, activated_rule_revision) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (tenant_id,project_id,preset_id) DO UPDATE SET project_config_revision=EXCLUDED.project_config_revision,
+			rule_id=EXCLUDED.rule_id,activated_rule_revision=EXCLUDED.activated_rule_revision`,
 		actor.TenantID, projectID, presetID, revision, rule.ID, rule.Revision); err != nil {
 		return AutomationRule{}, err
 	}

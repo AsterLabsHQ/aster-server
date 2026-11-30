@@ -25,6 +25,7 @@ type AutomationNotificationRecipient struct {
 	Kind      string   `json:"kind"`
 	MemberIDs []string `json:"memberIds,omitempty"`
 	RoleIDs   []string `json:"roleIds,omitempty"`
+	AddedOnly bool     `json:"addedOnly,omitempty"`
 }
 
 type AutomationNotificationRecipientSkip struct {
@@ -73,6 +74,9 @@ func ValidateAutomationNotificationRecipients(trigger AutomationTrigger, recipie
 }
 
 func validateAutomationNotificationRecipient(trigger AutomationTrigger, selector AutomationNotificationRecipient) error {
+	if selector.AddedOnly && (selector.Kind != automationNotificationRecordAssignees || trigger.EventType != recordAssigneesChangedEvent) {
+		return invalidAutomationDefinition("仅通知新增负责人须使用工作项负责人变更触发器")
+	}
 	switch selector.Kind {
 	case automationNotificationMembers:
 		if selector.RoleIDs == nil && len(selector.MemberIDs) > 0 && validDefinitionIDs(selector.MemberIDs, 50) {
@@ -182,9 +186,11 @@ func resolveAutomationNotificationRecipients(ctx context.Context, access recordA
 }
 
 type automationNotificationRecipientSources struct {
-	actorID   string
-	creators  map[string]string
-	followers map[string][]string
+	actorID            string
+	creators           map[string]string
+	followers          map[string][]string
+	assigneeChangeItem string
+	addedAssignees     map[string]bool
 }
 
 func loadAutomationNotificationRecipientSources(ctx context.Context, access recordAccess, sources []Record,
@@ -192,9 +198,7 @@ func loadAutomationNotificationRecipientSources(ctx context.Context, access reco
 ) (automationNotificationRecipientSources, error) {
 	var result automationNotificationRecipientSources
 	if origin.eventID != "" {
-		err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(actor_member_id,'') FROM audit_events
-			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, access.actor.TenantID, access.projectID, origin.eventID).Scan(&result.actorID)
-		if err != nil {
+		if err := result.loadTriggerEvent(ctx, access, action, origin.eventID); err != nil {
 			return result, err
 		}
 	}
@@ -234,6 +238,44 @@ func loadAutomationNotificationRecipientSources(ctx context.Context, access reco
 	return result, nil
 }
 
+func (sources *automationNotificationRecipientSources) loadTriggerEvent(ctx context.Context, access recordAccess,
+	action AutomationAction, eventID string,
+) error {
+	includeAssigneeChange := slices.ContainsFunc(action.Recipients, func(selector AutomationNotificationRecipient) bool {
+		return selector.Kind == automationNotificationRecordAssignees && selector.AddedOnly
+	})
+	var details []byte
+	if err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(actor_member_id,''),
+		CASE WHEN $4 AND event_type=$5 AND resource_type='work_item' THEN resource_id ELSE '' END,
+		CASE WHEN $4 AND event_type=$5 AND resource_type='work_item' THEN details END
+		FROM audit_events WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		access.actor.TenantID, access.projectID, eventID, includeAssigneeChange, recordAssigneesChangedEvent,
+	).Scan(&sources.actorID, &sources.assigneeChangeItem, &details); err != nil {
+		return err
+	}
+	if sources.assigneeChangeItem == "" {
+		return nil
+	}
+	var assignment struct {
+		Previous []string `json:"previousAssigneeIds"`
+		Current  []string `json:"assigneeIds"`
+	}
+	if err := json.Unmarshal(details, &assignment); err != nil {
+		return err
+	}
+	previous := make(map[string]bool, len(assignment.Previous))
+	for _, id := range assignment.Previous {
+		previous[id] = true
+	}
+	sources.addedAssignees = make(map[string]bool, len(assignment.Current))
+	for _, id := range assignment.Current {
+		if !previous[id] {
+			sources.addedAssignees[id] = true
+		}
+	}
+	return nil
+}
+
 func automationNotificationRecipientsByKind(ctx context.Context, access recordAccess, source Record, action AutomationAction,
 	origin automationNotificationNodeOrigin, supplement automationNotificationRecipientSources,
 ) ([][]string, error) {
@@ -253,7 +295,15 @@ func automationNotificationRecipientsByKind(ctx context.Context, access recordAc
 				}
 			}
 		case automationNotificationRecordAssignees:
-			out[i] = source.AssigneeIDs
+			if !selector.AddedOnly {
+				out[i] = source.AssigneeIDs
+			} else if supplement.assigneeChangeItem == source.ID {
+				for _, id := range source.AssigneeIDs {
+					if supplement.addedAssignees[id] {
+						out[i] = append(out[i], id)
+					}
+				}
+			}
 		case automationNotificationTriggerNodeAssignees, automationNotificationActiveNodeAssignees:
 			out[i] = nodeRecipients[selector.Kind]
 		case automationNotificationFollowers:

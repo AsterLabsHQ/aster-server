@@ -265,7 +265,7 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
 		return AutomationRunPage{}, err
 	}
-	if _, err := loadAutomationRule(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
+	if err := requireAutomationRuleHistory(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
 		return AutomationRunPage{}, err
 	}
 	var before *int64

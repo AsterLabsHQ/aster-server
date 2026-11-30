@@ -162,7 +162,7 @@ func validateAutomationRecipientsJSON(recipientJSON, trigger []byte) error {
 		return err
 	}
 	for _, selector := range selectors {
-		if err := validateObjectProperties(selector, "kind", "memberIds", "roleIds"); err != nil {
+		if err := validateObjectProperties(selector, "kind", "memberIds", "roleIds", "addedOnly"); err != nil {
 			return err
 		}
 	}
@@ -459,6 +459,19 @@ func validateDwellSelectorJSON(fields map[string]json.RawMessage) error {
 			}
 		}
 	}
+	return nil
+}
+
+func (s service) deleteAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
+	revision, ok := readLifecycleDeleteRevision(ctx, "automation rule")
+	if !ok {
+		return nil
+	}
+	vars := ctx.Vars()
+	if err := s.storage.DeleteAutomationRule(ctx, actor, vars.Get("projectId"), vars.Get("ruleId"), revision); err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
 	return nil
 }
 

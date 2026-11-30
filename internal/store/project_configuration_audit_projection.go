@@ -56,7 +56,7 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 		addSpaceAuditValue(details, "bindingCount", recorded["bindingCount"], nonnegativeProjectAuditNumber)
 	case "automation.template_activated":
 		addProjectAuditRevisions(details, recorded, "projectConfigRevision")
-	case "automation.rule_created", "automation.rule_updated", "automation.rule_paused":
+	case "automation.rule_created", "automation.rule_updated", "automation.rule_paused", "automation.rule_deleted":
 		addProjectAuditRevisions(details, recorded, "revision", "previousRevision", "projectConfigRevision")
 		addSpaceAuditValue[bool](details, "enabled", recorded["enabled"], nil)
 	}

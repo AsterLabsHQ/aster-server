@@ -82,18 +82,31 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	}
 	original, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "业务原记录"}, "")
 	must(t, err)
-	requirement.Name = "功能需求"
-	requirement.Workflow.InitialStatusID = "review"
-	// Every status stays reachable, but review can no longer move directly back to backlog.
-	requirement.Workflow.Transitions = []store.WorkflowTransition{
-		{From: "review", To: "development"}, {From: "development", To: "released"}, {From: "released", To: "backlog"},
-	}
-	published, err := publishRuntimeTypeFixture(ctx, repo, actor, source.ID, version1)
+	draft, err := repo.ProjectDefinitionDraft(ctx, actor, source.ID)
 	must(t, err)
-	if published.Revision != 2 {
-		t.Fatalf("expected revision 2, got %d", published.Revision)
+	for i := range draft.Configuration.Types {
+		if draft.Configuration.Types[i].ID == requirement.ID {
+			draft.Configuration.Types[i].Name = "功能需求"
+		}
 	}
-	_, err = publishRuntimeTypeFixture(ctx, repo, actor, source.ID, version1)
+	for i := range draft.Configuration.Workflows {
+		workflow := &draft.Configuration.Workflows[i]
+		if workflow.ID == "requirement-flow" {
+			workflow.InitialStatusID = "review"
+			// All statuses stay reachable; review can no longer move directly back to backlog.
+			workflow.Transitions = []store.ProjectWorkflowTransition{
+				{From: "review", To: "development"}, {From: "development", To: "released"}, {From: "released", To: "backlog"},
+			}
+		}
+	}
+	published, err := publishProjectDefinition(ctx, repo, actor, source.ID, draft.Configuration)
+	must(t, err)
+	if published.Revision != 2 || len(published.AutomationTemplates) != 3 {
+		t.Fatalf("expected revision 2 with all three presets, got revision=%d presets=%+v", published.Revision, published.AutomationTemplates)
+	}
+	_, err = repo.SaveProjectDefinitionDraft(ctx, actor, source.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
+	})
 	requireStatus(t, err, http.StatusConflict)
 	after, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
 	must(t, err)
@@ -119,13 +132,21 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	}
 	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
 	must(t, err)
-	cloneConfig.Types[0].Name = "冲刺"
-	_, err = publishRuntimeTypeFixture(ctx, repo, actor, clone.ID, cloneConfig)
+	renamedType := cloneConfig.Types[0].ID
+	_, err = editProjectDefinition(ctx, repo, actor, clone.ID, func(definition *store.ProjectDefinition) {
+		for i := range definition.Types {
+			if definition.Types[i].ID == renamedType {
+				definition.Types[i].Name = "冲刺"
+			}
+		}
+	})
 	must(t, err)
 	unchanged, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
-	if unchanged.Types[0].Name == "冲刺" {
-		t.Fatal("changes to cloned project modified the template source")
+	for _, kind := range unchanged.Types {
+		if kind.ID == renamedType && kind.Name == "冲刺" {
+			t.Fatal("changes to cloned project modified the template source")
+		}
 	}
 	var writeEvents int
 	must(t, db.QueryRowContext(ctx, `

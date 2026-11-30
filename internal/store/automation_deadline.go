@@ -36,6 +36,7 @@ const automationScheduledQueueRulesSQL = `
 	FROM automation_rules h
 	JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision) =
 		(h.tenant_id, h.project_id, h.id, h.current_revision)
+		AND h.deleted_at IS NULL
 	JOIN application_project_grants g ON (g.tenant_id, g.project_id, g.installation_id, g.authorization_id) =
 		(r.tenant_id, r.project_id, r.installation_id, r.authorization_id) AND g.role = 'editor'
 	JOIN application_installations i ON (i.tenant_id, i.id) = (g.tenant_id, g.installation_id)

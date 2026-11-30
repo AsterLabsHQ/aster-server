@@ -13,6 +13,8 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	assignee := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	retained := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	removed := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "工作项负责人变更")
 	must(t, err)
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
@@ -22,26 +24,28 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 		Name: "负责人通知", SpaceID: space.ID,
 	}, release.Revision)
 	must(t, err)
-	_, err = repo.SetProjectMember(ctx, admin, project.ID, assignee.MemberID, "editor")
-	must(t, err)
+	for _, member := range []store.Principal{assignee, retained, removed} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+		must(t, err)
+	}
 	installation := installStatusAutomationApp(t, repo, admin, project)
 	const eventType = "work_item.assignees_changed"
 	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, "notify-new-assignee", store.AutomationRuleInput{
 		Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
 		Action: store.AutomationAction{
-			Kind: "send_notification",
-			Recipients: []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			Kind:                 "send_notification",
+			Recipients:           []store.AutomationNotificationRecipient{{Kind: "record_assignees", AddedOnly: true}},
 			NotificationTemplate: &store.NotificationTemplate{Title: "请处理 {{workItem.title}}"},
 		},
 	})
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
-		TypeID: "delivery", Title: "初稿", AssigneeIDs: []string{admin.MemberID},
+		TypeID: "delivery", Title: "初稿", AssigneeIDs: []string{retained.MemberID},
 	}, "")
 	must(t, err)
 	updated, err := repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
-		Revision: record.Revision, AssigneeIDs: []string{admin.MemberID, assignee.MemberID},
+		Revision: record.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID, removed.MemberID},
 	})
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, updated, eventType)
@@ -51,18 +55,32 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	if !published {
 		t.Fatal("assignment changes must emit a scoped event without the assignees' identities")
 	}
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, record.ID, store.UpdateRecordInput{
+		Revision: updated.Revision, AssigneeIDs: []string{retained.MemberID, assignee.MemberID},
+	})
+	must(t, err)
+	preview, err := repo.PreviewAutomationRule(ctx, admin, project.ID, rule.ID, store.AutomationPreviewInput{EventID: eventID})
+	must(t, err)
+	if preview.Status != "would_apply" || len(preview.RecipientResolution) != 1 ||
+		!slices.Equal(preview.RecipientResolution[0].MemberIDs, []string{assignee.MemberID}) {
+		t.Fatalf("assignment preview resolved recipients other than the new current assignee: %+v", preview)
+	}
 	drainAutomation(t, ctx, repo)
 	runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, rule.ID, store.RecordPageQuery{})
 	must(t, err)
-	if len(runs.Items) != 1 || runs.Items[0].EventID != eventID || runs.Items[0].Status != "succeeded" {
+	if len(runs.Items) != 2 || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+		return run.EventID == eventID && run.Status == "succeeded"
+	}) || !slices.ContainsFunc(runs.Items, func(run store.AutomationRun) bool {
+		return run.EventID != eventID && run.Status == "skipped" && run.ReasonCode == "automation_notification_no_recipients"
+	}) {
 		t.Fatalf("assignment event did not drive the notification rule: %+v", runs.Items)
 	}
-	for _, member := range []store.Principal{admin, assignee} {
+	for _, member := range []store.Principal{admin, retained, removed, assignee} {
 		inbox, err := repo.MemberNotifications(ctx, member, store.MemberNotificationQuery{})
 		must(t, err)
-		if member == admin {
+		if member != assignee {
 			if len(inbox.Items) != 0 {
-				t.Fatalf("triggering member was notified: %+v", inbox)
+				t.Fatalf("member without a new current assignment was notified: %+v", inbox)
 			}
 			continue
 		}

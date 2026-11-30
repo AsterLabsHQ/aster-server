@@ -12,7 +12,6 @@ type recordCommentMentionEventData struct {
 	CommentID        string   `json:"commentId"`
 	CommentRevision  int64    `json:"commentRevision"`
 	MentionMemberIDs []string `json:"mentionMemberIds"`
-	firstRecipients  []string
 }
 
 // ValidateRecordCommentMentionIDs validates the shape of a set of mentions.
@@ -90,20 +89,17 @@ func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previo
 	if len(added) == 0 {
 		return event, nil
 	}
-	// Reactivations are changes to the current selection, but never create a
-	// second receipt. The lifetime relation is the authority even if a receipt
-	// is later removed.
-	first, err := queryRows(ctx, tx, scanMemberNotificationScopeID, `INSERT INTO record_comment_mentions
+	// Keep the original provenance when a member is added back to the list.
+	_, err = tx.ExecContext(ctx, `INSERT INTO record_comment_mentions
 		(tenant_id,project_id,record_id,comment_id,member_id,first_mentioned_revision)
 		SELECT $1,$2,$3,$4,member_id,$6 FROM unnest($5::text[]) AS input(member_id)
-		ON CONFLICT (tenant_id,project_id,record_id,comment_id,member_id) DO NOTHING
-		RETURNING member_id`, tenantID, projectID, item.RecordID, item.ID, added, item.Revision)
+		ON CONFLICT (tenant_id,project_id,record_id,comment_id,member_id) DO NOTHING`,
+		tenantID, projectID, item.RecordID, item.ID, added, item.Revision)
 	if err != nil {
 		return event, err
 	}
-	slices.Sort(first)
 	return recordCommentMentionEventData{
-		CommentID: item.ID, CommentRevision: item.Revision, MentionMemberIDs: added, firstRecipients: first,
+		CommentID: item.ID, CommentRevision: item.Revision, MentionMemberIDs: added,
 	}, nil
 }
 

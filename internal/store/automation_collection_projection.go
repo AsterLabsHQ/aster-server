@@ -208,7 +208,7 @@ func (s *Store) ListAutomationCollectionBatches(ctx context.Context, actor Princ
 	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
 		return AutomationCollectionBatchPage{}, err
 	}
-	if _, err := loadAutomationRule(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
+	if err := requireAutomationRuleHistory(ctx, tx, actor.TenantID, projectID, ruleID); err != nil {
 		return AutomationCollectionBatchPage{}, err
 	}
 	var before *time.Time

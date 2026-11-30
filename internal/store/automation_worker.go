@@ -21,6 +21,7 @@ const automationEventOriginSQL = `audit.actor_automation_run_id IS NULL
 const automationQueue = `FROM automation_rules rule
 	JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision)
 		= (rule.tenant_id, rule.project_id, rule.id, rule.current_revision)
+		AND rule.deleted_at IS NULL
 		AND r.trigger_event_type NOT IN ('work_item.date_reached', 'work_item.dwell_elapsed', 'automation.collection_scheduled')
 	JOIN automation_rule_progress progress ON (progress.tenant_id, progress.project_id, progress.rule_id, progress.rule_revision)
 		= (r.tenant_id, r.project_id, r.rule_id, r.revision)

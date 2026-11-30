@@ -74,7 +74,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "规则通知来源"}, "")
 	must(t, err)
-	enqueue := func(title string) store.NotificationChannelDeliveryReceipt {
+	enqueue := func(t *testing.T, title string) store.NotificationChannelDeliveryReceipt {
 		t.Helper()
 		item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Title: &title})
 		must(t, err)
@@ -101,7 +101,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		t.Fatal("worker attempted an unauthorized or expired delivery")
 		return store.WebhookDeliveryResult{}
 	})
-	receipt := func(id string) store.NotificationChannelDeliveryReceipt {
+	receipt := func(t *testing.T, id string) store.NotificationChannelDeliveryReceipt {
 		t.Helper()
 		runs, err := repo.ListAutomationRuns(ctx, admin, project.ID, ruleID, store.RecordPageQuery{})
 		must(t, err)
@@ -114,7 +114,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		return store.NotificationChannelDeliveryReceipt{}
 	}
 
-	ready := enqueue("群通知成功")
+	ready := enqueue(t, "群通知成功")
 	runWorker(func(_ context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) store.WebhookDeliveryResult {
 		if kind != "feishu_bot" || target != endpoint || string(signing) != secret || id != ready.ID ||
 			content.Link == nil || content.Link.URL != "https://ones.example/#/projects/"+project.ID+"/work/"+item.ID ||
@@ -123,11 +123,11 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		}
 		return store.WebhookDeliveryResult{StatusCode: 200}
 	})
-	if done := receipt(ready.ID); done.Status != "delivered" || done.AttemptCount != 1 || done.LastStatusCode != 200 || done.FinishedAt == nil {
+	if done := receipt(t, ready.ID); done.Status != "delivered" || done.AttemptCount != 1 || done.LastStatusCode != 200 || done.FinishedAt == nil {
 		t.Fatalf("successful delivery did not settle: %+v", done)
 	}
 
-	retrying := enqueue("请求限流")
+	retrying := enqueue(t, "请求限流")
 	// Waiting in the queue does not start a delivery's retry window.
 	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries SET created_at=statement_timestamp()-interval '48 hours'
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, retrying.ID)
@@ -135,18 +135,18 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
 		return store.WebhookDeliveryResult{StatusCode: 200, FailureReason: "provider_rate_limited", RetryAfter: 10 * time.Second}
 	})
-	if waiting := receipt(retrying.ID); waiting.Status != "retrying" || waiting.AttemptCount != 1 ||
+	if waiting := receipt(t, retrying.ID); waiting.Status != "retrying" || waiting.AttemptCount != 1 ||
 		waiting.LastStatusCode != 200 || waiting.NextAttemptAt == nil || waiting.FailureReason != "provider_rate_limited" {
 		t.Fatalf("logical provider throttling did not yield a retry receipt: %+v", waiting)
 	}
 	must(t, expireNotificationChannelTestLease(ctx, db, admin.TenantID, retrying.ID))
 	runWorker(unexpectedSend)
-	if stopped := receipt(retrying.ID); stopped.Status != "failed" || stopped.AttemptCount != 10 ||
+	if stopped := receipt(t, retrying.ID); stopped.Status != "failed" || stopped.AttemptCount != 10 ||
 		stopped.FailureReason != "retry_limit_reached" || stopped.NextAttemptAt != nil || stopped.FinishedAt == nil {
 		t.Fatalf("crashed final lease did not settle: %+v", stopped)
 	}
 
-	overdue := enqueue("重试窗口过期")
+	overdue := enqueue(t, "重试窗口过期")
 	runWorker(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
 		return store.WebhookDeliveryResult{StatusCode: 503}
 	})
@@ -155,28 +155,121 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, overdue.ID)
 	must(t, err)
 	runWorker(unexpectedSend)
-	if settled := receipt(overdue.ID); settled.Status != "failed" || settled.AttemptCount != 1 ||
+	if settled := receipt(t, overdue.ID); settled.Status != "failed" || settled.AttemptCount != 1 ||
 		settled.FailureReason != "retry_window_exhausted" || settled.NextAttemptAt != nil || settled.FinishedAt == nil {
 		t.Fatalf("expired retry sent a new request or counted an attempt: %+v", settled)
 	}
 
-	private := enqueue("权限改变前排队")
+	shortWindow := enqueue(t, "重试窗口即将过期")
+	sendUnavailable := deliveryChannelTestSender(func(context.Context, string, string, []byte, string, store.NotificationContent) store.WebhookDeliveryResult {
+		return store.WebhookDeliveryResult{StatusCode: http.StatusServiceUnavailable}
+	})
+	runWorker(sendUnavailable)
+	_, err = db.ExecContext(ctx, `UPDATE notification_channel_deliveries
+		SET deadline_at=statement_timestamp()+interval '15 seconds',next_attempt_at=statement_timestamp()-interval '1 second'
+		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, shortWindow.ID)
+	must(t, err)
+	runWorker(func(send context.Context, kind, target string, signing []byte, id string, content store.NotificationContent) store.WebhookDeliveryResult {
+		if deadline, ok := send.Deadline(); !ok || time.Until(deadline) > 16*time.Second {
+			t.Fatal("retry could outlive its remaining delivery window")
+		}
+		return sendUnavailable(send, kind, target, signing, id, content)
+	})
+	if settled := receipt(t, shortWindow.ID); settled.Status != "failed" || settled.AttemptCount != 2 ||
+		settled.FailureReason != "retry_window_exhausted" || settled.NextAttemptAt != nil {
+		t.Fatalf("short retry window yielded another attempt: %+v", settled)
+	}
+
+	private := enqueue(t, "权限改变前排队")
 	restricted := definition
 	restricted.Types = slices.Clone(definition.Types)
 	restricted.Types[1].Visibility = "participants"
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, restricted)
 	must(t, err)
 	runWorker(unexpectedSend)
-	if canceled := receipt(private.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
+	if canceled := receipt(t, private.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
 		t.Fatalf("private work item was not canceled: %+v", canceled)
 	}
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)
 
-	revoked := enqueue("撤权前排队")
+	t.Run("blocked sender releases project and channel locks", func(t *testing.T) {
+		inFlight := enqueue(t, "等待外部地址响应")
+		queued := enqueue(t, "停用前排队")
+		started := make(chan string, 1)
+		release := make(chan struct{}, 1)
+		finished := make(chan struct{})
+		var advanced bool
+		var workerErr error
+		go func() {
+			defer close(finished)
+			advanced, workerErr = repo.RunNextNotificationChannelDelivery(t.Context(), deliveryChannelTestSender(
+				func(send context.Context, _ string, _ string, _ []byte, id string, _ store.NotificationContent) store.WebhookDeliveryResult {
+					started <- id
+					select {
+					case <-release:
+						return store.WebhookDeliveryResult{StatusCode: http.StatusOK}
+					case <-send.Done():
+						return store.WebhookDeliveryResult{FailureReason: "timeout"}
+					}
+				},
+			))
+		}()
+		defer func() {
+			close(release)
+			<-finished
+		}()
+		bounded, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		select {
+		case id := <-started:
+			if id != inFlight.ID {
+				t.Fatalf("sender started for delivery %q, want %q", id, inFlight.ID)
+			}
+		case <-finished:
+			t.Fatalf("worker returned before sending: advanced=%v, error=%v", advanced, workerErr)
+		case <-bounded.Done():
+			t.Fatalf("worker did not reach the sender: %v", bounded.Err())
+		}
+		_, err := repo.CreateRecord(bounded, admin, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "并发新建工作项"}, "")
+		must(t, err)
+		off, on := false, true
+		disabled, err := repo.UpdateSpaceNotificationChannel(bounded, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+			ExpectedRevision: channel.Revision, Enabled: &off,
+		})
+		must(t, err)
+		for _, id := range []string{inFlight.ID, queued.ID} {
+			if got := receipt(t, id); got.Status != "canceled" || got.FailureReason != "channel_changed" || got.FinishedAt == nil {
+				t.Fatalf("disabling did not cancel the delivery: %+v", got)
+			}
+		}
+		if advanced, err := repo.RunNextNotificationChannelDelivery(bounded, unexpectedSend); err != nil || advanced {
+			t.Fatalf("disabled channel retained a deliverable job: advanced=%v, error=%v", advanced, err)
+		}
+		release <- struct{}{}
+		select {
+		case <-finished:
+			must(t, workerErr)
+			if !advanced {
+				t.Fatal("worker did not advance the leased delivery")
+			}
+		case <-bounded.Done():
+			t.Fatalf("worker did not settle after the sender returned: %v", bounded.Err())
+		}
+		if got := receipt(t, inFlight.ID); got.Status != "canceled" || got.FailureReason != "channel_changed" || got.LastStatusCode != 0 {
+			t.Fatalf("in-flight HTTP success overwrote cancellation: %+v", got)
+		}
+		recovered, err := repo.UpdateSpaceNotificationChannel(bounded, admin, project.SpaceID, channel.ID, store.UpdateNotificationChannelInput{
+			ExpectedRevision: disabled.Channel.Revision, Enabled: &on,
+		})
+		must(t, err)
+		channel = recovered.Channel
+	})
+
+	revoked := enqueue(t, "撤权前排队")
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
 	runWorker(unexpectedSend)
-	if canceled := receipt(revoked.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
+	if canceled := receipt(t, revoked.ID); canceled.Status != "canceled" || canceled.FailureReason != "authorization_revoked" {
 		t.Fatalf("revoked grant did not cancel delivery: %+v", canceled)
 	}
 	advanced, err := repo.RunNextNotificationChannelDelivery(ctx, unexpectedSend)

@@ -47,6 +47,68 @@
       ]
     }
   ],
+  "automationTemplates": [
+    {
+      "id": "notify-node-assignees",
+      "name": "节点流转后通知负责人",
+      "trigger": {
+        "eventType": "work_item.node_activated",
+        "typeId": "requirement",
+        "workflowId": "requirement-node-flow"
+      },
+      "conditions": [],
+      "action": {
+        "kind": "send_notification",
+        "recipients": [{ "kind": "trigger_node_assignees" }],
+        "notificationTemplate": {
+          "title": "待处理节点：{{node}}",
+          "paragraphs": ["{{workItem.title}} 已流转至你负责的节点。"]
+        }
+      }
+    },
+    {
+      "id": "notify-added-assignees",
+      "name": "工作项新增负责人通知",
+      "trigger": {
+        "eventType": "work_item.assignees_changed",
+        "typeId": "requirement"
+      },
+      "conditions": [],
+      "action": {
+        "kind": "send_notification",
+        "recipients": [{ "kind": "record_assignees", "addedOnly": true }],
+        "notificationTemplate": {
+          "title": "你被设为需求负责人",
+          "paragraphs": ["你是 {{workItem.title}} 的新增负责人。"]
+        }
+      }
+    },
+    {
+      "id": "remind-node-assignees",
+      "name": "节点计划截止前一天提醒",
+      "trigger": {
+        "eventType": "work_item.date_reached",
+        "typeId": "requirement",
+        "workflowId": "requirement-node-flow",
+        "nodeIds": ["plan", "implement"],
+        "deadline": {
+          "source": "node_planned_due",
+          "offsetDays": -1,
+          "localTime": "09:00",
+          "timeZone": "Asia/Shanghai"
+        }
+      },
+      "conditions": [],
+      "action": {
+        "kind": "send_notification",
+        "recipients": [{ "kind": "trigger_node_assignees" }],
+        "notificationTemplate": {
+          "title": "节点即将到期：{{node}}",
+          "paragraphs": ["{{workItem.title}} 的该节点计划于明天截止。"]
+        }
+      }
+    }
+  ],
   "definition": {
     "types": [
       {
@@ -76,9 +138,10 @@
             "fieldId": "requirement_priority"
           }
         ],
-        "roleIds": [],
+        "roleIds": ["requirement-planner", "requirement-developer"],
         "workflowIds": [
-          "requirement-flow"
+          "requirement-flow",
+          "requirement-node-flow"
         ],
         "defaultWorkflowId": "requirement-flow"
       },
@@ -183,7 +246,10 @@
         "kind": "number"
       }
     ],
-    "roles": [],
+    "roles": [
+      { "id": "requirement-planner", "key": "requirement-planner", "name": "需求评审人" },
+      { "id": "requirement-developer", "key": "requirement-developer", "name": "开发负责人" }
+    ],
     "relations": [
       {
         "id": "iteration_requirement",
@@ -292,6 +358,28 @@
             "to": "released"
           }
         ]
+      },
+      {
+        "id": "requirement-node-flow",
+        "key": "requirement-node-flow",
+        "name": "需求节点流程",
+        "initialStatusId": "backlog",
+        "statuses": [
+          { "id": "backlog", "name": "待规划", "category": "todo" },
+          { "id": "development", "name": "处理中", "category": "in_progress" },
+          { "id": "released", "name": "已上线", "category": "done" }
+        ],
+        "transitions": [],
+        "nodeFlow": {
+          "startNodeId": "plan",
+          "inProgressStatusId": "development",
+          "completedStatusId": "released",
+          "nodes": [
+            { "id": "plan", "name": "需求评审", "completion": "any", "roleIds": ["requirement-planner"] },
+            { "id": "implement", "name": "实现与交付", "completion": "any", "roleIds": ["requirement-developer"], "returnToNodeIds": ["plan"] }
+          ],
+          "edges": [{ "from": "plan", "to": "implement" }]
+        }
       },
       {
         "id": "bug-flow",

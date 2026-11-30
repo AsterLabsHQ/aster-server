@@ -15,7 +15,8 @@ const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision,
 	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since`
 
 const automationCurrentRuleFrom = ` FROM automation_rules h JOIN automation_rule_revisions r
-	ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision) `
+	ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
+	AND h.deleted_at IS NULL `
 
 func scanAutomationRule(row scanner) (automationRuleRevision, error) {
 	return scanAutomationRuleWithPrefix(row)
@@ -43,9 +44,23 @@ func loadAutomationRule(ctx context.Context, tx *sql.Tx, tenantID, projectID, ru
 	rule, err := scanAutomationRule(tx.QueryRowContext(ctx, `SELECT `+automationRuleColumns+automationCurrentRuleFrom+
 		`WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.id = $3`, tenantID, projectID, ruleID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return automationRuleRevision{}, missing("automation_rule_not_found", "自动化规则不存在或无法访问")
+		return automationRuleRevision{}, missingAutomationRule()
 	}
 	return rule, err
+}
+
+func requireAutomationRuleHistory(ctx context.Context, tx *sql.Tx, tenantID, projectID, ruleID string) error {
+	var exists int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM automation_rules WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		tenantID, projectID, ruleID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return missingAutomationRule()
+	}
+	return err
+}
+
+func missingAutomationRule() error {
+	return missing("automation_rule_not_found", "自动化规则不存在或无法访问")
 }
 
 func automationRuleActor(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (Principal, error) {
@@ -126,10 +141,14 @@ func (s *Store) PutAutomationRule(ctx context.Context, actor Principal, projectI
 		return AutomationRule{}, err
 	}
 	var previous int64
-	err = tx.QueryRowContext(ctx, `SELECT current_revision FROM automation_rules WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
-		actor.TenantID, projectID, ruleID).Scan(&previous)
+	var deleted bool
+	err = tx.QueryRowContext(ctx, `SELECT current_revision,deleted_at IS NOT NULL FROM automation_rules
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, actor.TenantID, projectID, ruleID).Scan(&previous, &deleted)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return AutomationRule{}, err
+	}
+	if deleted {
+		return AutomationRule{}, conflict("automation_rule_deleted", "已删除的自动化规则标识不可再次使用")
 	}
 	if previous != input.ExpectedRevision {
 		return AutomationRule{}, staleAutomationRule()

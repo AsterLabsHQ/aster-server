@@ -93,24 +93,21 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	}
 	_, err = create(item.ID, []string{first.MemberID})
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	notice := func(actor store.Principal, kind string) {
+	notice := func(actor store.Principal, kind string, count int) {
 		t.Helper()
 		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
 		must(t, err)
-		if kind == "" {
-			if len(page.Items) != 0 || page.UnreadCount != 0 {
-				t.Fatalf("member %s saw an unintended notice: %+v", actor.MemberID, page)
-			}
-			return
-		}
-		if len(page.Items) != 1 || page.Items[0].Kind != kind || page.Items[0].RecordID != item.ID {
-			t.Fatalf("member %s got duplicate or wrong notifications: %+v", actor.MemberID, page)
+		if len(page.Items) != count || page.UnreadCount != int64(count) ||
+			slices.ContainsFunc(page.Items, func(n store.MemberNotification) bool {
+				return n.Kind != kind || n.RecordID != item.ID || n.MergeCount != 1
+			}) {
+			t.Fatalf("member %s expected %d %s notifications: %+v", actor.MemberID, count, kind, page)
 		}
 	}
-	notice(first, "comment_mention")
-	notice(second, "comment_mention")
-	notice(follower, "followed_work_item")
-	notice(later, "")
+	notice(first, "comment_mention", 1)
+	notice(second, "comment_mention", 1)
+	notice(follower, "followed_work_item", 1)
+	notice(later, "", 0)
 
 	update := func(body string, revision int64, ids []string) store.RecordComment {
 		t.Helper()
@@ -135,7 +132,9 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	}
 	assertMentions(update(updatedBody, 2, []string{later.MemberID, first.MemberID, second.MemberID}),
 		3, first.MemberID, second.MemberID, later.MemberID)
-	notice(later, "comment_mention")
+	notice(first, "comment_mention", 1)
+	notice(second, "comment_mention", 1)
+	notice(later, "comment_mention", 1)
 	assertMentions(update(updatedBody, 3, []string{}), 4)
 	var removedCount int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_comment_mentions
@@ -145,10 +144,14 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 		t.Fatalf("clearing mentions lost history: removed=%d", removedCount)
 	}
 	assertMentions(update(updatedBody, 4, []string{first.MemberID, later.MemberID}), 5, first.MemberID, later.MemberID)
-	notice(first, "comment_mention")
-	notice(second, "comment_mention")
-	notice(later, "comment_mention")
-	notice(follower, "followed_work_item")
+	assertMentions(update(updatedBody, 5, []string{later.MemberID, first.MemberID}), 5, first.MemberID, later.MemberID)
+	replayed, err = create(item.ID, []string{second.MemberID, first.MemberID})
+	must(t, err)
+	assertMentions(replayed, 5, first.MemberID, later.MemberID)
+	notice(first, "comment_mention", 2)
+	notice(second, "comment_mention", 1)
+	notice(later, "comment_mention", 2)
+	notice(follower, "followed_work_item", 1)
 	listed, err := repo.RecordComments(ctx, follower, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(listed.Items) != 1 {
@@ -170,7 +173,7 @@ func TestRecordCommentMentionEditsAndIdempotencyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	must(t, repo.DeleteRecordComment(ctx, admin, project.ID, item.ID, comment.ID, 5))
 	for _, member := range []store.Principal{first, second, later} {
-		notice(member, "")
+		notice(member, "", 0)
 	}
-	notice(follower, "followed_work_item")
+	notice(follower, "followed_work_item", 1)
 }

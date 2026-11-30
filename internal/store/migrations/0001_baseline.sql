@@ -565,7 +565,8 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('automation.template_activated', 'automation_rule'),
         ('automation.rule_created', 'automation_rule'),
         ('automation.rule_updated', 'automation_rule'),
-        ('automation.rule_paused', 'automation_rule')
+        ('automation.rule_paused', 'automation_rule'),
+        ('automation.rule_deleted', 'automation_rule')
     )
 $$;
 
@@ -1639,8 +1640,11 @@ CREATE TABLE automation_rules (
     project_id text NOT NULL,
     id text NOT NULL,
     current_revision bigint NOT NULL,
+    deleted_at timestamptz,
+    deleted_by_member_id text,
     CONSTRAINT automation_rules_current_revision_check CHECK ((current_revision > 0)),
-    CONSTRAINT automation_rules_id_check CHECK (((char_length(id) >= 1) AND (char_length(id) <= 128)))
+    CONSTRAINT automation_rules_id_check CHECK (((char_length(id) >= 1) AND (char_length(id) <= 128))),
+    CONSTRAINT automation_rules_tombstone_check CHECK ((deleted_at IS NULL) = (deleted_by_member_id IS NULL))
 );
 
 CREATE TABLE automation_runs (
@@ -2316,9 +2320,11 @@ CREATE TABLE member_comment_mention_notifications (
     comment_id uuid NOT NULL,
     event_id text NOT NULL,
     PRIMARY KEY (tenant_id, notification_id),
-    UNIQUE (tenant_id, project_id, event_id, recipient_member_id),
-    UNIQUE (tenant_id, project_id, record_id, comment_id, recipient_member_id)
+    UNIQUE (tenant_id, project_id, event_id, recipient_member_id)
 );
+
+CREATE INDEX member_comment_mention_notifications_comment_scope ON member_comment_mention_notifications
+    (tenant_id, project_id, record_id, comment_id, recipient_member_id);
 
 CREATE TABLE member_follower_notifications (
     tenant_id text NOT NULL,
@@ -4907,6 +4913,9 @@ ALTER TABLE ONLY automation_rule_revisions
 
 ALTER TABLE ONLY automation_rules
     ADD CONSTRAINT automation_rules_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
+
+ALTER TABLE ONLY automation_rules
+    ADD CONSTRAINT automation_rules_deleter_fkey FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY automation_rules
     ADD CONSTRAINT automation_rules_tenant_id_project_id_id_current_revision_fkey FOREIGN KEY (tenant_id, project_id, id, current_revision) REFERENCES automation_rule_revisions(tenant_id, project_id, rule_id, revision) DEFERRABLE INITIALLY DEFERRED;

@@ -105,6 +105,8 @@
 
 `automation.rule_created`、`automation.rule_updated` 和 `automation.rule_paused` 分别记录规则创建、更新和从启用切换为暂停。资源是本项目的 `automation_rule` 和新修订，内部数据包含 `revision`、`enabled`、`projectConfigRevision`，已有前序版本时包含 `previousRevision`。规则修订、审计及现有内部 outbox 同事务提交。暂停仅在状态实际变化时写事件，重复暂停返回原修订。当前项目管理员可在配置操作记录中读取这些版本和启用状态。三种事件属于内部配置审计，客户订阅使用公开事件目录。 [项目配置操作记录](../../docs/technical-design.md#项目配置操作记录)
 
+`automation.rule_deleted` 是项目管理员删除规则时产生的内部配置事件。资源修订号标识最后一版规则，`enabled` 为 `false`。删除标记、批次和待发渠道投递的取消、审计与内部 outbox 同事务提交。不可变规则修订和执行回执仍可按原规则标识查询。再次激活对应模板会创建新的规则，产生新的 `automation.template_activated` 事件。
+
 事件触发规则启用时，以项目中已提交的最后一条客户可见事件位置初始化执行进度。后续只处理位于此位置之后、符合规则触发条件的可见事件。内部配置事件仍有自己的 outbox 位置。
 
 自动化 `send_notification` 动作在运行事务内为每位合格收件人生成一条 `automation_work_item` 站内通知。自动化回执按现有运行目录读取，通知由收件人通过个人收件箱读取。执行时保存配置文案与工作项引用。工作项修订保持原样，公开事件目录沿用现有契约。 [自动化站内通知](../../docs/technical-design.md#自动化站内通知)

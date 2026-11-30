@@ -335,6 +335,7 @@ type Store interface {
 	GetAutomationRule(context.Context, store.Principal, string, string) (store.AutomationRule, error)
 	GetAutomationRuleRevision(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
 	PutAutomationRule(context.Context, store.Principal, string, string, store.AutomationRuleInput) (store.AutomationRule, error)
+	DeleteAutomationRule(context.Context, store.Principal, string, string, int64) error
 	PauseAutomationRule(context.Context, store.Principal, string, string, int64) (store.AutomationRule, error)
 	PreviewAutomationRule(context.Context, store.Principal, string, string, store.AutomationPreviewInput) (store.AutomationPreview, error)
 	ListAutomationRuns(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.AutomationRunPage, error)
@@ -691,6 +692,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.authorized(svc.getAutomationRule))
 	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}", svc.authorized(svc.getAutomationRuleRevision))
 	root.PUT("/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.authorized(svc.putAutomationRule))
+	root.DELETE("/open/v1/projects/{projectId}/automation-rules/{ruleId}", svc.authorized(svc.deleteAutomationRule))
 	root.POST("/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause", svc.authorized(svc.pauseAutomationRule))
 	root.POST("/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview", svc.authorized(svc.previewAutomationRule))
 	root.GET("/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs", svc.authorized(svc.listAutomationRuns))

@@ -2656,6 +2656,8 @@ paths:
         Requires current space administrator access and the current channel revision.
         Only the supplied properties change. Disabling the channel or changing its
         endpoint or signing credentials cancels queued deliveries for the old configuration.
+        An attempt already authorized for dispatch may complete externally. Its canceled receipt
+        remains canceled and the service does not retry the delivery.
       requestBody:
         required: true
         content:
@@ -2678,7 +2680,11 @@ paths:
       operationId: deleteSpaceNotificationChannel
       tags: [Spaces]
       summary: Delete a space notification channel
-      description: Requires current space administrator access and the current channel revision. Deletion cancels queued deliveries. The command takes no body.
+      description: |
+        Requires current space administrator access and the current channel revision.
+        Deletion cancels queued deliveries. An attempt already authorized for dispatch may
+        complete externally, but will not change the canceled receipt or be retried.
+        The command takes no body.
       parameters:
         - name: revision
           in: query
@@ -7517,7 +7523,7 @@ paths:
       operationId: activateProjectAutomationTemplate
       tags: [Automation]
       summary: Activate a project automation template with a project-authorized installation
-      description: Atomically creates an enabled rule. Event triggers start after the current event position. Scheduled triggers use either the configured calendar date or the elapsed time in a status or node. A retry for an existing activation with the same installation returns its current rule revision. Template upgrades leave activated rules independently revisioned.
+      description: Atomically creates an enabled rule. Event triggers start after the current event position. Scheduled triggers use either the configured calendar date or the elapsed time in a status or node. A retry for an existing activation with the same installation returns its current rule revision. A new activation after deletion creates a new rule ID. Template upgrades leave activated rules independently revisioned.
       requestBody:
         required: true
         content:
@@ -7590,6 +7596,7 @@ paths:
         Scheduled triggers use the configured calendar date or elapsed time in a status or node.
         The installation must hold a current editor grant and approved events and work item scopes.
         A channel message requires an enabled channel in this project's space.
+        A deleted rule ID cannot be reused.
       requestBody:
         required: true
         content:
@@ -7597,6 +7604,29 @@ paths:
             schema: { $ref: '#/components/schemas/AutomationRuleInput' }
       responses:
         '200': { $ref: '#/components/responses/AutomationRuleResult' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteAutomationRule
+      tags: [Automation]
+      summary: Delete a project automation rule at the expected revision
+      description: |
+        Requires a member with current project administrator access. Deletion stops future runs and
+        cancels open batches and pending channel deliveries. An attempt already authorized for dispatch
+        may complete externally, with its canceled receipt preserved. Immutable revisions and execution
+        receipts remain available to project administrators. A template can be activated again as a new rule.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          description: Current revision of the rule to delete.
+          schema: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '204': { description: Rule deleted. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/automation-rules/{ruleId}:pause:
@@ -7674,6 +7704,7 @@ paths:
       operationId: listAutomationRuns
       tags: [Automation]
       summary: List scoped execution receipts across rule revisions
+      description: Includes historical receipts for deleted rules.
       responses:
         '200':
           description: Execution receipts in descending trigger order, with current external delivery results when applicable.
@@ -7722,6 +7753,7 @@ paths:
       operationId: listAutomationCollectionBatches
       tags: [Automation]
       summary: List collection batch receipts across revisions
+      description: Includes historical batch receipts for deleted rules.
       responses:
         '200':
           description: Project administrator batch receipts ordered by descending local occurrence date and then descending UUID.
@@ -7982,7 +8014,8 @@ paths:
       description: |
         Project members can read visible work item and link changes. The history omits changes
         to unreadable fields and links with inaccessible endpoints. Fixed-version form answers
-        retained in the audit also use the pinned form policy. Entries are ordered newest first.
+        retained in the audit also use the pinned form policy. Following and unfollowing are recorded
+        in internal audit and omitted from work item history. Entries are ordered newest first.
         Older entries may carry change metadata only.
       responses:
         '200':
@@ -8142,9 +8175,10 @@ paths:
       description: |
         The author needs current project write access and visibility of the active
         work item. Use the current comment revision. A revision mismatch returns
-        stale_revision (409). A successful edit notifies newly mentioned members
-        who have yet to receive a mention for this comment. The work item revision
-        stays unchanged.
+        stale_revision (409). A successful edit notifies members newly added by
+        that edit, including members added back after removal. Every supplied member must
+        have current access to the work item. Omit the list to keep existing mentions on a body edit.
+        The work item revision stays unchanged.
       requestBody:
         required: true
         content:
@@ -11979,7 +12013,16 @@ components:
           maxItems: 50
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
+        addedOnly:
+          type: boolean
+          default: false
+          description: For work_item.assignees_changed, notify only newly added record assignees who are still assigned when the rule runs.
       allOf:
+        - if:
+            required: [addedOnly]
+            properties:
+              addedOnly: { const: true }
+          then: { properties: { kind: { const: record_assignees } } }
         - if: { properties: { kind: { const: members } } }
           then: { required: [memberIds] }
           else: { not: { required: [memberIds] } }
@@ -11988,6 +12031,22 @@ components:
           else: { not: { required: [roleIds] } }
     AutomationNotificationTriggerAllowed:
       allOf:
+        - if:
+            required: [action]
+            properties:
+              action:
+                required: [recipients]
+                properties:
+                  recipients:
+                    contains:
+                      required: [addedOnly]
+                      properties:
+                        addedOnly: { const: true }
+          then:
+            properties:
+              trigger:
+                properties:
+                  eventType: { const: work_item.assignees_changed }
         - if:
             required: [action]
             properties:
@@ -12274,6 +12333,7 @@ components:
           description: Current external delivery outcome for a queued channel message. The automation run's success records that it was queued.
     NotificationChannelDeliveryReceipt:
       type: object
+      description: An external provider may receive more than one attempt when its earlier response is lost. Generic Webhook attempts carry the same delivery ID for receiver-side deduplication.
       additionalProperties: false
       required: [id, channelId, channelKind, status, attemptCount, createdAt]
       properties:
