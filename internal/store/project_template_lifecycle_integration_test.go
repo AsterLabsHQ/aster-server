@@ -120,9 +120,9 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		DraftRevision: draft.DraftRevision, Name: "模板第一版", Description: "固定首版来源",
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision-1)
+	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision - 1})
 	requireSpaceError(t, err, http.StatusConflict, "stale_template_draft")
-	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if first.ID != template.ID || first.Revision != 1 || first.PublishedAt.IsZero() ||
 		len(first.Configuration.Modules) != 1 || first.Configuration.Modules[0].Name != "首版模块" || len(first.SharedViews) != 1 || first.SharedViews[0].Name != firstView.Name {
@@ -184,7 +184,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 	for range 2 {
 		go func() {
 			<-start
-			release, err := repo.PublishTemplateDraft(ctx, spaceAdminOnly, template.ID, nextDraft.DraftRevision)
+			release, err := repo.PublishTemplateDraft(ctx, spaceAdminOnly, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
 			publications <- publication{release, err}
 		}()
 	}
@@ -204,7 +204,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *store.Stor
 		len(second.SharedViews) != 1 || second.SharedViews[0].Name != secondView.Name || second.SourceProjectID != "" {
 		t.Fatalf("concurrent publication changed immutable results: %+v / %+v", firstCall, secondCall)
 	}
-	replayFirst, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	replayFirst, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if !reflect.DeepEqual(first, replayFirst) {
 		t.Fatalf("old publication replay changed after newer drafts: %+v / %+v", first, replayFirst)

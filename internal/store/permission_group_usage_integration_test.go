@@ -124,7 +124,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &templateDefinition, Modules: &modules,
 	})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, owner, template.ID, templateDraft.DraftRevision)
+	templateRelease, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	templateDefinition.Types[0].Name = "模板草稿中的订单"
 	templateDraft, err = repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{

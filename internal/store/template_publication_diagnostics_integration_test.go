@@ -75,7 +75,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(preview, repeat) {
 		t.Fatal("diagnostics changed for an identical saved draft")
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, preview.Issues[0].Code)
 	if err.Error() != preview.Issues[0].Message {
 		t.Fatalf("publication error %v differs from the first diagnostic %+v", err, preview.Issues[0])
@@ -112,7 +112,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	if !preview.CanPublish || len(preview.Issues) != 0 || preview.IssuesTruncated {
 		t.Fatalf("fixed draft failed preflight: %+v", preview)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, fixed.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: fixed.DraftRevision})
 	must(t, err)
 
 	t.Run("bounded response", func(t *testing.T) {

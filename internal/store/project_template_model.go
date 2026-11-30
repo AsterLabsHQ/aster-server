@@ -30,12 +30,18 @@ type ProjectTemplateDraft struct {
 type ProjectTemplateRelease struct {
 	Template
 	DraftRevision               int64                       `json:"draftRevision,omitempty"`
+	AutoUpgradeUnfinished       bool                        `json:"autoUpgradeUnfinished,omitempty"`
 	PublishedAt                 time.Time                   `json:"publishedAt,omitzero"`
 	SourceProjectID             string                      `json:"sourceProjectId,omitempty"`
 	SourceProjectConfigRevision int64                       `json:"sourceProjectConfigRevision,omitempty"`
 	Configuration               ProjectConfig               `json:"configuration"`
 	SpaceConfiguration          *SpaceConfiguration         `json:"spaceConfiguration,omitempty"`
 	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
+}
+
+type PublishProjectTemplateDraftInput struct {
+	DraftRevision         int64 `json:"draftRevision"`
+	AutoUpgradeUnfinished bool  `json:"autoUpgradeUnfinished,omitempty"`
 }
 
 type SaveProjectTemplateDraftInput struct {

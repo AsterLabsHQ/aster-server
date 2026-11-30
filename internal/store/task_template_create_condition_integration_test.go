@@ -67,7 +67,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 		Name: draft.Name, DraftRevision: draft.DraftRevision, SpaceConfiguration: &definition, TaskTemplates: &tasks,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "分类工序验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,

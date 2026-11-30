@@ -72,7 +72,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	if preview.CreationIssue == nil || preview.CreationIssue.Code != "business_line_required" {
 		t.Fatalf("simulation did not surface the conditional requirement: %+v", preview)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "启用业务线表单", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,

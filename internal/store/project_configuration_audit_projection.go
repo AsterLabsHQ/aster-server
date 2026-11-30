@@ -30,6 +30,12 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 		addProjectAuditRevisions(details, recorded, "sourceDefinitionRevision", "draftRevision", "baseProjectRevision")
 	case "project.template_created":
 		addProjectAuditRevisions(details, recorded, "configRevision")
+	case "project.type_reuse_created", "project.type_reuse_approved", "project.type_reuse_synced",
+		"project.type_reuse_blocked", "project.type_reuse_detached":
+		addProjectAuditRevisions(details, recorded, "sourceRevision")
+		addSpaceAuditEnum(details, "state", recorded["state"], "pending", "active", "blocked", "detached")
+		addSpaceAuditValue(details, "targetTypeId", recorded["targetTypeId"], configIdentifier.MatchString)
+		addSpaceAuditValue(details, "issueCode", recorded["issueCode"], configIdentifier.MatchString)
 	case "project.cross_space_relation_proposed", "project.cross_space_relation_accepted", "project.cross_space_relation_revoked":
 		projectSpaceAuditFields(details, recorded, "relationId", "state", "revision", "initiatedHere")
 	case "project.cross_space_sync_grant_updated", "project.cross_space_sync_rule_updated",

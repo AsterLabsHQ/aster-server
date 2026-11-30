@@ -34,7 +34,7 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 			DraftRevision: base, Name: template.Name, SpaceConfiguration: &definition,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, saved.DraftRevision)
+		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
 		must(t, err)
 		return release
 	}

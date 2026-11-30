@@ -40,7 +40,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	input := store.CreateProjectInput{Name: "按权限组映射建项", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	_, err = repo.UpdateTenantPermissionGroup(ctx, owner, source.ID, store.UpdateTenantPermissionGroupInput{

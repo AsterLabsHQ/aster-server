@@ -67,7 +67,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	simulation.BusinessLineID = "team"
 	_, err = repo.SimulateTemplateDraft(ctx, admin, template.ID, simulation)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
 	must(t, err)

@@ -538,6 +538,11 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.config_published', 'project_config'),
         ('project.definition_draft_restored', 'project_definition_draft'),
         ('project.template_created', 'project_template'),
+        ('project.type_reuse_created', 'work_item_type_reuse'),
+        ('project.type_reuse_approved', 'work_item_type_reuse'),
+        ('project.type_reuse_synced', 'work_item_type_reuse'),
+        ('project.type_reuse_blocked', 'work_item_type_reuse'),
+        ('project.type_reuse_detached', 'work_item_type_reuse'),
         ('project.member_added', 'project_member'),
         ('project.member_role_changed', 'project_member'),
         ('project.member_removed', 'project_member'),
@@ -1464,6 +1469,7 @@ CREATE TABLE audit_events (
     actor_installation_id text,
     actor_automation_run_id text,
     actor_cross_space_sync_job_id text,
+    actor_work_item_type_reuse_id uuid,
     caused_by_automation_run_id text,
     caused_by_automation_project_id text,
     cross_space_sync_record_id uuid GENERATED ALWAYS AS (
@@ -1471,7 +1477,16 @@ CASE
     WHEN (actor_cross_space_sync_job_id IS NOT NULL) THEN (resource_id)::uuid
     ELSE NULL::uuid
 END) STORED,
-    CONSTRAINT audit_events_actor_identity CHECK ((((actor_cross_space_sync_job_id IS NULL) AND (((actor_member_id IS NOT NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL)) OR ((actor_member_id IS NULL) AND (actor_application_id IS NOT NULL) AND (actor_installation_id IS NOT NULL)) OR ((event_type = 'work_item.node_activated'::text) AND (request_id = 'cross-project-node-start'::text) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL)) OR ((request_id = 'plan-deliverable-auto-complete'::text) AND (resource_type = 'work_item'::text) AND (event_type = ANY (ARRAY['work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.status_changed'::text])) AND ((event_type <> 'work_item.node_completed'::text) OR (COALESCE((details ->> 'completionTrigger'::text), ''::text) = 'deliverables'::text)) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL) AND (actor_automation_run_id IS NULL)))) OR ((actor_cross_space_sync_job_id IS NOT NULL) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL) AND (actor_automation_run_id IS NULL) AND (((resource_type = 'work_item'::text) AND (event_type = ANY (ARRAY['work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.node_assignees_changed'::text, 'work_item.roles_changed'::text, 'work_item.node_confirmations_revoked'::text])) AND ((event_type <> 'work_item.node_assignees_changed'::text) OR ((COALESCE((details ->> 'nodeId'::text), ''::text) COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text))) OR ((resource_type = 'work_item'::text) AND (event_type = 'work_item.archived'::text) AND (request_id = actor_cross_space_sync_job_id) AND (resource_revision IS NOT NULL) AND (resource_revision > 0) AND (COALESCE(jsonb_typeof((details -> 'archivedAt'::text)), ''::text) = 'string'::text) AND (details = jsonb_build_object('archivedAt', (details -> 'archivedAt'::text)))) OR ((resource_type = 'work_item_plan'::text) AND (event_type = 'work_item.plan_updated'::text)))))),
+    CONSTRAINT audit_events_actor_identity CHECK (
+        (actor_work_item_type_reuse_id IS NULL AND ((((actor_cross_space_sync_job_id IS NULL) AND (((actor_member_id IS NOT NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL)) OR ((actor_member_id IS NULL) AND (actor_application_id IS NOT NULL) AND (actor_installation_id IS NOT NULL)) OR ((event_type = 'work_item.node_activated'::text) AND (request_id = 'cross-project-node-start'::text) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL)) OR ((request_id = 'plan-deliverable-auto-complete'::text) AND (resource_type = 'work_item'::text) AND (event_type = ANY (ARRAY['work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.status_changed'::text])) AND ((event_type <> 'work_item.node_completed'::text) OR (COALESCE((details ->> 'completionTrigger'::text), ''::text) = 'deliverables'::text)) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL) AND (actor_automation_run_id IS NULL)))) OR ((actor_cross_space_sync_job_id IS NOT NULL) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL) AND (actor_automation_run_id IS NULL) AND (((resource_type = 'work_item'::text) AND (event_type = ANY (ARRAY['work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.node_assignees_changed'::text, 'work_item.roles_changed'::text, 'work_item.node_confirmations_revoked'::text])) AND ((event_type <> 'work_item.node_assignees_changed'::text) OR ((COALESCE((details ->> 'nodeId'::text), ''::text) COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text))) OR ((resource_type = 'work_item'::text) AND (event_type = 'work_item.archived'::text) AND (request_id = actor_cross_space_sync_job_id) AND (resource_revision IS NOT NULL) AND (resource_revision > 0) AND (COALESCE(jsonb_typeof((details -> 'archivedAt'::text)), ''::text) = 'string'::text) AND (details = jsonb_build_object('archivedAt', (details -> 'archivedAt'::text)))) OR ((resource_type = 'work_item_plan'::text) AND (event_type = 'work_item.plan_updated'::text))))))) OR
+        (actor_work_item_type_reuse_id IS NOT NULL AND actor_member_id IS NULL AND actor_application_id IS NULL
+            AND actor_installation_id IS NULL AND actor_automation_run_id IS NULL AND actor_cross_space_sync_job_id IS NULL
+            AND request_id IS NOT DISTINCT FROM 'work-item-type-reuse:' || actor_work_item_type_reuse_id::text
+            AND ((event_type = 'project.config_published' AND resource_type = 'project_config' AND resource_id = project_id)
+                OR (event_type = 'project.cross_space_field_bindings_updated' AND resource_type = 'project_cross_space_field_bindings' AND resource_id = project_id)
+                OR (event_type IN ('project.type_reuse_synced','project.type_reuse_blocked') AND resource_type = 'work_item_type_reuse'
+                    AND resource_id = actor_work_item_type_reuse_id::text)))
+    ),
     CONSTRAINT audit_events_automation_causation_pair CHECK (((caused_by_automation_project_id IS NULL) = (caused_by_automation_run_id IS NULL))),
     CONSTRAINT audit_events_automation_causation_scope CHECK (((caused_by_automation_run_id IS NULL) OR ((resource_type = 'work_item'::text) AND ((event_type = ANY (ARRAY['work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.status_changed'::text])) OR ((event_type = 'work_item.archived'::text) AND (actor_cross_space_sync_job_id IS NOT NULL))) AND (actor_member_id IS NULL) AND (actor_application_id IS NULL) AND (actor_installation_id IS NULL) AND (actor_automation_run_id IS NULL) AND ((actor_cross_space_sync_job_id IS NOT NULL) OR (request_id = 'plan-deliverable-auto-complete'::text) OR ((request_id = 'cross-project-node-start'::text) AND (event_type = 'work_item.node_activated'::text)))))),
     CONSTRAINT audit_events_check CHECK (((actor_automation_run_id IS NULL) OR (actor_application_id IS NOT NULL))),
@@ -2605,6 +2620,7 @@ CREATE TABLE project_template_revisions (
     space_id text NOT NULL,
     snapshot jsonb NOT NULL,
     published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    auto_upgrade_unfinished boolean NOT NULL DEFAULT false,
     source_project_id text,
     source_project_config_revision bigint,
     CONSTRAINT project_template_release_definition_check CHECK (jsonb_typeof(snapshot -> 'definition') IS NOT DISTINCT FROM 'object'),
@@ -5148,6 +5164,73 @@ ALTER TABLE ONLY projects
 
 ALTER TABLE ONLY projects
     ADD CONSTRAINT projects_tenant_id_id_current_config_revision_fkey FOREIGN KEY (tenant_id, id, current_config_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);
+
+CREATE TABLE work_item_type_reuses (
+    tenant_id text NOT NULL,
+    target_project_id text NOT NULL,
+    id uuid NOT NULL CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7),
+    source_project_id text,
+    source_template_id text,
+    source_space_id text NOT NULL,
+    source_type_id text NOT NULL,
+    target_type_id text,
+    created_by_member_id text NOT NULL,
+    source_approved_by_member_id text,
+    group_mappings jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(group_mappings) = 'object'),
+    state text NOT NULL CHECK (state IN ('pending','active','blocked','detached')),
+    source_revision bigint NOT NULL DEFAULT 0 CHECK (source_revision >= 0),
+    target_project_revision bigint NOT NULL DEFAULT 0 CHECK (target_project_revision >= 0),
+    last_issue_code text,
+    next_attempt_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    created_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamp with time zone NOT NULL DEFAULT clock_timestamp(),
+    detached_at timestamp with time zone,
+    PRIMARY KEY (tenant_id, target_project_id, id),
+    CHECK ((source_project_id IS NULL) <> (source_template_id IS NULL)),
+    CHECK (source_project_id IS DISTINCT FROM target_project_id),
+    CHECK ((state = 'detached') = (detached_at IS NOT NULL)),
+    CHECK ((target_type_id IS NULL) = (source_revision = 0) AND (source_revision = 0) = (target_project_revision = 0)),
+    FOREIGN KEY (tenant_id, target_project_id) REFERENCES projects(tenant_id, id),
+    FOREIGN KEY (tenant_id, source_project_id) REFERENCES projects(tenant_id, id),
+    FOREIGN KEY (tenant_id, source_template_id) REFERENCES project_templates(tenant_id, id),
+    FOREIGN KEY (tenant_id, source_space_id) REFERENCES spaces(tenant_id, id),
+    FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id),
+    FOREIGN KEY (tenant_id, source_approved_by_member_id) REFERENCES tenant_members(tenant_id, id)
+);
+
+CREATE UNIQUE INDEX work_item_type_reuses_unique_project_source ON work_item_type_reuses
+    (tenant_id, target_project_id, source_project_id, source_type_id) WHERE state <> 'detached' AND source_project_id IS NOT NULL;
+
+CREATE UNIQUE INDEX work_item_type_reuses_unique_template_source ON work_item_type_reuses
+    (tenant_id, target_project_id, source_template_id, source_type_id) WHERE state <> 'detached' AND source_template_id IS NOT NULL;
+
+CREATE INDEX work_item_type_reuses_due ON work_item_type_reuses (next_attempt_at, id)
+    WHERE state IN ('active','blocked');
+
+CREATE INDEX work_item_type_reuses_active_project_source ON work_item_type_reuses (tenant_id, source_project_id)
+    WHERE state IN ('active','blocked') AND source_project_id IS NOT NULL;
+
+CREATE INDEX work_item_type_reuses_active_template_source ON work_item_type_reuses (tenant_id, source_template_id)
+    WHERE state IN ('active','blocked') AND source_template_id IS NOT NULL;
+
+CREATE TABLE work_item_type_reuse_components (
+    tenant_id text NOT NULL,
+    target_project_id text NOT NULL,
+    reuse_id uuid NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('type','field','role','workflow','form','relation','rollup','aggregateField','nodeResource','taskResource')),
+    source_id text NOT NULL,
+    local_id text NOT NULL,
+    local_key text NOT NULL,
+    claimed boolean NOT NULL,
+    PRIMARY KEY (tenant_id, target_project_id, reuse_id, kind, source_id),
+    UNIQUE (tenant_id, target_project_id, kind, local_id),
+    FOREIGN KEY (tenant_id, target_project_id, reuse_id) REFERENCES work_item_type_reuses(tenant_id, target_project_id, id)
+);
+
+ALTER TABLE ONLY audit_events
+    ADD CONSTRAINT audit_events_work_item_type_reuse_actor_fk
+    FOREIGN KEY (tenant_id, project_id, actor_work_item_type_reuse_id)
+    REFERENCES work_item_type_reuses(tenant_id, target_project_id, id);
 
 ALTER TABLE ONLY record_assignees
     ADD CONSTRAINT record_assignees_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id);

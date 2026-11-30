@@ -38,7 +38,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 		Name: draft.Name, DraftRevision: draft.DraftRevision, SpaceConfiguration: &config, TaskTemplates: &templates,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, projectTemplate.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, projectTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付实例", SpaceID: space.ID, TemplateID: projectTemplate.ID, TemplateRevision: release.Revision})
 	must(t, err)

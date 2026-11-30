@@ -58,7 +58,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automations,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, sourceDraft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	modules[0].Name = "新版本导航"
 	tasks[0].ID, tasks[0].Name = "alternate-repair-pack", "另一套修复工序"
@@ -66,7 +66,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		DraftRevision: sourceDraft.DraftRevision, Name: source.Name, Modules: &modules, TaskTemplates: &tasks,
 	})
 	must(t, err)
-	updated, err := repo.PublishTemplateDraft(ctx, owner, source.ID, sourceDraft.DraftRevision)
+	updated, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 
 	priority := definition.Fields[0]
@@ -127,7 +127,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		SpaceID: foreignSpace.ID, Name: "其他租户模板", DraftOnly: true,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, foreign, foreignTemplate.ID, 1)
+	_, err = repo.PublishTemplateDraft(ctx, foreign, foreignTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
 	must(t, err)
 	foreignInput := input
 	foreignInput.SourceTemplateID = foreignTemplate.ID
@@ -225,7 +225,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: second.Name, SpaceConfiguration: &secondDefinition,
 	})
 	must(t, err)
-	secondRelease, err := repo.PublishTemplateDraft(ctx, owner, second.ID, secondDraft.DraftRevision)
+	secondRelease, err := repo.PublishTemplateDraft(ctx, owner, second.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: second.ID, SourceTemplateRevision: secondRelease.Revision, ExpectedDraftRevision: result.DraftRevision,
@@ -254,7 +254,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	reference, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
 		SpaceID: sourceSpace.ID, Name: "引用空间版本的模板", DraftOnly: true}, spaceRelease.Revision)
 	must(t, err)
-	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, templateDraftRevision(t, repo, owner, reference.ID))
+	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraftRevision(t, repo, owner, reference.ID)})
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: reference.ID, SourceTemplateRevision: referenceRelease.Revision, ExpectedDraftRevision: combined.DraftRevision,
@@ -273,7 +273,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		DraftRevision: combined.DraftRevision, Name: target.Name, Modules: &combinedModules,
 	})
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, owner, target.ID, ready.DraftRevision)
+	published, err := repo.PublishTemplateDraft(ctx, owner, target.ID, store.PublishProjectTemplateDraftInput{DraftRevision: ready.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
 		Name: "按组合模板建项", SpaceID: targetSpace.ID, TemplateID: target.ID, TemplateRevision: published.Revision,

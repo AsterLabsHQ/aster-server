@@ -46,7 +46,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &config, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	parts := []string{"automationTemplates"}
 	create := store.CreateProjectInput{Name: "期限自动化验证", SpaceID: space.ID, TemplateID: template.ID,

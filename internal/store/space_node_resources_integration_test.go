@@ -60,7 +60,7 @@ func TestSpaceNodeResourcesOnPostgres(t *testing.T) {
 	}
 	publish := func(draft store.ProjectTemplateDraft) store.ProjectTemplateRelease {
 		t.Helper()
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release
 	}

@@ -81,7 +81,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	visible, err := repo.TemplateRelease(ctx, member, template.ID, first.Revision)
 	must(t, err)
@@ -144,6 +144,6 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		Name: draft.Name, DraftRevision: draft.DraftRevision, SharedViews: &draft.SharedViews,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, nextDraft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: nextDraft.DraftRevision})
 	must(t, err)
 }

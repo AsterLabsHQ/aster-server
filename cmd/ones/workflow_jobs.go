@@ -20,6 +20,7 @@ type workflowJobRepository interface {
 	RunNextCrossProjectNodeStart(context.Context) (bool, error)
 	RunNextCrossSpaceSync(context.Context) (bool, error)
 	RunNextProjectWorkflowUpgrade(context.Context) (bool, error)
+	RunNextWorkItemTypeReuse(context.Context) (bool, error)
 }
 
 func startWorkflowJobs(parent context.Context, jobs workflowJobRepository) func() {
@@ -33,6 +34,9 @@ func startWorkflowJobs(parent context.Context, jobs workflowJobRepository) func(
 	})
 	workers.Go(func() {
 		runProjectRecordWorker(ctx, "project workflow upgrades", jobs.RunNextProjectWorkflowUpgrade)
+	})
+	workers.Go(func() {
+		runProjectRecordWorker(ctx, "work item type reuse", jobs.RunNextWorkItemTypeReuse)
 	})
 	return func() {
 		cancel()

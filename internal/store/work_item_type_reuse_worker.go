@@ -1,0 +1,200 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+const workItemTypeReusePollInterval = 20 * time.Second
+const workItemTypeReuseRetryInterval = 30 * time.Second
+
+// RunNextWorkItemTypeReuse processes one due link and pins both source and target
+// revisions. Every definition write shares the status and claim transaction.
+func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var tenant, project, id string
+	err = tx.QueryRowContext(ctx, `SELECT tenant_id,target_project_id,id FROM work_item_type_reuses
+		WHERE state IN ('active','blocked') AND next_attempt_at<=clock_timestamp()
+		ORDER BY next_attempt_at,id LIMIT 1`).Scan(&tenant, &project, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	scope := configScope{tx: tx, tenant: tenant, project: project, reuseWriteID: id}
+	if err := lockTenantDirectory(ctx, tx, tenant, false); err != nil {
+		return false, err
+	}
+	item, err := readWorkItemTypeReuse(ctx, scope, id, false)
+	if err != nil {
+		return false, err
+	}
+	if err := scope.lockWorkItemTypeReuseEndpoints(ctx, item); err != nil {
+		return false, err
+	}
+	actor := Principal{TenantID: tenant, MemberID: item.creator, RequestID: "work-item-type-reuse:" + id, workItemTypeReuseID: id}
+	current, _, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
+	item, err = readWorkItemTypeReuse(ctx, scope, id, true)
+	if err != nil {
+		return false, err
+	}
+	var due bool
+	if err := tx.QueryRowContext(ctx, `SELECT $1::timestamptz <= clock_timestamp()`, item.dueAt).Scan(&due); err != nil {
+		return false, err
+	}
+	if !due || (item.State != "active" && item.State != "blocked") {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_type_reuse`); err != nil {
+		return false, err
+	}
+	next := item
+	if authorityErr == nil {
+		next, authorityErr = scope.applyWorkItemTypeReuse(ctx, actor, item, current)
+	}
+	if authorityErr == nil {
+		authorityErr = scope.updateWorkItemTypeReuseAttempt(ctx, actor, item, next)
+		if authorityErr == nil {
+			return true, tx.Commit()
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); err != nil {
+		return false, errors.Join(authorityErr, err)
+	}
+	next = item
+	next.State, next.IssueCode = "blocked", "work_item_type_reuse_retry"
+	var problem *Error
+	if errors.As(authorityErr, &problem) {
+		next.IssueCode = problem.Code
+		authorityErr = nil
+	}
+	if err := scope.updateWorkItemTypeReuseAttempt(ctx, actor, item, next); err != nil {
+		// If an audit write failed, roll back the business operation and
+		// record the delayed attempt independently so other links can run.
+		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); rollbackErr != nil {
+			return false, errors.Join(authorityErr, err, rollbackErr)
+		}
+		if delayErr := scope.persistWorkItemTypeReuseAttempt(ctx, next, true); delayErr != nil {
+			return false, errors.Join(authorityErr, err, delayErr)
+		}
+		return true, errors.Join(authorityErr, err, tx.Commit())
+	}
+	return true, errors.Join(authorityErr, tx.Commit())
+}
+
+func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Principal, item workItemTypeReuseState,
+	current int64) (workItemTypeReuseState, error) {
+	if item.sourceApprover != "" {
+		var targetSpace string
+		if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id,id)=($1,$2)`,
+			scope.args()...).Scan(&targetSpace); err != nil {
+			return item, err
+		}
+		if _, err := requireSpaceAdmin(ctx, scope.tx, actor, targetSpace, false); err != nil {
+			return item, err
+		}
+		approver := Principal{TenantID: scope.tenant, MemberID: item.sourceApprover}
+		if err := requireTenantMember(ctx, scope.tx, approver); err != nil {
+			return item, err
+		}
+		if _, err := requireSpaceAdmin(ctx, scope.tx, approver, item.SourceSpaceID, false); err != nil {
+			return item, err
+		}
+	}
+	_, sourceRevision, source, err := loadWorkItemTypeReuseSource(ctx, scope.tx, actor, item)
+	if err != nil {
+		return item, err
+	}
+	item.State, item.IssueCode = "active", ""
+	if sourceRevision == item.SourceRevision {
+		return item, nil
+	}
+	definition, mappings, targetType, changed, err := scope.prepareWorkItemTypeReuseDefinition(ctx, current, item, source)
+	if err != nil {
+		return item, err
+	}
+	if changed {
+		revision, err := scope.workItemTypeReuseDraftRevision(ctx)
+		if err != nil {
+			return item, err
+		}
+		draft := ProjectDefinitionDraft{ProjectID: scope.project, Revision: revision + 1,
+			BaseProjectRevision: current, Configuration: definition}
+		preview := newProjectDefinitionPublishPreview(draft)
+		plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
+		if err != nil {
+			return item, err
+		}
+		if len(preview.Issues) > 0 {
+			return item, conflict(preview.Issues[0].Code, preview.Issues[0].Message)
+		}
+		if err := scope.persistProjectDefinitionDraft(ctx, &draft); err != nil {
+			return item, err
+		}
+		if err := scope.persistProjectDefinition(ctx, actor, draft, plan, ""); err != nil {
+			return item, err
+		}
+		if item.SourceRevision != 0 {
+			automatic, err := scope.workItemTypeReuseAutoUpgradeRequested(ctx, item, sourceRevision)
+			if err != nil {
+				return item, err
+			}
+			if automatic {
+				if err := scope.enqueueProjectWorkflowUpgrade(ctx, actor, plan.next.Revision, targetType); err != nil {
+					return item, err
+				}
+			}
+		}
+		if err := scope.persistWorkItemTypeReuseComponents(ctx, item.ID, mappings); err != nil {
+			return item, err
+		}
+		item.TargetProjectRevision = plan.next.Revision
+	}
+	item.SourceRevision, item.TargetTypeID = sourceRevision, targetType
+	return item, nil
+}
+
+func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Context, item workItemTypeReuseState, revision int64) (bool, error) {
+	var requested bool
+	if item.SourceTemplateID != "" {
+		err := scope.tx.QueryRowContext(ctx, `SELECT auto_upgrade_unfinished FROM project_template_revisions
+			WHERE (tenant_id,template_id,revision)=($1,$2,$3)`, scope.tenant, item.SourceTemplateID, revision).Scan(&requested)
+		return requested, err
+	}
+	err := scope.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_workflow_upgrade_jobs
+		WHERE (tenant_id,project_id,definition_revision)=($1,$2,$3) AND (type_id IS NULL OR type_id=$4))`,
+		scope.tenant, item.SourceProjectID, revision, item.SourceTypeID).Scan(&requested)
+	return requested, err
+}
+
+func (scope configScope) updateWorkItemTypeReuseAttempt(ctx context.Context, actor Principal, previous, next workItemTypeReuseState) error {
+	changed := previous.WorkItemTypeReuse != next.WorkItemTypeReuse
+	if err := scope.persistWorkItemTypeReuseAttempt(ctx, next, changed); err != nil || !changed {
+		return err
+	}
+	event := "project.type_reuse_synced"
+	if next.State == "blocked" {
+		event = "project.type_reuse_blocked"
+	}
+	return appendWorkItemTypeReuseEvent(ctx, scope, actor, event, next)
+}
+
+func (scope configScope) persistWorkItemTypeReuseAttempt(ctx context.Context, next workItemTypeReuseState, changed bool) error {
+	delay := workItemTypeReusePollInterval
+	if next.State == "blocked" {
+		delay = workItemTypeReuseRetryInterval
+	}
+	return scope.exec(ctx, `UPDATE work_item_type_reuses
+		SET next_attempt_at=clock_timestamp()+$4::bigint*interval '1 millisecond', state=$5,
+			last_issue_code=NULLIF($6,''), source_revision=$7, target_project_revision=$8, target_type_id=NULLIF($9,''),
+			updated_at=CASE WHEN $10 THEN clock_timestamp() ELSE updated_at END
+		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, next.ID, delay.Milliseconds(), next.State,
+		next.IssueCode, next.SourceRevision, next.TargetProjectRevision, next.TargetTypeID, changed)
+}

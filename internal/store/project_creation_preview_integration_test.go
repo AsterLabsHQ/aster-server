@@ -34,7 +34,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 		DraftRevision: 1, Name: identity.Name, SpaceConfiguration: &definitions, Modules: &modules, SharedViews: &shared,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, draft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	parts := []string{"modules"}
 	input := store.CreateProjectInput{Name: "预检后创建", SpaceID: space.ID, TemplateID: identity.ID, TemplateParts: &parts}
@@ -69,7 +69,7 @@ func exerciseProjectCreationPreview(t *testing.T, db *sql.DB, repo *store.Store,
 		DraftRevision: draft.DraftRevision, Name: identity.Name, SpaceConfiguration: &definitions,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, draft.DraftRevision)
+	second, err := repo.PublishTemplateDraft(ctx, owner, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	latest := input
 	latest.PreviewHash = preview.PreviewHash

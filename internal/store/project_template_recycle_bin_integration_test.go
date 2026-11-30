@@ -31,7 +31,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: tpl.Name, SpaceConfiguration: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	creation := store.CreateProjectInput{Name: "Adopted template", SpaceID: space.ID, TemplateID: tpl.ID, TemplateRevision: release.Revision}
 	project, err := createProjectInOwnSpace(repo, ctx, owner, creation)

@@ -57,6 +57,6 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 		*binding.Location != (store.TemplatePublicationLocation{Section: "types", ID: "asset", Name: "资产", ItemID: "effort", ItemName: "制作工时"}) {
 		t.Fatalf("field group issue = %+v, location = %+v", binding, binding.Location)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, action.Code)
 }

@@ -109,7 +109,7 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *store.Sto
 	}
 
 	// The same template and inputs agree with an actual member's runtime after publication.
-	release, err := repo.PublishTemplateDraft(ctx, owner, statusDraft.ID, statusDraft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, owner, statusDraft.ID, store.PublishProjectTemplateDraftInput{DraftRevision: statusDraft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "流程模拟对照", SpaceID: space.ID, TemplateID: release.ID})
 	must(t, err)

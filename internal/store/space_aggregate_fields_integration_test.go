@@ -177,7 +177,7 @@ func TestSpaceAggregateFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{Name: template.Name, DraftRevision: 1, SpaceConfiguration: &firstRelease.Configuration})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	templateProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
 	must(t, err)

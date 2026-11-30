@@ -127,13 +127,13 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		if !currentCreated.Equal(created) || !currentRoot.Equal(rootUpdated) || !draftUpdated.After(initialDraft) {
 			t.Fatal("saving a draft changed the template root or left the draft timestamp unchanged")
 		}
-		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, draft.DraftRevision)
+		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		currentCreated, publishedRoot, currentDraft := read()
 		if !currentCreated.Equal(created) || !publishedRoot.After(rootUpdated) || !currentDraft.Equal(draftUpdated) {
 			t.Fatal("publishing changed the draft timestamp or failed to advance the template root")
 		}
-		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, draft.DraftRevision)
+		_, err = repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		_, currentRoot, currentDraft = read()
 		if !currentRoot.Equal(publishedRoot) || !currentDraft.Equal(draftUpdated) {

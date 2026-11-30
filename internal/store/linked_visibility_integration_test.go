@@ -59,7 +59,7 @@ func TestLinkedVisibilityOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "研发权限验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,

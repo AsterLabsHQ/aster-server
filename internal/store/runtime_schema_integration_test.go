@@ -285,7 +285,7 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	must(t, err)
 	templateDraft, err := repo.TemplateDraft(ctx, principal, template.ID)
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, principal, template.ID, templateDraft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, principal, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	_, err = repo.UpdateTenantWorkCalendar(ctx, principal, store.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)

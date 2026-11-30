@@ -46,7 +46,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration, TaskTemplates: &taskTemplates,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	createProject := func(name string) store.Project {
 		t.Helper()

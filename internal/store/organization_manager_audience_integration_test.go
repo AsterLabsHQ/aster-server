@@ -100,7 +100,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
 		Name: "行业无关组织权限验收", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,

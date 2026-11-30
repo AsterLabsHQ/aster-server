@@ -89,7 +89,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 		}
 	}
 	if !input.DraftOnly {
-		release, err := writeProjectTemplateRelease(ctx, tx, actor.TenantID, draft)
+		release, err := writeProjectTemplateRelease(ctx, tx, actor.TenantID, draft, false)
 		if err != nil {
 			return Template{}, err
 		}
@@ -310,7 +310,8 @@ func (s *Store) SaveTemplateDraft(ctx context.Context, actor Principal, template
 	return result, tx.Commit()
 }
 
-func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templateID string, draftRevision int64) (ProjectTemplateRelease, error) {
+func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templateID string, input PublishProjectTemplateDraftInput) (ProjectTemplateRelease, error) {
+	draftRevision := input.DraftRevision
 	if draftRevision < 1 {
 		return ProjectTemplateRelease{}, invalid("invalid_revision", "请提供待发布模板草稿的修订号")
 	}
@@ -328,6 +329,9 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	}
 	prior, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND draft_revision = $3`, actor.TenantID, templateID, draftRevision))
 	if err == nil {
+		if prior.AutoUpgradeUnfinished != input.AutoUpgradeUnfinished {
+			return ProjectTemplateRelease{}, conflict("project_template_release_options_changed", "模板草稿已按不同的升级选项发布")
+		}
 		prior.LifecycleRevision = root.LifecycleRevision
 		result, err := prior.preview(ctx, tx, actor.TenantID, true)
 		if err != nil {
@@ -352,7 +356,7 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	stored, err := writeProjectTemplateRelease(ctx, tx, actor.TenantID, draft)
+	stored, err := writeProjectTemplateRelease(ctx, tx, actor.TenantID, draft, input.AutoUpgradeUnfinished)
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
@@ -369,6 +373,7 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 func appendSpaceProjectTemplatePublished(ctx context.Context, tx *sql.Tx, actor Principal, release ProjectTemplateRelease) error {
 	data := projectTemplateEventData(release.Template)
 	data["templateRevision"], data["draftRevision"] = release.Revision, release.DraftRevision
+	data["autoUpgradeUnfinished"] = release.AutoUpgradeUnfinished
 	return appendSpaceEvent(ctx, tx, actor, release.SpaceID, "space.project_template_published",
 		eventResource{Type: "project_template", ID: release.ID, Revision: release.Revision},
 		release.PublishedAt, data, data)

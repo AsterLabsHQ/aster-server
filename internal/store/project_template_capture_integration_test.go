@@ -203,7 +203,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("editing a template without recapture changed its origin: %+v", draft)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, owner, created.ID, draft.DraftRevision)
+	published, err := repo.PublishTemplateDraft(ctx, owner, created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if published.SourceProjectID != firstSource.ID || published.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision {
 		t.Fatalf("publication receipt lost its source: %+v", published)
@@ -252,7 +252,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		secondDraft.DraftRevision != sealedDraft.DraftRevision+1 || len(secondDraft.SharedViews) != 1 || secondDraft.SharedViews[0].Name != secondShared.Name {
 		t.Fatalf("confirmed recapture did not adopt the fresh source: %+v", secondDraft)
 	}
-	second, err := repo.PublishTemplateDraft(ctx, owner, created.ID, secondDraft.DraftRevision)
+	second, err := repo.PublishTemplateDraft(ctx, owner, created.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	if second.Revision != first.Revision+1 || second.SourceProjectID != secondSource.ID || second.SourceProjectConfigRevision != secondFresh.SourceProjectConfigRevision ||
 		second.SpaceConfiguration == nil || second.SpaceConfiguration.Types[0].Name != "第二个项目定义" {
@@ -292,7 +292,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			ProjectID: firstSource.ID, Name: "独立另存后保留可移植配置", DraftOnly: true,
 		})
 		must(t, err)
-		independentRelease, err := repo.PublishTemplateDraft(ctx, otherAdmin, independent.ID, 1)
+		independentRelease, err := repo.PublishTemplateDraft(ctx, otherAdmin, independent.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
 		must(t, err)
 		priorDraft, err := repo.TemplateDraft(ctx, otherAdmin, independent.ID)
 		must(t, err)

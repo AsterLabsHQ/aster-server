@@ -131,6 +131,9 @@ func (scope configScope) projectDefinitionDraftOriginForWrite(ctx context.Contex
 }
 
 func (scope configScope) persistProjectDefinitionDraft(ctx context.Context, draft *ProjectDefinitionDraft) error {
+	if err := scope.checkWorkItemTypeReuseClaims(ctx, draft.BaseProjectRevision, draft.Configuration); err != nil {
+		return err
+	}
 	draft.Configuration.Revision = draft.Revision
 	snapshot, err := json.Marshal(draft.Configuration)
 	if err != nil {
@@ -276,6 +279,11 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 	}
 	if err := scope.exec(ctx, `UPDATE project_definition_drafts SET base_project_revision = $3
 		WHERE (tenant_id, project_id) = ($1, $2)`, revision); err != nil {
+		return err
+	}
+	if err := scope.exec(ctx, `UPDATE work_item_type_reuses SET next_attempt_at=LEAST(next_attempt_at,clock_timestamp())
+		WHERE (tenant_id,source_project_id)=($1,$2) AND state IN ('active','blocked')
+		AND next_attempt_at>clock_timestamp()`); err != nil {
 		return err
 	}
 	data := map[string]any{"revision": revision}

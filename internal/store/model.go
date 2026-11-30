@@ -23,6 +23,7 @@ type Principal struct {
 	crossProjectNodeStart      bool
 	deliverableAutomaticNode   bool
 	crossSpacePrerequisiteWake bool
+	workItemTypeReuseID        string
 	automationCause            automationCause
 }
 

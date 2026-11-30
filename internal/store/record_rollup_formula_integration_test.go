@@ -47,7 +47,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "跨工作项实时公式", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision,

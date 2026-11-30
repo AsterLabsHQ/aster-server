@@ -16,6 +16,7 @@ type projectTemplateTestStore struct {
 	template      string
 	draft         store.SaveProjectTemplateDraftInput
 	published     int64
+	publishedAuto bool
 	previewed     int64
 	validated     int64
 	validationErr error
@@ -36,8 +37,9 @@ func (s *projectTemplateTestStore) SaveTemplateDraft(_ context.Context, actor st
 	return store.ProjectTemplateDraft{}, nil
 }
 
-func (s *projectTemplateTestStore) PublishTemplateDraft(_ context.Context, actor store.Principal, template string, revision int64) (store.ProjectTemplateRelease, error) {
-	s.actor, s.template, s.published = actor, template, revision
+func (s *projectTemplateTestStore) PublishTemplateDraft(_ context.Context, actor store.Principal, template string, input store.PublishProjectTemplateDraftInput) (store.ProjectTemplateRelease, error) {
+	s.actor, s.template, s.published = actor, template, input.DraftRevision
+	s.publishedAuto = input.AutoUpgradeUnfinished
 	return store.ProjectTemplateRelease{}, nil
 }
 
@@ -76,7 +78,7 @@ func TestProjectTemplateRoutes(t *testing.T) {
 		{http.MethodPut, template + "/draft", `{"draftRevision":2,"name":"Reusable","modules":[{"typeId":"feature","TypeId":"task"}]}`, "invalid_json", 400},
 		{http.MethodPut, template + "/draft", `{"draftRevision":2,"name":"Reusable","sharedViews":null}`, "invalid_json", 400},
 		{http.MethodPost, template + "/draft:publish", `{"draftRevision":0}`, "invalid_revision", 400},
-		{http.MethodPost, template + "/draft:publish", `{"draftRevision":3}`, "", 200},
+		{http.MethodPost, template + "/draft:publish", `{"draftRevision":3,"autoUpgradeUnfinished":true}`, "", 200},
 		{http.MethodGet, template + "/releases", "", `"revision":2`, 200},
 		{http.MethodGet, template + "/releases/latest", "", "invalid_revision", 400},
 		{http.MethodGet, template + "/releases/2", "", "", 200},
@@ -98,7 +100,7 @@ func TestProjectTemplateRoutes(t *testing.T) {
 	if data.template != "configured" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" ||
 		!data.newTemplate.DraftOnly || data.draft.DraftRevision != 1 || data.draft.ProjectID != "source" ||
 		data.draft.Modules == nil || len(*data.draft.Modules) != 0 || data.draft.SharedViews != nil ||
-		data.published != 3 || data.previewed != 2 || data.newProject.TemplateRevision != 1 || !data.newProject.IncludeSampleData ||
+		data.published != 3 || !data.publishedAuto || data.previewed != 2 || data.newProject.TemplateRevision != 1 || !data.newProject.IncludeSampleData ||
 		data.newProject.TemplateParts == nil || len(*data.newProject.TemplateParts) != 0 {
 		t.Fatalf("template command was not forwarded correctly: %+v", data)
 	}

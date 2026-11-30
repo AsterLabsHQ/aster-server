@@ -48,7 +48,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		DraftRevision: draft.DraftRevision, Name: draft.Name, SpaceConfiguration: &definition,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	projectInput := func(name string) store.CreateProjectInput {
 		return store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}

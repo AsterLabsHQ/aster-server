@@ -81,7 +81,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	templateDraft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, templateDraft.DraftRevision)
+	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	fromTemplate, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "模板实例", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision,

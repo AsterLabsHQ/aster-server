@@ -25,7 +25,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, firstDraft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: firstDraft.DraftRevision})
 	must(t, err)
 	projects := make([]store.Project, 0, 2)
 	for _, name := range []string{"确认升级", "担心共享视图变化"} {
@@ -38,7 +38,7 @@ func TestProjectTemplateUpgradeOrdinaryDraftPublicationOnPostgres(t *testing.T) 
 		DraftRevision: firstDraft.DraftRevision, Name: template.Name, SpaceConfiguration: &definition, Modules: &modules, SharedViews: &views,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, owner, template.ID, secondDraft.DraftRevision)
+	second, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: secondDraft.DraftRevision})
 	must(t, err)
 	input := store.ProjectTemplateUpgradeInput{TemplateRevision: second.Revision, Projects: []store.ProjectTemplateUpgradeSelection{
 		{ProjectID: projects[0].ID}, {ProjectID: projects[1].ID},

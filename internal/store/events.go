@@ -24,11 +24,15 @@ type eventActor struct {
 	InstallationID      string `json:"installationId,omitempty"`
 	AutomationRunID     string `json:"automationRunId,omitempty"`
 	CrossSpaceSyncJobID string `json:"crossSpaceSyncJobId,omitempty"`
+	WorkItemTypeReuseID string `json:"workItemTypeReuseId,omitempty"`
 }
 
 func principalEventActor(principal Principal) eventActor {
 	if principal.crossSpaceSync != nil {
 		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
+	}
+	if principal.workItemTypeReuseID != "" {
+		return eventActor{Kind: "system", WorkItemTypeReuseID: principal.workItemTypeReuseID}
 	}
 	if principal.crossProjectNodeStart || principal.deliverableAutomaticNode {
 		return eventActor{Kind: "system"}
@@ -142,13 +146,13 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
 		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
 		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
-		resource_id, resource_revision, details, occurred_at, private_changes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18)`,
+		resource_id, resource_revision, details, occurred_at, private_changes, actor_work_item_type_reuse_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)`,
 		event.EventID, principal.TenantID, projectID, eventActorID(event.Actor.MemberID), eventActorID(event.Actor.AppID),
 		eventActorID(event.Actor.InstallationID), eventActorID(event.Actor.AutomationRunID),
 		eventActorID(event.Actor.CrossSpaceSyncJobID), eventActorID(principal.automationCause.ProjectID),
 		eventActorID(principal.automationCause.RunID), requestID, eventType, resource.Type, resource.ID,
-		resource.Revision, string(details), event.OccurredAt, privateChanges); err != nil {
+		resource.Revision, string(details), event.OccurredAt, privateChanges, eventActorID(event.Actor.WorkItemTypeReuseID)); err != nil {
 		return err
 	}
 	// A project lock precedes outbox allocation. Position orders writes within a project, not across projects.

@@ -54,13 +54,13 @@ func TestTaskTemplateLinksOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions, TaskTemplates: &pack,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	pack[0].Items[1].Title = "新版建模工序"
 	newDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, TaskTemplates: &pack,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, newDraft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: newDraft.DraftRevision})
 	must(t, err)
 }

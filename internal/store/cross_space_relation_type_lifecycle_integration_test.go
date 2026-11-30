@@ -49,7 +49,7 @@ func TestCrossSpaceRelationTypeLifecycleOnPostgres(t *testing.T) {
 		return draft
 	}
 	templateDraft := saveTemplate(1)
-	firstRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, template.ID, templateDraft.DraftRevision)
+	firstRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "缺陷交付项目", SpaceID: target.ID,
 		TemplateID: template.ID, TemplateRevision: firstRelease.Revision})

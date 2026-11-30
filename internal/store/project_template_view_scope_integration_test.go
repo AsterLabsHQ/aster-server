@@ -54,7 +54,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, actor, template.ID)
 	must(t, err)
-	published, err := repo.PublishTemplateDraft(ctx, actor, template.ID, draft.DraftRevision)
+	published, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
 		Name: "从可复用视图创建", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: published.Revision,

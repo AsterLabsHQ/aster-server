@@ -152,7 +152,7 @@ func writeProjectTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID string,
 
 const projectTemplateReleaseColumns = `template_id, revision, COALESCE(draft_revision, 0), name, description,
 	space_id, snapshot, published_at,
-	COALESCE(source_project_id, ''), COALESCE(source_project_config_revision, 0)`
+	COALESCE(source_project_id, ''), COALESCE(source_project_config_revision, 0), auto_upgrade_unfinished`
 
 const projectTemplateReleaseQuery = `SELECT ` + projectTemplateReleaseColumns + ` FROM project_template_revisions
 	WHERE tenant_id = $1 AND template_id = $2`
@@ -161,26 +161,31 @@ func scanProjectTemplateRelease(row scanner) (storedProjectTemplateRelease, erro
 	var release storedProjectTemplateRelease
 	err := row.Scan(&release.ID, &release.Revision, &release.DraftRevision, &release.Name, &release.Description,
 		&release.SpaceID, &release.snapshot, &release.PublishedAt,
-		&release.sourceProjectID, &release.sourceProjectConfigRevision)
+		&release.sourceProjectID, &release.sourceProjectConfigRevision, &release.AutoUpgradeUnfinished)
 	release.PublishedAt = release.PublishedAt.UTC()
 	return release, err
 }
 
-func writeProjectTemplateRelease(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState) (storedProjectTemplateRelease, error) {
+func writeProjectTemplateRelease(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState, autoUpgradeUnfinished bool) (storedProjectTemplateRelease, error) {
 	sourceProjectID := draft.ProjectID
 	if draft.SourceProjectConfigRevision == 0 {
 		sourceProjectID = ""
 	}
 	release, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, `INSERT INTO project_template_revisions
 		(tenant_id, template_id, revision, draft_revision, name, description, space_id, snapshot,
-		 source_project_id, source_project_config_revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10::bigint, 0))
+		 source_project_id, source_project_config_revision, auto_upgrade_unfinished)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10::bigint, 0), $11)
 		RETURNING `+projectTemplateReleaseColumns, tenantID, draft.ID, draft.Revision+1, draft.DraftRevision,
-		draft.Name, draft.Description, draft.SpaceID, string(draft.snapshot), sourceProjectID, draft.SourceProjectConfigRevision))
+		draft.Name, draft.Description, draft.SpaceID, string(draft.snapshot), sourceProjectID, draft.SourceProjectConfigRevision, autoUpgradeUnfinished))
 	if err != nil {
 		return storedProjectTemplateRelease{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE project_templates SET current_revision = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, draft.ID, release.Revision); err != nil {
+		return storedProjectTemplateRelease{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE work_item_type_reuses SET next_attempt_at=LEAST(next_attempt_at,clock_timestamp())
+		WHERE (tenant_id,source_template_id)=($1,$2) AND state IN ('active','blocked')
+		AND next_attempt_at>clock_timestamp()`, tenantID, draft.ID); err != nil {
 		return storedProjectTemplateRelease{}, err
 	}
 	release.LifecycleRevision = draft.LifecycleRevision

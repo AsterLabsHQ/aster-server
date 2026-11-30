@@ -194,6 +194,10 @@ func (scope configScope) planProjectDefinitionPublication(ctx context.Context, d
 func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope configScope, draft ProjectDefinitionDraft,
 	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft) (projectDefinitionPublication, error) {
 	var plan projectDefinitionPublication
+	if err := preview.check(scope.checkWorkItemTypeReuseClaims(ctx, draft.BaseProjectRevision, draft.Configuration),
+		TemplatePublicationLocation{}); err != nil {
+		return plan, err
+	}
 	var spaceID string
 	if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id, id) = ($1, $2)`,
 		scope.args()...).Scan(&spaceID); err != nil {

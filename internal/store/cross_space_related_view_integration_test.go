@@ -235,7 +235,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		Name: template.Name, DraftRevision: 1, SpaceConfiguration: &definition,
 	})
 	must(t, err)
-	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, templateDraft.DraftRevision)
+	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	_, err = repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "模板实例", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision,

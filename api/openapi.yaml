@@ -3661,6 +3661,107 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/work-item-type-reuses:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listWorkItemTypeReuses
+      tags: [Configuration]
+      summary: List a project's work item type reuse relationships
+      description: Requires an administrator of the project or its space.
+      responses:
+        '200':
+          description: Reuse relationships, including pending, blocked and detached links.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WorkItemTypeReuse' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createWorkItemTypeReuse
+      tags: [Configuration]
+      summary: Reuse a type from a project or published custom template
+      description: |
+        The target administrator must be allowed to read the source type and its
+        dependencies. For different spaces, only a target space administrator
+        can create the request, and a source space administrator must approve it.
+        Synchronization runs in the background and keeps imported definitions
+        read-only while the link is active. Existing records stay on their
+        current workflow version until upgraded.
+        A source type that depends on another work item type requires an
+        explicit mapping and returns work_item_type_reuse_requires_type_mapping.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateWorkItemTypeReuse' }
+      responses:
+        '201':
+          description: The reuse request was recorded. A target type ID becomes available after the first successful sync.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemTypeReuse' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/WorkItemTypeReuseId'
+    post:
+      operationId: approveWorkItemTypeReuse
+      tags: [Configuration]
+      summary: Approve an incoming cross-space type reuse request
+      description: Requires a source space administrator.
+      responses:
+        '200':
+          description: The approved relationship is ready for background synchronization.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemTypeReuse' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:detach:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/WorkItemTypeReuseId'
+    post:
+      operationId: detachWorkItemTypeReuse
+      tags: [Configuration]
+      summary: Permanently detach a type reuse relationship
+      description: Requires an administrator of the target project or its space. Imported definitions and their IDs remain editable in the target project.
+      responses:
+        '200':
+          description: The detached relationship.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkItemTypeReuse' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/spaces/{spaceId}/incoming-work-item-type-reuses:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      operationId: listIncomingWorkItemTypeReuses
+      tags: [Configuration]
+      summary: List pending cross-space type reuse requests from this space
+      description: Requires an administrator of the source space.
+      responses:
+        '200':
+          description: Requests awaiting this space's approval.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WorkItemTypeReuse' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/definition-draft:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -3700,6 +3801,7 @@ paths:
         definition configuration with the draft revision and the published project
         configuration revision it is based on. The first save uses draft revision 0.
         A save changes the draft only. This operation accepts a JSON body of up to 1 MiB.
+        Active reused definitions are read-only and changes to them are rejected.
         If the base is stale, review the current published configuration and use its
         revision as the base for the reconciled draft.
       requestBody:
@@ -4691,6 +4793,8 @@ paths:
         Publishing creates an immutable template revision with its own copy of the
         definition. Any current home-space administrator can publish the draft.
         Projects created from earlier revisions keep their own definitions.
+        With autoUpgradeUnfinished, active type reuse links can automatically
+        migrate matching unfinished items after synchronization.
       requestBody:
         required: true
         content:
@@ -4701,9 +4805,10 @@ paths:
               additionalProperties: false
               properties:
                 draftRevision: { $ref: '#/components/schemas/Revision' }
+                autoUpgradeUnfinished: { type: boolean, default: false }
       responses:
         '200':
-          description: Immutable release. Repeating an authorized publication of an already published draft revision returns that release. Source project metadata also requires administration of the source project.
+          description: Immutable release. Repeating an authorized publication with the same draft revision and upgrade option returns that release. Source project metadata also requires administration of the source project.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectTemplateRelease' }
@@ -8771,6 +8876,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    WorkItemTypeReuseId:
+      in: path
+      name: reuseId
+      required: true
+      schema: { type: string, format: uuid }
     SpaceId:
       name: spaceId
       in: path
@@ -13839,6 +13949,7 @@ components:
           required: [configuration, spaceConfiguration, sharedViews]
           properties:
             draftRevision: { $ref: '#/components/schemas/Revision' }
+            autoUpgradeUnfinished: { type: boolean }
             sourceProjectId:
               $ref: '#/components/schemas/Id'
               description: Captured source project, visible with permission to manage the template and administer the source project.
@@ -14128,6 +14239,40 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectTemplateUpgradeChange' }
           description: Conflicts to review before confirming publication of the pending upgrade.
+    CreateWorkItemTypeReuse:
+      type: object
+      additionalProperties: false
+      required: [sourceTypeId]
+      oneOf:
+        - required: [sourceProjectId]
+        - required: [sourceTemplateId]
+      properties:
+        sourceTypeId: { $ref: '#/components/schemas/Id' }
+        sourceProjectId: { $ref: '#/components/schemas/Id' }
+        sourceTemplateId: { $ref: '#/components/schemas/Id' }
+        groupMappings:
+          type: object
+          description: Optional source to destination permission group IDs for restricted definitions.
+          maxProperties: 128
+          additionalProperties: { $ref: '#/components/schemas/Id' }
+    WorkItemTypeReuse:
+      type: object
+      required: [id, targetProjectId, sourceSpaceId, sourceTypeId, sourceRevision, targetProjectRevision, state, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        targetProjectId: { $ref: '#/components/schemas/Id' }
+        targetTypeId: { $ref: '#/components/schemas/Id' }
+        sourceSpaceId: { $ref: '#/components/schemas/Id' }
+        sourceProjectId: { $ref: '#/components/schemas/Id' }
+        sourceTemplateId: { $ref: '#/components/schemas/Id' }
+        sourceTypeId: { $ref: '#/components/schemas/Id' }
+        sourceRevision: { type: integer, format: int64, minimum: 0 }
+        targetProjectRevision: { type: integer, format: int64, minimum: 0 }
+        state: { type: string, enum: [pending, active, blocked, detached] }
+        issueCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        detachedAt: { type: string, format: date-time }
     ProjectDefinitionDraft:
       type: object
       additionalProperties: false

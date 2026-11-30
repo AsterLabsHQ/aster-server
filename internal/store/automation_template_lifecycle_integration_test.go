@@ -28,7 +28,7 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if len(first.Configuration.AutomationTemplates) != 1 || first.Configuration.AutomationTemplates[0].ID != presets[0].ID {
 		t.Fatalf("first template release lost its portable automation: %+v", first.Configuration.AutomationTemplates)
@@ -77,6 +77,6 @@ func exerciseAutomationTemplateLifecycle(t *testing.T, repo *store.Store, owner 
 		DraftRevision: draft.DraftRevision, Name: template.Name, AutomationTemplates: &presets,
 	})
 	must(t, err)
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 }

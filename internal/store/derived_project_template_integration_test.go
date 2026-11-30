@@ -47,14 +47,14 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		DraftRevision: templateDraftRevision(t, repo, owner, source.ID), Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,
 	})
 	must(t, err)
-	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, sourceDraft.DraftRevision)
+	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	modules[0].Name = "新版缺陷导航"
 	sourceDraft, err = repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: sourceDraft.DraftRevision, Name: source.Name, Modules: &modules,
 	})
 	must(t, err)
-	second, err := repo.PublishTemplateDraft(ctx, owner, source.ID, sourceDraft.DraftRevision)
+	second, err := repo.PublishTemplateDraft(ctx, owner, source.ID, store.PublishProjectTemplateDraftInput{DraftRevision: sourceDraft.DraftRevision})
 	must(t, err)
 	if first.Revision != 1 || second.Revision != 2 || second.Configuration.Modules[0].Name != "新版缺陷导航" {
 		t.Fatalf("incorrect source release fixture: first=%+v second=%+v", first.Template, second)
@@ -135,7 +135,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	if !preview.CanPublish {
 		t.Fatalf("edited derivative could not be published: %+v", preview.Issues)
 	}
-	variantRelease, err := repo.PublishTemplateDraft(ctx, owner, variant.ID, draft.DraftRevision)
+	variantRelease, err := repo.PublishTemplateDraft(ctx, owner, variant.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	original, err := repo.TemplateRelease(ctx, owner, source.ID, first.Revision)
 	must(t, err)

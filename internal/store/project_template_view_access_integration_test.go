@@ -47,7 +47,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		draftRevision = draft.DraftRevision
-		result, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draftRevision)
+		result, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draftRevision})
 		must(t, err)
 		return result
 	}
@@ -122,7 +122,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	must(t, err)
 	capturedDraft, err := repo.TemplateDraft(ctx, admin, capturedTemplate.ID)
 	must(t, err)
-	capturedRelease, err := repo.PublishTemplateDraft(ctx, admin, capturedTemplate.ID, capturedDraft.DraftRevision)
+	capturedRelease, err := repo.PublishTemplateDraft(ctx, admin, capturedTemplate.ID, store.PublishProjectTemplateDraftInput{DraftRevision: capturedDraft.DraftRevision})
 	must(t, err)
 	copyProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "使用可复用设置的新项目", SpaceID: space.ID, TemplateID: capturedTemplate.ID, TemplateRevision: capturedRelease.Revision,

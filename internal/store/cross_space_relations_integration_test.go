@@ -49,7 +49,7 @@ func TestCrossSpaceRelationsOnPostgres(t *testing.T) {
 		Name: identity.Name, DraftRevision: 1, SpaceConfiguration: &independent,
 	})
 	must(t, err)
-	identityRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, templateDraft.DraftRevision)
+	identityRelease, err := repo.PublishTemplateDraft(ctx, targetAdmin, identity.ID, store.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
 	targetProject, err := repo.CreateProject(ctx, targetAdmin, store.CreateProjectInput{Name: "交付项目", SpaceID: target.ID,
 		TemplateID: identity.ID, TemplateRevision: identityRelease.Revision})

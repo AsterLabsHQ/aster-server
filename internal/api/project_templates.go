@@ -218,11 +218,16 @@ func (s service) validateTemplateDraftPublication(ctx kratoshttp.Context, actor 
 }
 
 func (s service) publishTemplateDraft(ctx kratoshttp.Context, actor store.Principal) error {
-	revision, ok, err := readTemplateDraftRevision(ctx)
+	input, ok := readJSONWithValidator[store.PublishProjectTemplateDraftInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "draftRevision", "autoUpgradeUnfinished")
+	})
 	if !ok {
-		return err
+		return nil
 	}
-	release, err := s.storage.PublishTemplateDraft(ctx, actor, ctx.Vars().Get("templateId"), revision)
+	if input.DraftRevision < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current template draft revision")
+	}
+	release, err := s.storage.PublishTemplateDraft(ctx, actor, ctx.Vars().Get("templateId"), input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

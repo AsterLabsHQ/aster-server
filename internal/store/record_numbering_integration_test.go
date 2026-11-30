@@ -108,7 +108,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(draft.Configuration.RecordNumberSeries, config.RecordNumberSeries) {
 		t.Fatalf("project draft lost numbering: %+v", draft.Configuration.RecordNumberSeries)
 	}
-	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	copy, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
 		Name: "模板编号计数独立", TemplateID: template.ID, TemplateRevision: release.Revision, SpaceID: template.SpaceID,

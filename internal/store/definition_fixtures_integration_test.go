@@ -395,6 +395,6 @@ func createTemplateFromDefinition(ctx context.Context, repo *store.Store, actor 
 	if !publish {
 		return saved.Template, nil
 	}
-	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, saved.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, actor, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: saved.DraftRevision})
 	return release.Template, err
 }

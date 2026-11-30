@@ -108,7 +108,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 			DraftRevision: draftRevision, Name: template.Name, SpaceConfiguration: &definition,
 		})
 		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+		release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 		must(t, err)
 		return release.Revision
 	}

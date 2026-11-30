@@ -66,7 +66,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definitions,
 	})
 	must(t, err)
-	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	definitions.Types[1].VisibilityRules[0].Conditions[0].Value = json.RawMessage(`"retired-option"`)
 	invalidDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
@@ -80,7 +80,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	}) {
 		t.Fatalf("publication preview did not block an invalid condition operand: %+v", validation)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, invalidDraft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: invalidDraft.DraftRevision})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_visibility_rule")
 	input := store.CreateProjectInput{Name: "镜头与资产授权测试", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)

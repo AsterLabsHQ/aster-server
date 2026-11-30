@@ -71,7 +71,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	if simulation.CreationIssue != nil || len(simulation.RoleDefinitions) != 2 {
 		t.Fatalf("simulation did not evaluate active roles against sample inputs: %+v", simulation)
 	}
-	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
 	roleID, fieldID := "qa", "switch"

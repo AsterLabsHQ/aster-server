@@ -69,7 +69,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 	}
 	draft, err := repo.ImportProjectTemplate(ctx, admin, destination.ID, selection, preflight.PreviewHash)
 	must(t, err)
-	compiled, err := repo.PublishTemplateDraft(ctx, admin, destination.ID, draft.DraftRevision)
+	compiled, err := repo.PublishTemplateDraft(ctx, admin, destination.ID, store.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	newProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "目标审批项目", SpaceID: target.ID, TemplateID: destination.ID, TemplateRevision: compiled.Revision,
