@@ -281,9 +281,7 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 		WHERE (tenant_id, project_id) = ($1, $2)`, revision); err != nil {
 		return err
 	}
-	if err := scope.exec(ctx, `UPDATE work_item_type_reuses SET next_attempt_at=LEAST(next_attempt_at,clock_timestamp())
-		WHERE (tenant_id,source_project_id)=($1,$2) AND state IN ('active','blocked')
-		AND next_attempt_at>clock_timestamp()`); err != nil {
+	if err := wakeWorkItemTypeReusesAfterPublication(ctx, scope.tx, scope.tenant, scope.project, "", scope.reuseWriteID == ""); err != nil {
 		return err
 	}
 	data := map[string]any{"revision": revision}

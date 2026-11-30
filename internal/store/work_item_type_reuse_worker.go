@@ -74,14 +74,16 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); err != nil {
 		return false, errors.Join(authorityErr, err)
 	}
-	next = item
-	next.consecutiveFailures++
-	next.State, next.IssueCode = "blocked", "work_item_type_reuse_retry"
-	if next.consecutiveFailures == maxWorkItemTypeReuseFailures {
-		next.IssueCode = "work_item_type_reuse_retry_exhausted"
-	}
 	var problem *Error
-	if errors.As(authorityErr, &problem) {
+	errors.As(authorityErr, &problem)
+	waitingForDraft := problem != nil && problem.Code == "work_item_type_reuse_local_draft"
+	if waitingForDraft {
+		next = item
+		next.State = "blocked"
+	} else {
+		next = failedWorkItemTypeReuseAttempt(item)
+	}
+	if problem != nil {
 		next.IssueCode = problem.Code
 		authorityErr = nil
 	}
@@ -91,12 +93,25 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); rollbackErr != nil {
 			return false, errors.Join(authorityErr, err, rollbackErr)
 		}
+		if waitingForDraft {
+			next = failedWorkItemTypeReuseAttempt(item)
+		}
 		if delayErr := scope.persistWorkItemTypeReuseAttempt(ctx, next, true); delayErr != nil {
 			return false, errors.Join(authorityErr, err, delayErr)
 		}
 		return true, errors.Join(authorityErr, err, tx.Commit())
 	}
 	return true, errors.Join(authorityErr, tx.Commit())
+}
+
+func failedWorkItemTypeReuseAttempt(item workItemTypeReuseState) workItemTypeReuseState {
+	item.consecutiveFailures++
+	item.State, item.IssueCode = "blocked", "work_item_type_reuse_retry"
+	item.SyncStopped = item.consecutiveFailures >= maxWorkItemTypeReuseFailures
+	if item.SyncStopped {
+		item.IssueCode = "work_item_type_reuse_retry_exhausted"
+	}
+	return item
 }
 
 func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Principal, item workItemTypeReuseState,
@@ -219,7 +234,7 @@ func (scope configScope) workItemTypeReuseAutoUpgradeRequested(ctx context.Conte
 }
 
 func (scope configScope) updateWorkItemTypeReuseAttempt(ctx context.Context, actor Principal, previous, next workItemTypeReuseState) error {
-	changed := previous.WorkItemTypeReuse != next.WorkItemTypeReuse || next.consecutiveFailures == maxWorkItemTypeReuseFailures
+	changed := previous.WorkItemTypeReuse != next.WorkItemTypeReuse
 	if err := scope.persistWorkItemTypeReuseAttempt(ctx, next, changed); err != nil || !changed {
 		return err
 	}
@@ -236,10 +251,10 @@ func (scope configScope) persistWorkItemTypeReuseAttempt(ctx context.Context, ne
 		delay = workItemTypeReuseRetryInterval
 	}
 	var delayMillis any
-	if next.consecutiveFailures < maxWorkItemTypeReuseFailures {
+	if !next.SyncStopped {
 		delayMillis = delay.Milliseconds()
 	}
-	// A null delay unschedules the relation. Source publications only accelerate scheduled work.
+	// A null delay stops scheduling until a relevant publication restarts the relation.
 	return scope.exec(ctx, `UPDATE work_item_type_reuses
 		SET next_attempt_at=clock_timestamp()+$4::bigint*interval '1 millisecond', state=$5,
 			last_issue_code=NULLIF($6,''), source_revision=$7, target_project_revision=$8, target_type_id=NULLIF($9,''),

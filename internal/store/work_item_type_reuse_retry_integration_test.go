@@ -34,6 +34,24 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 			t.Fatalf("reuse failures and schedule = %d, %t, want %d, %t", failures, scheduled, wantFailures, wantScheduled)
 		}
 	}
+	readLink := func() store.WorkItemTypeReuse {
+		t.Helper()
+		links, err := repo.WorkItemTypeReuses(ctx, actor, target.ID)
+		must(t, err)
+		if len(links) != 1 || links[0].ID != link.ID {
+			t.Fatalf("unexpected reuse links: %+v", links)
+		}
+		return links[0]
+	}
+	runScheduled := func() store.WorkItemTypeReuse {
+		t.Helper()
+		ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+		must(t, err)
+		if !ran {
+			t.Fatal("publication did not schedule reuse")
+		}
+		return readLink()
+	}
 	publishSourceChange := func() {
 		t.Helper()
 		_, err := editProjectDefinition(ctx, repo, actor, source.ID, func(definition *store.ProjectDefinition) {
@@ -53,17 +71,19 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 	})
 	must(t, err)
 	publishSourceChange()
-	blocked := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
-	if blocked.State != "blocked" || blocked.IssueCode != "work_item_type_reuse_local_draft" {
-		t.Fatalf("temporary draft blocker lost its status: %+v", blocked)
+	for attempt := 1; attempt <= 12; attempt++ {
+		waiting := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
+		if waiting.State != "blocked" || waiting.IssueCode != "work_item_type_reuse_local_draft" || waiting.SyncStopped {
+			t.Fatalf("attempt %d stopped while waiting for a draft: %+v", attempt, waiting)
+		}
+		assertSchedule(0, true)
 	}
-	assertSchedule(1, true)
 	_, err = repo.PublishProjectDefinitionDraft(ctx, actor, target.ID, store.PublishProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
-	synced := runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
-	if synced.State != "active" || synced.IssueCode != "" || synced.SourceRevision <= link.SourceRevision {
+	synced := runScheduled()
+	if synced.State != "active" || synced.IssueCode != "" || synced.SyncStopped || synced.SourceRevision <= link.SourceRevision {
 		t.Fatalf("temporary blocker did not recover: %+v", synced)
 	}
 	assertSchedule(0, true)
@@ -82,11 +102,10 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 		}
 		assertSchedule(attempt, attempt < 10)
 	}
-	links, err := repo.WorkItemTypeReuses(ctx, actor, target.ID)
-	must(t, err)
-	if len(links) != 1 || links[0].State != "blocked" || links[0].IssueCode != "work_item_type_reuse_retry_exhausted" ||
-		links[0].SourceRevision != synced.SourceRevision || links[0].TargetProjectRevision != synced.TargetProjectRevision {
-		t.Fatalf("exhausted synchronization lost the last successful state: %+v", links)
+	stopped := readLink()
+	if stopped.State != "blocked" || !stopped.SyncStopped || stopped.IssueCode != "work_item_type_reuse_retry_exhausted" ||
+		stopped.SourceRevision != synced.SourceRevision || stopped.TargetProjectRevision != synced.TargetProjectRevision {
+		t.Fatalf("exhausted synchronization lost the last successful state: %+v", stopped)
 	}
 	targetConfig, err := repo.Config(ctx, actor, target.ID)
 	must(t, err)
@@ -96,11 +115,94 @@ func TestWorkItemTypeReuseStopsAfterConsecutiveFailuresOnPostgres(t *testing.T) 
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT refuse_type_reuse_audit`)
 	must(t, err)
-	publishSourceChange()
 	ran, err := repo.RunNextWorkItemTypeReuse(ctx)
 	must(t, err)
 	if ran {
-		t.Fatal("publishing the source rescheduled an exhausted link")
+		t.Fatal("worker retried an exhausted link without a new release")
 	}
 	assertSchedule(10, false)
+
+	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(definition *store.ProjectDefinition) {
+		definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "local-task", Key: "local-task", Name: "本地工作项"})
+	})
+	must(t, err)
+	assertSchedule(0, true)
+	if readLink().SyncStopped {
+		t.Fatal("rescheduled link still reports stopped")
+	}
+	if resumed := runScheduled(); resumed.State != "active" || resumed.SourceRevision <= stopped.SourceRevision {
+		t.Fatalf("target publication did not restore synchronization: %+v", resumed)
+	}
+
+	// A previously stopped link can still carry a domain reason from the old
+	// worker, such as an unpublished draft. Its scheduling flag is independent.
+	_, err = db.ExecContext(ctx, `UPDATE work_item_type_reuses SET state='blocked', next_attempt_at=NULL,
+		consecutive_failures=10,last_issue_code='work_item_type_reuse_local_draft'
+		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, actor.TenantID, target.ID, link.ID)
+	must(t, err)
+	stopped = readLink()
+	if !stopped.SyncStopped || stopped.IssueCode != "work_item_type_reuse_local_draft" {
+		t.Fatalf("missing stopped flag alongside the domain reason: %+v", stopped)
+	}
+	publishSourceChange()
+	assertSchedule(0, true)
+	if resumed := runScheduled(); resumed.State != "active" || resumed.SyncStopped || resumed.SourceRevision <= stopped.SourceRevision {
+		t.Fatalf("source project publication did not restore synchronization: %+v", resumed)
+	}
+}
+
+func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, actor, "模板源复用恢复")
+	must(t, err)
+	definition := sampleProjectDefinition()
+	template := publishDefinitionFixture(t, repo, actor, space.ID, definition)
+	custom, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "模板来源项目", SpaceID: space.ID}, template.Revision)
+	must(t, err)
+	source, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: custom.ID, Name: "可复用模板"})
+	must(t, err)
+	target, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "模板复用目标", SpaceID: space.ID})
+	must(t, err)
+	link, err := repo.CreateWorkItemTypeReuse(ctx, actor, target.ID, store.CreateWorkItemTypeReuseInput{
+		SourceTemplateID: source.ID, SourceTypeID: "bug",
+	})
+	must(t, err)
+	link = runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
+	_, err = db.ExecContext(ctx, `UPDATE work_item_type_reuses SET state='blocked',next_attempt_at=NULL,
+		consecutive_failures=10,last_issue_code='work_item_type_reuse_retry_exhausted'
+		WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`, actor.TenantID, target.ID, link.ID)
+	must(t, err)
+	draft, err := repo.TemplateDraft(ctx, actor, source.ID)
+	must(t, err)
+	definition.Types[0].Name = "新版缺陷"
+	saved, err := repo.SaveTemplateDraft(ctx, actor, source.ID, store.SaveProjectTemplateDraftInput{
+		DraftRevision: draft.DraftRevision, Name: source.Name, Definition: &definition,
+	})
+	must(t, err)
+	release, err := repo.PublishTemplateDraft(ctx, actor, source.ID, store.PublishProjectTemplateDraftInput{
+		DraftRevision: saved.DraftRevision,
+	})
+	must(t, err)
+	var attempts int
+	var scheduled bool
+	must(t, db.QueryRowContext(ctx, `SELECT consecutive_failures,next_attempt_at<=clock_timestamp()
+		FROM work_item_type_reuses WHERE (tenant_id,target_project_id,id)=($1,$2,$3)`,
+		actor.TenantID, target.ID, link.ID).Scan(&attempts, &scheduled))
+	if attempts != 0 || !scheduled {
+		t.Fatalf("template publication left failures=%d and due=%t", attempts, scheduled)
+	}
+	ran, err := repo.RunNextWorkItemTypeReuse(ctx)
+	must(t, err)
+	if !ran {
+		t.Fatal("worker did not resume the stopped template reuse")
+	}
+	links, err := repo.WorkItemTypeReuses(ctx, actor, target.ID)
+	must(t, err)
+	if len(links) != 1 || links[0].SourceRevision != release.Revision || links[0].TargetTypeID != link.TargetTypeID ||
+		links[0].State != "active" || links[0].SyncStopped {
+		t.Fatalf("unexpected template reuse after publication: %+v", links)
+	}
 }

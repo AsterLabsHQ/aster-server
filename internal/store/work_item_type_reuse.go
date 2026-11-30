@@ -27,6 +27,7 @@ type WorkItemTypeReuse struct {
 	SourceRevision        int64      `json:"sourceRevision"`
 	TargetProjectRevision int64      `json:"targetProjectRevision"`
 	State                 string     `json:"state"`
+	SyncStopped           bool       `json:"syncStopped"`
 	IssueCode             string     `json:"issueCode,omitempty"`
 	CreatedAt             time.Time  `json:"createdAt"`
 	UpdatedAt             time.Time  `json:"updatedAt"`
@@ -56,6 +57,7 @@ func scanWorkItemTypeReuse(row scanner) (workItemTypeReuseState, error) {
 	if err != nil {
 		return item, err
 	}
+	item.SyncStopped = item.State == "blocked" && !item.dueAt.Valid
 	item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
 	if item.DetachedAt != nil {
 		detachedAt := item.DetachedAt.UTC()

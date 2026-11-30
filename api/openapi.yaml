@@ -14260,7 +14260,7 @@ components:
           additionalProperties: { $ref: '#/components/schemas/Id' }
     WorkItemTypeReuse:
       type: object
-      required: [id, targetProjectId, sourceSpaceId, sourceTypeId, sourceRevision, targetProjectRevision, state, createdAt, updatedAt]
+      required: [id, targetProjectId, sourceSpaceId, sourceTypeId, sourceRevision, targetProjectRevision, state, syncStopped, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         targetProjectId: { $ref: '#/components/schemas/Id' }
@@ -14274,7 +14274,10 @@ components:
         state:
           type: string
           enum: [pending, active, blocked, detached]
-          description: Blocked syncs are retried up to 10 consecutive failures. At that limit, the reuse keeps its last published configuration and stops syncing.
+          description: A blocked sync can be waiting for a target draft to be published or for a failed attempt to be retried. Waiting for a draft does not count toward the limit of 10 consecutive failures.
+        syncStopped:
+          type: boolean
+          description: True when retries are exhausted. A new definition release in the target project or a new release from the source project or template resumes scheduling and resets the failure count.
         issueCode:
           type: string
           description: Last sync issue. Unexpected failures use work_item_type_reuse_retry_exhausted when the retry limit is reached.

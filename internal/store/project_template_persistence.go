@@ -183,9 +183,7 @@ func writeProjectTemplateRelease(ctx context.Context, tx *sql.Tx, tenantID strin
 	if _, err := tx.ExecContext(ctx, `UPDATE project_templates SET current_revision = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, draft.ID, release.Revision); err != nil {
 		return storedProjectTemplateRelease{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE work_item_type_reuses SET next_attempt_at=LEAST(next_attempt_at,clock_timestamp())
-		WHERE (tenant_id,source_template_id)=($1,$2) AND state IN ('active','blocked')
-		AND next_attempt_at>clock_timestamp()`, tenantID, draft.ID); err != nil {
+	if err := wakeWorkItemTypeReusesAfterPublication(ctx, tx, tenantID, "", draft.ID, false); err != nil {
 		return storedProjectTemplateRelease{}, err
 	}
 	release.LifecycleRevision = draft.LifecycleRevision
