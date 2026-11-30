@@ -24,7 +24,7 @@ func TestCrossProjectRecordSortOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: types, Fields: fields})
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)

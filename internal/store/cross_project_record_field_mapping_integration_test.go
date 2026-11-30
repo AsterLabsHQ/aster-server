@@ -31,7 +31,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 		must(t, err)
 		definition.Revision = 1
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)

@@ -25,7 +25,7 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 			}, Transitions: []SpaceWorkflowTransition{{From: "todo", To: "done"}, {From: "done", To: "todo"}}},
 		},
 	}
-	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, release: &SpaceRelease{Configuration: definition}}
+	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, definition: definition}
 	run := func(input TemplateSimulationInput) TemplateSimulationResult {
 		t.Helper()
 		result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
@@ -79,7 +79,7 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 		t.Fatalf("status workflow did not complete after sample evidence was supplied: %+v", result)
 	}
 
-	contents.release.Configuration.Workflows[1].InitialStatusID = "done"
+	contents.definition.Workflows[1].InitialStatusID = "done"
 	input.Steps = nil
 	input.CompletedTaskDeliverableIDs = nil
 	if result := run(input); result.Status != "" || result.CreationIssue == nil || result.CreationIssue.Code != "plan_deliverable_incomplete" {
@@ -90,8 +90,8 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 		t.Fatalf("direct task creation rejected completed sample evidence: %+v", result)
 	}
 
-	contents.release.Configuration.Fields = []SpaceField{{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"}}
-	contents.release.Configuration.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "summary", Required: true}}
+	contents.definition.Fields = []SpaceField{{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"}}
+	contents.definition.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "summary", Required: true}}
 	input.CompletedNodeDeliverableIDs = map[string][]string{"review": {"node-evidence"}}
 	if result := run(input); result.CreationIssue == nil || result.CreationIssue.Code != "required_field" {
 		t.Fatalf("unrelated node sample must not mask the source creation issue: %+v", result)
@@ -123,7 +123,7 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 		Roles:     []SpaceRole{{ID: "reviewer", Name: "评审人"}},
 		Workflows: []SpaceWorkflow{{ID: "node-flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses, NodeFlow: flow}},
 	}
-	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, release: &SpaceRelease{Configuration: definition}}
+	contents := projectTemplateContents{config: ProjectConfig{Types: []Type{{ID: "task"}}}, definition: definition}
 	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "task", RoleAssignments: map[string][]string{"reviewer": {"alice"}},
 		CompletedNodeDeliverableIDs: map[string][]string{"proof": {"proof-evidence"}, "handoff": {"handoff-evidence"}}}
 	run := func() TemplateSimulationResult {
@@ -183,8 +183,8 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 		t.Fatalf("the sample should auto-complete the initial node after creation: %+v", result)
 	}
 
-	contents.release.Configuration.Fields = []SpaceField{{ID: "needs-proof", Key: "needs-proof", Name: "需要凭证", Kind: "boolean"}}
-	contents.release.Configuration.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "needs-proof"}}
+	contents.definition.Fields = []SpaceField{{ID: "needs-proof", Key: "needs-proof", Name: "需要凭证", Kind: "boolean"}}
+	contents.definition.Types[0].FieldBindings = []SpaceFieldBinding{{FieldID: "needs-proof"}}
 	flow.Nodes[0].PlanDeliverables.Generate[0].Conditions = []SpaceNodeCondition{{FieldID: "needs-proof", Equals: json.RawMessage(`true`)}}
 	for _, scenario := range []struct {
 		name          string

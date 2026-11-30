@@ -32,7 +32,7 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	sourceDraft.Revision = 1
 	sourceDraft.Fields = append(sourceDraft.Fields, store.SpaceField{ID: "sender-secret", Key: "sender-secret", Name: "发送方受限字段", Kind: "text"})
 	sourceDraft.Types[0].FieldBindings = append(sourceDraft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "sender-secret", ReadRoleIDs: []string{"qa"}})
-	publishAccessPolicyRelease(t, repo, sender, source.ID, sourceDraft)
+	sourceRelease := publishAccessPolicyRelease(t, repo, sender, source.ID, sourceDraft)
 	targetDraft := sampleSpaceConfiguration()
 	targetDraft.Revision = 1
 	targetDraft.Fields = append(targetDraft.Fields,
@@ -45,11 +45,17 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		store.SpaceFieldBinding{FieldID: "incoming-title"}, store.SpaceFieldBinding{FieldID: "incoming-tier"},
 		store.SpaceFieldBinding{FieldID: "receiver-secret", WriteRoleIDs: []string{"qa"}},
 	)
-	publishAccessPolicyRelease(t, repo, receiver, target.ID, targetDraft)
+	targetRelease := publishAccessPolicyRelease(t, repo, receiver, target.ID, targetDraft)
+	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "同步来源项目", SpaceID: source.ID}, sourceRelease.Revision)
+	must(t, err)
+	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "同步接收项目", SpaceID: target.ID}, targetRelease.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "viewer")
+	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, sender, source.ID, store.CreateCrossSpaceRelationInput{
 		Name: "双向同步关系", ReverseName: "反向同步关系",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, TypeID: "bug", WorkflowIDs: []string{"hotfix"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug", WorkflowIDs: []string{"hotfix"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, receiver, target.ID, relation.ID, relation.Revision)
@@ -198,14 +204,14 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("explicit re-enable against the latest grant failed: %+v", forward)
 	}
 	// A field that became restricted in the published source definition must stop being exportable.
-	sourceDraft, err = repo.SpaceDraft(ctx, sender, source.ID)
+	sourceDraft, err = spaceDefinitionDraft(ctx, repo, sender, source.ID)
 	must(t, err)
 	for i := range sourceDraft.Types[0].FieldBindings {
 		if sourceDraft.Types[0].FieldBindings[i].FieldID == "priority" {
 			sourceDraft.Types[0].FieldBindings[i].ReadRoleIDs = []string{"qa"}
 		}
 	}
-	publishAccessPolicyRelease(t, repo, sender, source.ID, sourceDraft)
+	publishToProject(t, repo, sender, sourceProject, sourceDraft)
 	view = read(receiver, target.ID)
 	if view[0].Grant.Current || view[0].Effective || len(view[0].Grant.Fields) != 0 || len(view[0].Grant.WorkflowIDs) != 0 ||
 		len(view[0].Rule.Mappings) != 0 || !view[1].Effective {
@@ -234,11 +240,11 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatal("redacting a revoked rule deleted its stored configuration")
 	}
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE details ?| ARRAY['fields','fieldIds','workflowIds','mappings','options','sourceFieldId','targetFieldId'])
-		FROM space_config_audit_events WHERE tenant_id = $1 AND event_type LIKE 'space.cross_space_sync_%' AND details->>'relationId' = $2`, sender.TenantID, relation.ID).Scan(&auditCount, &unsafe))
+		FROM audit_events WHERE tenant_id = $1 AND event_type LIKE 'project.cross_space_sync_%' AND details->>'relationId' = $2`, sender.TenantID, relation.ID).Scan(&auditCount, &unsafe))
 	if auditCount != 16 || unsafe != 0 {
 		t.Fatalf("expected two redacted audit entries for each of eight changes: count=%d unsafe=%d", auditCount, unsafe)
 	}
-	if slices.ContainsFunc(store.EventCatalog(), func(event store.EventType) bool { return strings.HasPrefix(event.Type, "space.cross_space_sync_") }) {
+	if slices.ContainsFunc(store.EventCatalog(), func(event store.EventType) bool { return strings.HasPrefix(event.Type, "project.cross_space_sync_") }) {
 		t.Fatal("internal sync audit was advertised as a public subscription event")
 	}
 }

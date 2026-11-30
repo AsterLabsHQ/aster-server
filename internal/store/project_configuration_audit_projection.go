@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 )
 
 // A project configuration event may be caused by a resource outside the
@@ -20,28 +19,25 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 	}
 	switch eventType {
 	case "project.created":
-		addProjectAuditRevisions(details, recorded, "spaceReleaseRevision", "templateRevision")
+		addProjectAuditRevisions(details, recorded, "templateRevision")
 		addSpaceAuditValue(details, "permissionGroupMappingCount", recorded["permissionGroupMappingCount"], nonnegativeProjectAuditNumber)
 		addSpaceAuditValue[bool](details, "includeSampleData", recorded["includeSampleData"], nil)
 	case "project.deleted", "project.restored":
 		addProjectAuditRevisions(details, recorded, "lifecycleRevision")
 	case "project.config_published":
-		addProjectAuditRevisions(details, recorded, "revision", "definitionProjectRevision", "restoredFromRevision")
-	case "project.space_release_adopted":
-		addProjectAuditRevisions(details, recorded, "projectRevision", "spaceReleaseRevision", "previousSpaceReleaseRevision")
+		addProjectAuditRevisions(details, recorded, "revision", "restoredFromRevision")
 	case projectDefinitionDraftRestoredEvent:
 		addProjectAuditRevisions(details, recorded, "sourceDefinitionRevision", "draftRevision", "baseProjectRevision")
 	case "project.template_created":
-		// An older project can be captured before its first config publication.
-		addSpaceAuditValue(details, "configRevision", recorded["configRevision"], nonnegativeProjectAuditNumber)
-		addProjectAuditRevisions(details, recorded, "spaceReleaseRevision")
-		addSpaceAuditValue[bool](details, "independentDefinitions", recorded["independentDefinitions"], nil)
+		addProjectAuditRevisions(details, recorded, "configRevision")
 	case "project.template_published":
-		addProjectAuditRevisions(details, recorded, "templateRevision", "draftRevision", "spaceReleaseRevision")
-		addSpaceAuditValue[bool](details, "independentDefinitions", recorded["independentDefinitions"], nil)
-	case "project.template_upgraded":
-		addProjectAuditRevisions(details, recorded, "projectRevision", "templateRevision")
-		addSpaceAuditValue(details, "sections", recorded["sections"], validProjectAuditUpgradeSections)
+		addProjectAuditRevisions(details, recorded, "templateRevision", "draftRevision")
+	case "project.cross_space_relation_proposed", "project.cross_space_relation_accepted", "project.cross_space_relation_revoked":
+		projectSpaceAuditFields(details, recorded, "relationId", "state", "revision", "initiatedHere")
+	case "project.cross_space_sync_grant_updated", "project.cross_space_sync_rule_updated",
+		"project.cross_space_flow_grant_updated", "project.cross_space_flow_rules_updated",
+		"project.cross_space_node_sync_grant_updated", "project.cross_space_node_sync_rules_updated":
+		projectSpaceAuditFields(details, recorded, "relationId", "direction", "revision", "enabled", "initiatedHere")
 	case "project.member_added":
 		addSpaceAuditEnum(details, "role", recorded["role"], "admin", "editor", "viewer")
 	case "project.member_role_changed":
@@ -72,16 +68,4 @@ func addProjectAuditRevisions(details map[string]any, recorded map[string]json.R
 
 func nonnegativeProjectAuditNumber(value int64) bool {
 	return value >= 0
-}
-
-func validProjectAuditUpgradeSections(sections []string) bool {
-	if len(sections) < 1 || len(sections) > len(projectTemplateUpgradeSections) {
-		return false
-	}
-	for index, section := range sections {
-		if !slices.Contains(projectTemplateUpgradeSections, section) || slices.Contains(sections[:index], section) {
-			return false
-		}
-	}
-	return true
 }

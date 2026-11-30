@@ -24,9 +24,8 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{
 		Revision: 1, Types: []store.SpaceType{{ID: "request", Key: "request", Name: "需求"}},
 	})
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "可升级共享视图模板", SpaceID: space.ID, SpaceReleaseRevision: release.Revision, DraftOnly: true,
-	})
+	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{
+		Name: "可升级共享视图模板", SpaceID: space.ID, DraftOnly: true}, release.Revision)
 	must(t, err)
 	makeView := func(id, name string) store.ProjectTemplateSharedView {
 		return store.ProjectTemplateSharedView{SourceID: id, ViewInput: store.ViewInput{
@@ -40,7 +39,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		makeView("grouped-view", groupedName),
 	}
 	modules := []store.Module{{ID: "requests", Name: "需求入口", TypeID: "request", DefaultViewID: "restricted-view"}}
-	draftRevision := int64(1)
+	draftRevision := templateDraftRevision(t, repo, admin, template.ID)
 	publish := func(views []store.ProjectTemplateSharedView, modules []store.Module) store.ProjectTemplateRelease {
 		t.Helper()
 		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
@@ -73,7 +72,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 	}
 	restricted := viewByName(project.ID, restrictedName)
 	delegated := viewByName(project.ID, delegatedName)
-	plain := viewByName(project.ID, plainName)
+	_ = viewByName(project.ID, plainName)
 	grouped := viewByName(project.ID, groupedName)
 	applyAccess := func(view store.SavedView, settings store.ViewAccessSettings) store.ViewAccessInput {
 		t.Helper()
@@ -83,11 +82,11 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	restrictedAccess := applyAccess(restricted, store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}})
+	_ = applyAccess(restricted, store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}})
 	editorGrant := store.ViewAccessGrant{MemberID: member.MemberID, Role: "collaborator"}
-	delegatedAccess := applyAccess(delegated, store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{editorGrant}})
+	_ = applyAccess(delegated, store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{editorGrant}})
 	groupGrant := store.ViewAccessGroupGrant{GroupID: group.ID, Role: "collaborator"}
-	groupedAccess := applyAccess(grouped, store.ViewAccessSettings{
+	_ = applyAccess(grouped, store.ViewAccessSettings{
 		Mode: "project", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{groupGrant},
 	})
 	_, err = repo.View(ctx, member, project.ID, restricted.ID)
@@ -98,7 +97,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		t.Fatalf("project-wide view did not apply its group-only collaboration grant: %+v", groupRights)
 	}
 
-	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID, true)
+	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
 	must(t, err)
 	raw, err := json.Marshal(capture)
 	must(t, err)
@@ -118,7 +117,7 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		}
 	}
 	capturedTemplate, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "来源权限已移除的副本", ProjectID: project.ID, IndependentDefinitions: true, DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
+		Name: "来源权限已移除的副本", ProjectID: project.ID, DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
 	})
 	must(t, err)
 	capturedDraft, err := repo.TemplateDraft(ctx, admin, capturedTemplate.ID)
@@ -138,62 +137,4 @@ func TestProjectTemplateViewAccessIsolationOnPostgres(t *testing.T) {
 		}
 	}
 
-	upgrade := func(templateRevision, projectRevision int64) (store.ProjectConfig, store.ProjectTemplateUpgradePreview) {
-		t.Helper()
-		input := store.ProjectTemplateUpgradeInput{
-			ExpectedRevision: projectRevision, TemplateRevision: templateRevision, Sections: []string{"sharedViews"},
-		}
-		preview, err := repo.PreviewProjectTemplateUpgrade(ctx, admin, project.ID, input)
-		must(t, err)
-		requireTemplateUpgradeReady(t, preview)
-		result, err := repo.ApplyProjectTemplateUpgrade(ctx, admin, project.ID, input, preview.PreviewHash)
-		must(t, err)
-		return result, preview
-	}
-	views[0].Name, views[1].Name = "模板更新限制范围视图名称", "模板更新协作视图名称"
-	views[3].Name = "模板更新用户组视图名称"
-	second := publish(views, modules)
-	config, _ := upgrade(second.Revision, 1)
-	for _, item := range []struct {
-		id, name string
-		access   store.ViewAccessInput
-	}{{restricted.ID, views[0].Name, restrictedAccess}, {delegated.ID, views[1].Name, delegatedAccess}, {grouped.ID, views[3].Name, groupedAccess}} {
-		current := projectUpgradeView(t, repo, admin, project.ID, item.id)
-		access, err := repo.ProjectViewAccess(ctx, admin, project.ID, item.id)
-		must(t, err)
-		if current.Name != item.name || access.Revision != item.access.Revision+1 ||
-			access.Mode != item.access.Mode || !slices.Equal(access.Grants, item.access.Grants) || !slices.Equal(access.GroupGrants, item.access.GroupGrants) {
-			t.Fatalf("applying view settings modified its project-owned access: view=%+v access=%+v", current, access)
-		}
-	}
-	modules[0].DefaultViewID = ""
-	third := publish([]store.ProjectTemplateSharedView{}, modules)
-	_, removals := upgrade(third.Revision, config.Revision)
-	for id, expected := range map[string]string{restricted.ID: "preserve", delegated.ID: "preserve", grouped.ID: "preserve", plain.ID: "remove"} {
-		if !slices.ContainsFunc(removals.Changes, func(change store.ProjectTemplateUpgradeChange) bool {
-			return change.Section == "sharedViews" && change.ID == id && change.Action == expected
-		}) {
-			t.Fatalf("view removal plan did not distinguish local access ownership: %+v", removals.Changes)
-		}
-	}
-	remainingRestricted, err := repo.ProjectViewAccess(ctx, admin, project.ID, restricted.ID)
-	must(t, err)
-	remainingDelegated, err := repo.ProjectViewAccess(ctx, admin, project.ID, delegated.ID)
-	must(t, err)
-	remainingGrouped, err := repo.ProjectViewAccess(ctx, admin, project.ID, grouped.ID)
-	must(t, err)
-	if remainingRestricted.Mode != "restricted" || remainingRestricted.Revision != restrictedAccess.Revision+1 ||
-		remainingDelegated.Mode != "project" || remainingDelegated.Revision != delegatedAccess.Revision+1 ||
-		!slices.Equal(remainingDelegated.Grants, []store.ViewAccessGrant{editorGrant}) ||
-		remainingGrouped.Mode != "project" || remainingGrouped.Revision != groupedAccess.Revision+1 ||
-		len(remainingGrouped.Grants) != 0 || !slices.Equal(remainingGrouped.GroupGrants, []store.ViewAccessGroupGrant{groupGrant}) {
-		t.Fatalf("removing the template view deleted local access: restricted=%+v delegated=%+v grouped=%+v", remainingRestricted, remainingDelegated, remainingGrouped)
-	}
-	groupRights, err = repo.View(ctx, member, project.ID, grouped.ID)
-	must(t, err)
-	if !groupRights.CanEdit {
-		t.Fatalf("removing the template view invalidated project-owned group access: %+v", groupRights)
-	}
-	_, err = repo.View(ctx, admin, project.ID, plain.ID)
-	requireStatus(t, err, http.StatusNotFound)
 }

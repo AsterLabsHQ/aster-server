@@ -23,7 +23,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	flow.Edges = append(flow.Edges, store.SpaceNodeEdge{From: "intake", To: "proof"})
 	config.Workflows[1].Transitions = append(config.Workflows[1].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "open"})
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, config)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "节点等待运行项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "节点等待运行项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	create := func(kind, title, ownerID string) store.Record {
 		t.Helper()

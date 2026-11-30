@@ -130,8 +130,8 @@ func (s *Store) replaceSpaceDepartmentGrants(ctx context.Context, actor Principa
 	if err := requireAnyEffectiveSpaceAdmin(ctx, tx, actor.TenantID, spaceID); err != nil {
 		return SpaceDepartmentGrants{}, err
 	}
-	if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, spaceSystemDepartmentGrantsUpdatedEvent,
-		eventResource{Type: "space_department_grants", ID: spaceID, Revision: proposed.Revision}, nil, time.Now().UTC(),
+	if err := appendSpaceEvent(ctx, tx, actor, spaceID, spaceSystemDepartmentGrantsUpdatedEvent,
+		eventResource{Type: "space_department_grants", ID: spaceID, Revision: proposed.Revision}, time.Now().UTC(),
 		map[string]any{"revision": proposed.Revision}, map[string]any{"revision": proposed.Revision, "before": current, "after": proposed}); err != nil {
 		return SpaceDepartmentGrants{}, err
 	}

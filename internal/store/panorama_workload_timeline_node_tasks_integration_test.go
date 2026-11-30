@@ -34,9 +34,8 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
 		store.SpaceType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "任务明细与排期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "任务明细与排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{subject, coworker, viewer} {
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")

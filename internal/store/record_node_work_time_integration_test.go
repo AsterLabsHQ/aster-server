@@ -20,19 +20,19 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	definition.Roles[1].Multiple = true
 	definition.Workflows[0].NodeFlow.Nodes[0].RequireActualWorkTime = true
 	definition.Workflows[0].NodeFlow.Nodes[0].TimeTrackingDisabled = true
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_work_time")
 	definition.Workflows[0].NodeFlow.Nodes[0].TimeTrackingDisabled = false
 	build := &definition.Workflows[0].NodeFlow.Nodes[1]
 	build.Completion, build.ReturnToNodeIDs, build.RequireActualWorkTime = "all", []string{"intake"}, true
 	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingWorkItem
-	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_work_time")
 	saved.Types[0].WorkTimeTracking = store.WorkTimeTrackingAll
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, saved)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工时和节点确认", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时和节点确认", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, who := range []store.Principal{reviewer, peer} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "editor")
@@ -142,20 +142,20 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	requireNodeState(t, read(admin), "intake", "completed")
 
-	next, err := repo.SpaceDraft(ctx, admin, space.ID)
+	next, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	next.Types[0].WorkTimeTracking = store.WorkTimeTrackingDisabled
 	for i := range next.Workflows[0].NodeFlow.Nodes {
 		next.Workflows[0].NodeFlow.Nodes[i].RequireActualWorkTime = false
 	}
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, next)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
 	current, err := repo.Record(ctx, admin, project.ID, item.ID)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, current.Revision, true)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
 }
 
@@ -168,13 +168,12 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	definition := nodeFlowConfiguration()
 	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingWorkItem
 	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "仍保有停用类型的项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "仍保有停用类型的项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	newFlow := nodeFlowConfiguration().Workflows[0]
 	newFlow.ID, newFlow.Key, newFlow.Name = "required-time-flow", "required-time-flow", "需要登记的目标流程"
@@ -185,7 +184,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, release.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{

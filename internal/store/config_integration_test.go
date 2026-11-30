@@ -61,10 +61,10 @@ func TestConfigurationOnPostgres(t *testing.T) {
 			content.Relations[i].SourceMax = &one
 		}
 	}
-	_, err = repo.PublishConfig(ctx, actor, store.DemoProjectID, content)
+	_, err = publishLegacyConfig(ctx, repo, actor, store.DemoProjectID, content)
 	requireStatus(t, err, http.StatusConflict)
 
-	source, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
+	source, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "研发源项目", TemplateID: "software"})
 	must(t, err)
 	version1, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
@@ -84,15 +84,16 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	requirement.Name = "功能需求"
 	requirement.Workflow.InitialStatusID = "review"
+	// Every status stays reachable, but review can no longer move directly back to backlog.
 	requirement.Workflow.Transitions = []store.WorkflowTransition{
-		{From: "review", To: "development"}, {From: "development", To: "released"},
+		{From: "review", To: "development"}, {From: "development", To: "released"}, {From: "released", To: "backlog"},
 	}
-	published, err := repo.PublishConfig(ctx, actor, source.ID, version1)
+	published, err := publishLegacyConfig(ctx, repo, actor, source.ID, version1)
 	must(t, err)
 	if published.Revision != 2 {
 		t.Fatalf("expected revision 2, got %d", published.Revision)
 	}
-	_, err = repo.PublishConfig(ctx, actor, source.ID, version1)
+	_, err = publishLegacyConfig(ctx, repo, actor, source.ID, version1)
 	requireStatus(t, err, http.StatusConflict)
 	after, err := repo.CreateRecord(ctx, actor, source.ID, store.CreateRecordInput{TypeID: requirement.ID, Title: "新流程记录"}, "")
 	must(t, err)
@@ -109,7 +110,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 
 	custom, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发复用项目", TemplateID: custom.ID})
+	clone, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, actor, clone.ID)
 	must(t, err)
@@ -119,7 +120,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	cloneConfig, err := repo.Config(ctx, actor, clone.ID)
 	must(t, err)
 	cloneConfig.Types[0].Name = "冲刺"
-	_, err = repo.PublishConfig(ctx, actor, clone.ID, cloneConfig)
+	_, err = publishLegacyConfig(ctx, repo, actor, clone.ID, cloneConfig)
 	must(t, err)
 	unchanged, err := repo.Config(ctx, actor, source.ID)
 	must(t, err)
@@ -136,7 +137,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	}
 
 	t.Run("blank project defines a new industry workflow", func(t *testing.T) {
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采购交付"})
+		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "采购交付"})
 		must(t, err)
 		config, err := repo.Config(ctx, actor, project.ID)
 		must(t, err)
@@ -158,7 +159,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}
 		config.Relations = []store.Relation{{ID: "purchase_source", Name: "供货方", ReverseName: "供货单",
 			SourceTypeID: "order", TargetTypeID: "supplier"}}
-		_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+		_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 		must(t, err)
 		order, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "order", Title: "办公用品"}, "")
 		must(t, err)
@@ -182,7 +183,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		}
 		template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
 		must(t, err)
-		copiedProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采购交付二期", TemplateID: template.ID})
+		copiedProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
 		must(t, err)
 		copied, err := repo.Workspace(ctx, actor, copiedProject.ID)
 		must(t, err)

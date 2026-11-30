@@ -25,7 +25,7 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -47,8 +47,8 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "验证条件联动", ReverseName: "验证条件联动来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
@@ -150,7 +150,7 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 			draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: field.ID})
 		}
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}
@@ -163,8 +163,8 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "联动执行关系", ReverseName: "反向联动执行关系",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
@@ -270,9 +270,9 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	assertTarget(map[string]string{"receive-note": `"seed"`})
 	_, err = repo.ListCrossSpaceSyncRuns(ctx, owner, source.SpaceID, relation.ID, forward, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_sync_side_forbidden")
-	if visible := runs(observer, target.SpaceID, forward); len(visible) != 0 {
-		t.Fatalf("receiver space admin outside the target project saw receipts: %+v", visible)
-	}
+	// Receipts belong to the receiving project, so a space administrator outside it cannot list them.
+	_, err = repo.ListCrossSpaceSyncRuns(ctx, observer, target.SpaceID, relation.ID, forward, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	for _, projectID := range []string{source.ID, target.ID} {
 		setWorkerProjectRecycled(t, ctx, db, owner, projectID, true)
 		consume(false)
@@ -405,9 +405,9 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	assertTarget(map[string]string{"receive-note": `"receiver edit"`})
 	consume(false)
-	publishNoteAccess := func(spaceID, fieldID string, restricted bool) store.SpaceRelease {
+	publishNoteAccess := func(spaceID, fieldID string, restricted bool) definitionVersion {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, owner, spaceID)
+		draft, err := spaceDefinitionDraft(ctx, repo, owner, spaceID)
 		must(t, err)
 		for i := range draft.Types[0].FieldBindings {
 			if draft.Types[0].FieldBindings[i].FieldID == fieldID {
@@ -419,35 +419,53 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 			}
 		}
 		t.Fatalf("missing field binding %s", fieldID)
-		return store.SpaceRelease{}
+		return definitionVersion{}
+	}
+	// A definition change takes effect when it is published to the source project.
+	adoptSource := func(version definitionVersion) {
+		t.Helper()
+		current, err := repo.Config(ctx, owner, source.ID)
+		must(t, err)
+		_, err = adoptDefinition(ctx, repo, owner, source.ID, current.Revision, version.Revision)
+		must(t, err)
 	}
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before definition restriction"`)})
 	oldDefinition := latest()
-	publishNoteAccess(source.SpaceID, "evidence", true)
+	adoptSource(publishNoteAccess(source.SpaceID, "evidence", true))
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited during definition restriction"`)})
 	if done := latest(); done.ID != oldDefinition.ID {
 		t.Fatalf("origin project with a still-public older configuration queued during publication restriction: %+v", done)
 	}
-	publishNoteAccess(source.SpaceID, "evidence", false)
+	adoptSource(publishNoteAccess(source.SpaceID, "evidence", false))
 	consume(true)
 	if done := latest(); done.ID != oldDefinition.ID || done.Status != "skipped" || done.Code != "definition_changed" {
 		t.Fatalf("restoring a source field replayed an older publication epoch: %+v", done)
 	}
+	// The target project's own definition decides whether its field can receive values.
 	closedTarget := publishNoteAccess(target.SpaceID, "receive-note", true)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, 1, closedTarget.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, target.ID, 1, closedTarget.Revision)
 	must(t, err)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"edited while the target field is restricted"`)})
+	if done := latest(); done.ID != oldDefinition.ID {
+		t.Fatalf("a restricted target field queued a sync job: %+v", done)
+	}
 	openTarget := publishNoteAccess(target.SpaceID, "receive-note", false)
-	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before target adoption"`)})
+	adopted, err = adoptDefinition(ctx, repo, owner, target.ID, adopted.Revision, openTarget.Revision)
+	must(t, err)
+	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before target change"`)})
 	oldTargetConfig := latest()
 	if oldTargetConfig.Status != "pending" || oldTargetConfig.ID == oldDefinition.ID {
-		t.Fatalf("expected a new job under the latest open publication: %+v", oldTargetConfig)
+		t.Fatalf("expected a new job under the open target definition: %+v", oldTargetConfig)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, adopted.Revision, openTarget.Revision)
+	adopted, err = adoptDefinition(ctx, repo, owner, target.ID, adopted.Revision, closedTarget.Revision)
 	must(t, err)
 	consume(true)
-	if done := latest(); done.ID != oldTargetConfig.ID || done.Status != "skipped" || done.Code != "definition_changed" {
-		t.Fatalf("adopting an open publication replayed a job made under older target ACL: %+v", done)
+	// Restricting the mapped target field leaves the queued job without a usable target definition.
+	if done := latest(); done.ID != oldTargetConfig.ID || done.Status != "skipped" || done.Code != "definition_unavailable" {
+		t.Fatalf("a target definition change replayed a job made under the earlier target ACL: %+v", done)
 	}
+	_, err = adoptDefinition(ctx, repo, owner, target.ID, adopted.Revision, openTarget.Revision)
+	must(t, err)
 	update(source.ID, &from, map[string]json.RawMessage{"evidence": json.RawMessage(`"queued before relation revocation"`)})
 	oldRelation := latest()
 	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, source.SpaceID, relation.ID, relation.Revision)

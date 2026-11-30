@@ -26,9 +26,8 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, home.ID, nodeFlowConfiguration())
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "收藏验证项目", SpaceID: home.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "收藏验证项目", SpaceID: home.ID}, release.Revision)
 	must(t, err)
 	access := store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
 	input := store.PanoramaViewInput{
@@ -106,7 +105,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		t.Fatalf("personal pin changed shared view revision: %d", updated.Revision)
 	}
 	var eventCount int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`, owner.TenantID, home.ID, view.ID).Scan(&eventCount))
 	if eventCount != 1 {
 		t.Fatalf("personal pins emitted shared configuration events: %d", eventCount)

@@ -59,7 +59,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "pending-task", Key: "pending-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
 		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "多种未填写排期", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "多种未填写排期", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{first, second, analyst, outsider} {
 		_, err = repo.SetSpaceMember(ctx, admin, space.ID, actor.MemberID, "member")

@@ -55,7 +55,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		Name: "按条件启用角色", TypeID: "issue", Context: "create", RequiredRoleIDs: []string{"qa"}})
 
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "业务线角色条件", SpaceID: source.ID, IndependentDefinitions: true, DraftOnly: true,
+		Name: "业务线角色条件", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
@@ -71,51 +71,13 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	if simulation.CreationIssue != nil || len(simulation.RoleDefinitions) != 2 {
 		t.Fatalf("simulation did not evaluate active roles against sample inputs: %+v", simulation)
 	}
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
 	must(t, err)
-	spaceDraft, err := repo.SpaceDraft(ctx, admin, target.ID)
+	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
+	roleID, fieldID := "qa", "switch"
 	must(t, err)
-	importInput := store.SpaceTemplateImportInput{
-		SourceTemplateID: template.ID, SourceTemplateRevision: published.Revision, ExpectedDraftRevision: spaceDraft.Revision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "issue"}, {Kind: "type", ID: "task"}},
-		Renames: []store.SpaceTemplateImportRename{
-			{SpaceDefinitionRef: store.SpaceDefinitionRef{Kind: "role", ID: "qa"}, TargetKey: "quality-owner", TargetName: "质量专员"},
-			{SpaceDefinitionRef: store.SpaceDefinitionRef{Kind: "field", ID: "switch"}, TargetKey: "review-needed", TargetName: "是否复核"},
-		},
-	}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, admin, target.ID, importInput)
-	must(t, err)
-	if !importPreview.CanImport {
-		t.Fatalf("role appearance policies could not import: %+v", importPreview)
-	}
-	var roleID, fieldID string
-	for _, item := range importPreview.Items {
-		switch {
-		case item.Kind == "role" && item.ID == "qa":
-			roleID = item.TargetID
-		case item.Kind == "field" && item.ID == "switch":
-			fieldID = item.TargetID
-		}
-	}
-	if roleID == "" || fieldID == "" || roleID == "qa" || fieldID == "switch" {
-		t.Fatalf("expected the target to remap both role and field: %+v", importPreview.Items)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, admin, target.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	for _, kind := range imported.Types {
-		if kind.ID == "issue" {
-			policy := kind.RoleAppearancePolicies[roleID]
-			if len(policy.Groups) != 1 || policy.Groups[0].BusinessLineKey != "review" ||
-				len(policy.Groups[0].Conditions) != 1 || policy.Groups[0].Conditions[0].FieldID != fieldID {
-				t.Fatalf("import lost portable routing or remapped condition: %+v", kind.RoleAppearancePolicies)
-			}
-		}
-	}
-
-	release, err := repo.PublishSpaceDraft(ctx, admin, target.ID, imported.Revision)
-	must(t, err)
-	input := store.CreateProjectInput{Name: "按条件参与项目", SpaceID: target.ID, SpaceReleaseRevision: release.Revision}
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	input := definitionProjectInput(t, repo, admin, "按条件参与项目", target.ID, release.Revision)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if routing := preview.Dependencies.BusinessLineRouting; !preview.CanCreate || routing == nil ||
 		!slices.ContainsFunc(routing.Bindings, func(binding store.ProjectCreationRoutingBinding) bool {
@@ -124,7 +86,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		t.Fatalf("the destination alias did not appear in project preview: %+v", preview)
 	}
 	input.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, input)
+	project, err := createProjectFromDefinition(ctx, repo, admin, input, release.Revision)
 	must(t, err)
 	for _, member := range []string{editor.MemberID, "zhou"} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member, "editor")
@@ -136,7 +98,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 		ID: "review-pack", Name: "质量复核工序", ParentTypeID: "issue",
 		Items: []store.TaskTemplateItem{{ID: "review-task", TypeID: "task", Title: "执行复核"}},
 	}}
-	cfg, err = repo.PublishConfig(ctx, admin, project.ID, cfg)
+	cfg, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(cfg))
 	must(t, err)
 
 	create := func(actor store.Principal, input store.CreateRecordInput, key string) (store.Record, error) {
@@ -213,7 +175,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	}
 	migration, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, upgrade)
 	must(t, err)
-	if migration.CanApply || !slices.ContainsFunc(migration.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if migration.CanApply || !slices.ContainsFunc(migration.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "invalid_workflow_migration_role_mapping"
 	}) {
 		t.Fatalf("workflow upgrade accepted a mapping into an inactive role: %+v", migration)

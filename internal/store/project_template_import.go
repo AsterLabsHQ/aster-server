@@ -20,7 +20,18 @@ type ProjectTemplateImportInput struct {
 	Renames                []SpaceTemplateImportRename `json:"renames,omitempty"`
 }
 
-type ProjectTemplateImportPreview = SpaceTemplateImportPreview
+// ProjectTemplateImportPreview plans copying selected components of another template version of
+// the same space into a template draft.
+type ProjectTemplateImportPreview struct {
+	SourceSpaceID          string                    `json:"sourceSpaceId"`
+	SourceTemplateID       string                    `json:"sourceTemplateId"`
+	SourceTemplateRevision int64                     `json:"sourceTemplateRevision"`
+	ExpectedDraftRevision  int64                     `json:"expectedDraftRevision"`
+	Items                  []SpaceTemplateImportItem `json:"items"`
+	CanImport              bool                      `json:"canImport"`
+	PreviewHash            string                    `json:"previewHash,omitempty"`
+	ValidationIssue        *ConfigurationIssue       `json:"validationIssue,omitempty"`
+}
 
 const projectTemplateComponentsImported = "space.project_template_components_imported"
 
@@ -65,18 +76,13 @@ func (s *Store) ImportProjectTemplate(ctx context.Context, actor Principal, temp
 			"templateId": draft.ID, "draftRevision": draft.DraftRevision, "sourceSpaceId": preview.SourceSpaceID,
 			"sourceTemplateId": preview.SourceTemplateID, "sourceTemplateRevision": preview.SourceTemplateRevision, "added": added,
 		}
-		if preview.SourceIndependentDefinitions {
-			data["sourceIndependentDefinitions"] = true
-		} else {
-			data["sourceSpaceReleaseRevision"] = preview.SourceSpaceReleaseRevision
-		}
-		if err := appendSpaceConfigEvent(ctx, tx, actor, draft.SpaceID, projectTemplateComponentsImported,
-			eventResource{Type: "project_template_draft", ID: draft.ID, Revision: draft.DraftRevision}, nil,
+		if err := appendSpaceEvent(ctx, tx, actor, draft.SpaceID, projectTemplateComponentsImported,
+			eventResource{Type: "project_template_draft", ID: draft.ID, Revision: draft.DraftRevision},
 			time.Now().UTC(), data, data); err != nil {
 			return ProjectTemplateDraft{}, err
 		}
 	}
-	contents, err := decodeProjectTemplateSnapshot(ctx, tx, actor.TenantID, draft.SpaceID, draft.SpaceReleaseRevision, draft.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	if err != nil {
 		return ProjectTemplateDraft{}, err
 	}
@@ -103,15 +109,9 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	if target.SpaceID == "" || !target.IndependentDefinitions {
-		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, invalid("template_source_scope_mismatch", "只能向空间内的独立模板草稿导入配置")
-	}
 	source, err := loadProjectTemplateRoot(ctx, tx, actor, input.SourceTemplateID, false, false)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
-	}
-	if source.SpaceID == "" {
-		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, invalid("template_source_scope_mismatch", "请选择同一组织内的已发布空间模板")
 	}
 	if _, err := requireSpaceAdminPair(ctx, tx, actor, source.SpaceID, target.SpaceID, write); err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
@@ -131,11 +131,11 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	sourceContents, err := decodeProjectTemplateSnapshot(ctx, tx, actor.TenantID, stored.SpaceID, stored.SpaceReleaseRevision, stored.snapshot)
+	sourceContents, err := decodeProjectTemplateSnapshot(stored.snapshot)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
-	targetContents, err := decodeProjectTemplateSnapshot(ctx, tx, actor.TenantID, draft.SpaceID, draft.SpaceReleaseRevision, draft.snapshot)
+	targetContents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	if err != nil {
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
@@ -144,10 +144,8 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 		return projectTemplateDraftState{}, ProjectTemplateImportPreview{}, err
 	}
 	preview := ProjectTemplateImportPreview{
-		SourceSpaceID: stored.SpaceID, SourceSpaceReleaseRevision: stored.SpaceReleaseRevision,
-		SourceTemplateID: stored.ID, SourceTemplateRevision: stored.Revision,
-		SourceIndependentDefinitions: stored.IndependentDefinitions,
-		ExpectedDraftRevision:        draft.DraftRevision, Items: items,
+		SourceSpaceID: stored.SpaceID, SourceTemplateID: stored.ID, SourceTemplateRevision: stored.Revision,
+		ExpectedDraftRevision: draft.DraftRevision, Items: items,
 	}
 	for _, item := range items {
 		if item.Action == "conflict" {
@@ -157,7 +155,7 @@ func prepareProjectTemplateImport(ctx context.Context, tx *sql.Tx, actor Princip
 	if len(projectTemplateImportAdded(items)) != 0 {
 		snapshot, err := validateProjectTemplateImport(ctx, tx, actor.TenantID, draft, targetContents, merged, items)
 		if issue, ok := templatePublicationProblem(err); ok {
-			preview.ValidationIssue = &SpaceTemplateImportIssue{Code: issue.Code, Message: issue.Message}
+			preview.ValidationIssue = &ConfigurationIssue{Code: issue.Code, Message: issue.Message}
 			return draft, preview, nil
 		}
 		if err != nil {
@@ -199,7 +197,7 @@ func validateProjectTemplateImport(ctx context.Context, tx *sql.Tx, tenantID str
 		return nil, err
 	}
 	if err := merged.applyDraftEdits(SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision,
-		SpaceConfiguration: &merged.release.Configuration, SharedViews: &merged.views,
+		SpaceConfiguration: &merged.definition, SharedViews: &merged.views,
 		AutomationTemplates: &merged.config.AutomationTemplates}); err != nil {
 		return nil, err
 	}
@@ -269,7 +267,7 @@ func projectTemplateImportIssues(ctx context.Context, tx *sql.Tx, tenantID, spac
 			unexpected = err
 		}
 	}
-	if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, spaceID, contents.release.Configuration, add); err != nil {
+	if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, spaceID, contents.definition, add); err != nil {
 		return nil, err
 	}
 	if err := collectProjectTemplateSectionIssues(ctx, tx, tenantID, spaceID, contents, add); err != nil {

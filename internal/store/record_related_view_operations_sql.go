@@ -59,8 +59,7 @@ func (query *relatedViewSQL) sourceFrom(source detailRelatedSource) (string, err
 	if cross := source.cross; cross != nil {
 		from := parameterizedCrossSpaceLinkReadFrom(query.member, crossSpaceLinkReadParameters{
 			tenant: "$1", project: query.bind(anchor.ProjectID), anchor: query.bind(anchor.ID),
-			template: query.bind(anchor.templateID), workflow: query.bind(anchor.flowKey),
-			definitionProject: query.bind(anchor.definitionProjectID), relation: query.bind(cross.selection.relationID),
+			workflow: query.bind(anchor.flowKey), relation: query.bind(cross.selection.relationID),
 			direction: query.bind(cross.selection.direction), peerTable: query.peerTable, linkTable: query.crossLinkTable,
 		})
 		clause, err := crossSpaceRelatedViewReadScope(cross.source, query.member, query.bind)

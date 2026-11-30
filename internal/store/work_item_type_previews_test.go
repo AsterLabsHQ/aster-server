@@ -7,23 +7,32 @@ import (
 )
 
 func TestTemplateSimulationRejectsDisabledTypeAndAutomaticTaskTarget(t *testing.T) {
-	contents := projectTemplateContents{config: ProjectConfig{
-		Types: []Type{
-			{ID: "parent", Fields: []Field{{ID: "path", Kind: "select", Options: []Option{{ID: "blocked"}, {ID: "ordinary"}}}}},
-			{ID: "disabled-child", Disabled: true},
-			{ID: "enabled-child"},
-		},
-		TaskTemplates: []TaskTemplate{
-			{ID: "fallback", Name: "默认工序", ParentTypeID: "parent", DefaultOnCreate: true,
-				Items: []TaskTemplateItem{{TypeID: "enabled-child"}}},
-			{ID: "enabled", Name: "较低优先工序", ParentTypeID: "parent",
-				CreateCondition: &TaskTemplateCreateCondition{FieldID: "path", OptionID: "blocked", Priority: 10},
-				Items:           []TaskTemplateItem{{TypeID: "enabled-child"}}},
-			{ID: "blocked", Name: "最高优先工序", ParentTypeID: "parent",
-				CreateCondition: &TaskTemplateCreateCondition{FieldID: "path", OptionID: "blocked", Priority: 1},
-				Items:           []TaskTemplateItem{{TypeID: "disabled-child"}}},
-		},
-	}}
+	flow := SpaceWorkflow{ID: "flow", Key: "flow", Name: "流程", InitialStatusID: "todo",
+		Statuses:    []WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"}},
+		Transitions: []SpaceWorkflowTransition{{From: "todo", To: "done"}}}
+	kind := func(id string, disabled bool, fields ...string) SpaceType {
+		bindings := make([]SpaceFieldBinding, 0, len(fields))
+		for _, field := range fields {
+			bindings = append(bindings, SpaceFieldBinding{FieldID: field})
+		}
+		return SpaceType{ID: id, Key: id, Name: id, Disabled: disabled, FieldBindings: bindings, RoleIDs: []string{},
+			WorkflowIDs: []string{flow.ID}, DefaultWorkflowID: flow.ID}
+	}
+	contents := templateContentsFromDefinition(t, SpaceConfiguration{
+		Fields: []SpaceField{{ID: "path", Key: "path", Name: "路径", Kind: "select",
+			Options: []Option{{ID: "blocked", Label: "阻断"}, {ID: "ordinary", Label: "普通"}}}},
+		Types:     []SpaceType{kind("parent", false, "path"), kind("disabled-child", true), kind("enabled-child", false)},
+		Workflows: []SpaceWorkflow{flow},
+	}, []TaskTemplate{
+		{ID: "fallback", Name: "默认工序", ParentTypeID: "parent", DefaultOnCreate: true,
+			Items: []TaskTemplateItem{{TypeID: "enabled-child"}}},
+		{ID: "enabled", Name: "较低优先工序", ParentTypeID: "parent",
+			CreateCondition: &TaskTemplateCreateCondition{FieldID: "path", OptionID: "blocked", Priority: 10},
+			Items:           []TaskTemplateItem{{TypeID: "enabled-child"}}},
+		{ID: "blocked", Name: "最高优先工序", ParentTypeID: "parent",
+			CreateCondition: &TaskTemplateCreateCondition{FieldID: "path", OptionID: "blocked", Priority: 1},
+			Items:           []TaskTemplateItem{{TypeID: "disabled-child"}}},
+	})
 	run := func(typeID, option string) TemplateSimulationResult {
 		t.Helper()
 		input := TemplateSimulationInput{DraftRevision: 1, TypeID: typeID}

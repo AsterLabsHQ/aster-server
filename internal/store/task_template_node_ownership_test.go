@@ -27,7 +27,7 @@ func TestTaskTemplateOwnerNodesPublication(t *testing.T) {
 				Items: []TaskTemplateItem{{ID: "review-item", Title: "准备评审材料", TypeID: "task", OwnerNodeID: tc.nodeID}}}
 			assertTaskTemplateNodeIssue(t, validateTaskTemplateCreateForms(definition, []TaskTemplate{template}), tc.code)
 			var issues []TemplatePublicationLocation
-			collectTemplateTaskIssues([]TaskTemplate{template}, types, nil, &definition, false, func(err error, location TemplatePublicationLocation) {
+			collectTemplateTaskIssues([]TaskTemplate{template}, types, nil, &definition, func(err error, location TemplatePublicationLocation) {
 				assertTaskTemplateNodeIssue(t, err, tc.code)
 				issues = append(issues, location)
 			})
@@ -36,9 +36,6 @@ func TestTaskTemplateOwnerNodesPublication(t *testing.T) {
 			}
 			if tc.code != "" && (len(issues) != 1 || issues[0].ID != template.ID || issues[0].ItemID != template.Items[0].ID) {
 				t.Fatalf("preflight did not locate the affected task item: %+v", issues)
-			}
-			if tc.nodeID != "" && tc.workflow == "" {
-				assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{template}, types, nil, true), "invalid_task_template_owner_node")
 			}
 		})
 	}

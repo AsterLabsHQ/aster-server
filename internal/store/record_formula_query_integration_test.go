@@ -48,9 +48,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 		Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}},
 	}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "公式筛选和排序验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "公式筛选和排序验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
 	must(t, err)
@@ -225,9 +224,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	changedQuery.Filter = leaf("score", "is_set", "")
 	_, err = repo.QueryRecords(ctx, reader, project.ID, changedQuery)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	sibling, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "公式查询游标隔离", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	sibling, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "公式查询游标隔离", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, sibling.ID, reader.MemberID, "editor")
 	must(t, err)
@@ -286,7 +284,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	checkPage(fresh, sameAmount[0])
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	staleConfig := paged
 	staleConfig.Cursor = fresh.NextCursor

@@ -28,7 +28,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	createDraft := func(spaceID, name string) store.Template {
 		t.Helper()
 		result, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-			SpaceID: spaceID, Name: name, DraftOnly: true, IndependentDefinitions: true,
+			SpaceID: spaceID, Name: name, DraftOnly: true,
 		})
 		must(t, err)
 		return result
@@ -79,7 +79,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: target.Name, SpaceConfiguration: &localDefinition, Modules: &unfinished,
 	})
 	must(t, err)
-	spaceBefore, err := repo.SpaceDraft(ctx, owner, targetSpace.ID)
+	spaceBefore, err := spaceDefinitionDraft(ctx, repo, owner, targetSpace.ID)
 	must(t, err)
 	input := store.ProjectTemplateImportInput{
 		SourceTemplateID: source.ID, SourceTemplateRevision: first.Revision, ExpectedDraftRevision: before.DraftRevision,
@@ -100,7 +100,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	again, err := repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
 	if !preview.CanImport || len(preview.PreviewHash) != 64 || preview.PreviewHash != again.PreviewHash ||
-		!preview.SourceIndependentDefinitions || preview.SourceTemplateRevision != first.Revision {
+		preview.SourceTemplateRevision != first.Revision {
 		t.Fatalf("expected stable, operable historic preview: %+v", preview)
 	}
 	unchanged, err := repo.TemplateDraft(ctx, owner, target.ID)
@@ -124,7 +124,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	foreignSpace, err := repo.CreateSpace(ctx, foreign, "其他租户空间")
 	must(t, err)
 	foreignTemplate, err := repo.CreateTemplate(ctx, foreign, store.CreateTemplateInput{
-		SpaceID: foreignSpace.ID, Name: "其他租户模板", DraftOnly: true, IndependentDefinitions: true,
+		SpaceID: foreignSpace.ID, Name: "其他租户模板", DraftOnly: true,
 	})
 	must(t, err)
 	_, err = repo.PublishTemplateDraft(ctx, foreign, foreignTemplate.ID, 1)
@@ -133,7 +133,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	foreignInput.SourceTemplateID = foreignTemplate.ID
 	_, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, foreignInput)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT reject_component_import
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_component_import
 		CHECK (event_type <> 'space.project_template_components_imported') NOT VALID`)
 	must(t, err)
 	if _, err := repo.ImportProjectTemplate(ctx, editor, target.ID, input, preview.PreviewHash); err == nil {
@@ -144,7 +144,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(unchanged, before) {
 		t.Fatal("outbox failure left a changed draft")
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT reject_component_import`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT reject_component_import`)
 	must(t, err)
 
 	type attempt struct {
@@ -168,7 +168,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	must(t, saved.err)
 	requireDomainError(t, stale.err, http.StatusConflict, "stale_template_draft")
 	result := saved.draft
-	if result.DraftRevision != before.DraftRevision+1 || result.SpaceConfiguration.Revision != result.DraftRevision ||
+	if result.DraftRevision != before.DraftRevision+1 || result.SpaceConfiguration.Revision != 0 ||
 		len(result.Configuration.Modules) != 2 || !reflect.DeepEqual(result.Configuration.Modules[0], unfinished[0]) ||
 		result.Configuration.Modules[1].Name != "缺陷导航" || len(result.SharedViews) != 1 ||
 		result.Configuration.Modules[1].DefaultViewID != result.SharedViews[0].SourceID ||
@@ -207,7 +207,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		t.Fatalf("existing incomplete draft hid a new publication blocker: %+v", blocked)
 	}
 	var events int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events a JOIN space_config_outbox o ON o.event_id = a.id
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events a JOIN space_event_outbox o ON o.event_id = a.id
 		WHERE a.tenant_id = $1 AND a.space_id = $2 AND a.event_type = 'space.project_template_components_imported'
 		AND o.event_type = a.event_type AND a.details = o.payload->'data' AND a.request_id = $3
 		AND a.details->>'sourceTemplateId' = $4 AND a.details->>'templateId' = $5`, owner.TenantID, targetSpace.ID,
@@ -238,7 +238,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if len(combined.SpaceConfiguration.Types) != 4 || combined.SpaceConfiguration.Types[3].FieldBindings[0].FieldID != priority.ID {
 		t.Fatalf("second source failed to reuse the common field: %+v", combined.SpaceConfiguration)
 	}
-	spaceAfter, err := repo.SpaceDraft(ctx, owner, targetSpace.ID)
+	spaceAfter, err := spaceDefinitionDraft(ctx, repo, owner, targetSpace.ID)
 	must(t, err)
 	if !reflect.DeepEqual(spaceAfter, spaceBefore) {
 		t.Fatal("template import modified the space definition draft")
@@ -251,11 +251,10 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	spaceRelease := publishAccessPolicyRelease(t, repo, owner, sourceSpace.ID, store.SpaceConfiguration{
 		Revision: 1, Fields: []store.SpaceField{definition.Fields[0]},
 	})
-	reference, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		SpaceID: sourceSpace.ID, Name: "引用空间版本的模板", DraftOnly: true, SpaceReleaseRevision: spaceRelease.Revision,
-	})
+	reference, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
+		SpaceID: sourceSpace.ID, Name: "引用空间版本的模板", DraftOnly: true}, spaceRelease.Revision)
 	must(t, err)
-	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, 1)
+	referenceRelease, err := repo.PublishTemplateDraft(ctx, owner, reference.ID, templateDraftRevision(t, repo, owner, reference.ID))
 	must(t, err)
 	input = store.ProjectTemplateImportInput{
 		SourceTemplateID: reference.ID, SourceTemplateRevision: referenceRelease.Revision, ExpectedDraftRevision: combined.DraftRevision,
@@ -263,13 +262,10 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}
 	preview, err = repo.PreviewProjectTemplateImport(ctx, editor, target.ID, input)
 	must(t, err)
-	if !preview.CanImport || preview.SourceIndependentDefinitions || preview.SourceSpaceReleaseRevision != spaceRelease.Revision ||
+	if !preview.CanImport ||
 		len(preview.Items) != 1 || preview.Items[0].Action != "reuse" || preview.Items[0].TargetID != priority.ID {
 		t.Fatalf("published reference template could not supply its fixed space definition: %+v", preview)
 	}
-	input.SourceTemplateID, input.SourceTemplateRevision, input.ExpectedDraftRevision = source.ID, first.Revision, 1
-	_, err = repo.PreviewProjectTemplateImport(ctx, editor, reference.ID, input)
-	requireDomainError(t, err, http.StatusBadRequest, "template_source_scope_mismatch")
 	_, err = repo.TemplateRelease(ctx, owner, target.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	combinedModules := combined.Configuration.Modules[1:]
@@ -285,7 +281,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	if config.DefinitionSource == nil || config.DefinitionSource.TemplateID != target.ID || len(config.Types) != 4 || len(config.Modules) != 1 {
+	if len(config.Types) != 4 || len(config.Modules) != 1 {
 		t.Fatalf("project did not adopt combined template: %+v", config)
 	}
 	if len(config.TaskTemplates) != 1 || config.TaskTemplates[0].CreateCondition == nil || *config.TaskTemplates[0].CreateCondition != *importedCondition {

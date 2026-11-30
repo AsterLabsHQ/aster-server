@@ -113,8 +113,8 @@ func TestNodeAssigneeDefaultsImportAndProjectBindings(t *testing.T) {
 		!slices.Equal(second.Rules[0].RoleIDs, []string{"new-role"}) || workflow.NodeFlow.Nodes[0].AssigneeDefaults.Rules[0].Conditions[0].FieldID != field.ID {
 		t.Fatalf("rewritten defaults = %+v, %+v", first, second)
 	}
-	release := SpaceRelease{Configuration: SpaceConfiguration{Workflows: []SpaceWorkflow{workflow}, Roles: []SpaceRole{{ID: "reviewer"}},
-		Types: []SpaceType{{RoleDefaultRules: []RoleDefaultRule{{RoleID: "reviewer", BindingKey: "shared"}}}}}}
+	release := SpaceConfiguration{Workflows: []SpaceWorkflow{workflow}, Roles: []SpaceRole{{ID: "reviewer"}},
+		Types: []SpaceType{{RoleDefaultRules: []RoleDefaultRule{{RoleID: "reviewer", BindingKey: "shared"}}}}}
 	if got := projectRoleDefaultKeyLimits(&release); !reflect.DeepEqual(got, map[string]int{"team": 50, "shared": 1}) {
 		t.Fatalf("project binding limits = %v", got)
 	}

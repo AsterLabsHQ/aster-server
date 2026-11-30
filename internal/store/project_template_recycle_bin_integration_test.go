@@ -23,7 +23,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
 	must(t, err)
 	tpl, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "Lifecycle template", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "Lifecycle template", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := sampleSpaceConfiguration()
@@ -34,7 +34,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	release, err := repo.PublishTemplateDraft(ctx, owner, tpl.ID, draft.DraftRevision)
 	must(t, err)
 	creation := store.CreateProjectInput{Name: "Adopted template", SpaceID: space.ID, TemplateID: tpl.ID, TemplateRevision: release.Revision}
-	project, err := repo.CreateProject(ctx, owner, creation)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, creation)
 	must(t, err)
 	if tpl.LifecycleRevision != 1 || draft.LifecycleRevision != 1 || release.LifecycleRevision != 1 {
 		t.Fatalf("authoring changed lifecycle revision: %+v / %+v / %+v", tpl, draft.Template, release.Template)
@@ -49,43 +49,9 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	otherSpace, err := repo.CreateSpace(ctx, owner, "Linked template scope")
 	must(t, err)
 	definition.Revision = 1
-	otherDraft, err := repo.SaveSpaceDraft(ctx, owner, otherSpace.ID, definition)
+	otherDraft, err := saveSpaceDefinitionDraft(ctx, repo, owner, otherSpace.ID, definition)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, owner, otherSpace.ID, otherDraft.Revision)
-	must(t, err)
-	relationInput := store.CreateCrossSpaceRelationInput{
-		Name: "Delivery", ReverseName: "Requirement",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: otherSpace.ID, TypeID: "requirement"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TemplateID: tpl.ID, TypeID: "bug"},
-	}
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, otherSpace.ID, relationInput)
-	must(t, err)
-	_, err = repo.DeleteTemplate(ctx, owner, tpl.ID, 1)
-	requireDomainError(t, err, http.StatusConflict, "template_has_live_dependencies")
-	active, err := repo.AcceptCrossSpaceRelation(ctx, owner, space.ID, relation.ID, relation.Revision)
-	must(t, err)
-	_, err = repo.DeleteTemplate(ctx, owner, tpl.ID, 1)
-	requireDomainError(t, err, http.StatusConflict, "template_has_live_dependencies")
-	_, err = repo.RevokeCrossSpaceRelation(ctx, owner, otherSpace.ID, active.ID, active.Revision)
-	must(t, err)
-	syncSpace, err := repo.CreateSpace(ctx, owner, "Template sync recipient")
-	must(t, err)
-	syncDraft, err := repo.SpaceDraft(ctx, owner, syncSpace.ID)
-	must(t, err)
-	importInput := store.SpaceTemplateImportInput{SourceTemplateID: tpl.ID, SourceTemplateRevision: release.Revision,
-		ExpectedDraftRevision: syncDraft.Revision, Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "bug"}}, FollowSource: true}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, owner, syncSpace.ID, importInput)
-	must(t, err)
-	_, err = repo.ImportSpaceTemplate(ctx, owner, syncSpace.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	links, err := repo.SpaceTemplateSyncLinks(ctx, owner, syncSpace.ID)
-	must(t, err)
-	if len(links) != 1 {
-		t.Fatalf("expected a live link to the template: %+v", links)
-	}
-	_, err = repo.DeleteTemplate(ctx, owner, tpl.ID, 1)
-	requireDomainError(t, err, http.StatusConflict, "template_has_live_dependencies")
-	_, err = repo.DetachSpaceTemplateSyncLink(ctx, owner, syncSpace.ID, links[0].ID)
+	_, err = publishSpaceDefinition(ctx, repo, owner, otherSpace.ID, otherDraft.Revision)
 	must(t, err)
 
 	deleted, err := repo.DeleteTemplate(ctx, owner, tpl.ID, tpl.LifecycleRevision)
@@ -105,39 +71,29 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.TemplateRelease(ctx, owner, tpl.ID, release.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, owner, creation)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, creation)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.PreviewTemplateSpaceCopy(ctx, owner, tpl.ID, release.Revision, store.TemplateSpaceCopyInput{Name: "Deleted source"})
-	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.PreviewSpaceTemplateImport(ctx, owner, syncSpace.ID, importInput)
-	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	links, err = repo.SpaceTemplateSyncLinks(ctx, owner, syncSpace.ID)
-	must(t, err)
-	if len(links) != 1 || links[0].Status != "detached" {
-		t.Fatalf("detached provenance was removed with the source template: %+v", links)
-	}
 	_, err = repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
 		Name: "Rejected derivation", SpaceID: space.ID, DraftOnly: true, SourceTemplateID: tpl.ID, SourceTemplateRevision: release.Revision,
 	})
 	requireDomainError(t, err, http.StatusNotFound, "template_release_not_found")
-	_, err = repo.CreateCrossSpaceRelation(ctx, owner, otherSpace.ID, relationInput)
-	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_definition_not_found")
 	workspace, err := repo.Workspace(ctx, owner, project.ID)
 	must(t, err)
 	if len(workspace.Types) != len(definition.Types) {
 		t.Fatalf("existing project lost its pinned definitions: %+v", workspace.Types)
 	}
 
-	_, err = db.ExecContext(ctx, `INSERT INTO project_templates (tenant_id, id, name, created_by_member_id, snapshot)
-		VALUES ($1, 'unscoped-recycle', 'Unscoped template', $2, '{}')`, owner.TenantID, owner.MemberID)
+	second, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "Second template", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
-	_, err = repo.DeleteTemplate(ctx, member, "unscoped-recycle", 1)
-	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.DeleteTemplate(ctx, owner, "unscoped-recycle", 1)
+	_, err = repo.DeleteTemplate(ctx, member, second.ID, second.LifecycleRevision)
+	if err == nil {
+		t.Fatal("a member without template management deleted a template")
+	}
+	_, err = repo.DeleteTemplate(ctx, owner, second.ID, second.LifecycleRevision)
 	must(t, err)
 	bin, err := repo.TemplateRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1})
 	must(t, err)
-	if len(bin.Items) != 1 || bin.Items[0].ID != "unscoped-recycle" || bin.NextCursor == "" {
+	if len(bin.Items) != 1 || bin.Items[0].ID != second.ID || bin.NextCursor == "" {
 		t.Fatalf("bad first bin page: %+v", bin)
 	}
 	bin, err = repo.TemplateRecycleBin(ctx, owner, store.RecordPageQuery{Limit: 1, Cursor: bin.NextCursor})
@@ -167,7 +123,7 @@ func TestProjectTemplateRecycleBinOnPostgres(t *testing.T) {
 	var audit, events int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM project_template_lifecycle_audit WHERE (tenant_id, template_id, actor_member_id, request_id)=($1,$2,$3,$4)`,
 		owner.TenantID, tpl.ID, owner.MemberID, owner.RequestID).Scan(&audit))
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox WHERE (tenant_id, space_id)=($1,$2)
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox WHERE (tenant_id, space_id)=($1,$2)
 		AND event_type IN ('space.project_template_deleted', 'space.project_template_restored')
 		AND payload->'resource'->>'type'='project_template_lifecycle' AND payload->'resource'->>'id'=$3`, owner.TenantID, space.ID, tpl.ID).Scan(&events))
 	if audit != 2 || events != 2 {

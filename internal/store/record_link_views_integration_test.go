@@ -56,7 +56,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "关系布局验证", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关系布局验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{reviewer, viewer} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
@@ -122,7 +122,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		t.Fatalf("ordinary relation query changed its projection: %+v", ordinary)
 	}
 
-	next, err := repo.SpaceDraft(ctx, admin, space.ID)
+	next, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	next.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].Columns = []store.SpaceRelatedViewColumn{{Kind: "title"}, {Kind: "status"}}
 	next.Workflows[0].Statuses[0].Name = "新版待检"
@@ -133,7 +133,7 @@ func TestRecordDetailRelatedViewsOnPostgres(t *testing.T) {
 		string(stillFirst.Items[0].Record.Values["customer-summary"]) != `"公开"` || stillFirst.NextCursor != "" {
 		t.Fatalf("an unadopted release changed the cursor or projection: %+v", stillFirst)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, first.ConfigRevision, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, first.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	_, err = repo.ListRecordLinks(ctx, viewer, project.ID, anchor.ID, store.RecordLinkQueryInput{ViewID: viewID, SourceID: sourceID, Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

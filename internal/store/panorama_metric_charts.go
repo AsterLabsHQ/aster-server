@@ -384,5 +384,5 @@ func appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Princ
 	}
 	resource := eventResource{Type: "panorama_metric_chart", ID: chart.ID, Revision: chart.Revision}
 	data := map[string]any{"chartId": chart.ID, "viewId": view.ID, "revision": chart.Revision}
-	return appendSpaceConfigEvent(ctx, tx, actor, view.SpaceID, eventType, resource, nil, time.Now().UTC(), data, data)
+	return appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
 }

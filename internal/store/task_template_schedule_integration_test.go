@@ -14,7 +14,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "基准工期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "基准工期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -24,7 +24,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 		{ID: "build", TypeID: "task", Title: "实施", DurationWorkdays: &durationV1},
 		{ID: "document", TypeID: "task", Title: "文档"},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	create := func(input store.CreateRecordInput) store.Record {
 		t.Helper()
@@ -46,7 +46,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 
 	config.TaskTemplates[0].Items[0].DurationWorkdays = &durationV2
 	config.TaskTemplates[0].DefaultOnCreate = true
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	next := create(store.CreateRecordInput{TypeID: "requirement", Title: "默认套用"})
 	if next.TaskTemplateApplication == nil || len(next.TaskTemplateApplication.TaskIDs) != 2 {
@@ -104,7 +104,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, inputCalendar)
 	must(t, err)
 
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作日排期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作日排期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -115,7 +115,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		{ID: "docs", TypeID: "task", Title: "文档", DependsOn: []string{"build"}},
 		{ID: "build", TypeID: "task", Title: "开发", DurationWorkdays: &duration, EstimateMinutes: &estimate},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "研发计划"}, "")
@@ -218,7 +218,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 
 	snapshot, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{ProjectID: project.ID, Name: "计划模板"})
 	must(t, err)
-	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "复制计划", TemplateID: snapshot.ID})
+	clone, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "复制计划", SpaceID: project.SpaceID, TemplateID: snapshot.ID})
 	must(t, err)
 	copied, err := repo.TaskTemplateCatalog(ctx, admin, clone.ID)
 	must(t, err)
@@ -242,7 +242,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "逐条配置工序排期", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "逐条配置工序排期", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -253,7 +253,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 			DependsOn: []string{"build"}, ScheduleExcludedPredecessorIDs: []string{"build"}},
 		{ID: "test", TypeID: "task", Title: "测试", DependsOn: []string{"build"}},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
 	create := func(title string, options *store.CreateRecordTaskTemplateInput, key string) store.Record {
@@ -335,7 +335,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	assertGenerated(created.ID, created.TaskTemplateApplication.TaskIDs, backward.Items)
 
 	config.TaskTemplates[0].Items[1].ScheduleExcludedPredecessorIDs = nil
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.ApplyTaskTemplate(ctx, admin, project.ID, pending.ID, templateID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")

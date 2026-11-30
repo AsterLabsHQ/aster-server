@@ -94,7 +94,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付物状态联动项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物状态联动项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -313,7 +313,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		act(t, source, "prepare", "confirm", "")
 		live := flow(t, source)
 		template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-			Name: "并行交付模拟", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true,
+			Name: "并行交付模拟", SpaceID: space.ID, DraftOnly: true,
 		})
 		must(t, err)
 		draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
@@ -361,7 +361,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 		must(t, err)
 		config.Revision = 1
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-		item, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		item, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return item
 	}
@@ -385,8 +385,8 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "外部交付前置", ReverseName: "依赖来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{flowID}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)

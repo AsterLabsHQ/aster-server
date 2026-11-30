@@ -57,14 +57,6 @@ func keepModulesForTypes(modules []Module, types []Type) []Module {
 	return result
 }
 
-func defaultModulesForTypes(types []Type) []Module {
-	result := make([]Module, 0, len(types))
-	for _, kind := range types {
-		result = append(result, Module{ID: kind.ID, TypeID: kind.ID, Name: kind.Name})
-	}
-	return result
-}
-
 func loadProjectModules(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]Module, error) {
 	return queryRows(ctx, tx, func(row scanner) (Module, error) {
 		var module Module

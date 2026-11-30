@@ -73,7 +73,7 @@ func visitSpaceTaskResourceIssues(config SpaceConfiguration, visit spacePublicat
 				bound.Fields = append(bound.Fields, binding.asProjectField(field))
 			}
 		}
-		if err := validateTaskTemplateValues(bound, TaskTemplateItem{Values: resource.Values, InputFieldIDs: resource.InputFieldIDs}, false); err != nil &&
+		if err := validateTaskTemplateValues(bound, TaskTemplateItem{Values: resource.Values, InputFieldIDs: resource.InputFieldIDs}); err != nil &&
 			visit(err, location) {
 			return true
 		}
@@ -158,20 +158,6 @@ func materializeTaskTemplateResources(templates []TaskTemplate, definition *Spac
 		return result, nil
 	}
 	return templates, nil
-}
-
-// Linked fields are derived from the adopted definition. A resource revision
-// does not count as a local edit to one of the task templates that uses it.
-func taskTemplatesForUpgradeMerge(templates []TaskTemplate) []TaskTemplate {
-	result := slices.Clone(templates)
-	for i := range result {
-		items := slices.Clone(result[i].Items)
-		for j := range items {
-			stripLinkedTaskResourceFields(&items[j])
-		}
-		result[i].Items = items
-	}
-	return result
 }
 
 func stripLinkedTaskResourceFields(item *TaskTemplateItem) {

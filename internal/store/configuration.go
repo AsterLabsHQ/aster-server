@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 )
 
 func requireConfigAdmin(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (int64, error) {
@@ -43,17 +42,13 @@ func readConfig(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rev
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	var releaseRevision, templateRevision, projectDefinitionRevision int64
-	var templateID string
 	var automationTemplates []AutomationTemplate
 	var numberSeries []RecordNumberSeries
 	if revision > 0 {
 		var automationJSON, numberSeriesJSON []byte
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(space_release_revision, 0), COALESCE(definition_template_id, ''),
-			COALESCE(definition_template_revision, 0), COALESCE(definition_project_revision, 0),
-			snapshot->'automationTemplates', snapshot->'recordNumberSeries' FROM project_config_revisions
+		if err := tx.QueryRowContext(ctx, `SELECT snapshot->'automationTemplates', snapshot->'recordNumberSeries' FROM project_config_revisions
 			WHERE tenant_id = $1 AND project_id = $2 AND revision = $3`, tenantID, projectID, revision).
-			Scan(&releaseRevision, &templateID, &templateRevision, &projectDefinitionRevision, &automationJSON, &numberSeriesJSON); err != nil {
+			Scan(&automationJSON, &numberSeriesJSON); err != nil {
 			return ProjectConfig{}, err
 		}
 		if len(automationJSON) > 0 {
@@ -67,12 +62,7 @@ func readConfig(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rev
 			}
 		}
 	}
-	source := templateDefinitionSource(templateID, templateRevision)
-	if projectDefinitionRevision > 0 {
-		source = projectDefinitionSource(projectID, projectDefinitionRevision)
-	}
-	return ProjectConfig{Revision: revision, SpaceReleaseRevision: releaseRevision, DefinitionSource: source,
-		Types: types, Modules: modules, Relations: relations, TaskTemplates: taskTemplates, AutomationTemplates: automationTemplates,
+	return ProjectConfig{Revision: revision, Types: types, Modules: modules, Relations: relations, TaskTemplates: taskTemplates, AutomationTemplates: automationTemplates,
 		RecordNumberSeries: numberSeries}, nil
 }
 
@@ -93,7 +83,18 @@ func (s *Store) Config(ctx context.Context, principal Principal, projectID strin
 	return result, tx.Commit()
 }
 
-func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectID string, input ProjectConfig) (ProjectConfig, error) {
+// ProjectContentInput is the project content edited directly on a project: everything in its
+// configuration except the definition, which changes only through definition drafts. A nil
+// section keeps the current one.
+type ProjectContentInput struct {
+	Revision            int64                `json:"revision"`
+	Modules             []Module             `json:"modules,omitempty"`
+	TaskTemplates       []TaskTemplate       `json:"taskTemplates,omitempty"`
+	AutomationTemplates []AutomationTemplate `json:"automationTemplates,omitempty"`
+	RecordNumberSeries  []RecordNumberSeries `json:"recordNumberSeries,omitempty"`
+}
+
+func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectID string, input ProjectContentInput) (ProjectConfig, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ProjectConfig{}, err
@@ -110,86 +111,54 @@ func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectI
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	if input.TaskTemplates == nil {
-		input.TaskTemplates = previous.TaskTemplates
-	}
-	if input.AutomationTemplates == nil {
-		input.AutomationTemplates = previous.AutomationTemplates
-	}
-	if input.RecordNumberSeries == nil {
-		input.RecordNumberSeries = previous.RecordNumberSeries
-	}
-	if input.Modules == nil {
-		input.Modules = keepModulesForTypes(previous.Modules, input.Types)
-	}
-	oldTypes := indexBy(previous.Types, func(kind Type) string { return kind.ID })
-	for index := range input.Types {
-		kind := &input.Types[index]
-		previousKind := oldTypes[kind.ID]
-		if kind.Workflow == nil {
-			kind.Workflow = previousKind.Workflow
-		}
-		if kind.WorkTimeTracking == "" {
-			kind.WorkTimeTracking = previousKind.WorkTimeTracking
-		}
-		if input.TypeAvailabilitySpecified != nil && !input.TypeAvailabilitySpecified[index] {
-			kind.Disabled = previousKind.Disabled
-		}
-	}
-	input.TypeAvailabilitySpecified = nil
-	if err := checkManagedProjectConfig(previous, input); err != nil {
-		return ProjectConfig{}, err
-	}
-	input.SpaceReleaseRevision = previous.SpaceReleaseRevision
-	input.DefinitionSource = previous.DefinitionSource
-	var definition *SpaceConfiguration
-	if input.managedDefinitions() && (len(input.TaskTemplates) != 0 || len(input.AutomationTemplates) != 0 ||
-		projectConfigUsesFormulaRollups(previous) || slices.ContainsFunc(input.Types, func(kind Type) bool { return kind.OverallSchedule != nil })) {
-		release, err := loadAdoptedSpaceRelease(ctx, tx, principal.TenantID, projectID, revision)
-		if err != nil {
-			return ProjectConfig{}, err
-		}
-		if release == nil {
-			return ProjectConfig{}, missing("space_release_not_found", "项目采用的空间发布版本不存在")
-		}
-		definition = &release.Configuration
-	}
-	input.TaskTemplates, err = materializeTaskTemplateResources(input.TaskTemplates, definition, true)
+	definition, err := loadProjectDefinition(ctx, tx, principal.TenantID, projectID, revision)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	input, err = normalizeConfigWithCatalog(input, input.managedDefinitions(), definition)
+	next := previous
+	if input.Modules != nil {
+		next.Modules = input.Modules
+	}
+	if input.TaskTemplates != nil {
+		next.TaskTemplates = input.TaskTemplates
+	}
+	if input.AutomationTemplates != nil {
+		next.AutomationTemplates = input.AutomationTemplates
+	}
+	if input.RecordNumberSeries != nil {
+		next.RecordNumberSeries = input.RecordNumberSeries
+	}
+	next.TaskTemplates, err = materializeTaskTemplateResources(next.TaskTemplates, &definition, true)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	if definition != nil {
-		if err := validateTaskTemplateCreateForms(*definition, input.TaskTemplates); err != nil {
-			return ProjectConfig{}, err
-		}
+	next, err = normalizeConfigWithCatalog(next, &definition)
+	if err != nil {
+		return ProjectConfig{}, err
 	}
-	if err := validateAutomationTemplates(input.AutomationTemplates, input.Types, definition); err != nil {
+	if err := validateTaskTemplateCreateForms(definition, next.TaskTemplates); err != nil {
+		return ProjectConfig{}, err
+	}
+	if err := validateAutomationTemplates(next.AutomationTemplates, next.Types, &definition); err != nil {
 		return ProjectConfig{}, err
 	}
 	scope := configScope{tx: tx, tenant: principal.TenantID, project: projectID}
-	if err := scope.checkCompatibility(ctx, previous, input); err != nil {
+	if err := scope.checkModuleDefaultViews(ctx, previous, next); err != nil {
 		return ProjectConfig{}, err
 	}
-	if err := scope.checkModuleDefaultViews(ctx, previous, input); err != nil {
-		return ProjectConfig{}, err
-	}
-	input.Revision++
-	if err := scope.persist(ctx, previous, input); err != nil {
+	next.Revision++
+	if err := scope.persist(ctx, previous, next, definition, definitionPublication{}); err != nil {
 		return ProjectConfig{}, err
 	}
 	if err := appendEvent(ctx, tx, principal, projectID, "project.config_published",
-		eventResource{Type: "project_config", ID: projectID, Revision: input.Revision},
-		map[string]int64{"revision": input.Revision}); err != nil {
+		eventResource{Type: "project_config", ID: projectID, Revision: next.Revision},
+		map[string]int64{"revision": next.Revision}); err != nil {
 		return ProjectConfig{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return ProjectConfig{}, err
 	}
-	return input, nil
+	return next, nil
 }
 
 func requireTenantMember(ctx context.Context, tx *sql.Tx, principal Principal) error {
@@ -215,10 +184,9 @@ func (s *Store) Templates(ctx context.Context, principal Principal) ([]Template,
 	result := builtinTemplates()
 	custom, err := queryRows(ctx, tx, func(row scanner) (Template, error) {
 		var item Template
-		err := row.Scan(&item.ID, &item.Name, &item.Description, &item.SpaceID, &item.SpaceReleaseRevision, &item.Revision, &item.IndependentDefinitions, &item.LifecycleRevision)
+		err := row.Scan(&item.ID, &item.Name, &item.Description, &item.SpaceID, &item.Revision, &item.LifecycleRevision)
 		return item, err
-	}, `SELECT t.id, published.name, published.description, COALESCE(published.space_id, ''),
-			COALESCE(published.space_release_revision, 0), published.revision, published.owns_definition, t.lifecycle_revision
+	}, `SELECT t.id, published.name, published.description, published.space_id, published.revision, t.lifecycle_revision
 		FROM project_templates t JOIN project_template_revisions published
 			ON (published.tenant_id, published.template_id, published.revision) = (t.tenant_id, t.id, t.current_revision)
 		WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND `+templateHomeActiveSQL+` AND (`+templateVisibleToMember+`)
@@ -260,12 +228,10 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		if input.PreviewHash == "" {
 			return Project{}, invalid("project_creation_cross_project_date_rule_bindings_preview_required", "使用日期规则绑定建项时须重新预检并提交摘要")
 		}
-		// Keep the seed-space authorization ahead of peer checks without taking a
+		// Keep the space authorization ahead of peer checks without taking a
 		// space lock before the peer project locks.
-		if input.SpaceID != "" {
-			if _, err := requireSpaceAdmin(ctx, tx, principal, input.SpaceID, false); err != nil {
-				return Project{}, err
-			}
+		if _, err := spaceAccess(ctx, tx, principal, input.SpaceID, false); err != nil {
+			return Project{}, err
 		}
 		if err := lockProjectCrossProjectDateRuleBindingProjects(ctx, tx, principal, "", input.CrossProjectDateRuleBindings); err != nil {
 			if isProjectCrossProjectDateRuleBindingUnavailable(err) {
@@ -307,18 +273,9 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	if plan.templateRevision > 0 {
 		result.TemplateID, result.TemplateRevision = input.TemplateID, plan.templateRevision
 	}
-	if result.SpaceID == "" {
-		result.SpaceID = result.ID
-		if err := insertSpace(ctx, tx, principal, result.SpaceID, result.Name); err != nil {
-			return Project{}, err
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (tenant_id, id, name, space_id, template_id, template_revision)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6::bigint, 0))`,
 		principal.TenantID, result.ID, result.Name, result.SpaceID, result.TemplateID, result.TemplateRevision); err != nil {
-		return Project{}, err
-	}
-	if err := persistProjectGroupMappings(ctx, tx, principal.TenantID, result.ID, input.GroupMappings); err != nil {
 		return Project{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_members (tenant_id, project_id, member_id, role)
@@ -333,16 +290,11 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	for i := range config.Modules {
 		config.Modules[i].DefaultViewID = viewIDs[config.Modules[i].DefaultViewID]
 	}
-	if err := scope.persist(ctx, ProjectConfig{}, config); err != nil {
+	if err := scope.persist(ctx, ProjectConfig{}, config, *plan.definition, definitionPublication{}); err != nil {
 		return Project{}, err
 	}
 	if err := scope.checkModuleDefaultViews(ctx, ProjectConfig{}, config); err != nil {
 		return Project{}, err
-	}
-	if plan.templateRevision > 0 && config.managedDefinitions() {
-		if err := recordProjectTemplateUpgradeCreation(ctx, tx, principal, result, input.TemplateParts, viewIDs, config.Modules); err != nil {
-			return Project{}, err
-		}
 	}
 	createdData := map[string]any{"spaceId": result.SpaceID}
 	var mappedGroups int
@@ -356,9 +308,6 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	}
 	if input.IncludeSampleData {
 		createdData["includeSampleData"] = true
-	}
-	if config.SpaceReleaseRevision > 0 {
-		createdData["spaceReleaseRevision"] = config.SpaceReleaseRevision
 	}
 	if input.TemplateID != "" {
 		createdData["templateId"] = input.TemplateID
@@ -375,11 +324,6 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	}
 	if len(input.CrossProjectDateRuleBindings) > 0 {
 		if err := persistProjectCrossProjectDateRuleBindings(ctx, tx, principal, result.ID, 1, input.CrossProjectDateRuleBindings); err != nil {
-			return Project{}, err
-		}
-	}
-	if config.SpaceReleaseRevision > 0 {
-		if err := appendProjectSpaceReleaseAdopted(ctx, tx, principal, result.ID, result.SpaceID, config, 0); err != nil {
 			return Project{}, err
 		}
 	}
@@ -401,73 +345,44 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	return result, nil
 }
 
-const templateVisibleToMember = `t.space_id IS NULL OR EXISTS (SELECT 1 FROM space_effective_members m
+const templateVisibleToMember = `EXISTS (SELECT 1 FROM space_effective_members m
 	WHERE (m.tenant_id, m.space_id, m.member_id) = (t.tenant_id, t.space_id, $2))`
 
-const templateHomeActiveSQL = `(t.space_id IS NULL OR EXISTS (SELECT 1 FROM active_spaces home
-	WHERE (home.tenant_id, home.id) = (t.tenant_id, t.space_id)))`
+const templateHomeActiveSQL = `EXISTS (SELECT 1 FROM active_spaces home
+	WHERE (home.tenant_id, home.id) = (t.tenant_id, t.space_id))`
 
-type releaseProjectTemplateSnapshot struct {
-	Modules             []Module               `json:"modules"`
-	TaskTemplates       []TaskTemplate         `json:"taskTemplates,omitempty"`
-	AutomationTemplates []AutomationTemplate   `json:"automationTemplates,omitempty"`
-	RecordNumberSeries  []RecordNumberSeries   `json:"recordNumberSeries,omitzero"`
-	SharedViews         []templateViewSnapshot `json:"sharedViews,omitempty"`
-	Definition          *SpaceConfiguration    `json:"definition,omitempty"`
-}
-
+// projectTemplateSource is the template version a new project copies; revision is zero for a
+// built-in template.
 type projectTemplateSource struct {
-	config         ProjectConfig
-	sharedViews    []templateViewSnapshot
-	customRevision int64
-	definition     *SpaceConfiguration
+	contents projectTemplateContents
+	revision int64
 }
 
 func loadProjectTemplate(ctx context.Context, tx *sql.Tx, principal Principal, input CreateProjectInput) (projectTemplateSource, error) {
 	if builtin, ok := findBuiltinProjectTemplate(input.TemplateID); ok {
-		return projectTemplateSource{config: builtin.projectConfig()}, nil
+		contents, err := builtin.contents()
+		return projectTemplateSource{contents: contents}, err
 	}
 	var raw []byte
 	var spaceID string
-	var releaseRevision, templateRevision int64
-	err := tx.QueryRowContext(ctx, `SELECT published.snapshot, COALESCE(published.space_id, ''),
-			COALESCE(published.space_release_revision, 0), published.revision
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT published.snapshot, published.space_id, published.revision
 		FROM project_templates t JOIN project_template_revisions published
 			ON (published.tenant_id, published.template_id, published.revision) =
 				(t.tenant_id, t.id, COALESCE(NULLIF($4::bigint, 0), t.current_revision))
 		WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND `+templateHomeActiveSQL+` AND (`+templateVisibleToMember+`)
 		AND t.id = $3 AND t.current_revision IS NOT NULL`,
 		principal.TenantID, principal.MemberID, input.TemplateID, input.TemplateRevision).
-		Scan(&raw, &spaceID, &releaseRevision, &templateRevision)
+		Scan(&raw, &spaceID, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return projectTemplateSource{}, missing("template_not_found", "模板版本不存在或无法访问")
 	}
 	if err != nil {
 		return projectTemplateSource{}, err
 	}
-	if spaceID != "" {
-		if input.SpaceID == "" {
-			return projectTemplateSource{}, invalid("space_template_requires_space", "使用空间项目模板时请选择该模板所属空间")
-		}
-		if input.SpaceID != spaceID {
-			return projectTemplateSource{}, invalid("space_template_scope_mismatch", "空间项目模板只能在其所属空间内使用")
-		}
+	if input.SpaceID != spaceID {
+		return projectTemplateSource{}, invalid("space_template_scope_mismatch", "空间项目模板只能在其所属空间内使用")
 	}
-	contents, err := decodeProjectTemplateSnapshot(ctx, tx, principal.TenantID, spaceID, releaseRevision, raw)
-	if err != nil {
-		return projectTemplateSource{}, err
-	}
-	if contents.independent {
-		contents.config.DefinitionSource = templateDefinitionSource(input.TemplateID, templateRevision)
-	}
-	if contents.release != nil && includesProjectTemplatePart(input.TemplateParts, templatePartTaskTemplates) {
-		if err := validateTaskTemplateCreateForms(contents.release.Configuration, contents.config.TaskTemplates); err != nil {
-			return projectTemplateSource{}, err
-		}
-	}
-	var definition *SpaceConfiguration
-	if contents.release != nil {
-		definition = &contents.release.Configuration
-	}
-	return projectTemplateSource{config: contents.config, sharedViews: contents.views, customRevision: templateRevision, definition: definition}, nil
+	contents, err := decodeProjectTemplateSnapshot(raw)
+	return projectTemplateSource{contents: contents, revision: revision}, err
 }

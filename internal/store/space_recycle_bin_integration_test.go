@@ -20,7 +20,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := otherTenantAdmin(t, db)
 	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, tenantAdmin.MemberID))
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "空间回收待验证", TemplateID: "software"})
 	must(t, err)
 	spaceID := project.SpaceID
 	_, err = repo.SetSpaceMember(ctx, owner, spaceID, spaceAdmin.MemberID, "admin")
@@ -59,7 +59,7 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 		IF NEW.event_type='space.deleted' THEN RAISE EXCEPTION 'simulated space outbox failure'; END IF;
 		RETURN NEW;
 	END $$;
-	CREATE TRIGGER fail_space_recycle_outbox BEFORE INSERT ON space_config_outbox
+	CREATE TRIGGER fail_space_recycle_outbox BEFORE INSERT ON space_event_outbox
 	FOR EACH ROW EXECUTE FUNCTION fail_space_recycle_outbox()`)
 	must(t, err)
 	if _, err := repo.DeleteSpace(ctx, spaceAdmin, spaceID, input); err == nil {
@@ -72,13 +72,13 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 	}
 	var auditCount, outboxCount int
 	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM space_config_audit_events WHERE (tenant_id,space_id,event_type)=($1,$2,'space.deleted')),
-		(SELECT count(*) FROM space_config_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,'space.deleted'))`,
+		(SELECT count(*) FROM space_audit_events WHERE (tenant_id,space_id,event_type)=($1,$2,'space.deleted')),
+		(SELECT count(*) FROM space_event_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,'space.deleted'))`,
 		owner.TenantID, spaceID).Scan(&auditCount, &outboxCount))
 	if auditCount != 0 || outboxCount != 0 {
 		t.Fatalf("failed transaction leaked audit or outbox records: %d/%d", auditCount, outboxCount)
 	}
-	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_space_recycle_outbox ON space_config_outbox`)
+	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_space_recycle_outbox ON space_event_outbox`)
 	must(t, err)
 	deleted, err := repo.DeleteSpace(ctx, spaceAdmin, spaceID, input)
 	must(t, err)
@@ -135,8 +135,8 @@ func TestSpaceRecycleBinOnPostgres(t *testing.T) {
 		rev   int64
 	}{{"space.deleted", spaceAdmin, 2}, {"space.restored", tenantAdmin, 3}} {
 		must(t, db.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM space_config_audit_events WHERE (tenant_id,space_id,event_type,actor_member_id,request_id,resource_revision)=($1,$2,$3,$4,$5,$6)),
-			(SELECT count(*) FROM space_config_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,$3)
+			(SELECT count(*) FROM space_audit_events WHERE (tenant_id,space_id,event_type,actor_member_id,request_id,resource_revision)=($1,$2,$3,$4,$5,$6)),
+			(SELECT count(*) FROM space_event_outbox WHERE (tenant_id,space_id,event_type)=($1,$2,$3)
 				AND payload #>> '{resource,type}'='space_lifecycle' AND payload #>> '{resource,id}'=$2)`,
 			owner.TenantID, spaceID, want.event, want.actor.MemberID, want.actor.RequestID, want.rev).Scan(&auditCount, &outboxCount))
 		if auditCount != 1 || outboxCount != 1 {

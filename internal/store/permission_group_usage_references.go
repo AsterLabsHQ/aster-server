@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 )
@@ -24,29 +25,19 @@ func loadPermissionGroupUsageReferences(ctx context.Context, tx *sql.Tx, tenantI
 ) ([]PermissionGroupUsageReference, error) {
 	collector := permissionGroupUsageCollector{groupID: groupID, references: []PermissionGroupUsageReference{}}
 	switch {
-	case source.Kind == "space" && source.ID == spaceID && source.State == "draft":
-		config, err := scanSpaceDraft(tx.QueryRowContext(ctx, `SELECT revision,snapshot FROM space_config_drafts
-			WHERE (tenant_id,space_id,revision)=($1,$2,$3)`, tenantID, spaceID, source.Revision))
-		if err != nil {
-			return nil, err
-		}
-		collector.addDefinition(config, nil)
-	case source.Kind == "space" && source.ID == spaceID && source.State == "published":
-		release, err := loadScopedSpaceRelease(ctx, tx, tenantID, spaceID, source.Revision)
-		if err != nil {
-			return nil, err
-		}
-		collector.addDefinition(release.Configuration, nil)
 	case source.Kind == "project" && source.State == "draft":
-		config, err := scanSpaceDraft(tx.QueryRowContext(ctx, `SELECT revision,snapshot FROM project_definition_drafts
-			WHERE (tenant_id,project_id,revision)=($1,$2,$3)`, tenantID, source.ID, source.Revision))
-		if err != nil {
+		var snapshot []byte
+		if err := tx.QueryRowContext(ctx, `SELECT snapshot FROM project_definition_drafts
+			WHERE (tenant_id,project_id,revision)=($1,$2,$3)`, tenantID, source.ID, source.Revision).Scan(&snapshot); err != nil {
+			return nil, err
+		}
+		var config SpaceConfiguration
+		if err := json.Unmarshal(snapshot, &config); err != nil {
 			return nil, err
 		}
 		collector.addDefinition(config, nil)
 	case source.Kind == "project" && source.State == "current":
-		// The current type, field and module rows contain the effective IDs
-		// after any space or template group remapping during publication.
+		// The current type, field and module rows contain the effective group IDs.
 		types, err := loadProjectTypes(ctx, tx, tenantID, source.ID)
 		if err != nil {
 			return nil, err
@@ -61,7 +52,7 @@ func loadPermissionGroupUsageReferences(ctx context.Context, tx *sql.Tx, tenantI
 		if err != nil {
 			return nil, err
 		}
-		collector.addDefinition(contents.release.Configuration, contents.config.Modules)
+		collector.addDefinition(contents.definition, contents.config.Modules)
 	default:
 		return nil, fmt.Errorf("unsupported permission group usage source kind or state: %q %q", source.Kind, source.State)
 	}
@@ -75,18 +66,17 @@ func loadPermissionGroupUsageReferences(ctx context.Context, tx *sql.Tx, tenantI
 func loadPermissionGroupUsageTemplate(ctx context.Context, tx *sql.Tx, tenantID, spaceID string,
 	source PermissionGroupUsageSource,
 ) (projectTemplateContents, error) {
-	query := `SELECT COALESCE(space_release_revision,0),snapshot FROM project_template_revisions
+	query := `SELECT snapshot FROM project_template_revisions
 		WHERE (tenant_id,space_id,template_id,revision)=($1,$2,$3,$4)`
 	if source.State == "draft" {
-		query = `SELECT COALESCE(space_release_revision,0),snapshot FROM project_template_drafts
+		query = `SELECT snapshot FROM project_template_drafts
 			WHERE (tenant_id,space_id,template_id,draft_revision)=($1,$2,$3,$4)`
 	}
-	var spaceReleaseRevision int64
 	var snapshot []byte
-	if err := tx.QueryRowContext(ctx, query, tenantID, spaceID, source.ID, source.Revision).Scan(&spaceReleaseRevision, &snapshot); err != nil {
+	if err := tx.QueryRowContext(ctx, query, tenantID, spaceID, source.ID, source.Revision).Scan(&snapshot); err != nil {
 		return projectTemplateContents{}, err
 	}
-	return decodeProjectTemplateSnapshot(ctx, tx, tenantID, spaceID, spaceReleaseRevision, snapshot)
+	return decodeProjectTemplateSnapshot(snapshot)
 }
 
 type permissionGroupUsageCollector struct {

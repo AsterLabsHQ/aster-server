@@ -60,7 +60,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, owner, "组织动态权限空间")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "组织动态权限模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "组织动态权限模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	rule := func(selectors ...store.WorkItemManagerAudience) []store.WorkItemVisibilityRule {

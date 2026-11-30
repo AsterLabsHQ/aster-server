@@ -92,7 +92,7 @@ func (s *Store) UpdateSpaceSettings(ctx context.Context, actor Principal, spaceI
 	resource := eventResource{Type: "space_settings", ID: spaceID, Revision: after.Revision}
 	data := map[string]any{"revision": after.Revision, "changedFields": fields}
 	audit := map[string]any{"before": before, "after": after, "changedFields": fields}
-	if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, "space.settings_updated", resource, nil,
+	if err := appendSpaceEvent(ctx, tx, actor, spaceID, "space.settings_updated", resource,
 		time.Now().UTC(), data, audit); err != nil {
 		return SpaceSettings{}, err
 	}

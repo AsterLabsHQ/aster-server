@@ -15,7 +15,7 @@ import (
 func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "自动化模板启用", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "自动化模板启用", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -23,7 +23,7 @@ func exerciseProjectAutomationTemplateActivation(t *testing.T, db *sql.DB, repo 
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		Action:  store.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
 	config.AutomationTemplates = []store.AutomationTemplate{preset}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	catalog, err := repo.ListProjectAutomationTemplates(ctx, admin, project.ID)
 	must(t, err)

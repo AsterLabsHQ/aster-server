@@ -29,7 +29,7 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 		Statuses:    []store.WorkflowStatus{{ID: "queued", Name: "待复核", Category: "todo"}, {ID: "verified", Name: "已复核", Category: "done"}},
 		Transitions: []store.SpaceWorkflowTransition{{From: "queued", To: "verified"}}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "自动化生效边界", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "自动化生效边界", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "automation-acl"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -115,9 +115,13 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 	if initial.Revision != 1 || initial.Enabled || initial.ProjectID != project.ID || initial.UpdatedAt.IsZero() {
 		t.Fatalf("unexpected initial disabled definition: %+v", initial)
 	}
+	current, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, store.ProjectContentInput{Revision: current.Revision, Modules: current.Modules})
+	must(t, err)
 	var configurationEventID string
 	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
-		WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'project.space_release_adopted' AND customer_payload IS NOT NULL`,
+		WHERE (tenant_id, project_id) = ($1, $2) AND event_type = 'project.config_published' AND customer_payload IS NOT NULL`,
 		admin.TenantID, project.ID).Scan(&configurationEventID))
 	_, err = repo.PreviewAutomationRule(ctx, admin, project.ID, ruleID, store.AutomationPreviewInput{EventID: configurationEventID})
 	requireDomainError(t, err, http.StatusNotFound, "automation_event_not_found")
@@ -212,43 +216,5 @@ func exerciseAutomationRuleConfiguration(t *testing.T, db *sql.DB, repo *store.S
 		if bytes.Contains(raw, []byte(forbidden)) {
 			t.Fatalf("portable preset leaked runtime configuration: %s", raw)
 		}
-	}
-	copyOptions := store.TemplateSpaceCopyInput{Name: "复制自动化模板"}
-	preview, err := repo.PreviewTemplateSpaceCopy(ctx, admin, template.ID, template.Revision, copyOptions)
-	must(t, err)
-	if preview.AutomationTemplates != 0 {
-		t.Fatalf("automations were included without explicit selection: %+v", preview)
-	}
-	copyOptions.TemplateParts = &[]string{"automationTemplates"}
-	preview, err = repo.PreviewTemplateSpaceCopy(ctx, admin, template.ID, template.Revision, copyOptions)
-	must(t, err)
-	if preview.AutomationTemplates != 1 {
-		t.Fatalf("selected automation preset was omitted from copy preview: %+v", preview)
-	}
-	copied, err := repo.CopyTemplateToSpace(ctx, admin, template.ID, template.Revision, copyOptions, "")
-	must(t, err)
-	target, err := repo.TemplateRelease(ctx, admin, copied.Template.ID, copied.Template.Revision)
-	must(t, err)
-	targetPresets := target.Configuration.AutomationTemplates
-	if len(targetPresets) != 1 || target.SpaceID == published.SpaceID || targetPresets[0].ID != ruleID || !reflect.DeepEqual(targetPresets[0].Trigger, input.Trigger) {
-		t.Fatalf("selected automation preset was not preserved in copied template: %+v", targetPresets)
-	}
-
-	stale := ruleInput()
-	stale.Trigger = store.AutomationTrigger{EventType: "work_item.status_changed", TypeID: "delivery", StatusID: "verified"}
-	_, err = repo.PutAutomationRule(ctx, admin, project.ID, "removed-status", stale)
-	must(t, err)
-	draft.Revision = release.Configuration.Revision
-	draft.Types[0].WorkflowIDs = draft.Types[0].WorkflowIDs[:len(draft.Types[0].WorkflowIDs)-1]
-	draft.Workflows = draft.Workflows[:len(draft.Workflows)-1]
-	updated := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, updated.Revision)
-	must(t, err)
-	recaptured, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "仅采集有效自动化配置", ProjectID: project.ID})
-	must(t, err)
-	current, err := repo.TemplateRelease(ctx, admin, recaptured.ID, recaptured.Revision)
-	must(t, err)
-	if rules := current.Configuration.AutomationTemplates; len(rules) != 1 || rules[0].ID != ruleID {
-		t.Fatalf("recapture did not exclude the native rule referencing a removed status: %+v", rules)
 	}
 }

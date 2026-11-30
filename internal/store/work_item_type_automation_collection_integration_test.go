@@ -23,9 +23,8 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 		Fields: []store.SpaceField{{ID: "eligible", Key: "eligible", Name: "需要处理", Kind: "boolean"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "周期自动化验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "周期自动化验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "预览样本",
 		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
@@ -62,13 +61,13 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	}
 	publish := func(disabled bool) {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+		draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		draft.Types[1].Disabled = disabled
 		next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 		config, err := repo.Config(ctx, admin, project.ID)
 		must(t, err)
-		_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, next.Revision)
+		_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, next.Revision)
 		must(t, err)
 	}
 	check(false)

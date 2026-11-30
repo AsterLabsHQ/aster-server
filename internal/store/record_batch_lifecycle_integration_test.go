@@ -17,7 +17,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "批量归档与恢复的工序依赖", TemplateID: "software"})
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -91,7 +91,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_lifecycle_preview")
 
 	config.Modules = append(config.Modules, store.Module{ID: "archive-test", TypeID: "task", Name: "归档测试"})
-	config, err = repo.PublishConfig(ctx, owner, project.ID, config)
+	config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, archive)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
@@ -246,7 +246,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 		Relations: []store.Relation{{ID: "audience", Name: "从属记录", ReverseName: "授权记录", SourceTypeID: "audience-anchor", TargetTypeID: "dependent-audience"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "批量生命周期权限验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "批量生命周期权限验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)

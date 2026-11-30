@@ -37,9 +37,8 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 		},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "带并行验证的交付", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "带并行验证的交付", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "走过快速检查的交付", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
@@ -74,7 +73,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 		t.Fatalf("return changed the other branch's completed choice or skipped attachment: %+v", flow)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	evidence := slices.IndexFunc(draft.Fields, func(field store.SpaceField) bool { return field.ID == "evidence" })
 	if evidence < 0 {
@@ -82,16 +81,13 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	}
 	draft.Fields[evidence].Kind = "text"
 	candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, candidate.Revision)
+	preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
 	must(t, err)
 	if len(preview.Issues) != 0 {
 		t.Fatalf("an unrelated return prevented retiring the skipped attachment: %+v", preview)
 	}
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 	must(t, err)
-	if adopted.SpaceReleaseRevision != candidate.Revision {
-		t.Fatalf("project did not adopt the new definition: %+v", adopted)
-	}
 
 	confirm("r", nil)
 	join := requireNodeState(t, flow, "join", "active")

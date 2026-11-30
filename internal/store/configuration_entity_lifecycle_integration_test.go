@@ -15,9 +15,8 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, actor, "Lifecycle timestamps")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, nodeFlowConfiguration())
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "Timestamp project", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "Timestamp project", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
 	checkLifecycle := func(t *testing.T, query string, args []any, noop, remove, restore func() error) {
@@ -105,9 +104,8 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	})
 
 	t.Run("template draft and publication", func(t *testing.T) {
-		template, err := repo.CreateTemplate(ctx, actor, store.CreateTemplateInput{
-			Name: "Draft template", SpaceID: space.ID, SpaceReleaseRevision: release.Revision, DraftOnly: true,
-		})
+		template, err := createTemplateFromDefinition(ctx, repo, actor, store.CreateTemplateInput{
+			Name: "Draft template", SpaceID: space.ID, DraftOnly: true}, release.Revision)
 		must(t, err)
 		read := func() (time.Time, time.Time, time.Time) {
 			t.Helper()
@@ -122,7 +120,7 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected initial template and draft timestamps: %v %v %v", created, rootUpdated, initialDraft)
 		}
 		draft, err := repo.SaveTemplateDraft(ctx, actor, template.ID, store.SaveProjectTemplateDraftInput{
-			Name: "Changed draft", DraftRevision: 1,
+			Name: "Changed draft", DraftRevision: templateDraftRevision(t, repo, actor, template.ID),
 		})
 		must(t, err)
 		currentCreated, currentRoot, draftUpdated := read()

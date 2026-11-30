@@ -14,17 +14,12 @@ func TestProjectProjectConfigurationAuditDetails(t *testing.T) {
 		{
 			kind: "project.created",
 			raw:  `{"spaceId":"shared-space","templateId":"private-template","templateParts":["modules"],"spaceReleaseRevision":4,"templateRevision":8,"permissionGroupMappingCount":3,"includeSampleData":true}`,
-			want: map[string]any{"spaceReleaseRevision": int64(4), "templateRevision": int64(8), "permissionGroupMappingCount": int64(3), "includeSampleData": true},
+			want: map[string]any{"templateRevision": int64(8), "permissionGroupMappingCount": int64(3), "includeSampleData": true},
 		},
 		{
 			kind: "project.config_published",
 			raw:  `{"revision":7,"definitionProjectRevision":7,"restoredFromRevision":2,"peerProjectId":"peer","fields":[{"name":"private"}]}`,
-			want: map[string]any{"revision": int64(7), "definitionProjectRevision": int64(7), "restoredFromRevision": int64(2)},
-		},
-		{
-			kind: "project.space_release_adopted",
-			raw:  `{"spaceId":"shared-space","spaceReleaseRevision":9,"previousSpaceReleaseRevision":6,"projectRevision":24,"snapshot":{"routes":"private"}}`,
-			want: map[string]any{"spaceReleaseRevision": int64(9), "previousSpaceReleaseRevision": int64(6), "projectRevision": int64(24)},
+			want: map[string]any{"revision": int64(7), "restoredFromRevision": int64(2)},
 		},
 		{
 			kind: projectDefinitionDraftRestoredEvent,
@@ -33,18 +28,13 @@ func TestProjectProjectConfigurationAuditDetails(t *testing.T) {
 		},
 		{
 			kind: "project.template_created",
-			raw:  `{"templateId":"private-template","spaceId":"shared-space","configRevision":0,"independentDefinitions":true,"sourceProjectId":"peer-project"}`,
-			want: map[string]any{"configRevision": int64(0), "independentDefinitions": true},
+			raw:  `{"templateId":"private-template","spaceId":"shared-space","configRevision":3,"sourceProjectId":"peer-project"}`,
+			want: map[string]any{"configRevision": int64(3)},
 		},
 		{
 			kind: "project.template_published",
 			raw:  `{"templateId":"private-template","templateRevision":4,"draftRevision":5,"spaceReleaseRevision":6,"spaceId":"peer-space","sourceProjectConfigRevision":9,"requestId":"private"}`,
-			want: map[string]any{"templateRevision": int64(4), "draftRevision": int64(5), "spaceReleaseRevision": int64(6)},
-		},
-		{
-			kind: "project.template_upgraded",
-			raw:  `{"templateId":"private-template","templateRevision":3,"projectRevision":2,"sections":["modules","taskTemplates"],"previousTemplateRevisions":{"space":1},"templateRevisions":{"space":3},"resolutions":[{"id":"private"}]}`,
-			want: map[string]any{"templateRevision": int64(3), "projectRevision": int64(2), "sections": []string{"modules", "taskTemplates"}},
+			want: map[string]any{"templateRevision": int64(4), "draftRevision": int64(5)},
 		},
 		{
 			kind: "project.member_added",
@@ -128,13 +118,8 @@ func TestProjectConfigurationAuditDetailInvalidHistoricalFields(t *testing.T) {
 		want map[string]any
 	}{
 		{
-			kind: "project.template_upgraded",
-			raw:  `{"templateRevision":null,"projectRevision":5,"sections":["modules","https://source.invalid"]}`,
-			want: map[string]any{"projectRevision": int64(5)},
-		},
-		{
-			kind: "project.template_upgraded",
-			raw:  `{"projectRevision":{"token":"private"},"sections":["modules","modules"]}`,
+			kind: "project.created",
+			raw:  `{"templateRevision":null,"permissionGroupMappingCount":"3","includeSampleData":1}`,
 			want: map[string]any{},
 		},
 		{

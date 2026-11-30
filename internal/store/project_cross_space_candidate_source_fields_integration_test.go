@@ -28,14 +28,13 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	)
 	draft.Types[0].CrossSpaceFields = []store.SpaceCrossSpaceField{{ID: "delivery", Name: "交付", Contexts: []string{"detail"}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "来源条件项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "来源条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
 		Name: "来源交付", ReverseName: "交付来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
@@ -88,7 +87,7 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 		t.Fatalf("source rules failed canonical persistence: %+v", ordered)
 	}
 
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i, binding := range draft.Types[0].FieldBindings {
 		if binding.FieldID == "platform" {
@@ -99,7 +98,7 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	if !hasField(read().Options[0].SourceCandidateFields, "platform") {
 		t.Fatal("published but unadopted configuration changed the source catalogue")
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, saved.ConfigRevision, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, newRelease.Revision)
 	must(t, err)
 	adopted := read()
 	if hasField(adopted.Options[0].SourceCandidateFields, "platform") || !reflect.DeepEqual(adopted.Bindings[0].CandidateScope, want) {

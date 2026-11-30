@@ -29,9 +29,8 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		{FieldID: "evidence"}, {FieldID: "allow_run"}, {FieldID: "stop"}, {FieldID: "secret_stop", ReadRoleIDs: []string{"qa"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "日期循环验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "日期循环验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -310,9 +309,8 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	graph.Nodes = append(graph.Nodes, store.SpaceWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}})
 	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: "handoff"})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "节点循环日期验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "节点循环日期验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}

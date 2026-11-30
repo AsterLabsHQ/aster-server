@@ -42,9 +42,8 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	private, privateRelease := createSpace("无权访问的空间", false)
 	project := func(space store.Space, revision int64, name string, readable bool, members ...string) store.Project {
 		t.Helper()
-		p, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: revision,
-		})
+		p, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, revision)
 		must(t, err)
 		if readable {
 			_, err = repo.SetProjectMember(ctx, admin, p.ID, viewer.MemberID, "viewer")

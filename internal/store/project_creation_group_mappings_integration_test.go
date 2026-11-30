@@ -30,7 +30,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, member.MemberID, "member")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "带权限组定义的模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := sampleSpaceConfiguration()
@@ -47,7 +47,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		Name: source.Name, Revision: source.Revision, Active: false,
 	})
 	must(t, err)
-	preview, err := repo.PreviewProjectCreation(ctx, owner, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	if !preview.CanCreate || len(preview.Dependencies.PermissionGroupBindings) != 2 || len(preview.Issues) != 1 ||
 		preview.Issues[0].Code != "project_creation_permission_group_inactive" {
@@ -56,7 +56,7 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 
 	invalid := input
 	invalid.GroupMappings = map[string]string{source.ID: otherTenant.ID}
-	preview, err = repo.PreviewProjectCreation(ctx, owner, invalid)
+	preview, err = previewProjectInOwnSpace(repo, ctx, owner, invalid)
 	must(t, err)
 	if preview.CanCreate || preview.PreviewHash != "" || len(preview.Issues) != 1 ||
 		preview.Issues[0].Code != "project_creation_group_mapping_target_unavailable" ||
@@ -67,29 +67,30 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		t.Fatalf("mapping leaked a foreign group or allowed it as a target: %+v", preview)
 	}
 	invalid.GroupMappings = map[string]string{source.ID: source.ID}
-	preview, err = repo.PreviewProjectCreation(ctx, owner, invalid)
+	preview, err = previewProjectInOwnSpace(repo, ctx, owner, invalid)
 	must(t, err)
 	if preview.CanCreate || preview.PreviewHash != "" || len(preview.Issues) != 1 || preview.Issues[0].Code != "project_creation_group_mapping_target_unavailable" {
 		t.Fatalf("explicit mapping to an inactive group should block: %+v", preview)
 	}
 	invalid.GroupMappings = map[string]string{"unknown": "unknown"}
-	_, err = repo.PreviewProjectCreation(ctx, owner, invalid)
+	_, err = previewProjectInOwnSpace(repo, ctx, owner, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_creation_group_mapping")
 	invalid = store.CreateProjectInput{Name: "空白项目", GroupMappings: map[string]string{source.ID: target.ID}}
-	_, err = repo.PreviewProjectCreation(ctx, owner, invalid)
+	_, err = previewProjectInOwnSpace(repo, ctx, owner, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_creation_group_mapping")
 	invalid = input
 	invalid.TemplateParts = &[]string{"sharedViews"}
 	invalid.GroupMappings = map[string]string{moduleGroup.ID: target.ID}
-	_, err = repo.PreviewProjectCreation(ctx, owner, invalid)
+	_, err = previewProjectInOwnSpace(repo, ctx, owner, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_project_creation_group_mapping")
 
 	input.GroupMappings = map[string]string{source.ID: target.ID, moduleGroup.ID: target.ID}
+	// Space members create projects in their space, so they may preview the creation too.
 	_, err = repo.PreviewProjectCreation(ctx, member, input)
-	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.CreateProject(ctx, owner, input)
+	must(t, err)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusBadRequest, "project_creation_group_mapping_preview_required")
-	preview, err = repo.PreviewProjectCreation(ctx, owner, input)
+	preview, err = previewProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	if !preview.CanCreate || len(preview.PreviewHash) != 64 || len(preview.Issues) != 0 ||
 		len(preview.Dependencies.PermissionGroups) != 1 || preview.Dependencies.PermissionGroups[0].ID != target.ID ||
@@ -102,26 +103,24 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 		Name: target.Name, Revision: target.Revision, Active: true, MemberIDs: []string{member.MemberID},
 	})
 	must(t, err)
-	_, err = repo.CreateProject(ctx, owner, input)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
-	var projectCount, mappingCount int
-	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM projects WHERE tenant_id=$1 AND space_id=$2),
-		(SELECT count(*) FROM project_permission_group_mappings WHERE tenant_id=$1)`, owner.TenantID, space.ID).
-		Scan(&projectCount, &mappingCount))
-	if projectCount != 0 || mappingCount != 0 {
-		t.Fatalf("rejected create or preview wrote state: %d projects, %d mappings", projectCount, mappingCount)
+	var projectCount int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE tenant_id=$1 AND space_id=$2`, owner.TenantID, space.ID).
+		Scan(&projectCount))
+	if projectCount != 0 {
+		t.Fatalf("rejected create or preview wrote %d projects", projectCount)
 	}
 
 	request := input
 	request.PreviewHash = ""
-	matched, err := repo.PreviewProjectCreation(ctx, owner, request)
+	matched, err := previewProjectInOwnSpace(repo, ctx, owner, request)
 	must(t, err)
 	if !matched.CanCreate || matched.PreviewHash == input.PreviewHash {
 		t.Fatalf("target revision did not invalidate confirmation: %+v", matched)
 	}
 	input.PreviewHash = matched.PreviewHash
-	project, err := repo.CreateProject(ctx, owner, input)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 	must(t, err)
 	var auditMappingCount int
 	var auditHasMappingIDs bool
@@ -132,13 +131,13 @@ func TestProjectCreationGroupMappingConfirmationOnPostgres(t *testing.T) {
 	if auditMappingCount != 2 || auditHasMappingIDs {
 		t.Fatalf("creation event should expose only the mapping count: count=%d ids=%t", auditMappingCount, auditHasMappingIDs)
 	}
-	replayed, err := repo.CreateProject(ctx, owner, request)
+	replayed, err := createProjectInOwnSpace(repo, ctx, owner, request)
 	must(t, err)
 	if replayed.ID != project.ID {
 		t.Fatal("successful mapped request did not replay after its original confirmation")
 	}
 	request.GroupMappings = map[string]string{source.ID: target.ID}
-	_, err = repo.CreateProject(ctx, owner, request)
+	_, err = createProjectInOwnSpace(repo, ctx, owner, request)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)

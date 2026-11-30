@@ -18,7 +18,7 @@ func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
 	if err := run(nil); err == nil || !strings.Contains(err.Error(), "ONES_WORKFLOW_JOBS") {
 		t.Fatalf("default serve should reject the job mode before connecting, got %v", err)
 	}
-	for _, command := range []string{"run-workflow-jobs", "deliver-events", "run-automation", "run-space-template-sync"} {
+	for _, command := range []string{"run-workflow-jobs", "deliver-events", "run-automation"} {
 		if err := run([]string{command}); err == nil || !strings.Contains(err.Error(), "ONES_DATABASE_URL") {
 			t.Errorf("%s should reach database configuration, got %v", command, err)
 		}
@@ -52,7 +52,7 @@ func TestMigrationTimeoutSetting(t *testing.T) {
 }
 
 func TestRuntimeSchemaCommandScope(t *testing.T) {
-	for _, command := range []string{"serve", "run-workflow-jobs", "deliver-events", "run-automation", "run-space-template-sync", "relay-events", "project-events"} {
+	for _, command := range []string{"serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events"} {
 		if !requiresRuntimeSchema(command) {
 			t.Errorf("%s should check the runtime schema before starting", command)
 		}

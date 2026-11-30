@@ -26,9 +26,9 @@ func allocateRecordNumber(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 	var prefix string
 	// The maximum bigint is reserved as the exhausted counter value.
 	err := tx.QueryRowContext(ctx, `WITH assignment AS (
-		SELECT (SELECT definition
-			FROM jsonb_array_elements(COALESCE(NULLIF(snapshot->'recordNumberSeries', 'null'::jsonb), '[]'::jsonb)) definition
-			WHERE (definition->'typeIds') ? $4::text) AS definition
+		SELECT (SELECT series.item
+			FROM jsonb_array_elements(COALESCE(NULLIF(snapshot->'recordNumberSeries', 'null'::jsonb), '[]'::jsonb)) series(item)
+			WHERE (series.item->'typeIds') ? $4::text) AS definition
 		FROM project_config_revisions
 		WHERE (tenant_id, project_id, revision) = ($1, $2, $3)
 	), issued AS (

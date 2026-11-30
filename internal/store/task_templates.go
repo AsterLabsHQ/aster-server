@@ -99,9 +99,7 @@ func (s *Store) TaskTemplateCatalog(ctx context.Context, principal Principal, pr
 	if err != nil {
 		return TaskTemplateCatalog{}, err
 	}
-	var release *SpaceRelease
-	var legacyTypes map[string]Type
-	var loadedRequirements bool
+	var definition *SpaceConfiguration
 	for i := range items {
 		if condition := items[i].CreateCondition; condition != nil {
 			allowed, err := access.canReadTaskTemplateSelector(ctx, Record{TypeID: items[i].ParentTypeID}, condition.FieldID, false)
@@ -144,21 +142,14 @@ func (s *Store) TaskTemplateCatalog(ctx context.Context, principal Principal, pr
 					}
 				}
 				if !unavailable && len(allowedIDs) != len(entry.InputFieldIDs) {
-					if !loadedRequirements {
-						release, err = loadAdoptedSpaceRelease(ctx, tx, principal.TenantID, projectID, revision)
+					if definition == nil {
+						loaded, err := loadProjectDefinition(ctx, tx, principal.TenantID, projectID, revision)
 						if err != nil {
 							return TaskTemplateCatalog{}, err
 						}
-						if release == nil {
-							types, err := loadProjectTypes(ctx, tx, principal.TenantID, projectID)
-							if err != nil {
-								return TaskTemplateCatalog{}, err
-							}
-							legacyTypes = indexBy(types, func(kind Type) string { return kind.ID })
-						}
-						loadedRequirements = true
+						definition = &loaded
 					}
-					unavailable = hasBlockedTaskTemplateInput(release, legacyTypes[entry.TypeID], *entry, presets, allowedIDs)
+					unavailable = hasBlockedTaskTemplateInput(*definition, *entry, presets, allowedIDs)
 				}
 				entry.InputFieldIDs = allowedIDs
 			}
@@ -190,23 +181,19 @@ func hasDisabledTaskTemplateTarget(template TaskTemplate, disabled map[string]bo
 	return slices.ContainsFunc(template.Items, func(item TaskTemplateItem) bool { return disabled[item.TypeID] })
 }
 
-func hasBlockedTaskTemplateInput(release *SpaceRelease, legacy Type, entry TaskTemplateItem, presets map[string]json.RawMessage, allowed []string) bool {
-	fields := indexBy(legacy.Fields, func(field Field) string { return field.ID })
+func hasBlockedTaskTemplateInput(definition SpaceConfiguration, entry TaskTemplateItem, presets map[string]json.RawMessage, allowed []string) bool {
 	var formFields map[string]SpaceFormField
 	values := make(map[string]json.RawMessage, len(presets))
-	if release != nil {
-		config := release.Configuration
-		kind, err := configuredSpaceType(config, entry.TypeID)
-		if err != nil {
-			return true
-		}
-		fields = spaceTypeFields(config, kind)
-		for _, binding := range kind.FieldBindings {
-			values[binding.FieldID] = binding.DefaultValue
-		}
-		if form := spaceRecordForm(config, kind.CreateFormID); form != nil {
-			formFields = indexBy(form.Fields, func(field SpaceFormField) string { return field.FieldID })
-		}
+	kind, err := configuredSpaceType(definition, entry.TypeID)
+	if err != nil {
+		return true
+	}
+	fields := spaceTypeFields(definition, kind)
+	for _, binding := range kind.FieldBindings {
+		values[binding.FieldID] = binding.DefaultValue
+	}
+	if form := spaceRecordForm(definition, kind.CreateFormID); form != nil {
+		formFields = indexBy(form.Fields, func(field SpaceFormField) string { return field.FieldID })
 	}
 	maps.Copy(values, presets)
 	return slices.ContainsFunc(entry.InputFieldIDs, func(id string) bool {

@@ -16,7 +16,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "批量工作项回收站依赖", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "批量工作项回收站依赖", TemplateID: "software"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -111,7 +111,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, admin, project.ID, tampered)
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_lifecycle_preview")
 	config.Modules = append(config.Modules, store.Module{ID: "batch-recycle-test", TypeID: "task", Name: "回收测试"})
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, admin, project.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
@@ -263,7 +263,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 				}},
 		},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "回收操作和批量权限相互独立", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "回收操作和批量权限相互独立", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

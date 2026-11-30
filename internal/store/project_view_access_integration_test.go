@@ -31,7 +31,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	definitions := rollupFixture()
 	definitions.Types = append(definitions.Types, store.SpaceType{ID: "sensitive", Key: "sensitive", Name: "机密类型", ReadGroupIDs: []string{group.ID}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "共享视图访问", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享视图访问", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, collaborator.MemberID, "viewer")
 	must(t, err)
@@ -73,7 +73,7 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	const moduleID = "review-queue"
 	config.Modules = append(config.Modules, store.Module{ID: moduleID, TypeID: "gate", Name: "评审入口", DefaultViewID: view.ID})
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	assertModule := func(actor store.Principal, expected bool) {
 		t.Helper()

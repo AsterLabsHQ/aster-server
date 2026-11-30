@@ -37,20 +37,20 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	mainRelease := publishAccessPolicyRelease(t, repo, admin, sourceSpace.ID, definition)
 	makeProject := func(space store.Space, revision int64, name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 		must(t, err)
 		return project
 	}
 	main := makeProject(sourceSpace, mainRelease.Revision, "需求")
-	left := makeProject(peerSpace, peerRelease.Revision, "交付一组")
-	right := makeProject(peerSpace, peerRelease.Revision, "交付二组")
+	// A relation connects two projects, so every candidate lives in the one peer project.
+	left := makeProject(peerSpace, peerRelease.Revision, "交付组")
 	capacity := 2
 	pending, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求", SourceMax: &capacity,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: main.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: left.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, pending.ID, pending.Revision)
@@ -69,11 +69,11 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	}
 	anchor := create(main, "需求", `"urgent"`)
 	a := create(left, "交付甲", `"urgent"`)
-	b := create(right, "交付乙", `"urgent"`)
+	b := create(left, "交付乙", `"urgent"`)
 	c := create(left, "交付丙", `"urgent"`)
-	d := create(right, "交付丁", `"urgent"`)
-	filterMismatch := create(right, "交付另行处理", `"normal"`)
-	outsideScope := create(right, "审核材料", `"urgent"`)
+	d := create(left, "交付丁", `"urgent"`)
+	filterMismatch := create(left, "交付另行处理", `"normal"`)
+	outsideScope := create(left, "审核材料", `"urgent"`)
 	pickerGuard := func(actor store.Principal, anchor store.RelatedViewAttachTarget) store.CrossSpaceRelatedViewGuard {
 		t.Helper()
 		page, err := repo.ListCrossSpaceLinkCandidates(ctx, actor, anchor.ProjectID, anchor.RecordID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: source.ID})
@@ -135,7 +135,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
-	for _, project := range []store.Project{main, left, right} {
+	for _, project := range []store.Project{main, left} {
 		_, err := repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "editor")
 		must(t, err)
 	}
@@ -153,11 +153,11 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 		_, err := attach(application([]string{scope}), appAnchor, appGuard, a, b)
 		requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	}
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, right.ID))
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, left.ID))
 	_, err = attach(app, appAnchor, appGuard, a, b)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	assertPersisted(appAnchor, 0)
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, right.ID, "editor")
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, left.ID, "editor")
 	must(t, err)
 	_, err = attach(app, appAnchor, appGuard, a, c)
 	must(t, err)

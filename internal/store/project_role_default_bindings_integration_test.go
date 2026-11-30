@@ -23,13 +23,13 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 			Conditions: []store.SpaceFormCondition{{FieldID: "switch", Equals: json.RawMessage("true")}}},
 		{ID: "default-qa", RoleID: "qa", BindingKey: "qa"},
 	}
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, definition)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definition)
 	must(t, err)
-	first, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	first, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "角色映射项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "角色映射项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
-	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "独立角色映射项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	other, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "独立角色映射项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 
 	read := func(projectID string) store.ProjectRoleDefaultBindings {
@@ -99,18 +99,18 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 
 	draft.Types[0].RoleDefaultRules[0].RoleID = "qa"
 	draft.Types[0].RoleDefaultRules = draft.Types[0].RoleDefaultRules[:1]
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	second, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	second, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, owner, project.ID, second.Revision)
+	preview, err := previewDefinition(ctx, repo, owner, project.ID, second.Revision)
 	must(t, err)
-	if !slices.ContainsFunc(preview.Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+	if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "role_default_bindings_incompatible"
 	}) {
 		t.Fatalf("preview did not report a cardinality conflict: %+v", preview)
 	}
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, preview.ProjectRevision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, project.ID, preview.ProjectRevision, second.Revision)
 	requireDomainError(t, err, http.StatusConflict, "role_default_bindings_incompatible")
 
 	_, err = repo.SetTenantMemberActive(ctx, owner, editor.MemberID, false)
@@ -128,7 +128,7 @@ func TestProjectRoleDefaultBindingsOnPostgres(t *testing.T) {
 	}
 	_, err = replace(2, qa, cleared.Bindings[0])
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, preview.ProjectRevision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, project.ID, preview.ProjectRevision, second.Revision)
 	must(t, err)
 	pruned := read(project.ID)
 	if pruned.Revision != 4 || !slices.Equal(pruned.Keys, []string{"developers"}) || len(pruned.Bindings) != 1 {
@@ -156,90 +156,24 @@ func TestProjectRoleDefaultRulePublicationOnPostgres(t *testing.T) {
 	definition := recordFlowTestConfiguration()
 	kind := &definition.Types[0]
 	kind.RoleDefaultRules = []store.RoleDefaultRule{{ID: "invalid-role", RoleID: "unbound-role", BindingKey: "qa"}}
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, definition)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definition)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_rule")
 
 	kind = &draft.Types[0]
 	kind.RoleDefaultRules[0].RoleID = "qa"
 	kind.RoleDefaultRules[0].Conditions = []store.SpaceFormCondition{{FieldID: "severity", Equals: json.RawMessage(`"missing-option"`)}}
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_condition")
 
 	kind = &draft.Types[0]
 	kind.RoleDefaultRules[0].Conditions[0].Equals = json.RawMessage(`"high"`)
 	kind.FieldBindings[0].ReadRoleIDs = []string{"qa"}
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_default_condition")
-}
-
-func TestProjectTemplateRoleDefaultBindingUpgradeOnPostgres(t *testing.T) {
-	ctx := t.Context()
-	db := openProjectModelTestDB(t, ctx)
-	repo := store.New(db)
-	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	space, err := repo.CreateSpace(ctx, owner, "默认人员模板")
-	must(t, err)
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "独立角色默认人员模板", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true,
-	})
-	must(t, err)
-	definition := recordFlowTestConfiguration()
-	definition.Types[0].RoleDefaultRules = []store.RoleDefaultRule{{ID: "default-qa", RoleID: "qa", BindingKey: "qa"}}
-	publish := func(revision int64) store.ProjectTemplateRelease {
-		t.Helper()
-		draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
-			DraftRevision: revision, Name: template.Name, SpaceConfiguration: &definition,
-		})
-		must(t, err)
-		release, err := repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
-		must(t, err)
-		return release
-	}
-	first := publish(1)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "绑定模板的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
-	})
-	must(t, err)
-	oldProject, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "保留原模板版本的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
-	})
-	must(t, err)
-	definition.Types[0].RoleDefaultRules = nil
-	second := publish(first.DraftRevision)
-	config, err := repo.Config(ctx, owner, project.ID)
-	must(t, err)
-	input := store.ProjectTemplateUpgradeInput{TemplateRevision: second.Revision, ExpectedRevision: config.Revision, Sections: []string{"spaceConfiguration"}}
-	preview, err := repo.PreviewProjectTemplateUpgrade(ctx, owner, project.ID, input)
-	must(t, err)
-	if !preview.CanApply {
-		t.Fatalf("template upgrade should be compatible: %+v", preview)
-	}
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		Bindings: []store.ProjectRoleDefaultBinding{{Key: "qa", MemberIDs: []string{owner.MemberID}}},
-	})
-	must(t, err)
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, owner, project.ID, input, preview.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "stale_template_upgrade_preview")
-	preview, err = repo.PreviewProjectTemplateUpgrade(ctx, owner, project.ID, input)
-	must(t, err)
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, owner, project.ID, input, preview.PreviewHash)
-	must(t, err)
-	current, err := repo.ProjectRoleDefaultBindings(ctx, owner, project.ID)
-	must(t, err)
-	history, err := repo.ProjectRoleDefaultBindings(ctx, owner, oldProject.ID)
-	must(t, err)
-	if current.Revision != 2 || current.ConfigRevision != config.Revision+1 || len(current.Keys) != 0 || len(current.Bindings) != 0 ||
-		history.Revision != 0 || !slices.Equal(history.Keys, []string{"qa"}) || len(history.Bindings) != 0 {
-		t.Fatalf("upgrade did not preserve project isolation or remove old binding: %+v / %+v", current, history)
-	}
-	_, err = repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
-		ExpectedRevision: current.Revision, ExpectedConfigRevision: &config.Revision, Bindings: []store.ProjectRoleDefaultBinding{},
-	})
-	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
 }

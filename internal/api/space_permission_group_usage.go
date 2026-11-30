@@ -98,7 +98,7 @@ func readSpacePermissionGroupUsageQuery(ctx kratoshttp.Context) (store.Permissio
 		return query, false
 	}
 	query.SourceKind = values.Get("sourceKind")
-	if values.Has("sourceKind") && query.SourceKind != "space" && query.SourceKind != "project" && query.SourceKind != "template" {
+	if values.Has("sourceKind") && query.SourceKind != "project" && query.SourceKind != "template" {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_permission_group_usage_filter", "sourceKind must be space, project or template")
 		return query, false
 	}

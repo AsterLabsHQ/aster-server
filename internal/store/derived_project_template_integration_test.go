@@ -25,9 +25,8 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	definitions.Revision = 1
 	definitions.Types = append(definitions.Types, store.SpaceType{ID: "repair-task", Key: "repair-task", Name: "修复工序", IsTask: true})
 	base := publishAccessPolicyRelease(t, repo, owner, space.ID, definitions)
-	source, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "基准模板", SpaceID: space.ID, SpaceReleaseRevision: base.Revision, DraftOnly: true,
-	})
+	source, err := createTemplateFromDefinition(ctx, repo, owner, store.CreateTemplateInput{
+		Name: "基准模板", SpaceID: space.ID, DraftOnly: true}, base.Revision)
 	must(t, err)
 	input := store.CreateTemplateInput{Name: "紧急处理模板", SpaceID: space.ID, DraftOnly: true,
 		SourceTemplateID: source.ID, SourceTemplateRevision: 1}
@@ -45,7 +44,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		Action:  store.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
 	}}
 	sourceDraft, err := repo.SaveTemplateDraft(ctx, owner, source.ID, store.SaveProjectTemplateDraftInput{
-		DraftRevision: 1, Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,
+		DraftRevision: templateDraftRevision(t, repo, owner, source.ID), Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,
 	})
 	must(t, err)
 	first, err := repo.PublishTemplateDraft(ctx, owner, source.ID, sourceDraft.DraftRevision)
@@ -77,7 +76,6 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		func(input *store.CreateTemplateInput) { input.SourceTemplateRevision = 0 },
 		func(input *store.CreateTemplateInput) { input.DraftOnly = false },
 		func(input *store.CreateTemplateInput) { input.ProjectID = "another-source" },
-		func(input *store.CreateTemplateInput) { input.SpaceReleaseRevision = 1 },
 	} {
 		invalid := input
 		change(&invalid)
@@ -87,18 +85,18 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 
 	variant, err := repo.CreateTemplate(ctx, owner, input)
 	must(t, err)
-	if variant.ID == source.ID || variant.Name != input.Name || variant.Revision != 0 || !variant.IndependentDefinitions {
+	if variant.ID == source.ID || variant.Name != input.Name || variant.Revision != 0 {
 		t.Fatalf("expected a new independent draft: %+v", variant)
 	}
 	_, err = repo.TemplateRelease(ctx, owner, variant.ID, 1)
 	requireDomainError(t, err, http.StatusNotFound, "template_not_found")
 	draft, err := repo.TemplateDraft(ctx, owner, variant.ID)
 	must(t, err)
-	if draft.DraftRevision != 1 || draft.SpaceReleaseRevision != 0 || draft.Configuration.SpaceReleaseRevision != 0 || draft.SpaceConfiguration == nil || draft.SpaceConfiguration.Revision != 1 {
+	// A template's definition has no revision of its own; the draft revision tracks edits.
+	if draft.DraftRevision != 1 || draft.SpaceConfiguration == nil || draft.SpaceConfiguration.Revision != 0 {
 		t.Fatalf("derivative retained a source scope or revision: %+v", draft)
 	}
 	historicalDefinitions := *first.SpaceConfiguration
-	historicalDefinitions.Revision = 1
 	if !reflect.DeepEqual(*draft.SpaceConfiguration, historicalDefinitions) ||
 		!reflect.DeepEqual(draft.Configuration.Modules, first.Configuration.Modules) ||
 		!reflect.DeepEqual(draft.Configuration.TaskTemplates, first.Configuration.TaskTemplates) ||
@@ -107,7 +105,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		t.Fatalf("derivative did not retain all historical configuration: first=%+v draft=%+v", first, draft)
 	}
 	var audited int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events a JOIN space_config_outbox o ON o.event_id = a.id
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events a JOIN space_event_outbox o ON o.event_id = a.id
 		WHERE a.tenant_id = $1 AND a.space_id = $2 AND a.actor_member_id = $3 AND a.request_id = $4
 		AND a.event_type = 'space.project_template_draft_derived' AND o.event_type = a.event_type
 		AND a.details = o.payload -> 'data' AND a.details ->> 'templateId' = $5
@@ -150,8 +148,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	if config.DefinitionSource == nil || config.DefinitionSource.TemplateID != variant.ID ||
-		config.DefinitionSource.TemplateRevision != variantRelease.Revision || config.Types[0].Name != "紧急缺陷" {
+	if config.Types[0].Name != "紧急缺陷" {
 		t.Fatalf("project failed to adopt the derivative's own definitions: %+v", config)
 	}
 	input.SourceTemplateID, input.SourceTemplateRevision = variant.ID, variantRelease.Revision
@@ -163,7 +160,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(copyDraft.Configuration.AutomationTemplates, variantRelease.Configuration.AutomationTemplates) {
 		t.Fatalf("derivation from an independent template lost data: %+v", copyDraft)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT reject_derive_event
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT reject_derive_event
 		CHECK (event_type <> 'space.project_template_draft_derived') NOT VALID`)
 	must(t, err)
 	input.Name = "待回滚模板"
@@ -174,7 +171,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM project_templates WHERE tenant_id = $1 AND space_id = $2 AND name = $3),
 		(SELECT count(*) FROM project_template_drafts WHERE tenant_id = $1 AND space_id = $2 AND name = $3),
-		(SELECT count(*) FROM space_config_audit_events WHERE tenant_id = $1 AND space_id = $2 AND event_type = 'space.project_template_draft_derived')`,
+		(SELECT count(*) FROM space_audit_events WHERE tenant_id = $1 AND space_id = $2 AND event_type = 'space.project_template_draft_derived')`,
 		owner.TenantID, space.ID, input.Name).Scan(&roots, &drafts, &events))
 	if roots != 0 || drafts != 0 || events != 2 {
 		t.Fatalf("outbox failure leaked derived templates, drafts, or events: %d, %d, %d", roots, drafts, events)

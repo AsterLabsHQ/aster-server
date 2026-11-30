@@ -26,7 +26,7 @@ func TestPermissionGroupUsageReferenceExtraction(t *testing.T) {
 	fromDefinition := permissionGroupUsageCollector{groupID: groupID}
 	fromDefinition.addDefinition(definition, modules)
 	fromProject := permissionGroupUsageCollector{groupID: groupID}
-	project := materializeProjectRelease(SpaceRelease{Configuration: definition})
+	project := materializeProjectDefinition(definition)
 	fromProject.addProjectConfig(project.Types, modules)
 	if !slices.Equal(fromDefinition.references, fromProject.references) {
 		t.Fatalf("saved and materialized references differ: %+v / %+v", fromDefinition.references, fromProject.references)

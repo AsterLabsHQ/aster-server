@@ -280,7 +280,7 @@ func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadA
 		stamp = append(stamp, view.anchorOperandState)
 	}
 	sources := make([]detailRelatedSource, 0, len(view.definition.Sources))
-	peerStamps := make(map[[4]string]string)
+	peerStamps := make(map[[3]string]string)
 	for _, source := range view.definition.Sources {
 		resolved := detailRelatedSource{id: source.ID}
 		stamp = append(stamp, source.ID)
@@ -308,7 +308,7 @@ func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadA
 				continue
 			}
 			peer := cross.peer
-			key := [4]string{peer.SpaceID, peer.TypeID, peer.ProjectID, peer.TemplateID}
+			key := [3]string{peer.SpaceID, peer.TypeID, peer.ProjectID}
 			if _, exists := peerStamps[key]; !exists {
 				fingerprint, err := detailRelatedPeerProjectStamp(ctx, anchor.access, peer)
 				if err != nil {
@@ -335,11 +335,8 @@ func detailRelatedPeerProjectStamp(ctx context.Context, access recordAccess, pee
 		jsonb_build_array(p.id,p.current_config_revision,p.admin) ORDER BY p.id COLLATE "C")::text), '')
 		FROM accessible_projects p
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = ($1,p.id,$4)
-		WHERE p.space_id = $3 AND ($5 = '' OR p.id = $5)
-		AND EXISTS (SELECT 1 FROM project_config_revisions c WHERE (c.tenant_id,c.project_id) = ($1,p.id)
-			AND cross_space_definition_matches_pin(NULLIF($5,''), NULLIF($6,''),
-				c.project_id,c.definition_project_revision,c.definition_template_id,c.space_release_revision))`,
-		access.actor.TenantID, identity, peer.SpaceID, peer.TypeID, peer.ProjectID, peer.TemplateID).Scan(&stamp)
+		WHERE p.space_id = $3 AND p.id = $5`,
+		access.actor.TenantID, identity, peer.SpaceID, peer.TypeID, peer.ProjectID).Scan(&stamp)
 	return stamp, err
 }
 
@@ -379,15 +376,15 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 	if cross := source.cross; cross != nil {
 		actor := access.actor
 		projects, identity, member := crossSpaceAccessibleProjects(actor)
-		args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.templateID, anchor.flowKey, limit,
-			anchor.definitionProjectID, cross.selection.relationID, cross.selection.direction, position.ProjectID, at}
+		args := []any{actor.TenantID, identity, anchor.ProjectID, anchor.ID, recordID, anchor.flowKey, limit,
+			cross.selection.relationID, cross.selection.direction, position.ProjectID, at}
 		filter, err := crossSpaceRelatedViewReadClause(cross.source, member, &args)
 		if err != nil {
 			return nil, err
 		}
 		return queryRows(ctx, access.tx, scanDetailRelatedRow, `WITH `+projects+` `+projection+crossSpaceLinkReadFrom(actor)+`
-			AND ($13::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($13,$12::text COLLATE "C",$5::uuid))`+
-			filter+order+` LIMIT $8`, args...)
+			AND ($11::timestamptz IS NULL OR (r.created_at,r.project_id COLLATE "C",r.id) < ($11,$10::text COLLATE "C",$5::uuid))`+
+			filter+order+` LIMIT $7`, args...)
 	}
 	args := []any{access.actor.TenantID, access.projectID, access.memberID(), access.admin}
 	bind := func(value any) string {

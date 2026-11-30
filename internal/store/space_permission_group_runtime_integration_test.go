@@ -34,9 +34,8 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 			},
 			Fields: []store.SpaceField{{ID: "private", Key: "private", Name: "内部说明", Kind: "text"}},
 		})
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 		must(t, err)

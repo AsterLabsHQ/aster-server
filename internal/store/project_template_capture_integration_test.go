@@ -47,7 +47,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		config.Modules = []store.Module{{ID: "issues", Name: typeName, TypeID: "bug", DefaultViewID: view.ID}}
-		config, err = repo.PublishConfig(ctx, owner, project.ID, config)
+		config, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 		must(t, err)
 		return project, config, view
 	}
@@ -82,8 +82,8 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 			(SELECT count(*) FROM project_template_revisions WHERE tenant_id=$1),
 			(SELECT count(*) FROM audit_events WHERE tenant_id=$1),
 			(SELECT count(*) FROM event_outbox WHERE tenant_id=$1),
-			(SELECT count(*) FROM space_config_audit_events WHERE tenant_id=$1),
-			(SELECT count(*) FROM space_config_outbox WHERE tenant_id=$1)`, owner.TenantID).
+			(SELECT count(*) FROM space_audit_events WHERE tenant_id=$1),
+			(SELECT count(*) FROM space_event_outbox WHERE tenant_id=$1)`, owner.TenantID).
 			Scan(&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5], &counts[6]))
 		return counts
 	}
@@ -95,7 +95,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 	preview := func(actor store.Principal, projectID string) store.ProjectTemplateCapturePreview {
 		t.Helper()
-		result, err := repo.PreviewProjectTemplateCapture(ctx, actor, projectID, false)
+		result, err := repo.PreviewProjectTemplateCapture(ctx, actor, projectID)
 		must(t, err)
 		if result.ProjectID != projectID || len(result.PreviewHash) != 64 {
 			t.Fatalf("capture preview is missing a source project or confirmation: %+v", result)
@@ -121,11 +121,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 
 	before := rowCounts()
-	_, err = repo.PreviewProjectTemplateCapture(ctx, spaceMember, firstSource.ID, false)
+	_, err = repo.PreviewProjectTemplateCapture(ctx, spaceMember, firstSource.ID)
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = repo.PreviewProjectTemplateCapture(ctx, otherAdmin, secondSource.ID, false)
+	_, err = repo.PreviewProjectTemplateCapture(ctx, otherAdmin, secondSource.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.PreviewProjectTemplateCapture(ctx, foreign, firstSource.ID, false)
+	_, err = repo.PreviewProjectTemplateCapture(ctx, foreign, firstSource.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	original := preview(owner, firstSource.ID)
 	if original.SourceProjectConfigRevision != sourceConfig.Revision || original.SpaceConfiguration == nil ||
@@ -145,7 +145,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	rejectCreate(owner, secondSource.ID, original.PreviewHash)
 	before = rowCounts()
 	_, err = repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true, Name: "无项目的确认", CapturePreviewHash: original.PreviewHash,
+		SpaceID: space.ID, DraftOnly: true, Name: "无项目的确认", CapturePreviewHash: original.PreviewHash,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_template_capture_preview")
 	assertUnchanged(before)
@@ -155,7 +155,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	}
 
 	sourceConfig.Modules[0].Name = "保存前修改的导航"
-	sourceConfig, err = repo.PublishConfig(ctx, owner, firstSource.ID, sourceConfig)
+	sourceConfig, err = repo.PublishConfig(ctx, owner, firstSource.ID, projectContent(sourceConfig))
 	must(t, err)
 	rejectCreate(owner, firstSource.ID, original.PreviewHash)
 	viewBefore := preview(owner, firstSource.ID)
@@ -170,7 +170,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		ProjectID: firstSource.ID, Name: "来自项目的独立模板", DraftOnly: true, CapturePreviewHash: fresh.PreviewHash,
 	})
 	must(t, err)
-	if created.Revision != 0 || !created.IndependentDefinitions {
+	if created.Revision != 0 {
 		t.Fatalf("confirmed capture did not create an independent draft: %+v", created)
 	}
 	draft, err := repo.TemplateDraft(ctx, owner, created.ID)
@@ -198,10 +198,8 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		DraftRevision: draft.DraftRevision, Name: "发布前只改模板名称",
 	})
 	must(t, err)
-	// Independent template edits advance the template's definition revision.
-	expectedDefinition := *fresh.SpaceConfiguration
-	expectedDefinition.Revision = draft.DraftRevision
-	if draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision || !reflect.DeepEqual(draft.SpaceConfiguration, &expectedDefinition) ||
+	// A template's definition has no revision of its own; the draft revision tracks edits.
+	if draft.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision || !reflect.DeepEqual(draft.SpaceConfiguration, fresh.SpaceConfiguration) ||
 		!reflect.DeepEqual(draft.SharedViews, fresh.SharedViews) {
 		t.Fatalf("editing a template without recapture changed its origin: %+v", draft)
 	}
@@ -213,10 +211,10 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	first, err := repo.TemplateRelease(ctx, owner, created.ID, published.Revision)
 	must(t, err)
 	if first.SourceProjectID != firstSource.ID || first.SourceProjectConfigRevision != fresh.SourceProjectConfigRevision ||
-		!reflect.DeepEqual(first.Configuration, fresh.Configuration) || !reflect.DeepEqual(first.SpaceConfiguration, &expectedDefinition) ||
+		!reflect.DeepEqual(first.Configuration, fresh.Configuration) || !reflect.DeepEqual(first.SpaceConfiguration, fresh.SpaceConfiguration) ||
 		!reflect.DeepEqual(first.SharedViews, fresh.SharedViews) {
 		t.Fatalf("stored release did not preserve captured history: config changed=%v definition changed=%v views changed=%v",
-			!reflect.DeepEqual(first.Configuration, fresh.Configuration), !reflect.DeepEqual(first.SpaceConfiguration, &expectedDefinition),
+			!reflect.DeepEqual(first.Configuration, fresh.Configuration), !reflect.DeepEqual(first.SpaceConfiguration, fresh.SpaceConfiguration),
 			!reflect.DeepEqual(first.SharedViews, fresh.SharedViews))
 	}
 	memberRelease, err := repo.TemplateRelease(ctx, spaceMember, created.ID, first.Revision)
@@ -279,8 +277,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	must(t, err)
 	workspace, err := repo.Workspace(ctx, owner, clone.ID)
 	must(t, err)
-	if len(workspace.Records) != 0 || len(workspace.Members) != 1 || workspace.DefinitionConfiguration == nil ||
-		workspace.DefinitionConfiguration.Types[0].Name != "已发布的缺陷" {
+	if len(workspace.Records) != 0 || len(workspace.Members) != 1 {
 		t.Fatalf("instantiation copied source records, members, or unpublished definitions: %+v", workspace)
 	}
 	builtin, err := repo.TemplateRelease(ctx, owner, "software", 1)
@@ -292,7 +289,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	t.Run("source project demotion redacts independent capture history", func(t *testing.T) {
 		ctx := t.Context()
 		independent, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{
-			ProjectID: firstSource.ID, Name: "独立另存后保留可移植配置", DraftOnly: true, IndependentDefinitions: true,
+			ProjectID: firstSource.ID, Name: "独立另存后保留可移植配置", DraftOnly: true,
 		})
 		must(t, err)
 		independentRelease, err := repo.PublishTemplateDraft(ctx, otherAdmin, independent.ID, 1)
@@ -301,7 +298,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		must(t, err)
 		priorRelease, err := repo.TemplateRelease(ctx, otherAdmin, independent.ID, independentRelease.Revision)
 		must(t, err)
-		if !priorDraft.SpaceAuthored || priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
+		if priorDraft.SpaceAuthored || priorDraft.ProjectID != firstSource.ID || priorDraft.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorRelease.SourceProjectID != firstSource.ID || priorRelease.SourceProjectConfigRevision != sourceConfig.Revision ||
 			priorDraft.SpaceConfiguration == nil || priorRelease.SpaceConfiguration == nil || len(priorRelease.SharedViews) != 1 {
 			t.Fatalf("independent capture lacked source provenance or portable contents before demotion: draft=%+v release=%+v", priorDraft, priorRelease)

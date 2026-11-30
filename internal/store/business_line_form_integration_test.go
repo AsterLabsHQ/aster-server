@@ -46,7 +46,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	config.Types[2].BusinessLineForm = &store.SpaceBusinessLineForm{CreateMode: "required"}
 	config.Types = append(config.Types, store.SpaceType{ID: "legacy", Key: "legacy", Name: "普通旧类型"})
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "可复用业务线表单", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "可复用业务线表单", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	taskTemplates := []store.TaskTemplate{{ID: "work-pack", Name: "生成工作", ParentTypeID: "issue",

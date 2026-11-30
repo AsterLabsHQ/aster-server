@@ -24,15 +24,14 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
 		store.SpaceType{ID: "protected-task", Key: "protected-task", Name: "受限任务", IsTask: true, ReadGroupIDs: []string{group.ID}},
 	)
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	project := func(name string) store.Project {
 		t.Helper()
-		row, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		row, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, row.ID, reader.MemberID, "viewer")
 		must(t, err)

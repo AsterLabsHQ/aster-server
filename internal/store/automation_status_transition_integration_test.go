@@ -30,7 +30,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		Types:     []store.SpaceType{{ID: kind, Key: kind, Name: "事项", WorkflowIDs: []string{workflow, alternate}, DefaultWorkflowID: workflow}},
 		Workflows: []store.SpaceWorkflow{flow(workflow), flow(alternate)},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "直接流转验收", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "直接流转验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	application := issueEventTestPrincipal(t, repo, credential, nil)
@@ -86,7 +86,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	// Existing records keep the valid edge even after the latest version removes it.
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range draft.Workflows {
 		if draft.Workflows[i].ID == workflow {
@@ -94,9 +94,9 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 		}
 	}
 	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
-	if actual := read(ready.ID); actual.SpaceReleaseRevision != first.Revision || actual.WorkflowID != workflow {
+	if actual := read(ready.ID); actual.WorkflowID != workflow {
 		t.Fatalf("existing record lost its workflow pin: %+v", actual)
 	}
 	closed := "closed"
@@ -225,7 +225,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 			flow("form-flow", store.SpaceWorkflowTransition{FormID: "close-note"}),
 		},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "状态自动化权限验收", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "状态自动化权限验收", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	makerule := func(typeID, flowID string) {
@@ -260,7 +260,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	makerule("acl-issue", "routine")
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i, definition := range draft.Workflows {
 		if definition.ID == "role-flow" || definition.ID == "form-flow" {
@@ -273,7 +273,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		}
 	}
 	current := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, current.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, current.Revision)
 	must(t, err)
 	makerule("role-issue", "role-flow")
 	makerule("form-issue", "form-flow")
@@ -342,7 +342,7 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 				Transitions: []store.SpaceWorkflowTransition{{From: "open", To: "closed"}}},
 		},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "状态自动化因果验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "状态自动化因果验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	credential := installStatusAutomationApp(t, repo, admin, project)
 	const transitionRule, downstreamRule = "complete-evidence", "follow-review"

@@ -24,9 +24,8 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
 		store.SpaceWorkflowTransition{From: "reviewing", To: "open"})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "停留自动化验收", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "停留自动化验收", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -233,13 +232,14 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	act("review", 2, "confirm", "")
 	next(time.Now().Add(duration+time.Second), false)
 
-	nextDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[1].Name = "缺陷流程新版"
+	reviseWorkflow(&nextDraft.Workflows[1])
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, currentConfig.Revision, nextRelease.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	if !assertPreview(preview("status-dwell", record.ID, "")).Equal(secondAt) {
 		t.Fatal("adopting a release restarted an in-flight record's clock")

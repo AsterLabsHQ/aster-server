@@ -57,7 +57,7 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 		Forms: []store.SpaceForm{{ID: "detail", Key: "detail", Name: "详情", Context: "detail", TypeID: "anchor",
 			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "tab", Name: "交付", RelatedViews: []store.SpaceDetailRelatedView{view, hidden}}}}}},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "关联视图默认查询", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "关联视图默认查询", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 	must(t, err)
@@ -133,11 +133,11 @@ func TestRecordRelatedViewDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("runtime layout/page disclosed configured operands: %s", payload)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.SortDirection = "asc"
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, head.ConfigRevision, nextRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, head.ConfigRevision, nextRelease.Revision)
 	must(t, err)
 	_, err = repo.ReadRecordRelatedView(ctx, member, project.ID, anchor.ID, mixedView, withCursor)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

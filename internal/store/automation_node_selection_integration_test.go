@@ -26,9 +26,8 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "intake", To: id})
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "节点多选项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "节点多选项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}

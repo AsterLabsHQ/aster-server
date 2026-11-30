@@ -67,18 +67,6 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	artist := authFor(member.ID)
 	space := configurationHTTPDecode[store.Space](h, http.MethodPost, "/open/v1/spaces", admin,
 		map[string]string{"name": "短片制作"}, http.StatusCreated)
-	spaceConfigPath := "/open/v1/spaces/" + space.ID + "/configuration"
-	draft := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, spaceConfigPath+"/draft", admin, nil, http.StatusOK)
-	if draft.Revision < 1 || len(draft.Types)+len(draft.Fields)+len(draft.Roles)+len(draft.Relations)+len(draft.Workflows)+len(draft.Forms) != 0 {
-		t.Fatalf("content space must start with a blank configuration: %+v", draft)
-	}
-	publish := func(configuration store.SpaceConfiguration) store.SpaceRelease {
-		t.Helper()
-		saved := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodPut, spaceConfigPath+"/draft", admin, configuration, http.StatusOK)
-		return configurationHTTPDecode[store.SpaceRelease](h, http.MethodPost, spaceConfigPath+":publish", admin,
-			map[string]int64{"draftRevision": saved.Revision}, http.StatusOK)
-	}
-	v1 := publish(contentProductionDefinition(draft.Revision, contentHelpV1))
 	const projectPath = "/open/v1/projects"
 	makeProject := func(input store.CreateProjectInput) store.Project {
 		t.Helper()
@@ -86,23 +74,28 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 		h.request(http.MethodPut, projectPath+"/"+project.ID+"/members/"+member.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
 		return project
 	}
-	first := makeProject(store.CreateProjectInput{Name: "短片第一季", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	first := makeProject(store.CreateProjectInput{Name: "短片第一季", SpaceID: space.ID})
+	firstDefinition := h.definitionDraft(admin, first.ID)
+	if draft := firstDefinition.read().Configuration; len(draft.Types)+len(draft.Fields)+len(draft.Roles)+len(draft.Relations)+len(draft.Workflows)+len(draft.Forms) != 0 {
+		t.Fatalf("content project must start with a blank definition: %+v", draft)
+	}
+	firstDefinition.publish(firstDefinition.save(contentProductionDefinition(0, contentHelpV1)))
 	firstPath := projectPath + "/" + first.ID
 
 	capture := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
-		firstPath+"/template-capture-preview?independentDefinitions=true", admin, nil, http.StatusOK)
-	if !capture.IndependentDefinitions || capture.SpaceConfiguration == nil || len(capture.SpaceConfiguration.Types) != 2 || capture.PreviewHash == "" {
+		firstPath+"/template-capture-preview", admin, nil, http.StatusOK)
+	if capture.SpaceConfiguration == nil || len(capture.SpaceConfiguration.Types) != 2 || capture.PreviewHash == "" {
 		t.Fatalf("capture omitted its authored content definitions: %+v", capture)
 	}
 	const templates = "/open/v1/templates"
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin, store.CreateTemplateInput{
-		Name: "短片制作模板", ProjectID: first.ID, IndependentDefinitions: true, DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
+		Name: "短片制作模板", ProjectID: first.ID, DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
 	}, http.StatusCreated)
 	templateDraftPath := templates + "/" + template.ID + "/draft"
 	templateDraft := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templateDraftPath, admin, nil, http.StatusOK)
 	templateRelease := configurationHTTPDecode[store.ProjectTemplateRelease](h, http.MethodPost, templateDraftPath+":publish", admin,
 		map[string]int64{"draftRevision": templateDraft.DraftRevision}, http.StatusOK)
-	if !templateDraft.IndependentDefinitions || templateRelease.SpaceConfiguration == nil {
+	if templateRelease.SpaceConfiguration == nil {
 		t.Fatalf("captured template did not publish its own definitions: %+v", templateRelease)
 	}
 	second := makeProject(store.CreateProjectInput{Name: "短片第二季", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
@@ -153,9 +146,8 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	}
 	firstForm := checkHelp(firstPath, model, contentHelpV1)
 	secondForm := checkHelp(secondPath, remote, contentHelpV1)
-	if secondForm.DefinitionSource == nil || secondForm.DefinitionSource.TemplateID != template.ID ||
-		secondForm.DefinitionSource.TemplateRevision != templateRelease.Revision {
-		t.Fatalf("second project did not use the captured template revision: %+v", secondForm.DefinitionSource)
+	if second.TemplateID != template.ID || second.TemplateRevision != templateRelease.Revision {
+		t.Fatalf("second project did not use the captured template revision: %+v", second)
 	}
 	adminForm := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, firstPath+"/records/"+model.ID+"/detail-form", admin, nil, http.StatusOK)
 	assertContentProductionHelp(t, adminForm, contentHelpV1, true)
@@ -163,17 +155,16 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	assertContentProductionRelatedView(h, admin, artist, first, asset, otherAsset, model, paint, confidential)
 	assertContentProductionCrossProjectQuery(h, admin, artist, first, second, model, remote)
 
-	currentDraft := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, spaceConfigPath+"/draft", admin, nil, http.StatusOK)
+	currentDraft := firstDefinition.read().Configuration
 	for i := range currentDraft.Fields {
 		if currentDraft.Fields[i].ID == contentStageID {
 			currentDraft.Fields[i].HelpText = contentHelpV2
 		}
 	}
-	v2 := publish(currentDraft)
+	v2 := firstDefinition.save(currentDraft)
 	checkHelp(firstPath, model, contentHelpV1)
 	checkHelp(secondPath, remote, contentHelpV1)
-	h.request(http.MethodPost, firstPath+"/configuration:adopt-space-release", admin,
-		map[string]int64{"expectedRevision": firstForm.ConfigRevision, "releaseRevision": v2.Revision}, http.StatusOK)
+	firstDefinition.publish(v2)
 	adopted := checkHelp(firstPath, model, contentHelpV2)
 	stillPinned := checkHelp(secondPath, remote, contentHelpV1)
 	if adopted.ConfigRevision <= firstForm.ConfigRevision || stillPinned.ConfigRevision != secondForm.ConfigRevision {

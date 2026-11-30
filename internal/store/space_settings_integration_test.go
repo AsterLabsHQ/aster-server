@@ -22,7 +22,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	if start != (store.SpaceSettings{SpaceID: space.ID, Name: space.Name, BaseTimeZone: "UTC", Revision: 1}) {
 		t.Fatalf("unexpected space defaults: %+v", start)
 	}
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	_, err = repo.SpaceSettings(ctx, member, space.ID)
@@ -79,7 +79,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	if !slices.Contains(listed, store.Space{ID: space.ID, Name: saved.Name, IconKey: saved.IconKey, Role: "member", LifecycleRevision: 1}) {
 		t.Fatalf("space list did not carry the current name and icon: %+v", listed)
 	}
-	currentDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	currentDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	if currentDraft.Revision != draft.Revision || len(currentDraft.Types) != 0 {
 		t.Fatalf("space settings changed the empty configuration draft: %+v", currentDraft)
@@ -88,7 +88,7 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	var actor, request string
 	var auditJSON, payloadJSON []byte
 	must(t, db.QueryRowContext(ctx, `SELECT a.actor_member_id, a.request_id, a.details, o.payload
-		FROM space_config_audit_events a JOIN space_config_outbox o
+		FROM space_audit_events a JOIN space_event_outbox o
 		ON (o.tenant_id, o.space_id, o.event_id) = (a.tenant_id, a.space_id, a.id)
 		WHERE (a.tenant_id, a.space_id, a.event_type) = ($1, $2, 'space.settings_updated')`, admin.TenantID, space.ID).
 		Scan(&actor, &request, &auditJSON, &payloadJSON))
@@ -119,8 +119,8 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	}
 	var audits, outbox int
 	must(t, db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM space_config_audit_events WHERE (tenant_id, space_id, event_type) = ($1, $2, 'space.settings_updated')),
-		(SELECT count(*) FROM space_config_outbox WHERE (tenant_id, space_id, event_type) = ($1, $2, 'space.settings_updated'))`,
+		(SELECT count(*) FROM space_audit_events WHERE (tenant_id, space_id, event_type) = ($1, $2, 'space.settings_updated')),
+		(SELECT count(*) FROM space_event_outbox WHERE (tenant_id, space_id, event_type) = ($1, $2, 'space.settings_updated'))`,
 		admin.TenantID, space.ID).Scan(&audits, &outbox))
 	if audits != 1 || outbox != 1 {
 		t.Fatalf("space settings emitted events for failed or unchanged writes: audit=%d outbox=%d", audits, outbox)
@@ -137,9 +137,8 @@ func TestSpaceNodeLateMarkersOnPostgres(t *testing.T) {
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Workflows[0].NodeFlow.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "延期流程", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "延期流程", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "带排期的流程", RoleAssignments: map[string][]string{

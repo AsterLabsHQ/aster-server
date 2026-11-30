@@ -23,7 +23,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 			release := publishAccessPolicyRelease(t, repo, owner, spaceID, config)
 			revision = release.Revision
 		}
-		item, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: revision})
+		item, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: spaceID}, revision)
 		must(t, err)
 		return item, revision
 	}
@@ -42,24 +42,35 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 			Edges: []store.SpaceNodeEdge{{From: "prepare", To: gateID}, {From: gateID, To: "review"}},
 		}})
 	target, _ := project("接收项目", targetConfig, "", 0)
-	relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source1.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "跨项目门禁", ReverseName: "门禁来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source1.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{flowID}},
-	})
-	must(t, err)
-	relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
-	must(t, err)
-	grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source1.SpaceID, relation.ID, direction,
-		store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
-	must(t, err)
-	_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
-		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
-		Rules: []store.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: store.CrossSpaceFlowPrerequisite,
-			Source: store.CrossSpaceFlowSource{WorkflowID: "regular", Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
-			Target: store.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: gateID}}},
-	})
-	must(t, err)
+	// A relation connects two projects, so each source project has its own gate relation.
+	type gateRelation struct {
+		relation store.CrossSpaceRelation
+		grant    store.CrossSpaceFlowDirection
+	}
+	connect := func(source store.Project, name string) gateRelation {
+		t.Helper()
+		relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
+			Name: name, ReverseName: name + "来源",
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{flowID}},
+		})
+		must(t, err)
+		relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)
+		must(t, err)
+		grant, err := repo.SetCrossSpaceFlowGrant(ctx, owner, source.SpaceID, relation.ID, direction,
+			store.CrossSpaceFlowGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}})
+		must(t, err)
+		_, err = repo.SetCrossSpaceFlowRules(ctx, owner, target.SpaceID, relation.ID, direction, store.CrossSpaceFlowRulesInput{
+			Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+			Rules: []store.CrossSpaceFlowRule{{Name: "全部来源完成", Mode: store.CrossSpaceFlowPrerequisite,
+				Source: store.CrossSpaceFlowSource{WorkflowID: "regular", Kind: store.CrossSpaceFlowStatusTransition, FromStatusID: "open", ToStatusID: "closed"},
+				Target: store.CrossSpaceFlowTarget{WorkflowID: flowID, NodeID: gateID}}},
+		})
+		must(t, err)
+		return gateRelation{relation: relation, grant: grant}
+	}
+	gates := map[string]gateRelation{source1.ID: connect(source1, "跨项目门禁甲"), source2.ID: connect(source2, "跨项目门禁乙")}
+	relation, grant := gates[source1.ID].relation, gates[source1.ID].grant
 	create := func(projectID, workflow, title string) store.Record {
 		t.Helper()
 		input := store.CreateRecordInput{TypeID: "bug", Title: title, WorkflowID: workflow}
@@ -73,7 +84,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	link := func(projectID, sourceID, targetID string) store.CrossSpaceRecordLink {
 		t.Helper()
 		item, err := repo.CreateCrossSpaceRecordLink(ctx, owner, projectID, sourceID, store.CreateCrossSpaceRecordLinkInput{
-			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: targetID,
+			RelationID: gates[projectID].relation.ID, TargetProjectID: target.ID, TargetRecordID: targetID,
 		})
 		must(t, err)
 		return item
@@ -178,15 +189,16 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	act(receiver.ID, "prepare", "confirm", "")
 	before, err := repo.Config(ctx, owner, target.ID)
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, owner, target.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, target.SpaceID)
 	must(t, err)
 	for i := range draft.Workflows {
 		if draft.Workflows[i].ID == flowID {
 			draft.Workflows[i].Name = "新版接收流程"
+			reviseWorkflow(&draft.Workflows[i])
 		}
 	}
 	v2 := publishAccessPolicyRelease(t, repo, owner, target.SpaceID, draft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, target.ID, before.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, target.ID, before.Revision, v2.Revision)
 	must(t, err)
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: receiver.ID, ExpectedRevision: flow(receiver.ID).Revision}}}

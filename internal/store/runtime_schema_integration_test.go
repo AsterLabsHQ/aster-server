@@ -110,8 +110,8 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		}
 		must(t, store.CheckRuntimeSchema(ctx, runtime))
 
-		protected := []string{"automation_rule_revisions", "project_config_revisions", "project_definition_releases",
-			"project_record_flows", "project_template_revisions", "space_config_releases", "tenant_work_calendar_revisions"}
+		protected := []string{"automation_rule_revisions", "project_config_revisions",
+			"project_record_flows", "project_template_revisions", "tenant_work_calendar_revisions"}
 		var referenced, destructive int
 		must(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT source.oid),
 			count(*) FILTER (WHERE fk.confdeltype NOT IN ('a','r') OR fk.confupdtype NOT IN ('a','r'))
@@ -160,7 +160,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		}{
 			{"direct table grant", "GRANT UPDATE, DELETE ON project_config_revisions TO " + roleSQL, "REVOKE UPDATE, DELETE ON project_config_revisions FROM " + roleSQL},
 			{"direct column grant", "GRANT UPDATE(snapshot) ON project_template_revisions TO " + roleSQL, "REVOKE UPDATE(snapshot) ON project_template_revisions FROM " + roleSQL},
-			{"public column grant", "GRANT UPDATE(snapshot) ON space_config_releases TO PUBLIC", "REVOKE UPDATE(snapshot) ON space_config_releases FROM PUBLIC"},
+			{"public column grant", "GRANT UPDATE(definition) ON project_config_revisions TO PUBLIC", "REVOKE UPDATE(definition) ON project_config_revisions FROM PUBLIC"},
 			{"set-only membership", "GRANT pg_monitor TO " + roleSQL + " WITH INHERIT FALSE", "REVOKE pg_monitor FROM " + roleSQL},
 		} {
 			t.Run(drift.name, func(t *testing.T) {
@@ -259,7 +259,7 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	space, err := repo.CreateSpace(ctx, principal, "运行账号发布空间")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, principal, space.ID, nodeFlowConfiguration())
-	project, err := repo.CreateProject(ctx, principal, store.CreateProjectInput{Name: "运行账号发布项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, principal, store.CreateProjectInput{Name: "运行账号发布项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	var visible bool
 	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM active_projects WHERE (tenant_id, id) = ($1, $2))`,

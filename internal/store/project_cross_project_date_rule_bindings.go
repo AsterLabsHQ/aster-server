@@ -145,13 +145,11 @@ func readProjectCrossProjectDateRuleBindings(ctx context.Context, tx *sql.Tx, ac
 		return ProjectCrossProjectDateRuleBindings{}, err
 	}
 	result.ConfigRevision = configRevision
-	definition, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, configRevision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, configRevision)
 	if err != nil {
 		return ProjectCrossProjectDateRuleBindings{}, err
 	}
-	if definition != nil {
-		result.Slots = projectCrossProjectDateRuleSlots(&definition.Configuration)
-	}
+	result.Slots = projectCrossProjectDateRuleSlots(&definition)
 	return result, nil
 }
 

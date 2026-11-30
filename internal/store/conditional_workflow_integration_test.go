@@ -27,11 +27,11 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	}
 	configuration.Forms = append(configuration.Forms, store.SpaceForm{ID: "route-create", Key: "route-create", Name: "按业务分类创建",
 		TypeID: "issue", Context: "create", Fields: []store.SpaceFormField{{FieldID: "severity"}}})
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, configuration)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, configuration)
 	must(t, err)
-	v1, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	v1, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "按条件创建的项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "按条件创建的项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -69,7 +69,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	input.WorkflowID, input.ExpectedWorkflowID = "", &hotfix
 	first, err := repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
 	must(t, err)
-	if first.WorkflowID != "hotfix" || first.Status != "triage" || first.SpaceReleaseRevision != v1.Revision {
+	if first.WorkflowID != "hotfix" || first.Status != "triage" {
 		t.Fatalf("automatic selection did not pin the matching workflow: %+v", first)
 	}
 	filteredDetail, err := repo.RecordDetailForm(ctx, editor, project.ID, first.ID)
@@ -94,7 +94,7 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 		t.Fatalf("editing a selector rerouted an existing record: %+v", edited)
 	}
 
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "自动工作流模板", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true})
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "自动工作流模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	templateDraft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: "自动工作流模板", SpaceConfiguration: &configuration,
@@ -114,21 +114,21 @@ func TestConditionalWorkflowSelectionOnPostgres(t *testing.T) {
 	}
 
 	draft.Types[0].WorkflowSelectionRules = nil
-	draft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, draft)
 	must(t, err)
-	v2, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	v2, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, form.ConfigRevision, v2.Revision)
+	_, err = adoptDefinition(ctx, repo, owner, project.ID, form.ConfigRevision, v2.Revision)
 	must(t, err)
 	replay, err := repo.CreateRecord(ctx, editor, project.ID, input, "conditional-create")
 	must(t, err)
-	if replay.ID != first.ID || replay.WorkflowID != first.WorkflowID || replay.SpaceReleaseRevision != v1.Revision || replay.Revision != first.Revision {
+	if replay.ID != first.ID || replay.WorkflowID != first.WorkflowID || replay.Revision != first.Revision {
 		t.Fatalf("workflow definition changes altered an idempotent creation receipt: %+v", replay)
 	}
 	input.Title, input.ExpectedWorkflowID = "采用新版默认工作流", &ordinary
 	next, err := repo.CreateRecord(ctx, editor, project.ID, input, "next-conditional-create")
 	must(t, err)
-	if next.WorkflowID != "ordinary" || next.SpaceReleaseRevision != v2.Revision {
+	if next.WorkflowID != "ordinary" {
 		t.Fatalf("new work item did not use the current fallback: %+v", next)
 	}
 }
@@ -149,11 +149,11 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 	}}}
 	definitions.Workflows = append(definitions.Workflows, store.SpaceWorkflow{ID: "active-flow", Key: "active-flow", Name: "立即进行", InitialStatusID: "running",
 		Statuses: []store.WorkflowStatus{{ID: "running", Name: "进行中", Category: "in_progress"}}})
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, definitions)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, definitions)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "工序条件项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工序条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	parent, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "等待工序"}, "")
 	must(t, err)
@@ -164,11 +164,11 @@ func TestTaskPredecessorGuardsConditionallySelectedWorkflowOnPostgres(t *testing
 		{ID: "first", TypeID: "guarded-task", Title: "第一个工序"},
 		{ID: "second", TypeID: "guarded-task", Title: "后继工序", DependsOn: []string{"first"}, Values: selectActive},
 	}}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, config)
+	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
 	config.TaskTemplates[0].Items[1].Values = nil
 	config.TaskTemplates[0].Items[1].InputFieldIDs = []string{"switch"}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, config)
+	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(config))
 	must(t, err)
 	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, parent.ID, "order-pack", store.ApplyTaskTemplateInput{
 		ItemValues: map[string]map[string]json.RawMessage{"second": selectActive},

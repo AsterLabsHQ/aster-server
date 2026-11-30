@@ -25,10 +25,6 @@ func checkProjectRecycleDependencies(ctx context.Context, tx *sql.Tx, tenantID, 
 		WHEN EXISTS (SELECT 1 FROM cross_space_relations relation WHERE relation.tenant_id = $1
 			AND relation.state IN ('pending', 'active') AND (relation.source_project_id = $2 OR relation.target_project_id = $2))
 			THEN 'cross_space_relations'
-		WHEN EXISTS (SELECT 1 FROM cross_space_record_links edge JOIN cross_space_relations relation
-			ON (relation.tenant_id, relation.id) = (edge.tenant_id, edge.relation_id)
-			WHERE edge.tenant_id = $1 AND relation.state = 'active' AND (edge.source_project_id = $2 OR edge.target_project_id = $2))
-			THEN 'cross_space_links'
 		ELSE '' END`, tenantID, projectID).Scan(&blocker)
 	if err != nil {
 		return err
@@ -42,8 +38,6 @@ func checkProjectRecycleDependencies(ctx context.Context, tx *sql.Tx, tenantID, 
 		return conflict("project_has_cross_project_date_rule_bindings", "请先解除其他项目对本项目的日期规则默认绑定")
 	case "cross_space_relations":
 		return conflict("project_has_cross_space_relations", "请先撤销引用此项目的跨空间关系")
-	case "cross_space_links":
-		return conflict("project_has_cross_space_links", "请先解除涉及此项目的跨空间工作项关联")
 	default:
 		return nil
 	}

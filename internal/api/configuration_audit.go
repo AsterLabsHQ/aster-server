@@ -13,27 +13,27 @@ import (
 
 var configurationAuditTimestampPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 
-func (s service) spaceConfigurationAudit(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readConfigurationAuditQuery(ctx, "space")
+func (s service) spaceAudit(ctx kratoshttp.Context, actor store.Principal) error {
+	input, ok := readConfigurationAuditQuery(ctx, "space_audit")
 	if !ok {
 		return nil
 	}
-	page, err := s.storage.SpaceConfigurationAudit(ctx, actor, ctx.Vars().Get("spaceId"), input)
+	page, err := s.storage.SpaceAudit(ctx, actor, ctx.Vars().Get("spaceId"), input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []store.SpaceConfigurationAuditEntry{}
+		page.Items = []store.SpaceAuditEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
-func (s service) spaceConfigurationAuditEvent(ctx kratoshttp.Context, actor store.Principal) error {
+func (s service) spaceAuditEvent(ctx kratoshttp.Context, actor store.Principal) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "configuration audit event detail takes no query parameters")
 	}
 	vars := ctx.Vars()
-	event, err := s.storage.SpaceConfigurationAuditEvent(ctx, actor, vars.Get("spaceId"), vars.Get("eventId"))
+	event, err := s.storage.SpaceAuditEvent(ctx, actor, vars.Get("spaceId"), vars.Get("eventId"))
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
@@ -41,7 +41,7 @@ func (s service) spaceConfigurationAuditEvent(ctx kratoshttp.Context, actor stor
 }
 
 func (s service) projectConfigurationAudit(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readConfigurationAuditQuery(ctx, "project")
+	input, ok := readConfigurationAuditQuery(ctx, "project_configuration_audit")
 	if !ok {
 		return nil
 	}
@@ -67,8 +67,8 @@ func (s service) projectConfigurationAuditEvent(ctx kratoshttp.Context, actor st
 	return ctx.JSON(http.StatusOK, event)
 }
 
-func readConfigurationAuditQuery(ctx kratoshttp.Context, scope string) (store.SpaceConfigurationAuditQuery, bool) {
-	var input store.SpaceConfigurationAuditQuery
+func readConfigurationAuditQuery(ctx kratoshttp.Context, codeScope string) (store.SpaceAuditQuery, bool) {
+	var input store.SpaceAuditQuery
 	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid configuration audit parameters")
@@ -92,17 +92,17 @@ func readConfigurationAuditQuery(ctx kratoshttp.Context, scope string) (store.Sp
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_cursor", "supply a cursor from a previous configuration audit page")
 		return input, false
 	}
-	input = store.SpaceConfigurationAuditQuery{Limit: paging.Limit, Cursor: paging.Cursor,
+	input = store.SpaceAuditQuery{Limit: paging.Limit, Cursor: paging.Cursor,
 		EventType: values.Get("eventType"), ActorMemberID: values.Get("actorMemberId")}
 	if (values.Has("eventType") && !validIdentifier(input.EventType)) || (values.Has("actorMemberId") && !validIdentifier(input.ActorMemberID)) {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_"+scope+"_configuration_audit_filter", "supply valid eventType and actorMemberId filters")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_"+codeScope+"_filter", "supply valid eventType and actorMemberId filters")
 		return input, false
 	}
 	var fromErr, toErr error
 	input.From, fromErr = configurationAuditTime(values, "from")
 	input.To, toErr = configurationAuditTime(values, "to")
 	if fromErr != nil || toErr != nil || (input.From != nil && input.To != nil && !input.From.Before(*input.To)) {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_"+scope+"_configuration_audit_time_range", "supply RFC 3339 times with from earlier than to")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_"+codeScope+"_time_range", "supply RFC 3339 times with from earlier than to")
 		return input, false
 	}
 	return input, true

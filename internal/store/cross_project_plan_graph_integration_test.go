@@ -18,7 +18,7 @@ func TestCrossProjectPlanDependencyCyclesOnPostgres(t *testing.T) {
 	const kind = "finish_to_start"
 	newProject := func(name string) string {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: name, TemplateID: "software"})
+		project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
 		return project.ID
 	}

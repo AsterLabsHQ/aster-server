@@ -11,32 +11,30 @@ import (
 )
 
 type RecordForm struct {
-	ID                              string                           `json:"id,omitempty"`
-	TypeID                          string                           `json:"typeId"`
-	Context                         string                           `json:"context"`
-	ConfigRevision                  int64                            `json:"configRevision"`
-	RecordRevision                  int64                            `json:"recordRevision,omitempty"`
-	SchedulePlanRootID              string                           `json:"schedulePlanRootId,omitempty"`
-	Fields                          []RecordFormField                `json:"fields"`
-	DetailLayout                    *RecordDetailLayout              `json:"detailLayout,omitempty"`
-	ConditionValues                 map[string]json.RawMessage       `json:"conditionValues,omitempty"`
-	RequiredRoleIDs                 []string                         `json:"requiredRoleIds"`
-	CanAssignRoles                  bool                             `json:"canAssignRoles"`
-	RoleDefinitions                 []SpaceRole                      `json:"roleDefinitions,omitempty"`
-	SpaceReleaseRevision            int64                            `json:"spaceReleaseRevision,omitempty"`
-	DefinitionSource                *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	Workflows                       []RecordFormWorkflow             `json:"workflows,omitempty"`
-	DefaultWorkflowID               string                           `json:"defaultWorkflowId,omitempty"`
-	WorkflowSelectionRules          []WorkflowSelectionRule          `json:"workflowSelectionRules,omitempty"`
-	RoleDefaultRules                []RoleDefaultRule                `json:"roleDefaultRules,omitempty"`
-	RoleDefaultBusinessLineModes    map[string]string                `json:"roleDefaultBusinessLineModes,omitempty"`
-	RoleAppearancePolicies          map[string]RoleAppearancePolicy  `json:"roleAppearancePolicies,omitempty"`
-	RoleAppearanceOptions           []RecordRoleAppearanceOption     `json:"roleAppearanceOptions,omitempty"`
-	RoleDefaultBindings             []ProjectRoleDefaultBinding      `json:"roleDefaultBindings,omitempty"`
-	RoleDefaultsRevision            *int64                           `json:"roleDefaultsRevision,omitempty"`
-	BusinessLine                    *RecordBusinessLineCreateForm    `json:"businessLine,omitempty"`
-	CrossSpaceFields                []RecordFormCrossSpaceField      `json:"crossSpaceFields,omitempty"`
-	CrossSpaceFieldBindingsRevision *int64                           `json:"crossSpaceFieldBindingsRevision,omitempty"`
+	ID                              string                          `json:"id,omitempty"`
+	TypeID                          string                          `json:"typeId"`
+	Context                         string                          `json:"context"`
+	ConfigRevision                  int64                           `json:"configRevision"`
+	RecordRevision                  int64                           `json:"recordRevision,omitempty"`
+	SchedulePlanRootID              string                          `json:"schedulePlanRootId,omitempty"`
+	Fields                          []RecordFormField               `json:"fields"`
+	DetailLayout                    *RecordDetailLayout             `json:"detailLayout,omitempty"`
+	ConditionValues                 map[string]json.RawMessage      `json:"conditionValues,omitempty"`
+	RequiredRoleIDs                 []string                        `json:"requiredRoleIds"`
+	CanAssignRoles                  bool                            `json:"canAssignRoles"`
+	RoleDefinitions                 []SpaceRole                     `json:"roleDefinitions,omitempty"`
+	Workflows                       []RecordFormWorkflow            `json:"workflows,omitempty"`
+	DefaultWorkflowID               string                          `json:"defaultWorkflowId,omitempty"`
+	WorkflowSelectionRules          []WorkflowSelectionRule         `json:"workflowSelectionRules,omitempty"`
+	RoleDefaultRules                []RoleDefaultRule               `json:"roleDefaultRules,omitempty"`
+	RoleDefaultBusinessLineModes    map[string]string               `json:"roleDefaultBusinessLineModes,omitempty"`
+	RoleAppearancePolicies          map[string]RoleAppearancePolicy `json:"roleAppearancePolicies,omitempty"`
+	RoleAppearanceOptions           []RecordRoleAppearanceOption    `json:"roleAppearanceOptions,omitempty"`
+	RoleDefaultBindings             []ProjectRoleDefaultBinding     `json:"roleDefaultBindings,omitempty"`
+	RoleDefaultsRevision            *int64                          `json:"roleDefaultsRevision,omitempty"`
+	BusinessLine                    *RecordBusinessLineCreateForm   `json:"businessLine,omitempty"`
+	CrossSpaceFields                []RecordFormCrossSpaceField     `json:"crossSpaceFields,omitempty"`
+	CrossSpaceFieldBindingsRevision *int64                          `json:"crossSpaceFieldBindingsRevision,omitempty"`
 }
 
 type RecordBusinessLineCreateForm struct {
@@ -265,7 +263,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 	if create {
 		result.Context = "create"
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	config, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
 	if err != nil {
 		return RecordForm{}, err
 	}
@@ -276,81 +274,63 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 	var hasNodeAssigneeBindings bool
 	var businessLineForm *SpaceBusinessLineForm
 	var detailLayout *SpaceDetailLayout
-	if release == nil {
-		kinds, err := loadProjectTypes(ctx, access.tx, access.actor.TenantID, access.projectID)
+	kind, err := configuredSpaceType(config, record.TypeID)
+	if err != nil {
+		return RecordForm{}, err
+	}
+	if err := populateCrossSpaceRecordForm(ctx, access, &result, record, kind, create, canEdit); err != nil {
+		return RecordForm{}, err
+	}
+	fields = spaceTypeFields(config, kind)
+	var formID string
+	var roles []SpaceRole
+	if create {
+		businessLineForm = kind.BusinessLineForm
+		result.DefaultWorkflowID = kind.DefaultWorkflowID
+		result.WorkflowSelectionRules = kind.WorkflowSelectionRules
+		if !access.actor.IsApplication() {
+			result.RoleDefaultRules = kind.RoleDefaultRules
+			result.RoleDefaultBusinessLineModes = kind.RoleDefaultBusinessLineModes
+			result.RoleAppearancePolicies = kind.RoleAppearancePolicies
+			if access.admin || len(kind.RoleDefaultRules)+len(kind.RoleAppearancePolicies) != 0 {
+				createRoleDefinitions = spaceWorkflowRoleDefinitions(config, kind)
+			}
+		}
+		workflows := indexBy(config.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+		for _, id := range kind.WorkflowIDs {
+			workflow := workflows[id]
+			result.Workflows = append(result.Workflows, RecordFormWorkflow{ID: workflow.ID, Name: workflow.Name})
+			if workflow.NodeFlow != nil && slices.ContainsFunc(workflow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
+				return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect && node.AssigneeDefaults != nil
+			}) {
+				hasNodeAssigneeBindings = true
+			}
+		}
+		formID = kind.CreateFormID
+		defaults = make(map[string]json.RawMessage, len(kind.FieldBindings))
+		for _, binding := range kind.FieldBindings {
+			defaults[binding.FieldID] = binding.DefaultValue
+		}
+		roles = createRoleDefinitions
+	} else {
+		formID, err = readRecordDetailFormID(ctx, access.tx, access.actor.TenantID, access.projectID, kind, access.memberID(), record)
 		if err != nil {
 			return RecordForm{}, err
 		}
-		kind := indexBy(kinds, func(kind Type) string { return kind.ID })[record.TypeID]
-		if kind.ID == "" {
-			return RecordForm{}, invalid("unknown_type", "请选择当前项目的工作项类型")
-		}
-		fields = indexBy(kind.Fields, func(field Field) string { return field.ID })
-		for _, field := range kind.Fields {
-			order = append(order, SpaceFormField{FieldID: field.ID})
+		roles = record.RoleDefinitions
+	}
+	if canEdit && access.admin && len(roles) > 0 {
+		result.CanAssignRoles, result.RoleDefinitions = true, roles
+	}
+	if form := spaceRecordForm(config, formID); form != nil {
+		result.ID, order = form.ID, form.Fields
+		result.RequiredRoleIDs = append(result.RequiredRoleIDs, form.RequiredRoleIDs...)
+		if !create {
+			detailLayout = form.DetailLayout
 		}
 	} else {
-		result.DefinitionSource = release.TemplateDefinitionSource
-		config := release.Configuration
-		kind, err := configuredSpaceType(config, record.TypeID)
-		if err != nil {
-			return RecordForm{}, err
-		}
-		if err := populateCrossSpaceRecordForm(ctx, access, &result, record, release, kind, create, canEdit); err != nil {
-			return RecordForm{}, err
-		}
-		fields = spaceTypeFields(config, kind)
-		var formID string
-		var roles []SpaceRole
-		if create {
-			businessLineForm = kind.BusinessLineForm
-			result.SpaceReleaseRevision = release.Revision
-			result.DefaultWorkflowID = kind.DefaultWorkflowID
-			result.WorkflowSelectionRules = kind.WorkflowSelectionRules
-			if !access.actor.IsApplication() {
-				result.RoleDefaultRules = kind.RoleDefaultRules
-				result.RoleDefaultBusinessLineModes = kind.RoleDefaultBusinessLineModes
-				result.RoleAppearancePolicies = kind.RoleAppearancePolicies
-				if access.admin || len(kind.RoleDefaultRules)+len(kind.RoleAppearancePolicies) != 0 {
-					createRoleDefinitions = spaceWorkflowRoleDefinitions(config, kind)
-				}
-			}
-			workflows := indexBy(config.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
-			for _, id := range kind.WorkflowIDs {
-				workflow := workflows[id]
-				result.Workflows = append(result.Workflows, RecordFormWorkflow{ID: workflow.ID, Name: workflow.Name})
-				if workflow.NodeFlow != nil && slices.ContainsFunc(workflow.NodeFlow.Nodes, func(node SpaceWorkflowNode) bool {
-					return effectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect && node.AssigneeDefaults != nil
-				}) {
-					hasNodeAssigneeBindings = true
-				}
-			}
-			formID = kind.CreateFormID
-			defaults = make(map[string]json.RawMessage, len(kind.FieldBindings))
-			for _, binding := range kind.FieldBindings {
-				defaults[binding.FieldID] = binding.DefaultValue
-			}
-			roles = createRoleDefinitions
-		} else {
-			formID, err = readRecordDetailFormID(ctx, access.tx, access.actor.TenantID, access.projectID, kind, access.memberID(), record)
-			if err != nil {
-				return RecordForm{}, err
-			}
-			roles = record.RoleDefinitions
-		}
-		if canEdit && access.admin && len(roles) > 0 {
-			result.CanAssignRoles, result.RoleDefinitions = true, roles
-		}
-		if form := spaceRecordForm(config, formID); form != nil {
-			result.ID, order = form.ID, form.Fields
-			result.RequiredRoleIDs = append(result.RequiredRoleIDs, form.RequiredRoleIDs...)
-			if !create {
-				detailLayout = form.DetailLayout
-			}
-		} else {
-			for _, binding := range kind.FieldBindings {
-				order = append(order, SpaceFormField{FieldID: binding.FieldID})
-			}
+		for _, binding := range kind.FieldBindings {
+			order = append(order, SpaceFormField{FieldID: binding.FieldID})
 		}
 	}
 	readable, err := access.readableFieldIDs(ctx, record)

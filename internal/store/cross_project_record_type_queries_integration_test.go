@@ -22,9 +22,8 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		must(t, err)
 		configuration.Revision = 1
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
 		must(t, err)

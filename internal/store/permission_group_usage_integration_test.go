@@ -60,22 +60,23 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	}
 	shared := makeDefinition("共享发布的订单")
 	published := publishAccessPolicyRelease(t, repo, owner, space.ID, shared)
-	sharedDraft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	sharedDraft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	sharedDraft.Types[0].Name = "共享草稿中的订单"
-	sharedDraft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, sharedDraft)
+	sharedDraft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, sharedDraft)
 	must(t, err)
 
 	createProject := func(name string, mappings map[string]string) store.Project {
 		t.Helper()
-		input := store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: published.Revision, GroupMappings: mappings}
-		preview, err := repo.PreviewProjectCreation(ctx, owner, input)
+		input := definitionProjectInput(t, repo, owner, name, space.ID, published.Revision)
+		input.GroupMappings = mappings
+		preview, err := previewProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		if !preview.CanCreate {
 			t.Fatalf("project fixture cannot be created: %+v", preview)
 		}
 		input.PreviewHash = preview.PreviewHash
-		project, err := repo.CreateProject(ctx, owner, input)
+		project, err := createProjectInOwnSpace(repo, ctx, owner, input)
 		must(t, err)
 		return project
 	}
@@ -103,7 +104,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	projectCurrent.Modules = []store.Module{{ID: "orders", TypeID: "order", Name: "订单入口", VisibleGroupIDs: []string{group.ID}}}
-	projectCurrent, err = repo.PublishConfig(ctx, owner, owned.ID, projectCurrent)
+	projectCurrent, err = repo.PublishConfig(ctx, owner, owned.ID, projectContent(projectCurrent))
 	must(t, err)
 	projectDraft, err = repo.ProjectDefinitionDraft(ctx, owner, owned.ID)
 	must(t, err)
@@ -114,7 +115,7 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 	must(t, err)
 
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "空间模板", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true,
+		Name: "空间模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	templateDefinition := makeDefinition("模板发布的订单")
@@ -166,6 +167,9 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		sources = append(sources, page.Items...)
 		query.Cursor = page.NextCursor
 	}
+	// The projects were created from a space template carrying the shared definition.
+	sharedTemplate, err := definitionTemplate(ctx, repo, owner, space.ID, published.Revision)
+	must(t, err)
 	if len(sources) != 6 || !sawEmptyContinuation {
 		t.Fatalf("expected six distinct authorized matching versions and a bounded unmatched scan: %+v", sources)
 	}
@@ -174,8 +178,8 @@ func TestSpacePermissionGroupUsageOnPostgres(t *testing.T) {
 		revision                  int64
 		module                    bool
 	}{
-		{"space", space.ID, "draft", "共享草稿中的订单", sharedDraft.Revision, false},
-		{"space", space.ID, "published", "共享发布的订单", published.Revision, false},
+		{"template", sharedTemplate.ID, "draft", "共享发布的订单", templateDraftRevision(t, repo, owner, sharedTemplate.ID), false},
+		{"template", sharedTemplate.ID, "published", "共享发布的订单", sharedTemplate.Revision, false},
 		{"project", owned.ID, "current", "项目现用的自有订单定义", projectCurrent.Revision, true},
 		{"project", owned.ID, "draft", "项目草稿中的订单定义", projectDraft.Revision, false},
 		{"template", template.ID, "draft", "模板草稿中的订单", templateDraft.DraftRevision, true},

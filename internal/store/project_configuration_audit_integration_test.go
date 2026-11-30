@@ -18,7 +18,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := permissionGroupFixture(t, db, repo, owner)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "项目配置历史"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目配置历史"})
 	must(t, err)
 	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "同一空间的其他项目", SpaceID: project.SpaceID})
 	must(t, err)

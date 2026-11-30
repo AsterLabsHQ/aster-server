@@ -36,7 +36,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	space, err := repo.CreateSpace(ctx, admin, "镜头资产可见性验收")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "镜头与资产访问模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "镜头与资产访问模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definitions := store.SpaceConfiguration{
@@ -68,7 +68,6 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	release, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
 	must(t, err)
-	assertConditionalVisibilityTemplateReuse(t, repo, admin, release, finance.ID, review.ID)
 	definitions.Types[1].VisibilityRules[0].Conditions[0].Value = json.RawMessage(`"retired-option"`)
 	invalidDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: draft.DraftRevision, Name: template.Name, SpaceConfiguration: &definitions,
@@ -84,13 +83,13 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, invalidDraft.DraftRevision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_visibility_rule")
 	input := store.CreateProjectInput{Name: "镜头与资产授权测试", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if !preview.CanCreate || len(preview.Dependencies.PermissionGroups) != 2 {
 		t.Fatalf("conditional groups missing from template dependencies: %+v", preview)
 	}
 	input.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, input)
+	project, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	member := func(id string) store.Principal { return store.Principal{TenantID: admin.TenantID, MemberID: id} }
 	zhou, lin, chen := member("zhou"), member("lin"), member("chen")
@@ -172,8 +171,7 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 
 	memberWorkspace, err := repo.Workspace(ctx, zhou, project.ID)
 	must(t, err)
-	if slices.ContainsFunc(memberWorkspace.Types, func(kind store.Type) bool { return len(kind.VisibilityRules) > 0 }) ||
-		memberWorkspace.DefinitionConfiguration != nil && slices.ContainsFunc(memberWorkspace.DefinitionConfiguration.Types, func(kind store.SpaceType) bool { return len(kind.VisibilityRules) > 0 }) {
+	if slices.ContainsFunc(memberWorkspace.Types, func(kind store.Type) bool { return len(kind.VisibilityRules) > 0 }) {
 		t.Fatal("member workspace exposed visibility rule expressions")
 	}
 	page, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
@@ -213,47 +211,4 @@ func exerciseConditionalVisibility(t *testing.T, db *sql.DB, repo *store.Store, 
 	})
 	must(t, err)
 	checkVisibility(zhou, 1, private.ID, public.ID)
-}
-
-func assertConditionalVisibilityTemplateReuse(t *testing.T, repo *store.Store, admin store.Principal, release store.ProjectTemplateRelease, sourceGroup, targetGroup string) {
-	t.Helper()
-	ctx := t.Context()
-	copyInput := store.TemplateSpaceCopyInput{Name: "复制资产受限规则", GroupMappings: map[string]string{sourceGroup: targetGroup}}
-	copyPreview, err := repo.PreviewTemplateSpaceCopy(ctx, admin, release.ID, release.Revision, copyInput)
-	must(t, err)
-	if !slices.ContainsFunc(copyPreview.PermissionGroups, func(group store.TemplateSpaceCopyGroup) bool {
-		return group.SourceGroupID == sourceGroup && group.TargetGroupID == targetGroup
-	}) {
-		t.Fatalf("copy did not find the group referenced by the rule: %+v", copyPreview.PermissionGroups)
-	}
-	copied, err := repo.CopyTemplateToSpace(ctx, admin, release.ID, release.Revision, copyInput, "conditional-rule-copy")
-	must(t, err)
-	copyRelease, err := repo.TemplateRelease(ctx, admin, copied.Template.ID, copied.Template.Revision)
-	must(t, err)
-	if len(copyRelease.SpaceConfiguration.Types[1].VisibilityRules) != 3 ||
-		!slices.Equal(copyRelease.SpaceConfiguration.Types[1].VisibilityRules[0].GroupIDs, []string{targetGroup}) {
-		t.Fatalf("copied template lost or did not remap rules: %+v", copyRelease.SpaceConfiguration.Types[1].VisibilityRules)
-	}
-	space, err := repo.CreateSpace(ctx, admin, "导入规则重映射条件字段")
-	must(t, err)
-	audience := release.SpaceConfiguration.Fields[0]
-	audience.ID = "target-audience"
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, store.SpaceConfiguration{Revision: 1, Fields: []store.SpaceField{audience}})
-	must(t, err)
-	input := store.SpaceTemplateImportInput{SourceTemplateID: release.ID, SourceTemplateRevision: release.Revision,
-		ExpectedDraftRevision: draft.Revision, Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "asset"}}}
-	importPlan, err := repo.PreviewSpaceTemplateImport(ctx, admin, space.ID, input)
-	must(t, err)
-	if !importPlan.CanImport || !slices.ContainsFunc(importPlan.Items, func(item store.SpaceTemplateImportItem) bool {
-		return item.Kind == "field" && item.ID == "audience" && item.TargetID == audience.ID && item.Action == "reuse"
-	}) {
-		t.Fatalf("import did not locate equivalent field for the rule: %+v", importPlan)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, admin, space.ID, input, importPlan.PreviewHash)
-	must(t, err)
-	if len(imported.Types) != 1 || len(imported.Types[0].VisibilityRules) != 3 ||
-		imported.Types[0].VisibilityRules[0].Conditions[0].FieldID != audience.ID ||
-		!slices.Equal(imported.Types[0].VisibilityRules[0].GroupIDs, []string{sourceGroup}) {
-		t.Fatalf("import did not remap conditional field and preserve same-tenant group: %+v", imported.Types)
-	}
 }

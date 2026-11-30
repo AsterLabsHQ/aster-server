@@ -119,7 +119,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 
 	_, err = repo.SetSpaceMember(ctx, admin, first.ID, member.MemberID, "admin")
 	must(t, err)
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT test_reject_membership_removal
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_reject_membership_removal
 		CHECK (event_type <> 'space.membership_updated' OR payload #>> '{data,action}' <> 'removed') NOT VALID`)
 	must(t, err)
 	if err := repo.RemoveSpaceMember(ctx, admin, first.ID, member.MemberID); err == nil {
@@ -135,7 +135,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	if !slices.Equal(directory.SystemGroups[0].MemberIDs, []string{member.MemberID, admin.MemberID}) {
 		t.Fatalf("outbox failure changed the system group: %+v", directory.SystemGroups)
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT test_reject_membership_removal`)
+	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_reject_membership_removal`)
 	must(t, err)
 	must(t, repo.RemoveSpaceMember(ctx, admin, first.ID, member.MemberID))
 	_, err = repo.SetSpaceMember(ctx, admin, first.ID, member.MemberID, "member")
@@ -154,7 +154,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 		count(*) FILTER (WHERE o.event_type LIKE 'space.user_group_%' AND o.payload #> '{data,memberIds}' IS NULL
 			AND a.details #> '{after,memberIds}' IS NOT NULL),
 		count(*) FILTER (WHERE o.event_type = 'space.membership_updated')
-		FROM space_config_outbox o JOIN space_config_audit_events a ON (a.tenant_id, a.space_id, a.id) = (o.tenant_id, o.space_id, o.event_id)
+		FROM space_event_outbox o JOIN space_audit_events a ON (a.tenant_id, a.space_id, a.id) = (o.tenant_id, o.space_id, o.event_id)
 		WHERE (o.tenant_id, o.space_id) = ($1, $2)`, admin.TenantID, first.ID).Scan(&groupEvents, &membershipEvents))
 	if groupEvents != 3 || membershipEvents != 4 {
 		t.Fatalf("unexpected group or membership event counts: %d, %d", groupEvents, membershipEvents)
@@ -214,7 +214,7 @@ func TestSpaceUserGroupRemovalRetriesWithoutHoldingOtherGroupsOnPostgres(t *test
 		}
 	}
 	var auditCount int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
 		WHERE (tenant_id, space_id) = ($1, $2) AND (event_type = 'space.user_group_updated'
 		OR (event_type = 'space.membership_updated' AND payload #>> '{data,action}' = 'removed'))`, admin.TenantID, space.ID).Scan(&auditCount))
 	if auditCount != 0 {

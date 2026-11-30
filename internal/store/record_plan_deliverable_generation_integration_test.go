@@ -40,7 +40,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 		ID: "node-package", TargetTypeID: "artifact", WorkflowID: "artifact-review", Title: "节点送审包",
 	}}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付物生成项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物生成项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")
 	must(t, err)
@@ -165,11 +165,11 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 		t.Fatalf("plan did not project the artifact's current independent workflow status: %+v", completed)
 	}
 
-	nextDraft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	nextDraft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	nextDraft.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables.Generate[0].Title = "新版节点送审包"
 	nextRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, nextDraft)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	must(t, err)
 	previous := rowFor(planFor(admin), nodeRowID).GeneratedDeliverables
 	if len(previous) != 1 || previous[0] != nodeArtifact {

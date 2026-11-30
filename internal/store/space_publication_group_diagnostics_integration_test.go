@@ -15,7 +15,7 @@ func TestTemplatePublicationSpaceGroupLocationsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, owner, "权限组诊断")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "权限组模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "权限组模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	replaced, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{Name: "将替换引用的配置组"})

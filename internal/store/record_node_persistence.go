@@ -104,7 +104,6 @@ func appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor Principal,
 		actor.automationCause = mergeAutomationCause(actor.automationCause, attempt.automationCause)
 	}
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID}
-	addRecordDefinitionEventSource(data, record)
 	return appendEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data)
 }
 

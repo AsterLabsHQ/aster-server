@@ -40,7 +40,7 @@ func TestProjectRoleDefaultsOnPostgres(t *testing.T) {
 	taskTemplates := []store.TaskTemplate{{ID: "quality-pack", Name: "验证工序", ParentTypeID: issue.ID, Items: []store.TaskTemplateItem{
 		{ID: "validation", TypeID: child.ID, Title: "验收", AssigneeRoleID: "qa"},
 	}}}
-	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "可移植人员模板", SpaceID: space.ID, IndependentDefinitions: true, DraftOnly: true})
+	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{Name: "可移植人员模板", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, owner, template.ID, store.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &configuration, TaskTemplates: &taskTemplates,

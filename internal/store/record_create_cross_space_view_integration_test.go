@@ -45,17 +45,12 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition)
 	createProject := func(space store.Space, name string, revision int64) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, revision)
 		must(t, err)
 		return project
 	}
 	source := createProject(sourceSpace, "来源项目", sourceRelease.Revision)
 	peer := createProject(peerSpace, "目标项目", peerRelease.Revision)
-	optionalDefinition, err := repo.SpaceDraft(ctx, admin, peerSpace.ID)
-	must(t, err)
-	optionalDefinition.Types[0].CrossSpaceFields[0].RequiredOnCreate = false
-	optionalRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, optionalDefinition)
-	other := createProject(peerSpace, "另一目标项目", optionalRelease.Revision)
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, peer.ID, editor.MemberID, "editor")
@@ -65,8 +60,8 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	one := 1
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "推进到目标", ReverseName: "来源", SourceMax: &one,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
@@ -76,12 +71,10 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 			CandidateScope: &store.CrossSpaceCandidateScope{TitleContains: "验收"}}},
 	})
 	must(t, err)
-	for _, target := range []store.Project{peer, other} {
-		_, err := repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, target.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: requiredField, RelationID: relation.ID}},
-		})
-		must(t, err)
-	}
+	_, err = repo.ReplaceProjectCrossSpaceFieldBindings(ctx, admin, peer.ID, store.ReplaceProjectCrossSpaceFieldBindingsInput{
+		Bindings: []store.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: requiredField, RelationID: relation.ID}},
+	})
+	must(t, err)
 	request := store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Limit: 1}
 	_, err = repo.ListCrossSpaceRelatedViewCreateOptions(ctx, editor, source.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
@@ -94,34 +87,15 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	first, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, source.ID, anchor.ID, request)
 	must(t, err)
-	if len(first.Items) != 1 || first.Guard == nil || first.NextCursor == "" {
-		t.Fatalf("unexpected first peer option page: %+v", first)
+	// A relation connects two projects, so the view offers its one peer project.
+	if len(first.Items) != 1 || first.Guard == nil || first.NextCursor != "" || first.Items[0].ProjectID != peer.ID {
+		t.Fatalf("unexpected peer option page: %+v", first)
 	}
-	request.Cursor = first.NextCursor
-	second, err := repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, source.ID, anchor.ID, request)
-	must(t, err)
-	if len(second.Items) != 1 || second.Guard == nil || *second.Guard != *first.Guard || second.NextCursor != "" {
-		t.Fatalf("unexpected second peer option page: %+v", second)
-	}
-	otherSource := request
-	otherSource.SourceID = "same-slot"
-	_, err = repo.ListCrossSpaceRelatedViewCreateOptions(ctx, admin, source.ID, anchor.ID, otherSource)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	var selected store.CrossSpaceRelatedViewCreateOption
-	for _, option := range []store.CrossSpaceRelatedViewCreateOption{first.Items[0], second.Items[0]} {
-		var requiredIDs []string
-		if option.ProjectID == peer.ID {
-			selected = option
-			requiredIDs = []string{requiredField}
-		}
-		if option.TypeID != "bug" || option.ConfigRevision < 1 || option.CrossSpaceFieldBindingsRevision < 1 ||
-			!reflect.DeepEqual(option.WorkflowIDs, []string{"regular"}) || !reflect.DeepEqual(option.LinkedFieldIDs, requiredIDs) ||
-			!reflect.DeepEqual(option.ImplicitFieldIDs, []string{requiredField}) {
-			t.Fatalf("missing approved workflow or auto-filled required field: %+v", option)
-		}
-	}
-	if selected.ProjectID == "" || first.Items[0].ProjectID == second.Items[0].ProjectID {
-		t.Fatalf("expected distinct peer projects, got %+v %+v", first.Items, second.Items)
+	selected := first.Items[0]
+	if selected.TypeID != "bug" || selected.ConfigRevision < 1 || selected.CrossSpaceFieldBindingsRevision < 1 ||
+		!reflect.DeepEqual(selected.WorkflowIDs, []string{"regular"}) || !reflect.DeepEqual(selected.LinkedFieldIDs, []string{requiredField}) ||
+		!reflect.DeepEqual(selected.ImplicitFieldIDs, []string{requiredField}) {
+		t.Fatalf("missing approved workflow or auto-filled required field: %+v", selected)
 	}
 	guard := store.CreateRecordCrossSpaceRelatedView{AnchorProjectID: source.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *first.Guard}
 	input := store.CreateRecordInput{TypeID: selected.TypeID, Title: "未匹配范围", ExpectedConfigRevision: &selected.ConfigRevision,

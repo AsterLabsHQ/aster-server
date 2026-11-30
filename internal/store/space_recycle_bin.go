@@ -188,7 +188,7 @@ func (s *Store) changeSpaceLifecycle(ctx context.Context, actor Principal, space
 	}
 	resource := eventResource{Type: "space_lifecycle", ID: spaceID, Revision: entry.Revision}
 	data := map[string]any{"spaceId": spaceID, "lifecycleRevision": entry.Revision}
-	if err := appendSpaceConfigEvent(ctx, tx, actor, spaceID, eventType, resource, nil, occurredAt, data, data); err != nil {
+	if err := appendSpaceEvent(ctx, tx, actor, spaceID, eventType, resource, occurredAt, data, data); err != nil {
 		return SpaceRecycleBinEntry{}, err
 	}
 	return entry, tx.Commit()

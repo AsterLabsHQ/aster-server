@@ -66,10 +66,10 @@ func TestTaskTemplateScheduleExclusionsDraftValidation(t *testing.T) {
 				DependsOn: tc.predecessors, ScheduleExcludedPredecessorIDs: tc.exclusions,
 			}
 			templates := []TaskTemplate{{ID: "workflow", Items: []TaskTemplateItem{item}}}
-			contents := projectTemplateContents{release: &SpaceRelease{}, independent: true}
+			contents := projectTemplateContents{definition: SpaceConfiguration{}}
 			for _, err := range []error{
 				contents.applyDraftEdits(SaveProjectTemplateDraftInput{TaskTemplates: &templates}),
-				normalizeTaskTemplateItem(&item, map[string]Type{"task": {ID: "task", IsTask: true}}, make(map[string]TaskTemplateItem), false),
+				normalizeTaskTemplateItem(&item, map[string]Type{"task": {ID: "task", IsTask: true}}, make(map[string]TaskTemplateItem)),
 			} {
 				var issue *Error
 				if !errors.As(err, &issue) || issue.Code != "invalid_task_template_dependency" {

@@ -29,17 +29,15 @@ type TemplateConfigurationSummary struct {
 }
 
 type ProjectCreationPreview struct {
-	SpaceID              string                           `json:"spaceId,omitempty"`
-	TemplateID           string                           `json:"templateId,omitempty"`
-	TemplateRevision     int64                            `json:"templateRevision,omitempty"`
-	SpaceReleaseRevision int64                            `json:"spaceReleaseRevision,omitempty"`
-	DefinitionSource     *ProjectTemplateDefinitionSource `json:"definitionSource,omitempty"`
-	TemplateParts        *[]string                        `json:"templateParts,omitempty"`
-	Summary              TemplateConfigurationSummary     `json:"summary"`
-	Dependencies         ProjectCreationDependencies      `json:"dependencies"`
-	Issues               []ProjectSpaceReleaseIssue       `json:"issues"`
-	CanCreate            bool                             `json:"canCreate"`
-	PreviewHash          string                           `json:"previewHash,omitempty"`
+	SpaceID          string                       `json:"spaceId,omitempty"`
+	TemplateID       string                       `json:"templateId,omitempty"`
+	TemplateRevision int64                        `json:"templateRevision,omitempty"`
+	TemplateParts    *[]string                    `json:"templateParts,omitempty"`
+	Summary          TemplateConfigurationSummary `json:"summary"`
+	Dependencies     ProjectCreationDependencies  `json:"dependencies"`
+	Issues           []ConfigurationIssue         `json:"issues"`
+	CanCreate        bool                         `json:"canCreate"`
+	PreviewHash      string                       `json:"previewHash,omitempty"`
 }
 
 type ProjectCreationDependencies struct {
@@ -73,6 +71,8 @@ type ProjectCreationGroupBinding struct {
 	TargetAvailable bool   `json:"targetAvailable"`
 }
 
+// projectCreationPlan is the content a new project copies from its template: its own copy of
+// the template's definition, after any permission group mappings, and the selected parts.
 type projectCreationPlan struct {
 	config           ProjectConfig
 	definition       *SpaceConfiguration
@@ -88,8 +88,10 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 	if !configText(input.Name, 120) {
 		return invalid("invalid_project", "项目名称须为 1 至 120 字")
 	}
-	if input.SpaceReleaseRevision < 0 || (input.SpaceReleaseRevision > 0 && (input.SpaceID == "" || input.TemplateID != "")) {
-		return invalid("invalid_space_release_selection", "采用发布版本时请选择所属空间，并单独指定该版本")
+	// A project is created inside a space and belongs to it.
+	input.SpaceID = strings.TrimSpace(input.SpaceID)
+	if input.SpaceID == "" {
+		return invalid("project_space_required", "请在空间内创建项目")
 	}
 	if err := normalizeProjectTemplateParts(input); err != nil {
 		return err
@@ -106,7 +108,7 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 			input.TemplateRevision = 0
 		}
 	}
-	if input.SpaceReleaseRevision == 0 && input.TemplateID == "" {
+	if input.TemplateID == "" {
 		input.TemplateID = "blank"
 	}
 	if input.IncludeSampleData && !projectTemplateOffersSamples(input.TemplateID) {
@@ -138,34 +140,17 @@ func normalizeProjectCreation(input *CreateProjectInput) error {
 }
 
 func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, input CreateProjectInput, write bool) (projectCreationPlan, error) {
-	if input.SpaceID != "" {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, input.SpaceID, write); err != nil {
-			return projectCreationPlan{}, err
-		}
+	if _, err := spaceAccess(ctx, tx, actor, input.SpaceID, write); err != nil {
+		return projectCreationPlan{}, err
 	}
-	var plan projectCreationPlan
-	if input.SpaceReleaseRevision > 0 {
-		release, err := loadScopedSpaceRelease(ctx, tx, actor.TenantID, input.SpaceID, input.SpaceReleaseRevision)
-		if err != nil {
-			return projectCreationPlan{}, err
-		}
-		plan.config, plan.definition = materializeProjectRelease(release), &release.Configuration
-	} else {
-		source, err := loadProjectTemplate(ctx, tx, actor, input)
-		if err != nil {
-			return projectCreationPlan{}, err
-		}
-		plan.config, plan.definition, plan.templateRevision = source.config, source.definition, source.customRevision
-		if !plan.config.managedDefinitions() && plan.config.Modules == nil {
-			plan.config.Modules = defaultModulesForTypes(plan.config.Types)
-		}
-		plan.sharedViews = selectProjectTemplateParts(&plan.config, source.sharedViews, input.TemplateParts)
+	source, err := loadProjectTemplate(ctx, tx, actor, input)
+	if err != nil {
+		return projectCreationPlan{}, err
 	}
+	plan := projectCreationPlan{config: source.contents.config, definition: &source.contents.definition, templateRevision: source.revision}
+	plan.sharedViews = selectProjectTemplateParts(&plan.config, source.contents.views, input.TemplateParts)
 	plan.sourceGroupIDs = projectCreationGroupIDs(plan.config)
 	if len(input.GroupMappings) != 0 {
-		if plan.definition == nil || !plan.config.managedDefinitions() {
-			return projectCreationPlan{}, invalid("invalid_project_creation_group_mapping", "只有使用空间发布版本或空间项目模板建项时才能指定权限组映射")
-		}
 		for source := range input.GroupMappings {
 			if _, used := slices.BinarySearch(plan.sourceGroupIDs, source); !used {
 				return projectCreationPlan{}, invalid("invalid_project_creation_group_mapping", "权限组映射须使用实际带入的来源权限组")
@@ -173,9 +158,14 @@ func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, in
 		}
 		remapProjectDefinitionGroups(plan.definition, input.GroupMappings)
 		remapTemplateModuleGroups(plan.config.Modules, input.GroupMappings)
-		plan.config.Types = materializeProjectRelease(SpaceRelease{Configuration: *plan.definition}).Types
+		plan.config.Types = materializeProjectDefinition(*plan.definition).Types
 	}
-	config, err := normalizeConfigWithCatalog(plan.config, plan.config.managedDefinitions(), plan.definition)
+	if includesProjectTemplatePart(input.TemplateParts, templatePartTaskTemplates) {
+		if err := validateTaskTemplateCreateForms(*plan.definition, plan.config.TaskTemplates); err != nil {
+			return projectCreationPlan{}, err
+		}
+	}
+	config, err := normalizeConfigWithCatalog(plan.config, plan.definition)
 	if err != nil {
 		return projectCreationPlan{}, err
 	}
@@ -215,8 +205,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 	if err != nil {
 		return ProjectCreationPreview{}, err
 	}
-	preview := ProjectCreationPreview{SpaceID: input.SpaceID, SpaceReleaseRevision: plan.config.SpaceReleaseRevision,
-		DefinitionSource: plan.config.DefinitionSource, Summary: summarizeTemplateConfiguration(plan.config, plan.definition, len(plan.sharedViews)),
+	preview := ProjectCreationPreview{SpaceID: input.SpaceID, Summary: summarizeTemplateConfiguration(plan.config, plan.definition, len(plan.sharedViews)),
 		Dependencies: ProjectCreationDependencies{PermissionGroups: groups.targets, PermissionGroupBindings: groups.bindings, Roles: []SpaceRole{}},
 		Issues:       groups.issues, CanCreate: !groups.blocked}
 	if input.TemplateID != "" && input.TemplateID != "blank" {
@@ -230,7 +219,7 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 	}
 	if plan.definition != nil {
 		preview.Dependencies.Roles = spaceList(plan.definition.Roles)
-		preview.Dependencies.RoleDefaultBindingKeys = slices.Sorted(maps.Keys(projectRoleDefaultKeyLimits(&SpaceRelease{Configuration: *plan.definition})))
+		preview.Dependencies.RoleDefaultBindingKeys = slices.Sorted(maps.Keys(projectRoleDefaultKeyLimits(plan.definition)))
 		preview.Dependencies.CrossSpaceFields = projectCrossSpaceFields(plan.definition)
 		routing, ambiguousDefault, err := previewProjectBusinessLineRouting(ctx, tx, actor.TenantID, input.SpaceID, *plan.definition)
 		if err != nil {
@@ -240,11 +229,11 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 		if routing != nil && slices.ContainsFunc(routing.Bindings, func(binding ProjectCreationRoutingBinding) bool {
 			return len(binding.BusinessLineIDs) == 0
 		}) {
-			preview.Issues = append(preview.Issues, ProjectSpaceReleaseIssue{Code: "project_creation_business_line_routing_unmapped",
+			preview.Issues = append(preview.Issues, ConfigurationIssue{Code: "project_creation_business_line_routing_unmapped",
 				Message: "部分业务线规则尚无启用的业务线绑定。请在目标空间业务线目录中配置对应的路由键"})
 		}
 		if ambiguousDefault {
-			preview.Issues = append(preview.Issues, ProjectSpaceReleaseIssue{Code: "project_creation_business_line_default_ambiguous",
+			preview.Issues = append(preview.Issues, ConfigurationIssue{Code: "project_creation_business_line_default_ambiguous",
 				Message: "部分默认路由键对应多条启用业务线。请为默认值保留唯一匹配的业务线"})
 		}
 	}
@@ -255,13 +244,13 @@ func (plan projectCreationPlan) preview(ctx context.Context, tx *sql.Tx, actor P
 	bindingVersions, err := projectCrossProjectDateRuleBindingVersions(ctx, tx, actor, input.CrossProjectDateRuleBindings, write)
 	if isProjectCrossProjectDateRuleBindingUnavailable(err) {
 		issue := projectCrossProjectDateRuleBindingUnavailable()
-		preview.Issues = append(preview.Issues, ProjectSpaceReleaseIssue{Code: issue.Code, Message: issue.Message})
+		preview.Issues = append(preview.Issues, ConfigurationIssue{Code: issue.Code, Message: issue.Message})
 		preview.CanCreate = false
 	} else if err != nil {
 		return ProjectCreationPreview{}, err
 	}
 	if len(plan.config.AutomationTemplates) != 0 {
-		preview.Issues = append(preview.Issues, ProjectSpaceReleaseIssue{Code: "project_creation_automation_binding_pending",
+		preview.Issues = append(preview.Issues, ConfigurationIssue{Code: "project_creation_automation_binding_pending",
 			Message: "导入的自动化规则需在项目中绑定有权限的应用，完成绑定后才能运行"})
 	}
 	if input.IncludeSampleData {
@@ -412,13 +401,13 @@ func projectCreationGroupIDs(config ProjectConfig) []string {
 type projectCreationGroupPreview struct {
 	targets    []TenantPermissionGroupSummary
 	bindings   []ProjectCreationGroupBinding
-	issues     []ProjectSpaceReleaseIssue
-	advisories []ProjectSpaceReleaseIssue
+	issues     []ConfigurationIssue
+	advisories []ConfigurationIssue
 	blocked    bool
 }
 
 func (plan projectCreationPlan) previewGroups(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, mappings map[string]string, write bool) (projectCreationGroupPreview, error) {
-	result := projectCreationGroupPreview{targets: []TenantPermissionGroupSummary{}, issues: []ProjectSpaceReleaseIssue{}}
+	result := projectCreationGroupPreview{targets: []TenantPermissionGroupSummary{}, issues: []ConfigurationIssue{}}
 	if len(plan.sourceGroupIDs) == 0 {
 		return result, nil
 	}
@@ -463,7 +452,7 @@ func (plan projectCreationPlan) previewGroups(ctx context.Context, tx *sql.Tx, t
 			if sourceName == "" {
 				sourceName = sourceID
 			}
-			result.issues = append(result.issues, ProjectSpaceReleaseIssue{Code: "project_creation_group_mapping_target_unavailable",
+			result.issues = append(result.issues, ConfigurationIssue{Code: "project_creation_group_mapping_target_unavailable",
 				Message: "来源权限组「" + sourceName + "」须映射到目标空间可用的启用权限组"})
 			result.blocked = true
 		} else if !targetExists {
@@ -471,7 +460,7 @@ func (plan projectCreationPlan) previewGroups(ctx context.Context, tx *sql.Tx, t
 		}
 	}
 	if implicitMissing {
-		result.issues = append(result.issues, ProjectSpaceReleaseIssue{Code: "project_creation_permission_group_missing", Message: "部分配置引用的权限组在目标空间中不可用"})
+		result.issues = append(result.issues, ConfigurationIssue{Code: "project_creation_permission_group_missing", Message: "部分配置引用的权限组在目标空间中不可用"})
 		result.blocked = true
 	}
 	for _, id := range slices.Sorted(maps.Keys(effective)) {
@@ -480,7 +469,7 @@ func (plan projectCreationPlan) previewGroups(ctx context.Context, tx *sql.Tx, t
 		// An inactive group still used by an unmapped reference remains an advisory.
 		if _, explicitlyMapped := mappings[id]; !group.Active && !explicitlyMapped {
 			if _, referenced := slices.BinarySearch(plan.sourceGroupIDs, id); referenced {
-				result.advisories = append(result.advisories, ProjectSpaceReleaseIssue{Code: "project_creation_permission_group_inactive",
+				result.advisories = append(result.advisories, ConfigurationIssue{Code: "project_creation_permission_group_inactive",
 					Message: "权限组「" + group.Name + "」已停用，基于该组的授权在新项目中不生效"})
 			}
 		}

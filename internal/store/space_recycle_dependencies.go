@@ -47,9 +47,6 @@ func checkSpaceRecycleDependencies(ctx context.Context, tx *sql.Tx, tenantID, sp
 		WHEN EXISTS (SELECT 1 FROM cross_space_relations relation WHERE relation.tenant_id = $1
 			AND relation.state IN ('pending', 'active') AND $2 IN (relation.source_space_id, relation.target_space_id))
 			THEN 'cross_space_relations'
-		WHEN EXISTS (SELECT 1 FROM space_template_sync_links link WHERE link.tenant_id = $1
-			AND link.detached_at IS NULL AND $2 IN (link.source_space_id, link.target_space_id))
-			THEN 'template_sync_links'
 		ELSE '' END`, tenantID, spaceID).Scan(&blocker)
 	if err != nil {
 		return err
@@ -63,8 +60,6 @@ func checkSpaceRecycleDependencies(ctx context.Context, tx *sql.Tx, tenantID, sp
 		return conflict("space_has_cross_project_date_rule_bindings", "请先解除跨越此空间的日期规则默认绑定")
 	case "cross_space_relations":
 		return conflict("space_has_cross_space_relations", "请先撤销涉及此空间的跨空间关系")
-	case "template_sync_links":
-		return conflict("space_has_template_sync_links", "请先解除涉及此空间的模板同步")
 	default:
 		return nil
 	}

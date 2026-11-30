@@ -23,7 +23,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	config.Workflows = append(config.Workflows, other)
 	config.Types[1].WorkflowIDs = append(config.Types[1].WorkflowIDs, other.ID)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评审要素流程绑定", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审要素流程绑定", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -96,7 +96,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 		must(t, err)
 		if preview.CanApply || preview.Items[0].Action != "blocked" ||
-			!slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+			!slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 				return issue.Code == "workflow_migration_pinned_review_element"
 			}) {
 			t.Fatalf("expected explicit pinned review element migration rejection: %+v", preview)
@@ -111,15 +111,21 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	}
 	assertBlocked(migrationInput(child.ID, other.ID))
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
-	must(t, err)
-	draft.Workflows[1].NodeFlow.Nodes[0].Name = "新版部门结论"
-	newRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	projectConfig, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectConfig.Revision, newRelease.Revision)
+	projectConfig, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+		definition.Workflows[1].NodeFlow.Nodes[0].Name = "新版部门结论"
+		// The parent's workflow changes too, so the parent has a new flow version to migrate to.
+		for i := range definition.Workflows {
+			if definition.Workflows[i].ID == "requirement-review" {
+				nodes := slices.Clone(definition.Workflows[i].NodeFlow.Nodes)
+				nodes[0].Name += "（新版）"
+				definition.Workflows[i].NodeFlow.Nodes = nodes
+			}
+		}
+	})
 	must(t, err)
 	assertBlocked(migrationInput(child.ID, "element-flow"))
 	if item := generated(); item.RecordID != child.ID || item.Conclusion == nil || item.Conclusion.NodeName != "部门结论" || item.Conclusion.OptionID != "go" {
-		t.Fatalf("project adoption changed the child's pinned review conclusion: %+v", item)
+		t.Fatalf("a new project definition changed the child's pinned review conclusion: %+v", item)
 	}
 	const replaceTestPin = `UPDATE record_plan_generated_deliverables SET (conclusion_workflow_id,conclusion_flow_config_revision,conclusion_workflow_epoch)=($4,$5,$6)
 		WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3::uuid)`

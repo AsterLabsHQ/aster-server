@@ -32,9 +32,8 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 		},
 		Fields: []store.SpaceField{{ID: "proof", Key: "proof", Name: "受限证据", Kind: "text"}},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "任务模板可用性检查", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "任务模板可用性检查", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{grouped, ungrouped} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -50,7 +49,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *store.Store, admin sto
 			{ID: "optional-proof", TypeID: "optional-child", Title: "补充证据", InputFieldIDs: []string{"proof"}},
 		}},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	assertCatalog := func(actor store.Principal, canEnterProof bool) {
 		t.Helper()

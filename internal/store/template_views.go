@@ -9,9 +9,14 @@ import (
 	"github.com/google/uuid"
 )
 
+// projectTemplateSnapshot is a stored template version: its own definition plus project content.
 type projectTemplateSnapshot struct {
-	ProjectConfig
-	SharedViews []templateViewSnapshot `json:"sharedViews,omitempty"`
+	Modules             []Module               `json:"modules"`
+	TaskTemplates       []TaskTemplate         `json:"taskTemplates,omitempty"`
+	AutomationTemplates []AutomationTemplate   `json:"automationTemplates,omitempty"`
+	RecordNumberSeries  []RecordNumberSeries   `json:"recordNumberSeries,omitzero"`
+	SharedViews         []templateViewSnapshot `json:"sharedViews,omitempty"`
+	Definition          SpaceConfiguration     `json:"definition"`
 }
 
 type templateViewSnapshot struct {
@@ -19,7 +24,7 @@ type templateViewSnapshot struct {
 	SourceID string `json:"sourceId,omitempty"`
 }
 
-func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, release *SpaceRelease) ([]templateViewSnapshot, error) {
+func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *SpaceConfiguration) ([]templateViewSnapshot, error) {
 	views, err := queryRows(ctx, tx, scanView, `SELECT id, revision, settings FROM project_views
 		WHERE tenant_id = $1 AND project_id = $2 AND visibility = 'shared' AND access_mode = 'project' AND deleted_at IS NULL
 		ORDER BY settings->>'name', id`, tenantID, projectID)
@@ -28,7 +33,7 @@ func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	}
 	catalog := viewCatalog{
 		types:            indexBy(config.Types, func(kind Type) string { return kind.ID }),
-		workflowStatuses: viewWorkflowStatuses(release),
+		workflowStatuses: viewWorkflowStatuses(definition),
 	}
 	inputs := make([]templateViewSnapshot, 0, len(views))
 	for _, view := range views {
@@ -122,7 +127,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // Like restricted draft defaults and formula bodies, criteria on protected
 // fields belong to the template management projection. Hide the whole view so
 // its preview cannot be mistaken for a wider, unfiltered view.
-func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, release *SpaceRelease) []templateViewSnapshot {
+func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *SpaceConfiguration) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
 		return view.Filter != nil || view.FormulaSort != nil
 	}) {
@@ -133,7 +138,7 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 	for id, kind := range types {
 		fields[id] = indexBy(kind.Fields, func(field Field) string { return field.ID })
 	}
-	readRollup := templateViewRollupReadability(release, types, fields)
+	readRollup := templateViewRollupReadability(definition, types, fields)
 	hidden := make(map[string]bool)
 	visible := filterReleaseItems(views, func(view templateViewSnapshot) bool {
 		var ids []string
@@ -163,10 +168,10 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 	return visible
 }
 
-func templateViewRollupReadability(release *SpaceRelease, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
+func templateViewRollupReadability(definition *SpaceConfiguration, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
 	readable := make(map[string]bool)
-	if release != nil {
-		definition := release.Configuration
+	if definition != nil {
+		definition := definition
 		readableTypes := make(map[string]SpaceType)
 		for _, kind := range definition.Types {
 			if projectType, exists := types[kind.ID]; exists && len(projectType.ReadGroupIDs) == 0 {

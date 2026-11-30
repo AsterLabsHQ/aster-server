@@ -16,7 +16,7 @@ import (
 func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工作项动态验证", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "工作项动态验证", TemplateID: "software"})
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "history-viewer"}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "history-editor"}

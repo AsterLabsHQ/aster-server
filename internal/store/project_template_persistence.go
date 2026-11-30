@@ -14,7 +14,8 @@ type projectTemplateDraftState struct {
 func (draft projectTemplateDraftState) preview(ctx context.Context, tx *sql.Tx, actor Principal,
 	contents *projectTemplateContents,
 ) (ProjectTemplateDraft, error) {
-	if draft.SpaceAuthored && draft.ProjectID != "" {
+	// Capture provenance is visible to administrators of the source project.
+	if draft.ProjectID != "" {
 		visible, err := projectTemplateCaptureSourceVisible(ctx, tx, actor, draft.ProjectID)
 		if err != nil {
 			return ProjectTemplateDraft{}, err
@@ -35,7 +36,7 @@ type storedProjectTemplateRelease struct {
 }
 
 func (stored storedProjectTemplateRelease) preview(ctx context.Context, tx *sql.Tx, tenantID string, includeRestricted bool) (ProjectTemplateRelease, error) {
-	contents, err := decodeProjectTemplateSnapshot(ctx, tx, tenantID, stored.SpaceID, stored.SpaceReleaseRevision, stored.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(stored.snapshot)
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
@@ -86,28 +87,22 @@ func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, t
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return projectTemplateRoot{}, err
 	}
-	query := `SELECT t.id, COALESCE(t.space_id, ''), COALESCE(t.current_revision, 0), t.created_by_member_id, t.space_authored,
-		t.snapshot ? 'definition', t.lifecycle_revision
+	query := `SELECT t.id, t.space_id, COALESCE(t.current_revision, 0), t.space_authored, t.lifecycle_revision
 		FROM project_templates t WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND ` + templateHomeActiveSQL + `
 		AND (` + templateVisibleToMember + `) AND t.id = $3`
 	if lock {
 		query += ` FOR UPDATE OF t`
 	}
 	var root projectTemplateRoot
-	var creator string
 	err := tx.QueryRowContext(ctx, query, actor.TenantID, actor.MemberID, templateID).
-		Scan(&root.ID, &root.SpaceID, &root.Revision, &creator, &root.spaceAuthored, &root.IndependentDefinitions, &root.LifecycleRevision)
+		Scan(&root.ID, &root.SpaceID, &root.Revision, &root.spaceAuthored, &root.LifecycleRevision)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !edit && root.Revision == 0) {
 		return projectTemplateRoot{}, missing("template_not_found", "模板不存在或无法访问")
 	}
 	if err != nil || !edit {
 		return root, err
 	}
-	if root.SpaceID != "" {
-		_, err = requireSpaceAdmin(ctx, tx, actor, root.SpaceID, false)
-	} else if creator != actor.MemberID {
-		err = &Error{Code: "template_admin_required", Message: "需要模板创建者权限", Status: 403}
-	}
+	_, err = requireSpaceAdmin(ctx, tx, actor, root.SpaceID, false)
 	return root, err
 }
 
@@ -116,9 +111,8 @@ func readProjectTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID string, 
 		ProjectTemplateDraftSummary: ProjectTemplateDraftSummary{Template: root.Template, SpaceAuthored: root.spaceAuthored},
 	}
 	err := tx.QueryRowContext(ctx, `SELECT draft_revision, COALESCE(source_project_id, ''), COALESCE(source_project_config_revision, 0), name, description,
-		COALESCE(space_release_revision, 0), snapshot FROM project_template_drafts WHERE tenant_id = $1 AND template_id = $2`, tenantID, root.ID).
-		Scan(&result.DraftRevision, &result.ProjectID, &result.SourceProjectConfigRevision, &result.Name, &result.Description,
-			&result.SpaceReleaseRevision, &result.snapshot)
+		snapshot FROM project_template_drafts WHERE tenant_id = $1 AND template_id = $2`, tenantID, root.ID).
+		Scan(&result.DraftRevision, &result.ProjectID, &result.SourceProjectConfigRevision, &result.Name, &result.Description, &result.snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return projectTemplateDraftState{}, missing("template_draft_not_found", "模板草稿不存在或无法访问")
 	}
@@ -136,9 +130,9 @@ func insertProjectTemplateDraft(ctx context.Context, tx *sql.Tx, actor Principal
 		return projectTemplateDraftState{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_templates
-		(tenant_id, id, name, description, created_by_member_id, snapshot, space_id, space_release_revision, space_authored)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8::bigint, 0), $9)`,
-		actor.TenantID, template.ID, template.Name, template.Description, actor.MemberID, string(snapshot), template.SpaceID, template.SpaceReleaseRevision, spaceAuthored); err != nil {
+		(tenant_id, id, name, description, created_by_member_id, snapshot, space_id, space_authored)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		actor.TenantID, template.ID, template.Name, template.Description, actor.MemberID, string(snapshot), template.SpaceID, spaceAuthored); err != nil {
 		return projectTemplateDraftState{}, err
 	}
 	draft := projectTemplateDraftState{
@@ -151,20 +145,18 @@ func insertProjectTemplateDraft(ctx context.Context, tx *sql.Tx, actor Principal
 
 func writeProjectTemplateDraft(ctx context.Context, tx *sql.Tx, tenantID string, draft projectTemplateDraftState) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO project_template_drafts
-		(tenant_id, template_id, draft_revision, source_project_id, name, description, space_id, space_release_revision, snapshot,
-		 source_project_config_revision)
-		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, NULLIF($7, ''), NULLIF($8::bigint, 0), $9, NULLIF($10::bigint, 0))
+		(tenant_id, template_id, draft_revision, source_project_id, name, description, space_id, snapshot, source_project_config_revision)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8, NULLIF($9::bigint, 0))
 		ON CONFLICT (tenant_id, template_id) DO UPDATE SET draft_revision = excluded.draft_revision,
 			source_project_id = excluded.source_project_id, name = excluded.name, description = excluded.description,
-			space_release_revision = excluded.space_release_revision, snapshot = excluded.snapshot,
-			source_project_config_revision = excluded.source_project_config_revision`,
-		tenantID, draft.ID, draft.DraftRevision, draft.ProjectID, draft.Name, draft.Description, draft.SpaceID, draft.SpaceReleaseRevision,
+			snapshot = excluded.snapshot, source_project_config_revision = excluded.source_project_config_revision`,
+		tenantID, draft.ID, draft.DraftRevision, draft.ProjectID, draft.Name, draft.Description, draft.SpaceID,
 		string(draft.snapshot), draft.SourceProjectConfigRevision)
 	return err
 }
 
 const projectTemplateReleaseColumns = `template_id, revision, COALESCE(draft_revision, 0), name, description,
-	COALESCE(space_id, ''), COALESCE(space_release_revision, 0), snapshot ? 'definition', snapshot, published_at,
+	space_id, snapshot, published_at,
 	COALESCE(source_project_id, ''), COALESCE(source_project_config_revision, 0)`
 
 const projectTemplateReleaseQuery = `SELECT ` + projectTemplateReleaseColumns + ` FROM project_template_revisions
@@ -173,7 +165,7 @@ const projectTemplateReleaseQuery = `SELECT ` + projectTemplateReleaseColumns + 
 func scanProjectTemplateRelease(row scanner) (storedProjectTemplateRelease, error) {
 	var release storedProjectTemplateRelease
 	err := row.Scan(&release.ID, &release.Revision, &release.DraftRevision, &release.Name, &release.Description,
-		&release.SpaceID, &release.SpaceReleaseRevision, &release.IndependentDefinitions, &release.snapshot, &release.PublishedAt,
+		&release.SpaceID, &release.snapshot, &release.PublishedAt,
 		&release.sourceProjectID, &release.sourceProjectConfigRevision)
 	release.PublishedAt = release.PublishedAt.UTC()
 	return release, err
@@ -185,11 +177,11 @@ func writeProjectTemplateRelease(ctx context.Context, tx *sql.Tx, tenantID strin
 		sourceProjectID = ""
 	}
 	release, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, `INSERT INTO project_template_revisions
-		(tenant_id, template_id, revision, draft_revision, name, description, space_id, space_release_revision, snapshot,
+		(tenant_id, template_id, revision, draft_revision, name, description, space_id, snapshot,
 		 source_project_id, source_project_config_revision)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8::bigint, 0), $9, NULLIF($10, ''), NULLIF($11::bigint, 0))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10::bigint, 0))
 		RETURNING `+projectTemplateReleaseColumns, tenantID, draft.ID, draft.Revision+1, draft.DraftRevision,
-		draft.Name, draft.Description, draft.SpaceID, draft.SpaceReleaseRevision, string(draft.snapshot), sourceProjectID, draft.SourceProjectConfigRevision))
+		draft.Name, draft.Description, draft.SpaceID, string(draft.snapshot), sourceProjectID, draft.SourceProjectConfigRevision))
 	if err != nil {
 		return storedProjectTemplateRelease{}, err
 	}
@@ -218,9 +210,9 @@ func (s *Store) TemplateReleases(ctx context.Context, actor Principal, templateI
 	}
 	items, err := queryRows(ctx, tx, func(row scanner) (Template, error) {
 		item := Template{LifecycleRevision: root.LifecycleRevision}
-		err := row.Scan(&item.ID, &item.Name, &item.Description, &item.SpaceID, &item.SpaceReleaseRevision, &item.Revision, &item.IndependentDefinitions)
+		err := row.Scan(&item.ID, &item.Name, &item.Description, &item.SpaceID, &item.Revision)
 		return item, err
-	}, `SELECT template_id, name, description, COALESCE(space_id, ''), COALESCE(space_release_revision, 0), revision, snapshot ? 'definition'
+	}, `SELECT template_id, name, description, space_id, revision
 		FROM project_template_revisions WHERE tenant_id = $1 AND template_id = $2 ORDER BY revision DESC`, actor.TenantID, templateID)
 	if err != nil {
 		return nil, err
@@ -245,31 +237,23 @@ func (s *Store) TemplateRelease(ctx context.Context, actor Principal, templateID
 		if revision != metadata.Revision {
 			return ProjectTemplateRelease{}, missing("template_release_not_found", "模板发布版本不存在或无法访问")
 		}
-		config, err := normalizeConfig(builtin.projectConfig())
+		contents, err := builtin.contents()
 		if err != nil {
 			return ProjectTemplateRelease{}, err
 		}
-		contents := projectTemplateContents{config: config}
-		preview, _, views := contents.preview(true)
-		return ProjectTemplateRelease{Template: metadata, Configuration: preview, SharedViews: views}, tx.Commit()
+		preview, definition, views := contents.preview(true)
+		return ProjectTemplateRelease{Template: metadata, Configuration: preview, SpaceConfiguration: definition, SharedViews: views}, tx.Commit()
 	}
 	root, err := loadProjectTemplateRoot(ctx, tx, actor, templateID, false, false)
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	includeRestricted := root.SpaceID == ""
-	canManageModules := false
-	if root.SpaceID != "" {
-		space, err := spaceAccess(ctx, tx, actor, root.SpaceID, false)
-		if err != nil {
-			return ProjectTemplateRelease{}, err
-		}
-		includeRestricted = space.Role == "admin"
-		canManageModules = includeRestricted
-	} else if err := tx.QueryRowContext(ctx, `SELECT created_by_member_id = $3 FROM project_templates WHERE tenant_id = $1 AND id = $2`,
-		actor.TenantID, root.ID, actor.MemberID).Scan(&canManageModules); err != nil {
+	space, err := spaceAccess(ctx, tx, actor, root.SpaceID, false)
+	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
+	includeRestricted := space.Role == "admin"
+	canManageModules := includeRestricted
 	stored, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND revision = $3`, actor.TenantID, templateID, revision))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProjectTemplateRelease{}, missing("template_release_not_found", "模板发布版本不存在或无法访问")

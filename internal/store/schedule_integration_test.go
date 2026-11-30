@@ -18,7 +18,7 @@ func exerciseScheduleAndMyWork(t *testing.T, db *sql.DB, repo *store.Store, acto
 	actor.TenantID = "schedule-tenant"
 	zero := 0
 	schedule := &store.Schedule{StartDate: "2028-02-29", DueDate: "2028-02-29", EstimateMinutes: &zero}
-	software, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "排期验证项目", TemplateID: "software"})
+	software, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "排期验证项目", TemplateID: "software"})
 	must(t, err)
 	created, err := repo.CreateRecord(ctx, actor, software.ID, store.CreateRecordInput{
 		TypeID: "requirement", Title: "研发排期", Schedule: schedule, AssigneeIDs: []string{actor.MemberID},
@@ -32,7 +32,7 @@ func exerciseScheduleAndMyWork(t *testing.T, db *sql.DB, repo *store.Store, acto
 	}, "")
 	requireStatus(t, err, http.StatusBadRequest)
 
-	content, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "内容排期验证", TemplateID: "content"})
+	content, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "内容排期验证", TemplateID: "content"})
 	must(t, err)
 	contentItem, err := repo.CreateRecord(ctx, actor, content.ID, store.CreateRecordInput{
 		TypeID: "shot", Title: "制作排期", Schedule: &store.Schedule{DueDate: "2030-01-01"}, AssigneeIDs: []string{actor.MemberID},

@@ -70,7 +70,7 @@ func TestTaskTemplateNodeDependenciesPublication(t *testing.T) {
 			collectTemplateTaskIssues(templates, map[string]Type{
 				"parent": {ID: "parent", Workflow: defaultWorkflow()},
 				"task":   {ID: "task", IsTask: true, Workflow: defaultWorkflow()},
-			}, nil, &definition, false, func(err error, location TemplatePublicationLocation) {
+			}, nil, &definition, func(err error, location TemplatePublicationLocation) {
 				assertTaskTemplateNodeIssue(t, err, test.code)
 				issues = append(issues, location)
 			})
@@ -159,7 +159,7 @@ func TestTaskTemplateNodeDependencyDraftShape(t *testing.T) {
 	templates := []TaskTemplate{{ID: "pack", Name: "事项工序", ParentTypeID: "parent", ParentWorkflowID: "delivery",
 		Items: []TaskTemplateItem{{ID: "item", Title: "任务", TypeID: "task"}}, NodeDependencies: dependencies}}
 	types := map[string]Type{"parent": {ID: "parent"}, "task": {ID: "task", IsTask: true, Workflow: defaultWorkflow()}}
-	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates(templates, types, nil, false), "")
+	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates(templates, types, nil), "")
 	if templates[0].NodeDependencies[0].ScheduleLinked != nil || dependencies[0].ScheduleLinked != &linked {
 		t.Fatal("explicit true should normalize to the omitted default on a copy")
 	}
@@ -194,7 +194,7 @@ func TestTaskTemplateDateRulesPublication(t *testing.T) {
 	collectTemplateTaskIssues(templates, map[string]Type{
 		"parent": {ID: "parent", Workflow: defaultWorkflow()},
 		"task":   {ID: "task", IsTask: true, Workflow: defaultWorkflow()},
-	}, nil, &definition, false, func(err error, location TemplatePublicationLocation) {
+	}, nil, &definition, func(err error, location TemplatePublicationLocation) {
 		assertTaskTemplateNodeIssue(t, err, "task_template_schedule_rule_cycle")
 		locations = append(locations, location)
 	})
@@ -222,10 +222,9 @@ func TestTaskTemplateCreationRuleWorkflowScope(t *testing.T) {
 	}
 	generic, scoped := fallback("generic", ""), fallback("delivery", "delivery")
 	first, second := condition("generic-condition", ""), condition("scoped-condition", "delivery")
-	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{generic, scoped, first, second}, types, nil, false), "")
-	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{scoped, fallback("same-scope", "delivery")}, types, nil, false), "duplicate_default_task_template")
-	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{second, condition("same-condition", "delivery")}, types, nil, false), "duplicate_task_template_create_condition")
-	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{scoped}, types, nil, true), "invalid_task_template_parent_workflow")
+	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{generic, scoped, first, second}, types, nil), "")
+	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{scoped, fallback("same-scope", "delivery")}, types, nil), "duplicate_default_task_template")
+	assertTaskTemplateNodeIssue(t, normalizeTaskTemplates([]TaskTemplate{second, condition("same-condition", "delivery")}, types, nil), "duplicate_task_template_create_condition")
 }
 
 func TestTaskTemplateImportRewritesParentWorkflowScope(t *testing.T) {

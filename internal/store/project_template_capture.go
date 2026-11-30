@@ -13,15 +13,13 @@ type ProjectTemplateCapturePreview struct {
 	ProjectID                   string                      `json:"projectId"`
 	SourceProjectConfigRevision int64                       `json:"sourceProjectConfigRevision"`
 	PreviewHash                 string                      `json:"previewHash"`
-	SpaceID                     string                      `json:"spaceId,omitempty"`
-	SpaceReleaseRevision        int64                       `json:"spaceReleaseRevision,omitempty"`
-	IndependentDefinitions      bool                        `json:"independentDefinitions"`
+	SpaceID                     string                      `json:"spaceId"`
 	Configuration               ProjectConfig               `json:"configuration"`
 	SpaceConfiguration          *SpaceConfiguration         `json:"spaceConfiguration,omitempty"`
 	SharedViews                 []ProjectTemplateSharedView `json:"sharedViews"`
 }
 
-func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Principal, projectID string, independent bool) (ProjectTemplateCapturePreview, error) {
+func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Principal, projectID string) (ProjectTemplateCapturePreview, error) {
 	if !configIdentifier.MatchString(projectID) {
 		return ProjectTemplateCapturePreview{}, invalid("invalid_project", "请选择有效的来源项目")
 	}
@@ -30,12 +28,9 @@ func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Princip
 		return ProjectTemplateCapturePreview{}, err
 	}
 	defer tx.Rollback()
-	template, contents, err := captureProjectTemplate(ctx, tx, actor, projectID, false, independent)
+	template, contents, err := captureProjectTemplate(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return ProjectTemplateCapturePreview{}, err
-	}
-	if contents.sourceProjectConfigRevision == 0 {
-		return ProjectTemplateCapturePreview{}, conflict("project_unpublished", "项目配置尚未发布")
 	}
 	snapshot, err := contents.snapshot()
 	if err != nil {
@@ -46,15 +41,14 @@ func (s *Store) PreviewProjectTemplateCapture(ctx context.Context, actor Princip
 		return ProjectTemplateCapturePreview{}, err
 	}
 	// Read the same portable shape that template draft detail will decode.
-	portable, err := decodeProjectTemplateSnapshot(ctx, tx, actor.TenantID, template.SpaceID, template.SpaceReleaseRevision, snapshot)
+	portable, err := decodeProjectTemplateSnapshot(snapshot)
 	if err != nil {
 		return ProjectTemplateCapturePreview{}, err
 	}
 	config, definition, views := portable.preview(true)
 	result := ProjectTemplateCapturePreview{
 		ProjectID: projectID, SourceProjectConfigRevision: contents.sourceProjectConfigRevision, PreviewHash: hash,
-		SpaceID: template.SpaceID, SpaceReleaseRevision: template.SpaceReleaseRevision, IndependentDefinitions: template.IndependentDefinitions,
-		Configuration: config, SpaceConfiguration: definition, SharedViews: views,
+		SpaceID: template.SpaceID, Configuration: config, SpaceConfiguration: definition, SharedViews: views,
 	}
 	return result, tx.Commit()
 }
@@ -89,13 +83,11 @@ func checkProjectTemplateCaptureHash(actor Principal, projectID string, template
 func projectTemplateCaptureHash(actor Principal, projectID string, revision int64, template Template, snapshot []byte) (string, error) {
 	input := struct {
 		TenantID, MemberID, ProjectID, SpaceID string
-		ProjectRevision, SpaceReleaseRevision  int64
-		IndependentDefinitions                 bool
+		ProjectRevision                        int64
 		Snapshot                               json.RawMessage
 	}{
 		TenantID: actor.TenantID, MemberID: actor.MemberID, ProjectID: projectID, SpaceID: template.SpaceID,
-		ProjectRevision: revision, SpaceReleaseRevision: template.SpaceReleaseRevision, IndependentDefinitions: template.IndependentDefinitions,
-		Snapshot: snapshot,
+		ProjectRevision: revision, Snapshot: snapshot,
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {

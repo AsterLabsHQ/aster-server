@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -39,7 +40,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	definition.Forms = append(definition.Forms,
 		crossSpaceViewDetailForm("bug-detail", view), crossSpaceViewDetailForm("qa-detail", view, restricted))
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空间配置实例", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "空间配置实例", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 
 	peerSpace, err := repo.CreateSpace(ctx, admin, "跨空间视图对端")
@@ -48,10 +49,13 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	peerDefinition.Revision = 1
 	peerDefinition.Types[0].Name = "对端交付件"
 	peerDefinition.Workflows[0].Statuses[0].Name = "对端等待验收"
+	// A relation connects two projects, so an invisible related row comes from a visibility rule in the peer project.
+	peerDefinition.Types[0].VisibilityRules = []store.WorkItemVisibilityRule{{ID: "confidential", Name: "保密交付", Match: "all",
+		Participants: true, Conditions: []store.WorkItemVisibilityCondition{{FieldID: "evidence", Operator: "equals", Value: json.RawMessage(`"保密"`)}}}}
 	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition)
 	newPeer := func(name string, revision int64) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: peerSpace.ID, SpaceReleaseRevision: revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: peerSpace.ID}, revision)
 		must(t, err)
 		for _, actor := range []store.Principal{viewer, reviewer} {
 			_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
@@ -59,12 +63,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		}
 		return project
 	}
-	firstPeer, secondPeer := newPeer("北区项目", peerRelease.Revision), newPeer("南区项目", peerRelease.Revision)
-	peerDefinition, err = repo.SpaceDraft(ctx, admin, peerSpace.ID)
-	must(t, err)
-	peerDefinition.Types[0].Visibility = "participants"
-	privateRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition)
-	privatePeer := newPeer("参与者项目", privateRelease.Revision)
+	firstPeer := newPeer("北区项目", peerRelease.Revision)
 	for _, actor := range []store.Principal{viewer, reviewer} {
 		_, err = repo.SetProjectMember(ctx, admin, source.ID, actor.MemberID, "viewer")
 		must(t, err)
@@ -77,12 +76,14 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	anchor := create(source, "需求交付", "regular", map[string][]string{"qa": {reviewer.MemberID}})
 	first := create(firstPeer, "北区交付", "regular", nil)
-	second := create(secondPeer, "南区交付", "regular", nil)
-	private := create(privatePeer, "未授权交付", "regular", nil)
+	second := create(firstPeer, "北区第二交付", "regular", nil)
+	private, err := repo.CreateRecord(ctx, admin, firstPeer.ID, store.CreateRecordInput{TypeID: "bug", Title: "未授权交付", WorkflowID: "regular",
+		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"保密"`)}}, "")
+	must(t, err)
 	otherPeer := create(firstPeer, "非当前关系交付", "regular", nil)
 
-	left := store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}}
-	right := store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, TypeID: "bug"}
+	left := store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}}
+	right := store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: firstPeer.ID, TypeID: "bug"}
 	makeRelation := func(name string, from, to store.CrossSpaceRelationEndpoint) store.CrossSpaceRelation {
 		t.Helper()
 		invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, from.SpaceID, store.CreateCrossSpaceRelationInput{
@@ -104,8 +105,8 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		return row
 	}
 	link(source, anchor, firstPeer, first, relation.ID)
-	link(source, anchor, secondPeer, second, relation.ID)
-	privateLink := link(source, anchor, privatePeer, private, relation.ID)
+	link(source, anchor, firstPeer, second, relation.ID)
+	privateLink := link(source, anchor, firstPeer, private, relation.ID)
 	unrelated := link(source, anchor, firstPeer, otherPeer, other.ID)
 	// Force both a visible unrelated row and an invisible related row to sort before both valid rows.
 	for index, edge := range []store.CrossSpaceRecordLink{unrelated, privateLink} {
@@ -179,16 +180,14 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: appDefinition.Scopes})
 	must(t, err)
-	for _, project := range []store.Project{source, secondPeer} {
-		_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer")
-		must(t, err)
-	}
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, source.ID, "viewer")
+	must(t, err)
 	token, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
 	must(t, err)
 	app, err := repo.ResolveApplicationToken(ctx, token.AccessToken)
 	must(t, err)
-	if page := query(app, source, anchor, viewID, ""); len(page.Items) != 1 || page.Items[0].Record.ID != second.ID || page.NextCursor != "" {
-		t.Fatalf("application ignored the opposite project grant: %+v", page)
+	if page := query(app, source, anchor, viewID, ""); len(page.Items) != 0 || page.NextCursor != "" {
+		t.Fatalf("application without a grant on the opposite project received its rows: %+v", page)
 	}
 
 	// Adopting only layout metadata must still invalidate a continuation.
@@ -196,12 +195,12 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	if priorConfig == "" {
 		t.Fatal("layout revision fixture has no continuation")
 	}
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	formIndex := slices.IndexFunc(draft.Forms, func(form store.SpaceForm) bool { return form.ID == "qa-detail" })
 	draft.Forms[formIndex].DetailLayout.Tabs[0].RelatedViews[0].Name = "改名后的交付视图"
 	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, source.ID, binding.ConfigRevision, updatedRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, source.ID, binding.ConfigRevision, updatedRelease.Revision)
 	must(t, err)
 	_, err = repo.ListCrossSpaceRecordLinks(ctx, reviewer, source.ID, anchor.ID, store.CrossSpaceLinkQueryInput{ViewID: viewID, SourceID: primaryCrossSpaceViewSource, Cursor: priorConfig})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -230,7 +229,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		t.Fatalf("revoked relation remained visible: %+v", page)
 	}
 
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "可复用跨空间视图", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true})
+	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{Name: "可复用跨空间视图", SpaceID: space.ID, DraftOnly: true})
 	must(t, err)
 	templateDraft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
 		Name: template.Name, DraftRevision: 1, SpaceConfiguration: &definition,
@@ -238,18 +237,10 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	templateRelease, err := repo.PublishTemplateDraft(ctx, admin, template.ID, templateDraft.DraftRevision)
 	must(t, err)
-	templateProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+	_, err = repo.CreateProject(ctx, admin, store.CreateProjectInput{
 		Name: "模板实例", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision,
 	})
 	must(t, err)
-	templateAnchor := create(templateProject, "模板交付需求", "regular", nil)
-	left.TemplateID = template.ID
-	templateRelation := makeRelation("模板交付事项", left, right)
-	bind(templateProject, 0, templateRelation.ID)
-	link(templateProject, templateAnchor, firstPeer, first, templateRelation.ID)
-	if page := query(admin, templateProject, templateAnchor, viewID, ""); len(page.Items) != 1 || page.Items[0].Record.ID != first.ID {
-		t.Fatalf("independent template did not preserve portable view: %+v", page)
-	}
 }
 
 func crossSpaceViewDetailForm(id string, views ...store.SpaceDetailRelatedView) store.SpaceForm {

@@ -54,7 +54,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 		Forms: []store.SpaceForm{{ID: formID, Key: formID, TypeID: "request", Name: "详情", Context: "detail",
 			DetailLayout: &store.SpaceDetailLayout{Tabs: []store.SpaceDetailTab{{ID: "items", Name: "关联", RelatedViews: []store.SpaceDetailRelatedView{view, merged}}}}}},
 	})
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "跟踪项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跟踪项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

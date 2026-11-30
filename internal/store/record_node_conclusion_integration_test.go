@@ -43,14 +43,14 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 
 	invalid := reviewConclusionConfiguration()
 	invalid.Workflows[0].NodeFlow.Nodes[2].Conclusion.FallbackOptionID = "later"
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, invalid)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_conclusion")
 
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, reviewConclusionConfiguration())
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, reviewConclusionConfiguration())
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "评审结论项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "评审结论项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	zhou := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "review-zhou"}
 	chen := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "review-chen"}
@@ -290,7 +290,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 			}}},
 	}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "评审资源项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "评审资源项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{lin, chen, delegate} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, member.MemberID, "editor")

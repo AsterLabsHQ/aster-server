@@ -27,9 +27,8 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "open-task", Key: "open-task", Name: "开放工序", IsTask: true},
 		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限工序", IsTask: true, Visibility: "participants"})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "动态分配交付", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "动态分配交付", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, owner := range []store.Principal{ownerA, ownerB, ownerC} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, owner.MemberID, "editor")

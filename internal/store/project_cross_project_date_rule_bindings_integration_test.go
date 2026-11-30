@@ -21,7 +21,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		Name: "日期规则默认绑定模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "日期规则默认绑定模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
@@ -55,7 +55,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	}
 	createPeer := func(name string) (store.Project, store.Record) {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, projectInput(name))
+		project, err := createProjectInOwnSpace(repo, ctx, admin, projectInput(name))
 		must(t, err)
 		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "peer-task", Title: name}, "")
 		must(t, err)
@@ -74,12 +74,12 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	input.CrossProjectDateRuleBindings = []store.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}
 	partial := input
 	partial.CrossProjectDateRuleBindings = partial.CrossProjectDateRuleBindings[:1]
-	if result, err := repo.PreviewProjectCreation(ctx, admin, partial); err == nil && result.CanCreate {
+	if result, err := previewProjectInOwnSpace(repo, ctx, admin, partial); err == nil && result.CanCreate {
 		t.Fatalf("one workflow accepted incomplete default bindings: %+v", result)
 	}
-	_, err = repo.CreateProject(ctx, admin, input)
+	_, err = createProjectInOwnSpace(repo, ctx, admin, input)
 	requireStatus(t, err, http.StatusBadRequest)
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	if !preview.CanCreate || preview.PreviewHash == "" || len(preview.Dependencies.CrossProjectDateRuleSlots) != 2 {
 		t.Fatalf("preflight omitted valid schedule binding slots: %+v", preview)
@@ -88,15 +88,15 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = repo.UpdateRecord(ctx, admin, source.ID, upstream.ID, store.UpdateRecordInput{Revision: upstream.Revision, Title: &newTitle})
 	must(t, err)
 	input.PreviewHash = preview.PreviewHash
-	_, err = repo.CreateProject(ctx, admin, input)
+	_, err = createProjectInOwnSpace(repo, ctx, admin, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	input.PreviewHash = ""
-	preview, err = repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err = previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	input.PreviewHash, input.IdempotencyKey = preview.PreviewHash, "project-default-date-bindings"
-	main, err := repo.CreateProject(ctx, admin, input)
+	main, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
-	if replay, err := repo.CreateProject(ctx, admin, input); err != nil || replay.ID != main.ID {
+	if replay, err := createProjectInOwnSpace(repo, ctx, admin, input); err != nil || replay.ID != main.ID {
 		t.Fatalf("confirmed project creation did not replay: %+v %v", replay, err)
 	}
 	workspace, err := repo.Workspace(ctx, admin, main.ID)

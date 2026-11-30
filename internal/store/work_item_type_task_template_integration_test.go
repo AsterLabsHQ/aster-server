@@ -27,9 +27,8 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 			Options: []store.Option{{ID: "blocked", Label: "特定路线"}}}},
 	}
 	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "生成子任务", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "生成子任务", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -43,7 +42,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 				{ID: "second", TypeID: "disabled", Title: "再生成停用任务"},
 			}},
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	create := func(input store.CreateRecordInput) (store.Record, error) {
 		input.TypeID = "parent"
@@ -51,11 +50,11 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	}
 	prior, err := create(store.CreateRecordInput{Title: "存量父事项", TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true}})
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[2].Disabled = true
 	second := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 
 	catalog, err := repo.TaskTemplateCatalog(ctx, admin, project.ID)

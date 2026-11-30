@@ -13,11 +13,11 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "角色指派与子任务流程")
 	must(t, err)
-	initialDraft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, taskTemplateRoleWorkflowConfiguration())
+	initialDraft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, taskTemplateRoleWorkflowConfiguration())
 	must(t, err)
-	firstRelease, err := repo.PublishSpaceDraft(ctx, admin, space.ID, initialDraft.Revision)
+	firstRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, initialDraft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付任务角色映射", SpaceID: space.ID, SpaceReleaseRevision: firstRelease.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付任务角色映射", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
 	for _, id := range []string{"lin", "zhou", "chen"} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, id, "editor")
@@ -38,16 +38,16 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	}
 	item := &config.TaskTemplates[0].Items[1]
 	item.AssigneeRoleID = "other-role"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_assignee_role")
 	item.AssigneeRoleID, item.WorkflowID = "reviewer", "foreign-workflow"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_workflow")
 	item.WorkflowID = "already-started"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_template_dependency")
 	item.WorkflowID = "verification"
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 
 	initialRoles := map[string][]string{"builders": {"zhou", "lin"}, "reviewer": {"chen"}}
@@ -72,7 +72,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 		return children
 	}
 	children := readChildren(project.ID, childIDs)
-	assertRoleWorkflowChildren(t, children, parent.ID, firstRelease.Revision, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
+	assertRoleWorkflowChildren(t, children, parent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	progress := "verified"
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, children[1].ID, store.UpdateRecordInput{Revision: children[1].Revision, Status: &progress})
 	requireDomainError(t, err, http.StatusConflict, "task_predecessors_incomplete")
@@ -83,7 +83,7 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	if replayedParent.ID != parent.ID || !slices.Equal(requireCreatedTaskPack(t, replayedParent, "inherited", 4), childIDs) {
 		t.Fatalf("parent role reassignment changed replayed creation receipt: %+v", replayedParent)
 	}
-	assertRoleWorkflowChildren(t, readChildren(project.ID, childIDs), parent.ID, firstRelease.Revision, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
+	assertRoleWorkflowChildren(t, readChildren(project.ID, childIDs), parent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 
 	manualParent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "稍后套用模板", RoleAssignments: initialRoles,
 		TaskTemplate: &store.CreateRecordTaskTemplateInput{Skip: true},
@@ -92,12 +92,12 @@ func exerciseTaskTemplateRoleWorkflows(t *testing.T, repo *store.Store, admin st
 	manualInput := store.ApplyTaskTemplateInput{AssigneeIDs: sharedAssignees, ItemAssignments: itemAssignments}
 	manual, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
-	assertRoleWorkflowChildren(t, manual.Items, manualParent.ID, firstRelease.Revision, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
+	assertRoleWorkflowChildren(t, manual.Items, manualParent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, manualParent.ID, store.UpdateRecordInput{Revision: manualParent.Revision, RoleAssignments: reassignedRoles})
 	must(t, err)
 	manualReplay, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, manualParent.ID, "inherited", manualInput)
 	must(t, err)
-	assertRoleWorkflowChildren(t, manualReplay.Items, manualParent.ID, firstRelease.Revision, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
+	assertRoleWorkflowChildren(t, manualReplay.Items, manualParent.ID, "review-ready", [][]string{{"lin", "zhou"}, {"chen"}, {}, sharedAssignees})
 	for i, task := range manual.Items {
 		if manualReplay.Items[i].ID != task.ID {
 			t.Fatalf("manual retry recreated %s after role assignment changed", task.ID)
@@ -146,7 +146,7 @@ func taskTemplateRoleWorkflowConfiguration() store.SpaceConfiguration {
 	}
 }
 
-func assertRoleWorkflowChildren(t *testing.T, children []store.Record, parentID string, releaseRevision int64, reviewStatus string, expectedAssignees [][]string) {
+func assertRoleWorkflowChildren(t *testing.T, children []store.Record, parentID string, reviewStatus string, expectedAssignees [][]string) {
 	t.Helper()
 	if len(children) != len(expectedAssignees) {
 		t.Fatalf("task template generated %d children, want %d", len(children), len(expectedAssignees))
@@ -159,9 +159,9 @@ func assertRoleWorkflowChildren(t *testing.T, children []store.Record, parentID 
 				t.Fatalf("selected child workflow lost predecessor: %+v", child)
 			}
 		}
-		if child.OwnerID != parentID || child.WorkflowID != workflowID || child.Status != status || child.SpaceReleaseRevision != releaseRevision ||
+		if child.OwnerID != parentID || child.WorkflowID != workflowID || child.Status != status ||
 			!slices.Equal(child.AssigneeIDs, expectedAssignees[i]) {
-			t.Fatalf("wrong generated task %d, expected flow=%q status=%q assignees=%v release=%d, got %+v", i, workflowID, status, expectedAssignees[i], releaseRevision, child)
+			t.Fatalf("wrong generated task %d, expected flow=%q status=%q assignees=%v, got %+v", i, workflowID, status, expectedAssignees[i], child)
 		}
 	}
 }
@@ -177,7 +177,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 	must(t, err)
 	config, err := repo.Config(ctx, admin, clone.ID)
 	must(t, err)
-	if config.SpaceReleaseRevision != sourceConfig.SpaceReleaseRevision || len(config.TaskTemplates) != 2 || !config.TaskTemplates[0].DefaultOnCreate ||
+	if len(config.TaskTemplates) != 2 || !config.TaskTemplates[0].DefaultOnCreate ||
 		config.TaskTemplates[0].Items[1].AssigneeRoleID != "reviewer" || config.TaskTemplates[0].Items[1].WorkflowID != "verification" {
 		t.Fatalf("cloning lost portable role or workflow configuration: %+v", config.TaskTemplates)
 	}
@@ -200,7 +200,7 @@ func exerciseInheritedTaskTemplateCopy(t *testing.T, repo *store.Store, admin st
 		must(t, err)
 		children = append(children, child)
 	}
-	assertRoleWorkflowChildren(t, children, parent.ID, sourceConfig.SpaceReleaseRevision, "review-ready", [][]string{{}, {"fang"}, {}, {}})
+	assertRoleWorkflowChildren(t, children, parent.ID, "review-ready", [][]string{{}, {"fang"}, {}, {}})
 }
 
 func exerciseInheritedTaskTemplateApplicationACL(t *testing.T, repo *store.Store, admin store.Principal, project store.Project) {
@@ -269,23 +269,23 @@ func exerciseInheritedTaskTemplateInactiveMembers(t *testing.T, repo *store.Stor
 	application.ItemAssignments = nil
 	result, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, parent.ID, "inherited", application)
 	must(t, err)
-	assertRoleWorkflowChildren(t, result.Items, parent.ID, parent.SpaceReleaseRevision, "review-ready", [][]string{{"lin"}, shared, {"lin"}, shared})
+	assertRoleWorkflowChildren(t, result.Items, parent.ID, "review-ready", [][]string{{"lin"}, shared, {"lin"}, shared})
 }
 
 func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admin store.Principal, space store.Space, project store.Project,
 	config store.ProjectConfig, pinnedChild store.Record, currentRoles map[string][]string) {
 	t.Helper()
 	ctx := t.Context()
-	publish := func(edit func(*store.SpaceConfiguration)) store.SpaceRelease {
+	publish := func(edit func(*store.SpaceConfiguration)) definitionVersion {
 		t.Helper()
-		current, err := repo.SpaceDraft(ctx, admin, space.ID)
+		current, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 		must(t, err)
 		draft := taskTemplateRoleWorkflowConfiguration()
 		draft.Revision = current.Revision
 		edit(&draft)
-		draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
@@ -304,12 +304,12 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 		}},
 	} {
 		release := publish(test.edit)
-		preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, release.Revision)
+		preview, err := previewDefinition(ctx, repo, admin, project.ID, release.Revision)
 		must(t, err)
 		if !hasReleaseIssue(preview, test.code) {
 			t.Fatalf("adoption preview did not report %s: %+v", test.code, preview.Issues)
 		}
-		_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, release.Revision)
+		_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 		requireDomainError(t, err, http.StatusConflict, test.code)
 	}
 	newRelease := publish(func(draft *store.SpaceConfiguration) {
@@ -319,15 +319,12 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 		workflow.Statuses[0].ID = workflow.InitialStatusID
 		workflow.Transitions[0].From = workflow.InitialStatusID
 	})
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, newRelease.Revision)
+	_, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
-	if adopted.SpaceReleaseRevision != newRelease.Revision {
-		t.Fatalf("compatible configuration did not adopt the new release: %+v", adopted)
-	}
 	oldChild, err := repo.Record(ctx, admin, project.ID, pinnedChild.ID)
 	must(t, err)
 	if oldChild.WorkflowID != "verification" || oldChild.Status != "review-ready" ||
-		oldChild.Workflow.InitialStatusID != "review-ready" || oldChild.SpaceReleaseRevision != config.SpaceReleaseRevision {
+		oldChild.Workflow.InitialStatusID != "review-ready" {
 		t.Fatalf("existing generated task switched to the newly adopted flow: %+v", oldChild)
 	}
 	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "deliverable", Title: "采用新版流程的交付项", RoleAssignments: currentRoles}, "")
@@ -338,7 +335,7 @@ func exerciseInheritedTaskTemplateAdoption(t *testing.T, repo *store.Store, admi
 	newChild, err := repo.Record(ctx, admin, project.ID, ids[1])
 	must(t, err)
 	if defaultChild.WorkflowID != "already-started" || defaultChild.Status != "started" || newChild.WorkflowID != "verification" ||
-		newChild.Status != "review-ready-v2" || newChild.SpaceReleaseRevision != newRelease.Revision ||
+		newChild.Status != "review-ready-v2" ||
 		!slices.Equal(newChild.AssigneeIDs, []string{"lin"}) {
 		t.Fatalf("new tasks did not distinguish the current default from the selected flow and reviewer: default=%+v selected=%+v", defaultChild, newChild)
 	}

@@ -53,10 +53,6 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
 	peer := view.peer
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, access.projectID, configRevision)
-	if err != nil {
-		return nil, err
-	}
 	var spaceID string
 	if err := tx.QueryRowContext(ctx, `SELECT space_id FROM active_projects WHERE tenant_id = $1 AND id = $2`,
 		actor.TenantID, access.projectID).Scan(&spaceID); err != nil {
@@ -65,7 +61,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, c
 		}
 		return nil, err
 	}
-	if spaceID != peer.SpaceID || typeID != peer.TypeID || !crossSpaceDefinitionMatchesEndpoint(release, peer) {
+	if spaceID != peer.SpaceID || access.projectID != peer.ProjectID || typeID != peer.TypeID {
 		return nil, crossSpaceLinkUnavailable()
 	}
 	return &resolvedCrossSpaceViewAttachment{
@@ -174,12 +170,10 @@ func collectCrossSpaceViewCreateOptions(ctx context.Context, anchor crossSpaceLi
 			SELECT project.id,project.name,kind.id,kind.name,project.current_config_revision,project.admin
 			FROM accessible_projects project
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id) = ($1,project.id,$4)
-			JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision) = ($1,project.id,project.current_config_revision)
-			WHERE project.editor AND project.space_id = $3 AND project.id COLLATE "C" > $7::text COLLATE "C" AND NOT kind.disabled
-			AND cross_space_definition_matches_pin(NULLIF($5,''),NULLIF($6,''),config.project_id,config.definition_project_revision,config.definition_template_id,config.space_release_revision)
-			AND (NULLIF($5,'') IS NULL OR cross_space_project_definition_revision($1,$3,$5) IS NOT NULL)
-			ORDER BY project.id COLLATE "C" LIMIT $8`, actor.TenantID, identity, target.SpaceID, target.TypeID,
-			target.ProjectID, target.TemplateID, after, batch)
+			WHERE project.editor AND project.space_id = $3 AND project.id = $5
+			AND project.id COLLATE "C" > $6::text COLLATE "C" AND NOT kind.disabled
+			ORDER BY project.id COLLATE "C" LIMIT $7`, actor.TenantID, identity, target.SpaceID, target.TypeID,
+			target.ProjectID, after, batch)
 		if err != nil {
 			return err
 		}
@@ -220,11 +214,11 @@ func populateCrossSpaceViewCreateOption(ctx context.Context, tx *sql.Tx, actor P
 		}
 		return false, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, option.ProjectID, option.ConfigRevision)
-	if err != nil || release == nil {
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, option.ProjectID, option.ConfigRevision)
+	if err != nil {
 		return false, err
 	}
-	kind, err := configuredSpaceType(release.Configuration, option.TypeID)
+	kind, err := configuredSpaceType(definition, option.TypeID)
 	if err != nil {
 		return false, err
 	}

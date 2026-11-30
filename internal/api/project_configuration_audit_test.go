@@ -105,8 +105,8 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 	}
 	entry := store.ProjectConfigurationAuditEntry{
 		ID: "audit-event-a", Type: "project.config_published", OccurredAt: from,
-		Actor:    store.SpaceConfigurationAuditActor{Kind: "member", MemberID: "admin-a", Name: "管理员"},
-		Resource: store.SpaceConfigurationAuditResource{Type: "project_config", ID: "project-a", Revision: 3},
+		Actor:    store.SpaceAuditActor{Kind: "member", MemberID: "admin-a", Name: "管理员"},
+		Resource: store.SpaceAuditResource{Type: "project_config", ID: "project-a", Revision: 3},
 	}
 	data.page = store.ProjectConfigurationAuditPage{Items: []store.ProjectConfigurationAuditEntry{entry}, NextCursor: "next-a"}
 	res = request(listPath+"?"+filters.Encode(), testToken)
@@ -121,7 +121,7 @@ func TestProjectConfigurationAuditTransport(t *testing.T) {
 		strings.Contains(res.Body.String(), `"details"`) {
 		t.Fatalf("list lost the filter or summary contract: query=%+v status=%d %s", data.query, res.Code, res.Body)
 	}
-	entry.Actor = store.SpaceConfigurationAuditActor{Kind: "system"}
+	entry.Actor = store.SpaceAuditActor{Kind: "system"}
 	data.detail = store.ProjectConfigurationAuditDetail{ProjectConfigurationAuditEntry: entry, Details: map[string]any{"revision": 3}}
 	res = request(detailPath, testToken)
 	var detail store.ProjectConfigurationAuditDetail

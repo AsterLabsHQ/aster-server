@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -40,7 +42,7 @@ func (s service) importProjectTemplate(ctx kratoshttp.Context, actor store.Princ
 
 func readProjectTemplateImport(ctx kratoshttp.Context, commit bool) (projectTemplateImportRequest, bool) {
 	input, ok := readJSONWithValidator[projectTemplateImportRequest](ctx, maxConfigJSONBody, func(raw []byte) error {
-		return validateTemplateImportJSON(raw, commit, true)
+		return validateTemplateImportJSON(raw, commit)
 	})
 	if !ok {
 		return input, false
@@ -69,4 +71,56 @@ func readProjectTemplateImport(ctx kratoshttp.Context, commit bool) (projectTemp
 		}
 	}
 	return input, true
+}
+
+func validateTemplateImportJSON(raw []byte, commit bool) error {
+	if err := validateConfigurationJSON(raw); err != nil {
+		return err
+	}
+	allowed := []string{"sourceTemplateId", "sourceTemplateRevision", "expectedDraftRevision", "selections", "renames"}
+	if commit {
+		allowed = append(allowed, "previewHash")
+	}
+	if err := validateObjectProperties(raw, allowed...); err != nil {
+		return err
+	}
+	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		var keys []string
+		switch name {
+		case "selections":
+			keys = []string{"kind", "id"}
+		case "renames":
+			keys = []string{"kind", "id", "targetKey", "targetName"}
+		default:
+			return nil
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(value, &items); err != nil {
+			return err
+		}
+		for _, item := range items {
+			if err := validateObjectProperties(item, keys...); err != nil {
+				return err
+			}
+			if name != "renames" {
+				continue
+			}
+			var rename struct {
+				Kind      string  `json:"kind"`
+				TargetKey *string `json:"targetKey"`
+			}
+			if err := json.Unmarshal(item, &rename); err != nil {
+				return err
+			}
+			unkeyed := false
+			switch rename.Kind {
+			case "relation", "rollup", "module", "sharedView", "taskTemplate", "automationTemplate":
+				unkeyed = true
+			}
+			if rename.TargetKey != nil && (unkeyed || !validIdentifier(*rename.TargetKey)) {
+				return errors.New("invalid target key")
+			}
+		}
+		return nil
+	})
 }

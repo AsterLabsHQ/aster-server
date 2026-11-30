@@ -69,7 +69,7 @@ func automationTemplateError(id string, err error) error {
 	return err
 }
 
-func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, release *SpaceRelease) ([]AutomationTemplate, error) {
+func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config ProjectConfig, definition *SpaceConfiguration) ([]AutomationTemplate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+automationRuleColumns+automationCurrentRuleFrom+
 		`WHERE h.tenant_id = $1 AND h.project_id = $2 AND NOT EXISTS (
 			SELECT 1 FROM automation_template_activations a
@@ -82,10 +82,6 @@ func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID
 	presets := config.AutomationTemplates
 	seen := indexBy(presets, func(preset AutomationTemplate) string { return preset.ID })
 	types := indexBy(config.Types, func(kind Type) string { return kind.ID })
-	var definition *SpaceConfiguration
-	if release != nil {
-		definition = &release.Configuration
-	}
 	for rows.Next() {
 		rule, err := scanAutomationRule(rows)
 		if err != nil {

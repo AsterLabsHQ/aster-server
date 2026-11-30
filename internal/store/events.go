@@ -18,13 +18,12 @@ type eventResource struct {
 }
 
 type eventActor struct {
-	Kind                    string `json:"kind"`
-	MemberID                string `json:"memberId,omitempty"`
-	AppID                   string `json:"applicationId,omitempty"`
-	InstallationID          string `json:"installationId,omitempty"`
-	AutomationRunID         string `json:"automationRunId,omitempty"`
-	CrossSpaceSyncJobID     string `json:"crossSpaceSyncJobId,omitempty"`
-	SpaceTemplateSyncLinkID string `json:"spaceTemplateSyncLinkId,omitempty"`
+	Kind                string `json:"kind"`
+	MemberID            string `json:"memberId,omitempty"`
+	AppID               string `json:"applicationId,omitempty"`
+	InstallationID      string `json:"installationId,omitempty"`
+	AutomationRunID     string `json:"automationRunId,omitempty"`
+	CrossSpaceSyncJobID string `json:"crossSpaceSyncJobId,omitempty"`
 }
 
 func principalEventActor(principal Principal) eventActor {
@@ -33,9 +32,6 @@ func principalEventActor(principal Principal) eventActor {
 	}
 	if principal.crossProjectNodeStart || principal.deliverableAutomaticNode {
 		return eventActor{Kind: "system"}
-	}
-	if principal.spaceTemplateSyncLinkID != "" {
-		return eventActor{Kind: "system", SpaceTemplateSyncLinkID: principal.spaceTemplateSyncLinkID}
 	}
 	if principal.IsApplication() {
 		actor := eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}

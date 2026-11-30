@@ -27,7 +27,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
 	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{FieldIDs: []string{"evidence", "review-note"}, Relations: []store.SpacePlanDeliverableRelation{port}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付物项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -158,7 +158,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{PublishRoleIDs: []string{"lead"}}
 	flow.Nodes[0].PlanDeliverables = &store.SpacePlanDeliverables{FieldIDs: []string{fieldID, "evidence"}, Relations: []store.SpacePlanDeliverableRelation{port, readyPort}}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付关联权限项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付关联权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "editor")
 	must(t, err)

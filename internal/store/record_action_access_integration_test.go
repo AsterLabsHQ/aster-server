@@ -30,11 +30,11 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 			FieldBindings: []store.SpaceFieldBinding{protected}, RoleIDs: []string{"qa"}},
 	)
 	config.Relations = []store.Relation{{ID: "visible-delivery", Name: "关联受理", ReverseName: "受理关联", SourceTypeID: "visible", TargetTypeID: "delivery"}}
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, config)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, config)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "工作项权限验证", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "工作项权限验证", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{lead, qa, outsider} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, actor.MemberID, "editor")
@@ -48,7 +48,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		Items: []store.TaskTemplateItem{{ID: "proof", Title: "交付确认", TypeID: "private-task",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"template-protected-value"`)}}},
 	}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectConfig)
+	_, err = publishLegacyConfig(ctx, repo, owner, project.ID, projectConfig)
 	must(t, err)
 
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "受限工作项",
@@ -167,7 +167,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	t.Run("retired form field keeps its policy", func(t *testing.T) {
 		pinned, err := repo.CreateRecord(ctx, owner, project.ID, create, "")
 		must(t, err)
-		newDraft, err := repo.SpaceDraft(ctx, owner, space.ID)
+		newDraft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 		must(t, err)
 		newDraft.Types[0].FieldBindings = slices.DeleteFunc(newDraft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool {
 			return binding.FieldID == "evidence"
@@ -175,13 +175,13 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		for i := range newDraft.Forms {
 			newDraft.Forms[i].Fields = []store.SpaceFormField{{FieldID: "extended", Required: true}}
 		}
-		newDraft, err = repo.SaveSpaceDraft(ctx, owner, space.ID, newDraft)
+		newDraft, err = saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, newDraft)
 		must(t, err)
-		newRelease, err := repo.PublishSpaceDraft(ctx, owner, space.ID, newDraft.Revision)
+		newRelease, err := publishSpaceDefinition(ctx, repo, owner, space.ID, newDraft.Revision)
 		must(t, err)
 		current, err := repo.Config(ctx, owner, project.ID)
 		must(t, err)
-		_, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, current.Revision, newRelease.Revision)
+		_, err = adoptDefinition(ctx, repo, owner, project.ID, current.Revision, newRelease.Revision)
 		must(t, err)
 		_, err = repo.ActOnRecordNode(ctx, lead, project.ID, pinned.ID, "intake", store.RecordNodeActionInput{
 			Revision: pinned.Revision, Attempt: 1, Action: "confirm",
@@ -190,7 +190,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 		flow, err := repo.RecordNodeFlow(ctx, lead, project.ID, pinned.ID)
 		must(t, err)
-		if flow.Revision != pinned.Revision || flow.SpaceReleaseRevision != release.Revision || len(flow.Forms["routing-form"].Fields) != 1 {
+		if flow.Revision != pinned.Revision || len(flow.Forms["routing-form"].Fields) != 1 {
 			t.Fatal("pinning did not retain its original authorizations for the retired field")
 		}
 	})

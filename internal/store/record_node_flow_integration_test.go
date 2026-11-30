@@ -86,15 +86,10 @@ func exerciseNodeFlowPublication(t *testing.T, repo *store.Store, actor store.Pr
 			must(t, err)
 			input := nodeFlowConfiguration()
 			tc.change(&input, input.Workflows[0].NodeFlow)
-			draft, err := repo.SaveSpaceDraft(ctx, actor, space.ID, input)
+			draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
 			must(t, err)
-			_, err = repo.PublishSpaceDraft(ctx, actor, space.ID, draft.Revision)
+			_, err = publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
 			requireDomainError(t, err, http.StatusBadRequest, tc.code)
-			releases, err := repo.SpaceReleases(ctx, actor, space.ID)
-			must(t, err)
-			if len(releases) != 0 {
-				t.Fatalf("invalid node graph left a release: %+v", releases)
-			}
 		})
 	}
 }
@@ -104,11 +99,11 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, actor, "节点流验证空间")
 	must(t, err)
-	publish := func(input store.SpaceConfiguration) store.SpaceRelease {
+	publish := func(input store.SpaceConfiguration) definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, actor, space.ID, input)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, actor, space.ID, saved.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, actor, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
@@ -121,7 +116,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 			Nodes: []store.SpaceWorkflowNode{{ID: "approve", Name: "确认", Completion: "any", RoleIDs: []string{"lead"}}},
 		}})
 	v1 := publish(configuration)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "节点流验证项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "节点流验证项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	qaOne := store.Principal{TenantID: actor.TenantID, MemberID: "zhou", RequestID: "node-first-vote"}
 	qaTwo := store.Principal{TenantID: actor.TenantID, MemberID: "chen", RequestID: "node-second-vote"}
@@ -139,7 +134,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	must(t, err)
 	flow, err := repo.RecordNodeFlow(ctx, viewer, project.ID, item.ID)
 	must(t, err)
-	if flow.Revision != item.Revision || flow.SpaceReleaseRevision != v1.Revision || flow.Status != "draft" || flow.State != "active" || flow.WorkflowID != "delivery-flow" {
+	if flow.Revision != item.Revision || flow.Status != "draft" || flow.State != "active" || flow.WorkflowID != "delivery-flow" {
 		t.Fatalf("new record did not start its pinned node flow: %+v", flow)
 	}
 	viewerIntake := requireNodeState(t, flow, "intake", "active")
@@ -150,7 +145,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	manualStatus := "released"
 	_, err = repo.UpdateRecord(ctx, actor, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Status: &manualStatus})
 	requireDomainError(t, err, http.StatusConflict, "record_uses_node_flow")
-	otherProject, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "同租户另一个项目"})
+	otherProject, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "同租户另一个项目"})
 	must(t, err)
 	_, err = repo.RecordNodeFlow(ctx, actor, otherProject.ID, item.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -197,19 +192,19 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 		Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"提前提交的验证记录"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_values_requires_completion")
 
-	newDraft, err := repo.SpaceDraft(ctx, actor, space.ID)
+	newDraft, err := spaceDefinitionDraft(ctx, repo, actor, space.ID)
 	must(t, err)
 	newDraft.Workflows[0].NodeFlow.Nodes[4].Name = "新版交付节点"
 	newDraft.Workflows[0].Statuses[2].ID = "released-v2"
 	newDraft.Workflows[0].NodeFlow.CompletedStatusID = "released-v2"
 	v2 := publish(newDraft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, actor, project.ID, 1, v2.Revision)
+	_, err = adoptDefinition(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
 	newItem, err := repo.CreateRecord(ctx, actor, project.ID, input, "node-flow-v2-item")
 	must(t, err)
 	newFlow, err := repo.RecordNodeFlow(ctx, actor, project.ID, newItem.ID)
 	must(t, err)
-	if newFlow.SpaceReleaseRevision != v2.Revision || newFlow.NodeFlow.CompletedStatusID != "released-v2" ||
+	if newFlow.NodeFlow.CompletedStatusID != "released-v2" ||
 		newFlow.NodeFlow.Nodes[4].Name != "新版交付节点" {
 		t.Fatalf("new record did not use adopted node definitions: %+v", newFlow)
 	}
@@ -278,7 +273,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	if !slices.Equal(ownerShip.ReturnTargetNodeIDs, []string{"intake"}) {
 		t.Fatalf("only completed upstream targets should be offered: %+v", ownerShip)
 	}
-	if flow.SpaceReleaseRevision != v1.Revision || flow.NodeFlow.CompletedStatusID != "released" {
+	if flow.NodeFlow.CompletedStatusID != "released" {
 		t.Fatalf("in-flight record adopted a newer node definition: %+v", flow)
 	}
 	returnInput := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: ship.Attempt, Action: "return", TargetNodeID: "quick", Reason: "应改走快速验证"}
@@ -314,7 +309,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	confirm(developer, "build", nil)
 	requireNodeState(t, flow, "ship", "active")
 	confirm(actor, "ship", nil)
-	if flow.State != "completed" || flow.Status != "released" || flow.SpaceReleaseRevision != v1.Revision {
+	if flow.State != "completed" || flow.Status != "released" {
 		t.Fatalf("completed node flow did not project its pinned status: %+v", flow)
 	}
 	workspace, err := repo.Workspace(ctx, actor, project.ID)
@@ -425,13 +420,12 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, act
 		{From: "intake", To: "build"}, {From: "intake", To: "verify"}, {From: "verify", To: "quick"},
 		{From: "build", To: "ship"}, {From: "quick", To: "ship"},
 	}
-	draft, err := repo.SaveSpaceDraft(ctx, actor, space.ID, input)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, input)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, actor, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "长节点历史验证项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "长节点历史验证项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "长时运行的并行分支",
@@ -493,12 +487,11 @@ func exerciseNodeTaskPredecessors(t *testing.T, repo *store.Store, actor store.P
 			{ID: "prepare", TypeID: "step", Title: "准备"},
 			{ID: "deliver", TypeID: "step", Title: "提交", DependsOn: []string{"prepare"}},
 		}}}
-	config, err = repo.PublishConfig(ctx, actor, projectID, config)
+	config, err = repo.PublishConfig(ctx, actor, projectID, projectContent(config))
 	must(t, err)
 	application, err := repo.ApplyTaskTemplate(ctx, actor, projectID, parentID, "node-steps", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(application.Items) != 2 || application.Items[1].WorkflowID != "step-flow" ||
-		application.Items[1].SpaceReleaseRevision != config.SpaceReleaseRevision ||
 		!slices.Equal(application.Items[1].PredecessorIDs, []string{application.Items[0].ID}) {
 		t.Fatalf("template tasks lost node workflow or predecessor links: %+v", application.Items)
 	}

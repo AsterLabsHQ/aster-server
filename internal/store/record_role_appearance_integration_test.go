@@ -44,9 +44,8 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "角色启停项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "角色启停项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -76,13 +75,13 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 		t.Fatalf("expected one pending confirmation: %+v", confirmation)
 	}
 
-	updatedConfig, err := repo.SpaceDraft(ctx, admin, space.ID)
+	updatedConfig, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	updatedConfig.Types[0].RoleAppearancePolicies["qa"] = store.RoleAppearancePolicy{Mode: "always"}
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	updatedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, updatedConfig)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, currentConfig.Revision, updatedRelease.Revision)
 	must(t, err)
 	options, err := repo.RecordDetailForm(ctx, editor, project.ID, item.ID)
 	must(t, err)

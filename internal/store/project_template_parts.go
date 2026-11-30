@@ -13,7 +13,7 @@ func normalizeProjectTemplateParts(input *CreateProjectInput) error {
 	if input.TemplateParts == nil {
 		return nil
 	}
-	if input.TemplateID == "" || input.SpaceReleaseRevision > 0 {
+	if input.TemplateID == "" {
 		return invalid("invalid_template_parts", "选择模板内容时须明确指定项目模板")
 	}
 	const legacyPartCount = 3

@@ -20,9 +20,8 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
 	createProject := func(name string) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return project
 	}

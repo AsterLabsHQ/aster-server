@@ -39,7 +39,7 @@ func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 
 func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types []Type) (viewCatalog, error) {
 	byType := indexBy(types, func(kind Type) string { return kind.ID })
-	var release *SpaceRelease
+	var definition *SpaceConfiguration
 	for _, view := range views {
 		kind, ok := byType[view.TypeID]
 		if !ok || view.StatusID == "" || workflowHasStatus(kind.Workflow, view.StatusID) {
@@ -50,18 +50,18 @@ func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectI
 			WHERE tenant_id = $1 AND id = $2`, tenantID, projectID).Scan(&revision); err != nil {
 			return viewCatalog{}, err
 		}
-		var err error
-		release, err = loadAdoptedSpaceRelease(ctx, tx, tenantID, projectID, revision)
+		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
 			return viewCatalog{}, err
 		}
+		definition = &loaded
 		break
 	}
-	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, byType, release)
+	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, byType, definition)
 }
 
-func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types map[string]Type, release *SpaceRelease) (viewCatalog, error) {
-	result := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(release)}
+func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types map[string]Type, definition *SpaceConfiguration) (viewCatalog, error) {
+	result := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(definition)}
 	var withAssignee bool
 	var lineIDs []string
 	var unresolved []string
@@ -116,13 +116,13 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 	return result, nil
 }
 
-func viewWorkflowStatuses(release *SpaceRelease) map[string]map[string]bool {
-	if release == nil {
+func viewWorkflowStatuses(definition *SpaceConfiguration) map[string]map[string]bool {
+	if definition == nil {
 		return nil
 	}
-	workflows := indexBy(release.Configuration.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
-	result := make(map[string]map[string]bool, len(release.Configuration.Types))
-	for _, kind := range release.Configuration.Types {
+	workflows := indexBy(definition.Workflows, func(workflow SpaceWorkflow) string { return workflow.ID })
+	result := make(map[string]map[string]bool, len(definition.Types))
+	for _, kind := range definition.Types {
 		statusIDs := map[string]bool{}
 		for _, id := range kind.WorkflowIDs {
 			for _, status := range workflows[id].Statuses {

@@ -59,7 +59,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		item, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		item, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, item.ID, editor.MemberID, "editor")
 		must(t, err)
@@ -68,8 +68,8 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	left, right := project("需求", leftConfig), project("交付", rightConfig)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, left.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "发版关系", ReverseName: "归属需求",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, TypeID: "bug"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: left.SpaceID, ProjectID: left.ID, TypeID: "bug"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: right.SpaceID, ProjectID: right.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, right.SpaceID, relation.ID, relation.Revision)

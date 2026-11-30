@@ -496,5 +496,5 @@ func appendPanoramaViewEvent(ctx context.Context, tx *sql.Tx, actor Principal, v
 	}
 	resource := eventResource{Type: "panorama_view", ID: view.ID, Revision: view.Revision}
 	data := map[string]any{"viewId": view.ID, "revision": view.Revision}
-	return appendSpaceConfigEvent(ctx, tx, actor, view.SpaceID, eventType, resource, nil, time.Now().UTC(), data, data)
+	return appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
 }

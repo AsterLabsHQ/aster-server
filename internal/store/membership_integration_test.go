@@ -14,7 +14,7 @@ func exerciseProjectMembership(t *testing.T, db *sql.DB, repo *store.Store, admi
 	t.Helper()
 	ctx := t.Context()
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{TemplateID: "software", Name: "成员协作测试"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{TemplateID: "software", Name: "成员协作测试"})
 	must(t, err)
 	me, err := repo.Me(ctx, admin)
 	must(t, err)

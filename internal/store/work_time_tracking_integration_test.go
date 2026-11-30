@@ -16,7 +16,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	definition := nodeFlowConfiguration()
 	definition.Types[0].WorkTimeTracking = "not-a-mode"
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_time_tracking")
 	definition.Types[0].WorkTimeTracking = store.WorkTimeTrackingNode
 	definition.Workflows[0].NodeFlow.Nodes[1].TimeTrackingDisabled = true
@@ -24,9 +24,8 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "task", Key: "task", Name: "子任务", IsTask: true, WorkTimeTracking: store.WorkTimeTrackingWorkItem},
 		store.SpaceType{ID: "notes", Key: "notes", Name: "资料", WorkTimeTracking: store.WorkTimeTrackingDisabled})
 	firstRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "项目工时规则", SpaceID: space.ID, SpaceReleaseRevision: firstRelease.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "项目工时规则", SpaceID: space.ID}, firstRelease.Revision)
 	must(t, err)
 	createDelivery := func(projectID, name string) store.Record {
 		t.Helper()
@@ -72,26 +71,12 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	_, err = logTime(project.ID, notes.ID, "", "disabled-type")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
 
-	base, err := repo.Config(ctx, admin, project.ID)
-	must(t, err)
-	for i, kind := range base.Types {
-		if kind.ID == "delivery" {
-			base.Types[i].WorkTimeTracking = store.WorkTimeTrackingAll
-		}
-	}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, base)
-	requireStatus(t, err, http.StatusConflict)
-	for i := range base.Types {
-		base.Types[i].WorkTimeTracking = ""
-	}
-	base, err = repo.PublishConfig(ctx, admin, project.ID, base)
-	must(t, err)
 	assertScope(project.ID, "delivery", store.WorkTimeTrackingNode)
 
-	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID, true)
+	capture, err := repo.PreviewProjectTemplateCapture(ctx, admin, project.ID)
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		ProjectID: project.ID, Name: "保留工时规则的模板", DraftOnly: true, IndependentDefinitions: true, CapturePreviewHash: capture.PreviewHash,
+		ProjectID: project.ID, Name: "保留工时规则的模板", DraftOnly: true, CapturePreviewHash: capture.PreviewHash,
 	})
 	must(t, err)
 	templateDraft, err := repo.TemplateDraft(ctx, admin, template.ID)
@@ -107,7 +92,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	_, err = logTime(fromTemplate.ID, templateItem.ID, "build", "template-node")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
 
-	next, err := repo.SpaceDraft(ctx, admin, space.ID)
+	next, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	for i := range next.Types {
 		if next.Types[i].ID == "delivery" {
@@ -118,7 +103,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	secondRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, next)
 	_, err = logTime(project.ID, item.ID, "", "before-adoption")
 	requireDomainError(t, err, http.StatusForbidden, "work_time_tracking_disabled")
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, base.Revision, secondRelease.Revision)
+	base, err := repo.Config(ctx, admin, project.ID)
+	must(t, err)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, base.Revision, secondRelease.Revision)
 	must(t, err)
 	assertScope(project.ID, "delivery", store.WorkTimeTrackingAll)
 	_, err = logTime(project.ID, item.ID, "", "after-adoption")
@@ -162,22 +149,4 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.VoidWorkTimeEntry(ctx, admin, project.ID, item.ID, entry.ID, result.Revision)
 	must(t, err)
-
-	legacy, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "旧接口发布配置", SpaceID: space.ID})
-	must(t, err)
-	legacyConfig, err := repo.Config(ctx, admin, legacy.ID)
-	must(t, err)
-	legacyConfig.Types = []store.Type{{ID: "entry", Key: "entry", Name: "记录", WorkTimeTracking: store.WorkTimeTrackingDisabled}}
-	legacyConfig, err = repo.PublishConfig(ctx, admin, legacy.ID, legacyConfig)
-	must(t, err)
-	assertScope(legacy.ID, "entry", store.WorkTimeTrackingDisabled)
-	legacyConfig.Types[0].Name = "旧客户端改名"
-	legacyConfig.Types[0].WorkTimeTracking = ""
-	legacyConfig, err = repo.PublishConfig(ctx, admin, legacy.ID, legacyConfig)
-	must(t, err)
-	assertScope(legacy.ID, "entry", store.WorkTimeTrackingDisabled)
-	legacyConfig.Types[0].WorkTimeTracking = store.WorkTimeTrackingAll
-	_, err = repo.PublishConfig(ctx, admin, legacy.ID, legacyConfig)
-	must(t, err)
-	assertScope(legacy.ID, "entry", store.WorkTimeTrackingAll)
 }

@@ -29,31 +29,22 @@ func TestTemplateViewsRejectFixedScopeAndRecordLists(t *testing.T) {
 					t.Fatalf("expected invalid_template_shared_view, got %v", err)
 				}
 			}
-			draft := projectTemplateContents{independent: true, release: &SpaceRelease{}}
+			draft := projectTemplateContents{definition: SpaceConfiguration{}}
 			check(draft.applyDraftEdits(SaveProjectTemplateDraftInput{SharedViews: &views}))
 			check(validateProjectTemplateView(&views[0], viewCatalog{}, map[string]ViewInput{}))
-			for _, stored := range []projectTemplateContents{
-				{views: views},
-				{views: views, independent: true, release: &SpaceRelease{}},
-			} {
-				snapshot, err := stored.snapshot()
-				if err != nil {
-					t.Fatal(err)
-				}
-				var spaceID string
-				if stored.independent {
-					spaceID = "space"
-				}
-				_, err = decodeProjectTemplateSnapshot(t.Context(), nil, "tenant", spaceID, 0, snapshot)
-				check(err)
+			snapshot, err := projectTemplateContents{views: views}.snapshot()
+			if err != nil {
+				t.Fatal(err)
 			}
+			_, err = decodeProjectTemplateSnapshot(snapshot)
+			check(err)
 		})
 	}
 }
 
 func TestTemplateViewsPreserveLegacyConditionScope(t *testing.T) {
 	snapshot := json.RawMessage(`{"sharedViews":[{"sourceId":"legacy","name":"旧条件视图","visibility":"shared","mode":"list"},{"sourceId":"explicit","name":"显式条件范围","visibility":"shared","mode":"list","scope":"condition"}]}`)
-	contents, err := decodeProjectTemplateSnapshot(t.Context(), nil, "tenant", "", 0, snapshot)
+	contents, err := decodeProjectTemplateSnapshot(snapshot)
 	if err != nil || len(contents.views) != 2 {
 		t.Fatalf("failed to decode existing template: %+v %v", contents.views, err)
 	}
@@ -78,7 +69,7 @@ func TestTemplateViewsRejectProjectLocalAccess(t *testing.T) {
 					t.Fatalf("expected a nonportable template access error, got %v", err)
 				}
 			}
-			draft := projectTemplateContents{independent: true, release: &SpaceRelease{}}
+			draft := projectTemplateContents{definition: SpaceConfiguration{}}
 			check(draft.applyDraftEdits(SaveProjectTemplateDraftInput{SharedViews: &views}))
 			check(validateProjectTemplateView(&views[0], viewCatalog{}, nil))
 			stored := projectTemplateContents{views: views}
@@ -86,7 +77,7 @@ func TestTemplateViewsRejectProjectLocalAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = decodeProjectTemplateSnapshot(t.Context(), nil, "tenant", "", 0, raw)
+			_, err = decodeProjectTemplateSnapshot(raw)
 			check(err)
 		})
 	}

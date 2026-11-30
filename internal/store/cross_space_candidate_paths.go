@@ -10,7 +10,7 @@ import (
 
 // All expressions are fixed SQL fragments chosen by the query, not caller data.
 type crossSpacePathEndpointSQL struct {
-	project, record, space, kind, template, definitionProject, workflow, draft, fresh string
+	project, record, space, kind, workflow, draft, fresh string
 }
 
 func crossSpaceDraftPathLinks(ctx context.Context, access recordAccess, anchor crossSpaceLinkRecord, kind SpaceType,
@@ -109,9 +109,9 @@ func checkCrossSpaceDraftPathWitness(ctx context.Context, access recordAccess, a
 }
 
 func (endpoint crossSpacePathEndpointSQL) mediators(tenant, relation string) string {
-	return fmt.Sprintf(`cross_space_candidate_path_mediators(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)`,
+	return fmt.Sprintf(`cross_space_candidate_path_mediators(%s, %s, %s, %s, %s, %s, %s, %s, %s)`,
 		tenant, relation, endpoint.project, endpoint.record, endpoint.space, endpoint.kind,
-		endpoint.template, endpoint.definitionProject, endpoint.workflow, endpoint.draft, endpoint.fresh)
+		endpoint.workflow, endpoint.draft, endpoint.fresh)
 }
 
 func crossSpaceSharedPathSQL(scope, relation, tenant, member, canRead string, source, target crossSpacePathEndpointSQL) string {
@@ -162,25 +162,22 @@ func (check crossSpacePathCheck) require(ctx context.Context, tx *sql.Tx, actor 
 	}
 	projects, identity, member := crossSpaceAccessibleProjects(actor)
 	source := crossSpacePathEndpointSQL{
-		project: "$4", record: "$5", space: "$6", kind: "$7", template: "$8", definitionProject: "$18",
-		workflow: "$9", draft: "NULL::jsonb", fresh: "$16 = $4",
+		project: "$4", record: "$5", space: "$6", kind: "$7", workflow: "$8", draft: "NULL::jsonb", fresh: "$14 = $4",
 	}
 	target := crossSpacePathEndpointSQL{
-		project: "$10", record: "$11", space: "$12", kind: "$13", template: "$14", definitionProject: "$19",
-		workflow: "$15", draft: "NULL::jsonb", fresh: "$16 = $10",
+		project: "$9", record: "$10", space: "$11", kind: "$12", workflow: "$13", draft: "NULL::jsonb", fresh: "$14 = $9",
 	}
 	var allowed bool
 	err := tx.QueryRowContext(ctx, `WITH `+projects+` SELECT NOT EXISTS (
 		SELECT 1 FROM project_cross_space_field_bindings binding
 		WHERE binding.tenant_id = $1 AND binding.relation_id = $3 AND binding.candidate_scope ? 'sharedPath'
-		AND ((binding.project_id, binding.type_id) = ($4, $7) OR (binding.project_id, binding.type_id) = ($10, $13))
+		AND ((binding.project_id, binding.type_id) = ($4, $7) OR (binding.project_id, binding.type_id) = ($9, $12))
 		AND NOT CASE WHEN binding.project_id = $4 THEN `+
-		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$17::boolean", source, target)+` ELSE `+
-		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$17::boolean", target, source)+` END)`,
+		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$15::boolean", source, target)+` ELSE `+
+		crossSpaceSharedPathSQL("binding.candidate_scope", "$3", "$1", member, "$15::boolean", target, source)+` END)`,
 		actor.TenantID, identity, check.relationID, check.source.ProjectID, sql.NullString{String: check.source.ID, Valid: check.source.ID != ""}, check.source.SpaceID,
-		check.source.TypeID, check.source.templateID, check.source.flowKey, check.target.ProjectID, sql.NullString{String: check.target.ID, Valid: check.target.ID != ""},
-		check.target.SpaceID, check.target.TypeID, check.target.templateID, check.target.flowKey, check.freshProjectID, canRead,
-		check.source.definitionProjectID, check.target.definitionProjectID).Scan(&allowed)
+		check.source.TypeID, check.source.flowKey, check.target.ProjectID, sql.NullString{String: check.target.ID, Valid: check.target.ID != ""},
+		check.target.SpaceID, check.target.TypeID, check.target.flowKey, check.freshProjectID, canRead).Scan(&allowed)
 	if err != nil {
 		return err
 	}

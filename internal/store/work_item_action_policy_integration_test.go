@@ -59,29 +59,13 @@ func exerciseActionPolicyValidation(t *testing.T, repo *store.Store, admin store
 			must(t, err)
 			draft := actionPolicyConfiguration()
 			draft.Types[1].ActionPolicy = &check.policy
-			draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+			draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 			if err == nil {
-				_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+				_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 			}
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
-			releases, err := repo.SpaceReleases(ctx, admin, space.ID)
-			must(t, err)
-			if len(releases) != 0 {
-				t.Fatalf("invalid action policy published a release: %+v", releases)
-			}
 		})
 	}
-	t.Run("unmanaged project cannot publish type action rules", func(t *testing.T) {
-		ctx := t.Context()
-		legacy, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "旧项目不能直接发布类型动作规则"})
-		must(t, err)
-		config, err := repo.Config(ctx, admin, legacy.ID)
-		must(t, err)
-		config.Types = []store.Type{{ID: "issue", Key: "issue", Name: "旧项目工作项",
-			ActionPolicy: &store.WorkItemActionPolicy{Create: &store.WorkItemActionRule{}}}}
-		_, err = repo.PublishConfig(ctx, admin, legacy.ID, config)
-		requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
-	})
 }
 
 func actionPolicyCounts(t *testing.T, db *sql.DB, tenantID, projectID string) [4]int {
@@ -106,7 +90,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	space, err := repo.CreateSpace(ctx, admin, "类型动作权限")
 	must(t, err)
 	initial := publishAccessPolicyRelease(t, repo, admin, space.ID, actionPolicyConfiguration())
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "类型动作约束", SpaceID: space.ID, SpaceReleaseRevision: initial.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "类型动作约束", SpaceID: space.ID}, initial.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{creator, reviewer, roleEditor, assignee} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
@@ -135,7 +119,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		{ID: "first", TypeID: "ordinary-task", Title: "先创建普通子任务"},
 		{ID: "restricted", TypeID: "guarded-task", Title: "然后创建受限子任务", DependsOn: []string{"first"}},
 	}}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "动作权限应用", "editor", scopes)
@@ -161,7 +145,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("policy-free type did not retain its legacy automation behavior: %+v", preview)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].ActionPolicy = &store.WorkItemActionPolicy{Transition: &store.WorkItemActionRule{RoleIDs: []string{"qa"}}}
 	draft.Types[1].ActionPolicy = &store.WorkItemActionPolicy{
@@ -184,35 +168,21 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if priorPolicy != nil {
 		t.Fatal("publishing a space release changed a project before it adopted")
 	}
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, restricted.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, restricted.Revision)
 	must(t, err)
 	issueType := slices.IndexFunc(config.Types, func(kind store.Type) bool { return kind.ID == "issue" })
 	if issueType < 0 || config.Types[issueType].ActionPolicy == nil || !config.Types[issueType].ActionPolicy.Update.Creator {
 		t.Fatalf("adopted project lost the current action policy: %+v", config.Types)
 	}
-	versionBeforeProjectEdit := config.Revision
-	config.Types[issueType].ActionPolicy.Update.ProjectEditors = true
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
-	requireDomainError(t, err, http.StatusConflict, "project_config_managed_by_space")
-	config, err = repo.Config(ctx, admin, project.ID)
-	must(t, err)
-	if config.Revision != versionBeforeProjectEdit {
-		t.Fatalf("rejected project edit changed the published revision: %d", config.Revision)
-	}
-	// Older project clients cannot send the new property when publishing a local module change.
-	config.SpaceReleaseRevision = 0
-	for i := range config.Types {
-		config.Types[i].ActionPolicy = nil
-	}
 	config.Modules = []store.Module{{ID: "issue-module", TypeID: "issue", Name: "只更新项目导航"}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
-	if config.Types[issueType].ActionPolicy == nil || config.Types[issueType].ActionPolicy.Update.ProjectEditors {
-		t.Fatalf("older project client changed the space-managed policy by omission: %+v", config.Types)
+	if config.Types[issueType].ActionPolicy == nil || !config.Types[issueType].ActionPolicy.Update.Creator {
+		t.Fatalf("publishing project content changed the definition's action policy: %+v", config.Types)
 	}
 	initialIssue, err := repo.Record(ctx, admin, project.ID, issue.ID)
 	must(t, err)
-	if initialIssue.SpaceReleaseRevision != initial.Revision || initialIssue.WorkflowID != "issue-flow" {
+	if initialIssue.WorkflowID != "issue-flow" {
 		t.Fatalf("policy adoption repinned the existing record: %+v", initialIssue)
 	}
 	assertUnchanged := func(before [4]int) {
@@ -305,7 +275,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	transition.Title = nil
 	issue, err = repo.UpdateRecord(ctx, reviewer, project.ID, issue.ID, transition)
 	must(t, err)
-	if issue.Status != closed || string(issue.Values["evidence"]) != `"合法提交的审核证据"` || issue.SpaceReleaseRevision != initial.Revision {
+	if issue.Status != closed || string(issue.Values["evidence"]) != `"合法提交的审核证据"` {
 		t.Fatalf("transition-only update did not use its pinned role/form: %+v", issue)
 	}
 
@@ -321,7 +291,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	requireDomainError(t, err, http.StatusForbidden, "node_role_required")
 	flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, node.ID)
 	must(t, err)
-	if flow.Revision != node.Revision || flow.Status != "draft" || flow.SpaceReleaseRevision != initial.Revision {
+	if flow.Revision != node.Revision || flow.Status != "draft" {
 		t.Fatalf("rejected node action affected the pinned flow: %+v", flow)
 	}
 	assertUnchanged(before)
@@ -370,19 +340,19 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	assertForbidden(err)
 	assertUnchanged(before)
 	makeRecord(app, "open-entry", "省略动作规则保留应用旧行为")
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[1].ActionPolicy.Create.Applications = true
 	draft.Types[1].ActionPolicy.Update.Applications = true
 	appEnabled := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, appEnabled.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, appEnabled.Revision)
 	must(t, err)
 	_, err = repo.CreateRecordForm(ctx, app, project.ID, "issue")
 	must(t, err)
 	createdByApp := makeRecord(app, "issue", "已明确允许的应用创建")
 	appIssue, err = repo.UpdateRecord(ctx, app, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})
 	must(t, err)
-	if appIssue.Title != appTitle || appIssue.SpaceReleaseRevision != initial.Revision || createdByApp.SpaceReleaseRevision != appEnabled.Revision {
+	if appIssue.Title != appTitle {
 		t.Fatalf("app update ignored current policy or altered a pinned revision: old=%+v new=%+v", appIssue, createdByApp)
 	}
 	_, err = repo.UpdateRecord(ctx, appReader, project.ID, appIssue.ID, store.UpdateRecordInput{Revision: appIssue.Revision, Title: &appTitle})

@@ -54,14 +54,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, workItemDeliveryDefinition("scale", "交付事项", "选择交付状态。"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
+	definition := workItemDeliveryDefinition("scale", "交付事项", "选择交付状态。")
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "项目查询应用", Visibility: "private", Scopes: scopes})
 	if err != nil {
@@ -75,9 +68,9 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	projects := make([]store.CrossRecordProjectQuery, 0, projectCount+1)
 	records := make([]string, 0, projectCount)
 	for i := range projectCount + 1 {
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: fmt.Sprintf("交付项目 %03d", i+1), SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createDefinedProject(ctx, repo, admin, store.CreateProjectInput{
+			Name: fmt.Sprintf("交付项目 %03d", i+1), SpaceID: space.ID,
+		}, definition)
 		if err != nil {
 			t.Fatalf("create project %d: %v", i+1, err)
 		}

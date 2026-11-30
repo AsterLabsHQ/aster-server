@@ -70,20 +70,19 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		input := rollupFixture()
 		input.Revision = max(1, draft.Revision)
 		invalid.change(&input)
-		draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, input)
+		draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, input)
 		must(t, err)
-		_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		requireDomainError(t, err, http.StatusBadRequest, invalid.code)
 	}
 	config := rollupFixture()
 	config.Revision = draft.Revision
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	must(t, err)
-	first, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	first, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "权限汇总工作台", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "权限汇总工作台", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -165,11 +164,8 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.RecordRollups(ctx, admin, project.ID, archived.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	workspace, err := repo.Workspace(ctx, member, project.ID)
+	_, err = repo.Workspace(ctx, member, project.ID)
 	must(t, err)
-	if workspace.SpaceRelease == nil || len(workspace.SpaceRelease.Configuration.Rollups) != 6 {
-		t.Fatalf("workspace dropped adopted rollup metadata: %+v", workspace.SpaceRelease)
-	}
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	application, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "汇总读取", Visibility: "private", Scopes: scopes})
@@ -195,23 +191,23 @@ func exerciseRecordRollups(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	_, err = repo.RecordRollups(ctx, writeOnlyApp, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Rollups[0].Name = "按当前关联汇总"
 	draft.Workflows[0].Statuses[1].Category = "done"
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	second, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	second, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
 	if get(member, root.ID).ConfigRevision != 1 {
 		t.Fatal("publishing a space revision silently changed a project rollup")
 	}
-	preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, second.Revision)
+	preview, err := previewDefinition(ctx, repo, admin, project.ID, second.Revision)
 	must(t, err)
 	if !slices.Contains(preview.UpdatedTypeIDs, "portfolio") || len(preview.Issues) != 0 {
 		t.Fatalf("preview omitted a rollup-only source type change: %+v", preview)
 	}
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, second.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	newWork := work("按新版状态分类", "", false)
 	changeStatus(newWork, "doing")

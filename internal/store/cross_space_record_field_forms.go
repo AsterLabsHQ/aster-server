@@ -78,14 +78,11 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	if _, _, supported := crossSpaceDefinitionEndpoint(release); !supported {
-		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
-	}
-	kind, err := configuredSpaceType(release.Configuration, typeID)
+	kind, err := configuredSpaceType(definition, typeID)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -110,7 +107,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if relationID == "" {
 		return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 	}
-	anchor, err := newCrossSpaceFieldAnchor(ctx, access, release, typeID, workflowID)
+	anchor, err := newCrossSpaceFieldAnchor(ctx, access, typeID, workflowID)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -124,7 +121,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 		}
 	}
 	anchor.businessLineID, anchor.Title = input.BusinessLineID, input.SourceTitle
-	anchor.draftValues, err = crossSpaceCandidateDraftValues(ctx, access, release.Configuration, kind, draftValues)
+	anchor.draftValues, err = crossSpaceCandidateDraftValues(ctx, access, definition, kind, draftValues)
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
@@ -135,11 +132,11 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 		}
 		anchor.Status = workflow.InitialStatusID
 	} else {
-		index := slices.IndexFunc(release.Configuration.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == workflowID })
+		index := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool { return workflow.ID == workflowID })
 		if index < 0 {
 			return CrossSpaceCandidatePage{}, crossSpaceLinkUnavailable()
 		}
-		anchor.Status = release.Configuration.Workflows[index].InitialStatusID
+		anchor.Status = definition.Workflows[index].InitialStatusID
 	}
 	options, err := crossSpaceLinkOptionsForAccess(ctx, tx, actor, anchor, true)
 	if err != nil {
@@ -249,27 +246,18 @@ func crossSpaceCandidateDraftValues(ctx context.Context, access recordAccess, co
 	return json.Marshal(resolved)
 }
 
-func newCrossSpaceFieldAnchor(ctx context.Context, access recordAccess, release *SpaceRelease, typeID, workflowID string) (crossSpaceLinkRecord, error) {
+func newCrossSpaceFieldAnchor(ctx context.Context, access recordAccess, typeID, workflowID string) (crossSpaceLinkRecord, error) {
 	var anchor crossSpaceLinkRecord
-	definitionProjectID, templateID, supported := crossSpaceDefinitionEndpoint(release)
-	if !supported {
-		return anchor, crossSpaceLinkUnavailable()
-	}
 	if err := access.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE tenant_id = $1 AND id = $2`,
 		access.actor.TenantID, access.projectID).Scan(&anchor.SpaceID); err != nil {
 		return anchor, err
 	}
 	anchor.ProjectID, anchor.TypeID, anchor.flowKey = access.projectID, typeID, workflowID
-	anchor.definitionProjectID, anchor.templateID = definitionProjectID, templateID
-	anchor.native = definitionProjectID == "" && templateID == ""
 	return anchor, nil
 }
 
 func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, result *RecordForm, record Record,
-	release *SpaceRelease, kind SpaceType, create, canEdit bool) error {
-	if _, _, supported := crossSpaceDefinitionEndpoint(release); !supported {
-		return nil
-	}
+	kind SpaceType, create, canEdit bool) error {
 	showsField := func(field SpaceCrossSpaceField) bool {
 		return (create && slices.Contains(field.Contexts, crossSpaceFieldCreate)) || (!create && field.applies(crossSpaceFieldDetail, record.WorkflowID))
 	}
@@ -295,7 +283,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 	var anchor crossSpaceLinkRecord
 	if canReadPeer {
 		if create {
-			anchor, err = newCrossSpaceFieldAnchor(ctx, access, release, kind.ID, kind.DefaultWorkflowID)
+			anchor, err = newCrossSpaceFieldAnchor(ctx, access, kind.ID, kind.DefaultWorkflowID)
 		} else {
 			anchor, err = loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID)
 		}

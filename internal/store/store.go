@@ -160,20 +160,13 @@ func (s *Store) Workspace(ctx context.Context, principal Principal, projectID st
 			result.Types[i].Fields = redactUnscopedFieldMetadata(result.Types[i].Fields)
 		}
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, principal.TenantID, projectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, principal.TenantID, projectID, revision)
 	if err != nil {
 		return Workspace{}, err
 	}
-	if release != nil {
-		projected := projectRuntimeRelease(release, result.Types)
-		if role != "admin" {
-			redactRestrictedDefinitionData(projected)
-		}
-		if source := release.TemplateDefinitionSource; source != nil {
-			result.DefinitionSource, result.DefinitionConfiguration = source, &projected.Configuration
-		} else {
-			result.SpaceRelease = projected
-		}
+	result.Definition = projectRuntimeDefinition(&definition, result.Types)
+	if role != "admin" {
+		redactRestrictedDefinitionData(result.Definition)
 	}
 	result.Modules, err = visibleProjectModules(ctx, tx, principal, projectID, role == "admin")
 	if err != nil {
@@ -256,29 +249,29 @@ func redactUnscopedFieldMetadata(fields []Field) []Field {
 	return fields
 }
 
-func redactRestrictedDefinitionData(release *SpaceRelease) {
-	redactSpaceNodeResources(&release.Configuration)
-	release.Configuration.TaskResources = nil
-	release.Configuration.AggregateFields = nil
-	release.Configuration.Workflows = slices.Clone(release.Configuration.Workflows)
-	for i := range release.Configuration.Workflows {
-		workflow := &release.Configuration.Workflows[i]
+func redactRestrictedDefinitionData(definition *SpaceConfiguration) {
+	redactSpaceNodeResources(definition)
+	definition.TaskResources = nil
+	definition.AggregateFields = nil
+	definition.Workflows = slices.Clone(definition.Workflows)
+	for i := range definition.Workflows {
+		workflow := &definition.Workflows[i]
 		workflow.NodeFlow = withoutNodeDeliverableGeneration(workflow.NodeFlow)
 	}
-	release.Configuration.Forms = slices.Clone(release.Configuration.Forms)
-	for i := range release.Configuration.Forms {
-		release.Configuration.Forms[i].DetailLayout = nil
+	definition.Forms = slices.Clone(definition.Forms)
+	for i := range definition.Forms {
+		definition.Forms[i].DetailLayout = nil
 	}
-	release.Configuration.Fields = slices.Clone(release.Configuration.Fields)
-	for i := range release.Configuration.Fields {
-		release.Configuration.Fields[i].Formula = nil
-		release.Configuration.Fields[i].HelpText = ""
-		release.Configuration.Fields[i].HelpLinks = nil
-		release.Configuration.Fields[i].Children = redactCompoundChildHelp(release.Configuration.Fields[i].Children)
+	definition.Fields = slices.Clone(definition.Fields)
+	for i := range definition.Fields {
+		definition.Fields[i].Formula = nil
+		definition.Fields[i].HelpText = ""
+		definition.Fields[i].HelpLinks = nil
+		definition.Fields[i].Children = redactCompoundChildHelp(definition.Fields[i].Children)
 	}
-	release.Configuration.Types = slices.Clone(release.Configuration.Types)
-	for i := range release.Configuration.Types {
-		kind := &release.Configuration.Types[i]
+	definition.Types = slices.Clone(definition.Types)
+	for i := range definition.Types {
+		kind := &definition.Types[i]
 		kind.VisibilityRules = nil
 		kind.PlanDeliverables = withoutPlanDeliverableGeneration(kind.PlanDeliverables)
 		if len(kind.ReadGroupIDs) != 0 {
@@ -386,9 +379,7 @@ const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revis
 	r.estimate_minutes,
 	COALESCE((SELECT jsonb_agg(d.predecessor_id ORDER BY d.predecessor_id) FROM task_dependencies d
 		WHERE (d.tenant_id, d.project_id, d.task_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb), r.archived_at,
-	COALESCE(flow.flow_key, ''), COALESCE(flow_config.space_release_revision, 0), flow.snapshot,
-	COALESCE(flow_config.definition_template_id, ''), COALESCE(flow_config.definition_template_revision, 0),
-	COALESCE(flow_config.project_id, ''), COALESCE(flow_config.definition_project_revision, 0),
+	COALESCE(flow.flow_key, ''), flow.snapshot,
 	(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 		SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
@@ -399,9 +390,7 @@ const recordFrom = ` FROM records r
 		ON (c.tenant_id, c.project_id, c.revision) = (r.tenant_id, r.project_id, r.config_revision)
 	LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
 	LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-		= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-	LEFT JOIN project_config_revisions flow_config
-		ON (flow_config.tenant_id, flow_config.project_id, flow_config.revision) = (flow.tenant_id, flow.project_id, flow.config_revision)`
+		= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)`
 
 const recordQuery = `SELECT ` + recordColumns + recordFrom
 
@@ -414,11 +403,9 @@ func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 	var values, assignees, workflow, predecessors, flow, roles, inactiveRoleIDs []byte
 	var schedule Schedule
 	var minutes sql.NullInt32
-	var templateID, definitionProjectID string
-	var templateRevision, definitionProjectRevision int64
 	if err := row.Scan(append(prefix, &result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
 		&result.OwnerID, &assignees, &workflow, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
-		&result.WorkflowID, &result.SpaceReleaseRevision, &flow, &templateID, &templateRevision, &definitionProjectID, &definitionProjectRevision,
+		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &result.recoveredRevision,
 		&result.DisplayCode)...); err != nil {
 		return Record{}, err
@@ -458,11 +445,7 @@ func scanRecordWithPrefix(row scanner, prefix ...any) (Record, error) {
 		if err := json.Unmarshal(flow, &snapshot); err != nil {
 			return Record{}, err
 		}
-		snapshot.apply(&result, result.WorkflowID, result.SpaceReleaseRevision)
-		result.DefinitionSource = templateDefinitionSource(templateID, templateRevision)
-		if definitionProjectRevision > 0 {
-			result.DefinitionSource = projectDefinitionSource(definitionProjectID, definitionProjectRevision)
-		}
+		snapshot.apply(&result, result.WorkflowID)
 		return result, nil
 	}
 	var err error

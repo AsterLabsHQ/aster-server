@@ -31,16 +31,15 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		{ID: "obsolete", Name: "旧关联字段", Contexts: []string{"detail"}},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "候选范围项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "候选范围项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	approve := func(name string) store.CrossSpaceRelation {
 		t.Helper()
 		relation, err := repo.CreateCrossSpaceRelation(ctx, admin, space.ID, store.CreateCrossSpaceRelationInput{
 			Name: name, ReverseName: "反向" + name,
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, TypeID: "bug"},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, TypeID: "bug"},
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: space.ID, ProjectID: project.ID, TypeID: "bug"},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: peer.SpaceID, ProjectID: peer.ID, TypeID: "bug"},
 		})
 		must(t, err)
 		relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, peer.SpaceID, relation.ID, relation.Revision)
@@ -88,11 +87,11 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 	_, err = set(0, scoped, oldBinding)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_field_bindings_revision")
 
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types[0].CrossSpaceFields = draft.Types[0].CrossSpaceFields[:1]
 	changedRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, saved.ConfigRevision, changedRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, saved.ConfigRevision, changedRelease.Revision)
 	must(t, err)
 	retained, err := repo.ProjectCrossSpaceFieldBindings(ctx, admin, project.ID)
 	must(t, err)

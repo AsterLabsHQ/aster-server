@@ -41,40 +41,27 @@ type CreateCrossSpaceRecordLinkInput struct {
 
 type crossSpaceLinkRecord struct {
 	CrossSpaceRecordEndpoint
-	definitionProjectID string
-	templateID          string
-	flowKey             string
-	businessLineID      string
-	draftValues         []byte
-	draftPathLinks      []byte
-	native              bool
-	typeDisabled        bool
-}
-
-func (record crossSpaceLinkRecord) hasDefinitionSource() bool {
-	return record.native || record.templateID != "" || record.definitionProjectID != ""
+	flowKey        string
+	businessLineID string
+	draftValues    []byte
+	draftPathLinks []byte
+	typeDisabled   bool
 }
 
 func (record crossSpaceLinkRecord) matches(endpoint CrossSpaceRelationEndpoint) bool {
-	return record.SpaceID == endpoint.SpaceID && record.TypeID == endpoint.TypeID &&
-		record.hasDefinitionSource() && record.definitionProjectID == endpoint.ProjectID && record.templateID == endpoint.TemplateID &&
+	return record.SpaceID == endpoint.SpaceID && record.ProjectID == endpoint.ProjectID && record.TypeID == endpoint.TypeID &&
 		(len(endpoint.WorkflowIDs) == 0 || slices.Contains(endpoint.WorkflowIDs, record.flowKey))
 }
 
 func loadCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (crossSpaceLinkRecord, error) {
 	var row crossSpaceLinkRecord
 	err := tx.QueryRowContext(ctx, `SELECT r.id, r.type_id, r.title, r.status, r.revision, p.id, p.name, p.space_id,
-		COALESCE(c.definition_template_id, ''), COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''),
-		c.space_release_revision IS NOT NULL, kind.disabled,
-		CASE WHEN c.definition_project_revision IS NOT NULL AND
-			cross_space_project_definition_revision(p.tenant_id, p.space_id, p.id) IS NOT NULL THEN c.project_id ELSE '' END
+		COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''), kind.disabled
 		FROM records r JOIN active_projects p ON (p.tenant_id, p.id) = (r.tenant_id, r.project_id)
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		JOIN project_config_revisions c ON (c.tenant_id, c.project_id, c.revision) =
-			(r.tenant_id, r.project_id, COALESCE(r.flow_config_revision, r.config_revision))
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.archived_at IS NULL`, tenantID, projectID, recordID).
 		Scan(&row.ID, &row.TypeID, &row.Title, &row.Status, &row.Revision, &row.ProjectID, &row.ProjectName,
-			&row.SpaceID, &row.templateID, &row.flowKey, &row.businessLineID, &row.native, &row.typeDisabled, &row.definitionProjectID)
+			&row.SpaceID, &row.flowKey, &row.businessLineID, &row.typeDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, invisibleRecord()
 	}

@@ -9,14 +9,12 @@ import (
 
 func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	source := projectTemplateImportPlanFixture(t)
-	targetRelease := &SpaceRelease{Configuration: SpaceConfiguration{Revision: 7,
+	targetRelease := &SpaceConfiguration{Revision: 7,
 		Types:  []SpaceType{{ID: "local", Key: "local", Name: "本地事项"}},
 		Fields: []SpaceField{{ID: "category", Key: "my_notes", Name: "本地备注", Kind: "text"}},
 		Roles:  []SpaceRole{{ID: "existing-engineer", Key: "engineer", Name: "工程师", Multiple: true}},
-	}}
-	target := projectTemplateContents{release: targetRelease, config: materializeProjectRelease(*targetRelease), independent: true,
-		views: []ProjectTemplateSharedView{{SourceID: "delivery-view", ViewInput: ViewInput{Name: "本地列表", TypeID: "local", Visibility: "shared", Mode: "list"}}},
 	}
+	target := projectTemplateContents{definition: (*targetRelease), config: materializeProjectDefinition(*targetRelease), views: []ProjectTemplateSharedView{{SourceID: "delivery-view", ViewInput: ViewInput{Name: "本地列表", TypeID: "local", Visibility: "shared", Mode: "list"}}}}
 	target.config.Modules = append(target.config.Modules, Module{ID: "local-module", Name: "本地入口", TypeID: "local", DefaultViewID: "delivery-view"})
 	selections := []SpaceDefinitionRef{
 		{Kind: projectTemplateComponentModule, ID: "deliveries"},
@@ -82,7 +80,7 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 		*condition != (TaskTemplateCreateCondition{FieldID: categoryID, OptionID: "normal", Priority: 10}) {
 		t.Fatalf("task condition reference: %+v", condition)
 	}
-	if relation := merged.release.Configuration.Relations[0]; relation.TargetFieldID != categoryID || relation.TargetOptionID != "normal" {
+	if relation := merged.definition.Relations[0]; relation.TargetFieldID != categoryID || relation.TargetOptionID != "normal" {
 		t.Fatalf("relation classification: %+v", relation)
 	}
 	rule := merged.config.AutomationTemplates[0]
@@ -92,11 +90,11 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	}
 
 	subset := projectTemplateImportSubset(merged, items)
-	if len(subset.release.Configuration.Types) != 2 || len(subset.config.Modules) != 1 || len(subset.views) != 1 ||
-		len(subset.release.Configuration.Roles) != 1 || subset.release.Configuration.Roles[0].ID != "existing-engineer" {
+	if len(subset.definition.Types) != 2 || len(subset.config.Modules) != 1 || len(subset.views) != 1 ||
+		len(subset.definition.Roles) != 1 || subset.definition.Roles[0].ID != "existing-engineer" {
 		t.Fatalf("invalid subset: %+v", subset)
 	}
-	if err := validateSpacePublication(subset.release.Configuration); err != nil {
+	if err := validateSpacePublication(subset.definition); err != nil {
 		t.Fatal(err)
 	}
 	if err := subset.validate(); err != nil {
@@ -147,8 +145,8 @@ func projectTemplateImportPlanFixture(t *testing.T) projectTemplateContents {
 	if err := normalizeSpaceConfiguration(&definition); err != nil {
 		t.Fatal(err)
 	}
-	release := &SpaceRelease{Configuration: definition}
-	contents := projectTemplateContents{release: release, config: materializeProjectRelease(*release), independent: true}
+	release := &definition
+	contents := projectTemplateContents{definition: (*release), config: materializeProjectDefinition(*release)}
 	columns := []string{"__status", "category", "__schedule"}
 	contents.views = []ProjectTemplateSharedView{{SourceID: "delivery-view", ViewInput: ViewInput{
 		Name: "交付看板", Visibility: "shared", TypeID: "deliverable", Mode: "board", StatusID: "start", GroupFieldID: "category", Columns: &columns,

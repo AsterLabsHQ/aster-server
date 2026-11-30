@@ -43,7 +43,7 @@ func (s *Store) ProjectRoleDefaultBindings(ctx context.Context, actor Principal,
 	if err != nil {
 		return ProjectRoleDefaultBindings{}, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, configRevision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, configRevision)
 	if err != nil {
 		return ProjectRoleDefaultBindings{}, err
 	}
@@ -52,7 +52,7 @@ func (s *Store) ProjectRoleDefaultBindings(ctx context.Context, actor Principal,
 		return ProjectRoleDefaultBindings{}, err
 	}
 	result.ConfigRevision = configRevision
-	addCurrentRoleDefaultKeys(&result, projectRoleDefaultKeyLimits(release))
+	addCurrentRoleDefaultKeys(&result, projectRoleDefaultKeyLimits(&definition))
 	result.Candidates, err = activeRoleDefaultCandidates(ctx, tx, actor.TenantID, projectID)
 	if err != nil {
 		return ProjectRoleDefaultBindings{}, err
@@ -90,11 +90,11 @@ func (s *Store) ReplaceProjectRoleDefaultBindings(ctx context.Context, actor Pri
 		return ProjectRoleDefaultBindings{}, conflict("stale_role_defaults_revision", "角色默认人员映射已更新，请刷新后再保存")
 	}
 	current.ConfigRevision = configRevision
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, configRevision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, configRevision)
 	if err != nil {
 		return ProjectRoleDefaultBindings{}, err
 	}
-	limits := projectRoleDefaultKeyLimits(release)
+	limits := projectRoleDefaultKeyLimits(&definition)
 	bindings, members, err := normalizeProjectRoleDefaultBindings(input.Bindings, limits)
 	if err != nil {
 		return ProjectRoleDefaultBindings{}, err
@@ -146,13 +146,13 @@ func loadProjectRoleDefaultBindings(ctx context.Context, tx *sql.Tx, tenantID, p
 	return result, nil
 }
 
-func projectRoleDefaultKeyLimits(release *SpaceRelease) map[string]int {
+func projectRoleDefaultKeyLimits(definition *SpaceConfiguration) map[string]int {
 	limits := make(map[string]int)
-	if release == nil {
+	if definition == nil {
 		return limits
 	}
-	roles := indexBy(release.Configuration.Roles, func(role SpaceRole) string { return role.ID })
-	for _, kind := range release.Configuration.Types {
+	roles := indexBy(definition.Roles, func(role SpaceRole) string { return role.ID })
+	for _, kind := range definition.Types {
 		for _, rule := range kind.RoleDefaultRules {
 			if !roles[rule.RoleID].Multiple {
 				limits[rule.BindingKey] = 1
@@ -161,7 +161,7 @@ func projectRoleDefaultKeyLimits(release *SpaceRelease) map[string]int {
 			}
 		}
 	}
-	for _, workflow := range release.Configuration.Workflows {
+	for _, workflow := range definition.Workflows {
 		if workflow.NodeFlow == nil {
 			continue
 		}

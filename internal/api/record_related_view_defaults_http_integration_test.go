@@ -54,33 +54,25 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 
 	const spaces, projects, templates = "/open/v1/spaces", "/open/v1/projects", "/open/v1/templates"
 	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "交付空间"}, http.StatusCreated)
-	spacePath := spaces + "/" + space.ID
-	draftPath := spacePath + "/configuration/draft"
-	initial := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
-	config := relatedViewDefaultsHTTPConfiguration(initial.Revision)
-	publish := func(config store.SpaceConfiguration) store.SpaceRelease {
-		t.Helper()
-		draft := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodPut, draftPath, admin, config, http.StatusOK)
-		return configurationHTTPDecode[store.SpaceRelease](h, http.MethodPost, spacePath+"/configuration:publish", admin,
-			map[string]int64{"draftRevision": draft.Revision}, http.StatusOK)
-	}
-	release := publish(config)
-	assertRelatedViewDefaultsHTTPAuthoring(t, release.Configuration)
 	project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-		store.CreateProjectInput{Name: "空间发布项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision}, http.StatusCreated)
+		store.CreateProjectInput{Name: "项目自有定义", SpaceID: space.ID}, http.StatusCreated)
 	projectPath := projects + "/" + project.ID
+	definitionDraft := h.definitionDraft(admin, project.ID)
+	published := definitionDraft.save(relatedViewDefaultsHTTPConfiguration(0))
+	definitionDraft.publish(published)
+	assertRelatedViewDefaultsHTTPAuthoring(t, published.Configuration)
 	capture := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
-		projectPath+"/template-capture-preview?independentDefinitions=true", admin, nil, http.StatusOK)
-	if !capture.IndependentDefinitions || capture.SpaceConfiguration == nil {
-		t.Fatalf("capture did not supply independent definitions: %+v", capture)
+		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
+	if capture.SpaceConfiguration == nil {
+		t.Fatalf("capture did not supply the project definition: %+v", capture)
 	}
 	assertRelatedViewDefaultsHTTPAuthoring(t, *capture.SpaceConfiguration)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "交付视图模板", DraftOnly: true, IndependentDefinitions: true,
+		store.CreateTemplateInput{ProjectID: project.ID, Name: "交付视图模板", DraftOnly: true,
 			CapturePreviewHash: capture.PreviewHash}, http.StatusCreated)
 	templatePath := templates + "/" + template.ID + "/draft"
 	definition := configurationHTTPDecode[store.ProjectTemplateDraft](h, http.MethodGet, templatePath, admin, nil, http.StatusOK)
-	if definition.SpaceConfiguration == nil || !definition.IndependentDefinitions {
+	if definition.SpaceConfiguration == nil {
 		t.Fatalf("captured template lacks its own definition: %+v", definition)
 	}
 	assertRelatedViewDefaultsHTTPAuthoring(t, *definition.SpaceConfiguration)
@@ -201,12 +193,11 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		RecordPageQuery: store.RecordPageQuery{Cursor: first.NextCursor}, SkipViewDefaults: true,
 	}, http.StatusBadRequest, "invalid_cursor")
 
-	changed := release.Configuration
+	changed := published.Configuration
 	changed.Forms[0].DetailLayout.Tabs[0].RelatedViews[0].DefaultOperations.Filter.Value = json.RawMessage(`"待处理"`)
-	newRelease := publish(changed)
+	changedDraft := definitionDraft.save(changed)
 	assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodGet, viewPath, member, nil, http.StatusOK), true, shared.high.ID, shared.low.ID, shared.other.ID)
-	h.request(http.MethodPost, projectPath+"/configuration:adopt-space-release", admin,
-		map[string]int64{"expectedRevision": first.ConfigRevision, "releaseRevision": newRelease.Revision}, http.StatusOK)
+	definitionDraft.publish(changedDraft)
 	h.expectProblem(http.MethodGet, continuation, member, nil, http.StatusConflict, "stale_query_cursor")
 	assertPage(configurationHTTPDecode[defaultsPage](h, http.MethodGet, viewPath, member, nil, http.StatusOK), true, shared.anchor.ID)
 	h.expectProblem(http.MethodPut, viewPath+"/settings", collaboratorAuth, store.RecordRelatedViewSettingsInput{

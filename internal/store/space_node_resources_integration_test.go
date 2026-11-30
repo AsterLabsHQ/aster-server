@@ -15,13 +15,11 @@ func TestSpaceNodeResourcesOnPostgres(t *testing.T) {
 	editor := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
 	source, err := repo.CreateSpace(ctx, owner, "审核资源库")
 	must(t, err)
-	target, err := repo.CreateSpace(ctx, owner, "同步审核资源")
-	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, source.ID, editor.MemberID, "member")
 	must(t, err)
 
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "审核流程资源模板", SpaceID: source.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "审核流程资源模板", SpaceID: source.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definition := recordFlowTestConfiguration()
@@ -43,7 +41,7 @@ func TestSpaceNodeResourcesOnPostgres(t *testing.T) {
 		DraftRevision: 1, Name: template.Name, SpaceConfiguration: &definition,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_base_duration")
-	firstDuration, secondDuration := 3, 5
+	firstDuration := 3
 	definition.NodeResources[0].BaseDurationWorkdays = &firstDuration
 	standalone := &definition.Workflows[1].NodeFlow.Nodes[0]
 	standalone.ResourceID, standalone.BaseDurationWorkdays = "", &invalidNodeDuration
@@ -81,15 +79,6 @@ func TestSpaceNodeResourcesOnPostgres(t *testing.T) {
 		}
 		t.Fatalf("workflow %q was omitted", workflowID)
 	}
-	assertOrdinaryRule := func(config store.SpaceConfiguration, expected store.SpaceNodeScheduleRule) {
-		t.Helper()
-		for _, workflow := range config.Workflows {
-			if workflow.ID == "ordinary" && slices.Equal(workflow.NodeFlow.ScheduleRules, []store.SpaceNodeScheduleRule{expected}) {
-				return
-			}
-		}
-		t.Fatalf("ordinary workflow did not keep its local date rule %+v: %+v", expected, config.Workflows)
-	}
 
 	definition.NodeResources[0].RoleIDs = []string{"undefined-role"}
 	draft := save(1)
@@ -118,93 +107,8 @@ func TestSpaceNodeResourcesOnPostgres(t *testing.T) {
 		Name: "采用首个审核模板", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	initial, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "旧流程实例", TypeID: "issue"}, "")
+	_, err = repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "旧流程实例", TypeID: "issue"}, "")
 	must(t, err)
-
-	importInput := store.SpaceTemplateImportInput{
-		SourceTemplateID: template.ID, SourceTemplateRevision: first.Revision, ExpectedDraftRevision: 1, FollowSource: true,
-		Selections: []store.SpaceDefinitionRef{{Kind: "nodeResource", ID: "review"}, {Kind: "workflow", ID: "ordinary"}, {Kind: "workflow", ID: "hotfix"}},
-		Renames: []store.SpaceTemplateImportRename{{
-			SpaceDefinitionRef: store.SpaceDefinitionRef{Kind: "nodeResource", ID: "review"},
-			TargetKey:          "review-copy", TargetName: "改名的共享审核",
-		}},
-	}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, owner, target.ID, importInput)
-	must(t, err)
-	if !importPreview.CanImport || !slices.ContainsFunc(importPreview.Items, func(item store.SpaceTemplateImportItem) bool {
-		return item.Kind == "form" && item.ID == "qa-form" && !item.Selected && item.Action == "add"
-	}) {
-		t.Fatalf("node resource import lost its form dependency: %+v", importPreview)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, owner, target.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	mappedID := imported.NodeResources[0].ID
-	if mappedID == "review" || imported.NodeResources[0].Key != "review-copy" ||
-		imported.NodeResources[0].BaseDurationWorkdays == nil || *imported.NodeResources[0].BaseDurationWorkdays != firstDuration {
-		t.Fatalf("resource rename was not applied: %+v", imported.NodeResources)
-	}
-	assertNode(imported, "ordinary", "常规审核", mappedID, "all", "qa", "qa-form", firstDuration)
-	assertOrdinaryRule(imported, rule)
-	links, err := repo.SpaceTemplateSyncLinks(ctx, owner, target.ID)
-	must(t, err)
-	if len(links) != 1 {
-		t.Fatalf("resource import did not acquire sync claims: %+v", links)
-	}
-
-	definition = *draft.SpaceConfiguration
-	definition.NodeResources[0].Completion = "any"
-	definition.NodeResources[0].RoleIDs = []string{"developer"}
-	definition.NodeResources[0].FormID = ""
-	definition.NodeResources[0].BaseDurationWorkdays = &secondDuration
-	definition.Workflows[1].NodeFlow.Nodes[0].ResourceID = ""
-	nextRule := rule
-	nextRule.OffsetWorkdays++
-	definition.Workflows[0].NodeFlow.ScheduleRules = []store.SpaceNodeScheduleRule{nextRule}
-	nextDraft := save(draft.DraftRevision)
-	assertNode(*nextDraft.SpaceConfiguration, "ordinary", "常规审核", "review", "any", "developer", "", secondDuration)
-	assertNode(*nextDraft.SpaceConfiguration, "hotfix", "紧急审核", "", "all", "qa", "qa-form", firstDuration)
-	second := publish(nextDraft)
-	synchronized, err := repo.RunNextSpaceTemplateSync(ctx)
-	must(t, err)
-	if !synchronized {
-		t.Fatal("next release did not schedule the node resource synchronization")
-	}
-	synced, err := repo.SpaceDraft(ctx, owner, target.ID)
-	must(t, err)
-	assertNode(synced, "ordinary", "常规审核", mappedID, "any", "developer", "", secondDuration)
-	assertNode(synced, "hotfix", "紧急审核", "", "all", "qa", "qa-form", firstDuration)
-	assertOrdinaryRule(synced, nextRule)
-
-	current, err := repo.Config(ctx, owner, project.ID)
-	must(t, err)
-	upgrade := store.ProjectTemplateUpgradeInput{TemplateRevision: second.Revision, ExpectedRevision: current.Revision, Sections: []string{"spaceConfiguration"}}
-	upgradePreview, err := repo.PreviewProjectTemplateUpgrade(ctx, owner, project.ID, upgrade)
-	must(t, err)
-	if !upgradePreview.CanApply {
-		t.Fatalf("linked-node update could not be adopted: %+v", upgradePreview)
-	}
-	_, err = repo.ApplyProjectTemplateUpgrade(ctx, owner, project.ID, upgrade, upgradePreview.PreviewHash)
-	must(t, err)
-	created, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{Title: "新流程实例", TypeID: "issue"}, "")
-	must(t, err)
-	for _, tc := range []struct {
-		id, role, completion string
-		duration             int
-	}{{initial.ID, "qa", "all", firstDuration}, {created.ID, "developer", "any", secondDuration}} {
-		instance, err := repo.RecordNodeFlow(ctx, owner, project.ID, tc.id)
-		must(t, err)
-		node := instance.NodeFlow.Nodes[0]
-		if node.ResourceID != "" || !slices.Equal(node.RoleIDs, []string{tc.role}) || node.Completion != tc.completion ||
-			node.BaseDurationWorkdays == nil || *node.BaseDurationWorkdays != tc.duration {
-			t.Fatalf("workflow instance did not pin its runtime configuration: %+v", node)
-		}
-	}
-
-	definition = *nextDraft.SpaceConfiguration
-	definition.NodeResources = nil
-	draft = save(nextDraft.DraftRevision)
-	_, err = repo.PublishTemplateDraft(ctx, owner, template.ID, draft.DraftRevision)
-	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_node_resource_binding")
 }
 
 func resourceNodeWorkflow(workflowID, nodeID, name string) store.SpaceWorkflow {

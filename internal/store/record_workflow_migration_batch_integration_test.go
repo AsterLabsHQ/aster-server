@@ -17,9 +17,8 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	space, err := repo.CreateSpace(ctx, owner, "批量流程升级空间")
 	must(t, err)
 	v1 := publishAccessPolicyRelease(t, repo, owner, space.ID, batchWorkflowMigrationConfiguration())
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "工作项流程迁移", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "工作项流程迁移", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -62,7 +61,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	statusWorkflow.Statuses[1] = store.WorkflowStatus{ID: "validation", Name: "待验证", Category: "in_progress"}
 	statusWorkflow.Transitions = []store.SpaceWorkflowTransition{{From: "open", To: "validation"}, {From: "validation", To: "closed"}}
 	v2 := publishAccessPolicyRelease(t, repo, owner, space.ID, v2Config)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, beforeAdoption.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, owner, project.ID, beforeAdoption.Revision, v2.Revision)
 	must(t, err)
 
 	input := store.RecordWorkflowMigrationInput{
@@ -78,7 +77,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	unmapped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 	must(t, err)
 	if unmapped.CanApply || len(unmapped.Items) != 2 ||
-		!slices.ContainsFunc(unmapped.Items[1].Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+		!slices.ContainsFunc(unmapped.Items[1].Issues, func(issue store.ConfigurationIssue) bool {
 			return issue.Code == "workflow_migration_status_required"
 		}) {
 		t.Fatalf("batch preview failed to require an explicit missing status mapping: %+v", unmapped)
@@ -154,7 +153,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		Revision: result.Items[1].Revision, Status: &closed,
 	})
 	must(t, err)
-	if end.Status != closed || end.SpaceReleaseRevision != v2.Revision {
+	if end.Status != closed {
 		t.Fatalf("migrated status flow cannot continue correctly: %+v", end)
 	}
 }
@@ -196,7 +195,7 @@ func batchWorkflowMigrationConfiguration() store.SpaceConfiguration {
 
 func verifyWorkflowBatchPreview(t *testing.T, preview store.RecordWorkflowMigrationPreview, version int64) {
 	t.Helper()
-	if !preview.CanApply || len(preview.PreviewHash) != 64 || preview.TargetSpaceReleaseRevision != version ||
+	if !preview.CanApply || len(preview.PreviewHash) != 64 ||
 		len(preview.Items) != 2 || preview.Items[0].Action != "migrate" || preview.Items[1].Action != "migrate" ||
 		preview.Items[1].TargetStatusID != "validation" {
 		t.Fatalf("expected applicable mixed batch: %+v", preview)
@@ -233,7 +232,7 @@ func verifyWorkflowBatchNodeHistory(t *testing.T, repo *store.Store, owner, edit
 	prior := workflowBatchAttempt(t, flow, "review", 1)
 	current := workflowBatchAttempt(t, flow, "quality-review", 1)
 	carried := workflowBatchAttempt(t, flow, "intake", 2)
-	if flow.SpaceReleaseRevision != version || len(prior.Votes) != 1 || prior.Votes[0].MemberID != owner.MemberID ||
+	if len(prior.Votes) != 1 || prior.Votes[0].MemberID != owner.MemberID ||
 		!prior.ArchivedByWorkflowMigration || prior.InvalidatedAt == nil || current.MigratedFrom == nil ||
 		current.MigratedFrom.NodeID != "review" || len(current.Votes) != 0 ||
 		carried.MigratedFrom == nil || carried.MigratedFrom.Attempt != 1 || len(carried.Votes) != 0 {

@@ -26,13 +26,12 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	}
 	draft.Types[1].Visibility = "participants"
 	draft.Relations[0].TargetFieldID, draft.Relations[0].TargetOptionID = "", ""
-	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "可见范围", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "可见范围", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -60,9 +59,7 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 	if len(workspace.Records) != 1 || workspace.Records[0].ID != public.ID || len(workspace.Links) != 0 {
 		t.Fatalf("workspace exposed a restricted item or link: %#v", workspace)
 	}
-	memberRelease, err := repo.SpaceRelease(ctx, editor, space.ID, release.Revision)
-	must(t, err)
-	for _, configuration := range []any{workspace.SpaceRelease, memberRelease} {
+	for _, configuration := range []any{workspace.Definition} {
 		raw, err := json.Marshal(configuration)
 		must(t, err)
 		if strings.Contains(string(raw), "internal default") {
@@ -159,13 +156,12 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	draft.Revision = 1
 	draft.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	draft.Workflows[1].Transitions[0].RoleIDs = []string{"qa", "developer"}
-	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	first, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	first, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "历史表单权限", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "历史表单权限", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -178,13 +174,13 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	}, "")
 	must(t, err)
 	saved.Types[0].FieldBindings[1].ReadRoleIDs = nil
-	updated, err := repo.SaveSpaceDraft(ctx, admin, space.ID, saved)
+	updated, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, saved)
 	must(t, err)
-	second, err := repo.PublishSpaceDraft(ctx, admin, space.ID, updated.Revision)
+	second, err := publishSpaceDefinition(ctx, repo, admin, space.ID, updated.Revision)
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, second.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, second.Revision)
 	must(t, err)
 	closed := "closed"
 	answer := json.RawMessage(`"pinned form answer"`)
@@ -197,11 +193,11 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	updated.Workflows[1].Transitions = append(updated.Workflows[1].Transitions, store.SpaceWorkflowTransition{
 		From: "closed", To: "open", RoleIDs: []string{"developer"},
 	})
-	updated, err = repo.SaveSpaceDraft(ctx, admin, space.ID, updated)
+	updated, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, updated)
 	must(t, err)
-	third, err := repo.PublishSpaceDraft(ctx, admin, space.ID, updated.Revision)
+	third, err := publishSpaceDefinition(ctx, repo, admin, space.ID, updated.Revision)
 	must(t, err)
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, third.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, third.Revision)
 	must(t, err)
 	record, err = repo.UpdateRecord(ctx, editor, project.ID, record.ID, store.UpdateRecordInput{
 		Revision: record.Revision, Status: &closed, TransitionValues: map[string]json.RawMessage{"evidence": answer},
@@ -245,7 +241,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	}
 	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
 	must(t, err)
-	if len(migrated.Items) != 1 || migrated.Items[0].SpaceReleaseRevision != third.Revision || migrated.Items[0].Status != closed {
+	if len(migrated.Items) != 1 || migrated.Items[0].Status != closed {
 		t.Fatalf("wrong flow after explicit migration: %+v", migrated)
 	}
 	newView, err := repo.QueryRecords(ctx, other, project.ID, store.RecordQueryInput{ViewID: inProgress.ID})

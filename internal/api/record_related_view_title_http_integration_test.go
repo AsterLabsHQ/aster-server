@@ -76,33 +76,24 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 		}
 	}
 	space := configurationHTTPDecode[store.Space](h, http.MethodPost, spaces, admin, map[string]string{"name": "标题配置空间"}, http.StatusCreated)
-	spacePath := spaces + "/" + space.ID
-	draftPath := spacePath + "/configuration/draft"
-	readSpaceDraft := func() store.SpaceConfiguration {
-		t.Helper()
-		return configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodGet, draftPath, admin, nil, http.StatusOK)
-	}
-	publishSpace := func(config store.SpaceConfiguration, prefix string) store.SpaceRelease {
-		t.Helper()
-		draft := configurationHTTPDecode[store.SpaceConfiguration](h, http.MethodPut, draftPath, admin, setTitle(config, prefix), http.StatusOK)
-		assertDefinition(&draft, prefix)
-		release := configurationHTTPDecode[store.SpaceRelease](h, http.MethodPost, spacePath+"/configuration:publish", admin,
-			map[string]int64{"draftRevision": draft.Revision}, http.StatusOK)
-		assertDefinition(&release.Configuration, prefix)
-		return release
-	}
-	const spaceV1, spaceV2, templateV2 = "空间一版 ", "空间二版 ", "模板二版 "
-	first := publishSpace(relatedViewDefaultsHTTPConfiguration(readSpaceDraft().Revision), spaceV1)
-	createProject := func(name, templateID string, spaceRevision, templateRevision int64) store.Project {
+	createProject := func(name, templateID string, templateRevision int64) store.Project {
 		t.Helper()
 		project := configurationHTTPDecode[store.Project](h, http.MethodPost, projects, admin,
-			store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: spaceRevision,
-				TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
+			store.CreateProjectInput{Name: name, SpaceID: space.ID, TemplateID: templateID, TemplateRevision: templateRevision}, http.StatusCreated)
 		h.request(http.MethodPut, projects+"/"+project.ID+"/members/"+allowed.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 		return project
 	}
-	project := createProject("工作项目", "", first.Revision, 0)
+	project := createProject("工作项目", "", 0)
 	projectPath := projects + "/" + project.ID
+	definitionDraft := h.definitionDraft(admin, project.ID)
+	saveTitle := func(config store.SpaceConfiguration, prefix string) store.ProjectDefinitionDraft {
+		t.Helper()
+		draft := definitionDraft.save(setTitle(config, prefix))
+		assertDefinition(&draft.Configuration, prefix)
+		return draft
+	}
+	const projectV1, projectV2, templateV2 = "项目一版 ", "项目二版 ", "模板二版 "
+	definitionDraft.publish(saveTitle(relatedViewDefaultsHTTPConfiguration(0), projectV1))
 	h.request(http.MethodPut, projectPath+"/members/"+viewer.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 	createAnchor := func(projectID, title, review string) store.Record {
 		t.Helper()
@@ -155,7 +146,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	}
 	anchor := createAnchor(project.ID, "初始交付", marker)
 	anchorPath := projectPath + "/records/" + anchor.ID
-	initial := assertRuntime(project.ID, anchor, allowedAuth, spaceV1+"初始交付 / 就绪 / "+marker)
+	assertRuntime(project.ID, anchor, allowedAuth, projectV1+"初始交付 / 就绪 / "+marker)
 	assertRuntime(project.ID, anchor, viewerAuth, fallback, marker, `"private-review"`)
 	assertRuntime(project.ID, createAnchor(project.ID, "未填写评审", ""), allowedAuth, fallback)
 	newTitle := "变更后交付"
@@ -163,7 +154,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 		Revision: anchor.Revision, Title: &newTitle,
 		Values: map[string]json.RawMessage{"phase": json.RawMessage(`"waiting"`), "private-review": json.RawMessage(`"` + changedMarker + `"`)},
 	}, http.StatusOK)
-	assertRuntime(project.ID, anchor, allowedAuth, spaceV1+newTitle+" / 待处理 / "+changedMarker)
+	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)
 	anchor = configurationHTTPDecode[store.Record](h, http.MethodPatch, anchorPath, admin, store.UpdateRecordInput{
 		Revision: anchor.Revision, RoleAssignments: map[string][]string{"review-reader": {}},
 	}, http.StatusOK)
@@ -172,13 +163,13 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 		Revision: anchor.Revision, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}},
 	}, http.StatusOK)
 
-	second := publishSpace(readSpaceDraft(), spaceV2)
-	assertRuntime(project.ID, anchor, allowedAuth, spaceV1+newTitle+" / 待处理 / "+changedMarker)
+	second := saveTitle(definitionDraft.read().Configuration, projectV2)
+	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)
 	preview := configurationHTTPDecode[store.ProjectTemplateCapturePreview](h, http.MethodGet,
-		projectPath+"/template-capture-preview?independentDefinitions=true", admin, nil, http.StatusOK)
-	assertDefinition(preview.SpaceConfiguration, spaceV1)
+		projectPath+"/template-capture-preview", admin, nil, http.StatusOK)
+	assertDefinition(preview.SpaceConfiguration, projectV1)
 	template := configurationHTTPDecode[store.Template](h, http.MethodPost, templates, admin,
-		store.CreateTemplateInput{ProjectID: project.ID, Name: "独立标题配置模板", DraftOnly: true, IndependentDefinitions: true,
+		store.CreateTemplateInput{ProjectID: project.ID, Name: "标题配置模板", DraftOnly: true,
 			CapturePreviewHash: preview.PreviewHash}, http.StatusCreated)
 	templatePath := templates + "/" + template.ID + "/draft"
 	readTemplate := func() store.ProjectTemplateDraft {
@@ -191,11 +182,11 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			map[string]int64{"draftRevision": draft.DraftRevision}, http.StatusOK)
 	}
 	captured := readTemplate()
-	assertDefinition(captured.SpaceConfiguration, spaceV1)
+	assertDefinition(captured.SpaceConfiguration, projectV1)
 	templateFirst := publishTemplate(captured)
-	oldTemplateProject := createProject("模板旧版项目", template.ID, 0, templateFirst.Revision)
+	oldTemplateProject := createProject("模板旧版项目", template.ID, templateFirst.Revision)
 	oldTemplateAnchor := createAnchor(oldTemplateProject.ID, "模板交付", marker)
-	assertRuntime(oldTemplateProject.ID, oldTemplateAnchor, allowedAuth, spaceV1+"模板交付 / 就绪 / "+marker)
+	assertRuntime(oldTemplateProject.ID, oldTemplateAnchor, allowedAuth, projectV1+"模板交付 / 就绪 / "+marker)
 
 	templateDraft := readTemplate()
 	changed := setTitle(*templateDraft.SpaceConfiguration, templateV2)
@@ -203,12 +194,11 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 		store.SaveProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision, Name: template.Name, SpaceConfiguration: &changed}, http.StatusOK)
 	assertDefinition(savedTemplate.SpaceConfiguration, templateV2)
 	templateSecond := publishTemplate(savedTemplate)
-	newTemplateProject := createProject("模板新版项目", template.ID, 0, templateSecond.Revision)
+	newTemplateProject := createProject("模板新版项目", template.ID, templateSecond.Revision)
 	assertRuntime(newTemplateProject.ID, createAnchor(newTemplateProject.ID, "模板交付", marker), allowedAuth, templateV2+"模板交付 / 就绪 / "+marker)
-	assertRuntime(oldTemplateProject.ID, oldTemplateAnchor, allowedAuth, spaceV1+"模板交付 / 就绪 / "+marker)
+	assertRuntime(oldTemplateProject.ID, oldTemplateAnchor, allowedAuth, projectV1+"模板交付 / 就绪 / "+marker)
 
-	h.request(http.MethodPost, projectPath+"/configuration:adopt-space-release", admin,
-		map[string]int64{"expectedRevision": initial.ConfigRevision, "releaseRevision": second.Revision}, http.StatusOK)
-	assertRuntime(project.ID, anchor, allowedAuth, spaceV2+newTitle+" / 待处理 / "+changedMarker)
+	definitionDraft.publish(second)
+	assertRuntime(project.ID, anchor, allowedAuth, projectV2+newTitle+" / 待处理 / "+changedMarker)
 	assertRuntime(project.ID, anchor, viewerAuth, fallback, changedMarker, `"private-review"`)
 }

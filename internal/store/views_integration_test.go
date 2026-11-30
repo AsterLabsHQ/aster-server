@@ -12,7 +12,7 @@ import (
 func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "已存视图验证", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "已存视图验证", TemplateID: "software"})
 	must(t, err)
 	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "views-viewer"}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
@@ -72,18 +72,39 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	// A work item retains every status in the workflow it was created with.
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
 	must(t, err)
-	config, err := repo.Config(ctx, admin, project.ID)
-	must(t, err)
-	for i, kind := range config.Types {
-		if kind.ID == "requirement" {
-			kind.Workflow.Statuses = slices.DeleteFunc(kind.Workflow.Statuses, func(status store.WorkflowStatus) bool { return status.ID == "review" })
-			kind.Workflow.Transitions = slices.DeleteFunc(kind.Workflow.Transitions, func(edge store.WorkflowTransition) bool {
-				return edge.From == "review" || edge.To == "review"
-			})
-			config.Types[i] = kind
-		}
+	requirementType := func(definition *store.SpaceConfiguration) *store.SpaceType {
+		return &definition.Types[slices.IndexFunc(definition.Types, func(kind store.SpaceType) bool { return kind.ID == "requirement" })]
 	}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+		workflowID := requirementType(definition).DefaultWorkflowID
+		for i := range definition.Workflows {
+			if workflow := &definition.Workflows[i]; workflow.ID == workflowID {
+				// Bridge around the removed status so every remaining status stays reachable.
+				var into, out []string
+				for _, edge := range workflow.Transitions {
+					if edge.To == "review" {
+						into = append(into, edge.From)
+					}
+					if edge.From == "review" {
+						out = append(out, edge.To)
+					}
+				}
+				workflow.Statuses = slices.DeleteFunc(workflow.Statuses, func(status store.WorkflowStatus) bool { return status.ID == "review" })
+				workflow.Transitions = slices.DeleteFunc(workflow.Transitions, func(edge store.SpaceWorkflowTransition) bool {
+					return edge.From == "review" || edge.To == "review"
+				})
+				for _, from := range into {
+					for _, to := range out {
+						if from != to && !slices.ContainsFunc(workflow.Transitions, func(edge store.SpaceWorkflowTransition) bool {
+							return edge.From == from && edge.To == to
+						}) {
+							workflow.Transitions = append(workflow.Transitions, store.SpaceWorkflowTransition{From: from, To: to})
+						}
+					}
+				}
+			}
+		}
+	})
 	must(t, err)
 	adminViews, err = repo.Views(ctx, admin, project.ID)
 	must(t, err)
@@ -104,17 +125,18 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, 1), http.StatusConflict)
 
-	for i, kind := range config.Types {
-		if kind.ID == "requirement" {
-			config.Types[i].Fields = slices.DeleteFunc(kind.Fields, func(field store.Field) bool { return field.ID == "requirement_priority" })
-		}
-	}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
-	must(t, err)
+	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.SpaceConfiguration) {
+		kind := requirementType(definition)
+		kind.FieldBindings = slices.DeleteFunc(kind.FieldBindings, func(binding store.SpaceFieldBinding) bool {
+			return binding.FieldID == "requirement_priority"
+		})
+	})
+	// A definition change may not break a shared view that the current definition supports.
+	requireDomainError(t, err, http.StatusConflict, "project_view_incompatible_with_definition")
 	adminViews, err = repo.Views(ctx, admin, project.ID)
 	must(t, err)
-	if !adminViews[0].Stale {
-		t.Fatal("deleted group field/column did not mark the view stale")
+	if adminViews[0].Stale {
+		t.Fatal("a rejected definition change marked the view stale")
 	}
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
 	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
@@ -159,9 +181,8 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		ID: removedTypeID, Key: removedTypeID, Name: "历史机密类型", Disabled: true, ReadGroupIDs: []string{group.ID},
 	})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, definitions)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "回收类型前后的视图权限", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "回收类型前后的视图权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range members {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "viewer")
@@ -206,13 +227,13 @@ func TestSavedViewTypeRemovalPreservesAuthorizationOnPostgres(t *testing.T) {
 		t.Fatalf("removed assignee did not make the view stale: %+v", stale)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Types = slices.DeleteFunc(draft.Types, func(kind store.SpaceType) bool { return kind.ID == removedTypeID })
 	next := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, next.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, next.Revision)
 	must(t, err)
 	assertVisibility(reader, false)
 	assertVisibility(outside, false)

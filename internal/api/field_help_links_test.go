@@ -32,10 +32,8 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 	type transportedLinks struct {
 		parent, child []store.FieldHelpLink
 	}
-	space := &spaceTestStore{}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
-	direct := &configurationTestStore{}
 	spaceLinks := func(config *store.SpaceConfiguration) transportedLinks {
 		if config == nil || len(config.Fields) != 1 || len(config.Fields[0].Children) != 1 {
 			return transportedLinks{}
@@ -49,23 +47,12 @@ func TestFieldHelpLinksConfigurationRoutes(t *testing.T) {
 		body       func(string) string
 		received   func() transportedLinks
 	}{
-		{"space", "/open/v1/spaces/sp/configuration/draft", space, definition,
-			func() transportedLinks { return spaceLinks(&space.draft) }},
 		{"template", "/open/v1/templates/tpl/draft", template, func(fields string) string {
 			return `{"draftRevision":1,"name":"制作","spaceConfiguration":` + definition(fields) + `}`
 		}, func() transportedLinks { return spaceLinks(template.draft.SpaceConfiguration) }},
 		{"project definition", "/open/v1/projects/allowed/definition-draft", project, func(fields string) string {
 			return `{"revision":0,"baseProjectRevision":4,"configuration":` + definition(fields) + `}`
 		}, func() transportedLinks { return spaceLinks(&project.save.Configuration) }},
-		{"direct project configuration", "/open/v1/projects/allowed/configuration", direct, func(fields string) string {
-			return `{"revision":2,"relations":[],"types":[{"id":"asset","key":"asset","name":"资产","fields":` + fields + `}]}`
-		}, func() transportedLinks {
-			if len(direct.published.Types) != 1 || len(direct.published.Types[0].Fields) != 1 || len(direct.published.Types[0].Fields[0].Children) != 1 {
-				return transportedLinks{}
-			}
-			field := direct.published.Types[0].Fields[0]
-			return transportedLinks{field.HelpLinks, field.Children[0].HelpLinks}
-		}},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			server := signedInTestServer(t, route.store)

@@ -32,7 +32,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	config.Types[0].ActionPolicy = policy
 	config.Types = append(config.Types, store.SpaceType{ID: "timeline-task", Key: "timeline-task", Name: "排期任务", IsTask: true, ActionPolicy: policy})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "默认视角项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "默认视角项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []string{viewer.MemberID, scheduledMember, unplannedMember, unusedMember} {
 		if member != unusedMember {
@@ -294,7 +294,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 	var eventCount, unexpectedPayloads int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE payload->'data' IS DISTINCT FROM jsonb_build_object(
 		'viewId', $3::text, 'revision', (payload->'resource'->>'revision')::bigint))
-		FROM space_config_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`,
+		FROM space_event_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`,
 		admin.TenantID, space.ID, view.ID).Scan(&eventCount, &unexpectedPayloads))
 	if eventCount != 4 || unexpectedPayloads != 0 {
 		t.Fatalf("view audit events were not minimal or revision aligned: events=%d extra_payloads=%d", eventCount, unexpectedPayloads)

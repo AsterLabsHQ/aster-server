@@ -91,18 +91,15 @@ func (view configuredDetailLinkView) source(sourceID string) (SpaceDetailRelated
 }
 
 func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID string) (configuredDetailLinkView, error) {
-	release, err := loadAdoptedSpaceRelease(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
+	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID, access.projectID, revision)
 	if err != nil {
 		return configuredDetailLinkView{}, err
-	}
-	if release == nil {
-		return configuredDetailLinkView{}, recordLinkViewUnavailable()
 	}
 	record, err := findRecord(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
-	config := release.Configuration
+	config := definition
 	kind, err := configuredSpaceType(config, record.TypeID)
 	if err != nil {
 		return configuredDetailLinkView{}, err

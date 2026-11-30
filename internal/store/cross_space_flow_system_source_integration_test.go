@@ -34,7 +34,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, owner, name)
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-		result, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		result, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		return result
 	}
@@ -43,8 +43,8 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 		t.Helper()
 		relation, err := repo.CreateCrossSpaceRelation(ctx, owner, source.SpaceID, store.CreateCrossSpaceRelationInput{
 			Name: "审批流转", ReverseName: "审批来源",
-			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{sourceFlow}},
-			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: targetFlows},
+			Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{sourceFlow}},
+			Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: targetFlows},
 		})
 		must(t, err)
 		relation, err = repo.AcceptCrossSpaceRelation(ctx, owner, target.SpaceID, relation.ID, relation.Revision)

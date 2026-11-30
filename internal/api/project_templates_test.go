@@ -80,10 +80,10 @@ func TestProjectTemplateRoutes(t *testing.T) {
 		{http.MethodGet, template + "/releases", "", `"revision":2`, 200},
 		{http.MethodGet, template + "/releases/latest", "", "invalid_revision", 400},
 		{http.MethodGet, template + "/releases/2", "", "", 200},
-		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateRevision":2}`, "invalid_template_revision", 400},
+		{http.MethodPost, "/open/v1/projects", `{"name":"Project","spaceId":"space-a","templateRevision":2}`, "invalid_template_revision", 400},
 		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","templateParts":null}`, "invalid_json", 400},
 		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","includeSampleData":"yes"}`, "invalid_json", 400},
-		{http.MethodPost, "/open/v1/projects", `{"name":"Project","templateId":"software","templateRevision":1,"templateParts":[],"includeSampleData":true}`, `"id":"new-project"`, 201},
+		{http.MethodPost, "/open/v1/projects", `{"name":"Project","spaceId":"space-a","templateId":"software","templateRevision":1,"templateParts":[],"includeSampleData":true}`, `"id":"new-project"`, 201},
 	} {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
 		if test.body != "" {
@@ -114,11 +114,9 @@ func TestSpaceAuthoredProjectTemplateRoutes(t *testing.T) {
 		status             int
 	}{
 		{http.MethodPost, templates, `{"name":"No project","spaceId":"space"}`, 400},
-		{http.MethodPost, templates, `{"name":"Mixed","projectId":"source","spaceId":"space","spaceReleaseRevision":2}`, 400},
-		{http.MethodPost, templates, `{"name":"No project","spaceId":"space","spaceReleaseRevision":2,"draftOnly":true}`, 201},
-		{http.MethodPut, draft, `{"name":"Mixed","draftRevision":1,"projectId":"source","spaceReleaseRevision":3}`, 400},
-		{http.MethodPut, draft, `{"name":"No project","draftRevision":1,"spaceReleaseRevision":0}`, 400},
-		{http.MethodPut, draft, `{"name":"No project","draftRevision":1,"spaceReleaseRevision":3,"modules":[]}`, 200},
+		{http.MethodPost, templates, `{"name":"Mixed","projectId":"source","spaceId":"space","draftOnly":true}`, 400},
+		{http.MethodPost, templates, `{"name":"No project","spaceId":"space","draftOnly":true}`, 201},
+		{http.MethodPut, draft, `{"name":"No project","draftRevision":1,"modules":[]}`, 200},
 	} {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
 		request.Header.Set("Content-Type", "application/json")
@@ -129,13 +127,12 @@ func TestSpaceAuthoredProjectTemplateRoutes(t *testing.T) {
 		}
 	}
 	created, saved := data.newTemplate, data.draft
-	if created.ProjectID != "" || created.SpaceID != "space" || created.SpaceReleaseRevision != 2 || !created.DraftOnly ||
-		saved.ProjectID != "" || saved.SpaceReleaseRevision == nil || *saved.SpaceReleaseRevision != 3 || saved.Modules == nil {
+	if created.ProjectID != "" || created.SpaceID != "space" || !created.DraftOnly || saved.ProjectID != "" || saved.Modules == nil {
 		t.Fatalf("space template commands were not forwarded: %+v / %+v", created, saved)
 	}
 }
 
-func TestIndependentProjectTemplateDraftRoutes(t *testing.T) {
+func TestProjectTemplateDefinitionDraftRoutes(t *testing.T) {
 	const templates = "/open/v1/templates"
 	const draft = templates + "/configured/draft"
 	data := &projectTemplateTestStore{}
@@ -144,9 +141,8 @@ func TestIndependentProjectTemplateDraftRoutes(t *testing.T) {
 		method, path, body string
 		status             int
 	}{
-		{http.MethodPost, templates, `{"name":"Independent","spaceId":"space","independentDefinitions":true}`, http.StatusBadRequest},
-		{http.MethodPost, templates, `{"name":"Independent","projectId":"source","draftOnly":true,"independentDefinitions":true}`, http.StatusCreated},
-		{http.MethodPost, templates, `{"name":"Independent","spaceId":"space","draftOnly":true,"independentDefinitions":true}`, http.StatusCreated},
+		{http.MethodPost, templates, `{"name":"Captured","projectId":"source","draftOnly":true}`, http.StatusCreated},
+		{http.MethodPost, templates, `{"name":"Blank","spaceId":"space","draftOnly":true}`, http.StatusCreated},
 		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"spaceConfiguration":{"fields":[],"Fields":[]}}`, http.StatusBadRequest},
 		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"spaceConfiguration":{"fields":[{"id":"quantity","key":"quantity","name":"Quantity","kind":"number"}],"types":[{"id":"issue","key":"issue","name":"Issue","workflowSelectionRules":[{"id":"choose","workflowId":"flow","businessLineKey":"portfolio"}],"roleDefaultRules":[{"id":"assign","roleId":"owner","bindingKey":"portfolio-owner","businessLineKey":"portfolio"}]}]}}`, http.StatusOK},
 	} {
@@ -159,10 +155,10 @@ func TestIndependentProjectTemplateDraftRoutes(t *testing.T) {
 		}
 	}
 	created, saved := data.newTemplate, data.draft
-	if !created.IndependentDefinitions || !created.DraftOnly || created.SpaceID != "space" || created.SpaceReleaseRevision != 0 ||
+	if !created.DraftOnly || created.SpaceID != "space" ||
 		saved.DraftRevision != 1 || saved.SpaceConfiguration == nil || len(saved.SpaceConfiguration.Fields) != 1 || len(saved.SpaceConfiguration.Types) != 1 ||
 		saved.SpaceConfiguration.Fields[0].ID != "quantity" {
-		t.Fatalf("independent template commands were not forwarded: %+v / %+v", created, saved)
+		t.Fatalf("template definition commands were not forwarded: %+v / %+v", created, saved)
 	}
 	kind := saved.SpaceConfiguration.Types[0]
 	if len(kind.WorkflowSelectionRules) != 1 || kind.WorkflowSelectionRules[0].BusinessLineKey != "portfolio" ||

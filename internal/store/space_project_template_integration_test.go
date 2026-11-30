@@ -16,11 +16,11 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, owner, "发布模板测试空间")
 	must(t, err)
-	publish := func(input store.SpaceConfiguration) store.SpaceRelease {
+	publish := func(input store.SpaceConfiguration) definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, owner, space.ID, input)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, input)
 		must(t, err)
-		release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, saved.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, saved.Revision)
 		must(t, err)
 		return release
 	}
@@ -31,7 +31,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	input.Workflows[1].Statuses[0].ID = "triage"
 	input.Workflows[1].Transitions[0].From = "triage"
 	first := publish(input)
-	source, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "模板来源", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	source, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "模板来源", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, editor.MemberID, "member")
 	must(t, err)
@@ -70,7 +70,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	sourceConfig.TaskTemplates = []store.TaskTemplate{{ID: "triage-pack", Name: "问题复核", ParentTypeID: "bug", Items: []store.TaskTemplateItem{
 		{ID: "inspect", Title: "核对", TypeID: "task"}, {ID: "report", Title: "反馈", TypeID: "task", DependsOn: []string{"inspect"}},
 	}}}
-	sourceConfig, err = repo.PublishConfig(ctx, owner, source.ID, sourceConfig)
+	sourceConfig, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(sourceConfig))
 	must(t, err)
 	bug, err := repo.CreateRecord(ctx, owner, source.ID, store.CreateRecordInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
@@ -81,7 +81,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	_, err = repo.CreateLink(ctx, owner, source.ID, store.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
 
-	draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Types[0].Name = "新版缺陷"
 	draft.Types[0].FieldBindings[0].DefaultValue = json.RawMessage(`"normal"`)
@@ -89,7 +89,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	second := publish(draft)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: source.ID, Name: "空间模板", Description: "使用首个发布版本"})
 	must(t, err)
-	if template.SpaceID != space.ID || template.SpaceReleaseRevision != first.Revision {
+	if template.SpaceID != space.ID {
 		t.Fatalf("template lost pinned space metadata: %+v", template)
 	}
 
@@ -99,55 +99,45 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	foreignSpace, err := repo.CreateSpace(ctx, foreign, "其他租户空间")
 	must(t, err)
-	legacy, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "旧模板项目", TemplateID: "software"})
-	must(t, err)
-	legacyTemplate, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{ProjectID: legacy.ID, Name: "租户旧模板"})
-	must(t, err)
+	// Templates belong to their space: its members see them.
 	for _, tc := range []struct {
 		actor   store.Principal
-		managed bool
-		legacy  bool
+		visible bool
 	}{
-		{owner, true, true}, {editor, true, true}, {cloner, true, true}, {projectOnly, false, true}, {foreign, false, false},
+		{owner, true}, {editor, true}, {cloner, true}, {projectOnly, false}, {foreign, false},
 	} {
 		templates, err := repo.Templates(ctx, tc.actor)
 		must(t, err)
-		if slices.Contains(templates, template) != tc.managed || slices.Contains(templates, legacyTemplate) != tc.legacy {
+		if slices.Contains(templates, template) != tc.visible {
 			t.Fatalf("wrong template visibility for %+v: %+v", tc.actor, templates)
 		}
 	}
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "缺少目标空间", TemplateID: template.ID})
-	requireSpaceError(t, err, http.StatusBadRequest, "space_template_requires_space")
+	requireSpaceError(t, err, http.StatusBadRequest, "project_space_required")
 	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "跨空间模板", TemplateID: template.ID, SpaceID: destination.ID})
 	requireSpaceError(t, err, http.StatusBadRequest, "space_template_scope_mismatch")
-	_, err = repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "仅空间成员", TemplateID: template.ID, SpaceID: space.ID})
-	requireSpaceError(t, err, http.StatusForbidden, "space_admin_required")
+	// Space members create projects in their space from its templates.
+	memberProject, err := repo.CreateProject(ctx, editor, store.CreateProjectInput{Name: "空间成员建项", TemplateID: template.ID, SpaceID: space.ID})
+	must(t, err)
+	if memberProject.SpaceID != space.ID || memberProject.TemplateID != template.ID {
+		t.Fatalf("space member project lost its space or template: %+v", memberProject)
+	}
 	must(t, repo.RemoveSpaceMember(ctx, owner, space.ID, editor.MemberID))
 	afterRevocation, err := repo.Templates(ctx, editor)
 	must(t, err)
-	if slices.Contains(afterRevocation, template) || !slices.Contains(afterRevocation, legacyTemplate) {
+	if slices.Contains(afterRevocation, template) {
 		t.Fatalf("space revocation changed the wrong template access: %+v", afterRevocation)
 	}
 	_, err = repo.CreateProject(ctx, projectOnly, store.CreateProjectInput{Name: "无来源空间权限", TemplateID: template.ID, SpaceID: projectOnlySpace.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
 	_, err = repo.CreateProject(ctx, foreign, store.CreateProjectInput{Name: "跨租户模板", TemplateID: template.ID, SpaceID: foreignSpace.ID})
 	requireSpaceError(t, err, http.StatusNotFound, "template_not_found")
-	_, err = repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "显式版本与模板冲突", TemplateID: template.ID, SpaceID: space.ID,
-		SpaceReleaseRevision: first.Revision})
-	requireSpaceError(t, err, http.StatusBadRequest, "invalid_space_release_selection")
-	legacyClone, err := repo.CreateProject(ctx, projectOnly, store.CreateProjectInput{Name: "不需要空间来源的旧版复制", TemplateID: legacyTemplate.ID})
-	must(t, err)
-	legacyConfig, err := repo.Config(ctx, projectOnly, legacyClone.ID)
-	must(t, err)
-	if legacyConfig.SpaceReleaseRevision != 0 || len(legacyConfig.Types) == 0 {
-		t.Fatalf("legacy template semantics changed: %+v", legacyConfig)
-	}
 
-	sourceNow, err := repo.AdoptProjectSpaceRelease(ctx, owner, source.ID, sourceConfig.Revision, second.Revision)
+	sourceNow, err := adoptDefinition(ctx, repo, owner, source.ID, sourceConfig.Revision, second.Revision)
 	must(t, err)
 	sourceNow.Modules[0].Name = "修改后的来源模块"
 	sourceNow.TaskTemplates[0].Name = "修改后的来源任务模板"
-	_, err = repo.PublishConfig(ctx, owner, source.ID, sourceNow)
+	_, err = repo.PublishConfig(ctx, owner, source.ID, projectContent(sourceNow))
 	must(t, err)
 
 	assertSpaceTemplateRollback(t, db, repo, owner, space.ID, template.ID)
@@ -155,7 +145,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	must(t, err)
 	cloneConfig, err := repo.Config(ctx, cloner, clone.ID)
 	must(t, err)
-	if clone.SpaceID != space.ID || cloneConfig.Revision != 1 || cloneConfig.SpaceReleaseRevision != first.Revision || len(cloneConfig.Types) != 3 ||
+	if clone.SpaceID != space.ID || cloneConfig.Revision != 1 || len(cloneConfig.Types) != 3 ||
 		cloneConfig.Types[0].Name != first.Configuration.Types[0].Name || len(cloneConfig.Modules) != 2 ||
 		cloneConfig.Modules[0].Name != "紧急修复" || !cloneConfig.Modules[1].Hidden || cloneConfig.Modules[1].DefaultViewID != "" ||
 		!reflect.DeepEqual(cloneConfig.TaskTemplates, sourceConfig.TaskTemplates) {
@@ -174,18 +164,17 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *store.Store, 
 	}
 	clonedRecord, err := repo.CreateRecord(ctx, cloner, clone.ID, store.CreateRecordInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
 	must(t, err)
-	if clonedRecord.WorkflowID != "hotfix" || clonedRecord.SpaceReleaseRevision != first.Revision || clonedRecord.Status != "triage" ||
+	if clonedRecord.WorkflowID != "hotfix" || clonedRecord.Status != "triage" ||
 		string(clonedRecord.Values["priority"]) != `"urgent"` || len(clonedRecord.FlowTransitions) != 1 || clonedRecord.FlowTransitions[0].Form == nil ||
 		clonedRecord.FlowTransitions[0].Form.Name != "验证表单" || len(clonedRecord.RoleAssignments)+len(clonedRecord.AssigneeIDs) != 0 {
 		t.Fatalf("new record did not use the pinned role/workflow definitions: %+v", clonedRecord)
 	}
-	var createdEvents, adoptedEvents int
-	must(t, db.QueryRowContext(ctx, `SELECT
-		COUNT(*) FILTER (WHERE event_type = 'project.created' AND payload->'data'->>'templateId' = $3 AND (payload->'data'->>'spaceReleaseRevision')::bigint = $4),
-		COUNT(*) FILTER (WHERE event_type = 'project.space_release_adopted' AND (payload->'data'->>'spaceReleaseRevision')::bigint = $4)
-		FROM event_outbox WHERE tenant_id = $1 AND project_id = $2`, owner.TenantID, clone.ID, template.ID, first.Revision).Scan(&createdEvents, &adoptedEvents))
-	if createdEvents != 1 || adoptedEvents != 1 {
-		t.Fatalf("managed template creation did not produce expected outbox provenance: created=%d, adopted=%d", createdEvents, adoptedEvents)
+	var createdEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox WHERE tenant_id = $1 AND project_id = $2
+		AND event_type = 'project.created' AND payload->'data'->>'templateId' = $3 AND (payload->'data'->>'templateRevision')::bigint = $4`,
+		owner.TenantID, clone.ID, template.ID, template.Revision).Scan(&createdEvents))
+	if createdEvents != 1 {
+		t.Fatalf("template creation did not record the template revision it copied: created=%d", createdEvents)
 	}
 }
 
@@ -201,13 +190,13 @@ func assertSpaceTemplateRollback(t *testing.T, db *sql.DB, repo *store.Store, ac
 	}
 	before := count()
 	_, err := db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_managed_template_event
-		CHECK (event_type <> 'project.space_release_adopted') NOT VALID`)
+		CHECK (event_type <> 'project.created') NOT VALID`)
 	must(t, err)
 	_, createErr := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "必须随事件回滚的项目", SpaceID: spaceID, TemplateID: templateID})
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_managed_template_event`)
 	must(t, err)
 	if createErr == nil {
-		t.Fatal("managed template instantiated even though its adoption event failed")
+		t.Fatal("template instantiated even though its creation event failed")
 	}
 	var leakedProjects int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM projects WHERE tenant_id = $1 AND space_id = $2 AND name = '必须随事件回滚的项目'`,

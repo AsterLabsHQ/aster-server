@@ -84,23 +84,10 @@ const crossSpaceSyncCandidateFromSQL = `FROM edges edge
 	JOIN active_projects origin_project ON (origin_project.tenant_id, origin_project.id) = ($1, $2)
 	JOIN active_projects receiver_project ON (receiver_project.tenant_id, receiver_project.id) = ($1, edge.target_project_id) ` + crossSpaceSyncEpochSQL
 
+// Each endpoint's epoch is the configuration revision its project currently runs on.
 const crossSpaceSyncEpochSQL = `CROSS JOIN LATERAL (
-		SELECT CASE WHEN relation.source_project_id IS NOT NULL THEN CASE
-			WHEN relation.source_project_id = CASE WHEN edge.direction = 'source_to_target' THEN origin.project_id ELSE receiver.project_id END
-			THEN cross_space_project_definition_revision($1, relation.source_space_id, relation.source_project_id) END
-		WHEN relation.source_template_id IS NULL THEN (
-			SELECT max(revision) FROM space_config_releases WHERE (tenant_id, space_id) = ($1, relation.source_space_id)
-		) ELSE (
-			SELECT current_revision FROM project_templates WHERE (tenant_id, space_id, id) = ($1, relation.source_space_id, relation.source_template_id)
-		) END AS left_revision,
-		CASE WHEN relation.target_project_id IS NOT NULL THEN CASE
-			WHEN relation.target_project_id = CASE WHEN edge.direction = 'source_to_target' THEN receiver.project_id ELSE origin.project_id END
-			THEN cross_space_project_definition_revision($1, relation.target_space_id, relation.target_project_id) END
-		WHEN relation.target_template_id IS NULL THEN (
-			SELECT max(revision) FROM space_config_releases WHERE (tenant_id, space_id) = ($1, relation.target_space_id)
-		) ELSE (
-			SELECT current_revision FROM project_templates WHERE (tenant_id, space_id, id) = ($1, relation.target_space_id, relation.target_template_id)
-		) END AS right_revision
+		SELECT (SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, relation.source_project_id)) AS left_revision,
+			(SELECT current_config_revision FROM projects WHERE (tenant_id, id) = ($1, relation.target_project_id)) AS right_revision
 	) epoch`
 
 const crossSpaceSyncCandidateWhereSQL = `WHERE relation.state = 'active' AND rule.grant_enabled AND rule.rule_enabled

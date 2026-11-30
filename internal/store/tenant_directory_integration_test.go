@@ -97,7 +97,7 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 		t.Fatalf("expected the member's pending assignment before deactivation: %+v", work.Items)
 	}
 
-	soleAdminProject, err := repo.CreateProject(ctx, member, store.CreateProjectInput{Name: "备用管理员验证"})
+	soleAdminProject, err := createProjectInOwnSpace(repo, ctx, member, store.CreateProjectInput{Name: "备用管理员验证"})
 	must(t, err)
 	_, err = repo.SetTenantMemberActive(ctx, admin, member.MemberID, false)
 	requireDomainError(t, err, http.StatusConflict, "last_project_admin")
@@ -141,9 +141,9 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 	_, err = repo.Workspace(ctx, member, project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.SpaceDraft(ctx, member, project.SpaceID)
+	_, err = repo.SpaceMembers(ctx, member, project.SpaceID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.CreateProject(ctx, member, store.CreateProjectInput{Name: "禁用成员不能新建"})
+	_, err = createProjectInOwnSpace(repo, ctx, member, store.CreateProjectInput{Name: "禁用成员不能新建"})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "admin")
 	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")

@@ -49,7 +49,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 			config.Types[0].FieldBindings[4].ReadRoleIDs = []string{analyst}
 		}
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "共享查询项目 " + suffix, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享查询项目 " + suffix, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, role)
 		must(t, err)
@@ -170,13 +170,13 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecordsAcrossProjects(ctx, app, appResume)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 
-	draft, err := repo.SpaceDraft(ctx, admin, second.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, second.SpaceID)
 	must(t, err)
 	draft.Fields[0].Options[0].Label = "等待复核"
 	release := publishAccessPolicyRelease(t, repo, admin, second.SpaceID, draft)
 	secondConfig, err := repo.Config(ctx, admin, second.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, second.ID, secondConfig.Revision, release.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, second.ID, secondConfig.Revision, release.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

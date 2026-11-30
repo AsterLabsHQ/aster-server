@@ -24,9 +24,8 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, store.SpaceConfiguration{
 		Revision: 1, Types: []store.SpaceType{{ID: "work", Key: "work", Name: "工作项"}},
 	})
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "指标图表回收来源", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "指标图表回收来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, reader, outsider} {
 		_, err = repo.SetSpaceMember(ctx, owner, space.ID, actor.MemberID, "member")
@@ -100,13 +99,13 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	assertRollback := func(eventType string, mutate func() error) {
 		t.Helper()
 		const constraint = "test_fail_panorama_chart_recycle"
-		_, err := db.ExecContext(ctx, `ALTER TABLE space_config_outbox ADD CONSTRAINT `+constraint+` CHECK (event_type <> '`+eventType+`') NOT VALID`)
+		_, err := db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT `+constraint+` CHECK (event_type <> '`+eventType+`') NOT VALID`)
 		must(t, err)
 		failure := mutate()
-		_, err = db.ExecContext(ctx, `ALTER TABLE space_config_outbox DROP CONSTRAINT `+constraint)
+		_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT `+constraint)
 		must(t, err)
 		var residue int
-		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events
+		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events
 			WHERE (tenant_id,space_id,resource_id,event_type)=($1,$2,$3,$4)`, owner.TenantID, space.ID, first.ID, eventType).Scan(&residue))
 		if failure == nil || !strings.Contains(failure.Error(), constraint) || residue != 0 {
 			t.Fatalf("forced outbox rejection left partial chart audit: %v / %d events", failure, residue)
@@ -231,7 +230,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE a.actor_member_id=$4 AND a.request_id=$5
 		AND o.payload->'data'=a.details AND a.details=jsonb_build_object('chartId',$3::text,'viewId',$6::text,'revision',a.resource_revision)
 		AND o.payload #>> '{resource,revision}'=a.resource_revision::text)
-		FROM space_config_audit_events a JOIN space_config_outbox o ON (o.tenant_id,o.space_id,o.event_id)=(a.tenant_id,a.space_id,a.id)
+		FROM space_audit_events a JOIN space_event_outbox o ON (o.tenant_id,o.space_id,o.event_id)=(a.tenant_id,a.space_id,a.id)
 		WHERE (a.tenant_id,a.space_id,a.resource_type,a.resource_id)=($1,$2,'panorama_metric_chart',$3)
 		AND ((a.event_type='space.panorama_metric_chart_deleted' AND a.resource_revision=$7)
 		OR (a.event_type='space.panorama_metric_chart_restored' AND a.resource_revision=$8))`, owner.TenantID, space.ID,
@@ -239,12 +238,12 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if operations != 2 || exact != 2 {
 		t.Fatalf("shared chart recycle lost audit or exposed query settings: %d/%d", operations, exact)
 	}
-	audit, err := repo.SpaceConfigurationAudit(ctx, owner, space.ID, store.SpaceConfigurationAuditQuery{EventType: "space.panorama_metric_chart_restored"})
+	audit, err := repo.SpaceAudit(ctx, owner, space.ID, store.SpaceAuditQuery{EventType: "space.panorama_metric_chart_restored"})
 	must(t, err)
 	if len(audit.Items) != 2 || audit.Items[1].Resource == nil || audit.Items[1].Resource.ID != first.ID {
 		t.Fatalf("shared restore was omitted from space audit: %+v", audit)
 	}
-	detail, err := repo.SpaceConfigurationAuditEvent(ctx, owner, space.ID, audit.Items[1].ID)
+	detail, err := repo.SpaceAuditEvent(ctx, owner, space.ID, audit.Items[1].ID)
 	must(t, err)
 	if len(detail.Details) != 3 || detail.Details["chartId"] != first.ID || detail.Details["viewId"] != view.ID || detail.Details["revision"] != recovered.Revision {
 		t.Fatalf("chart restoration audit returned incorrect metadata: %+v", detail)
@@ -261,7 +260,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	assertEntry(privateRestored, privateChart, editor, privateChart.Revision+2)
 	var privateEvents int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events
 		WHERE (tenant_id,space_id,resource_id)=($1,$2,$3)`, owner.TenantID, space.ID, privateChart.ID).Scan(&privateEvents))
 	if privateEvents != 0 {
 		t.Fatalf("personal chart lifecycle leaked into the shared space audit: %d", privateEvents)

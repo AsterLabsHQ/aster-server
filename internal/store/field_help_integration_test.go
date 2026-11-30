@@ -26,7 +26,7 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	definition := sampleSpaceConfiguration()
 	definition.Revision = 1
 	definition.Fields[0].HelpText = strings.Repeat("字", 501)
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, definition)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, definition)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_help_text")
 
 	definition.Fields[0].HelpText = "  " + initialHelp + "\n"
@@ -35,9 +35,8 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	definition.Fields[1].Children = []store.CompoundFieldChild{{ID: "proof", Name: "证据网址", Kind: "url", HelpText: " " + restrictedChildHelp + " "}}
 	definition.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
 	first := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "已采用字段说明", SpaceID: space.ID, SpaceReleaseRevision: first.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "已采用字段说明", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -87,19 +86,19 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 		}
 	}
 	assertForms(initialHelp)
-	definition, err = repo.SpaceDraft(ctx, admin, space.ID)
+	definition, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	definition.Fields[0].HelpText = currentHelp
 	second := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
 	assertForms(initialHelp)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, second.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	assertForms(currentHelp)
 
 	// An independent template owns its field definitions and can publish a new
 	// revision without changing an existing project that adopted its prior one.
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		SpaceID: space.ID, Name: "说明模板", DraftOnly: true, IndependentDefinitions: true,
+		SpaceID: space.ID, Name: "说明模板", DraftOnly: true,
 	})
 	must(t, err)
 	publishTemplate := func(draftRevision int64, helpText string) int64 {
@@ -115,10 +114,10 @@ func TestFieldHelpTextOnPostgres(t *testing.T) {
 	}
 	templateRevision := publishTemplate(1, initialHelp)
 	input := store.CreateProjectInput{Name: "模板说明采用项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRevision}
-	preview, err := repo.PreviewProjectCreation(ctx, admin, input)
+	preview, err := previewProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	input.PreviewHash = preview.PreviewHash
-	templated, err := repo.CreateProject(ctx, admin, input)
+	templated, err := createProjectInOwnSpace(repo, ctx, admin, input)
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)
 	must(t, err)

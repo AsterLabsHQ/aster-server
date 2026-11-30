@@ -23,7 +23,7 @@ type EventCheckpoint struct {
 
 const crossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
 
-const customerSnapshotRequiredEventTypesSQL = `('project.config_published', 'project.space_release_adopted',
+const customerSnapshotRequiredEventTypesSQL = `('project.config_published',
 	'work_item.linked', 'work_item.unlinked', 'work_item.cross_space_linked', 'work_item.cross_space_unlinked',
 	'` + recordBusinessLineChangedEvent + `', '` + recordNodeAssigneesChangedEvent + `', '` + recordRolesChangedEvent + `',
 	'` + recordDeletedEvent + `', '` + recordRecoveredEvent + `')`

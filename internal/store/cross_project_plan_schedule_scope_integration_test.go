@@ -22,9 +22,8 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
 	create := func(title, kind string) (store.Project, store.Record) {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: title, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: title, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: kind, Title: title}, "")
 		must(t, err)

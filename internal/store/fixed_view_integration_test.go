@@ -23,8 +23,8 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, admin, space.ID, reader.MemberID, "member")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, rollupFixture())
-	projectInput := store.CreateProjectInput{Name: "固定范围", SpaceID: space.ID, SpaceReleaseRevision: release.Revision}
-	project, err := repo.CreateProject(ctx, admin, projectInput)
+	projectInput := store.CreateProjectInput{Name: "固定范围", SpaceID: space.ID}
+	project, err := createProjectFromDefinition(ctx, repo, admin, projectInput, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
 	must(t, err)
@@ -116,7 +116,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{extra.ID, wrongType.ID}})
 	requireStatus(t, err, http.StatusBadRequest)
-	sibling, err := repo.CreateProject(ctx, admin, projectInput)
+	sibling, err := createProjectFromDefinition(ctx, repo, admin, projectInput, release.Revision)
 	must(t, err)
 	foreign := create(sibling.ID, "gate", "其他项目的审批入口")
 	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{foreign.ID}})

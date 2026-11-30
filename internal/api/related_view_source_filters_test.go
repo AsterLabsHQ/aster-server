@@ -35,7 +35,6 @@ func TestRelatedViewSourceAnchorFilterConfigurationRoutes(t *testing.T) {
 		definition(localLeaf, strings.Replace(peerLeaf, `"anchorFieldId"`, `"anchorFieldId":"other","AnchorFieldId"`, 1), ""),
 		definition(localLeaf, peerLeaf, `{"filter":`+localLeaf+`}`),
 	}
-	space := &spaceTestStore{}
 	template := &projectTemplateTestStore{}
 	project := &projectDefinitionDraftHTTPStore{}
 	for _, route := range []struct {
@@ -44,8 +43,6 @@ func TestRelatedViewSourceAnchorFilterConfigurationRoutes(t *testing.T) {
 		body       func(string) string
 		saved      func() *store.SpaceConfiguration
 	}{
-		{"space", "/open/v1/spaces/sp/configuration/draft", space, func(value string) string { return value },
-			func() *store.SpaceConfiguration { return &space.draft }},
 		{"template", "/open/v1/templates/tpl/draft", template, func(value string) string {
 			return `{"draftRevision":1,"name":"制作","spaceConfiguration":` + value + `}`
 		}, func() *store.SpaceConfiguration { return template.draft.SpaceConfiguration }},

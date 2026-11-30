@@ -61,7 +61,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name+"空间")
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, definition)
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
@@ -96,8 +96,8 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	invitation, err := repo.CreateCrossSpaceRelation(ctx, admin, localProject.SpaceID, store.CreateCrossSpaceRelationInput{
-		Name: "发布关联", ReverseName: "需求关联", Source: store.CrossSpaceRelationEndpoint{SpaceID: localProject.SpaceID, TypeID: "request"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerProject.SpaceID, TypeID: "delivery"},
+		Name: "发布关联", ReverseName: "需求关联", Source: store.CrossSpaceRelationEndpoint{SpaceID: localProject.SpaceID, ProjectID: localProject.ID, TypeID: "request"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerProject.SpaceID, ProjectID: peerProject.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	peerRelation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerProject.SpaceID, invitation.ID, invitation.Revision)
@@ -172,13 +172,13 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 		!slices.Equal(appPage.Items[0].SourceIDs, []string{"local-a", "local-b"}) {
 		t.Fatalf("read-only application obtained a participant row or lost a public row: %+v", appPage)
 	}
-	peerDraft, err := repo.SpaceDraft(ctx, admin, peerProject.SpaceID)
+	peerDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerProject.SpaceID)
 	must(t, err)
 	peerDraft.Fields[0].Name = "交付优先级新版本"
 	peerRelease := publishAccessPolicyRelease(t, repo, admin, peerProject.SpaceID, peerDraft)
 	peerConfig, err := repo.Config(ctx, admin, peerProject.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, peerProject.ID, peerConfig.Revision, peerRelease.Revision)
 	must(t, err)
 	_, err = repo.ReadRecordRelatedView(ctx, member, localProject.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

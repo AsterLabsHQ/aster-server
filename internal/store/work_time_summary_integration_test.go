@@ -31,7 +31,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	config.Workflows = append(config.Workflows, otherFlow)
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, otherFlow.ID)
 	config.Types[0].ActionPolicy = &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{Applications: true}}
-	_, err = repo.SaveSpaceDraft(ctx, admin, space.ID, config)
+	_, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_item_action_policy")
 	teamRule := &store.WorkItemActionRule{GroupIDs: []string{group.ID}}
 	config.Types[0].ActionPolicy.TeamWorkTime = teamRule
@@ -44,7 +44,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "admin-only", Key: "admin-only", Name: "仅管理员",
 			ActionPolicy: &store.WorkItemActionPolicy{TeamWorkTime: &store.WorkItemActionRule{}}})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "工时权限项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "工时权限项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, who := range []store.Principal{author, peer} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, who.MemberID, "editor")

@@ -22,13 +22,13 @@ const automationDwellPinnedFlowSQL = `(pinned.tenant_id, pinned.project_id, pinn
 
 const automationDwellStatusDefinitionsSQL = `
 	LEFT JOIN LATERAL (
-		SELECT definition->'workflow' AS workflow
+		SELECT listed_type.entry->'workflow' AS workflow
 		FROM project_config_revisions config
 		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types') = 'array'
-			THEN config.snapshot->'types' ELSE '[]'::jsonb END) definition
+			THEN config.snapshot->'types' ELSE '[]'::jsonb END) listed_type(entry)
 		WHERE item.flow_key IS NULL AND (config.tenant_id, config.project_id, config.revision) =
 			(item.tenant_id, item.project_id, item.config_revision)
-		AND definition->>'id' = item.type_id
+		AND listed_type.entry->>'id' = item.type_id
 	) legacy ON true
 	CROSS JOIN LATERAL (SELECT
 		CASE WHEN item.flow_key IS NULL THEN legacy.workflow->'statuses' ELSE pinned.snapshot->'statuses' END AS statuses,

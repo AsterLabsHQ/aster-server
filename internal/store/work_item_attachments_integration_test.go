@@ -23,7 +23,7 @@ const restrictedAttachmentField = "internal"
 func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Principal, name string) store.Project {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: name})
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: name})
 	must(t, err)
 	config, err := repo.Config(ctx, actor, project.ID)
 	must(t, err)
@@ -31,7 +31,7 @@ func makeLegacyAttachmentProject(t *testing.T, repo *store.Store, actor store.Pr
 		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment", Required: true},
 		{ID: optionalAttachmentField, Key: optionalAttachmentField, Name: "补充材料", Kind: "attachment"},
 	}}}
-	_, err = repo.PublishConfig(ctx, actor, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, actor, project.ID, config)
 	must(t, err)
 	return project
 }
@@ -41,7 +41,7 @@ func makeAdoptedAttachmentProject(t *testing.T, repo *store.Store, admin store.P
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, "附件字段空间")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Fields = []store.SpaceField{
 		{ID: requiredAttachmentField, Key: requiredAttachmentField, Name: "文档", Kind: "attachment"},
@@ -52,11 +52,11 @@ func makeAdoptedAttachmentProject(t *testing.T, repo *store.Store, admin store.P
 	draft.Types = []store.SpaceType{{ID: attachmentTypeID, Key: attachmentTypeID, Name: "材料归档", RoleIDs: []string{"reviewer"},
 		FieldBindings: []store.SpaceFieldBinding{{FieldID: requiredAttachmentField, Required: true}, {FieldID: optionalAttachmentField},
 			{FieldID: restrictedAttachmentField, ReadRoleIDs: []string{"reviewer"}, WriteRoleIDs: []string{"reviewer"}}}}}
-	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "空间项目附件", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "空间项目附件", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	return project, saved
 }
@@ -340,7 +340,7 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 	release := publishAccessPolicyRelease(t, repo, admin, project.SpaceID, draft)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, release.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, release.Revision)
 	must(t, err)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
 	assertAttachmentTestDownload(t, repo, admin, project.ID, item.ID, public, publicBody)
@@ -367,7 +367,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 			const todo, progressing, done = "waiting", "reviewing", "approved"
 			space, err := repo.CreateSpace(ctx, admin, tc.name)
 			must(t, err)
-			draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+			draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 			must(t, err)
 			draft.Fields = []store.SpaceField{{ID: fieldID, Key: fieldID, Name: "必需证据", Kind: "attachment"}}
 			draft.Types = []store.SpaceType{{ID: typeID, Key: typeID, Name: "有固定审核表单的工作项", WorkflowIDs: []string{"review-flow"},
@@ -394,11 +394,11 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					{From: "verify", To: "join"}, {From: "other", To: "join"}}
 			}
 			draft.Workflows = []store.SpaceWorkflow{workflow}
-			saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+			saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 			must(t, err)
-			initialRelease, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+			initialRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 			must(t, err)
-			project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: tc.name, SpaceID: space.ID, SpaceReleaseRevision: initialRelease.Revision})
+			project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease.Revision)
 			must(t, err)
 			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
 				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
@@ -443,25 +443,25 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				saved.Workflows[0].Transitions[0].FormID = ""
 			}
 			candidate := publishAccessPolicyRelease(t, repo, admin, space.ID, saved)
-			preview, err := repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, candidate.Revision)
+			preview, err := previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
 			must(t, err)
 			const blockedCode = "pinned_attachment_field_in_use"
 			restoreAttachmentBinding := func(projectRevision int64) {
-				compatible, err := repo.SpaceDraft(ctx, admin, space.ID)
+				compatible, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 				must(t, err)
 				compatible.Types[0].FieldBindings = []store.SpaceFieldBinding{{FieldID: fieldID}}
 				compatible.Forms = []store.SpaceForm{{ID: formID, Key: formID, Name: "审核材料", Context: "transition", TypeID: typeID,
 					Fields: []store.SpaceFormField{{FieldID: fieldID, Required: true}}}}
 				compatible.Workflows[0].Transitions[0].FormID = formID
 				compatibleRelease := publishAccessPolicyRelease(t, repo, admin, space.ID, compatible)
-				_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, projectRevision, compatibleRelease.Revision)
+				_, err = adoptDefinition(ctx, repo, admin, project.ID, projectRevision, compatibleRelease.Revision)
 				must(t, err)
 			}
 			if tc.archived {
 				if len(preview.Issues) != 0 {
 					t.Fatalf("archived records alone block release adoption: %+v", preview)
 				}
-				adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+				adopted, err := adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				must(t, err)
 				_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
@@ -483,14 +483,14 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
 				must(t, err)
 			} else {
-				if !slices.ContainsFunc(preview.Issues, func(issue store.ProjectSpaceReleaseIssue) bool { return issue.Code == blockedCode }) {
+				if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == blockedCode }) {
 					t.Fatalf("preview allows publishing a release that strands a required pinned attachment form: %+v", preview)
 				}
-				_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+				_, err = adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
 				current, err := repo.Config(ctx, admin, project.ID)
 				must(t, err)
-				if current.Revision != preview.ProjectRevision || current.SpaceReleaseRevision != initialRelease.Revision {
+				if current.Revision != preview.ProjectRevision {
 					t.Fatalf("blocked adoption replaced the project revision: %+v", current)
 				}
 				if tc.deleted {
@@ -501,12 +501,12 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 						t.Fatalf("delete did not create the expected non-archived tombstone: %+v", bin.Items)
 					}
 					deleted := bin.Items[0]
-					preview, err = repo.PreviewProjectSpaceRelease(ctx, admin, project.ID, candidate.Revision)
+					preview, err = previewDefinition(ctx, repo, admin, project.ID, candidate.Revision)
 					must(t, err)
 					if len(preview.Issues) != 0 {
 						t.Fatalf("recycled record blocks release adoption: %+v", preview)
 					}
-					adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, preview.ProjectRevision, candidate.Revision)
+					adopted, err := adoptDefinition(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 					must(t, err)
 					_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, deleted.Revision)
 					requireDomainError(t, err, http.StatusConflict, blockedCode)

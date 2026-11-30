@@ -47,14 +47,11 @@ func checkCrossSpaceFieldLinkGuard(ctx context.Context, tx *sql.Tx, actor Princi
 	if snapshot.Revision != guard.ExpectedCrossSpaceFieldBindingsRevision {
 		return conflict("stale_cross_space_field_bindings_revision", "跨空间关联字段绑定已变更，请刷新工作项详情")
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, record.ProjectID, revision)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, record.ProjectID, revision)
 	if err != nil {
 		return err
 	}
-	if _, _, supported := crossSpaceDefinitionEndpoint(release); !supported {
-		return crossSpaceLinkUnavailable()
-	}
-	kind, err := configuredSpaceType(release.Configuration, record.TypeID)
+	kind, err := configuredSpaceType(definition, record.TypeID)
 	if err != nil {
 		return maskCrossSpaceLinkMissing(err)
 	}

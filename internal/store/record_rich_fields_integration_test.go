@@ -33,7 +33,7 @@ func assertRichFieldContent(t *testing.T, values map[string]json.RawMessage, mar
 func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "旧版项目 Markdown 与自由标签"})
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "旧版项目 Markdown 与自由标签"})
 	must(t, err)
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
@@ -42,10 +42,10 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 		{ID: "labels", Key: "labels", Name: "自由标签", Kind: "tags"},
 	}}}
 	config.Types[0].Fields[1].Options = []store.Option{{ID: "choice", Label: "不可配置为选项"}}
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
 	config.Types[0].Fields[1].Options = nil
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	must(t, err)
 	form, err := repo.CreateRecordForm(ctx, admin, project.ID, "entry")
 	must(t, err)
@@ -116,7 +116,7 @@ func exerciseLegacyRichFields(t *testing.T, repo *store.Store, admin store.Princ
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)}})
 	must(t, err)
 	config.Types[0].Fields[1].Required = true
-	_, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	_, err = publishLegacyConfig(ctx, repo, admin, project.ID, config)
 	requireDomainError(t, err, http.StatusConflict, "required_field_has_missing_values")
 }
 
@@ -129,7 +129,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	labels := []string{"Case", "镜头 / 场景🎬"}
 	space, err := repo.CreateSpace(ctx, admin, "空间 Markdown 与自由标签")
 	must(t, err)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Fields = []store.SpaceField{
 		{ID: "markdown", Key: "markdown", Name: "原文", Kind: "rich_text"},
@@ -152,22 +152,22 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	defaultLabels := draft.Types[0].FieldBindings[1].DefaultValue
 	draft.Types[0].FieldBindings[1].DefaultValue = json.RawMessage(`[]`)
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	_, err = repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	_, err = publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_field_default")
 	draft.Types[0].FieldBindings[1].DefaultValue = defaultLabels
-	publish := func() store.SpaceRelease {
+	publish := func() definitionVersion {
 		t.Helper()
-		saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+		saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 		must(t, err)
 		draft = saved
-		release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+		release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 		must(t, err)
 		return release
 	}
 	release := publish()
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "使用空间字段的项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "使用空间字段的项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{writer, reader} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
@@ -277,7 +277,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	protected := publish()
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, protected.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, protected.Revision)
 	must(t, err)
 	for _, check := range []struct {
 		actor    store.Principal
@@ -331,7 +331,7 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}
 	draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding store.SpaceFieldBinding) bool { return binding.FieldID == "markdown" })
 	unbound := publish()
-	config, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, unbound.Revision)
+	config, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, unbound.Revision)
 	must(t, err)
 	draft.Types[0].FieldBindings = bindings
 	for i := range draft.Forms {
@@ -343,6 +343,6 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 		}
 	}
 	incompatible := publish()
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, incompatible.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, config.Revision, incompatible.Revision)
 	requireDomainError(t, err, http.StatusConflict, "historical_field_incompatible")
 }

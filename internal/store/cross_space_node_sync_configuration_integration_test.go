@@ -39,10 +39,21 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	destinationNodes[0].RoleIDs = []string{"lead", "qa"}
 	destinationNodes[1].AssigneeMode, destinationNodes[1].RoleIDs = store.NodeAssigneeModeDirect, nil
 	targetRelease := publishAccessPolicyRelease(t, repo, receiver, targetSpace.ID, destination)
+	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "节点同步来源项目", SpaceID: sourceSpace.ID}, originRelease.Revision)
+	must(t, err)
+	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "节点同步接收项目", SpaceID: targetSpace.ID}, targetRelease.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "viewer")
+	must(t, err)
+	// An endpoint's definition revision is its project's configuration revision.
+	sourceConfig, err := repo.Config(ctx, sender, sourceProject.ID)
+	must(t, err)
+	targetConfig, err := repo.Config(ctx, receiver, targetProject.ID)
+	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, sender, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
 		Name: "交付节点同步", ReverseName: "接收节点更新",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: targetSpace.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: sourceProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: targetSpace.ID, ProjectID: targetProject.ID, TypeID: "delivery", WorkflowIDs: []string{"delivery-flow"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, receiver, targetSpace.ID, relation.ID, relation.Revision)
@@ -93,16 +104,16 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	assertNodeIDs(initial.TargetNodes, "build", "intake", "quick", "ship", "verify")
 	originView := state(sender, sourceSpace.ID, forward)
 	assertNodeIDs(originView.SourceNodes, "build", "intake", "quick")
-	if initial.DefinitionRevision != targetRelease.Revision || originView.DefinitionRevision != originRelease.Revision {
+	if initial.DefinitionRevision != targetConfig.Revision || originView.DefinitionRevision != sourceConfig.Revision {
 		t.Fatalf("definition revision must describe the viewer's local endpoint: sender=%+v receiver=%+v", originView, initial)
 	}
-	grant := store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: originRelease.Revision, Nodes: []store.CrossSpaceNodeSyncGrantNode{
+	grant := store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []store.CrossSpaceNodeSyncGrantNode{
 		grantNode("intake", false), grantNode("build", true),
 	}}
 	_, err = repo.SetCrossSpaceNodeSyncGrant(ctx, receiver, targetSpace.ID, relation.ID, forward, grant)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_node_sync_side_forbidden")
 	_, err = repo.SetCrossSpaceNodeSyncGrant(ctx, sender, sourceSpace.ID, relation.ID, forward, store.CrossSpaceNodeSyncGrantInput{
-		Enabled: true, ExpectedDefinitionRevision: originRelease.Revision, Nodes: []store.CrossSpaceNodeSyncGrantNode{grantNode("verify", false)},
+		Enabled: true, ExpectedDefinitionRevision: sourceConfig.Revision, Nodes: []store.CrossSpaceNodeSyncGrantNode{grantNode("verify", false)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_node_sync_grant")
 	granted, err := repo.SetCrossSpaceNodeSyncGrant(ctx, sender, sourceSpace.ID, relation.ID, forward, grant)
@@ -117,7 +128,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("direction or per-node schedule consent lost: %+v", incoming)
 	}
 	reverseGrant, err := repo.SetCrossSpaceNodeSyncGrant(ctx, receiver, targetSpace.ID, relation.ID, reverse,
-		store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetRelease.Revision,
+		store.CrossSpaceNodeSyncGrantInput{Enabled: true, ExpectedDefinitionRevision: targetConfig.Revision,
 			Nodes: []store.CrossSpaceNodeSyncGrantNode{grantNode("quick", false)}})
 	must(t, err)
 	grant.ExpectedRevision = granted.Grant.Revision
@@ -133,7 +144,7 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	withSchedule := store.CrossSpaceNodeSyncRule{Name: "接收负责人及排期", Mode: store.CrossSpaceNodeSyncAssigneesAndSchedule,
 		Source: node("build"), Target: node("build")}
 	input := store.CrossSpaceNodeSyncRulesInput{ExpectedGrantRevision: granted.Grant.Revision,
-		ExpectedDefinitionRevision: targetRelease.Revision, Enabled: true}
+		ExpectedDefinitionRevision: targetConfig.Revision, Enabled: true}
 	input.Rules = []store.CrossSpaceNodeSyncRule{onlyPeople}
 	_, err = repo.SetCrossSpaceNodeSyncRules(ctx, sender, sourceSpace.ID, relation.ID, forward, input)
 	requireDomainError(t, err, http.StatusForbidden, "cross_space_node_sync_side_forbidden")
@@ -225,24 +236,24 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("reconfirming consent lost existing rule IDs or mappings: %+v", confirmed)
 	}
 
-	draft, err := repo.SpaceDraft(ctx, sender, sourceSpace.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "受理源单"
-	publishAccessPolicyRelease(t, repo, sender, sourceSpace.ID, draft)
+	publishToProject(t, repo, sender, sourceProject, draft)
 	if renamed := state(receiver, targetSpace.ID, forward); !renamed.Effective || !renamed.Grant.Current {
 		t.Fatalf("non-structural node rename invalidated consent: %+v", renamed)
 	}
 	grant.ExpectedRevision = regranted.Grant.Revision
 	_, err = repo.SetCrossSpaceNodeSyncGrant(ctx, sender, sourceSpace.ID, relation.ID, forward, grant)
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_node_sync_definition_revision")
-	draft, err = repo.SpaceDraft(ctx, receiver, targetSpace.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, receiver, targetSpace.ID)
 	must(t, err)
 	for i := range draft.Roles {
 		if draft.Roles[i].ID == "qa" {
 			draft.Roles[i].Multiple = false
 		}
 	}
-	updatedTargetRelease := publishAccessPolicyRelease(t, repo, receiver, targetSpace.ID, draft)
+	updatedTargetRelease := publishToProject(t, repo, receiver, targetProject, draft)
 	if revised := state(receiver, targetSpace.ID, forward); revised.Effective || !revised.Grant.Current || len(revised.Rule.Rules) != 2 {
 		t.Fatalf("target role cardinality changed without requiring a new receiver decision: %+v", revised)
 	}
@@ -265,20 +276,20 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 			t.Fatalf("re-pinning changed rule identity or target: %+v", repinned.Rule.Rules)
 		}
 	}
-	draft, err = repo.SpaceDraft(ctx, receiver, targetSpace.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, receiver, targetSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].RoleIDs = []string{"lead"}
 	draft.Workflows[0].NodeFlow.Nodes[1].Restricted = true
-	publishAccessPolicyRelease(t, repo, receiver, targetSpace.ID, draft)
+	publishToProject(t, repo, receiver, targetProject, draft)
 	changedTarget := state(receiver, targetSpace.ID, forward)
 	if changedTarget.Effective || !changedTarget.Grant.Current {
 		t.Fatalf("obsolete target rules stayed effective or invalidated source consent: %+v", changedTarget)
 	}
-	draft, err = repo.SpaceDraft(ctx, sender, sourceSpace.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[1].AssigneeMode = store.NodeAssigneeModeDirect
 	draft.Workflows[0].NodeFlow.Nodes[1].RoleIDs = nil
-	updatedOriginRelease := publishAccessPolicyRelease(t, repo, sender, sourceSpace.ID, draft)
+	updatedOriginRelease := publishToProject(t, repo, sender, sourceProject, draft)
 	if revised := state(receiver, targetSpace.ID, forward); revised.Grant.Current || revised.Effective ||
 		len(revised.SourceNodes)+len(revised.Rule.Rules) != 0 {
 		t.Fatalf("same-ID source assignment mode change retained old consent: %+v", revised)
@@ -291,10 +302,10 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	if !revisedGrant.Grant.Current || revisedGrant.Grant.Revision != regranted.Grant.Revision+1 {
 		t.Fatalf("new source grant did not pin the revised mode: %+v", revisedGrant)
 	}
-	draft, err = repo.SpaceDraft(ctx, sender, sourceSpace.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, sender, sourceSpace.ID)
 	must(t, err)
 	draft.Types[0].Disabled = true
-	publishAccessPolicyRelease(t, repo, sender, sourceSpace.ID, draft)
+	publishToProject(t, repo, sender, sourceProject, draft)
 	if disabled := state(receiver, targetSpace.ID, forward); disabled.Effective || disabled.Grant.Current ||
 		len(disabled.SourceNodes)+len(disabled.Grant.Nodes)+len(disabled.Rule.Rules) != 0 {
 		t.Fatalf("disabled origin type exposed obsolete node consent: %+v", disabled)
@@ -306,11 +317,11 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	var audited, unsafe, outbox, jobs int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (
 		WHERE details ?| ARRAY['nodes','rules','sourceNodes','targetNodes','workflowId','nodeId','targetRoleId','includeSchedule','mode'])
-		FROM space_config_audit_events WHERE tenant_id=$1 AND details->>'relationId'=$2
-		AND event_type IN ('space.cross_space_node_sync_grant_updated','space.cross_space_node_sync_rules_updated')`,
+		FROM audit_events WHERE tenant_id=$1 AND details->>'relationId'=$2
+		AND event_type IN ('project.cross_space_node_sync_grant_updated','project.cross_space_node_sync_rules_updated')`,
 		sender.TenantID, relation.ID).Scan(&audited, &unsafe))
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE customer_visible)
-		FROM event_outbox WHERE tenant_id=$1 AND event_type LIKE 'space.cross_space_node_sync_%'`,
+		FROM event_outbox WHERE tenant_id=$1 AND event_type LIKE 'project.cross_space_node_sync_%'`,
 		sender.TenantID).Scan(&outbox))
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM cross_space_sync_jobs WHERE tenant_id=$1 AND relation_id=$2`,
 		sender.TenantID, relation.ID).Scan(&jobs))

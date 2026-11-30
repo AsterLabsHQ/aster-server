@@ -129,7 +129,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		{ID: "global-access", Key: "global-access", Name: "租户权限组工作项", ReadGroupIDs: []string{globalGroup.ID}},
 	}, Fields: []store.SpaceField{{ID: "private", Key: "private", Name: "审核说明", Kind: "text"}}}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "部门继承实际权限", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部门继承实际权限", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, subject := range []store.Principal{inherited, explicit} {
 		_, err := repo.SetProjectMember(ctx, owner, project.ID, subject.MemberID, "editor")

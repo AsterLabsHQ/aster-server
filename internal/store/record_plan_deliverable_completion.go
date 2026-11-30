@@ -88,15 +88,15 @@ func checkTaskPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantI
 	if err != nil {
 		return automationCause{}, err
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, tenantID, projectID, configRevision)
-	if err != nil || release == nil {
+	definition, err := loadProjectDefinition(ctx, tx, tenantID, projectID, configRevision)
+	if err != nil {
 		return automationCause{}, err
 	}
-	index := slices.IndexFunc(release.Configuration.Types, func(kind SpaceType) bool { return kind.ID == source.TypeID })
+	index := slices.IndexFunc(definition.Types, func(kind SpaceType) bool { return kind.ID == source.TypeID })
 	if index < 0 {
 		return automationCause{}, nil
 	}
-	return checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, "", release.Configuration.Types[index].PlanDeliverables, plannedCategories, collectCause)
+	return checkPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, source, "", definition.Types[index].PlanDeliverables, plannedCategories, collectCause)
 }
 
 // Evaluate the pinned prerequisites even if the acting member cannot read a

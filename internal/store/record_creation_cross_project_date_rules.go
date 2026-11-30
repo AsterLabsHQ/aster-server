@@ -33,15 +33,15 @@ func (s *Store) planCreateRecordDateRules(ctx context.Context, actor Principal, 
 	if err != nil || revision == 0 {
 		return createRecordDateRulePlan{err: err}
 	}
-	release, err := loadAdoptedSpaceRelease(ctx, tx, actor.TenantID, projectID, revision)
-	if err != nil || release == nil {
-		return createRecordDateRulePlan{err: err}
-	}
-	kind, err := configuredSpaceType(release.Configuration, input.TypeID)
+	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	values, err := recordDefaults(input.Values, release.Configuration, kind)
+	kind, err := configuredSpaceType(definition, input.TypeID)
+	if err != nil {
+		return createRecordDateRulePlan{err: err}
+	}
+	values, err := recordDefaults(input.Values, definition, kind)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
@@ -50,7 +50,7 @@ func (s *Store) planCreateRecordDateRules(ctx context.Context, actor Principal, 
 		return createRecordDateRulePlan{err: err}
 	}
 	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, values, selection.routingKey)
-	workflow := slices.IndexFunc(release.Configuration.Workflows, func(workflow SpaceWorkflow) bool {
+	workflow := slices.IndexFunc(definition.Workflows, func(workflow SpaceWorkflow) bool {
 		return workflow.ID == workflowID && workflow.NodeFlow != nil && len(workflow.NodeFlow.CrossProjectDateRulePresets) != 0
 	})
 	if workflow == -1 {

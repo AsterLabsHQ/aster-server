@@ -47,8 +47,8 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	graph.Nodes[4].AssigneeMode, graph.Nodes[4].RoleIDs = store.NodeAssigneeModeDirect, nil
 	graph.Nodes[4].AssigneeDefaults = &store.NodeAssigneeDefaults{Mode: store.NodeAssigneeDefaultsFirstMatch, Fallback: &store.NodeAssigneeDefaultSource{BindingKey: "normal"}}
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, config)
-	projectInput := store.CreateProjectInput{Name: "默认负责人项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision}
-	preview, err := repo.PreviewProjectCreation(ctx, owner, projectInput)
+	projectInput := definitionProjectInput(t, repo, owner, "默认负责人项目", space.ID, release.Revision)
+	preview, err := previewProjectInOwnSpace(repo, ctx, owner, projectInput)
 	must(t, err)
 	routing := preview.Dependencies.BusinessLineRouting
 	if !preview.CanCreate || routing == nil || len(routing.Bindings) != 1 || routing.Bindings[0].Key != "shipping" ||
@@ -57,7 +57,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 		t.Fatalf("project preview did not expose node default binding dependencies: %+v", preview.Dependencies)
 	}
 	projectInput.PreviewHash = preview.PreviewHash
-	project, err := repo.CreateProject(ctx, owner, projectInput)
+	project, err := createProjectInOwnSpace(repo, ctx, owner, projectInput)
 	must(t, err)
 	for _, memberID := range []string{"chen", "zhou"} {
 		_, err = repo.SetProjectMember(ctx, owner, project.ID, memberID, "editor")
@@ -68,7 +68,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	projectConfig.TaskTemplates = []store.TaskTemplate{{ID: "delivery-pack", Name: "交付工序", ParentTypeID: "delivery",
 		Items: []store.TaskTemplateItem{{ID: "delivery-task", TypeID: "delivery", Title: "工序交付"}},
 	}}
-	_, err = repo.PublishConfig(ctx, owner, project.ID, projectConfig)
+	_, err = repo.PublishConfig(ctx, owner, project.ID, projectContent(projectConfig))
 	must(t, err)
 	bindings, err := repo.ReplaceProjectRoleDefaultBindings(ctx, owner, project.ID, store.ReplaceProjectRoleDefaultBindingsInput{
 		Bindings: []store.ProjectRoleDefaultBinding{

@@ -44,7 +44,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *store.
 			Fields: []store.SpaceFormField{{FieldID: "note"}}}},
 	}
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		SpaceID: space.ID, Name: "资产工序模板", DraftOnly: true, IndependentDefinitions: true,
+		SpaceID: space.ID, Name: "资产工序模板", DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.TemplateDraft(ctx, admin, template.ID)

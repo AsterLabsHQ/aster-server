@@ -51,7 +51,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		{ID: "standard-qa", RoleID: "qa", BindingKey: "standard-team"},
 	}
 	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{
-		SpaceID: source.ID, Name: "按业务线复用的模板", IndependentDefinitions: true, DraftOnly: true,
+		SpaceID: source.ID, Name: "按业务线复用的模板", DraftOnly: true,
 	})
 	must(t, err)
 	draft, err := repo.SaveTemplateDraft(ctx, admin, template.ID, store.SaveProjectTemplateDraftInput{
@@ -67,29 +67,16 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	simulation.BusinessLineID = "team"
 	_, err = repo.SimulateTemplateDraft(ctx, admin, template.ID, simulation)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
-	published, err := repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
+	_, err = repo.PublishTemplateDraft(ctx, admin, template.ID, draft.DraftRevision)
 	must(t, err)
-	targetDraft, err := repo.SpaceDraft(ctx, admin, target.ID)
+	release := publishAccessPolicyRelease(t, repo, admin, target.ID, config)
 	must(t, err)
-	importInput := store.SpaceTemplateImportInput{
-		SourceTemplateID: template.ID, SourceTemplateRevision: published.Revision, ExpectedDraftRevision: targetDraft.Revision,
-		Selections: []store.SpaceDefinitionRef{{Kind: "type", ID: "issue"}},
-	}
-	importPreview, err := repo.PreviewSpaceTemplateImport(ctx, admin, target.ID, importInput)
-	must(t, err)
-	if !importPreview.CanImport {
-		t.Fatalf("portable routing rules prevented reuse of type: %+v", importPreview)
-	}
-	imported, err := repo.ImportSpaceTemplate(ctx, admin, target.ID, importInput, importPreview.PreviewHash)
-	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, target.ID, imported.Revision)
-	must(t, err)
-	build := store.CreateProjectInput{Name: "采用跨空间规则", SpaceID: target.ID, SpaceReleaseRevision: release.Revision}
-	before, err := repo.PreviewProjectCreation(ctx, admin, build)
+	build := definitionProjectInput(t, repo, admin, "采用跨空间规则", target.ID, release.Revision)
+	before, err := previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := before.Dependencies.BusinessLineRouting; !before.CanCreate || routing == nil ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "incident", BusinessLineIDs: []string{}}}) ||
-		!slices.ContainsFunc(before.Issues, func(issue store.ProjectSpaceReleaseIssue) bool {
+		!slices.ContainsFunc(before.Issues, func(issue store.ConfigurationIssue) bool {
 			return issue.Code == "project_creation_business_line_routing_unmapped"
 		}) {
 		t.Fatalf("preflight did not report the unbound destination alias: %+v", before)
@@ -97,17 +84,17 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 	lines[0].RoutingKey, lines[2].RoutingKey = "incident", "incident"
 	mapped := writeDirectory(target.ID, initialDirectory.Revision, lines)
 	build.PreviewHash = before.PreviewHash
-	_, err = repo.CreateProject(ctx, admin, build)
+	_, err = createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	requireDomainError(t, err, http.StatusConflict, "stale_project_creation_preview")
 	build.PreviewHash = ""
-	after, err := repo.PreviewProjectCreation(ctx, admin, build)
+	after, err := previewProjectInOwnSpace(repo, ctx, admin, build)
 	must(t, err)
 	if routing := after.Dependencies.BusinessLineRouting; !after.CanCreate || routing == nil || routing.DirectoryRevision != mapped.Revision ||
 		!reflect.DeepEqual(routing.Bindings, []store.ProjectCreationRoutingBinding{{Key: "incident", BusinessLineIDs: []string{"alternate", "team"}}}) {
 		t.Fatalf("preflight did not use only effectively active target lines: %+v", after)
 	}
 	build.PreviewHash = after.PreviewHash
-	project, err := repo.CreateProject(ctx, admin, build)
+	project, err := createProjectFromDefinition(ctx, repo, admin, build, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
 	must(t, err)

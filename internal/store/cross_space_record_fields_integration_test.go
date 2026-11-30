@@ -31,7 +31,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		},
 	})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	source, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "跨空间字段来源", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	source, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "跨空间字段来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	target := createLinkTestProject(t, repo, admin, "跨空间字段对端")
 	_, err = repo.SetProjectMember(ctx, admin, source.ID, editor.MemberID, "editor")
@@ -53,8 +53,8 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	max := 1
 	relation, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "需求", SourceMax: &max,
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, admin, target.SpaceID, relation.ID, relation.Revision)
@@ -237,7 +237,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 
 	createOnly, err := repo.CreateCrossSpaceRelation(ctx, admin, source.SpaceID, store.CreateCrossSpaceRelationInput{
 		Name: "提交流程的必填关联", ReverseName: "待处理来源",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, TypeID: "create-only"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "create-only"},
 		Target: relation.Target,
 	})
 	must(t, err)

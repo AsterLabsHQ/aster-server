@@ -19,9 +19,9 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	spaceAdmin := store.Principal{TenantID: owner.TenantID, MemberID: "lin", RequestID: "project-restore-audit"}
 	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "zhou"}
 	foreign := otherTenantAdmin(t, db)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "项目回收待验证", TemplateID: "software"})
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "项目回收待验证", TemplateID: "software"})
 	must(t, err)
-	other, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "另一个回收项目"})
+	other, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "另一个回收项目"})
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, projectAdmin.MemberID, "admin")
 	must(t, err)
@@ -58,7 +58,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 		IF NEW.event_type='space.project_deleted' THEN RAISE EXCEPTION 'simulated space outbox failure'; END IF;
 		RETURN NEW;
 	END $$;
-	CREATE TRIGGER fail_project_recycle_space_event BEFORE INSERT ON space_config_outbox
+	CREATE TRIGGER fail_project_recycle_space_event BEFORE INSERT ON space_event_outbox
 	FOR EACH ROW EXECUTE FUNCTION fail_project_recycle_space_event()`)
 	must(t, err)
 	if _, err := repo.DeleteProject(ctx, projectAdmin, project.ID, 1); err == nil {
@@ -77,7 +77,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if auditCount != 0 || deliveryCount != 0 {
 		t.Fatalf("failed deletion leaked project audit/outbox writes: %d, %d", auditCount, deliveryCount)
 	}
-	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_project_recycle_space_event ON space_config_outbox`)
+	_, err = db.ExecContext(ctx, `DROP TRIGGER fail_project_recycle_space_event ON space_event_outbox`)
 	must(t, err)
 
 	deleted, err := repo.DeleteProject(ctx, projectAdmin, project.ID, 1)
@@ -92,7 +92,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	if metadata.Revision != deleted.Revision || metadata.DeletedAt == nil || !metadata.DeletedAt.Equal(*deleted.DeletedAt) {
 		t.Fatalf("home-space administrator could not obtain recycle lifecycle revision: %+v", metadata)
 	}
-	spaceAudit, err := repo.SpaceConfigurationAudit(ctx, spaceAdmin, project.SpaceID, store.SpaceConfigurationAuditQuery{EventType: "space.project_deleted"})
+	spaceAudit, err := repo.SpaceAudit(ctx, spaceAdmin, project.SpaceID, store.SpaceAuditQuery{EventType: "space.project_deleted"})
 	must(t, err)
 	if len(spaceAudit.Items) != 1 || spaceAudit.Items[0].Actor.MemberID != projectAdmin.MemberID || spaceAudit.Items[0].Resource == nil ||
 		spaceAudit.Items[0].Resource.ID != project.ID || spaceAudit.Items[0].Resource.Revision != deleted.Revision {
@@ -144,8 +144,8 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 		must(t, db.QueryRowContext(ctx, `SELECT
 			(SELECT count(*) FROM audit_events WHERE (tenant_id, project_id, event_type, actor_member_id, request_id, resource_revision)=($1,$2,$4,$6,$7,$8)),
 			(SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id, event_type)=($1,$2,$4) AND NOT customer_visible),
-			(SELECT count(*) FROM space_config_audit_events WHERE (tenant_id, space_id, event_type, actor_member_id, request_id, resource_revision)=($1,$3,$5,$6,$7,$8)),
-			(SELECT count(*) FROM space_config_outbox WHERE (tenant_id, space_id, event_type)=($1,$3,$5))`, owner.TenantID, project.ID,
+			(SELECT count(*) FROM space_audit_events WHERE (tenant_id, space_id, event_type, actor_member_id, request_id, resource_revision)=($1,$3,$5,$6,$7,$8)),
+			(SELECT count(*) FROM space_event_outbox WHERE (tenant_id, space_id, event_type)=($1,$3,$5))`, owner.TenantID, project.ID,
 			project.SpaceID, projectEvent, spaceEvent, entry.who.MemberID, entry.who.RequestID, entry.rev).
 			Scan(&projectAudit, &projectOutbox, &spaceAudit, &spaceOutbox))
 		if projectAudit != 1 || projectOutbox != 1 || spaceAudit != 1 || spaceOutbox != 1 {

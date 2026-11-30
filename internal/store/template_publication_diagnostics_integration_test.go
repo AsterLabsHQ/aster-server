@@ -18,7 +18,7 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, owner, "测试多项模板依赖")
 	must(t, err)
 	template, err := repo.CreateTemplate(ctx, owner, store.CreateTemplateInput{
-		Name: "产品交付模板", SpaceID: space.ID, DraftOnly: true, IndependentDefinitions: true,
+		Name: "产品交付模板", SpaceID: space.ID, DraftOnly: true,
 	})
 	must(t, err)
 	definitions := sampleSpaceConfiguration()
@@ -88,8 +88,8 @@ func TestTemplatePublicationDiagnosticsOnPostgres(t *testing.T) {
 	var releases, audits, events int
 	must(t, db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM project_template_revisions WHERE tenant_id=$1 AND template_id=$2),
-		(SELECT count(*) FROM space_config_audit_events WHERE tenant_id=$1 AND space_id=$3),
-		(SELECT count(*) FROM space_config_outbox WHERE tenant_id=$1 AND space_id=$3)`, owner.TenantID, template.ID, space.ID).
+		(SELECT count(*) FROM space_audit_events WHERE tenant_id=$1 AND space_id=$3),
+		(SELECT count(*) FROM space_event_outbox WHERE tenant_id=$1 AND space_id=$3)`, owner.TenantID, template.ID, space.ID).
 		Scan(&releases, &audits, &events))
 	if releases != 0 || audits != 0 || events != 0 {
 		t.Fatalf("validation or rejected publication wrote releases (%d), audit (%d), or events (%d)", releases, audits, events)

@@ -393,11 +393,11 @@ func createApplicationNodeProject(t *testing.T, repo *store.Store, owner store.P
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Types = append(config.Types, store.SpaceType{ID: "app-task", Key: "app-task", Name: "计划任务", IsTask: true})
-	draft, err := repo.SaveSpaceDraft(ctx, owner, space.ID, config)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, owner, space.ID, config)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, owner, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, owner, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: name, SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "人类成员创建的工作项", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},

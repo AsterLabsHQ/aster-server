@@ -89,7 +89,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SpaceDepartmentGrants(ctx, member, space.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.SpaceDraft(ctx, member, space.ID)
+	_, err = repo.SpaceAudit(ctx, member, space.ID, store.SpaceAuditQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	userGroups, err := repo.SpaceUserGroups(ctx, admin, space.ID)
 	must(t, err)
@@ -109,11 +109,11 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 		{ID: "public-ticket", Key: "public-ticket", Name: "项目普通任务"},
 		{ID: "restricted-ticket", Key: "restricted-ticket", Name: "审核任务", ReadGroupIDs: []string{group.ID}},
 	}})
-	template, err := repo.CreateTemplate(ctx, admin, store.CreateTemplateInput{SpaceID: space.ID, SpaceReleaseRevision: release.Revision, Name: "部门空间模板"})
+	template, err := createTemplateFromDefinition(ctx, repo, admin, store.CreateTemplateInput{SpaceID: space.ID, Name: "部门空间模板"}, release.Revision)
 	must(t, err)
 	_, err = repo.TemplateRelease(ctx, member, template.ID, template.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "部门授权与项目边界", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "部门授权与项目边界", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.Workspace(ctx, member, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
@@ -139,7 +139,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 	if roleOf(admin) != "member" || roleOf(member) != "" {
 		t.Fatal("directory move failed to revoke inherited roles while preserving the direct member")
 	}
-	_, err = repo.SpaceDraft(ctx, admin, space.ID)
+	_, err = repo.SpaceAudit(ctx, admin, space.ID, store.SpaceAuditQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	_, err = repo.TemplateRelease(ctx, member, template.ID, template.Revision)
 	requireStatus(t, err, http.StatusNotFound)
@@ -184,7 +184,7 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 		t.Fatalf("clearing the grants did not preserve personal space permissions: %+v", cleared)
 	}
 	var audits int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_audit_events
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events
 		WHERE (tenant_id,space_id,event_type)=($1,$2,'space.system_department_grants_updated')`, owner.TenantID, space.ID).Scan(&audits))
 	if audits != 2 {
 		t.Fatalf("expected audits only for the two committed grant changes, got %d", audits)

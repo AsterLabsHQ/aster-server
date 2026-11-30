@@ -16,11 +16,11 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	space, err := repo.CreateSpace(ctx, actor, "工作项运行空间")
 	must(t, err)
 	config := recordFlowTestConfiguration()
-	draft, err := repo.SaveSpaceDraft(ctx, actor, space.ID, config)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, config)
 	must(t, err)
-	v1, err := repo.PublishSpaceDraft(ctx, actor, space.ID, draft.Revision)
+	v1, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{Name: "采用流程项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{Name: "采用流程项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	qa := store.Principal{TenantID: actor.TenantID, MemberID: "zhou", RequestID: "qa-transition"}
 	editor := store.Principal{TenantID: actor.TenantID, MemberID: "chen"}
@@ -28,17 +28,11 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 		_, err = repo.SetProjectMember(ctx, actor, project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	_, err = repo.SpaceRelease(ctx, qa, space.ID, v1.Revision)
-	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 	view, err := repo.Workspace(ctx, qa, project.ID)
 	must(t, err)
-	if view.SpaceRelease == nil || view.SpaceRelease.Revision != v1.Revision || len(view.SpaceRelease.Configuration.Fields) != 7 ||
-		len(view.SpaceRelease.Configuration.Roles) != 2 || len(view.SpaceRelease.Configuration.Workflows) != 3 || len(view.SpaceRelease.Configuration.Forms) != 1 {
-		t.Fatalf("workspace lost runtime definitions or returned unbound space data: %+v", view.SpaceRelease)
-	}
 	createForm, err := repo.CreateRecordForm(ctx, editor, project.ID, "issue")
 	must(t, err)
-	if createForm.SpaceReleaseRevision != v1.Revision || createForm.ConfigRevision != 1 ||
+	if createForm.ConfigRevision != 1 ||
 		createForm.DefaultWorkflowID != "ordinary" || len(createForm.Workflows) != 2 ||
 		createForm.Workflows[0].ID != "ordinary" || createForm.Workflows[1].ID != "hotfix" ||
 		createForm.Workflows[0].Name == "" || createForm.Workflows[1].Name == "" || createForm.CanAssignRoles {
@@ -68,7 +62,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_member")
 	first, err := repo.CreateRecord(ctx, actor, project.ID, input, "flow-hotfix")
 	must(t, err)
-	if first.WorkflowID != "hotfix" || first.Status != "triage" || first.SpaceReleaseRevision != v1.Revision ||
+	if first.WorkflowID != "hotfix" || first.Status != "triage" ||
 		string(first.Values["switch"]) != "false" || string(first.Values["effort"]) != "0" || first.Values["memo"] != nil ||
 		string(first.Values["severity"]) != `"high"` || len(first.FlowTransitions) != 1 || first.FlowTransitions[0].Form == nil ||
 		len(first.RoleDefinitions) != 2 || !slices.Equal(first.RoleAssignments["qa"], []string{qa.MemberID}) {
@@ -76,14 +70,14 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	}
 	detailForm, err := repo.RecordDetailForm(ctx, actor, project.ID, first.ID)
 	must(t, err)
-	if len(detailForm.Workflows) != 0 || detailForm.DefaultWorkflowID != "" || detailForm.SpaceReleaseRevision != 0 {
+	if len(detailForm.Workflows) != 0 || detailForm.DefaultWorkflowID != "" {
 		t.Fatalf("detail form exposed creation-only metadata: %+v", detailForm)
 	}
 	withoutWorkflow, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
 		TypeID: "task", Title: "支持成员角色的基础任务", RoleAssignments: map[string][]string{"developer": {qa.MemberID, editor.MemberID}},
 	}, "")
 	must(t, err)
-	if withoutWorkflow.WorkflowID != "" || withoutWorkflow.SpaceReleaseRevision != 1 || withoutWorkflow.Status != "todo" || len(withoutWorkflow.RoleAssignments["developer"]) != 2 {
+	if withoutWorkflow.WorkflowID != "" || withoutWorkflow.Status != "todo" || len(withoutWorkflow.RoleAssignments["developer"]) != 2 {
 		t.Fatalf("type without bound workflow did not retain generic behavior and configured roles: %+v", withoutWorkflow)
 	}
 	revokeItem, err := repo.CreateRecord(ctx, actor, project.ID, input, "flow-revoke")
@@ -109,11 +103,11 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	draft.Fields[5].Kind = "number"
 	draft.Workflows[1].Statuses[1].ID = "accepted-v2"
 	draft.Workflows[1].Transitions[0].To = "accepted-v2"
-	draft, err = repo.SaveSpaceDraft(ctx, actor, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, actor, space.ID, draft)
 	must(t, err)
-	v2, err := repo.PublishSpaceDraft(ctx, actor, space.ID, draft.Revision)
+	v2, err := publishSpaceDefinition(ctx, repo, actor, space.ID, draft.Revision)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, actor, project.ID, 1, v2.Revision)
+	_, err = adoptDefinition(ctx, repo, actor, project.ID, 1, v2.Revision)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: first.Revision,
 		Values: map[string]json.RawMessage{"proof": json.RawMessage(`"cannot use ordinary editing"`)}})
@@ -124,7 +118,7 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 	updated, err := repo.UpdateRecord(ctx, qa, project.ID, first.ID, store.UpdateRecordInput{Revision: numbered.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"proof": json.RawMessage(`"核对通过"`), "handoff": json.RawMessage(`"historical-only review evidence"`)}})
 	must(t, err)
-	if updated.Status != "approved" || updated.SpaceReleaseRevision != v1.Revision || string(updated.Values["proof"]) != `"核对通过"` || string(updated.Values["handoff"]) != "12" {
+	if updated.Status != "approved" || string(updated.Values["proof"]) != `"核对通过"` || string(updated.Values["handoff"]) != "12" {
 		t.Fatalf("history form could not finish without corrupting active field values: %+v", updated)
 	}
 	ordinary, err := repo.UpdateRecord(ctx, editor, project.ID, first.ID, store.UpdateRecordInput{Revision: updated.Revision,
@@ -144,12 +138,12 @@ func exerciseRecordFlow(t *testing.T, db *sql.DB, repo *store.Store, actor store
 
 	newItem, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{TypeID: "issue", Title: "采用新版流程", WorkflowID: "hotfix"}, "")
 	must(t, err)
-	if newItem.SpaceReleaseRevision != v2.Revision || newItem.FlowTransitions[0].To != "accepted-v2" || newItem.FlowTransitions[0].Form.Fields[0].Kind != "number" {
+	if newItem.FlowTransitions[0].To != "accepted-v2" || newItem.FlowTransitions[0].Form.Fields[0].Kind != "number" {
 		t.Fatalf("new record did not pin to the adopted v2 graph: %+v", newItem)
 	}
 	archived, err := repo.SetRecordArchived(ctx, actor, project.ID, first.ID, ordinary.Revision, true)
 	must(t, err)
-	if archived.WorkflowID != "hotfix" || archived.SpaceReleaseRevision != 1 || archived.FlowTransitions[0].Form.Fields[0].ID != "proof" {
+	if archived.WorkflowID != "hotfix" || archived.FlowTransitions[0].Form.Fields[0].ID != "proof" {
 		t.Fatalf("archive changed pinned flow metadata: %+v", archived)
 	}
 	must(t, repo.RemoveProjectMember(ctx, actor, project.ID, qa.MemberID))
@@ -177,11 +171,11 @@ func exerciseTemplateFlowGuards(t *testing.T, repo *store.Store, admin, qa store
 			{ID: "prepare", TypeID: "guarded-task", Title: "先准备"},
 			{ID: "deliver", TypeID: "guarded-task", Title: "再提交", DependsOn: []string{"prepare"}},
 		}}}
-	config, err = repo.PublishConfig(ctx, admin, projectID, config)
+	config, err = repo.PublishConfig(ctx, admin, projectID, projectContent(config))
 	must(t, err)
 	application, err := repo.ApplyTaskTemplate(ctx, qa, projectID, parentID, "guarded-pack", store.ApplyTaskTemplateInput{})
 	must(t, err)
-	if len(application.Items) != 2 || application.Items[1].WorkflowID != "guarded-flow" || application.Items[1].SpaceReleaseRevision != config.SpaceReleaseRevision {
+	if len(application.Items) != 2 || application.Items[1].WorkflowID != "guarded-flow" {
 		t.Fatalf("generated tasks did not use the current adopted definition: %+v", application.Items)
 	}
 	before, after := application.Items[0], application.Items[1]

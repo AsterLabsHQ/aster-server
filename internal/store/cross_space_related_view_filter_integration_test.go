@@ -51,11 +51,11 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	sourceSpace, err := repo.CreateSpace(ctx, admin, "过滤来源")
 	must(t, err)
-	peerSpace, err := repo.CreateSpace(ctx, admin, "两个对端项目定义")
+	peerSpace, err := repo.CreateSpace(ctx, admin, "交付对端空间")
 	must(t, err)
 	createProject := func(name, spaceID string, release int64) store.Project {
 		t.Helper()
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: name, SpaceID: spaceID, SpaceReleaseRevision: release})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: name, SpaceID: spaceID}, release)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 		must(t, err)
@@ -83,16 +83,13 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		}
 	}
 	firstRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition("north", 1))
+	// A relation connects two projects, so every linked delivery lives in the one peer project.
 	north := createProject("北区", peerSpace.ID, firstRelease.Revision)
-	peerDraft, err := repo.SpaceDraft(ctx, admin, peerSpace.ID)
-	must(t, err)
-	secondRelease := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDefinition("south", peerDraft.Revision))
-	south := createProject("南区", peerSpace.ID, secondRelease.Revision)
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	asked, err := repo.CreateCrossSpaceRelation(ctx, admin, sourceSpace.ID, store.CreateCrossSpaceRelationInput{
-		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, TypeID: "request"},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, TypeID: "delivery"},
+		Name: "交付", ReverseName: "来源", Source: store.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "request"},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: peerSpace.ID, ProjectID: north.ID, TypeID: "delivery"},
 	})
 	must(t, err)
 	relation, err := repo.AcceptCrossSpaceRelation(ctx, admin, peerSpace.ID, asked.ID, asked.Revision)
@@ -127,13 +124,13 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	newestHidden := makePeer(north, "north", "不可从私有空值命中", "normal", "", nil, "08")
 	a := makePeer(north, "north", "两个独立来源去重", "rush", "固定", []string{"review", "qa", "qa-secondary"}, "07")
-	b := makePeer(south, "south", "相同标签不同标识", "rush", "固定", []string{"qa", "review", "qa-secondary"}, "06")
+	b := makePeer(north, "north", "相同标签不同标识", "rush", "固定", []string{"qa", "review", "qa-secondary"}, "06")
 	c := makePeer(north, "north", "仅复核来源", "normal", "固定", []string{"review", "qa", "qa-secondary"}, "05")
-	privileged := makePeer(south, "south", "不可从私有不等命中", "hold", "秘密", []string{"review", "qa", "qa-secondary"}, "04")
+	privileged := makePeer(north, "north", "不可从私有不等命中", "hold", "秘密", []string{"review", "qa", "qa-secondary"}, "04")
 	for _, item := range []struct {
 		project store.Project
 		record  store.Record
-	}{{north, newestHidden}, {north, a}, {south, b}, {north, c}, {south, privileged}} {
+	}{{north, newestHidden}, {north, a}, {north, b}, {north, c}, {north, privileged}} {
 		edge, err := repo.CreateCrossSpaceRecordLink(ctx, admin, source.ID, anchor.ID, store.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: item.project.ID, TargetRecordID: item.record.ID,
 		})
@@ -179,7 +176,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	if len(first.Items) != 1 || len(next.Items) != 1 || first.NextCursor == "" || next.NextCursor != "" ||
 		!slices.Contains([]string{a.ID, b.ID}, first.Items[0].Record.ID) || !slices.Contains([]string{a.ID, b.ID}, next.Items[0].Record.ID) ||
 		first.Items[0].Record.ID == next.Items[0].Record.ID {
-		t.Fatalf("scoped link page did not filter both peers before LIMIT: %+v %+v", first, next)
+		t.Fatalf("scoped link page did not filter before LIMIT: %+v %+v", first, next)
 	}
 	if page := scoped("hidden", "", 10); len(page.Items) != 0 {
 		t.Fatalf("a hidden, missing or incompatible field matched a scoped query: %+v", page)
@@ -196,8 +193,8 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	if bytes.Contains(runtime, []byte(`"crossSpaceFilter"`)) {
 		t.Fatalf("member detail form leaked authored filter: %s", runtime)
 	}
-	unlinked := makePeer(south, "south", "允许添加", "rush", "固定", nil, "03")
-	blocked := makePeer(south, "south", "只在直接关系中出现", "hold", "", nil, "02")
+	unlinked := makePeer(north, "north", "允许添加", "rush", "固定", nil, "03")
+	blocked := makePeer(north, "north", "只在直接关系中出现", "hold", "", nil, "02")
 	pick, err := repo.ListCrossSpaceLinkCandidates(ctx, member, source.ID, anchor.ID, store.CrossSpaceCandidateQueryInput{ViewID: viewID, SourceID: "urgent", Limit: 1})
 	must(t, err)
 	if len(pick.Items) != 1 || pick.Items[0].ID != unlinked.ID || pick.NextCursor != "" {
@@ -227,8 +224,9 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(appPage.Items[0].SourceIDs, []string{"urgent", "review"}) {
 		t.Fatalf("app received a row or source derived from an unauthorized peer field: %+v", appPage)
 	}
-	if list := read(app, appPage.NextCursor, 1); len(list.Items) != 1 || list.Items[0].RecordID != c.ID || list.NextCursor != "" {
-		t.Fatalf("app continuation includes rows outside its project grants: %+v", list)
+	if list := read(app, appPage.NextCursor, 10); len(list.Items) != 2 || list.Items[0].RecordID != b.ID || list.Items[1].RecordID != c.ID ||
+		list.NextCursor != "" {
+		t.Fatalf("app continuation did not return the remaining granted rows: %+v", list)
 	}
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, appBinding.Installation.ID, north.ID))
 	_, err = repo.ReadRecordRelatedView(ctx, app, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: appPage.NextCursor})
@@ -238,16 +236,12 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 
 	beforeLabelChange := read(member, "", 1)
-	peerDraft, err = repo.SpaceDraft(ctx, admin, peerSpace.ID)
+	peerDraft, err := spaceDefinitionDraft(ctx, repo, admin, peerSpace.ID)
 	must(t, err)
 	fieldIndex := slices.IndexFunc(peerDraft.Fields, func(field store.SpaceField) bool { return field.Key == priorityKey })
 	optionIndex := slices.IndexFunc(peerDraft.Fields[fieldIndex].Options, func(option store.Option) bool { return option.Label == "加急" })
 	peerDraft.Fields[fieldIndex].Options[optionIndex].Label = "优先处理"
-	renamed := publishAccessPolicyRelease(t, repo, admin, peerSpace.ID, peerDraft)
-	southConfig, err := repo.Config(ctx, admin, south.ID)
-	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, south.ID, southConfig.Revision, renamed.Revision)
-	must(t, err)
+	publishToProject(t, repo, admin, north, peerDraft)
 	_, err = repo.ReadRecordRelatedView(ctx, member, source.ID, anchor.ID, viewID, store.RecordPageQuery{Cursor: beforeLabelChange.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	_, err = repo.ListCrossSpaceRecordLinks(ctx, member, source.ID, anchor.ID,

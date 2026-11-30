@@ -22,7 +22,7 @@ func TestTaskTemplateCreateConditionValidation(t *testing.T) {
 	prop := condition("prop", "class", "prop", 1000)
 	otherParent := condition("other", "class", "character", 1)
 	otherParent.ParentTypeID = "delivery"
-	if err := normalizeTaskTemplates([]TaskTemplate{fallback, character, prop, otherParent}, types, nil, false); err != nil {
+	if err := normalizeTaskTemplates([]TaskTemplate{fallback, character, prop, otherParent}, types, nil); err != nil {
 		t.Fatal(err)
 	}
 	conditionalFallback := prop
@@ -43,18 +43,17 @@ func TestTaskTemplateCreateConditionValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var issue *Error
-			err := normalizeTaskTemplates([]TaskTemplate{fallback, character, test.pack}, types, nil, false)
+			err := normalizeTaskTemplates([]TaskTemplate{fallback, character, test.pack}, types, nil)
 			if !errors.As(err, &issue) || issue.Code != test.code {
 				t.Fatalf("wanted %s, got %v", test.code, err)
 			}
 			var issues []TemplatePublicationLocation
-			collectTemplateTaskIssues([]TaskTemplate{fallback, character, test.pack}, types, nil, nil, false,
-				func(err error, location TemplatePublicationLocation) {
-					if !errors.As(err, &issue) || issue.Code != test.code {
-						t.Fatalf("wanted preflight issue %s, got %v", test.code, err)
-					}
-					issues = append(issues, location)
-				})
+			collectTemplateTaskIssues([]TaskTemplate{fallback, character, test.pack}, types, nil, nil, func(err error, location TemplatePublicationLocation) {
+				if !errors.As(err, &issue) || issue.Code != test.code {
+					t.Fatalf("wanted preflight issue %s, got %v", test.code, err)
+				}
+				issues = append(issues, location)
+			})
 			if len(issues) != 1 || issues[0].Section != "taskTemplates" || issues[0].ID != test.pack.ID {
 				t.Fatalf("wanted location for %s; got %+v", test.pack.ID, issues)
 			}

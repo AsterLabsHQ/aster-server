@@ -63,7 +63,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		},
 	}
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "交付物完成条件项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "交付物完成条件项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, member := range []store.Principal{first, last} {
 		_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
@@ -140,7 +140,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	workspace, err := repo.Workspace(ctx, last, project.ID)
 	must(t, err)
 	assertHiddenPayload(workspace)
-	draft, err := repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	authoring, err := json.Marshal(draft)
 	must(t, err)

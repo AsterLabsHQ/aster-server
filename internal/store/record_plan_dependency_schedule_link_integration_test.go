@@ -17,9 +17,8 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	configuration := nodeFlowConfiguration()
 	configuration.Types = append(configuration.Types, store.SpaceType{ID: "linked-task", Key: "linked-task", Name: "执行任务", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, actor, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, actor, store.CreateProjectInput{
-		Name: "流程和排期独立配置", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, actor, store.CreateProjectInput{
+		Name: "流程和排期独立配置", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	create := func(typ, owner, title string) store.Record {
 		t.Helper()

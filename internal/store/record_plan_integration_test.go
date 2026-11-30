@@ -25,13 +25,12 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 		store.SpaceType{ID: "public-task", Key: "public-task", Name: "协作任务", IsTask: true},
 		store.SpaceType{ID: "private-task", Key: "private-task", Name: "受限任务", IsTask: true, Visibility: "participants"},
 	)
-	draft, err := repo.SaveSpaceDraft(ctx, admin, space.ID, configuration)
+	draft, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, configuration)
 	must(t, err)
-	release, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	release, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "计划查询项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "计划查询项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
 	must(t, err)
@@ -64,14 +63,14 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 	}
 	// Adopt a newer node title; historical work items retain their pinned flow
 	// and its actual attempts.
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
-	draft, err = repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	draft, err = saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
-	newRelease, err := repo.PublishSpaceDraft(ctx, admin, space.ID, draft.Revision)
+	newRelease, err := publishSpaceDefinition(ctx, repo, admin, space.ID, draft.Revision)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, 1, newRelease.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, project.ID, 1, newRelease.Revision)
 	must(t, err)
 	plan, err := repo.RecordPlan(ctx, viewer, project.ID, root.ID)
 	must(t, err)

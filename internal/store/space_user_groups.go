@@ -156,8 +156,8 @@ func appendPermissionGroupChange(ctx context.Context, tx *sql.Tx, actor Principa
 	if before == nil {
 		eventType = "space.user_group_created"
 	}
-	return appendSpaceConfigEvent(ctx, tx, actor, group.SpaceID, eventType,
-		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision}, nil, time.Now().UTC(),
+	return appendSpaceEvent(ctx, tx, actor, group.SpaceID, eventType,
+		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision}, time.Now().UTC(),
 		map[string]any{"groupId": group.ID, "revision": group.Revision},
 		map[string]any{"before": before, "after": group})
 }
@@ -216,7 +216,7 @@ func appendSpaceMembershipChange(ctx context.Context, tx *sql.Tx, actor Principa
 	if role != "" {
 		data["role"] = role
 	}
-	return appendSpaceConfigEvent(ctx, tx, actor, spaceID, "space.membership_updated",
-		eventResource{Type: "space_member", ID: memberID}, nil, time.Now().UTC(), data,
+	return appendSpaceEvent(ctx, tx, actor, spaceID, "space.membership_updated",
+		eventResource{Type: "space_member", ID: memberID}, time.Now().UTC(), data,
 		map[string]any{"memberId": memberID, "action": action, "previousRole": previousRole, "role": role})
 }

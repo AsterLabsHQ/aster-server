@@ -20,9 +20,8 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	_, err = repo.SetSpaceMember(ctx, admin, space.ID, reader.MemberID, "member")
 	must(t, err)
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, nodeFlowConfiguration())
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-		Name: "导航来源", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name: "导航来源", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	defaults := &store.PanoramaWorkloadTimelineDefaults{Scope: "personal"}
 	base := store.PanoramaViewInput{SpaceID: space.ID, Visibility: "shared",
@@ -118,7 +117,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		t.Fatalf("navigation did not reflect the live view: %+v", page.System[1])
 	}
 	var events int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_config_outbox WHERE (tenant_id,space_id)=($1,$2)
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox WHERE (tenant_id,space_id)=($1,$2)
 		AND payload->'resource'->>'id'=$3`, admin.TenantID, space.ID, central.ID).Scan(&events))
 	if events != 3 {
 		t.Fatalf("view create, publish, and rename should each emit one event: %d", events)

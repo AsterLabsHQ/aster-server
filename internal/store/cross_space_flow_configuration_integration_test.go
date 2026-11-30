@@ -43,10 +43,16 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	destination := sampleSpaceConfiguration()
 	destination.Revision = 1
 	targetRelease := publishAccessPolicyRelease(t, repo, receiver, target.ID, destination)
+	sourceProject, err := createProjectFromDefinition(ctx, repo, sender, store.CreateProjectInput{Name: "流程联动来源项目", SpaceID: source.ID}, originRelease.Revision)
+	must(t, err)
+	targetProject, err := createProjectFromDefinition(ctx, repo, receiver, store.CreateProjectInput{Name: "流程联动接收项目", SpaceID: target.ID}, targetRelease.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "editor")
+	must(t, err)
 	relation, err := repo.CreateCrossSpaceRelation(ctx, sender, source.ID, store.CreateCrossSpaceRelationInput{
 		Name: "版本交付联动", ReverseName: "接收交付反馈",
-		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "node-flow"}},
-		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, TypeID: "bug"},
+		Source: store.CrossSpaceRelationEndpoint{SpaceID: source.ID, ProjectID: sourceProject.ID, TypeID: "bug", WorkflowIDs: []string{"regular", "node-flow"}},
+		Target: store.CrossSpaceRelationEndpoint{SpaceID: target.ID, ProjectID: targetProject.ID, TypeID: "bug"},
 	})
 	must(t, err)
 	relation, err = repo.AcceptCrossSpaceRelation(ctx, receiver, target.ID, relation.ID, relation.Revision)
@@ -144,14 +150,8 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 		Mappings: []store.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
 	})
 	must(t, err)
-	sourceProject, err := repo.CreateProject(ctx, sender, store.CreateProjectInput{Name: "流程联动来源项目", SpaceID: source.ID, SpaceReleaseRevision: originRelease.Revision})
-	must(t, err)
-	targetProject, err := repo.CreateProject(ctx, receiver, store.CreateProjectInput{Name: "流程联动接收项目", SpaceID: target.ID, SpaceReleaseRevision: targetRelease.Revision})
-	must(t, err)
 	_, err = repo.ListCrossSpaceFlows(ctx, sender, sourceProject.ID, relation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	_, err = repo.SetProjectMember(ctx, receiver, targetProject.ID, sender.MemberID, "editor")
-	must(t, err)
 	from, err := repo.CreateRecord(ctx, sender, sourceProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "来源缺陷"}, "")
 	must(t, err)
 	to, err := repo.CreateRecord(ctx, receiver, targetProject.ID, store.CreateRecordInput{TypeID: "bug", Title: "目标缺陷"}, "")
@@ -171,14 +171,14 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	}
 	setNodeRestriction := func(nodeID string, restricted bool) {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, sender, source.ID)
+		draft, err := spaceDefinitionDraft(ctx, repo, sender, source.ID)
 		must(t, err)
 		for _, workflow := range draft.Workflows {
 			if workflow.ID == "node-flow" {
 				for i := range workflow.NodeFlow.Nodes {
 					if workflow.NodeFlow.Nodes[i].ID == nodeID {
 						workflow.NodeFlow.Nodes[i].Restricted = restricted
-						publishAccessPolicyRelease(t, repo, sender, source.ID, draft)
+						publishToProject(t, repo, sender, sourceProject, draft)
 						return
 					}
 				}
@@ -213,7 +213,7 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	}
 	var audited, unsafe int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE details ?| ARRAY['workflowIds','sourceWorkflows','targetWorkflows','rules','nodeId'])
-		FROM space_config_audit_events WHERE tenant_id=$1 AND event_type LIKE 'space.cross_space_flow_%' AND details->>'relationId'=$2`,
+		FROM audit_events WHERE tenant_id=$1 AND event_type LIKE 'project.cross_space_flow_%' AND details->>'relationId'=$2`,
 		sender.TenantID, relation.ID).Scan(&audited, &unsafe))
 	if audited != 8 || unsafe != 0 {
 		t.Fatalf("expected redacted two-sided configuration audit, got count=%d unsafe=%d", audited, unsafe)

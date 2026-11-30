@@ -31,9 +31,8 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	})
 	graph.Edges = append(graph.Edges, store.SpaceNodeEdge{From: "review", To: "publish"})
 	release := publishAccessPolicyRelease(t, repo, owner, space.ID, configuration)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{
-		Name: "节点通知配置", SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-	})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{
+		Name: "节点通知配置", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	call := func(actor store.Principal, method, path string, body, output any) {
 		t.Helper()
@@ -209,13 +208,13 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	migrating := create("完成后升级流程版本")
 	act(owner, migrating.ID, "intake", "confirm", "")
 	oldEvent := statusAutomationEventID(t, db, owner, project, read(migrating.ID), completed)
-	draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+	draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 	must(t, err)
 	draft.Workflows[0].NodeFlow.Nodes[0].Name = "新版受理"
 	newRelease := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
 	config, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	config, err = repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, config.Revision, newRelease.Revision)
+	config, err = adoptDefinition(ctx, repo, owner, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
 		RecordID: migrating.ID, ExpectedRevision: read(migrating.ID).Revision, TargetWorkflowID: "delivery-flow",

@@ -51,7 +51,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
 		store.SpaceWorkflowTransition{From: "closed", To: "open", FormID: "verify-second"})
 	first := publishAccessPolicyRelease(t, repo, owner, space.ID, definition)
-	project, err := repo.CreateProject(ctx, owner, store.CreateProjectInput{Name: "带历史定义的项目", SpaceID: space.ID, SpaceReleaseRevision: first.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, owner, store.CreateProjectInput{Name: "带历史定义的项目", SpaceID: space.ID}, first.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, inspector.MemberID, "admin")
 	must(t, err)
@@ -82,11 +82,11 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 	must(t, err)
 	adopt := func(update func(*store.SpaceConfiguration), previous int64) store.ProjectConfig {
 		t.Helper()
-		draft, err := repo.SpaceDraft(ctx, owner, space.ID)
+		draft, err := spaceDefinitionDraft(ctx, repo, owner, space.ID)
 		must(t, err)
 		update(&draft)
 		release := publishAccessPolicyRelease(t, repo, owner, space.ID, draft)
-		config, err := repo.AdoptProjectSpaceRelease(ctx, owner, project.ID, previous, release.Revision)
+		config, err := adoptDefinition(ctx, repo, owner, project.ID, previous, release.Revision)
 		must(t, err)
 		return config
 	}

@@ -20,9 +20,8 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 		space, err := repo.CreateSpace(ctx, admin, name)
 		must(t, err)
 		release := publishAccessPolicyRelease(t, repo, admin, space.ID, store.SpaceConfiguration{Revision: 1, Types: types, Fields: fields})
-		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
-			Name: name, SpaceID: space.ID, SpaceReleaseRevision: release.Revision,
-		})
+		project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name: name, SpaceID: space.ID}, release.Revision)
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
 		must(t, err)
@@ -149,13 +148,13 @@ func TestCrossProjectRecordTypeMappingsOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, noTypeSelector)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
-	draft, err := repo.SpaceDraft(ctx, admin, mapped.SpaceID)
+	draft, err := spaceDefinitionDraft(ctx, repo, admin, mapped.SpaceID)
 	must(t, err)
 	draft.Types = append(draft.Types, store.SpaceType{ID: "later-type", Key: "unknown-target", Name: "补充发布类型"})
 	published := publishAccessPolicyRelease(t, repo, admin, mapped.SpaceID, draft)
 	config, err := repo.Config(ctx, admin, mapped.ID)
 	must(t, err)
-	_, err = repo.AdoptProjectSpaceRelease(ctx, admin, mapped.ID, config.Revision, published.Revision)
+	_, err = adoptDefinition(ctx, repo, admin, mapped.ID, config.Revision, published.Revision)
 	must(t, err)
 	_, err = repo.QueryRecordsAcrossProjects(ctx, member, resume)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

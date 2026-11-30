@@ -24,7 +24,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	flow.PlanDraftPermissions = &store.SpacePlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
 	config.Types = append(config.Types, store.SpaceType{ID: "plan-task", Key: "plan_task", Name: "计划任务", IsTask: true})
 	release := publishAccessPolicyRelease(t, repo, admin, space.ID, config)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "共享计划项目", SpaceID: space.ID, SpaceReleaseRevision: release.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "共享计划项目", SpaceID: space.ID}, release.Revision)
 	must(t, err)
 	for _, actor := range []store.Principal{editor, publisher} {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")

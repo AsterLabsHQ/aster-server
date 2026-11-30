@@ -156,7 +156,7 @@ type taskTemplateCreateRuleKey struct {
 	priority         int
 }
 
-func normalizeTaskTemplates(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, requireExplicitFields bool) error {
+func normalizeTaskTemplates(templates []TaskTemplate, types map[string]Type, relations map[string]Relation) error {
 	if len(templates) > maxTaskTemplates {
 		return invalid("invalid_task_template", "项目最多可设置 40 个任务模板")
 	}
@@ -164,25 +164,17 @@ func normalizeTaskTemplates(templates []TaskTemplate, types map[string]Type, rel
 	createRules := make(map[taskTemplateCreateRuleKey]bool)
 	for i := range templates {
 		template := &templates[i]
-		if requireExplicitFields && (template.ParentWorkflowID != "" || len(template.NodeDependencies) != 0) {
-			return invalidTaskTemplateParentWorkflow()
-		}
 		if err := normalizeTaskTemplateHeader(template, types, ids, createRules); err != nil {
 			return err
 		}
 		items := make(map[string]TaskTemplateItem, len(template.Items))
 		for j := range template.Items {
-			if err := normalizeTaskTemplateItem(&template.Items[j], types, items, requireExplicitFields); err != nil {
+			if err := normalizeTaskTemplateItem(&template.Items[j], types, items); err != nil {
 				return err
 			}
 		}
 		if err := validateTaskTemplateDependencies(items); err != nil {
 			return err
-		}
-		if requireExplicitFields && len(template.ScheduleRules) != 0 {
-			if _, err := validateTaskTemplateNodeDependencies(*template, SpaceType{}, nil); err != nil {
-				return err
-			}
 		}
 		if err := validateTaskTemplateInitialLinks(*template, items, relations); err != nil {
 			return err
@@ -241,11 +233,11 @@ func validateTaskTemplateCreateCondition(template TaskTemplate, condition TaskTe
 	return nil
 }
 
-func normalizeTaskTemplateItem(item *TaskTemplateItem, types map[string]Type, items map[string]TaskTemplateItem, requireExplicitFields bool) error {
-	if item.ResourceID != "" && (requireExplicitFields || !configIdentifier.MatchString(item.ResourceID)) {
+func normalizeTaskTemplateItem(item *TaskTemplateItem, types map[string]Type, items map[string]TaskTemplateItem) error {
+	if item.ResourceID != "" && !configIdentifier.MatchString(item.ResourceID) {
 		return invalid("invalid_task_resource_reference", "子任务工序资源须使用当前业务定义中的有效资源标识")
 	}
-	if item.OwnerNodeID != "" && (requireExplicitFields || !configIdentifier.MatchString(item.OwnerNodeID)) {
+	if item.OwnerNodeID != "" && !configIdentifier.MatchString(item.OwnerNodeID) {
 		return invalidTaskTemplateOwnerNode()
 	}
 	kind := types[item.TypeID]
@@ -266,18 +258,13 @@ func normalizeTaskTemplateItem(item *TaskTemplateItem, types map[string]Type, it
 	if item.DurationWorkdays != nil && (*item.DurationWorkdays < 1 || *item.DurationWorkdays > 366) {
 		return invalid("invalid_task_template_duration", "基准工期须为 1 至 366 个工作日")
 	}
-	if item.AssigneeRoleID != "" && (requireExplicitFields || !configIdentifier.MatchString(item.AssigneeRoleID)) {
+	if item.AssigneeRoleID != "" && !configIdentifier.MatchString(item.AssigneeRoleID) {
 		return invalidTaskTemplateAssigneeRole()
 	}
-	if item.WorkflowID != "" && (requireExplicitFields || !configIdentifier.MatchString(item.WorkflowID)) {
+	if item.WorkflowID != "" && !configIdentifier.MatchString(item.WorkflowID) {
 		return invalidTaskTemplateWorkflow()
 	}
-	if item.WorkflowID == "" && requireExplicitFields {
-		if err := validateTaskTemplateInitialStatus(*item, kind.Workflow.Statuses, kind.Workflow.InitialStatusID); err != nil {
-			return err
-		}
-	}
-	if err := validateTaskTemplateValues(kind, *item, requireExplicitFields); err != nil {
+	if err := validateTaskTemplateValues(kind, *item); err != nil {
 		return err
 	}
 	items[item.ID] = *item
@@ -299,7 +286,7 @@ func validateTaskTemplateInitialStatus(item TaskTemplateItem, statuses []Workflo
 	return nil
 }
 
-func validateTaskTemplateValues(kind Type, item TaskTemplateItem, requireExplicitFields bool) error {
+func validateTaskTemplateValues(kind Type, item TaskTemplateItem) error {
 	fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
 	inputs := make(map[string]bool, len(item.InputFieldIDs))
 	for _, id := range item.InputFieldIDs {
@@ -310,11 +297,6 @@ func validateTaskTemplateValues(kind Type, item TaskTemplateItem, requireExplici
 			return invalid("invalid_task_template_input_fields", "可填写字段须属于所选子任务类型且不得重复")
 		}
 		inputs[id] = true
-	}
-	for _, field := range kind.Fields {
-		if requireExplicitFields && field.Required && item.Values[field.ID] == nil && !inputs[field.ID] {
-			return invalid("task_template_required_field", "请为模板子任务补齐必填字段")
-		}
 	}
 	for id, raw := range item.Values {
 		field, exists := fields[id]

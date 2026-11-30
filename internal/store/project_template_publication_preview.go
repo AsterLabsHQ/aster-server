@@ -51,12 +51,8 @@ func (s *Store) ValidateTemplateDraftPublication(ctx context.Context, actor Prin
 	if err != nil {
 		return ProjectTemplatePublicationPreview{}, err
 	}
-	var definition *SpaceConfiguration
-	if contents.release != nil {
-		definition = &contents.release.Configuration
-	}
 	result := ProjectTemplatePublicationPreview{DraftRevision: draft.DraftRevision, CanPublish: true,
-		Issues: []TemplatePublicationIssue{}, Summary: summarizeTemplateConfiguration(contents.config, definition, len(contents.views))}
+		Issues: []TemplatePublicationIssue{}, Summary: summarizeTemplateConfiguration(contents.config, &contents.definition, len(contents.views))}
 	if err := validateProjectTemplatePublication(ctx, tx, actor.TenantID, draft, &contents); err != nil {
 		issue, ok := templatePublicationProblem(err)
 		if !ok {
@@ -84,7 +80,7 @@ func explainTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string
 	}
 	// Publication normalization can mutate the decoded configuration. Diagnose the
 	// saved snapshot so locations and messages still refer to the original inputs.
-	contents, err := decodeProjectTemplateSnapshot(ctx, tx, tenantID, draft.SpaceID, draft.SpaceReleaseRevision, draft.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	if err != nil {
 		return nil, false, err
 	}
@@ -132,10 +128,8 @@ func explainTemplatePublication(ctx context.Context, tx *sql.Tx, tenantID string
 		issues = append(issues, detail)
 		seen[key] = true
 	}
-	if contents.independent {
-		if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, draft.SpaceID, contents.release.Configuration, add); err != nil {
-			return nil, false, err
-		}
+	if err := collectSpaceTemplatePublicationIssues(ctx, tx, tenantID, draft.SpaceID, contents.definition, add); err != nil {
+		return nil, false, err
 	}
 	if err := collectProjectTemplateSectionIssues(ctx, tx, tenantID, draft.SpaceID, contents, add); err != nil {
 		return nil, false, err
@@ -166,7 +160,7 @@ func loadProjectTemplatePublicationDraft(ctx context.Context, tx *sql.Tx, actor 
 			return projectTemplateDraftState{}, projectTemplateContents{}, err
 		}
 	}
-	contents, err := decodeProjectTemplateSnapshot(ctx, tx, actor.TenantID, draft.SpaceID, draft.SpaceReleaseRevision, draft.snapshot)
+	contents, err := decodeProjectTemplateSnapshot(draft.snapshot)
 	return draft, contents, err
 }
 

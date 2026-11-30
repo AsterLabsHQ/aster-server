@@ -35,7 +35,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	draft.Workflows[1].Statuses = append(draft.Workflows[1].Statuses, store.WorkflowStatus{ID: "verified", Name: "复核通过", Category: "done"})
 	draft.Workflows[1].Transitions = append(draft.Workflows[1].Transitions, store.SpaceWorkflowTransition{From: "closed", To: "verified"})
 	v1 := publishAccessPolicyRelease(t, repo, admin, space.ID, draft)
-	project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "目录采用项目", SpaceID: space.ID, SpaceReleaseRevision: v1.Revision})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "目录采用项目", SpaceID: space.ID}, v1.Revision)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 	must(t, err)
@@ -47,7 +47,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "schema-secret-field-record",
 		RoleAssignments: map[string][]string{"qa": {member.MemberID}}}, "")
 	must(t, err)
-	otherProject, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{Name: "目录授权范围外"})
+	otherProject, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "目录授权范围外"})
 	must(t, err)
 	blank, err := repo.ProjectRecordSchema(ctx, admin, otherProject.ID)
 	must(t, err)
@@ -126,8 +126,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	assertCatalog(1, false)
 
 	const configPublished = "project.config_published"
-	const releaseAdopted = "project.space_release_adopted"
-	for _, topic := range []struct{ eventType, key string }{{configPublished, "revision"}, {releaseAdopted, "projectRevision"}} {
+	for _, topic := range []struct{ eventType, key string }{{configPublished, "revision"}} {
 		if !slices.ContainsFunc(store.EventCatalog(), func(event store.EventType) bool {
 			return event.Type == topic.eventType && event.SchemaVersion == 1 && event.RequiredScope == store.ApplicationScopeEventsRead &&
 				slices.Equal(event.Fields, []string{topic.key})
@@ -136,7 +135,7 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 		}
 	}
 	input := store.CreateEventSubscriptionInput{InstallationID: credential.Installation.ID, ProjectID: project.ID,
-		EventTypes: []string{configPublished, releaseAdopted}}
+		EventTypes: []string{configPublished}}
 	pull, err := repo.CreateEventSubscription(ctx, app, input)
 	must(t, err)
 	input.EndpointURL = "https://events.example.test/project-schema"
@@ -156,25 +155,25 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 		}
 	}
 	assertEmptyFeed()
-	draft, err = repo.SpaceDraft(ctx, admin, space.ID)
+	draft, err = spaceDefinitionDraft(ctx, repo, admin, space.ID)
 	must(t, err)
 	draft.Fields = append(draft.Fields, store.SpaceField{ID: "review-window", Key: "review-window", Name: "复核日期范围", Kind: "date_range"})
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, store.SpaceFieldBinding{FieldID: "review-window"})
 	draft.Workflows[1].Statuses = append(draft.Workflows[1].Statuses, store.WorkflowStatus{ID: "paused", Name: "已暂停", Category: "in_progress"})
 	draft.Workflows[1].Transitions = append(draft.Workflows[1].Transitions,
 		store.SpaceWorkflowTransition{From: "closed", To: "paused"}, store.SpaceWorkflowTransition{From: "paused", To: "verified"})
-	saved, err := repo.SaveSpaceDraft(ctx, admin, space.ID, draft)
+	saved, err := saveSpaceDefinitionDraft(ctx, repo, admin, space.ID, draft)
 	must(t, err)
 	assertCatalog(1, false)
 	assertEmptyFeed()
-	v2, err := repo.PublishSpaceDraft(ctx, admin, space.ID, saved.Revision)
+	v2, err := publishSpaceDefinition(ctx, repo, admin, space.ID, saved.Revision)
 	must(t, err)
 	assertCatalog(1, false)
 	assertEmptyFeed()
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	config.Modules = []store.Module{{ID: "bugs", TypeID: "bug", Name: "内部模块名"}}
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	// Reproduce a legacy raw-only row inside this subscription's retained interval.
 	changed, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
@@ -188,25 +187,25 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	}
 	otherConfig, err := repo.Config(ctx, admin, otherProject.ID)
 	must(t, err)
-	_, err = repo.PublishConfig(ctx, admin, otherProject.ID, otherConfig)
+	_, err = repo.PublishConfig(ctx, admin, otherProject.ID, projectContent(otherConfig))
 	must(t, err)
 	assertEmptyFeed()
 	config.Modules[0].Name = "新的模块名"
-	config, err = repo.PublishConfig(ctx, admin, project.ID, config)
+	config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
 	must(t, err)
 	assertCatalog(config.Revision, false)
-	adopted, err := repo.AdoptProjectSpaceRelease(ctx, admin, project.ID, config.Revision, v2.Revision)
+	adopted, err := adoptDefinition(ctx, repo, admin, project.ID, config.Revision, v2.Revision)
 	must(t, err)
 	assertCatalog(adopted.Revision, true)
 	page, err := repo.EventSubscriptionEvents(ctx, eventsOnly, pull.ID, store.EventFeedQuery{})
 	must(t, err)
 	if len(page.Items) != 2 || page.HasMore {
-		t.Fatalf("expected only new current project's configuration and adoption events: %+v", page)
+		t.Fatalf("expected only the current project's content and definition publications: %+v", page)
 	}
 	for i, want := range []struct {
 		eventType, key string
 		revision       int64
-	}{{configPublished, "revision", config.Revision}, {releaseAdopted, "projectRevision", adopted.Revision}} {
+	}{{configPublished, "revision", config.Revision}, {configPublished, "revision", adopted.Revision}} {
 		event := page.Items[i]
 		if event.Type != want.eventType || event.ID == "" || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
 			event.Resource != (store.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
@@ -231,16 +230,9 @@ func exerciseProjectRecordSchema(t *testing.T, db *sql.DB, repo *store.Store, ad
 	if job != nil {
 		t.Fatalf("legacy raw-only or other project event escaped into the webhook queue: %+v", job)
 	}
-	var rawScope, publicScope bool
-	must(t, db.QueryRowContext(ctx, `SELECT (payload->'data') ? 'spaceId', (customer_payload->'data') ? 'spaceId'
-		FROM event_outbox WHERE (tenant_id,project_id,event_type)=($1,$2,$3) AND (payload #>> '{resource,revision}')::bigint=$4`,
-		admin.TenantID, project.ID, releaseAdopted, adopted.Revision).Scan(&rawScope, &publicScope))
-	if !rawScope || publicScope {
-		t.Fatalf("internal audit and customer snapshots lost their separate provenance: raw=%v public=%v", rawScope, publicScope)
-	}
 
 	adopted.Modules[0].Name = "撤权前发布"
-	_, err = repo.PublishConfig(ctx, admin, project.ID, adopted)
+	_, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(adopted))
 	must(t, err)
 	job, err = repo.LeaseWebhookDelivery(ctx)
 	must(t, err)
