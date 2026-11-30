@@ -104,7 +104,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	_, err = repo.ArchivedRecords(ctx, store.Principal{TenantID: "another-tenant", MemberID: actor.MemberID}, project.ID, store.RecordPageQuery{})
 	requireLifecycleError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_failed_archived_assignment_cleanup
-		CHECK (event_type <> 'task.assignees_changed') NOT VALID`)
+		CHECK (event_type <> 'work_item.assignees_changed') NOT VALID`)
 	must(t, err)
 	removeErr := repo.RemoveProjectMember(ctx, actor, project.ID, editor.MemberID)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_failed_archived_assignment_cleanup`)
@@ -126,7 +126,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 		WHERE tenant_id = $1 AND project_id = $2 AND (
 			(resource_id = $3 AND event_type = 'work_item.assignees_changed' AND resource_revision = $4
 				AND details = '{"previousAssigneeIds":["chen","zhou"],"assigneeIds":["chen"]}') OR
-			(resource_id = $5 AND event_type = 'task.assignees_changed' AND resource_revision = $6
+			(resource_id = $5 AND event_type = 'work_item.assignees_changed' AND resource_revision = $6
 				AND details = '{"previousAssigneeIds":["zhou"],"assigneeIds":[]}')
 		)`, actor.TenantID, project.ID, asset.ID, archivedAsset.Revision+1, task.ID, archivedTask.Revision+1).Scan(&assignmentEvents))
 	if assignmentEvents != 2 {

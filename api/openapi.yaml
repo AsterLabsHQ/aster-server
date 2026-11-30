@@ -9795,16 +9795,48 @@ components:
     MemberAutomationWorkItemNotification:
       type: object
       additionalProperties: false
-      required: [id, kind, projectId, recordId, message, actionable, createdAt]
+      required: [id, kind, projectId, recordId, content, actionable, createdAt]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         kind: { type: string, const: automation_work_item }
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
-        message: { type: string, minLength: 1, maxLength: 500, description: Plain text from the automation rule. }
+        content: { $ref: '#/components/schemas/NotificationContent' }
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
         readAt: { type: string, format: date-time }
+    NotificationContent:
+      type: object
+      additionalProperties: false
+      required: [title]
+      description: Rendered using the recipient's current permissions. Restricted field values appear as "***".
+      properties:
+        title: { type: string }
+        paragraphs:
+          type: array
+          items: { type: string }
+        fields:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, value]
+            properties:
+              label: { type: string }
+              value: { type: string }
+        link: { $ref: '#/components/schemas/NotificationLink' }
+    NotificationLink:
+      type: object
+      additionalProperties: false
+      required: [projectId, workItemId]
+      dependentRequired:
+        nodeId: [nodeAttempt]
+        nodeAttempt: [nodeId]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        workItemId: { $ref: '#/components/schemas/WorkItemId' }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        nodeAttempt: { type: integer, minimum: 1 }
     MemberNotificationPage:
       type: object
       additionalProperties: false
@@ -10420,6 +10452,21 @@ components:
         - if:
             required: [type]
             properties:
+              type: { const: work_item.assignees_changed }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                required: [revision]
+                properties:
+                  type: { const: work_item }
+              data:
+                type: object
+                maxProperties: 0
+                description: Re-read the work item for its current assignment. Member identifiers are omitted from the event.
+        - if:
+            required: [type]
+            properties:
               type: { const: work_item.node_assignees_changed }
           then:
             properties:
@@ -10929,7 +10976,7 @@ components:
       required: [eventType, typeId]
       properties:
         eventType:
-          enum: [work_item.created, work_item.updated, work_item.status_changed, work_item.node_completed, work_item.date_reached, work_item.dwell_elapsed, automation.collection_scheduled]
+          enum: [work_item.created, work_item.updated, work_item.status_changed, work_item.assignees_changed, work_item.node_activated, work_item.node_completed, work_item.date_reached, work_item.dwell_elapsed, automation.collection_scheduled]
           description: work_item.date_reached, work_item.dwell_elapsed and automation.collection_scheduled are reserved for the automation scheduler.
         typeId: { $ref: '#/components/schemas/Id' }
         fieldId:
@@ -10940,7 +10987,7 @@ components:
           description: Optional destination status selector for work_item.status_changed. Required for a status dwell trigger and identifies a nonterminal status in a status-only workflow.
         nodeId:
           $ref: '#/components/schemas/Id'
-          description: Optional completed node selector for work_item.node_completed. For a node-date or node-dwell trigger, selects one node in workflowId. Omit both nodeId and nodeIds to consider all eligible nodes in that workflow.
+          description: Optional node selector for work_item.node_activated or work_item.node_completed. For a node-date or node-dwell trigger, selects one node in workflowId. Omit both nodeId and nodeIds to consider all eligible nodes in that workflow.
         nodeIds:
           type: array
           minItems: 1
@@ -10950,7 +10997,7 @@ components:
           description: Select specific nodes in workflowId for a node-date or node-dwell trigger. Mutually exclusive with nodeId. Each selected node must belong to that workflow.
         workflowId:
           $ref: '#/components/schemas/Id'
-          description: Optional workflow selector for work_item.node_completed or a status dwell trigger. Required for node-date and node-dwell triggers and identifies a node workflow bound to the trigger work item type.
+          description: Optional workflow selector for work_item.node_activated, work_item.node_completed or a status dwell trigger. Required for node-date and node-dwell triggers and identifies a node workflow bound to the trigger work item type.
         deadline:
           $ref: '#/components/schemas/AutomationDeadline'
           description: Scheduler settings for work_item.date_reached.
@@ -11272,19 +11319,13 @@ components:
           maxProperties: 80
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/NullableFieldValue' }
-        recipient:
-          type: string
-          enum: [record_assignees, node_assignees]
-          description: |
-            Use record_assignees for the current work item assignees who can read
-            the item, including in collection schedules. Use node_assignees for
-            the current assignees of the exact triggering node attempt who can
-            read the item. Node notifications require explicit workflow and node
-            selectors.
-        message:
-          type: string
-          minLength: 1
-          description: Plain text with 1 to 500 characters after trimming leading and trailing whitespace.
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: One selector per kind. Recipients are deduplicated by member and must be active project members who can read the work item. The member who triggered the rule is excluded unless trigger_actor is included.
+          items: { $ref: '#/components/schemas/AutomationNotificationRecipient' }
+        notificationTemplate: { $ref: '#/components/schemas/NotificationTemplate' }
       allOf:
         - if: { properties: { kind: { const: create_record } } }
           then: { required: [typeId, title] }
@@ -11305,24 +11346,99 @@ components:
               anyOf: [{ required: [workflowId] }, { required: [fromStatusId] }, { required: [toStatusId] }]
         - if: { properties: { kind: { const: send_notification } } }
           then:
-            required: [recipient, message]
+            required: [recipients, notificationTemplate]
             not:
               anyOf: [{ required: [typeId] }, { required: [title] }, { required: [values] }]
           else:
             not:
-              anyOf: [{ required: [recipient] }, { required: [message] }]
-    AutomationNotificationTriggerAllowed:
-      if:
-        required: [action]
-        properties:
-          action:
-            required: [kind, recipient]
+              anyOf: [{ required: [recipients] }, { required: [notificationTemplate] }]
+    NotificationTemplate:
+      type: object
+      additionalProperties: false
+      required: [title]
+      description: |
+        Up to 500 Unicode characters across the trimmed title, paragraphs, field
+        labels, and listed field identifiers. A template allows up to 20 total
+        inline references and listed fields. References use {{name}} syntax.
+        Supported names are workItem.title, workItem.number, workItem.type,
+        workItem.status, node, project.name, field.<id>, rule.name, and
+        triggerActor. Referenced fields must belong to the work item type.
+      properties:
+        title: { type: string, minLength: 1 }
+        paragraphs:
+          type: array
+          maxItems: 20
+          items: { type: string }
+        fields:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, fieldId]
             properties:
-              kind: { const: send_notification }
-              recipient: { const: node_assignees }
-      then:
-        properties:
-          trigger: { $ref: '#/components/schemas/AutomationNodeNotificationTrigger' }
+              label: { type: string, minLength: 1 }
+              fieldId: { $ref: '#/components/schemas/Id' }
+    AutomationNotificationRecipient:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          enum: [members, roles, record_assignees, trigger_node_assignees, active_node_assignees, followers, creator, trigger_actor]
+        memberIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+        roleIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+      allOf:
+        - if: { properties: { kind: { const: members } } }
+          then: { required: [memberIds] }
+          else: { not: { required: [memberIds] } }
+        - if: { properties: { kind: { const: roles } } }
+          then: { required: [roleIds] }
+          else: { not: { required: [roleIds] } }
+    AutomationNotificationTriggerAllowed:
+      allOf:
+        - if:
+            required: [action]
+            properties:
+              action:
+                required: [recipients]
+                properties:
+                  recipients:
+                    contains:
+                      required: [kind]
+                      properties:
+                        kind: { const: trigger_node_assignees }
+          then:
+            properties:
+              trigger: { $ref: '#/components/schemas/AutomationNodeNotificationTrigger' }
+        - if:
+            required: [action]
+            properties:
+              action:
+                required: [recipients]
+                properties:
+                  recipients:
+                    contains:
+                      required: [kind]
+                      properties:
+                        kind: { const: trigger_actor }
+          then:
+            properties:
+              trigger:
+                properties:
+                  eventType:
+                    not:
+                      enum: [work_item.created, work_item.date_reached, work_item.dwell_elapsed, automation.collection_scheduled]
     AutomationNodeNotificationTrigger:
       type: object
       required: [workflowId]
@@ -11331,6 +11447,10 @@ components:
           not: { required: [nodeIds] }
           properties:
             eventType: { const: work_item.node_completed }
+        - required: [eventType]
+          not: { required: [nodeIds] }
+          properties:
+            eventType: { const: work_item.node_activated }
         - required: [eventType, deadline]
           oneOf:
             - required: [nodeId]
@@ -11468,7 +11588,7 @@ components:
         sourceRecordId: { $ref: '#/components/schemas/WorkItemId' }
         sourceNodeId:
           $ref: '#/components/schemas/Id'
-          description: Workflow node selected for a resolved node-date or node-dwell trigger, or identified by a node completion event used for a node assignee notification.
+          description: Workflow node selected for a resolved node-date or node-dwell trigger, or identified by a node activation or completion event used by the notification.
         sourceNodeAttempt:
           type: integer
           minimum: 1
@@ -11482,9 +11602,29 @@ components:
           description: UTC time at which the selected status or node dwell began.
         actionKind: { enum: [set_fields, create_record, transition_status, send_notification] }
         status: { enum: [would_apply, skipped, failed] }
+        recipientResolution:
+          type: array
+          items: { $ref: '#/components/schemas/AutomationNotificationRecipientResolution' }
         reasonCode:
           type: string
           description: Includes recurrence_stopped for a stopped recurrence, automation_notification_no_recipients when the action has no eligible recipients, and automation_notification_source_node_mismatch when the referenced node attempt is unavailable for the action.
+    AutomationNotificationRecipientResolution:
+      type: object
+      required: [kind, memberIds, skipped]
+      properties:
+        kind: { type: string }
+        memberIds:
+          type: array
+          description: Eligible IDs from this selector. The same member may appear in more than one selector's resolution.
+          items: { $ref: '#/components/schemas/Id' }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [memberId, reasonCode]
+            properties:
+              memberId: { $ref: '#/components/schemas/Id' }
+              reasonCode: { enum: [trigger_actor_excluded, member_disabled, not_project_member, work_item_not_readable, node_editor_required] }
     AutomationRun:
       type: object
       required: [id, ruleId, ruleRevision, sourceRecordId, status, processedAt]
@@ -11578,7 +11718,10 @@ components:
         actionStatus:
           type: string
           enum: [would_apply, skipped]
-          description: Available for notification actions. A work item with no eligible assignees is skipped.
+          description: Available for notification actions. A work item with no eligible recipients is skipped.
+        recipientResolution:
+          type: array
+          items: { $ref: '#/components/schemas/AutomationNotificationRecipientResolution' }
         reasonCode:
           type: string
           const: automation_notification_no_recipients

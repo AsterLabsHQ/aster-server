@@ -1097,11 +1097,7 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		if err := replaceAssignees(ctx, tx, principal.TenantID, projectID, recordID, result.AssigneeIDs); err != nil {
 			return Record{}, err
 		}
-		eventType := "work_item.assignees_changed"
-		if taskAssigneesChanged {
-			eventType = "task.assignees_changed"
-		}
-		if err := appendEvent(ctx, tx, principal, projectID, eventType, recordResource(result),
+		if err := appendEvent(ctx, tx, principal, projectID, recordAssigneesChangedEvent, recordResource(result),
 			map[string]any{"previousAssigneeIds": before.AssigneeIDs, "assigneeIds": result.AssigneeIDs}); err != nil {
 			return Record{}, err
 		}

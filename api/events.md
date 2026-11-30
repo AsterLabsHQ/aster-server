@@ -35,8 +35,7 @@
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId`、`workflowId`，以及创建或触发变更的工作项修订。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
 | `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null` |
-| `work_item.assignees_changed` | 普通工作项的执行人员集合变化 | `previousAssigneeIds`、`assigneeIds` |
-| `task.assignees_changed` | 已存在任务的执行人员集合变化 | `previousAssigneeIds`、`assigneeIds` |
+| `work_item.assignees_changed` | 已存在工作项或任务的负责人集合变化 | `previousAssigneeIds`、`assigneeIds` 留在内部审计。自动化和公开订阅按工作项可见性处理，公开事件的 `data` 为对象 `{}` |
 | `work_item.linked` | 新增普通业务关系 | `relationId`、`sourceId`、`targetId` |
 | `work_item.unlinked` | 移除普通业务关系 | `relationId`、`sourceId`、`targetId` |
 | `work_item.deleted` | 有删除权限的成员将工作项移入回收站 | `deletedAt`、工作项 ID 与新修订，符合应用可见条件时可订阅 |

@@ -210,13 +210,12 @@ func clearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, principal P
 	type assignmentChange struct {
 		id       string
 		revision int64
-		isTask   bool
 		before   []string
 	}
 	changes, err := queryRows(ctx, tx, func(row scanner) (assignmentChange, error) {
 		var change assignmentChange
 		var members []byte
-		if err := row.Scan(&change.id, &change.revision, &change.isTask, &members); err != nil {
+		if err := row.Scan(&change.id, &change.revision, &members); err != nil {
 			return assignmentChange{}, err
 		}
 		if err := json.Unmarshal(members, &change.before); err != nil {
@@ -224,13 +223,12 @@ func clearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, principal P
 		}
 		return change, nil
 	}, `WITH affected AS (
-		SELECT r.id, t.id IS NOT NULL AS is_task, (
+		SELECT r.id, (
 			SELECT jsonb_agg(m.member_id ORDER BY m.member_id) FROM record_assignees m
 			WHERE (m.tenant_id, m.project_id, m.record_id) = (r.tenant_id, r.project_id, r.id)
 		) AS assignees
 		FROM record_assignees a
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = (a.tenant_id, a.project_id, a.record_id)
-		LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
 		WHERE a.tenant_id = $1 AND a.project_id = $2 AND a.member_id = $3 AND (r.archived_at IS NOT NULL OR r.deleted_at IS NOT NULL)
 	), deleted AS (
 		DELETE FROM record_assignees a USING affected
@@ -240,18 +238,14 @@ func clearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, principal P
 		UPDATE records r SET revision = revision + 1 FROM deleted
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = deleted.record_id RETURNING r.id, r.revision
 	)
-	SELECT revised.id, revised.revision, affected.is_task, affected.assignees
+	SELECT revised.id, revised.revision, affected.assignees
 	FROM revised JOIN affected USING (id) ORDER BY revised.id`, principal.TenantID, projectID, memberID)
 	if err != nil {
 		return err
 	}
 	for _, change := range changes {
-		eventType := "work_item.assignees_changed"
-		if change.isTask {
-			eventType = "task.assignees_changed"
-		}
 		assignees := slices.DeleteFunc(slices.Clone(change.before), func(id string) bool { return id == memberID })
-		if err := appendEvent(ctx, tx, principal, projectID, eventType, recordResource(Record{ID: change.id, Revision: change.revision}),
+		if err := appendEvent(ctx, tx, principal, projectID, recordAssigneesChangedEvent, recordResource(Record{ID: change.id, Revision: change.revision}),
 			map[string][]string{"previousAssigneeIds": change.before, "assigneeIds": assignees}); err != nil {
 			return err
 		}

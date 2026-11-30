@@ -6,7 +6,8 @@ import (
 )
 
 func applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, configRevision int64,
-	source Record, action AutomationAction, notificationOrigin automationNotificationNodeOrigin, dryRun bool) (Record, error) {
+	source Record, action AutomationAction, notificationOrigin automationNotificationNodeOrigin, dryRun bool,
+	recipientPreview *[]AutomationNotificationRecipientResolution) (Record, error) {
 	identity := actor.automation
 	if identity == nil || identity.tx != tx || identity.projectID != projectID ||
 		(!dryRun && (!identity.installationLocked || identity.runID == "")) {
@@ -26,7 +27,7 @@ func applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor Principa
 	case automationTransitionStatus:
 		return applyAutomationStatusTransition(ctx, access, configRevision, source, action, dryRun)
 	case automationSendNotification:
-		return Record{}, applyAutomationNotification(ctx, access, source, action, notificationOrigin, dryRun)
+		return Record{}, applyAutomationNotification(ctx, access, source, action, notificationOrigin, dryRun, recipientPreview)
 	case "set_fields":
 		if len(action.Values) == 0 {
 			return Record{}, invalidAutomationDefinition("设置字段须填写目标字段及值")

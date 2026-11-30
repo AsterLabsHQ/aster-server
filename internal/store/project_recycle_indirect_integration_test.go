@@ -15,18 +15,22 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	source := createLinkTestProject(t, repo, admin, "Active anchor project")
 	target := createLinkTestProject(t, repo, admin, "Recyclable peer project")
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	_, err := repo.SetProjectMember(ctx, admin, target.ID, editor.MemberID, "editor")
+	must(t, err)
 	installation := installStatusAutomationApp(t, repo, admin, target)
-	_, err := repo.PutAutomationRule(ctx, admin, target.ID, "notify-peer", store.AutomationRuleInput{
+	_, err = repo.PutAutomationRule(ctx, admin, target.ID, "notify-peer", store.AutomationRuleInput{
 		Name: "Notify peer assignees", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: "Review peer work"},
+		Action: store.AutomationAction{Kind: "send_notification", Recipients: []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &store.NotificationTemplate{Title: "Review peer work"}},
 	})
 	must(t, err)
 	anchor, err := repo.CreateRecord(ctx, admin, source.ID, store.CreateRecordInput{
 		Title: "Anchor", TypeID: "bug", WorkflowID: "regular",
 	}, "")
 	must(t, err)
-	peer, err := repo.CreateRecord(ctx, admin, target.ID, store.CreateRecordInput{
+	peer, err := repo.CreateRecord(ctx, editor, target.ID, store.CreateRecordInput{
 		Title: "Peer", TypeID: "bug", WorkflowID: "regular", AssigneeIDs: []string{admin.MemberID},
 	}, "")
 	must(t, err)

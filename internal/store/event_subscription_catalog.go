@@ -44,6 +44,7 @@ type SubscriptionEvent struct {
 
 const (
 	recordBusinessLineChangedEvent   = "work_item.business_line_changed"
+	recordAssigneesChangedEvent      = "work_item.assignees_changed"
 	recordRolesChangedEvent          = "work_item.roles_changed"
 	recordRoleAppearanceChangedEvent = "work_item.role_appearance_changed"
 	recordDeletedEvent               = "work_item.deleted"
@@ -57,6 +58,7 @@ var subscriptionEventTypes = map[string]struct {
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
 	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode"}},
 	recordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
+	recordAssigneesChangedEvent:            {"工作项的负责人名单已调整。", []string{}},
 	recordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
 	recordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
 	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
@@ -302,6 +304,9 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	}
 	if event.Type == recordBusinessLineChangedEvent && len(public) != len(definition.fields) {
 		return SubscriptionEvent{}, errors.New("invalid business line change event data")
+	}
+	if event.Type == recordAssigneesChangedEvent && event.Resource.Revision < 1 {
+		return SubscriptionEvent{}, errors.New("invalid assignee change event resource")
 	}
 	if event.Type == recordRolesChangedEvent {
 		var roles []string

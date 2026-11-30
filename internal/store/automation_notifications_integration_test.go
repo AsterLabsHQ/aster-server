@@ -35,7 +35,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	const noticeMessage = "请核对交付材料。"
 	input := store.AutomationRuleInput{Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
-		Action:  store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: "  " + noticeMessage + "  "},
+		Action: store.AutomationAction{Kind: "send_notification",
+			Recipients:           []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &store.NotificationTemplate{Title: "  " + noticeMessage + "  "}},
 	}
 	incompatible := input
 	incompatible.Action.Title = "cannot-mix-action-fields"
@@ -43,8 +45,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	rule, err := repo.PutAutomationRule(ctx, admin, project.ID, ruleID, input)
 	must(t, err)
-	if rule.Action.Message != noticeMessage || rule.Action.Recipient != "record_assignees" {
-		t.Fatalf("rule failed to persist the normalized notification action: %+v", rule.Action)
+	if rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != noticeMessage ||
+		len(rule.Action.Recipients) != 1 || rule.Action.Recipients[0].Kind != "record_assignees" {
+		t.Fatalf("rule failed to persist the notification action: %+v", rule.Action)
 	}
 
 	inbox := func(actor store.Principal) store.MemberNotificationPage {
@@ -142,7 +145,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		}
 		notification := page.Items[0]
 		if notification.Kind != "automation_work_item" || notification.ProjectID != project.ID ||
-			notification.RecordID != source.ID || notification.Message != noticeMessage || notification.Actionable {
+			notification.RecordID != source.ID || notification.Content == nil || notification.Content.Title != noticeMessage || notification.Actionable {
 			t.Fatalf("invalid automation inbox projection: %+v", notification)
 		}
 		body, err := json.Marshal(notification)
@@ -162,7 +165,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	captured, err := repo.TemplateRelease(ctx, admin, template.ID, template.Revision)
 	must(t, err)
 	presets := captured.Configuration.AutomationTemplates
-	if len(presets) != 1 || presets[0].ID != ruleID || presets[0].Action.Message != noticeMessage || presets[0].Action.Recipient != "record_assignees" {
+	if len(presets) != 1 || presets[0].ID != ruleID || presets[0].Action.NotificationTemplate == nil ||
+		presets[0].Action.NotificationTemplate.Title != noticeMessage || len(presets[0].Action.Recipients) != 1 ||
+		presets[0].Action.Recipients[0].Kind != "record_assignees" {
 		t.Fatalf("template capture lost the portable notification action: %+v", presets)
 	}
 	parts := []string{"automationTemplates"}
@@ -177,7 +182,8 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	activated, err := repo.ActivateProjectAutomationTemplate(ctx, admin, reused.ID, ruleID,
 		store.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
 	must(t, err)
-	if activated.Action.Recipient != "record_assignees" || activated.Action.Message != noticeMessage {
+	if len(activated.Action.Recipients) != 1 || activated.Action.Recipients[0].Kind != "record_assignees" ||
+		activated.Action.NotificationTemplate == nil || activated.Action.NotificationTemplate.Title != noticeMessage {
 		t.Fatalf("applying the template lost its notification semantics: %+v", activated.Action)
 	}
 
@@ -249,7 +255,9 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 		Name: "到期提醒", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
 			Deadline: &store.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
-		Action: store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: "今天到期，请确认。"},
+		Action: store.AutomationAction{Kind: "send_notification",
+			Recipients:           []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &store.NotificationTemplate{Title: "今天到期，请确认。"}},
 	})
 	must(t, err)
 	when := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(12 * time.Hour)

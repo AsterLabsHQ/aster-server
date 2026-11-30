@@ -13,17 +13,17 @@ import (
 )
 
 type MemberNotification struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"`
-	SpaceID    string     `json:"spaceId,omitempty"`
-	RequestID  string     `json:"requestId,omitempty"`
-	Status     string     `json:"status,omitempty"`
-	ProjectID  string     `json:"projectId,omitempty"`
-	RecordID   string     `json:"recordId,omitempty"`
-	Message    string     `json:"message,omitempty"`
-	Actionable bool       `json:"actionable"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	ReadAt     *time.Time `json:"readAt,omitempty"`
+	ID         string               `json:"id"`
+	Kind       string               `json:"kind"`
+	SpaceID    string               `json:"spaceId,omitempty"`
+	RequestID  string               `json:"requestId,omitempty"`
+	Status     string               `json:"status,omitempty"`
+	ProjectID  string               `json:"projectId,omitempty"`
+	RecordID   string               `json:"recordId,omitempty"`
+	Content    *NotificationContent `json:"content,omitempty"`
+	Actionable bool                 `json:"actionable"`
+	CreatedAt  time.Time            `json:"createdAt"`
+	ReadAt     *time.Time           `json:"readAt,omitempty"`
 }
 
 type MemberNotificationQuery struct {
@@ -40,7 +40,7 @@ type MemberNotificationPage struct {
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(automation.project_id,''),
-	COALESCE(r.id::text,''), COALESCE(automation.message,''),
+	COALESCE(r.id::text,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false), notification.created_at, notification.read_at`
 
 const memberNotificationFrom = ` FROM member_notifications notification
@@ -82,7 +82,7 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
-		&item.RecordID, &item.Message, &item.Actionable, &item.CreatedAt, &readAt)
+		&item.RecordID, &item.Actionable, &item.CreatedAt, &readAt)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		if readAt.Valid {
@@ -141,6 +141,9 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
+	if err := renderMemberNotificationContents(ctx, tx, actor, page.Items); err != nil {
+		return MemberNotificationPage{}, err
+	}
 	return page, tx.Commit()
 }
 
@@ -182,7 +185,11 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 	if err != nil {
 		return MemberNotification{}, err
 	}
-	return item, tx.Commit()
+	items := []MemberNotification{item}
+	if err := renderMemberNotificationContents(ctx, tx, actor, items); err != nil {
+		return MemberNotification{}, err
+	}
+	return items[0], tx.Commit()
 }
 
 func (s *Store) MarkAllMemberNotificationsRead(ctx context.Context, actor Principal) (int64, error) {

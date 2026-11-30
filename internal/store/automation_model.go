@@ -95,15 +95,15 @@ type AutomationCondition struct {
 }
 
 type AutomationAction struct {
-	Kind         string                     `json:"kind"`
-	TypeID       string                     `json:"typeId,omitempty"`
-	Title        string                     `json:"title,omitempty"`
-	Values       map[string]json.RawMessage `json:"values,omitempty"`
-	WorkflowID   string                     `json:"workflowId,omitempty"`
-	FromStatusID string                     `json:"fromStatusId,omitempty"`
-	ToStatusID   string                     `json:"toStatusId,omitempty"`
-	Recipient    string                     `json:"recipient,omitempty"`
-	Message      string                     `json:"message,omitempty"`
+	Kind                 string                            `json:"kind"`
+	TypeID               string                            `json:"typeId,omitempty"`
+	Title                string                            `json:"title,omitempty"`
+	Values               map[string]json.RawMessage        `json:"values,omitempty"`
+	WorkflowID           string                            `json:"workflowId,omitempty"`
+	FromStatusID         string                            `json:"fromStatusId,omitempty"`
+	ToStatusID           string                            `json:"toStatusId,omitempty"`
+	Recipients           []AutomationNotificationRecipient `json:"recipients,omitempty"`
+	NotificationTemplate *NotificationTemplate             `json:"notificationTemplate,omitempty"`
 }
 
 func (action *AutomationAction) normalize() {
@@ -111,7 +111,7 @@ func (action *AutomationAction) normalize() {
 	case "create_record":
 		action.Title = strings.TrimSpace(action.Title)
 	case automationSendNotification:
-		action.Message = strings.TrimSpace(action.Message)
+		action.NotificationTemplate = action.NotificationTemplate.normalized()
 	}
 }
 
@@ -177,9 +177,10 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 	// workflow. Node recipient actions also recheck the event's pinned source.
 	checkWorkflow := !executing || (!isAutomationNodeDeadline(trigger) && trigger.EventType != automationDwellEventType &&
 		trigger.EventType != automationCollectionEventType &&
-		!(action.Kind == automationSendNotification && action.Recipient == automationNotificationNodeAssignees))
+		!(action.Kind == automationSendNotification && action.includesRecipient(automationNotificationTriggerNodeAssignees)))
 	var definition *ProjectDefinition
-	if action.Kind == "create_record" || (!executing && action.Kind == automationTransitionStatus) || (checkWorkflow &&
+	if action.Kind == "create_record" || (!executing && action.Kind == automationTransitionStatus) ||
+		(action.Kind == automationSendNotification && action.includesRecipient(automationNotificationRoles)) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
 			collectionFiltersNeedWorkflows(trigger.Collection))) {
 		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, configRevision)
@@ -210,7 +211,8 @@ func validateAutomationTriggerShape(trigger AutomationTrigger, conditions []Auto
 		}
 	}
 	switch trigger.EventType {
-	case "work_item.created", "work_item.updated", "work_item.status_changed", "work_item.node_completed":
+	case "work_item.created", "work_item.updated", "work_item.status_changed", "work_item.node_completed",
+		"work_item.node_activated", recordAssigneesChangedEvent:
 		if trigger.Deadline != nil {
 			return invalidAutomationDefinition("只有日期到达触发器可以配置日期、偏移、时间和时区")
 		}
@@ -236,8 +238,8 @@ func validateAutomationTriggerShape(trigger AutomationTrigger, conditions []Auto
 		return invalidAutomationDefinition("只有状态流转事件可按目标状态触发")
 	}
 	if (trigger.NodeID != "" || trigger.WorkflowID != "") && trigger.EventType != "work_item.node_completed" &&
-		!isAutomationScheduledTrigger(trigger) {
-		return invalidAutomationDefinition("只有节点完成事件可按工作流或节点触发")
+		trigger.EventType != "work_item.node_activated" && !isAutomationScheduledTrigger(trigger) {
+		return invalidAutomationDefinition("只有节点激活或完成事件可按工作流或节点触发")
 	}
 	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > 20 || len(action.Values) > 80 {
 		return invalidAutomationDefinition("请选择触发工作项类型，检查条件与字段数量")
@@ -465,7 +467,13 @@ func validateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, defini
 			return invalidAutomationDefinition("创建工作项须填写有效的标题")
 		}
 	case automationSendNotification:
-		if checkWorkflow && action.Recipient == automationNotificationNodeAssignees {
+		if err := validateNotificationTemplate(action.NotificationTemplate, source.Fields, true); err != nil {
+			return err
+		}
+		if err := validateAutomationNotificationRoleReferences(definition, source.ID, action); err != nil {
+			return err
+		}
+		if checkWorkflow && action.includesRecipient(automationNotificationTriggerNodeAssignees) {
 			return validateAutomationNotificationNodeWorkflow(definition, trigger)
 		}
 		return nil

@@ -1631,7 +1631,7 @@ CREATE TABLE automation_rule_revisions (
     CONSTRAINT automation_rule_revisions_revision_check CHECK ((revision > 0)),
     CONSTRAINT automation_rule_revisions_start_position_check CHECK ((start_position >= 0)),
     CONSTRAINT automation_rule_revisions_trigger_check CHECK ((jsonb_typeof(trigger) = 'object'::text)),
-    CONSTRAINT automation_rule_revisions_trigger_event_type_check CHECK ((trigger_event_type = ANY (ARRAY['work_item.created'::text, 'work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.date_reached'::text, 'work_item.dwell_elapsed'::text, 'automation.collection_scheduled'::text])))
+    CONSTRAINT automation_rule_revisions_trigger_event_type_check CHECK ((trigger_event_type = ANY (ARRAY['work_item.created'::text, 'work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.assignees_changed'::text, 'work_item.date_reached'::text, 'work_item.dwell_elapsed'::text, 'automation.collection_scheduled'::text])))
 );
 
 CREATE TABLE automation_rules (
@@ -2269,9 +2269,26 @@ CREATE TABLE member_automation_notifications (
     run_id text NOT NULL,
     recipient_member_id text NOT NULL,
     kind text NOT NULL,
-    message text NOT NULL,
+    notification_template jsonb NOT NULL,
+    source_node_id text,
+    source_node_attempt integer,
+    source_flow_key text,
+    source_flow_config_revision bigint,
     CONSTRAINT member_automation_notifications_kind_check CHECK ((kind = 'automation_work_item'::text)),
-    CONSTRAINT member_automation_notifications_message_check CHECK (((message = btrim(message)) AND (message ~ '[^[:space:]]'::text) AND ((char_length(message) >= 1) AND (char_length(message) <= 500))))
+    CONSTRAINT member_automation_notifications_template_check CHECK ((jsonb_typeof(notification_template) = 'object'
+        AND jsonb_typeof(notification_template->'title') = 'string'
+        AND char_length(notification_template->>'title') BETWEEN 1 AND 500
+        AND CASE WHEN notification_template ? 'paragraphs' THEN
+            CASE WHEN jsonb_typeof(notification_template->'paragraphs') = 'array' THEN
+                jsonb_array_length(notification_template->'paragraphs') BETWEEN 1 AND 20 ELSE false END ELSE true END
+        AND CASE WHEN notification_template ? 'fields' THEN
+            CASE WHEN jsonb_typeof(notification_template->'fields') = 'array' THEN
+                jsonb_array_length(notification_template->'fields') BETWEEN 1 AND 20 ELSE false END ELSE true END) IS TRUE),
+    CONSTRAINT member_automation_notifications_source_node_check CHECK (
+        num_nonnulls(source_node_id, source_node_attempt, source_flow_key, source_flow_config_revision) = 0
+        OR (num_nonnulls(source_node_id, source_node_attempt, source_flow_key, source_flow_config_revision) = 4
+            AND (source_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'
+            AND source_node_attempt > 0 AND source_flow_config_revision >= 0))
 );
 
 CREATE TABLE member_login_attempts (
@@ -2709,6 +2726,17 @@ CREATE TABLE record_assignees (
     record_id uuid NOT NULL,
     member_id text NOT NULL
 );
+
+CREATE TABLE record_followers (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    member_id text NOT NULL,
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    PRIMARY KEY (tenant_id, project_id, record_id, member_id)
+);
+
+CREATE INDEX record_followers_by_member ON record_followers (tenant_id, member_id, project_id, record_id);
 
 CREATE TABLE record_comments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -5239,6 +5267,10 @@ ALTER TABLE ONLY audit_events
     ADD CONSTRAINT audit_events_work_item_type_reuse_actor_fk
     FOREIGN KEY (tenant_id, project_id, actor_work_item_type_reuse_id)
     REFERENCES work_item_type_reuses(tenant_id, target_project_id, id);
+
+ALTER TABLE ONLY record_followers
+    ADD CONSTRAINT record_followers_record_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE,
+    ADD CONSTRAINT record_followers_project_member_fkey FOREIGN KEY (tenant_id, project_id, member_id) REFERENCES project_members(tenant_id, project_id, member_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY record_assignees
     ADD CONSTRAINT record_assignees_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id);

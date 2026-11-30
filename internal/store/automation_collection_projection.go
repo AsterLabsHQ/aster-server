@@ -13,10 +13,11 @@ import (
 const automationCollectionPreviewSampleLimit = 25
 
 type AutomationCollectionSample struct {
-	RecordID     string `json:"recordId"`
-	Title        string `json:"title"`
-	ActionStatus string `json:"actionStatus,omitempty"`
-	ReasonCode   string `json:"reasonCode,omitempty"`
+	RecordID            string                                      `json:"recordId"`
+	Title               string                                      `json:"title"`
+	ActionStatus        string                                      `json:"actionStatus,omitempty"`
+	ReasonCode          string                                      `json:"reasonCode,omitempty"`
+	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
 }
 
 type AutomationCollectionPreview struct {
@@ -144,13 +145,20 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		for i, sample := range result.Samples {
 			ids[i] = sample.RecordID
 		}
-		eligible, err := automationNotificationEligibleRecordIDs(ctx, callerAccess, ids)
+		sources, err := queryRows(ctx, tx, scanRecord, recordQuery+`
+			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`, rule.TenantID, rule.ProjectID, ids)
+		if err != nil {
+			return AutomationCollectionPreview{}, err
+		}
+		plans, err := resolveAutomationNotificationRecipients(ctx, callerAccess, sources, rule.Action, automationNotificationNodeOrigin{})
 		if err != nil {
 			return AutomationCollectionPreview{}, err
 		}
 		for i := range result.Samples {
 			sample := &result.Samples[i]
-			if eligible[sample.RecordID] {
+			plan := plans[sample.RecordID]
+			sample.RecipientResolution = plan.resolution
+			if len(plan.recipients) != 0 {
 				sample.ActionStatus = "would_apply"
 			} else {
 				sample.ActionStatus = "skipped"

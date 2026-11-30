@@ -158,7 +158,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 	}
 
 	reminder := store.MemberNotification{ID: "notice-b", Kind: "automation_work_item", ProjectID: "project-a",
-		RecordID: "record-a", Message: "请检查 <反馈>", CreatedAt: created}
+		RecordID: "record-a", Content: &store.NotificationContent{Title: "请检查 <反馈>"}, CreatedAt: created}
 	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{reminder}, UnreadCount: 1}
 	res = request(http.MethodGet, list, testToken, nil)
 	var payload struct {
@@ -172,9 +172,9 @@ func TestMemberNotificationTransport(t *testing.T) {
 		string(payload.Items[0]["recordId"]) != `"record-a"` || string(payload.Items[0]["actionable"]) != "false" {
 		t.Fatalf("automated inbox variant lost definition or exposed other notification metadata: %d %s", res.Code, res.Body)
 	}
-	var message string
-	if err := json.Unmarshal(payload.Items[0]["message"], &message); err != nil || message != reminder.Message {
-		t.Fatalf("reminder message was not preserved as text: %d %s", res.Code, res.Body)
+	var content store.NotificationContent
+	if err := json.Unmarshal(payload.Items[0]["content"], &content); err != nil || content.Title != reminder.Content.Title {
+		t.Fatalf("reminder content was not preserved: %d %s", res.Code, res.Body)
 	}
 	reminder.ReadAt = &readAt
 	data.notification = reminder
@@ -184,7 +184,7 @@ func TestMemberNotificationTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Code != http.StatusOK || data.notificationID != "notice-b" || readReminder.Kind != reminder.Kind ||
-		readReminder.Message != reminder.Message || readReminder.ReadAt == nil || !readReminder.ReadAt.Equal(readAt) {
+		readReminder.Content == nil || readReminder.Content.Title != reminder.Content.Title || readReminder.ReadAt == nil || !readReminder.ReadAt.Equal(readAt) {
 		t.Fatalf("marking a reminder read lost its variant or read time: %d %s", res.Code, res.Body)
 	}
 }

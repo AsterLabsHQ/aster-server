@@ -13,11 +13,14 @@ import (
 func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 	const event = `{"eventType":"work_item.created","typeId":"task"}`
 	const node = `{"eventType":"work_item.node_completed","typeId":"task","nodeId":"review","workflowId":"flow"}`
+	const activated = `{"eventType":"work_item.node_activated","typeId":"task","workflowId":"flow"}`
+	const assignees = `{"eventType":"work_item.assignees_changed","typeId":"task"}`
+	const actorNotification = `{"kind":"send_notification","recipients":[{"kind":"trigger_actor"},{"kind":"record_assignees"}],"notificationTemplate":{"title":"  请检查 <反馈>  ","fields":[{"label":"优先级","fieldId":"priority"}]}}`
 	const deadline = `{"eventType":"work_item.date_reached","typeId":"task","deadline":{"source":"planned_due_date","localTime":"09:00","timeZone":"UTC"}}`
 	const dwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","statusId":"in_progress","dwell":{"source":"status","durationMinutes":60}}`
 	const collection = `{"eventType":"automation.collection_scheduled","typeId":"task","collection":{"frequency":"day","every":1,"startDate":"2026-11-26","localTime":"09:00","timeZone":"UTC","filters":[{"kind":"status_category","operator":"not_in","categories":["done"]}]}}`
-	const notification = `{"kind":"send_notification","recipient":"record_assignees","message":"  请检查 <反馈>  "}`
-	const nodeNotification = `{"kind":"send_notification","recipient":"node_assignees","message":"  请检查 <反馈>  "}`
+	const notification = `{"kind":"send_notification", "recipients":[{"kind":"record_assignees"}],"notificationTemplate":{"title":"  请检查 <反馈>  "}}`
+	const nodeNotification = `{"kind":"send_notification", "recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"  请检查 <反馈>  "}}`
 	const nodeStart = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeId":"review","deadline":{"source":"node_planned_start","localTime":"09:00","timeZone":"UTC"}}`
 	const recurringNodeDue = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeIds":["review","ship"],"deadline":{"source":"node_planned_due","localTime":"09:00","timeZone":"UTC","recurrence":{"everyDays":2}}}`
 	const nodeDwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","workflowId":"flow","nodeId":"review","dwell":{"source":"node","durationMinutes":60}}`
@@ -73,6 +76,12 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 				{"deadline", deadline, notification, "send_notification", "  请检查 <反馈>  "},
 				{"dwell", dwell, notification, "send_notification", "  请检查 <反馈>  "},
 				{"node completion assignees", node, nodeNotification, "send_notification", "  请检查 <反馈>  "},
+				{"activated node assignees with workflow-wide selection", activated, nodeNotification, "send_notification", "  请检查 <反馈>  "},
+				{"record assignee change", assignees, actorNotification, "send_notification", "  请检查 <反馈>  "},
+				{"creation cannot target actor", event, actorNotification, "", ""},
+				{"deadline cannot target actor", deadline, actorNotification, "", ""},
+				{"dwell cannot target actor", dwell, actorNotification, "", ""},
+				{"collection cannot target actor", collection, actorNotification, "", ""},
 				{"node start assignees", nodeStart, nodeNotification, "send_notification", "  请检查 <反馈>  "},
 				{"recurring node due assignees", recurringNodeDue, nodeNotification, "send_notification", "  请检查 <反馈>  "},
 				{"node dwell assignees", nodeDwell, nodeNotification, "send_notification", "  请检查 <反馈>  "},
@@ -98,12 +107,17 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 				{"empty message", event, strings.Replace(notification, "请检查 <反馈>", "", 1), "", ""},
 				{"too long", event, strings.Replace(notification, "请检查 <反馈>", strings.Repeat("改", 501), 1), "", ""},
 				{"null character", event, strings.Replace(notification, "请检查 <反馈>", `\u0000`, 1), "", ""},
-				{"nonstring message", event, `{"kind":"send_notification","recipient":"record_assignees","message":["text"]}`, "", ""},
-				{"null message", event, `{"kind":"send_notification","recipient":"record_assignees","message":null}`, "", ""},
-				{"missing message", event, `{"kind":"send_notification","recipient":"record_assignees"}`, "", ""},
-				{"missing target", event, `{"kind":"send_notification","message":"text"}`, "", ""},
+				{"nonscalar title", event, strings.Replace(notification, `"  请检查 <反馈>  "`, `["text"]`, 1), "", ""},
+				{"null template", event, `{"kind":"send_notification","recipients":[{"kind":"record_assignees"}],"notificationTemplate":null}`, "", ""},
+				{"missing template", event, `{"kind":"send_notification","recipients":[{"kind":"record_assignees"}]}`, "", ""},
+				{"missing target", event, `{"kind":"send_notification","notificationTemplate":{"title":"text"}}`, "", ""},
 				{"custom target", event, strings.Replace(notification, "record_assignees", "all_project_members", 1), "", ""},
-				{"duplicate target", event, strings.Replace(notification, `"recipient"`, `"recipient":"record_assignees","Recipient"`, 1), "", ""},
+				{"duplicate selector kind", assignees, strings.Replace(actorNotification, "trigger_actor", "record_assignees", 1), "", ""},
+				{"unknown recipient key", event, strings.Replace(notification, `"kind":"record_assignees"`, `"kind":"record_assignees","groupIds":["group"]`, 1), "", ""},
+				{"unknown field key", assignees, strings.Replace(actorNotification, `"label":"优先级"`, `"label":"优先级","value":"ignored"`, 1), "", ""},
+				{"invalid reference", event, strings.Replace(notification, "请检查 <反馈>", "{{notAReference}}", 1), "", ""},
+				{"duplicate recipient property", event, strings.Replace(notification, `"recipients"`, `"recipients":[{"kind":"record_assignees"}],"Recipients"`, 1), "", ""},
+				{"retired action shape", event, `{"kind":"send_notification","recipient":"record_assignees","message":"text"}`, "", ""},
 				{"extra values", event, strings.TrimSuffix(notification, "}") + `,"values":{}}`, "", ""},
 				{"extra selector", event, strings.TrimSuffix(notification, "}") + `,"workflowId":""}`, "", ""},
 				{"other action fields", event, strings.TrimSuffix(notification, "}") + `,"title":"","typeId":""}`, "", ""},
@@ -128,14 +142,24 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 						}
 						return
 					}
-					var recipient string
+					var title, recipient string
+					if got.NotificationTemplate != nil {
+						title = got.NotificationTemplate.Title
+					}
+					if len(got.Recipients) > 0 {
+						recipient = got.Recipients[0].Kind
+					}
+					var expectedRecipient string
 					if test.kind == "send_notification" {
-						recipient = "record_assignees"
-						if test.action == nodeNotification {
-							recipient = "node_assignees"
+						expectedRecipient = "record_assignees"
+						switch test.action {
+						case nodeNotification:
+							expectedRecipient = "trigger_node_assignees"
+						case actorNotification:
+							expectedRecipient = "trigger_actor"
 						}
 					}
-					if res.Code != http.StatusOK || got.Kind != test.kind || got.Message != test.message || got.Recipient != recipient {
+					if res.Code != http.StatusOK || got.Kind != test.kind || title != test.message || recipient != expectedRecipient {
 						t.Fatalf("valid action did not reach the common Store intake: status=%d %s, action=%+v", res.Code, res.Body, got)
 					}
 				})
@@ -148,6 +172,10 @@ func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
 	data := &deadlineAutomationTestStore{previewResult: store.AutomationPreview{
 		RuleID: "rule", RuleRevision: 2, EventID: "node-event", SourceRecordID: "record",
 		SourceNodeID: "review", SourceNodeAttempt: 3, ActionKind: "send_notification", Status: "would_apply",
+		RecipientResolution: []store.AutomationNotificationRecipientResolution{{
+			Kind: "trigger_node_assignees", MemberIDs: []string{"member"},
+			Skipped: []store.AutomationNotificationRecipientSkip{{MemberID: "former-member", ReasonCode: "not_project_member"}},
+		}},
 	}}
 	server := testServer(t, data)
 	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/automation-rules/rule:preview",
@@ -162,7 +190,9 @@ func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
 	}
 	if res.Code != http.StatusOK || data.preview.EventID != "node-event" || result.EventID != "node-event" ||
 		result.SourceNodeID != "review" || result.SourceNodeAttempt != 3 || result.ActionKind != "send_notification" ||
-		strings.Contains(res.Body.String(), `"scheduledFor"`) || strings.Contains(res.Body.String(), `"recipients"`) {
+		strings.Contains(res.Body.String(), `"scheduledFor"`) || len(result.RecipientResolution) != 1 ||
+		len(result.RecipientResolution[0].MemberIDs) != 1 || result.RecipientResolution[0].MemberIDs[0] != "member" ||
+		len(result.RecipientResolution[0].Skipped) != 1 || result.RecipientResolution[0].Skipped[0].ReasonCode != "not_project_member" {
 		t.Fatalf("node completion preview did not preserve its event and attempt projection: %+v %d %s", data.preview, res.Code, res.Body)
 	}
 }

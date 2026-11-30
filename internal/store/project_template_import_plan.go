@@ -213,6 +213,15 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 	rule.Action.TypeID = rewrite(projectDefinitionType, rule.Action.TypeID)
 	rule.Action.WorkflowID = rewrite(projectDefinitionWorkflow, rule.Action.WorkflowID)
 	rule.Action.Values = rewriteImportedTemplateFieldValues(rule.Action.Values, rewrite)
+	rule.Action.Recipients = slices.Clone(rule.Action.Recipients)
+	for i := range rule.Action.Recipients {
+		selector := &rule.Action.Recipients[i]
+		selector.MemberIDs = slices.Clone(selector.MemberIDs)
+		selector.RoleIDs = rewriteProjectImportReferences(selector.RoleIDs, projectDefinitionRole, rewrite)
+	}
+	rule.Action.NotificationTemplate = rule.Action.NotificationTemplate.rewriteFields(func(id string) string {
+		return rewrite(projectDefinitionField, id)
+	})
 	return rule
 }
 

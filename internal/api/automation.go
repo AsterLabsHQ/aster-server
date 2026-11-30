@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/store"
@@ -114,7 +113,7 @@ func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage
 }
 
 func validateAutomationActionJSON(raw, trigger []byte) error {
-	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipient", "message"); err != nil {
+	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "notificationTemplate"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -128,13 +127,13 @@ func validateAutomationActionJSON(raw, trigger []byte) error {
 		}
 	}
 	if kind == automationSendNotification {
-		if len(fields) != 3 || fields["recipient"] == nil || fields["message"] == nil {
-			return errors.New("notification actions require only kind, recipient and message")
+		if len(fields) != 3 || fields["recipients"] == nil || fields["notificationTemplate"] == nil {
+			return errors.New("notification actions require only kind, recipients and notificationTemplate")
 		}
-		return validateAutomationNotificationJSON(fields["recipient"], fields["message"], trigger)
+		return validateAutomationNotificationJSON(fields["recipients"], fields["notificationTemplate"], trigger)
 	}
-	if fields["recipient"] != nil || fields["message"] != nil {
-		return errors.New("recipient and message require a notification action")
+	if fields["recipients"] != nil || fields["notificationTemplate"] != nil {
+		return errors.New("recipients and notificationTemplate require a notification action")
 	}
 	if values := fields["values"]; values != nil {
 		return validateFieldAssignmentsJSON(values)
@@ -142,20 +141,19 @@ func validateAutomationActionJSON(raw, trigger []byte) error {
 	return nil
 }
 
-func validateAutomationNotificationJSON(recipient, message, trigger []byte) error {
-	var target, content string
-	if json.Unmarshal(recipient, &target) != nil || (target != "record_assignees" && target != "node_assignees") {
-		return errors.New("notification recipient must be record_assignees or node_assignees")
-	}
-	if err := json.Unmarshal(message, &content); err != nil {
+func validateAutomationNotificationJSON(recipientJSON, templateJSON, trigger []byte) error {
+	var selectors []json.RawMessage
+	if err := json.Unmarshal(recipientJSON, &selectors); err != nil {
 		return err
 	}
-	content = strings.TrimSpace(content)
-	if content == "" || strings.ContainsRune(content, 0) || utf8.RuneCountInString(content) > 500 {
-		return errors.New("notification message must contain 1 to 500 characters after trimming")
+	for _, selector := range selectors {
+		if err := validateObjectProperties(selector, "kind", "memberIds", "roleIds"); err != nil {
+			return err
+		}
 	}
-	if target == "record_assignees" {
-		return nil
+	var recipients []store.AutomationNotificationRecipient
+	if err := json.Unmarshal(recipientJSON, &recipients); err != nil {
+		return err
 	}
 	var source store.AutomationTrigger
 	if len(trigger) != 0 {
@@ -165,36 +163,29 @@ func validateAutomationNotificationJSON(recipient, message, trigger []byte) erro
 			return err
 		}
 	}
-	return validateAutomationNodeNotificationTrigger(source)
-}
+	if err := store.ValidateAutomationNotificationRecipients(source, recipients); err != nil {
+		return err
+	}
 
-func validateAutomationNodeNotificationTrigger(source store.AutomationTrigger) error {
-	if !validIdentifier(source.WorkflowID) {
-		return errors.New("node assignee notifications require a workflowId")
+	if err := validateObjectProperties(templateJSON, "title", "paragraphs", "fields"); err != nil {
+		return err
 	}
-	hasNode := validIdentifier(source.NodeID)
-	if source.EventType == "work_item.node_completed" {
-		if !hasNode || source.NodeIDs != nil {
-			return errors.New("node completion notifications require a single nodeId")
+	var templateFields struct {
+		Fields []json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal(templateJSON, &templateFields); err != nil {
+		return err
+	}
+	for _, field := range templateFields.Fields {
+		if err := validateObjectProperties(field, "label", "fieldId"); err != nil {
+			return err
 		}
-		return nil
 	}
-	switch source.EventType {
-	case "work_item.date_reached":
-		if source.Deadline == nil || (source.Deadline.Source != "node_planned_start" && source.Deadline.Source != "node_planned_due") {
-			return errors.New("node assignee notifications require a planned node date")
-		}
-	case "work_item.dwell_elapsed":
-		if source.Dwell == nil || source.Dwell.Source != "node" {
-			return errors.New("node assignee notifications require node dwell")
-		}
-	default:
-		return errors.New("node assignee notifications require node completion, a planned node date or node dwell")
+	var template store.NotificationTemplate
+	if err := json.Unmarshal(templateJSON, &template); err != nil {
+		return err
 	}
-	if !hasNode && len(source.NodeIDs) == 0 {
-		return errors.New("node assignee notifications require nodeId or nodeIds")
-	}
-	return nil
+	return store.ValidateNotificationTemplate(&template)
 }
 
 func validateAutomationTriggerJSON(raw, conditions []byte) error {

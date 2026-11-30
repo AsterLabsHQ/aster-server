@@ -15,20 +15,21 @@ type AutomationPreviewInput struct {
 }
 
 type AutomationPreview struct {
-	RuleID            string     `json:"ruleId"`
-	RuleRevision      int64      `json:"ruleRevision"`
-	EventID           string     `json:"eventId,omitempty"`
-	ScheduledFor      *time.Time `json:"scheduledFor,omitempty"`
-	OccurrenceDate    string     `json:"occurrenceDate,omitempty"`
-	DatePhase         string     `json:"datePhase,omitempty"`
-	SourceRecordID    string     `json:"sourceRecordId,omitempty"`
-	SourceNodeID      string     `json:"sourceNodeId,omitempty"`
-	SourceNodeAttempt int        `json:"sourceNodeAttempt,omitempty"`
-	SourceStatusID    string     `json:"sourceStatusId,omitempty"`
-	SourceEnteredAt   *time.Time `json:"sourceEnteredAt,omitempty"`
-	ActionKind        string     `json:"actionKind"`
-	Status            string     `json:"status"`
-	ReasonCode        string     `json:"reasonCode,omitempty"`
+	RuleID              string                                      `json:"ruleId"`
+	RuleRevision        int64                                       `json:"ruleRevision"`
+	EventID             string                                      `json:"eventId,omitempty"`
+	ScheduledFor        *time.Time                                  `json:"scheduledFor,omitempty"`
+	OccurrenceDate      string                                      `json:"occurrenceDate,omitempty"`
+	DatePhase           string                                      `json:"datePhase,omitempty"`
+	SourceRecordID      string                                      `json:"sourceRecordId,omitempty"`
+	SourceNodeID        string                                      `json:"sourceNodeId,omitempty"`
+	SourceNodeAttempt   int                                         `json:"sourceNodeAttempt,omitempty"`
+	SourceStatusID      string                                      `json:"sourceStatusId,omitempty"`
+	SourceEnteredAt     *time.Time                                  `json:"sourceEnteredAt,omitempty"`
+	ActionKind          string                                      `json:"actionKind"`
+	Status              string                                      `json:"status"`
+	ReasonCode          string                                      `json:"reasonCode,omitempty"`
+	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
 }
 
 type AutomationRun struct {
@@ -209,7 +210,8 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 		return result, tx.Commit()
 	}
 	if err == nil {
-		_, err = applyAutomationRecordAction(ctx, tx, origin, projectID, configRevision, source, rule.Action, notificationOrigin, true)
+		_, err = applyAutomationRecordAction(ctx, tx, origin, projectID, configRevision, source, rule.Action, notificationOrigin, true,
+			&result.RecipientResolution)
 	}
 	if err != nil {
 		result.ReasonCode = automationDomainCode(err)

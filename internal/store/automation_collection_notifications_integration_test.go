@@ -55,7 +55,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 				Filters: []store.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
 			}},
 		Conditions: []store.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
-		Action:     store.AutomationAction{Kind: "send_notification", Recipient: "record_assignees", Message: message},
+		Action: store.AutomationAction{Kind: "send_notification",
+			Recipients:           []store.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &store.NotificationTemplate{Title: message}},
 	}
 	server := memberAPI(t, repo, owner)
 	path := "/open/v1/projects/" + project.ID + "/automation-rules/" + ruleID
@@ -80,7 +82,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	}
 	var rule store.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input), &rule))
-	if rule.Action.Kind != "send_notification" || rule.Action.Message != message {
+	if rule.Action.Kind != "send_notification" || rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != message {
 		t.Fatalf("collection authoring did not preserve its action: %+v", rule)
 	}
 
@@ -221,7 +223,9 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		t.Fatalf("current recipients were duplicated, missed, or taken from an old page: %+v %+v", originalInbox, replacementInbox)
 	}
 	for _, id := range []string{first.ID, sameRecipient.ID} {
-		if !slices.ContainsFunc(originalInbox.Items, func(item store.MemberNotification) bool { return item.RecordID == id && item.Message == message }) {
+		if !slices.ContainsFunc(originalInbox.Items, func(item store.MemberNotification) bool {
+			return item.RecordID == id && item.Content != nil && item.Content.Title == message
+		}) {
 			t.Fatalf("separate work items were not kept separate in the inbox: %+v", originalInbox)
 		}
 	}

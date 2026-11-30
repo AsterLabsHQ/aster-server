@@ -69,7 +69,9 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	makeRule := func(trigger store.AutomationTrigger, message string) store.AutomationRuleInput {
 		return store.AutomationRuleInput{
 			Name: message, InstallationID: installation.Installation.ID, Enabled: true, Trigger: trigger,
-			Action: store.AutomationAction{Kind: "send_notification", Recipient: "node_assignees", Message: message},
+			Action: store.AutomationAction{Kind: "send_notification",
+				Recipients:           []store.AutomationNotificationRecipient{{Kind: "trigger_node_assignees"}},
+				NotificationTemplate: &store.NotificationTemplate{Title: message, Paragraphs: []string{"节点：{{node}}"}}},
 		}
 	}
 	for _, trigger := range []store.AutomationTrigger{
@@ -90,7 +92,8 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	planPath := "/open/v1/projects/" + project.ID + "/automation-rules/planned"
 	var saved store.AutomationRule
 	call(owner, http.MethodPut, planPath, makeRule(planRule, "节点即将到期"), &saved)
-	if saved.Action.Recipient != "node_assignees" || !slices.Equal(saved.Trigger.NodeIDs, []string{"review"}) {
+	if len(saved.Action.Recipients) != 1 || saved.Action.Recipients[0].Kind != "trigger_node_assignees" ||
+		!slices.Equal(saved.Trigger.NodeIDs, []string{"review"}) {
 		t.Fatalf("HTTP did not preserve node notification authoring: %+v", saved)
 	}
 
@@ -160,7 +163,9 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	var recipientInbox store.MemberNotificationPage
 	call(nodeReviewer, http.MethodGet, "/open/v1/me/notifications", nil, &recipientInbox)
-	if seen := recipientInbox.Items; !advanced || len(seen) != 1 || seen[0].RecordID != record.ID || seen[0].Message != "节点即将到期" {
+	if seen := recipientInbox.Items; !advanced || len(seen) != 1 || seen[0].RecordID != record.ID ||
+		seen[0].Content == nil || seen[0].Content.Title != "节点即将到期" || seen[0].Content.Link == nil ||
+		seen[0].Content.Link.NodeID != "review" || seen[0].Content.Link.NodeAttempt != 1 {
 		t.Fatalf("planned node did not notify only its selected owner: %+v", seen)
 	}
 
@@ -173,7 +178,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	advanced, err = repo.RunNextDwellAutomation(ctx, *dwell.ScheduledFor)
 	must(t, err)
 	if seen := inbox(nodeReviewer); !advanced || len(seen) != 2 || !slices.ContainsFunc(seen, func(item store.MemberNotification) bool {
-		return item.RecordID == record.ID && item.Message == "节点已停留一段时间"
+		return item.RecordID == record.ID && item.Content != nil && item.Content.Title == "节点已停留一段时间"
 	}) {
 		t.Fatalf("node dwell did not use the scoped node assignment: %+v", seen)
 	}
@@ -198,7 +203,10 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	drainAutomation(t, ctx, repo)
 	drainAutomation(t, ctx, repo)
-	if seen := inbox(nextLead); len(seen) != 1 || seen[0].RecordID != record.ID || seen[0].Message != "受理节点已完成" {
+	if seen := inbox(nextLead); len(seen) != 1 || seen[0].RecordID != record.ID ||
+		seen[0].Content == nil || seen[0].Content.Title != "受理节点已完成" || seen[0].Content.Link == nil ||
+		seen[0].Content.Link.NodeID != "intake" || seen[0].Content.Link.NodeAttempt != 2 ||
+		!slices.Equal(seen[0].Content.Paragraphs, []string{"节点：" + graph.Nodes[0].Name}) {
 		t.Fatalf("current completion was not delivered once to the current node owner: %+v", seen)
 	}
 	if seen := inbox(itemAssignee); len(seen) != 0 {
@@ -218,6 +226,8 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
 		RecordID: migrating.ID, ExpectedRevision: read(migrating.ID).Revision, TargetWorkflowID: "delivery-flow",
+	}, {
+		RecordID: record.ID, ExpectedRevision: read(record.ID).Revision, TargetWorkflowID: "delivery-flow",
 	}}}
 	migrationPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration)
 	must(t, err)
@@ -226,6 +236,11 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, migration, migrationPreview.PreviewHash)
 	must(t, err)
+	if seen := inbox(nextLead); len(seen) != 1 || seen[0].Content == nil ||
+		!slices.Equal(seen[0].Content.Paragraphs, []string{"节点：***"}) || seen[0].Content.Link == nil ||
+		seen[0].Content.Link.NodeID != "" || seen[0].Content.Link.NodeAttempt != 0 {
+		t.Fatalf("stale node details remained visible after workflow migration: %+v", seen)
+	}
 	if stale := preview("completed", store.AutomationPreviewInput{EventID: oldEvent}); stale.Status != "skipped" || stale.ReasonCode != mismatch {
 		t.Fatalf("carried completion incorrectly matched the old workflow attempt: %+v", stale)
 	}

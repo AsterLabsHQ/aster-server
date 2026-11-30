@@ -6,7 +6,7 @@ func validateAutomationActionShape(trigger AutomationTrigger, action AutomationA
 	if action.Kind == automationSendNotification {
 		return validateAutomationNotificationAction(trigger, action)
 	}
-	if action.Recipient != "" || action.Message != "" {
+	if action.Recipients != nil || action.NotificationTemplate != nil {
 		return invalidAutomationDefinition("收件人和消息只适用于发送通知动作")
 	}
 	if action.Kind != automationTransitionStatus {
@@ -22,7 +22,8 @@ func validateAutomationActionShape(trigger AutomationTrigger, action AutomationA
 	if action.TypeID != "" || action.Title != "" || action.Values != nil {
 		return invalidAutomationDefinition("状态流转动作使用触发工作项，无需填写类型、标题或字段值")
 	}
-	if trigger.EventType == "work_item.node_completed" || isAutomationNodeDeadline(trigger) || isAutomationNodeDwell(trigger) {
+	if trigger.EventType == "work_item.node_completed" || trigger.EventType == "work_item.node_activated" ||
+		isAutomationNodeDeadline(trigger) || isAutomationNodeDwell(trigger) {
 		return invalidAutomationDefinition("状态流转动作须使用适用于状态流程工作项的触发条件")
 	}
 	if trigger.WorkflowID != "" && trigger.WorkflowID != action.WorkflowID {

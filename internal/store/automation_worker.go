@@ -56,10 +56,10 @@ type automationRunTrigger struct {
 }
 
 func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source Record) automationNotificationNodeOrigin {
-	if rule.Action.Kind != automationSendNotification || rule.Action.Recipient != automationNotificationNodeAssignees {
+	if rule.Action.Kind != automationSendNotification {
 		return automationNotificationNodeOrigin{}
 	}
-	origin := automationNotificationNodeOrigin{trigger: rule.Trigger}
+	origin := automationNotificationNodeOrigin{trigger: rule.Trigger, eventID: trigger.event.ID}
 	if isAutomationNodeDeadline(rule.Trigger) || isAutomationNodeDwell(rule.Trigger) {
 		if trigger.scheduledFor != nil && source.WorkflowID == rule.Trigger.WorkflowID {
 			origin.nodeID, origin.workflowID, origin.attempt = trigger.nodeID, source.WorkflowID, trigger.nodeAttempt
@@ -67,7 +67,8 @@ func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRe
 		return origin
 	}
 	event := trigger.event
-	if rule.Trigger.EventType != "work_item.node_completed" || event.Type != rule.Trigger.EventType ||
+	if (rule.Trigger.EventType != "work_item.node_completed" && rule.Trigger.EventType != "work_item.node_activated") ||
+		event.Type != rule.Trigger.EventType ||
 		event.Resource.Type != "work_item" || event.Resource.ID != source.ID {
 		return origin
 	}
@@ -213,7 +214,7 @@ func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	result, err := applyAutomationRecordAction(ctx, tx, actor, rule.ProjectID, configRevision, source, rule.Action, notificationOrigin, false)
+	result, err := applyAutomationRecordAction(ctx, tx, actor, rule.ProjectID, configRevision, source, rule.Action, notificationOrigin, false, nil)
 	status, reason := "succeeded", ""
 	if err != nil {
 		reason = automationDomainCode(err)

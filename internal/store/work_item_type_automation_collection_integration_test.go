@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 
@@ -47,7 +46,8 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 		t.Helper()
 		preview, err := repo.PreviewAutomationCollection(ctx, admin, project.ID, rule.ID, &rule.Revision)
 		must(t, err)
-		if !slices.Equal(preview.Samples, []store.AutomationCollectionSample{{RecordID: record.ID, Title: record.Title}}) ||
+		if len(preview.Samples) != 1 || preview.Samples[0].RecordID != record.ID || preview.Samples[0].Title != record.Title ||
+			preview.Samples[0].ActionStatus != "" || preview.Samples[0].ReasonCode != "" || len(preview.Samples[0].RecipientResolution) != 0 ||
 			preview.NextScheduledFor == nil || !preview.NextScheduledFor.Equal(slot) || preview.Truncated {
 			t.Fatalf("target availability changed source matches or scheduling: %+v", preview)
 		}

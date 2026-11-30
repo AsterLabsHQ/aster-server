@@ -96,7 +96,7 @@ func TestRecordPlanDraftAssigneePublicationOnPostgres(t *testing.T) {
 	}
 	var nodeEvents, taskEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE event_type = 'work_item.node_assignees_changed'),
-		count(*) FILTER (WHERE event_type = 'task.assignees_changed') FROM audit_events WHERE (tenant_id, project_id) = ($1,$2)`,
+		count(*) FILTER (WHERE event_type = 'work_item.assignees_changed') FROM audit_events WHERE (tenant_id, project_id) = ($1,$2)`,
 		admin.TenantID, project.ID).Scan(&nodeEvents, &taskEvents))
 	if nodeEvents != 1 || taskEvents != 1 {
 		t.Fatalf("draft assignee publication bypassed the domain events: node=%d task=%d", nodeEvents, taskEvents)
