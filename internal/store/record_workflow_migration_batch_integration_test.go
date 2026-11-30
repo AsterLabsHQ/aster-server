@@ -103,6 +103,8 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}
 	input.GroupMappings = []store.RecordWorkflowMigrationGroupMapping{{GroupID: grouped.Groups[statusGroupIndex].ID, TargetID: "validation"}}
 	withPeer.GroupMappings = input.GroupMappings
+	must(t, repo.SetRecordFollower(ctx, editor, project.ID, statusRecord.ID, "", true))
+	must(t, repo.SetRecordFollower(ctx, editor, project.ID, nodeRecord.ID, "", true))
 	grouped, err = repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
 	must(t, err)
 	if !grouped.CanApply || grouped.Items[1].TargetStatusID != "validation" || grouped.Items[2].TargetStatusID != "validation" {
@@ -161,6 +163,16 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		len(result.Items) != 1 || result.Items[0].Title != edited.Title || result.Items[0].Status != "validation" ||
 		result.Items[0].Revision != edited.Revision+1 {
 		t.Fatalf("second apply did not skip the migrated record and apply the newly previewed status: %+v", result)
+	}
+	inbox, err := repo.MemberNotifications(ctx, editor, store.MemberNotificationQuery{})
+	must(t, err)
+	migrationNotice := func(recordID string) bool {
+		return slices.ContainsFunc(inbox.Items, func(item store.MemberNotification) bool {
+			return item.RecordID == recordID && item.Kind == "followed_work_item" && item.EventType == "work_item.workflow_migrated"
+		})
+	}
+	if len(inbox.Items) != 2 || !migrationNotice(statusRecord.ID) || !migrationNotice(nodeRecord.ID) {
+		t.Fatalf("migration did not notify the follower of a real status change and an explicitly completed node: %+v", inbox)
 	}
 	var initialPin, currentPin int64
 	must(t, db.QueryRowContext(ctx, `SELECT config_revision, flow_config_revision FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,

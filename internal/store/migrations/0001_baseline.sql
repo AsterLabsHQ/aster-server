@@ -2306,6 +2306,34 @@ CREATE TABLE member_login_attempts (
     CONSTRAINT member_login_attempts_state_digest_check CHECK ((octet_length(state_digest) = 32))
 );
 
+CREATE TABLE member_follower_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind = 'followed_work_item'),
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    event_id text NOT NULL,
+    event_type text NOT NULL CHECK (event_type IN (
+        'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.node_completed', 'work_item.node_returned',
+        'work_item.assignees_changed', 'work_item.node_assignees_changed', 'work_item.roles_changed',
+        'work_item.comment_created', 'work_item.archived', 'work_item.restored',
+        'work_item.deleted', 'work_item.recovered')),
+    comment_id uuid,
+    source_node_id text,
+    source_node_attempt integer,
+    source_flow_key text,
+    source_flow_config_revision bigint,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, event_id, recipient_member_id),
+    CONSTRAINT member_follower_notifications_comment_check CHECK ((event_type = 'work_item.comment_created') = (comment_id IS NOT NULL)),
+    CONSTRAINT member_follower_notifications_node_check CHECK (
+        num_nonnulls(source_node_id, source_node_attempt, source_flow_key, source_flow_config_revision) = 0
+        OR (num_nonnulls(source_node_id, source_node_attempt, source_flow_key, source_flow_config_revision) = 4
+            AND (source_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'
+            AND source_node_attempt > 0 AND source_flow_config_revision >= 0))
+);
+
 CREATE TABLE member_notifications (
     tenant_id text NOT NULL,
     id text NOT NULL,
@@ -4914,6 +4942,19 @@ ALTER TABLE ONLY member_automation_notifications
 
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notification_tenant_id_project_id_run_id_fkey FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES automation_runs(tenant_id, project_id, id);
+
+ALTER TABLE ONLY record_comments
+    ADD CONSTRAINT record_comments_notification_scope_key UNIQUE (tenant_id, project_id, record_id, id);
+
+ALTER TABLE ONLY member_follower_notifications
+    ADD CONSTRAINT member_follower_notifications_header_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
+    ADD CONSTRAINT member_follower_notifications_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+        REFERENCES records(tenant_id, project_id, id),
+    ADD CONSTRAINT member_follower_notifications_event_fkey FOREIGN KEY (tenant_id, project_id, event_id)
+        REFERENCES audit_events(tenant_id, project_id, id),
+    ADD CONSTRAINT member_follower_notifications_comment_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id)
+        REFERENCES record_comments(tenant_id, project_id, record_id, id);
 
 ALTER TABLE ONLY member_access_tokens
     ADD CONSTRAINT member_access_tokens_tenant_id_issued_by_member_id_fkey FOREIGN KEY (tenant_id, issued_by_member_id) REFERENCES tenant_members(tenant_id, id);

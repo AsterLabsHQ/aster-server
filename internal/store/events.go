@@ -162,6 +162,9 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 		event.SchemaVersion, string(payload), event.OccurredAt, publicPayload != nil, customerPayload); err != nil {
 		return err
 	}
+	if err := appendFollowerNotificationsForEvent(ctx, tx, event); err != nil {
+		return err
+	}
 	switch eventType {
 	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
 		if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {

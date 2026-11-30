@@ -1069,6 +1069,27 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 	if err := claimRecordAttachments(ctx, tx, principal, projectID, result, changedIDs); err != nil {
 		return Record{}, err
 	}
+	// Persist both rosters before publishing events so downstream audience checks
+	// see the complete update. Keep the history and outbox order of the events.
+	if assigneesChanged {
+		if err := replaceAssignees(ctx, tx, principal.TenantID, projectID, recordID, result.AssigneeIDs); err != nil {
+			return Record{}, err
+		}
+	}
+	var revokedAttempts []recordNodeAttemptRef
+	if len(changedRoleIDs) > 0 {
+		revokedAttempts, err = invalidateRecordNodeRoleVotes(ctx, tx, principal.TenantID, projectID, recordID, before.RoleAssignments, result.RoleAssignments)
+		if err != nil {
+			return Record{}, err
+		}
+		assignments := result.RoleAssignments
+		if id := input.roleAssignmentPatchID; id != "" {
+			assignments = map[string][]string{id: result.RoleAssignments[id]}
+		}
+		if err := replaceRecordRoleAssignments(ctx, tx, principal.TenantID, projectID, recordID, input.roleAssignmentPatchID, assignments); err != nil {
+			return Record{}, err
+		}
+	}
 	if scheduleChanged {
 		if err := appendEvent(ctx, tx, principal, projectID, "work_item.schedule_changed", recordResource(result),
 			map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}); err != nil {
@@ -1094,30 +1115,16 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		}
 	}
 	if assigneesChanged {
-		if err := replaceAssignees(ctx, tx, principal.TenantID, projectID, recordID, result.AssigneeIDs); err != nil {
-			return Record{}, err
-		}
 		if err := appendEvent(ctx, tx, principal, projectID, recordAssigneesChangedEvent, recordResource(result),
 			map[string]any{"previousAssigneeIds": before.AssigneeIDs, "assigneeIds": result.AssigneeIDs}); err != nil {
 			return Record{}, err
 		}
 	}
 	if len(changedRoleIDs) > 0 {
-		attempts, err := invalidateRecordNodeRoleVotes(ctx, tx, principal.TenantID, projectID, recordID, before.RoleAssignments, result.RoleAssignments)
-		if err != nil {
-			return Record{}, err
-		}
-		assignments := result.RoleAssignments
-		if id := input.roleAssignmentPatchID; id != "" {
-			assignments = map[string][]string{id: result.RoleAssignments[id]}
-		}
-		if err := replaceRecordRoleAssignments(ctx, tx, principal.TenantID, projectID, recordID, input.roleAssignmentPatchID, assignments); err != nil {
-			return Record{}, err
-		}
 		if err := appendRecordRolesChangedFrom(ctx, tx, principal, projectID, before, result, changedRoleIDs); err != nil {
 			return Record{}, err
 		}
-		if err := appendRecordNodeConfirmationsRevoked(ctx, tx, principal, projectID, result, attempts); err != nil {
+		if err := appendRecordNodeConfirmationsRevoked(ctx, tx, principal, projectID, result, revokedAttempts); err != nil {
 			return Record{}, err
 		}
 	}

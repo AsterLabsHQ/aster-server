@@ -961,8 +961,8 @@ paths:
       summary: List the current member's inbox notifications
       description: |
         Requires an active member identity in the current tenant. Includes space
-        access review and decision notices and automated work item reminders whose
-        source the caller can still access.
+        access review and decision notices, automated work item reminders, and
+        changes to followed work items under current access permissions.
         The unread count covers the caller's visible inbox independent of pagination.
         Customer event APIs are separate.
       parameters:
@@ -1029,6 +1029,33 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/me/followed-work-items:
+    get:
+      operationId: listFollowedWorkItems
+      tags: [Member Identity]
+      summary: List work items followed by the current member
+      description: |
+        Requires an active member identity. Results include visible active and
+        archived work items and exclude deleted work items. Use a cursor from
+        the same member and project filter.
+      parameters:
+        - $ref: '#/components/parameters/RecordPageLimit'
+        - $ref: '#/components/parameters/FollowerPageCursor'
+        - name: projectId
+          in: query
+          description: Limit the list to one project.
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: A page of followed work items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowedRecordPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/applications:
     get:
@@ -7800,6 +7827,65 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/followers:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: listRecordFollowers
+      tags: [Records]
+      summary: List followers of a visible work item
+      description: The work item must be visible to the caller. Results include active project members with current read access. Use a cursor from the same caller and work item.
+      parameters:
+        - $ref: '#/components/parameters/RecordPageLimit'
+        - $ref: '#/components/parameters/FollowerPageCursor'
+      responses:
+        '200':
+          description: A page of work item followers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordFollowerPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: memberId
+        in: path
+        required: true
+        description: Specify me for the current member. A project administrator may specify another project member's ID.
+        schema: { $ref: '#/components/schemas/Id' }
+    put:
+      operationId: followWorkItem
+      tags: [Records]
+      summary: Follow a work item
+      description: |
+        The follower must be an active project member who can read the work item.
+        Repeating the request preserves the original follow time. This operation
+        takes no body or query parameters.
+      responses:
+        '204': { description: The member follows the work item. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: unfollowWorkItem
+      tags: [Records]
+      summary: Unfollow a work item
+      description: The operation is idempotent and takes no body or query parameters.
+      responses:
+        '204': { description: The member no longer follows the work item. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/comments:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -8934,6 +9020,11 @@ components:
       in: query
       description: Opaque nextCursor returned by the previous page of this query.
       schema: { type: string, maxLength: 512 }
+    FollowerPageCursor:
+      name: cursor
+      in: query
+      description: Opaque nextCursor returned by the previous page for the same caller and scope.
+      schema: { type: string, minLength: 1, maxLength: 512 }
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -9773,12 +9864,14 @@ components:
       oneOf:
         - $ref: '#/components/schemas/MemberSpaceAccessNotification'
         - $ref: '#/components/schemas/MemberAutomationWorkItemNotification'
+        - $ref: '#/components/schemas/MemberFollowedWorkItemNotification'
       discriminator:
         propertyName: kind
         mapping:
           space_access_review: '#/components/schemas/MemberSpaceAccessNotification'
           space_access_result: '#/components/schemas/MemberSpaceAccessNotification'
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
+          followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -9801,6 +9894,36 @@ components:
         kind: { type: string, const: automation_work_item }
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
+        content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        readAt: { type: string, format: date-time }
+    MemberFollowedWorkItemNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, eventType, content, actionable, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, const: followed_work_item }
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Omitted for a deleted work item if the recipient cannot view it in the recycle bin.
+        eventType:
+          type: string
+          enum:
+            - work_item.status_changed
+            - work_item.workflow_migrated
+            - work_item.node_completed
+            - work_item.node_returned
+            - work_item.assignees_changed
+            - work_item.node_assignees_changed
+            - work_item.roles_changed
+            - work_item.comment_created
+            - work_item.archived
+            - work_item.restored
+            - work_item.deleted
+            - work_item.recovered
         content: { $ref: '#/components/schemas/NotificationContent' }
         actionable: { type: boolean, const: false }
         createdAt: { type: string, format: date-time }
@@ -9832,11 +9955,30 @@ components:
       dependentRequired:
         nodeId: [nodeAttempt]
         nodeAttempt: [nodeId]
+      not: { required: [archived, recycleBin] }
+      if:
+        anyOf:
+          - required: [archived]
+          - required: [recycleBin]
+      then:
+        not:
+          anyOf:
+            - required: [nodeId]
+            - required: [commentId]
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         workItemId: { $ref: '#/components/schemas/WorkItemId' }
         nodeId: { $ref: '#/components/schemas/Id' }
         nodeAttempt: { type: integer, minimum: 1 }
+        commentId: { $ref: '#/components/schemas/RecordCommentId' }
+        archived:
+          type: boolean
+          const: true
+          description: The work item link targets the archived list.
+        recycleBin:
+          type: boolean
+          const: true
+          description: The work item link targets the recycle bin.
     MemberNotificationPage:
       type: object
       additionalProperties: false
@@ -10464,6 +10606,21 @@ components:
                 type: object
                 maxProperties: 0
                 description: Re-read the work item for its current assignment. Member identifiers are omitted from the event.
+        - if:
+            required: [type]
+            properties:
+              type: { enum: [work_item.followed, work_item.unfollowed] }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                required: [revision]
+                properties:
+                  type: { const: work_item }
+              data:
+                type: object
+                maxProperties: 0
+                description: Follow relationship change without follower identity.
         - if:
             required: [type]
             properties:
@@ -19588,6 +19745,49 @@ components:
       properties:
         body: { $ref: '#/components/schemas/RecordCommentBody' }
         revision: { $ref: '#/components/schemas/Revision' }
+    RecordFollower:
+      type: object
+      additionalProperties: false
+      required: [memberId, name, followedAt]
+      properties:
+        memberId: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        followedAt: { type: string, format: date-time }
+    RecordFollowerPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/RecordFollower' }
+        nextCursor: { type: string, minLength: 1, maxLength: 512 }
+    FollowedRecord:
+      type: object
+      additionalProperties: false
+      required: [projectId, projectName, recordId, title, typeId, typeName, status, followedAt]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        projectName: { type: string }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        title: { type: string }
+        typeId: { $ref: '#/components/schemas/Id' }
+        typeName: { type: string }
+        status: { $ref: '#/components/schemas/Id' }
+        displayCode: { type: string }
+        followedAt: { type: string, format: date-time }
+        archivedAt: { type: string, format: date-time }
+    FollowedRecordPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/FollowedRecord' }
+        nextCursor: { type: string, minLength: 1, maxLength: 512 }
     RecordComment:
       type: object
       required: [id, recordId, body, revision, createdAt, updatedAt]

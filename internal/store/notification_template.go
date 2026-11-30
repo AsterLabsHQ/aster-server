@@ -45,6 +45,9 @@ type NotificationLink struct {
 	WorkItemID  string `json:"workItemId"`
 	NodeID      string `json:"nodeId,omitempty"`
 	NodeAttempt int    `json:"nodeAttempt,omitempty"`
+	CommentID   string `json:"commentId,omitempty"`
+	Archived    bool   `json:"archived,omitempty"`
+	RecycleBin  bool   `json:"recycleBin,omitempty"`
 }
 
 // Clone before normalization so rule creation cannot mutate the caller's template.

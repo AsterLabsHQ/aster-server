@@ -26,6 +26,7 @@ const crossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item
 const customerSnapshotRequiredEventTypesSQL = `('project.config_published',
 	'work_item.linked', 'work_item.unlinked', 'work_item.cross_space_linked', 'work_item.cross_space_unlinked',
 	'` + recordBusinessLineChangedEvent + `', '` + recordNodeAssigneesChangedEvent + `', '` + recordAssigneesChangedEvent + `', '` + recordRolesChangedEvent + `',
+	'` + recordFollowedEvent + `', '` + recordUnfollowedEvent + `',
 	'` + recordDeletedEvent + `', '` + recordRecoveredEvent + `')`
 
 // New configuration, link, and work item signals require an emit-time customer snapshot.

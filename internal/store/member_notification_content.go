@@ -43,7 +43,7 @@ var memberNotificationContentQuery = `SELECT notification.id, automation.notific
 		AND (r.flow_key, r.flow_config_revision) = (automation.source_flow_key, automation.source_flow_config_revision)
 		THEN automation.source_node_id END, ''),
 	COALESCE(automation.source_node_attempt, 0),
-	automation_project.name, rule_revision.name,
+	notification_project.name, rule_revision.name,
 	COALESCE(op_member.name, op_user.nickname, op_user.name, op_app.name, '')
 	` + memberNotificationFrom + `
 	JOIN automation_rule_revisions rule_revision ON (rule_revision.tenant_id, rule_revision.project_id, rule_revision.rule_id, rule_revision.revision) =

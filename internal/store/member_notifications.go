@@ -20,6 +20,7 @@ type MemberNotification struct {
 	Status     string               `json:"status,omitempty"`
 	ProjectID  string               `json:"projectId,omitempty"`
 	RecordID   string               `json:"recordId,omitempty"`
+	EventType  string               `json:"eventType,omitempty"`
 	Content    *NotificationContent `json:"content,omitempty"`
 	Actionable bool                 `json:"actionable"`
 	CreatedAt  time.Time            `json:"createdAt"`
@@ -39,8 +40,8 @@ type MemberNotificationPage struct {
 }
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
-	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(automation.project_id,''),
-	COALESCE(r.id::text,''),
+	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(r.project_id,''),
+	COALESCE(r.id::text,''), COALESCE(followed.event_type,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false), notification.created_at, notification.read_at`
 
 const memberNotificationFrom = ` FROM member_notifications notification
@@ -54,10 +55,13 @@ const memberNotificationFrom = ` FROM member_notifications notification
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN automation_runs run
 		ON (run.tenant_id,run.project_id,run.id)=(automation.tenant_id,automation.project_id,automation.run_id)
+	LEFT JOIN member_follower_notifications followed
+		ON (followed.tenant_id,followed.notification_id,followed.recipient_member_id,followed.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN records r
-		ON (r.tenant_id,r.project_id,r.id)=(run.tenant_id,run.project_id,run.source_record_id)
-	LEFT JOIN active_projects automation_project
-		ON (automation_project.tenant_id,automation_project.id)=(automation.tenant_id,automation.project_id)
+		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id),COALESCE(run.source_record_id,followed.record_id))
+	LEFT JOIN active_projects notification_project
+		ON (notification_project.tenant_id,notification_project.id)=(r.tenant_id,r.project_id)
 	LEFT JOIN project_members recipient
 		ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=(r.tenant_id,r.project_id,notification.recipient_member_id)`
 
@@ -75,14 +79,18 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 				(approver.tenant_id,approver.space_id,approver.member_id)
 			WHERE (approver.tenant_id,approver.space_id,approver.member_id)=
 				(access.tenant_id,access.space_id,notification.recipient_member_id)))
-		OR (notification.kind='automation_work_item' AND automation_project.id IS NOT NULL AND run.status='succeeded' AND r.archived_at IS NULL
-			AND recipient.member_id IS NOT NULL AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `))`
+		OR (notification_project.id IS NOT NULL AND recipient.member_id IS NOT NULL AND (
+			((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
+				OR notification.kind='followed_work_item')
+			AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `
+			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
+				AND ` + recordVisibilityForDeletionSQL("r", "recipient.member_id", "recipient.role='admin'", true) + `))))`
 
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
-		&item.RecordID, &item.Actionable, &item.CreatedAt, &readAt)
+		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &readAt)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		if readAt.Valid {
@@ -144,6 +152,9 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 	if err := renderMemberNotificationContents(ctx, tx, actor, page.Items); err != nil {
 		return MemberNotificationPage{}, err
 	}
+	if err := renderFollowerNotifications(ctx, tx, actor, page.Items); err != nil {
+		return MemberNotificationPage{}, err
+	}
 	return page, tx.Commit()
 }
 
@@ -189,6 +200,9 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 	if err := renderMemberNotificationContents(ctx, tx, actor, items); err != nil {
 		return MemberNotification{}, err
 	}
+	if err := renderFollowerNotifications(ctx, tx, actor, items); err != nil {
+		return MemberNotification{}, err
+	}
 	return items[0], tx.Commit()
 }
 
@@ -232,7 +246,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 	var err error
 	scopes.projects, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT project.id FROM projects project
 		WHERE project.tenant_id=$1 AND project_scope_is_active(project.tenant_id,project.id) AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
-			AND automation.project_id=project.id AND `+memberNotificationWriteSelection+`)
+			AND r.project_id=project.id AND `+memberNotificationWriteSelection+`)
 		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, actor.TenantID, actor.MemberID, notificationID)
 	if err != nil {
 		return scopes, err
@@ -252,8 +266,8 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 			WHERE (notification.tenant_id,notification.recipient_member_id)=($1,$2)
-				AND run.status='succeeded' AND r.archived_at IS NULL AND `+memberNotificationWriteSelection+`
-				AND automation.project_id=ANY($4::text[]) AND recipient.role<>'admin'
+				AND notification.kind IN ('automation_work_item','followed_work_item') AND `+memberNotificationWriteSelection+`
+				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`))
 		ORDER BY g.id FOR SHARE OF g`, actor.TenantID, actor.MemberID, notificationID, scopes.projects)
@@ -266,7 +280,7 @@ func scanMemberNotificationScopeID(row scanner) (string, error) {
 	return id, err
 }
 
-const memberNotificationScopeLocks = `(notification.kind<>'automation_work_item' OR automation.project_id=ANY($4::text[]))
+const memberNotificationScopeLocks = `(notification.kind NOT IN ('automation_work_item','followed_work_item') OR r.project_id=ANY($4::text[]))
 	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
 
 func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor Principal, notificationID string,

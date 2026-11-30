@@ -187,4 +187,19 @@ func TestMemberNotificationTransport(t *testing.T) {
 		readReminder.Content == nil || readReminder.Content.Title != reminder.Content.Title || readReminder.ReadAt == nil || !readReminder.ReadAt.Equal(readAt) {
 		t.Fatalf("marking a reminder read lost its variant or read time: %d %s", res.Code, res.Body)
 	}
+
+	deletion := store.MemberNotification{ID: "notice-c", Kind: "followed_work_item", EventType: "work_item.deleted",
+		ProjectID: "project-a", Content: &store.NotificationContent{Title: "关注的工作项已移入回收站"}, CreatedAt: created}
+	data.page = store.MemberNotificationPage{Items: []store.MemberNotification{deletion}, UnreadCount: 1}
+	res = request(http.MethodGet, list, testToken, nil)
+	var followed store.MemberNotificationPage
+	if err := json.Unmarshal(res.Body.Bytes(), &followed); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || len(followed.Items) != 1 ||
+		followed.Items[0].Kind != deletion.Kind || followed.Items[0].EventType != deletion.EventType ||
+		followed.Items[0].Content == nil || followed.Items[0].Content.Title != deletion.Content.Title ||
+		strings.Contains(res.Body.String(), `"recordId"`) || strings.Contains(res.Body.String(), `"link"`) {
+		t.Fatalf("redacted follower notification lost its kind or returned a work item target: %d %s", res.Code, res.Body)
+	}
 }
