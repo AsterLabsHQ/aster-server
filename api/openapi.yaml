@@ -6800,7 +6800,12 @@ paths:
     get:
       operationId: getRecordPlan
       summary: Read a work item plan and its visible descendant tasks
-      description: Combines the root work item, its pinned workflow nodes, milestones, and active visible descendant tasks. Returns dependencies with both endpoints present in the response. Each activity also includes its active generated deliverables when the caller can access both the activity and the deliverable. Read a descendant's own plan to view its workflow nodes. Pass criticalPath=true to compute CPM total float and critical paths over visible scheduled rows.
+      description: >-
+        Combines the root work item, its pinned workflow nodes, milestones, and active visible descendant tasks. Returns dependencies with both endpoints present in the response.
+        Each activity includes its readable active generated deliverables. A trimmed element is visible only to callers who can view it in the recycle bin.
+        Node rows expose review element counts when all elements and their bound conclusions are readable. Otherwise they report elementsHidden without counts.
+        Review element details and indicators are omitted for source nodes the caller cannot access. Read a descendant's own plan to view its workflow nodes.
+        Pass criticalPath=true to compute CPM total float and critical paths over visible scheduled rows.
       parameters:
         - name: criticalPath
           in: query
@@ -21465,6 +21470,8 @@ components:
     RecordPlanGeneratedDeliverable:
       type: object
       required: [bindingId, sourceConfigRevision, recordId, typeId, title, status]
+      dependentRequired:
+        requireConclusion: [requireCompletion, conclusionNodeId]
       properties:
         bindingId: { $ref: '#/components/schemas/Id' }
         sourceConfigRevision: { $ref: '#/components/schemas/Revision' }
@@ -21475,11 +21482,28 @@ components:
         statusName: { type: string }
         statusCategory: { type: string, enum: [todo, in_progress, done] }
         requireCompletion: { type: boolean, description: Indicates that this generated work item must complete before its originating activity can complete. }
+        elementKey:
+          $ref: '#/components/schemas/Id'
+          description: Pinned library key when the generated binding comes from the review element library.
+        conclusionNodeId:
+          $ref: '#/components/schemas/Id'
+          description: Pinned node that supplies the review element's overall conclusion. Omitted when its details are restricted.
+        requireConclusion:
+          type: string
+          enum: [not_failed, passed]
+          description: Conclusion requirement pinned when this element was generated. Omitted when there is no conclusion requirement or the evidence is restricted.
+        gateState:
+          type: string
+          enum: [satisfied, pending, unmet, trimmed]
+          description: >-
+            Satisfied means the element is complete and any required conclusion is accepted. Pending means the element is incomplete or its required conclusion is pending.
+            Unmet means a completed conclusion does not satisfy the requirement. Trimmed means an element is in the recycle bin and excluded from completion checks.
+            Omitted if the required conclusion is unreadable.
         conclusion:
           type: object
           description: >-
             The overall conclusion of the configured conclusion node's current attempt in the generated work item's initially pinned workflow version.
-            The property is present once that attempt has an overall conclusion, including when a blocked conclusion keeps its node active.
+            The property is present once that attempt has a readable overall conclusion, including when a blocked conclusion keeps its node active.
           required: [nodeId, nodeName, optionId, optionName, outcome]
           properties:
             nodeId: { $ref: '#/components/schemas/Id' }
@@ -22330,6 +22354,21 @@ components:
           items:
             type: object
             required: [id, recordId, kind, title]
+            dependentRequired:
+              elementsTotal: [elementsSatisfied, elementsBlocking]
+              elementsSatisfied: [elementsTotal, elementsBlocking]
+              elementsBlocking: [elementsTotal, elementsSatisfied]
+            allOf:
+              - if: { required: [elementsHidden] }
+                then:
+                  properties:
+                    kind: { const: node }
+                  not:
+                    anyOf: [{ required: [elementsTotal] }, { required: [elementsSatisfied] }, { required: [elementsBlocking] }]
+              - if: { required: [elementsTotal] }
+                then:
+                  properties:
+                    kind: { const: node }
             properties:
               id:
                 type: string
@@ -22370,8 +22409,23 @@ components:
               planDeliverables: { $ref: '#/components/schemas/RecordPlanDeliverableOptions' }
               generatedDeliverables:
                 type: array
-                description: Active generated work items visible to the caller under this source activity.
+                description: Readable active generated work items under this activity. Also includes trimmed elements if the caller can view them in the recycle bin.
                 items: { $ref: '#/components/schemas/RecordPlanGeneratedDeliverable' }
+              elementsTotal:
+                type: integer
+                minimum: 0
+                description: Number of generated elements for this node, including readable trimmed elements.
+              elementsSatisfied:
+                type: integer
+                minimum: 0
+                description: Number of completed elements with satisfied requirements. Trimmed elements are excluded.
+              elementsBlocking:
+                type: integer
+                minimum: 0
+                description: Number of required elements that are pending or have an unmet conclusion requirement.
+              elementsHidden:
+                const: true
+                description: One or more elements or their bound conclusions are unavailable to the caller. All element counts are omitted.
               activityDependencies:
                 type: array
                 description: Configured dependencies involving pinned workflow nodes, projected only when both endpoints are in this response.

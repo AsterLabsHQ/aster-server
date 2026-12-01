@@ -2,9 +2,8 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
 )
 
 type RecordPlanGeneratedDeliverable struct {
@@ -17,10 +16,21 @@ type RecordPlanGeneratedDeliverable struct {
 	StatusName           string `json:"statusName,omitempty"`
 	StatusCategory       string `json:"statusCategory,omitempty"`
 	RequireCompletion    bool   `json:"requireCompletion,omitempty"`
+	ElementKey           string `json:"elementKey,omitempty"`
+	RequireConclusion    string `json:"requireConclusion,omitempty"`
+	ConclusionNodeID     string `json:"conclusionNodeId,omitempty"`
+	GateState            string `json:"gateState,omitempty"`
 	// Conclusion is the current overall conclusion of the deliverable's configured conclusion node,
 	// so a review node can read the conclusions of its generated review elements.
 	Conclusion *RecordPlanDeliverableConclusion `json:"conclusion,omitempty"`
 }
+
+const (
+	PlanDeliverableGateSatisfied = "satisfied"
+	PlanDeliverableGatePending   = "pending"
+	PlanDeliverableGateUnmet     = "unmet"
+	PlanDeliverableGateTrimmed   = "trimmed"
+)
 
 type RecordPlanDeliverableConclusion struct {
 	NodeID     string `json:"nodeId"`
@@ -32,13 +42,29 @@ type RecordPlanDeliverableConclusion struct {
 }
 
 func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, root Record, flow *recordFlowSnapshot, rows []RecordPlanRow) error {
+	var definitions map[string]ProjectWorkflowNode
+	if flow != nil && flow.NodeFlow != nil {
+		definitions = indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
+	}
 	rowIndexes := make(map[planActivityEndpoint]int)
-	sourceIDs := make(map[string]struct{})
+	sourceIDs := make([]string, 0, len(rows))
+	nodeIDs := make([]string, 0, len(rows))
 	for i, row := range rows {
-		if row.Kind == "task" || row.Kind == "node" {
-			rowIndexes[planActivityEndpoint{recordID: row.RecordID, nodeID: row.NodeID}] = i
-			sourceIDs[row.RecordID] = struct{}{}
+		if row.Kind != "task" && row.Kind != "node" {
+			continue
 		}
+		if row.Kind == "node" && definitions[row.NodeID].Restricted && !access.admin {
+			if err := validateRecordTaskOwnerNode(ctx, access, root, row.NodeID, false); err != nil {
+				var domain *Error
+				if errors.As(err, &domain) && domain.Code == "record_node_task_not_found" {
+					continue
+				}
+				return err
+			}
+		}
+		rowIndexes[planActivityEndpoint{recordID: row.RecordID, nodeID: row.NodeID}] = i
+		sourceIDs = append(sourceIDs, row.RecordID)
+		nodeIDs = append(nodeIDs, row.NodeID)
 	}
 	if len(sourceIDs) == 0 {
 		return nil
@@ -46,6 +72,10 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 	type entry struct {
 		planActivityEndpoint
 		RecordPlanGeneratedDeliverable
+		trimmed             bool
+		visible             bool
+		conclusionCompleted bool
+		restrictedNode      []byte
 	}
 	items, err := queryRows(ctx, access.tx, func(row scanner) (entry, error) {
 		var item entry
@@ -53,77 +83,151 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 		var concluded bool
 		err := row.Scan(&item.recordID, &item.nodeID, &item.BindingID, &item.SourceConfigRevision,
 			&item.RecordID, &item.TypeID, &item.Title, &item.Status, &item.StatusName, &item.StatusCategory, &item.RequireCompletion,
-			&concluded, &conclusion.NodeID, &conclusion.NodeName, &conclusion.OptionID, &conclusion.OptionName, &conclusion.Outcome, &conclusion.Blocked)
+			&item.ElementKey, &item.RequireConclusion, &item.ConclusionNodeID, &item.trimmed, &item.visible, &item.restrictedNode,
+			&concluded, &item.conclusionCompleted, &conclusion.NodeID, &conclusion.NodeName, &conclusion.OptionID, &conclusion.OptionName,
+			&conclusion.Outcome, &conclusion.Blocked)
 		if concluded {
 			item.Conclusion = &conclusion
 		}
 		return item, err
 	}, `SELECT source.id, g.source_node_id, g.binding_id, g.source_config_revision,
 			r.id, r.type_id, r.title, r.status, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), g.requires_completion,
-			element.node_id IS NOT NULL, COALESCE(element.node_id, ''), COALESCE(element_node.definition->>'name', ''),
+			g.element_key, g.require_conclusion, g.conclusion_node_id, g.binding_state='trimmed',
+			CASE WHEN g.binding_state='trimmed' THEN r.deleted_at IS NOT NULL
+				ELSE r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "$6")+` END,
+		CASE WHEN element_node.definition->>'restricted'='true' THEN element_node.definition END,
+			element.node_id IS NOT NULL, COALESCE(element.completed, false), COALESCE(element.node_id, ''), COALESCE(element_node.definition->>'name', ''),
 			COALESCE(element.conclusion->>'optionId', ''), COALESCE(element_option.definition->>'name', ''),
 			COALESCE(element.conclusion->>'outcome', ''), COALESCE((element.conclusion->>'blocked')::boolean, false)
-		FROM (SELECT r.tenant_id, r.project_id, r.id, r.flow_config_revision, r.flow_key,
+		FROM (SELECT r.tenant_id, r.project_id, r.id, selected.node_id, r.config_revision, r.flow_config_revision, r.flow_key,
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch
-			FROM records r WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])) source
-		JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id) = (source.tenant_id,source.project_id,source.id)
+			FROM records r JOIN unnest($3::uuid[],$4::text[]) AS selected(record_id,node_id) ON selected.record_id=r.id
+			WHERE (r.tenant_id,r.project_id)=($1,$2)) source
+		JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id,g.source_node_id)
+			= (source.tenant_id,source.project_id,source.id,source.node_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id) = (g.tenant_id,g.project_id,g.deliverable_id)
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			= (r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+		LEFT JOIN project_record_flows conclusion_flow
+			ON (conclusion_flow.tenant_id,conclusion_flow.project_id,conclusion_flow.config_revision,conclusion_flow.type_id,conclusion_flow.flow_key)
+			= (r.tenant_id,r.project_id,g.conclusion_flow_config_revision,r.type_id,g.conclusion_workflow_id)
 		LEFT JOIN LATERAL (
 			SELECT status_definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 			WHERE status_definition->>'id'=r.status LIMIT 1
 		) status ON true
 		LEFT JOIN LATERAL (
-			SELECT attempt.node_id, attempt.snapshot->'conclusion' AS conclusion FROM record_node_attempts attempt
+			SELECT attempt.node_id, attempt.snapshot->'conclusion' AS conclusion, attempt.snapshot->>'state'='completed' AS completed
+			FROM record_node_attempts attempt
 			WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
 					= (r.tenant_id,r.project_id,r.id,g.conclusion_node_id)
 				AND `+currentPlanDeliverableConclusionPinSQL+`
 				AND jsonb_typeof(attempt.snapshot->'conclusion') = 'object'
 		) element ON true
 		LEFT JOIN LATERAL (
-			SELECT definition FROM jsonb_array_elements(COALESCE(flow.snapshot->'nodeFlow'->'nodes', '[]'::jsonb)) AS node(definition)
-			WHERE definition->>'id' = element.node_id LIMIT 1
+			SELECT definition FROM jsonb_array_elements(COALESCE(conclusion_flow.snapshot->'nodeFlow'->'nodes', '[]'::jsonb)) AS node(definition)
+			WHERE definition->>'id' = g.conclusion_node_id LIMIT 1
 		) element_node ON true
 		LEFT JOIN LATERAL (
 			SELECT definition FROM jsonb_array_elements(COALESCE(element_node.definition->'conclusion'->'options', '[]'::jsonb)) AS option(definition)
 			WHERE definition->>'id' = element.conclusion->>'optionId' LIMIT 1
 		) element_option ON true
-		WHERE r.archived_at IS NULL AND g.binding_state='attached'
-			AND (g.source_node_id='' OR (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
-				=(source.flow_config_revision,source.flow_key,source.workflow_epoch))
-			AND `+recordVisibilitySQL("r", "$4", "$5")+`
+		WHERE g.binding_state IN ('attached','trimmed')
+			AND ((g.source_node_id='' AND g.source_config_revision=source.config_revision)
+				OR (g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
+					=(source.flow_config_revision,source.flow_key,source.workflow_epoch)))
 		ORDER BY source.id, g.source_node_id, g.binding_id`, access.actor.TenantID, access.projectID,
-		slices.Collect(maps.Keys(sourceIDs)), access.memberID(), access.admin)
+		sourceIDs, nodeIDs, access.memberID(), access.admin)
 	if err != nil {
 		return err
 	}
-	var definitions map[string]ProjectWorkflowNode
-	if flow != nil && flow.NodeFlow != nil {
-		definitions = indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
-	}
-	nodeAllowed := make(map[string]bool)
 	for _, item := range items {
-		index, visible := rowIndexes[item.planActivityEndpoint]
-		if !visible {
+		index, eligible := rowIndexes[item.planActivityEndpoint]
+		if !eligible {
 			continue
 		}
-		if definitions[item.nodeID].Restricted && !access.admin {
-			allowed, checked := nodeAllowed[item.nodeID]
-			if !checked {
-				err := validateRecordTaskOwnerNode(ctx, access, root, item.nodeID, false)
-				var domain *Error
-				if err != nil && !(errors.As(err, &domain) && domain.Code == "record_node_task_not_found") {
-					return err
-				}
-				allowed = err == nil
-				nodeAllowed[item.nodeID] = allowed
-			}
-			if !allowed {
-				continue
+		row := &rows[index]
+		if item.visible && item.trimmed {
+			var err error
+			item.visible, err = followerRecycleLinkVisible(ctx, access, item.RecordID)
+			if err != nil {
+				return err
 			}
 		}
-		rows[index].GeneratedDeliverables = append(rows[index].GeneratedDeliverables, item.RecordPlanGeneratedDeliverable)
+		if !item.visible {
+			row.ElementsHidden = row.Kind == "node"
+			continue
+		}
+		// Check the pinned node definition even when there is no current decision.
+		// Otherwise the redaction itself would reveal that a decision was recorded.
+		canReadConclusion := true
+		if len(item.restrictedNode) > 0 && !access.admin {
+			if item.trimmed {
+				canReadConclusion = false
+			} else {
+				var node ProjectWorkflowNode
+				if err := json.Unmarshal(item.restrictedNode, &node); err != nil {
+					return err
+				}
+				var err error
+				canReadConclusion, err = memberNotificationNodeLinkVisible(ctx, access, item.RecordID, node)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if canReadConclusion || item.trimmed || item.RequireConclusion == "" {
+			item.GateState = generatedPlanDeliverableGateState(item.RecordPlanGeneratedDeliverable, item.trimmed, item.conclusionCompleted)
+		}
+		if !canReadConclusion {
+			item.Conclusion, item.RequireConclusion, item.ConclusionNodeID = nil, "", ""
+			row.ElementsHidden = row.Kind == "node"
+		}
+		row.GeneratedDeliverables = append(row.GeneratedDeliverables, item.RecordPlanGeneratedDeliverable)
+	}
+	for entry, index := range rowIndexes {
+		row := &rows[index]
+		// Partial visibility reports only its presence, without a numeric aggregate.
+		if row.Kind != "node" || row.ElementsHidden {
+			continue
+		}
+		node := definitions[entry.nodeID]
+		if len(row.GeneratedDeliverables) > 0 || planDeliverableGenerationCount(node.PlanDeliverables) > 0 {
+			summarizeGeneratedPlanDeliverables(row)
+		}
 	}
 	return nil
+}
+
+func generatedPlanDeliverableGateState(item RecordPlanGeneratedDeliverable, trimmed, conclusionCompleted bool) string {
+	if trimmed {
+		return PlanDeliverableGateTrimmed
+	}
+	if item.StatusCategory != "done" {
+		return PlanDeliverableGatePending
+	}
+	if item.RequireConclusion == "" {
+		return PlanDeliverableGateSatisfied
+	}
+	if !conclusionCompleted || item.Conclusion == nil || item.Conclusion.Outcome == "" {
+		return PlanDeliverableGatePending
+	}
+	if planDeliverableConclusionAccepts(item.RequireConclusion, item.Conclusion.Outcome) {
+		return PlanDeliverableGateSatisfied
+	}
+	return PlanDeliverableGateUnmet
+}
+
+func summarizeGeneratedPlanDeliverables(row *RecordPlanRow) {
+	total, satisfied, blocking := len(row.GeneratedDeliverables), 0, 0
+	for _, item := range row.GeneratedDeliverables {
+		switch item.GateState {
+		case PlanDeliverableGateSatisfied:
+			satisfied++
+		case PlanDeliverableGatePending, PlanDeliverableGateUnmet:
+			if item.RequireCompletion {
+				blocking++
+			}
+		}
+	}
+	row.ElementsTotal, row.ElementsSatisfied, row.ElementsBlocking = &total, &satisfied, &blocking
 }
