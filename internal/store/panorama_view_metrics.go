@@ -560,6 +560,9 @@ func queryMetricCandidateBuckets(ctx context.Context, tx *sql.Tx, viewRevision i
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
+	if err := disableWideUnionParallelism(ctx, tx, len(plan.sources)); err != nil {
+		return PanoramaMetricResult{}, err
+	}
 	result.Buckets, err = queryRows(ctx, tx, plan.scanBucket, statement, args...)
 	if err != nil {
 		return PanoramaMetricResult{}, err

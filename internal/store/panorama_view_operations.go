@@ -114,6 +114,16 @@ func validPanoramaDefaultOperations(operations PanoramaViewOperations, kinds map
 	return err == nil
 }
 
+// disableWideUnionParallelism avoids serializing large multi-source UNION ALL
+// plans into PostgreSQL dynamic shared memory segments on parallel gather.
+func disableWideUnionParallelism(ctx context.Context, tx *sql.Tx, sourceCount int) error {
+	if sourceCount <= 1 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `SET LOCAL max_parallel_workers_per_gather = 0`)
+	return err
+}
+
 func queryPanoramaOperationCandidates(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource, input RecordQueryInput,
 	order recordQueryOrder, operations PanoramaViewOperations, kinds map[string]string, position panoramaViewCursor) ([]panoramaQueryRow, error) {
 	ids := panoramaOperationColumnIDs(operations)
@@ -128,6 +138,9 @@ func queryPanoramaOperationCandidates(ctx context.Context, tx *sql.Tx, sources [
 	}
 	if len(parts) == 0 {
 		return nil, nil
+	}
+	if err := disableWideUnionParallelism(ctx, tx, len(parts)); err != nil {
+		return nil, err
 	}
 	candidates := "WITH candidates AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ")"
 	q := &recordQueryStatement{args: args}
@@ -263,9 +276,18 @@ func panoramaColumnValue(column panoramaOperationColumn, field Field, bind func(
 		value += "::" + column.sqlType()
 	}
 	if column.kind == "select" {
-		value = `(SELECT choice.label FROM field_options choice
-			WHERE (choice.tenant_id, choice.project_id, choice.type_id, choice.field_id, choice.id)
-			= (r.tenant_id, r.project_id, r.type_id, ` + fieldID + `, ` + value + `))`
+		if len(field.Options) == 0 {
+			return `NULL::text COLLATE "C"`
+		}
+		optionMap := make(map[string]string, len(field.Options))
+		for _, option := range field.Options {
+			optionMap[option.ID] = option.Label
+		}
+		encoded, err := json.Marshal(optionMap)
+		if err != nil {
+			return `NULL::text COLLATE "C"`
+		}
+		value = "(" + bind(string(encoded)) + "::jsonb->>" + value + ")"
 	}
 	expression := "CASE WHEN jsonb_typeof(r.attributes->" + fieldID + ") = '" + jsonKind + "' THEN " + value + " END"
 	if column.sqlType() == "text" {

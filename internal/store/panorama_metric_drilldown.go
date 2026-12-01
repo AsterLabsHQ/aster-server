@@ -338,6 +338,9 @@ func (plan panoramaMetricPlan) queryDrilldownRows(ctx context.Context, tx *sql.T
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),
 		COALESCE(r.business_line_id, ''), r.source_index, NULL::text, ` + contribution + `
 	FROM selected r ORDER BY ` + orderBy
+	if err := disableWideUnionParallelism(ctx, tx, len(plan.sources)); err != nil {
+		return nil, err
+	}
 	return queryRows(ctx, tx, scanPanoramaOperationRow, statement, query.args...)
 }
 

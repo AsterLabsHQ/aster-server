@@ -23,7 +23,7 @@ type MyWorkPage struct {
 	NextCursor string       `json:"nextCursor,omitempty"`
 }
 
-const myWorkAssignedRecordsSQL = `WITH potential_node_work AS (
+const myWorkAssignedRecordsSQL = `WITH potential_node_work AS MATERIALIZED (
 	SELECT project_id, record_id FROM record_node_assignees WHERE tenant_id=$1 AND member_id=$2
 	UNION
 	SELECT project_id, record_id FROM record_role_assignments WHERE tenant_id=$1 AND member_id=$2
@@ -36,9 +36,13 @@ const myWorkAssignedRecordsSQL = `WITH potential_node_work AS (
 		AND writer.role IN ('admin','editor')
 	JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-	JOIN record_node_attempts attempt ON (attempt.tenant_id,attempt.project_id,attempt.record_id)=(r.tenant_id,r.project_id,r.id)
-		AND attempt.current_node_id IS NOT NULL AND attempt.snapshot->>'state'='active'
-		AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
+	JOIN LATERAL (
+		SELECT attempt.current_node_id
+		FROM record_node_attempts attempt
+		WHERE (attempt.tenant_id,attempt.project_id,attempt.record_id)=(r.tenant_id,r.project_id,r.id)
+			AND attempt.current_node_id IS NOT NULL AND attempt.snapshot->>'state'='active'
+			AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
+	) attempt ON true
 	JOIN LATERAL jsonb_array_elements(pinned.snapshot#>'{nodeFlow,nodes}') node(definition)
 		ON node.definition->>'id'=attempt.current_node_id
 	WHERE r.archived_at IS NULL AND COALESCE(node.definition->>'completion','any')<>'automatic'

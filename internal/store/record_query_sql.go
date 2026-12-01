@@ -41,8 +41,10 @@ type recordQueryStatement struct {
 	argOffset                     int
 	tenantParam                   string
 	projectParam                  string
-	memberParam                   string
+	boundMemberParam              string
 	adminParam                    string
+	memberID                      string
+	admin                         bool
 	predicates                    []string
 	formulaTypeIDs                []string
 	formulaProjectionDependencies *[]string
@@ -57,17 +59,33 @@ func newRecordQueryStatement(access recordAccess) *recordQueryStatement {
 }
 
 func newRecordQueryStatementAt(access recordAccess, offset int) *recordQueryStatement {
-	query := &recordQueryStatement{argOffset: offset}
+	return newRecordQueryStatementWithVisibility(access, offset, false)
+}
+
+func newRecordQueryStatementWithVisibility(access recordAccess, offset int, unrestrictedType bool) *recordQueryStatement {
+	query := &recordQueryStatement{argOffset: offset, memberID: access.memberID(), admin: access.admin}
 	query.tenantParam, query.projectParam = query.bind(access.actor.TenantID), query.bind(access.projectID)
 	if access.publicMetricRead {
-		query.memberParam, query.adminParam = "NULL::text", "false"
+		query.boundMemberParam, query.adminParam = "NULL::text", "false"
 		query.predicates = []string{"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, metricPublicRecordVisibilitySQL("r")}
 		return query
 	}
-	query.memberParam, query.adminParam = query.bind(access.memberID()), query.bind(access.admin)
+	if access.admin || unrestrictedType {
+		query.predicates = []string{
+			"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, "r.archived_at IS NULL",
+			"r.deleted_at IS NULL",
+		}
+		if access.admin {
+			query.boundMemberParam, query.adminParam = "NULL::text", "true"
+		} else {
+			query.adminParam = "false"
+		}
+		return query
+	}
+	query.boundMemberParam, query.adminParam = query.bind(access.memberID()), "false"
 	query.predicates = []string{
 		"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, "r.archived_at IS NULL",
-		recordVisibilitySQL("r", query.memberParam, query.adminParam),
+		recordVisibilitySQL("r", query.boundMemberParam, query.adminParam),
 	}
 	return query
 }
@@ -77,8 +95,18 @@ func (query *recordQueryStatement) bind(value any) string {
 	return "$" + strconv.Itoa(query.argOffset+len(query.args))
 }
 
+func (query *recordQueryStatement) memberExpr() string {
+	if query.boundMemberParam == "" {
+		query.boundMemberParam = query.bind(query.memberID)
+	}
+	return query.boundMemberParam
+}
+
 func (query *recordQueryStatement) fieldReadableSQL(fieldAlias string) string {
-	return recordFieldReadableSQL("r", fieldAlias, query.memberParam, query.adminParam)
+	if query.admin {
+		return "true"
+	}
+	return recordFieldReadableSQL("r", fieldAlias, query.memberExpr(), query.adminParam)
 }
 
 func (query *recordQueryStatement) addCriteria(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView) error {

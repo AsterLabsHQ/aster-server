@@ -14,6 +14,13 @@ func recordVisibilitySQL(recordAlias, memberExpression, adminExpression string) 
 	return recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression, false)
 }
 
+// entityTypeUnrestricted reports whether a live entity type loaded in the same
+// transaction has project-wide read visibility with no group or rule filters.
+// projectTypeColumns normalizes visibility='project' to "".
+func entityTypeUnrestricted(kind Type) bool {
+	return (kind.Visibility == "" || kind.Visibility == "project") && len(kind.ReadGroupIDs) == 0 && len(kind.VisibilityRules) == 0
+}
+
 // recordVisibilityAnyDeletionSQL applies the live read rules without a deletion
 // predicate, so callers can judge recycle-bin rows by the same access rules.
 func recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression string) string {

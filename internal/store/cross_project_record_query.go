@@ -452,7 +452,7 @@ func (query *recordQueryStatement) addCrossProjectSharedCriteria(shared *CrossPr
 		query.addSearch(shared.Search)
 	}
 	fieldKeySQL, choiceOperandSQL := query.crossProjectSharedFieldResolvers(project.FieldMappings)
-	filter, err := crossSpaceRelatedViewFilterPredicateWithFieldKey(shared.Filter, query.bind, query.memberParam, query.adminParam, fieldKeySQL, choiceOperandSQL)
+	filter, err := crossSpaceRelatedViewFilterPredicateWithFieldKey(shared.Filter, query.bind, query.memberExpr(), query.adminParam, fieldKeySQL, choiceOperandSQL)
 	if err != nil {
 		return err
 	}

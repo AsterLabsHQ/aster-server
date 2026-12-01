@@ -228,6 +228,7 @@ func loadProjectMetricSources(ctx context.Context, access recordAccess, project 
 		source := panoramaQuerySource{
 			source: PanoramaViewSource{ProjectID: project.ID, TypeID: kind.ID}, access: access,
 			project: project, spaceName: spaceName, typeName: kind.Name, configRevision: revision, isTask: kind.IsTask,
+			typeUnrestricted: entityTypeUnrestricted(kind),
 			overallSchedule: kind.OverallSchedule, teamWorkloadEnabled: kind.ActionPolicy != nil && kind.ActionPolicy.TeamWorkload != nil,
 		}
 		if input.Object == "" {

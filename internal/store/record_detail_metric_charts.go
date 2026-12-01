@@ -316,12 +316,12 @@ func (scope recordDetailMetricScope) addRecordCriteria(query *recordQueryStateme
 			sourceAlias, targetAlias, anchorColumn = "r", "anchor", "target_id"
 		}
 		links := parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn, recordLinkReadParameters{
-			tenant: query.tenantParam, project: query.projectParam, member: query.memberParam, admin: query.adminParam, anchor: query.bind(scope.RecordID),
+			tenant: query.tenantParam, project: query.projectParam, member: query.memberExpr(), admin: query.adminParam, anchor: query.bind(scope.RecordID),
 		})
 		query.predicates = append(query.predicates, `r.id IN (SELECT r.id`+links+` AND l.relation_id COLLATE "C"=`+query.bind(scope.Source.RelationID)+`)`)
 	case projectDetailMetricNodeSubtasks:
 		tasks := parameterizedVisibleRecordNodeTasksSQL(query.tenantParam, query.projectParam, query.bind(scope.RecordID),
-			query.bind(scope.Source.NodeID), query.memberParam, query.adminParam)
+			query.bind(scope.Source.NodeID), query.memberExpr(), query.adminParam)
 		query.predicates = append(query.predicates, `r.id IN (SELECT task.id `+tasks+`)`)
 	}
 }

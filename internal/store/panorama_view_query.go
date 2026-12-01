@@ -54,6 +54,7 @@ type panoramaQuerySource struct {
 	configRevision       int64
 	mappings             []panoramaQueryColumn
 	operationsDisallowed bool
+	typeUnrestricted     bool
 	teamWorkloadEnabled  bool
 	workloadNodeIDs      []string
 	overallSchedule      *WorkItemOverallSchedule
@@ -188,6 +189,7 @@ func panoramaQuerySourcesFromCatalog(view PanoramaView, catalog []panoramaSource
 		source, kind := metadata.source, metadata.kind
 		entry := panoramaQuerySource{source: source, access: metadata.access, configRevision: metadata.revision, typeName: kind.Name,
 			operationsDisallowed: kind.Visibility == participantsRecordVisibility || len(kind.ReadGroupIDs) != 0,
+			typeUnrestricted:     entityTypeUnrestricted(kind),
 			teamWorkloadEnabled:  kind.ActionPolicy != nil && kind.ActionPolicy.TeamWorkload != nil,
 			overallSchedule:      kind.OverallSchedule, isTask: kind.IsTask}
 		if view.Scope == viewScopeFixed {
@@ -209,7 +211,7 @@ func panoramaQuerySourcesFromCatalog(view PanoramaView, catalog []panoramaSource
 }
 
 func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recordQueryStatement {
-	query := newRecordQueryStatementAt(source.access, argOffset)
+	query := newRecordQueryStatementWithVisibility(source.access, argOffset, source.typeUnrestricted)
 	if source.fixedViewID != "" {
 		query.predicates = append(query.predicates, `EXISTS (SELECT 1 FROM panorama_view_records pinned
 			WHERE (pinned.tenant_id, pinned.view_id, pinned.project_id, pinned.record_id) =
