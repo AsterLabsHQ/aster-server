@@ -98,6 +98,10 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, access recordAccess
 		WHERE g.binding_state='attached' AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
 			(g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)=
 				(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`)))
+		UNION SELECT receipt.source_record_id FROM record_review_issues receipt
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
+		WHERE (receipt.tenant_id,receipt.project_id)=($1,$2) AND receipt.issue_record_id=ANY($3::uuid[])
+			AND `+currentReviewIssueSourceSQL+`
 		UNION SELECT target_record_id FROM record_plan_activity_dependencies
 		WHERE (tenant_id,project_id)=($1,$2) AND predecessor_record_id=ANY($3::uuid[])
 		UNION SELECT task_id FROM task_dependencies WHERE (tenant_id,project_id)=($1,$2) AND predecessor_id=ANY($3::uuid[])
@@ -191,6 +195,9 @@ func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[str
 func checkDeliverableAutomaticNode(ctx context.Context, access recordAccess, before Record, node ProjectWorkflowNode,
 	attempt RecordNodeAttempt, collectCause bool) (automationCause, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if err := access.requireReviewIssuesClosed(ctx, before.ID, node, attempt.Attempt); err != nil {
+		return automationCause{}, err
+	}
 	proofCause, err := checkPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before, node.ID, node.PlanDeliverables, nil, collectCause)
 	if err != nil {
 		return automationCause{}, err
@@ -222,7 +229,8 @@ func blockedDeliverableAutomaticCompletion(err error) bool {
 	}
 	switch domain.Code {
 	case "plan_deliverable_incomplete", planDeliverableConclusionUnmetCode, "task_predecessors_incomplete", "task_predecessors_incomplete_for_finish",
-		"plan_activity_predecessors_incomplete_for_start", "plan_activity_predecessors_incomplete_for_finish", crossSpaceFlowPrerequisiteUnmetCode:
+		"plan_activity_predecessors_incomplete_for_start", "plan_activity_predecessors_incomplete_for_finish", crossSpaceFlowPrerequisiteUnmetCode,
+		reviewIssuesOpenCode:
 		return true
 	default:
 		return false

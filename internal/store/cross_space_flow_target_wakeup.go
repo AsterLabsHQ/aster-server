@@ -125,7 +125,16 @@ func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crossS
 					AND (trigger.details->>'nodeId',trigger.details->'attempt')=($7,to_jsonb($8::integer)))))
 		OR (trigger.resource_type='cross_space_link' AND trigger.event_type IN ('work_item.cross_space_linked','work_item.cross_space_unlinked')
 			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
-				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4)))))`,
+				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
+		OR (trigger.resource_type='work_item'
+			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+recordDeletedEvent+`')
+			AND EXISTS (SELECT 1 FROM record_review_issues receipt
+				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
+				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
+				WHERE (receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
+					=(trigger.tenant_id,trigger.project_id,parse_work_item_uuid(trigger.resource_id))
+				AND receipt.source_record_id::text=$4 AND r.flow_key=$6 AND receipt.gate_node_id=$7
+				AND receipt.gate_from_attempt<=$8 AND `+currentReviewIssueSourceSQL+` AND `+reviewIssueClosedSQL+`)))`,
 		job.TenantID, job.TargetProjectID, job.TargetEventID, job.TargetRecordID, job.TargetRevision,
 		target.WorkflowID, job.TargetNodeID, job.TargetNodeAttempt, job.Direction))
 }

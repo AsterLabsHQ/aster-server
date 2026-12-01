@@ -1341,7 +1341,7 @@ paths:
         only deletedAt or previousDeletedAt, respectively, along with the standard
         event envelope and work item resource revision. Delivery requires an emission-time
         public snapshot and current project and work-item access.
-        Review element signals contain only the workflow, node, and deliverable identifiers.
+        Review element and issue signals carry only the workflow, node, and generated work item identifiers.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9300,6 +9300,7 @@ paths:
         Enabled cross-space prerequisites are checked when the node would complete. Intermediate confirmations may be recorded while a prerequisite is pending.
         A required generated deliverable is checked when the node or its task would complete. The response is 409 plan_deliverable_incomplete without deliverable details,
         or 409 plan_deliverable_conclusion_unmet when every required deliverable is complete but one lacks its required conclusion. Intermediate confirmations remain available.
+        A node configured to block on open review issues returns 409 review_issues_open when it would complete with any unresolved issue from this or an earlier attempt.
         When the pinned node requires actual work time, final ordinary or delegated confirmation needs a non-voided entry registered for the exact current workflow pin and active attempt. The response is 409 node_work_time_required if no entry qualifies. Intermediate confirmations remain available. Register time through the time entry endpoint.
         A node with review conclusions requires conclusionId on each ordinary confirmation and records it with the vote. When votes are complete the overall conclusion is decided by the node's rule or by overallConclusionId.
         If requirePass is set and the overall conclusion fails, the vote is recorded, the node stays active with a blocked conclusion, and submitted form values are rejected with node_values_requires_completion.
@@ -9388,6 +9389,77 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '413': { $ref: '#/components/responses/Error' }
         '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: nodeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: raiseRecordReviewIssue
+      tags: [Records]
+      summary: Raise a review issue in the node's active attempt
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      description: >-
+        Requires an active node assignee or project administrator with project write access and permission to create the configured issue type and relation.
+        The source revision and active attempt must match. The optional element must be a readable review element bound to this node.
+        The issue work item, configured relation, and review-attempt binding are created in one transaction. The request limit is 256 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RaiseRecordReviewIssueInput' }
+      responses:
+        '201':
+          description: Newly created issue and the resulting source work item revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RaisedRecordReviewIssue' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listRecordReviewIssues
+      tags: [Records]
+      summary: List visible issues raised in a specific review attempt
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      description: >-
+        Lists issues for the requested node attempt, including prior attempts the caller can access.
+        Issue permissions are applied before pagination, and related element identifiers are returned only when readable.
+      parameters:
+        - name: attempt
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        '200':
+          description: Page of visible issues without a count of inaccessible issues.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordReviewIssuePage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees:
     parameters:
@@ -12680,6 +12752,27 @@ components:
                   workflowId: { $ref: '#/components/schemas/Id' }
                   nodeId: { $ref: '#/components/schemas/Id' }
                   deliverableId: { $ref: '#/components/schemas/WorkItemId' }
+        - if:
+            required: [type]
+            properties:
+              type: { const: work_item.review_issue_raised }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                required: [revision]
+                properties:
+                  type: { const: work_item }
+                  id: { $ref: '#/components/schemas/WorkItemId' }
+              data:
+                type: object
+                required: [workflowId, nodeId, issueRecordId]
+                additionalProperties: false
+                description: Review issue signals require project-wide visibility of the source, issue, and originating node.
+                properties:
+                  workflowId: { $ref: '#/components/schemas/Id' }
+                  nodeId: { $ref: '#/components/schemas/Id' }
+                  issueRecordId: { $ref: '#/components/schemas/WorkItemId' }
       properties:
         event_id: { $ref: '#/components/schemas/Id' }
         type: { type: string }
@@ -14790,6 +14883,7 @@ components:
             not: { required: [resourceId] }
       properties:
         planDeliverables: { $ref: '#/components/schemas/ProjectWorkflowNodePlanDeliverables' }
+        issues: { $ref: '#/components/schemas/ProjectNodeReviewIssues' }
         trimRoleIds:
           type: array
           maxItems: 80
@@ -22559,6 +22653,68 @@ components:
         assigneeIds:
           type: array
           items: { $ref: '#/components/schemas/Id' }
+    ProjectNodeReviewIssues:
+      type: object
+      additionalProperties: false
+      required: [typeId, relationId]
+      properties:
+        typeId: { $ref: '#/components/schemas/Id', description: Published work item type used for review issues. }
+        relationId: { $ref: '#/components/schemas/Id', description: Published relation connecting the source type and review issue type in either direction. For a relation within one type, the review source is the outbound endpoint. }
+        blockCompletion:
+          type: string
+          enum: [none, open_issues]
+          default: none
+          description: Open issues include issues from earlier attempts of this node. Done, deleted and archived issues do not block completion.
+    RaiseRecordReviewIssueInput:
+      type: object
+      additionalProperties: false
+      required: [revision, attempt, title]
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        attempt: { type: integer, minimum: 1 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        values:
+          type: object
+          maxProperties: 80
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties: { $ref: '#/components/schemas/NullableFieldValue' }
+        assigneeIds:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+        elementRecordId: { $ref: '#/components/schemas/WorkItemId' }
+    RaisedRecordReviewIssue:
+      type: object
+      required: [sourceRevision, issue]
+      properties:
+        sourceRevision: { $ref: '#/components/schemas/Revision' }
+        issue: { $ref: '#/components/schemas/RecordReviewIssue' }
+    RecordReviewIssue:
+      type: object
+      required: [recordId, typeId, title, status, statusName, statusCategory, revision, assigneeIds, workflowId, attempt, raisedAt, closed]
+      properties:
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        typeId: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/RecordStatus' }
+        statusName: { type: string }
+        statusCategory: { type: string, enum: [todo, in_progress, done] }
+        revision: { $ref: '#/components/schemas/Revision' }
+        assigneeIds:
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
+        elementRecordId: { $ref: '#/components/schemas/WorkItemId', description: Omitted when no element was associated or the caller cannot read it. }
+        workflowId: { $ref: '#/components/schemas/Id' }
+        attempt: { type: integer, minimum: 1 }
+        raisedAt: { type: string, format: date-time }
+        closed: { type: boolean, description: True for a done or archived issue. }
+    RecordReviewIssuePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RecordReviewIssue' } }
+        nextCursor: { type: string, maxLength: 512 }
     TrimRecordReviewElementInput:
       type: object
       additionalProperties: false
@@ -23273,7 +23429,7 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
         data:
           type: object
-          description: Event-specific details, such as the previous and new status or the linked record IDs. Review element history omits a deliverable ID the caller cannot read and omits all identifiers for a restricted node the caller cannot access.
+          description: Event-specific details, such as the previous and new status or the linked record IDs. Review history hides inaccessible deliverable and issue IDs. It omits all identifiers for a restricted node the caller cannot access.
           additionalProperties: true
         changes:
           type: array

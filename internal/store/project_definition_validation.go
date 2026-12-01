@@ -303,6 +303,13 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 						visit(err, projectPublicationItem(workflowLocation, node.ID, node.Name)) {
 						return
 					}
+					if issues := node.Issues; issues != nil {
+						relation := relations[issues.RelationID]
+						if relation.ID != "" && !projectReviewIssueRelationConnects(relation, kind.ID, issues.TypeID) &&
+							visit(invalidProjectNodeReviewIssueRelation(), projectPublicationItem(workflowLocation, node.ID, node.Name)) {
+							return
+						}
+					}
 					if err := validateNodeAssigneeDefaultConditions(node, fields, bindings, restricted); err != nil &&
 						visit(err, projectPublicationItem(workflowLocation, node.ID, node.Name)) {
 						return
@@ -405,6 +412,9 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if workflow.NodeFlow != nil {
 			for _, node := range workflow.NodeFlow.Nodes {
 				if err := validateProjectNodeReferences(node, roles, forms); err != nil && visit(err, projectPublicationItem(location, node.ID, node.Name)) {
+					return
+				}
+				if err := validateProjectNodeReviewIssueReferences(node.Issues, types, relations); err != nil && visit(err, projectPublicationItem(location, node.ID, node.Name)) {
 					return
 				}
 				if err := validateNodeAssigneeDefaultConditions(node, fields, nil, nil); err != nil && visit(err, projectPublicationItem(location, node.ID, node.Name)) {

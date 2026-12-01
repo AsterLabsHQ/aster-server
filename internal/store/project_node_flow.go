@@ -42,6 +42,7 @@ type ProjectWorkflowNode struct {
 	AssigneeMode               string                   `json:"assigneeMode,omitempty"`
 	AssigneeDefaults           *NodeAssigneeDefaults    `json:"assigneeDefaults,omitempty"`
 	PlanDeliverables           *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
+	Issues                     *ProjectNodeReviewIssues `json:"issues,omitempty"`
 	DefaultScheduleMode        string                   `json:"defaultScheduleMode,omitempty"`
 	RoleIDs                    []string                 `json:"roleIds"`
 	TrimRoleIDs                []string                 `json:"trimRoleIds,omitempty"`
@@ -240,6 +241,9 @@ func normalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
 			return err
 		}
 		if err := validateProjectNodePlanDeliverables(*node); err != nil {
+			return err
+		}
+		if err := normalizeProjectNodeReviewIssues(node.Issues); err != nil {
 			return err
 		}
 		if !validNodeBaseDuration(node.BaseDurationWorkdays) {

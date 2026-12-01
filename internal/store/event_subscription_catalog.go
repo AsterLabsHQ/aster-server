@@ -56,7 +56,14 @@ const (
 	recordPlanBaselineDeletedEvent   = "work_item.plan_baseline_deleted"
 	recordReviewElementTrimmedEvent  = "work_item.review_element_trimmed"
 	recordReviewElementAddedEvent    = "work_item.review_element_added"
+	recordReviewIssueRaisedEvent     = "work_item.review_issue_raised"
 )
+
+type recordReviewIssueEventData struct {
+	WorkflowID    string `json:"workflowId"`
+	NodeID        string `json:"nodeId"`
+	IssueRecordID string `json:"issueRecordId"`
+}
 
 var subscriptionEventTypes = map[string]struct {
 	description string
@@ -82,6 +89,7 @@ var subscriptionEventTypes = map[string]struct {
 	recordPlanBaselineDeletedEvent:         {"工作项已删除计划基线。", []string{"baselineId"}},
 	recordReviewElementTrimmedEvent:        {"节点的评审要素已裁剪并移入回收站。", []string{"workflowId", "nodeId", "deliverableId"}},
 	recordReviewElementAddedEvent:          {"节点已补充评审要素。", []string{"workflowId", "nodeId", "deliverableId"}},
+	recordReviewIssueRaisedEvent:           {"节点提出新的评审问题。", []string{"workflowId", "nodeId", "issueRecordId"}},
 	"work_item.linked":                     {"两个可见工作项建立关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.unlinked":                   {"两个可见工作项解除关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
@@ -142,6 +150,7 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"previousDeletedAt":      {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"nodeId":                 {eventIdentifier, `"review"`},
 	"deliverableId":          {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34c"`},
+	"issueRecordId":          {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34d"`},
 	"attempt":                {eventInteger, `1`},
 	"completed":              {eventBoolean, `true`},
 	"confirmationOverridden": {eventBoolean, `true`},
@@ -175,6 +184,7 @@ func EventCatalog() []EventType {
 			dataSchema["required"] = []string{configRevisionField}
 		} else if isRecordLinkEvent(eventType) || isCrossSpaceLinkEvent(eventType) ||
 			isRecordRecycleEvent(eventType) || isRecordReviewElementEvent(eventType) ||
+			eventType == recordReviewIssueRaisedEvent ||
 			eventType == recordBusinessLineChangedEvent || eventType == recordRolesChangedEvent ||
 			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent ||
 			eventType == recordPlanBaselineCreatedEvent || eventType == recordPlanBaselineDeletedEvent {
@@ -356,6 +366,14 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 			len(public) != len(definition.fields) || json.Unmarshal(public["deliverableId"], &deliverableID) != nil ||
 			deliverableID == event.Resource.ID {
 			return SubscriptionEvent{}, errors.New("invalid review element event data")
+		}
+	}
+	if event.Type == recordReviewIssueRaisedEvent {
+		var issueID string
+		if event.Resource.Revision < 1 || !ValidWorkItemID(event.Resource.ID) ||
+			len(public) != len(definition.fields) || json.Unmarshal(public["issueRecordId"], &issueID) != nil ||
+			issueID == event.Resource.ID {
+			return SubscriptionEvent{}, errors.New("invalid review issue event data")
 		}
 	}
 	if isRecordRecycleEvent(event.Type) {

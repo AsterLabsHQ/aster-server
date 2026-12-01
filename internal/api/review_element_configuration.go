@@ -63,7 +63,7 @@ func validateDefinitionReviewElementsJSON(raw []byte) error {
 			if err := validateReviewElementBindingsJSON(node, true, false); err != nil {
 				return err
 			}
-			if err := validateTrimRoleIDsJSON(node); err != nil {
+			if err := validateNodeReviewSettingsJSON(node); err != nil {
 				return err
 			}
 		}
@@ -71,14 +71,32 @@ func validateDefinitionReviewElementsJSON(raw []byte) error {
 	return nil
 }
 
-func validateTrimRoleIDsJSON(node json.RawMessage) error {
+func validateNodeReviewSettingsJSON(node json.RawMessage) error {
 	return validateObjectMembers(node, false, func(name string, value json.RawMessage) error {
-		if !strings.EqualFold(name, "trimRoleIds") {
-			return nil
-		}
-		var ids []string
-		if name != "trimRoleIds" || json.Unmarshal(value, &ids) != nil || !validUniqueIdentifiers(ids, 80) {
-			return errors.New("invalid review element trim role identifiers")
+		switch strings.ToLower(name) {
+		case "trimroleids":
+			var ids []string
+			if name != "trimRoleIds" || json.Unmarshal(value, &ids) != nil || !validUniqueIdentifiers(ids, 80) {
+				return errors.New("invalid review element trim role identifiers")
+			}
+		case "issues":
+			if name != "issues" {
+				return errors.New("invalid review issues property")
+			}
+			if err := validateObjectProperties(value, "typeId", "relationId", "blockCompletion"); err != nil {
+				return err
+			}
+			var settings struct {
+				TypeID          string  `json:"typeId"`
+				RelationID      string  `json:"relationId"`
+				BlockCompletion *string `json:"blockCompletion"`
+			}
+			if err := json.Unmarshal(value, &settings); err != nil || !validIdentifier(settings.TypeID) || !validIdentifier(settings.RelationID) {
+				return errors.New("review issues require typeId and relationId")
+			}
+			if settings.BlockCompletion != nil && (*settings.BlockCompletion != "none" && *settings.BlockCompletion != "open_issues") {
+				return errors.New("invalid review issue completion policy")
+			}
 		}
 		return nil
 	})

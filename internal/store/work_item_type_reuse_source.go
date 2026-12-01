@@ -78,13 +78,23 @@ func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Principa
 			return "", 0, definition, err
 		}
 	}
-	// Copy the generated type alongside a shared review element so the
-	// element and its dependencies use the same published definition.
-	reviewTargets := indexBy(portable.ReviewElements, func(element ProjectReviewElementDefinition) string {
-		return element.TargetTypeID
-	})
+	// Copies own the types created by configured review elements and issues.
+	reviewTargets := make(map[string]bool)
+	for _, element := range portable.ReviewElements {
+		reviewTargets[element.TargetTypeID] = true
+	}
+	for _, workflow := range portable.Workflows {
+		if workflow.NodeFlow == nil {
+			continue
+		}
+		for _, node := range workflow.NodeFlow.Nodes {
+			if node.Issues != nil {
+				reviewTargets[node.Issues.TypeID] = true
+			}
+		}
+	}
 	for _, kind := range portable.Types {
-		if kind.ID != item.SourceTypeID && reviewTargets[kind.ID].Key == "" {
+		if kind.ID != item.SourceTypeID && !reviewTargets[kind.ID] {
 			return "", 0, definition, conflict("work_item_type_reuse_requires_type_mapping", "来源类型依赖其他工作项类型，需先移除此依赖或配置目标类型映射")
 		}
 	}

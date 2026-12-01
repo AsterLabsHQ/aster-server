@@ -101,8 +101,10 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 		if err := access.checkRecordRecycleChange(ctx, record, recordDeleteAction, nil, nil); err != nil {
 			return err
 		}
-		_, err = access.writeRecordDeleted(ctx, record)
-		return err
+		if _, err := access.writeRecordDeleted(ctx, record); err != nil {
+			return err
+		}
+		return access.reconcileClosedReviewIssues(ctx, recordID)
 	})
 }
 

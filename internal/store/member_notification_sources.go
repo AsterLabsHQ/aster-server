@@ -31,7 +31,7 @@ var memberNotificationSources = `SELECT notification.id,
 	COALESCE(run.rule_id,''), COALESCE(rule_revision.name,''), COALESCE(run.rule_revision,0)
 	` + memberNotificationFrom + `
 	LEFT JOIN audit_events origin
-		ON (origin.tenant_id,origin.project_id,origin.id)=(r.tenant_id,r.project_id,COALESCE(run.trigger_event_id,followed.event_id,mention.event_id))
+		ON (origin.tenant_id,origin.project_id,origin.id)=(r.tenant_id,r.project_id,COALESCE(run.trigger_event_id,followed.event_id,mention.event_id,review_issue.event_id))
 	LEFT JOIN tenant_members origin_member ON (origin_member.tenant_id,origin_member.id)=(notification.tenant_id,
 		COALESCE(origin.actor_member_id, CASE notification.kind
 			WHEN 'space_access_review' THEN request.applicant_member_id

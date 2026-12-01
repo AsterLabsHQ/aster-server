@@ -138,7 +138,7 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 	return result, selected, targetTypeID, changed, nil
 }
 
-// A review element or its target type can leave the synchronized closure while
+// A review component can leave the synchronized closure while
 // the project still needs that configuration for local definitions or work items.
 func (scope configScope) retainRetiredReviewComponents(ctx context.Context, primaryTypeID string,
 	current, source map[ProjectTemplateImportReference]projectImportComponent, mappings []workItemTypeReuseComponent,
@@ -164,6 +164,23 @@ func (scope configScope) retainRetiredReviewComponents(ctx context.Context, prim
 			reviewRoots = append(reviewRoots, mapping.local)
 		}
 	}
+	var issueRelations []string
+	for ref, component := range current {
+		workflow, isWorkflow := component.Definition.(ProjectWorkflow)
+		if !claimed[ref] || !isWorkflow || workflow.NodeFlow == nil {
+			continue
+		}
+		for _, node := range workflow.NodeFlow.Nodes {
+			if node.Issues == nil {
+				continue
+			}
+			relation := ProjectTemplateImportReference{Kind: projectDefinitionRelation, ID: node.Issues.RelationID}
+			if offClosure[relation] {
+				issueRelations = append(issueRelations, relation.ID)
+				reviewRoots = append(reviewRoots, relation)
+			}
+		}
+	}
 	if len(reviewRoots) == 0 {
 		return nil, nil
 	}
@@ -179,6 +196,20 @@ func (scope configScope) retainRetiredReviewComponents(ctx context.Context, prim
 		if err != nil {
 			return nil, err
 		}
+	}
+	if len(issueRelations) > 0 {
+		relations, err := queryRows(ctx, scope.tx, func(row scanner) (ProjectTemplateImportReference, error) {
+			ref := ProjectTemplateImportReference{Kind: projectDefinitionRelation}
+			err := row.Scan(&ref.ID)
+			return ref, err
+		}, `SELECT relation_id FROM record_review_issues
+			WHERE (tenant_id,project_id)=($1,$2) AND relation_id=ANY($3::text[])
+			UNION SELECT relation_id FROM record_links
+			WHERE (tenant_id,project_id)=($1,$2) AND relation_id=ANY($3::text[])`, scope.args(issueRelations)...)
+		if err != nil {
+			return nil, err
+		}
+		used = append(used, relations...)
 	}
 	reviewDependencies := retiredWorkItemTypeReuseClosure(current, offClosure, reviewRoots)
 	for ref, component := range current {

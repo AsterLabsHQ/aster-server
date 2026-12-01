@@ -137,7 +137,11 @@ func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectI
 		if err != nil {
 			return err
 		}
-		if !archived {
+		if archived {
+			if err := access.reconcileClosedReviewIssues(ctx, recordID); err != nil {
+				return err
+			}
+		} else {
 			changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
 			if err != nil {
 				return err

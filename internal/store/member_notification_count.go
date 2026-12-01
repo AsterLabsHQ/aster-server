@@ -11,7 +11,7 @@ const memberNotificationFilter = ` AND ($3::text='' OR notification_project.id=$
 // ValidMemberNotificationKind reports whether the inbox can filter on a kind.
 func ValidMemberNotificationKind(kind string) bool {
 	switch kind {
-	case "space_access_review", "space_access_result", "automation_work_item", followerNotificationKind, commentMentionNotificationKind, metricDigestNotificationKind:
+	case "space_access_review", "space_access_result", "automation_work_item", followerNotificationKind, commentMentionNotificationKind, metricDigestNotificationKind, reviewIssueNotificationKind:
 		return true
 	default:
 		return false

@@ -1,0 +1,246 @@
+package store_test
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "Review issue gates"})
+	must(t, err)
+
+	statuses := []store.WorkflowStatus{
+		{ID: "ready", Name: "Ready", Category: "todo"}, {ID: "working", Name: "Working", Category: "in_progress"},
+		{ID: "resolved", Name: "Resolved", Category: "done"},
+	}
+	nodeFlow := func(id, name string, nodes []store.ProjectWorkflowNode, edges []store.ProjectNodeEdge) store.ProjectWorkflow {
+		return store.ProjectWorkflow{ID: id, Key: id, Name: name, InitialStatusID: "ready", Statuses: statuses,
+			NodeFlow: &store.ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "working", CompletedStatusID: "resolved", Nodes: nodes, Edges: edges}}
+	}
+	configuration := store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
+			{ID: "manual", Key: "manual", Name: "Manual review", WorkflowIDs: []string{"manual-flow"}, DefaultWorkflowID: "manual-flow", RoleIDs: []string{"owner"}},
+			{ID: "automatic", Key: "automatic", Name: "Automatic review", WorkflowIDs: []string{"automatic-flow"}, DefaultWorkflowID: "automatic-flow"},
+			{ID: "issue", Key: "issue", Name: "Review issue", WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow"},
+			{ID: "proof", Key: "proof", Name: "Evidence", WorkflowIDs: []string{"issue-flow"}, DefaultWorkflowID: "issue-flow"},
+		},
+		Roles: []store.ProjectRoleDefinition{{ID: "owner", Key: "owner", Name: "Reviewer"}},
+		Relations: []store.Relation{
+			{ID: "manual-issues", Name: "Manual issues", ReverseName: "Manual review", SourceTypeID: "manual", TargetTypeID: "issue"},
+			{ID: "automatic-issues", Name: "Automatic issues", ReverseName: "Automatic review", SourceTypeID: "automatic", TargetTypeID: "issue"},
+		},
+		Workflows: []store.ProjectWorkflow{
+			nodeFlow("manual-flow", "Manual workflow", []store.ProjectWorkflowNode{
+				{ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"owner"},
+					Issues: &store.ProjectNodeReviewIssues{TypeID: "issue", RelationID: "manual-issues", BlockCompletion: store.ReviewIssuesBlockOpen}},
+				{ID: "handoff", Name: "Handoff", Completion: "any", RoleIDs: []string{"owner"}, ReturnToNodeIDs: []string{"review"}},
+			}, []store.ProjectNodeEdge{{From: "review", To: "handoff"}}),
+			nodeFlow("automatic-flow", "Automatic workflow", []store.ProjectWorkflowNode{{
+				ID: "review", Name: "Review", Completion: "automatic", AutoCompleteOnDeliverables: true,
+				Issues: &store.ProjectNodeReviewIssues{TypeID: "issue", RelationID: "automatic-issues", BlockCompletion: store.ReviewIssuesBlockOpen},
+				PlanDeliverables: &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
+					ID: "proof", Title: "Provide proof", TargetTypeID: "proof", RequireCompletion: true,
+				}}},
+			}}, nil),
+			{ID: "issue-flow", Key: "issue-flow", Name: "Issue workflow", InitialStatusID: "ready", Statuses: []store.WorkflowStatus{statuses[0], statuses[2]},
+				Transitions: []store.ProjectWorkflowTransition{{From: "ready", To: "resolved"}, {From: "resolved", To: "ready"}}},
+		},
+	}
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, configuration)
+	must(t, err)
+	create := func(t *testing.T, kind string) store.Record {
+		t.Helper()
+		input := store.CreateRecordInput{Title: kind, TypeID: kind}
+		if kind == "manual" {
+			input.RoleAssignments = map[string][]string{"owner": {admin.MemberID}}
+		}
+		record, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
+		must(t, err)
+		return record
+	}
+	flow := func(t *testing.T, id string) store.RecordNodeFlow {
+		t.Helper()
+		result, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
+		must(t, err)
+		return result
+	}
+	raise := func(t *testing.T, id string) store.RecordReviewIssue {
+		t.Helper()
+		current := flow(t, id)
+		active := requireNodeState(t, current, "review", "active")
+		raised, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, id, "review", store.RaiseRecordReviewIssueInput{
+			Title: "Resolve before completion", Revision: current.Revision, Attempt: active.Attempt,
+		})
+		must(t, err)
+		return raised.Issue
+	}
+	transition := func(t *testing.T, id, status string) {
+		t.Helper()
+		item, err := repo.Record(ctx, admin, project.ID, id)
+		must(t, err)
+		_, err = repo.UpdateRecord(ctx, admin, project.ID, id, store.UpdateRecordInput{Revision: item.Revision, Status: &status})
+		must(t, err)
+	}
+	confirm := func(t *testing.T, id string, wantBlock bool) {
+		t.Helper()
+		current := flow(t, id)
+		node := requireNodeState(t, current, "review", "active")
+		if wantBlock && (node.BlockingReason == "" || node.ConfirmationCompletes) {
+			t.Fatalf("improper preview for an open issue: %+v", node)
+		}
+		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, id, "review", store.RecordNodeActionInput{
+			Revision: current.Revision, Attempt: node.Attempt, Action: "confirm",
+		})
+		if wantBlock {
+			requireDomainError(t, err, http.StatusConflict, "review_issues_open")
+			return
+		}
+		must(t, err)
+	}
+	t.Run("reopened issue from prior round blocks", func(t *testing.T) {
+		record := create(t, "manual")
+		issue := raise(t, record.ID)
+		confirm(t, record.ID, true)
+		transition(t, issue.RecordID, "resolved")
+		confirm(t, record.ID, false)
+		transition(t, issue.RecordID, "ready")
+		current := flow(t, record.ID)
+		handoff := requireNodeState(t, current, "handoff", "active")
+		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, "handoff", store.RecordNodeActionInput{
+			Revision: current.Revision, Attempt: handoff.Attempt, Action: "return", TargetNodeID: "review", Reason: "Recheck the issue",
+		})
+		must(t, err)
+		if review := requireNodeState(t, flow(t, record.ID), "review", "active"); review.Attempt != 2 {
+			t.Fatalf("return did not open round two: %+v", review)
+		}
+		confirm(t, record.ID, true)
+		transition(t, issue.RecordID, "resolved")
+		confirm(t, record.ID, false)
+	})
+	for _, closeBy := range []string{"status", "archive", "recycle"} {
+		t.Run("automatic wake by "+closeBy, func(t *testing.T) {
+			record := create(t, "automatic")
+			issue := raise(t, record.ID)
+			plan, err := repo.RecordPlan(ctx, admin, project.ID, record.ID)
+			must(t, err)
+			for _, row := range plan.Rows {
+				if row.NodeID == "review" && len(row.GeneratedDeliverables) == 1 {
+					transition(t, row.GeneratedDeliverables[0].RecordID, "resolved")
+				}
+			}
+			requireNodeState(t, flow(t, record.ID), "review", "active")
+			switch closeBy {
+			case "status":
+				transition(t, issue.RecordID, "resolved")
+			case "archive":
+				_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.RecordID, issue.Revision, true)
+				must(t, err)
+			case "recycle":
+				must(t, repo.DeleteRecord(ctx, admin, project.ID, issue.RecordID, issue.Revision))
+			}
+			requireNodeState(t, flow(t, record.ID), "review", "completed")
+		})
+	}
+	t.Run("workflow migration moves only logical gate attachments", func(t *testing.T) {
+		cases := []struct {
+			name, workflowID, nodeID string
+			mappings                 []store.RecordWorkflowMigrationNodeMapping
+			wantBlock                bool
+		}{
+			{name: "restart same workflow", workflowID: "manual-flow", nodeID: "review", wantBlock: true},
+			{name: "map renamed node explicitly", workflowID: "renamed-flow", nodeID: "assessment",
+				mappings: []store.RecordWorkflowMigrationNodeMapping{{SourceNodeID: "review", TargetNodeID: "assessment"}}, wantBlock: true},
+			{name: "unrelated workflow reuses a node ID", workflowID: "unrelated-flow", nodeID: "review"},
+		}
+		records := make([]store.Record, len(cases))
+		issues := make([]store.RecordReviewIssue, len(cases))
+		for i := range cases {
+			records[i] = create(t, "manual")
+			issues[i] = raise(t, records[i].ID)
+		}
+		wasCompleted := create(t, "manual")
+		reopened := raise(t, wasCompleted.ID)
+		transition(t, reopened.RecordID, "resolved")
+		confirm(t, wasCompleted.ID, false)
+		transition(t, reopened.RecordID, "ready")
+
+		upgrade, err := editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
+			base := &definition.Workflows[0]
+			base.NodeFlow.Nodes[0].Name = "Updated review"
+			renamed := *base
+			renamed.ID, renamed.Key, renamed.Name = "renamed-flow", "renamed-flow", "Explicitly mapped workflow"
+			renamedNodes := *base.NodeFlow
+			renamedNodes.StartNodeID = "assessment"
+			renamedNodes.Nodes = slices.Clone(base.NodeFlow.Nodes)
+			renamedNodes.Nodes[0].ID = "assessment"
+			renamedNodes.Nodes[1].ReturnToNodeIDs = []string{"assessment"}
+			renamedNodes.Edges = []store.ProjectNodeEdge{{From: "assessment", To: "handoff"}}
+			renamed.NodeFlow = &renamedNodes
+			unrelated := *base
+			unrelated.ID, unrelated.Key, unrelated.Name = "unrelated-flow", "unrelated-flow", "Different workflow"
+			definition.Workflows = append(definition.Workflows, renamed, unrelated)
+			definition.Types[0].WorkflowIDs = append(definition.Types[0].WorkflowIDs, renamed.ID, unrelated.ID)
+		})
+		must(t, err)
+		carry := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: wasCompleted.ID,
+				ExpectedRevision: flow(t, wasCompleted.ID).Revision, TargetWorkflowID: "manual-flow"}}}
+		carryPreview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, carry)
+		must(t, err)
+		if len(carryPreview.Items) != 1 || !slices.ContainsFunc(carryPreview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
+			return issue.Code == "review_issues_open"
+		}) {
+			t.Fatalf("reopened issue did not block carrying completion: %+v", carryPreview)
+		}
+		for i, scenario := range cases {
+			t.Run(scenario.name, func(t *testing.T) {
+				record := records[i]
+				input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
+					Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: flow(t, record.ID).Revision,
+						TargetWorkflowID: scenario.workflowID, NodeMappings: scenario.mappings}}}
+				preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
+				must(t, err)
+				migrated, err := repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)
+				must(t, err)
+				if len(migrated.Items) != 1 {
+					t.Fatalf("workflow did not migrate: %+v", migrated)
+				}
+
+				var originNode, gateNode string
+				var originEpoch, gateEpoch int64
+				var originAttempt, gateAttempt int
+				must(t, db.QueryRowContext(ctx, `SELECT source_node_id,source_workflow_epoch,source_node_attempt,
+					gate_node_id,gate_workflow_epoch,gate_from_attempt FROM record_review_issues
+					WHERE (tenant_id,project_id,issue_record_id)=($1,$2,$3)`, admin.TenantID, project.ID, issues[i].RecordID).
+					Scan(&originNode, &originEpoch, &originAttempt, &gateNode, &gateEpoch, &gateAttempt))
+				if originNode != "review" || originEpoch != 0 || originAttempt != 1 {
+					t.Fatalf("migration altered issue origin: node=%s epoch=%d attempt=%d", originNode, originEpoch, originAttempt)
+				}
+
+				current := flow(t, record.ID)
+				active := requireNodeState(t, current, scenario.nodeID, "active")
+				action := store.RecordNodeActionInput{Revision: current.Revision, Attempt: active.Attempt, Action: "confirm"}
+				_, err = repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, scenario.nodeID, action)
+				if scenario.wantBlock {
+					requireDomainError(t, err, http.StatusConflict, "review_issues_open")
+					if gateNode != scenario.nodeID || gateEpoch != migrated.Items[0].Revision || gateAttempt != active.Attempt {
+						t.Fatalf("gate was not moved to the active target: node=%s epoch=%d attempt=%d", gateNode, gateEpoch, gateAttempt)
+					}
+					transition(t, issues[i].RecordID, "resolved")
+					action.Revision = flow(t, record.ID).Revision
+					_, err = repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, scenario.nodeID, action)
+				} else if gateNode != originNode || gateEpoch != originEpoch || gateAttempt != originAttempt {
+					t.Fatalf("unrelated flow inherited previous gate: node=%s epoch=%d attempt=%d", gateNode, gateEpoch, gateAttempt)
+				}
+				must(t, err)
+			})
+		}
+	})
+}

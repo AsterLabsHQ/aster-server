@@ -244,6 +244,8 @@ func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpac
 	case "task_predecessors_incomplete", "task_predecessors_incomplete_for_finish",
 		"plan_activity_predecessors_incomplete_for_start", "plan_activity_predecessors_incomplete_for_finish":
 		return crossSpaceSyncSkipped, "target_node_dependency_blocked", nil
+	case reviewIssuesOpenCode:
+		return crossSpaceSyncSkipped, crossSpaceReviewIssuesOpenCode, nil
 	}
 	switch {
 	case domain.Status == 403:

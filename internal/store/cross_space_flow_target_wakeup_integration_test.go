@@ -31,13 +31,16 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	source1, release := project("来源甲", sourceConfig, "", 0)
 	source2, _ := project("来源乙", sourceConfig, source1.SpaceID, release)
 	targetConfig := sampleProjectDefinition()
+	targetConfig.Relations = append(targetConfig.Relations, store.Relation{ID: "review-issues", Name: "Review issues", ReverseName: "Reviewed work",
+		SourceTypeID: "bug", TargetTypeID: "requirement"})
 	targetConfig.Types[0].WorkflowIDs = append(targetConfig.Types[0].WorkflowIDs, flowID)
 	targetConfig.Workflows = append(targetConfig.Workflows, store.ProjectWorkflow{ID: flowID, Key: flowID, Name: "接收流程", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"}, {ID: "active", Name: "处理中", Category: "in_progress"},
 			{ID: "done", Name: "已完成", Category: "done"}},
 		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
 			Nodes: []store.ProjectWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
-				{ID: gateID, Name: "自动门禁", Completion: "automatic"},
+				{ID: gateID, Name: "自动门禁", Completion: "automatic",
+					Issues: &store.ProjectNodeReviewIssues{TypeID: "requirement", RelationID: "review-issues", BlockCompletion: store.ReviewIssuesBlockOpen}},
 				{ID: "review", Name: "人工复核", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{gateID}}},
 			Edges: []store.ProjectNodeEdge{{From: "prepare", To: gateID}, {From: gateID, To: "review"}},
 		}})
@@ -214,6 +217,27 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "definition_changed") != 1 ||
 		count(receiver.ID, migratedAttempt, "work_item.workflow_migrated", "succeeded", "applied") != 1 {
 		t.Fatal("migration did not obsolete the old wake and check the migrated attempt")
+	}
+
+	receiver = create(target.ID, flowID, "评审问题门禁")
+	link(source1.ID, first.ID, receiver.ID)
+	act(receiver.ID, "prepare", "confirm", "")
+	active := flow(receiver.ID)
+	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, gateID, store.RaiseRecordReviewIssueInput{
+		Revision: active.Revision, Attempt: 1, Title: "处理后再完成",
+	})
+	must(t, err)
+	drain(1)
+	requireNodeState(t, flow(receiver.ID), gateID, "active")
+	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "target_review_issues_open") != 1 {
+		t.Fatal("an unresolved review issue did not block the prerequisite wake")
+	}
+	_, err = repo.SetRecordArchived(ctx, owner, target.ID, issue.Issue.RecordID, issue.Issue.Revision, true)
+	must(t, err)
+	drain(1)
+	requireNodeState(t, flow(receiver.ID), gateID, "completed")
+	if count(receiver.ID, 1, "work_item.archived", "succeeded", "applied") != 1 {
+		t.Fatal("closing the issue did not wake the original prerequisite node")
 	}
 
 	receiver = create(target.ID, flowID, "授权已撤销")

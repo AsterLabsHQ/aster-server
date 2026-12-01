@@ -47,10 +47,12 @@ type MemberNotificationPage struct {
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(notification_project.id,''),
-	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `' END,''),
+	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE
+		WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `'
+		WHEN review_issue.notification_id IS NOT NULL THEN '` + recordReviewIssueRaisedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
-	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
+	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
 	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,'')`
 
 const memberNotificationFrom = ` FROM member_notifications notification
@@ -79,12 +81,15 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_comment_mention_notifications mention
 		ON (mention.tenant_id,mention.notification_id,mention.recipient_member_id,mention.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+	LEFT JOIN member_review_issue_notifications review_issue
+		ON (review_issue.tenant_id,review_issue.notification_id,review_issue.recipient_member_id,review_issue.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN record_comments mentioned_comment
 		ON (mentioned_comment.tenant_id,mentioned_comment.project_id,mentioned_comment.record_id,mentioned_comment.id)=
 			(mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id) AND mentioned_comment.deleted_at IS NULL
 	LEFT JOIN records r
-		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id),
-			COALESCE(run.source_record_id,followed.record_id,mention.record_id))
+		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id),
+			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id))
 	LEFT JOIN active_projects notification_project
 		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id))
 	LEFT JOIN project_members recipient
@@ -108,7 +113,8 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 			(notification.kind='metric_digest' AND run.status='succeeded')
 			OR (((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
 				OR notification.kind='followed_work_item'
-				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL))
+				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
+				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
 				AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `)
 			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
 				AND ` + recordVisibilityForDeletionSQL("r", "recipient.member_id", "recipient.role='admin'", true) + `))))`
@@ -116,11 +122,11 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
-	var commentID, mentionedRecordTitle, digestTitle string
+	var commentID, recordTitle, digestTitle string
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
-		&commentID, &mentionedRecordTitle, &archived, &digestTitle)
+		&commentID, &recordTitle, &archived, &digestTitle)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.LatestAt = item.LatestAt.UTC()
@@ -129,7 +135,10 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 			item.ReadAt = &when
 		}
 		if item.Kind == commentMentionNotificationKind {
-			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, mentionedRecordTitle, archived)
+			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, recordTitle, archived)
+		}
+		if item.Kind == reviewIssueNotificationKind {
+			item.Content = reviewIssueNotificationContent(item.ProjectID, item.RecordID, recordTitle, archived)
 		}
 		if item.Kind == metricDigestNotificationKind {
 			item.Content = &NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
@@ -305,7 +314,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 			WHERE (notification.tenant_id,notification.recipient_member_id)=($1,$2)
-				AND notification.kind IN ('automation_work_item','followed_work_item','comment_mention') AND `+memberNotificationWriteSelection+`
+				AND notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue') AND `+memberNotificationWriteSelection+`
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`))

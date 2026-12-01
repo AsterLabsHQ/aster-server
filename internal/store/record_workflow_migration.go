@@ -89,11 +89,12 @@ type recordWorkflowMigrationScope struct {
 }
 
 type recordWorkflowMigrationEntry struct {
-	item           RecordWorkflowMigrationItem
-	before, after  Record
-	sourceRevision int64
-	flow           recordFlowSnapshot
-	state          recordNodeState
+	item                 RecordWorkflowMigrationItem
+	before, after        Record
+	sourceRevision       int64
+	flow                 recordFlowSnapshot
+	state                recordNodeState
+	reviewIssueGateMoves []recordReviewIssueGateMove
 }
 
 func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, error) {
@@ -484,6 +485,9 @@ func (scope recordWorkflowMigrationScope) planEntryState(ctx context.Context, en
 	if err != nil {
 		return entry.validationIssue(err)
 	}
+	if err := scope.planReviewIssueGateMoves(ctx, entry, state, input.NodeMappings); err != nil {
+		return entry.validationIssue(err)
+	}
 	if target.NodeFlow != nil {
 		entry.after.Status = entry.state.status(target, entry.state.currentAttempts())
 		entry.item.TargetStatusID = entry.after.Status
@@ -634,6 +638,9 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	}
 	if err := persistRecordWorkflowMigration(ctx, tx, actor, projectID, migrationID, entry.before, entry.after,
 		entry.sourceRevision, scope.config, entry.flow, entry.state, details); err != nil {
+		return err
+	}
+	if err := scope.moveReviewIssueGates(ctx, entry); err != nil {
 		return err
 	}
 	if err := appendEvent(ctx, tx, actor, projectID, "work_item.workflow_migrated", recordResource(entry.after), data); err != nil {

@@ -291,6 +291,9 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 	if isRecordReviewElementEvent(entry.Type) {
 		return projectRecordReviewElementHistory(ctx, access, record, entry)
 	}
+	if entry.Type == recordReviewIssueRaisedEvent {
+		return projectRecordReviewIssueHistory(ctx, access, record, entry)
+	}
 	if entry.Type == recordNodeAssigneesChangedEvent {
 		var step struct {
 			NodeID     string `json:"nodeId"`

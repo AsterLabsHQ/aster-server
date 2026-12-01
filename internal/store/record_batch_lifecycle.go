@@ -210,11 +210,15 @@ func (access recordAccess) applyRecordBatchLifecycleChanges(ctx context.Context,
 			return err
 		}
 	}
-	if action == "restore" {
+	switch action {
+	case "restore":
 		_, err := reconcileDeliverableAutomaticNodes(ctx, access.tx, access.actor, access.projectID, plan.preview.ExecutionOrder...)
 		return err
+	case "archive", recordDeleteAction:
+		return access.reconcileClosedReviewIssues(ctx, plan.preview.ExecutionOrder...)
+	default:
+		return nil
 	}
-	return nil
 }
 
 type recordBatchLifecyclePlan struct {

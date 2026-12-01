@@ -28,13 +28,16 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	sourceConfig.Workflows[0].Transitions = append(sourceConfig.Workflows[0].Transitions, store.ProjectWorkflowTransition{From: "closed", To: "open"})
 	source := createProject("自动节点触发来源", sourceConfig)
 	config := sampleProjectDefinition()
+	config.Relations = append(config.Relations, store.Relation{ID: "review-issues", Name: "Review issues", ReverseName: "Reviewed work",
+		SourceTypeID: "bug", TargetTypeID: "requirement"})
 	config.Types[0].WorkflowIDs = append(config.Types[0].WorkflowIDs, "node-flow")
 	config.Workflows = append(config.Workflows, store.ProjectWorkflow{ID: "node-flow", Key: "node-flow", Name: "自动接收流程", InitialStatusID: "draft",
 		Statuses: []store.WorkflowStatus{{ID: "draft", Name: "待开始", Category: "todo"},
 			{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "已完成", Category: "done"}},
 		NodeFlow: &store.ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
 			Nodes: []store.ProjectWorkflowNode{{ID: "prepare", Name: "准备", RoleIDs: []string{"qa"}},
-				{ID: automaticID, Name: "自动接收", Completion: "automatic"},
+				{ID: automaticID, Name: "自动接收", Completion: "automatic",
+					Issues: &store.ProjectNodeReviewIssues{TypeID: "requirement", RelationID: "review-issues", BlockCompletion: store.ReviewIssuesBlockOpen}},
 				{ID: "verify", Name: "验证前置条件", RoleIDs: []string{"qa"}},
 				{ID: "review", Name: "人工复核", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{automaticID}}},
 			Edges:                []store.ProjectNodeEdge{{From: "prepare", To: automaticID}, {From: "prepare", To: "verify"}, {From: automaticID, To: "review"}},
@@ -177,5 +180,53 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	fresh := transition(second, "closed")
 	consume(true)
 	assertAudit(assertRun(second, fresh, 2, "succeeded", "applied"), 1, 1)
+	consume(false)
+
+	receiver, err = repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", Title: "Issue-gated receiver",
+		WorkflowID: "node-flow", RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
+	must(t, err)
+	origin := createOrigin("Issue-gated origin")
+	act("prepare", "confirm", "")
+	act("verify", "confirm", "")
+	pending := flow()
+	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, automaticID, store.RaiseRecordReviewIssueInput{
+		Revision: pending.Revision, Attempt: 1, Title: "Fix before receiving",
+	})
+	must(t, err)
+	originalRevision := transition(origin, "closed")
+	consume(true)
+	job := assertRun(origin, originalRevision, 1, "skipped", "target_review_issues_open")
+	requireNodeState(t, flow(), automaticID, "active")
+	eventForJob := func() string {
+		t.Helper()
+		var eventID string
+		must(t, db.QueryRowContext(ctx, `SELECT source_event_id FROM cross_space_sync_jobs WHERE (tenant_id,id)=($1,$2)`,
+			owner.TenantID, job).Scan(&eventID))
+		return eventID
+	}
+	originalEventID := eventForJob()
+	progress, done := "in_progress", "done"
+	working, err := repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
+		Revision: issue.Issue.Revision, Status: &progress,
+	})
+	must(t, err)
+	assertRun(origin, originalRevision, 1, "skipped", "target_review_issues_open")
+	consume(false)
+	_, err = repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
+		Revision: working.Revision, Status: &done,
+	})
+	must(t, err)
+	if resumed := assertRun(origin, originalRevision, 1, "pending", ""); resumed != job {
+		t.Fatalf("issue closure replaced action job %s with %s", job, resumed)
+	}
+	consume(true)
+	if resumed := assertRun(origin, originalRevision, 1, "succeeded", "applied"); resumed != job {
+		t.Fatalf("original action receipt changed from %s to %s", job, resumed)
+	}
+	if actual := eventForJob(); originalEventID == "" || actual != originalEventID {
+		t.Fatalf("issue closure changed the source event from %q to %q", originalEventID, actual)
+	}
+	requireNodeState(t, flow(), automaticID, "completed")
+	assertAudit(job, 1, 1)
 	consume(false)
 }

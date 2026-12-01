@@ -91,7 +91,7 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 				}
 				switch domain.Code {
 				case "plan_activity_predecessors_incomplete_for_finish", crossSpaceFlowPrerequisiteUnmetCode,
-					"plan_deliverable_incomplete", planDeliverableConclusionUnmetCode, recordNodeWorkTimeRequiredCode:
+					"plan_deliverable_incomplete", planDeliverableConclusionUnmetCode, reviewIssuesOpenCode, recordNodeWorkTimeRequiredCode:
 					finishBlock = domain.Message
 				default:
 					return err

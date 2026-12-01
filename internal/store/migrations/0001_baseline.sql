@@ -638,6 +638,8 @@ CREATE FUNCTION project_customer_event(scope_tenant text, scope_project text, so
         THEN project_customer_record_recycle_event(scope_tenant, scope_project, source_type, event_payload, false)
         WHEN source_type IN ('work_item.review_element_trimmed', 'work_item.review_element_added')
         THEN project_customer_review_element_event(scope_tenant, scope_project, source_type, event_payload)
+        WHEN source_type = 'work_item.review_issue_raised'
+        THEN project_customer_review_issue_event(scope_tenant, scope_project, event_payload)
         WHEN source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
         THEN project_cross_space_customer_event(scope_tenant, scope_project, source_type, event_payload)
         ELSE project_customer_single_project_event(scope_tenant, scope_project, source_type, event_payload) END
@@ -734,6 +736,49 @@ CREATE FUNCTION project_customer_review_element_event(scope_tenant text, scope_p
       AND current_flow.flow_key = binding.source_workflow_id
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
             WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
+$$;
+
+CREATE FUNCTION project_customer_review_issue_event(scope_tenant text, scope_project text, event_payload jsonb) RETURNS jsonb
+    LANGUAGE sql STABLE STRICT
+    AS $$
+    SELECT event_payload
+    FROM record_review_issues binding
+    JOIN records source ON (source.tenant_id, source.project_id, source.id)
+        = (binding.tenant_id, binding.project_id, binding.source_record_id)
+    JOIN records issue ON (issue.tenant_id, issue.project_id, issue.id)
+        = (binding.tenant_id, binding.project_id, binding.issue_record_id)
+    JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id)
+        = (source.tenant_id, source.project_id, source.type_id)
+    JOIN entity_types issue_kind ON (issue_kind.tenant_id, issue_kind.project_id, issue_kind.id)
+        = (issue.tenant_id, issue.project_id, issue.type_id)
+    JOIN project_record_flows origin ON (origin.tenant_id, origin.project_id, origin.type_id, origin.flow_key, origin.config_revision)
+        = (source.tenant_id, source.project_id, source.type_id, binding.source_workflow_id, binding.source_flow_config_revision)
+    JOIN project_record_flows current_flow ON (current_flow.tenant_id, current_flow.project_id, current_flow.type_id, current_flow.flow_key, current_flow.config_revision)
+        = (source.tenant_id, source.project_id, source.type_id, source.flow_key, source.flow_config_revision)
+    WHERE (binding.tenant_id, binding.project_id, binding.issue_record_id, binding.source_record_id) =
+        (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{data,issueRecordId}'),
+            parse_work_item_uuid(event_payload #>> '{resource,id}'))
+      AND source.deleted_at IS NULL AND issue.deleted_at IS NULL
+      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
+      AND event_payload->'project_id' = to_jsonb(scope_project)
+      AND event_payload->'type' = '"work_item.review_issue_raised"'::jsonb
+      AND event_payload->'schema_version' = '1'::jsonb
+      AND event_payload #> '{resource,type}' = '"work_item"'::jsonb
+      AND jsonb_typeof(event_payload #> '{resource,revision}') = 'number'
+      AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
+      AND event_payload->'data' = jsonb_build_object(
+        'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'issueRecordId', issue.id)
+      AND source_kind.visibility = 'project' AND cardinality(source_kind.read_group_ids) = 0
+      AND issue_kind.visibility = 'project' AND cardinality(issue_kind.read_group_ids) = 0
+      AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+        source.attributes, source_kind.visibility_rules, NULL)
+      AND project_record_audience_allows(issue.tenant_id, issue.project_id, issue.id, issue.created_by_member_id,
+        issue.attributes, issue_kind.visibility_rules, NULL)
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
+        WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
+      AND current_flow.flow_key = binding.source_workflow_id
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
+        WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
 $$;
 
 CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -6302,3 +6347,70 @@ CREATE TABLE record_plan_baselines (
 
 CREATE INDEX record_plan_baselines_by_record ON record_plan_baselines
     (tenant_id, project_id, record_id, created_at DESC, id DESC);
+
+-- review management (phase 2)
+
+CREATE TABLE record_review_issues (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    issue_record_id uuid NOT NULL,
+    source_record_id uuid NOT NULL,
+    source_node_id text NOT NULL,
+    source_node_attempt integer NOT NULL CHECK (source_node_attempt > 0),
+    source_flow_config_revision bigint NOT NULL CHECK (source_flow_config_revision > 0),
+    source_workflow_id text NOT NULL,
+    source_workflow_epoch bigint NOT NULL CHECK (source_workflow_epoch >= 0),
+    gate_node_id text NOT NULL,
+    gate_workflow_epoch bigint NOT NULL CHECK (gate_workflow_epoch >= source_workflow_epoch),
+    gate_from_attempt integer NOT NULL CHECK (gate_from_attempt > 0),
+    relation_id text NOT NULL,
+    element_record_id uuid,
+    raised_by_member_id text,
+    raised_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, issue_record_id),
+    FOREIGN KEY (tenant_id, project_id, issue_record_id)
+        REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, source_record_id, source_node_id, source_node_attempt)
+        REFERENCES record_node_attempts(tenant_id, project_id, record_id, node_id, attempt) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, source_flow_config_revision)
+        REFERENCES project_config_revisions(tenant_id, project_id, revision),
+    FOREIGN KEY (tenant_id, project_id, element_record_id)
+        REFERENCES record_plan_generated_deliverables(tenant_id, project_id, deliverable_id) ON DELETE SET NULL (element_record_id),
+    FOREIGN KEY (tenant_id, raised_by_member_id)
+        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (raised_by_member_id),
+    CHECK (source_record_id <> issue_record_id),
+    CHECK (element_record_id IS DISTINCT FROM issue_record_id AND element_record_id IS DISTINCT FROM source_record_id),
+    CHECK (source_node_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    CHECK (gate_node_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    CHECK (gate_workflow_epoch <> source_workflow_epoch OR
+        (gate_node_id, gate_from_attempt) = (source_node_id, source_node_attempt)),
+    CHECK (source_workflow_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    CHECK (relation_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$')
+);
+
+CREATE INDEX record_review_issues_source_attempt ON record_review_issues
+    (tenant_id, project_id, source_record_id, source_node_id, source_node_attempt, raised_at DESC, issue_record_id DESC);
+
+CREATE INDEX record_review_issues_gate ON record_review_issues
+    (tenant_id, project_id, source_record_id, gate_workflow_epoch, gate_node_id, gate_from_attempt);
+
+CREATE TABLE member_review_issue_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind = 'review_issue'),
+    project_id text NOT NULL,
+    issue_record_id uuid NOT NULL,
+    event_id text NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, event_id, recipient_member_id),
+    FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, issue_record_id)
+        REFERENCES record_review_issues(tenant_id, project_id, issue_record_id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, event_id)
+        REFERENCES audit_events(tenant_id, project_id, id)
+);
+
+CREATE INDEX member_review_issue_notifications_issue ON member_review_issue_notifications
+    (tenant_id, project_id, issue_record_id);

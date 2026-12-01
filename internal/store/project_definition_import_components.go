@@ -362,6 +362,12 @@ func rewriteProjectImportNodeFlow(flow ProjectNodeFlow, rewrite func(kind, id st
 		node.TrimRoleIDs = roles(node.TrimRoleIDs)
 		node.AssigneeDefaults = rewriteNodeAssigneeDefaults(node.AssigneeDefaults, rewrite, roles)
 		node.PlanDeliverables = rewriteProjectPlanDeliverables(node.PlanDeliverables, rewrite)
+		if node.Issues != nil {
+			issues := *node.Issues
+			issues.TypeID = rewrite(projectDefinitionType, issues.TypeID)
+			issues.RelationID = rewrite(projectDefinitionRelation, issues.RelationID)
+			node.Issues = &issues
+		}
 		node.FormID = rewrite(projectDefinitionForm, node.FormID)
 		node.ReturnToNodeIDs = slices.Clone(node.ReturnToNodeIDs)
 		node.BaseDurationWorkdays = cloneNodeBaseDuration(node.BaseDurationWorkdays)

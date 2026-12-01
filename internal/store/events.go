@@ -168,6 +168,12 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if err := appendCommentMentionNotificationsForEvent(ctx, tx, event); err != nil {
 		return err
 	}
+	if err := appendReviewIssueNotificationsForEvent(ctx, tx, event); err != nil {
+		return err
+	}
+	if err := enqueueCrossSpaceFlowOnReviewIssueClosure(ctx, tx, event); err != nil {
+		return err
+	}
 	switch eventType {
 	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
 		if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {

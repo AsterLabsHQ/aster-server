@@ -339,6 +339,9 @@ func (access recordAccess) requireRecordNodeCompletionRequirements(ctx context.C
 		record, node.ID, node.PlanDeliverables); err != nil {
 		return err
 	}
+	if err := access.requireReviewIssuesClosed(ctx, record.ID, node, attempt); err != nil {
+		return err
+	}
 	return access.requireRecordNodeWorkTime(ctx, record.ID, node, attempt)
 }
 
@@ -416,6 +419,9 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	proofCause, err := checkPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before,
 		identity.nodeID, flow.NodeFlow.Nodes[nodeIndex].PlanDeliverables, nil, true)
 	if err != nil {
+		return false, err
+	}
+	if err := access.requireReviewIssuesClosed(ctx, before.ID, flow.NodeFlow.Nodes[nodeIndex], attempt.Attempt); err != nil {
 		return false, err
 	}
 	activationCause, err := recordNodeActivationAutomationCause(ctx, tx, actor.TenantID, projectID, before, *attempt)

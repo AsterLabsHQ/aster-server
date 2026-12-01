@@ -43,42 +43,54 @@ func projectRecordReviewElementHistory(ctx context.Context, access recordAccess,
 	if err != nil {
 		return err
 	}
+	visible, err := canReadReviewHistoryNodes(ctx, access, source.ID, pinnedNode, currentNode)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		entry.Data = json.RawMessage("{}")
+		return nil
+	}
+	visible, err = canReadReviewHistoryRecord(ctx, access, data.DeliverableID, deleted)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		data.DeliverableID = ""
+	}
+	entry.Data, err = json.Marshal(data)
+	return err
+}
+
+func canReadReviewHistoryNodes(ctx context.Context, access recordAccess, sourceID string, pinnedNode, currentNode []byte) (bool, error) {
 	for _, raw := range [][]byte{pinnedNode, currentNode} {
 		if len(raw) == 0 {
 			continue
 		}
 		var node ProjectWorkflowNode
 		if err := json.Unmarshal(raw, &node); err != nil {
-			return err
+			return false, err
 		}
-		visible, err := memberNotificationNodeLinkVisible(ctx, access, source.ID, node)
+		visible, err := memberNotificationNodeLinkVisible(ctx, access, sourceID, node)
 		var problem *Error
 		if errors.As(err, &problem) && problem.Code == "record_not_found" {
-			visible, err = false, nil
+			return false, nil
 		}
-		if err != nil {
-			return err
-		}
-		if !visible {
-			entry.Data = json.RawMessage("{}")
-			return nil
+		if err != nil || !visible {
+			return false, err
 		}
 	}
+	return true, nil
+}
+
+func canReadReviewHistoryRecord(ctx context.Context, access recordAccess, recordID string, deleted bool) (bool, error) {
 	if deleted {
-		visible, err := followerRecycleLinkVisible(ctx, access, data.DeliverableID)
-		if err != nil {
-			return err
-		}
-		if !visible {
-			data.DeliverableID = ""
-		}
-	} else if err := access.checkRecordVisibility(ctx, data.DeliverableID, false); err != nil {
-		var problem *Error
-		if !errors.As(err, &problem) || problem.Code != "record_not_found" {
-			return err
-		}
-		data.DeliverableID = ""
+		return followerRecycleLinkVisible(ctx, access, recordID)
 	}
-	entry.Data, err = json.Marshal(data)
-	return err
+	err := access.checkRecordVisibility(ctx, recordID, false)
+	var problem *Error
+	if errors.As(err, &problem) && problem.Code == "record_not_found" {
+		return false, nil
+	}
+	return err == nil, err
 }
