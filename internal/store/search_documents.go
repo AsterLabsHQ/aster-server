@@ -126,28 +126,54 @@ func normalizeSearchText(value string) string {
 }
 
 func searchTitlePinyin(title string) (string, string) {
+	full, initials := searchTitlePhonetics(title, false)
+	return full.value, initials.value
+}
+
+type searchPhoneticText struct {
+	value     string
+	positions []int
+}
+
+func searchTitlePhonetics(title string, positions bool) (searchPhoneticText, searchPhoneticText) {
+	var full, initials searchPhoneticText
 	if !strings.ContainsFunc(title, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
-		return "", ""
+		return full, initials
 	}
-	var full, initials strings.Builder
+	var fullText, initialsText strings.Builder
 	args := pinyin.NewArgs()
 	inWord := false
+	sourceIndex := 0
 	for _, r := range title {
 		if chars := pinyin.SinglePinyin(r, args); len(chars) != 0 && chars[0] != "" {
 			syllable := chars[0]
-			full.WriteString(syllable)
+			fullText.WriteString(syllable)
 			first, _ := utf8.DecodeRuneInString(syllable)
-			initials.WriteRune(first)
+			initialsText.WriteRune(first)
+			if positions {
+				for range syllable {
+					full.positions = append(full.positions, sourceIndex)
+				}
+				initials.positions = append(initials.positions, sourceIndex)
+			}
 			inWord = false
 		} else if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			full.WriteRune(r)
+			fullText.WriteRune(r)
+			if positions {
+				full.positions = append(full.positions, sourceIndex)
+			}
 			if !inWord {
-				initials.WriteRune(r)
+				initialsText.WriteRune(r)
+				if positions {
+					initials.positions = append(initials.positions, sourceIndex)
+				}
 			}
 			inWord = true
 		} else {
 			inWord = false
 		}
+		sourceIndex++
 	}
-	return full.String(), initials.String()
+	full.value, initials.value = fullText.String(), initialsText.String()
+	return full, initials
 }

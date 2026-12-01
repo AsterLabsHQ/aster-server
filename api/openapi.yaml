@@ -25,6 +25,7 @@ tags:
   - name: Configuration
   - name: Templates
   - name: Records
+  - name: Search
   - name: Relations
   - name: Automation
 paths:
@@ -60,6 +61,77 @@ paths:
             application/yaml:
               schema:
                 type: string
+  /open/v1/search:
+    post:
+      operationId: globalSearch
+      tags: [Search]
+      summary: Search across the caller's readable projects
+      description: |
+        The work_items category is searchable in this stage. Other category groups are empty.
+        Work item, field and comment visibility are checked before matching counts or snippets
+        are returned. Applications need a current installation and project grant. Comment
+        matching requires a member identity. Groups outside the application's scopes are omitted.
+        Title matches rank by exact match, prefix, substring and pinyin, followed by description
+        and comment matches. The last update decides the order within each rank.
+        A keyword of one or two Unicode characters only matches title prefixes.
+        Deleted work items never appear. When using a member session cookie, send its CSRF header.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+        - applicationOAuth: ['projects:read']
+      requestBody:
+        required: true
+        description: One JSON object, up to 64 KiB.
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GlobalSearchInput' }
+      responses:
+        '200':
+          description: A page for each selected and authorized category.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GlobalSearchResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/search:suggest:
+    get:
+      operationId: suggestSearch
+      tags: [Search]
+      summary: Suggest work items by title or pinyin
+      description: |
+        Returns up to five matching visible items per category. Short queries of one or two
+        Unicode characters only match title prefixes. A blank keyword returns empty groups
+        in this stage. Suggestions omit count and pagination metadata.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+        - applicationOAuth: ['projects:read']
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Suggestions visible to the current caller.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GlobalSearchResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/auth/oidc/start:
     get:
       operationId: startMemberLogin
@@ -12315,6 +12387,114 @@ components:
         status:
           type: string
           enum: [ok, unavailable]
+    SearchCategory:
+      type: string
+      enum: [work_items, views, charts, projects]
+    SearchMatchScope:
+      type: string
+      enum: [title, description, comment]
+    SearchFilterIds:
+      type: array
+      maxItems: 200
+      uniqueItems: true
+      items: { $ref: '#/components/schemas/Id' }
+    GlobalSearchInput:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 1, maxLength: 200 }
+        categories:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/SearchCategory' }
+        spaceIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        projectIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        typeIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        creatorIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        participantIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        createdFrom: { type: string, format: date-time, description: Inclusive creation time lower bound. }
+        createdTo: { type: string, format: date-time, description: Inclusive creation time upper bound. }
+        updatedFrom: { type: string, format: date-time, description: Inclusive update time lower bound. }
+        updatedTo: { type: string, format: date-time, description: Inclusive update time upper bound. }
+        matchScopes:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/SearchMatchScope' }
+        includeCompleted:
+          type: boolean
+          default: false
+          description: Include work items whose pinned status has category done.
+        includeArchived: { type: boolean, default: false }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        cursors:
+          type: object
+          description: Pass a category's nextCursor with the same caller, keyword and filters.
+          propertyNames: { $ref: '#/components/schemas/SearchCategory' }
+          additionalProperties: { type: string, minLength: 1, maxLength: 1024 }
+    GlobalSearchResult:
+      type: object
+      additionalProperties: false
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/SearchGroup' }
+    SearchGroup:
+      type: object
+      additionalProperties: false
+      required: [category, items]
+      properties:
+        category: { $ref: '#/components/schemas/SearchCategory' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SearchItem' }
+        total:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: Number of visible matches, capped at 1000. Omitted for suggestions.
+        totalIsLowerBound:
+          type: boolean
+          description: True when the visible match count exceeds the cap.
+        nextCursor: { type: string, maxLength: 1024 }
+    SearchItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, spaceId, title, createdAt, updatedAt, matchedScopes, snippet]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [work_item] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        spaceId: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        typeId: { $ref: '#/components/schemas/Id' }
+        status: { $ref: '#/components/schemas/Id' }
+        statusCategory: { type: string }
+        archived: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        matchedScopes:
+          type: array
+          items: { $ref: '#/components/schemas/SearchMatchScope' }
+        snippet:
+          type: object
+          additionalProperties: false
+          required: [text, highlights]
+          properties:
+            text: { type: string, description: A normalized plain-text excerpt of a readable matching fragment. }
+            highlights:
+              type: array
+              description: Zero-based Unicode code point ranges in text, with an exclusive end.
+              items:
+                type: object
+                additionalProperties: false
+                required: [start, end]
+                properties:
+                  start: { type: integer, minimum: 0 }
+                  end: { type: integer, minimum: 1 }
     Error:
       type: object
       required: [code, message]

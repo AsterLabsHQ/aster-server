@@ -1,0 +1,397 @@
+package store_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+const searchWorkItems = "work_items"
+
+func searchWorkItemGroup(t *testing.T, result store.GlobalSearchResult) store.SearchGroup {
+	t.Helper()
+	for _, group := range result.Groups {
+		if group.Category == searchWorkItems {
+			return group
+		}
+	}
+	t.Fatalf("work item search group missing: %+v", result.Groups)
+	return store.SearchGroup{}
+}
+
+func querySearchWorkItems(t *testing.T, repo *store.Store, actor store.Principal, input store.GlobalSearchInput) store.SearchGroup {
+	t.Helper()
+	input.Categories = []string{searchWorkItems}
+	result, err := repo.GlobalSearch(t.Context(), actor, input)
+	must(t, err)
+	return searchWorkItemGroup(t, result)
+}
+
+func assertSearchItemIDs(t *testing.T, group store.SearchGroup, total int, ids ...string) {
+	t.Helper()
+	got := make([]string, 0, len(group.Items))
+	for _, item := range group.Items {
+		got = append(got, item.ID)
+	}
+	if !slices.Equal(got, ids) {
+		t.Fatalf("search returned IDs %v, want %v (items: %+v)", got, ids, group.Items)
+	}
+	if group.Total == nil || *group.Total != total || group.TotalIsLowerBound {
+		t.Fatalf("expected exact visible total %d, got %+v", total, group)
+	}
+}
+
+func newSearchAcceptanceProject(t *testing.T, repo *store.Store, admin store.Principal,
+	name string, definition store.ProjectDefinition,
+) store.Project {
+	t.Helper()
+	project, err := createProjectInOwnSpace(repo, t.Context(), admin, store.CreateProjectInput{Name: name})
+	must(t, err)
+	_, err = publishProjectDefinition(t.Context(), repo, admin, project.ID, definition)
+	must(t, err)
+	return project
+}
+
+func searchFixtureTimes(t *testing.T, db *sql.DB, actor store.Principal, projectID, recordID string, createdAt, updatedAt time.Time) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), `UPDATE records SET created_at=$4,updated_at=$5
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, actor.TenantID, projectID, recordID, createdAt, updatedAt)
+	must(t, err)
+}
+
+func searchFixtureRecord(t *testing.T, repo *store.Store, actor store.Principal, projectID string, input store.CreateRecordInput) store.Record {
+	t.Helper()
+	record, err := repo.CreateRecord(t.Context(), actor, projectID, input, "")
+	must(t, err)
+	return record
+}
+
+func TestGlobalSearchRanksMatchesAndPaginatesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	definition := sampleProjectDefinition()
+	definition.Fields[1].Kind = "rich_text"
+	project := newSearchAcceptanceProject(t, repo, admin, "搜索排序验收", definition)
+	created := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	add := func(title string, updateHour int, description string) store.Record {
+		t.Helper()
+		input := store.CreateRecordInput{TypeID: "bug", Title: title}
+		if description != "" {
+			raw, err := json.Marshal(description)
+			must(t, err)
+			input.Values = map[string]json.RawMessage{"evidence": raw}
+		}
+		record := searchFixtureRecord(t, repo, admin, project.ID, input)
+		searchFixtureTimes(t, db, admin, project.ID, record.ID, created, created.Add(time.Duration(updateHour)*time.Hour))
+		return record
+	}
+	exact := add("共用词", 1, "")
+	prefixOlder := add("共用词甲", 2, "")
+	prefixNewer := add("共用词乙", 3, "")
+	contains := add("标题共用词", 6, "")
+	description := add("说明载体", 9, "前言 **共用词** 结尾")
+	commented := add("评论载体", 8, "")
+	_, err := repo.CreateRecordComment(ctx, admin, project.ID, commented.ID, store.CreateRecordCommentInput{
+		Body: "处理记录 **共用词** 用于校验",
+	}, "")
+	must(t, err)
+	searchFixtureTimes(t, db, admin, project.ID, commented.ID, created, created.Add(8*time.Hour))
+
+	request := store.GlobalSearchInput{Query: "共用词", ProjectIDs: []string{project.ID}, Limit: 2}
+	first := querySearchWorkItems(t, repo, admin, request)
+	assertSearchItemIDs(t, first, 6, exact.ID, prefixNewer.ID)
+	if first.NextCursor == "" {
+		t.Fatal("first page lacks a work item cursor")
+	}
+	request.Cursors = map[string]string{searchWorkItems: first.NextCursor}
+	second := querySearchWorkItems(t, repo, admin, request)
+	assertSearchItemIDs(t, second, 6, prefixOlder.ID, contains.ID)
+	if second.NextCursor == "" || second.NextCursor == first.NextCursor {
+		t.Fatal("second page lacks a new work item cursor")
+	}
+	request.Cursors[searchWorkItems] = second.NextCursor
+	third := querySearchWorkItems(t, repo, admin, request)
+	assertSearchItemIDs(t, third, 6, description.ID, commented.ID)
+	if third.NextCursor != "" {
+		t.Fatal("last page returned a continuation")
+	}
+	for index, scope := range []string{"description", "comment"} {
+		item := third.Items[index]
+		if item.ProjectID != project.ID || item.SpaceID != project.SpaceID || item.TypeID != "bug" ||
+			item.Status != "open" || item.StatusCategory != "todo" || !item.CreatedAt.Equal(created) ||
+			!slices.Equal(item.MatchedScopes, []string{scope}) {
+			t.Fatalf("missing source metadata on %s hit: %+v", scope, item)
+		}
+		text := []rune(item.Snippet.Text)
+		if strings.Contains(item.Snippet.Text, "**") || len(item.Snippet.Highlights) != 1 {
+			t.Fatalf("expected one Markdown-free highlight: %+v", item.Snippet)
+		}
+		highlight := item.Snippet.Highlights[0]
+		if highlight.Start < 0 || highlight.End > len(text) || highlight.Start >= highlight.End ||
+			string(text[highlight.Start:highlight.End]) != "共用词" {
+			t.Fatalf("highlight does not locate the Chinese query: %+v", item.Snippet)
+		}
+	}
+	for _, short := range []string{"共", "共用"} {
+		group := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: short, ProjectIDs: []string{project.ID}})
+		assertSearchItemIDs(t, group, 3, prefixNewer.ID, prefixOlder.ID, exact.ID)
+	}
+
+	pinyin := add("接口评审", 4, "")
+	literal := add("ＪＫＰＳ", 2, "")
+	asciiContains := add("标题jkps值", 1, "")
+	initials := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "ＪＫＰＳ", ProjectIDs: []string{project.ID}})
+	assertSearchItemIDs(t, initials, 3, literal.ID, asciiContains.ID, pinyin.ID)
+	full := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "jiekoupingshen", ProjectIDs: []string{project.ID}})
+	assertSearchItemIDs(t, full, 1, pinyin.ID)
+	partial := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: "kou ping", ProjectIDs: []string{project.ID}})
+	assertSearchItemIDs(t, partial, 1, pinyin.ID)
+	if snippet := partial.Items[0].Snippet; snippet.Text != "接口评审" ||
+		!slices.Equal(snippet.Highlights, []store.SearchHighlight{{Start: 1, End: 3}}) {
+		t.Fatalf("Pinyin match did not highlight the corresponding Han characters: %+v", snippet)
+	}
+	suggestions, err := repo.SuggestSearch(ctx, admin, "jkps")
+	must(t, err)
+	items := searchWorkItemGroup(t, suggestions).Items
+	if !slices.ContainsFunc(items, func(item store.SearchItem) bool { return item.ID == pinyin.ID }) {
+		t.Fatalf("suggestions lacked the Pinyin hit: %+v", items)
+	}
+	for index, title := range []string{"共用词一", "共用词二", "共用词三"} {
+		add(title, index+10, "")
+	}
+	suggestions, err = repo.SuggestSearch(ctx, admin, "共用词")
+	must(t, err)
+	items = searchWorkItemGroup(t, suggestions).Items
+	if len(items) != 5 || items[0].ID != exact.ID {
+		t.Fatalf("suggestions violated ranking or the per-group limit: %+v", items)
+	}
+	for _, item := range items {
+		if item.ID == description.ID || item.ID == commented.ID || !slices.Equal(item.MatchedScopes, []string{"title"}) {
+			t.Fatalf("suggestions used a non-title fragment: %+v", item)
+		}
+	}
+
+	multiple := add("多片段词", 4, "正文提及多片段词")
+	_, err = repo.CreateRecordComment(ctx, admin, project.ID, multiple.ID, store.CreateRecordCommentInput{
+		Body: "评论提及多片段词",
+	}, "")
+	must(t, err)
+	group := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: multiple.Title, ProjectIDs: []string{project.ID}})
+	assertSearchItemIDs(t, group, 1, multiple.ID)
+	scopes := slices.Clone(group.Items[0].MatchedScopes)
+	slices.Sort(scopes)
+	if !slices.Equal(scopes, []string{"comment", "description", "title"}) || group.Items[0].Snippet.Text != multiple.Title {
+		t.Fatalf("a hit did not combine its scopes and choose the top-ranked title: %+v", group.Items[0])
+	}
+}
+
+func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "搜索可见范围组", MemberIDs: []string{reader.MemberID},
+	})
+	must(t, err)
+	definition := sampleProjectDefinition()
+	definition.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
+		store.ProjectFieldBinding{FieldID: "public-note"}, store.ProjectFieldBinding{FieldID: "group-note", ReadGroupIDs: []string{group.ID}})
+	definition.Fields = append(definition.Fields,
+		store.ProjectField{ID: "public-note", Key: "public-note", Name: "公开说明", Kind: "text"},
+		store.ProjectField{ID: "group-note", Key: "group-note", Name: "组内说明", Kind: "text"})
+	definition.Types[1].Visibility = "participants"
+	definition.Types = append(definition.Types,
+		store.ProjectWorkItemType{ID: "group-only", Key: "group-only", Name: "组内条目", ReadGroupIDs: []string{group.ID}},
+		store.ProjectWorkItemType{ID: "audience-only", Key: "audience-only", Name: "受众条目", RoleIDs: []string{"developer"},
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "closed-audience"}},
+			VisibilityRules: []store.WorkItemVisibilityRule{{
+				ID: "only-audience", Name: "限制受众", Match: "all", Participants: true,
+				Conditions: []store.WorkItemVisibilityCondition{{FieldID: "closed-audience", Operator: "equals", Value: json.RawMessage("true")}},
+			}}})
+	definition.Fields = append(definition.Fields, store.ProjectField{
+		ID: "closed-audience", Key: "closed-audience", Name: "限制受众", Kind: "boolean",
+	})
+	project := newSearchAcceptanceProject(t, repo, admin, "搜索权限验收", definition)
+	otherProject := newSearchAcceptanceProject(t, repo, admin, "搜索另一项目", sampleProjectDefinition())
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "editor")
+	must(t, err)
+	create := func(input store.CreateRecordInput) store.Record {
+		t.Helper()
+		return searchFixtureRecord(t, repo, admin, project.ID, input)
+	}
+	public := create(store.CreateRecordInput{TypeID: "bug", Title: "公开记录", Values: map[string]json.RawMessage{
+		"evidence": json.RawMessage(`"隐藏材料 共用证据 机密原文"`), "public-note": json.RawMessage(`"公开材料 共用证据"`),
+		"group-note": json.RawMessage(`"权限组凭证"`),
+	}})
+	privateField := create(store.CreateRecordInput{TypeID: "bug", Title: "隐藏字段载体",
+		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"共用证据"`)},
+		RoleAssignments: map[string][]string{"qa": {reader.MemberID}},
+	})
+	groupOnly := create(store.CreateRecordInput{TypeID: "group-only", Title: "权限组可见项目"})
+	participant := create(store.CreateRecordInput{TypeID: "requirement", Title: "参与人可见项目", AssigneeIDs: []string{reader.MemberID}})
+	audience := create(store.CreateRecordInput{TypeID: "audience-only", Title: "规则限制可见项目",
+		Values: map[string]json.RawMessage{"closed-audience": json.RawMessage("true")},
+	})
+	publicAudience := create(store.CreateRecordInput{TypeID: "audience-only", Title: "规则公开可见项目"})
+	other := searchFixtureRecord(t, repo, admin, otherProject.ID, store.CreateRecordInput{TypeID: "bug", Title: public.Title})
+	for _, record := range []store.Record{public, audience} {
+		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID, store.CreateRecordCommentInput{
+			Body: "**评论检索标记**",
+		}, "")
+		must(t, err)
+	}
+
+	query := func(actor store.Principal, text string, scopes ...string) store.SearchGroup {
+		t.Helper()
+		return querySearchWorkItems(t, repo, actor, store.GlobalSearchInput{Query: text, MatchScopes: scopes})
+	}
+	hits := query(reader, "共用证据", "description")
+	if hits.Total == nil || *hits.Total != 2 || len(hits.Items) != 2 {
+		t.Fatalf("role holder's visible description count is wrong: %+v", hits)
+	}
+	publicIndex := slices.IndexFunc(hits.Items, func(item store.SearchItem) bool { return item.ID == public.ID })
+	if publicIndex < 0 || !strings.Contains(hits.Items[publicIndex].Snippet.Text, "公开材料") ||
+		strings.Contains(hits.Items[publicIndex].Snippet.Text, "机密原文") {
+		t.Fatalf("an unreadable description supplied a snippet: %+v", hits.Items)
+	}
+	assertSearchItemIDs(t, query(reader, "机密原文"), 0)
+	assertSearchItemIDs(t, query(reader, "权限组凭证"), 1, public.ID)
+	assertSearchItemIDs(t, query(reader, groupOnly.Title), 1, groupOnly.ID)
+	assertSearchItemIDs(t, query(reader, participant.Title), 1, participant.ID)
+	assertSearchItemIDs(t, query(reader, audience.Title), 0)
+	assertSearchItemIDs(t, query(reader, publicAudience.Title), 1, publicAudience.ID)
+	assertSearchItemIDs(t, query(reader, "评论检索标记", "comment"), 1, public.ID)
+
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, privateField.ID, store.UpdateRecordInput{
+		Revision: privateField.Revision, RoleAssignments: map[string][]string{"qa": {}},
+	})
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, "共用证据", "description"), 1, public.ID)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, participant.ID, store.UpdateRecordInput{
+		Revision: participant.Revision, AssigneeIDs: []string{},
+	})
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, participant.Title), 0)
+	_, err = repo.UpdateTenantPermissionGroup(ctx, admin, group.ID, store.UpdateTenantPermissionGroupInput{
+		Name: group.Name, Revision: group.Revision, Active: true, MemberIDs: []string{},
+	})
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, groupOnly.Title), 0)
+	assertSearchItemIDs(t, query(reader, "权限组凭证"), 0)
+
+	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
+	appDef, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{Name: "搜索授权应用", Scopes: scopes})
+	must(t, err)
+	installation, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
+	must(t, err)
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID, "viewer")
+	must(t, err)
+	token := func(requested []string) store.Principal {
+		t.Helper()
+		credential, err := repo.IssueApplicationToken(ctx, installation.ClientID, installation.ClientSecret, requested)
+		must(t, err)
+		actor, err := repo.ResolveApplicationToken(ctx, credential.AccessToken)
+		must(t, err)
+		return actor
+	}
+	app := token(scopes)
+	assertSearchItemIDs(t, query(app, public.Title), 1, public.ID)
+	assertSearchItemIDs(t, query(app, "共用证据", "description"), 1, public.ID)
+	assertSearchItemIDs(t, query(app, "评论检索标记", "comment"), 0)
+	assertSearchItemIDs(t, query(app, audience.Title), 0)
+	_, err = repo.GlobalSearch(ctx, token([]string{store.ApplicationScopeProjectsRead}), store.GlobalSearchInput{
+		Query: public.Title, Categories: []string{searchWorkItems},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+
+	_, err = repo.SetProjectMember(ctx, admin, otherProject.ID, reader.MemberID, "viewer")
+	must(t, err)
+	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))
+	assertSearchItemIDs(t, query(reader, public.Title), 1, other.ID)
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
+	assertSearchItemIDs(t, query(app, public.Title), 0)
+}
+
+func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	project := newSearchAcceptanceProject(t, repo, admin, "搜索筛选项目", sampleProjectDefinition())
+	otherProject := newSearchAcceptanceProject(t, repo, admin, "搜索筛选另一空间", sampleProjectDefinition())
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
+	must(t, err)
+
+	create := func(actor store.Principal, scope store.Project, kind, suffix string, assignees ...string) store.Record {
+		t.Helper()
+		return searchFixtureRecord(t, repo, actor, scope.ID, store.CreateRecordInput{
+			TypeID: kind, Title: "日期筛选 " + suffix, AssigneeIDs: assignees,
+		})
+	}
+	first := create(admin, project, "bug", "中间", member.MemberID)
+	otherCreator := create(member, project, "bug", "另一创建人")
+	otherType := create(admin, project, "requirement", "另一类型", member.MemberID)
+	completed := create(admin, project, "bug", "完成", member.MemberID)
+	archived := create(admin, project, "bug", "归档")
+	deleted := create(admin, project, "bug", "删除")
+	outsideScope := create(admin, otherProject, "bug", "另一空间")
+
+	closed := "closed"
+	completed, err = repo.UpdateRecord(ctx, admin, project.ID, completed.ID, store.UpdateRecordInput{
+		Revision: completed.Revision, Status: &closed,
+	})
+	must(t, err)
+	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	must(t, err)
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, deleted.Revision))
+
+	base := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
+	for index, item := range []store.Record{first, otherCreator, otherType, completed, archived, deleted} {
+		created := base.Add(time.Duration(index) * time.Hour)
+		searchFixtureTimes(t, db, admin, project.ID, item.ID, created, created.Add(24*time.Hour))
+	}
+	searchFixtureTimes(t, db, admin, otherProject.ID, outsideScope.ID, base, base.Add(24*time.Hour+time.Minute))
+
+	all := store.GlobalSearchInput{Query: "日期筛选", MatchScopes: []string{"title"}}
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, all), 4, otherType.ID, otherCreator.ID, outsideScope.ID, first.ID)
+	space := all
+	space.SpaceIDs = []string{project.SpaceID}
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, space), 3, otherType.ID, otherCreator.ID, first.ID)
+	space.IncludeCompleted, space.IncludeArchived = true, true
+	full := querySearchWorkItems(t, repo, admin, space)
+	assertSearchItemIDs(t, full, 5, archived.ID, completed.ID, otherType.ID, otherCreator.ID, first.ID)
+	if !full.Items[0].Archived || full.Items[1].Archived || full.Items[1].StatusCategory != "done" {
+		t.Fatalf("archived/completed labels are incorrect: %+v", full.Items[:2])
+	}
+
+	createdFrom, createdTo := base.Add(-time.Minute), base.Add(30*time.Minute)
+	updatedFrom, updatedTo := base.Add(23*time.Hour), base.Add(24*time.Hour+30*time.Minute)
+	exact := store.GlobalSearchInput{
+		Query: "日期筛选", ProjectIDs: []string{project.ID}, TypeIDs: []string{"bug"},
+		CreatorIDs: []string{admin.MemberID}, ParticipantIDs: []string{member.MemberID},
+		CreatedFrom: &createdFrom, CreatedTo: &createdTo, UpdatedFrom: &updatedFrom, UpdatedTo: &updatedTo,
+		IncludeCompleted: true, IncludeArchived: true,
+	}
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, first.ID)
+	exact.CreatedFrom, exact.CreatedTo = nil, nil
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, first.ID)
+	exact.UpdatedFrom, exact.UpdatedTo = nil, nil
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 2, completed.ID, first.ID)
+	exact.CreatorIDs, exact.ParticipantIDs = []string{member.MemberID}, nil
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, otherCreator.ID)
+	exact.CreatorIDs, exact.TypeIDs, exact.ParticipantIDs = nil, []string{"requirement"}, []string{member.MemberID}
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, otherType.ID)
+}
