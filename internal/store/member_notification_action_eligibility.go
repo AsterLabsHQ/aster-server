@@ -37,9 +37,16 @@ func filterNotificationNodeCompletionActions(ctx context.Context, access recordA
 			attempt := state.Attempts[current[node.NodeID]]
 			memberID := access.actor.MemberID
 			already, _ := recordNodeConfirmation(attempt, memberID, definition.Completion, eligible)
+			evidence, err := access.loadRecordNodeConclusionEvidence(ctx, record.ID, definition)
+			if err != nil {
+				return err
+			}
 			node.CanConfirm = recordNodeCanConfirmWithoutClosing(definition, attempt, eligible,
-				memberID, already, node.OverallConclusionRequired)
+				memberID, already, node.OverallConclusionRequired, evidence)
 		}
+		node.ConfirmationCompletes = false
+		node.CompletingConclusionIDs = nil
+		node.WritableFieldIDs, node.OverrideWritableFieldIDs = nil, nil
 	}
 	return nil
 }

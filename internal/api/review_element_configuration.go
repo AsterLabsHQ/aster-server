@@ -57,6 +57,9 @@ func validateDefinitionReviewElementsJSON(raw []byte) error {
 		if err := validateReviewElementBindingsJSON(resource, true, true); err != nil {
 			return err
 		}
+		if err := validateNodeReviewSettingsJSON(resource); err != nil {
+			return err
+		}
 	}
 	for _, workflow := range definition.Workflows {
 		for _, node := range workflow.NodeFlow.Nodes {
@@ -74,6 +77,11 @@ func validateDefinitionReviewElementsJSON(raw []byte) error {
 func validateNodeReviewSettingsJSON(node json.RawMessage) error {
 	return validateObjectMembers(node, false, func(name string, value json.RawMessage) error {
 		switch strings.ToLower(name) {
+		case "conclusion":
+			if name != "conclusion" {
+				return errors.New("invalid review conclusion property")
+			}
+			return validateProjectNodeConclusionRulesJSON(value)
 		case "trimroleids":
 			var ids []string
 			if name != "trimRoleIds" || json.Unmarshal(value, &ids) != nil || !validUniqueIdentifiers(ids, 80) {

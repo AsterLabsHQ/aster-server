@@ -9304,7 +9304,8 @@ paths:
         When the pinned node requires actual work time, final ordinary or delegated confirmation needs a non-voided entry registered for the exact current workflow pin and active attempt. The response is 409 node_work_time_required if no entry qualifies. Intermediate confirmations remain available. Register time through the time entry endpoint.
         A node with review conclusions requires conclusionId on each ordinary confirmation and records it with the vote. When votes are complete the overall conclusion is decided by the node's rule or by overallConclusionId.
         If requirePass is set and the overall conclusion fails, the vote is recorded, the node stays active with a blocked conclusion, and submitted form values are rejected with node_values_requires_completion.
-        An owner who confirmed may confirm again with a different conclusion; an unchanged repeat returns 409 node_conclusion_unchanged. Batch node actions reject such nodes with node_conclusion_batch_unsupported.
+        An owner may confirm again while a failed overall conclusion keeps the node active. The rule reevaluates current element evidence. Repeating a personal conclusion and comment with the same blocked overall result returns 409 node_conclusion_unchanged.
+        Batch node actions reject nodes with conclusions with node_conclusion_batch_unsupported.
       requestBody:
         required: true
         content:
@@ -14735,7 +14736,7 @@ components:
       description: >-
         Review conclusions for a manually confirmed node. Each owner records a personal conclusion with the confirmation.
         A node completed by any owner uses that owner's conclusion as the overall conclusion. A countersigned node derives it by ordered rules or lets the final owner choose it independently.
-        With one eligible owner the personal conclusion is always the overall conclusion.
+        With one eligible owner, the personal conclusion normally supplies the overall conclusion. Countersigned rules that use veto, unanimous, quorum, or element outcomes are evaluated with one eligible owner too.
       properties:
         options:
           type: array
@@ -14762,7 +14763,7 @@ components:
           default: false
           description: >-
             When the overall conclusion has a failed outcome, the confirmation is recorded but the node stays active with a blocked conclusion.
-            Owners may then confirm again with a different conclusion, or the node can be returned or overridden.
+            Owners may then confirm again to change their conclusion or reevaluate element outcomes. The node can also be returned or overridden.
     ProjectNodeConclusionOption:
       type: object
       additionalProperties: false
@@ -14774,16 +14775,61 @@ components:
     ProjectNodeConclusionRule:
       type: object
       additionalProperties: false
-      required: [optionId, whenOptionIds, comparison, percent]
+      required: [optionId, whenOptionIds, comparison]
+      if:
+        properties:
+          comparison: { enum: [more_than, at_least] }
+      then:
+        required: [percent]
+      else:
+        not: { required: [percent] }
+      allOf:
+        - if:
+            properties:
+              comparison: { const: more_than }
+          then:
+            properties:
+              percent: { maximum: 99 }
+        - if:
+            required: [source]
+            properties:
+              source: { const: elements }
+          then:
+            properties:
+              whenOptionIds:
+                maxItems: 3
+                items: { enum: [passed, failed, neutral] }
+          else:
+            not: { required: [requiredElementsOnly] }
       properties:
         optionId: { $ref: '#/components/schemas/Id' }
         whenOptionIds:
           type: array
           minItems: 1
+          maxItems: 10
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
-        comparison: { type: string, enum: [more_than, at_least], description: more_than cannot use 100. at_least requires at least one matching conclusion. }
-        percent: { type: integer, minimum: 0, maximum: 100, description: Share of the attempt's current personal conclusions that are in whenOptionIds. }
+          description: Personal rules identify the node's configured options. Element rules identify outcomes.
+        comparison:
+          type: string
+          enum: [more_than, at_least, veto, unanimous]
+          description: >-
+            Ratio rules compare the share of matching submitted conclusions with percent. at_least requires at least one match.
+            veto matches any submitted conclusion in whenOptionIds. unanimous requires every eligible conclusion to be present and match.
+            A rule with no submitted conclusions falls through.
+        percent: { type: integer, minimum: 0, maximum: 100, description: Ratio threshold. Submit zero explicitly when it is the intended threshold. }
+        quorum:
+          type: integer
+          minimum: 1
+          description: Minimum submitted conclusions for this rule to be considered. Unresolved elements do not count toward quorum or ratio totals.
+        source:
+          type: string
+          enum: [personal, elements]
+          default: personal
+          description: Select current eligible owner votes or outcomes from attached elements with configured conclusion nodes. Publication requires at least one effective conclusion-bound element for an elements rule.
+        requiredElementsOnly:
+          type: boolean
+          description: Set to true to limit an elements rule to attached elements that require completion.
     RecordNodeConclusion:
       type: object
       required: [optionId, outcome, source, decidedAt, decidedByMemberId]
@@ -16496,12 +16542,15 @@ components:
           description: Completed generated binding IDs by node of the selected workflow. Unspecified bindings are treated as pending.
         taskDeliverableOutcomes:
           $ref: '#/components/schemas/TemplateSimulationDeliverableOutcomes'
+          description: Conclusion outcomes for generated task deliverables. Each binding must be listed as completed.
         nodeDeliverableOutcomes:
           type: object
           maxProperties: 50
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/TemplateSimulationDeliverableOutcomes' }
-          description: Conclusion outcomes of completed node deliverables, by node of the selected workflow.
+          description: >-
+            Conclusion outcomes by node of the selected workflow. An elements rule can consume an outcome from an eligible node deliverable that is still incomplete.
+            Otherwise each binding must be listed as completed. A requirement to complete a deliverable still uses the completed bindings.
         trimmedNodeElementKeys:
           type: object
           maxProperties: 50
@@ -21499,7 +21548,7 @@ components:
       propertyNames: { $ref: '#/components/schemas/Id' }
       additionalProperties: { type: string, enum: [passed, neutral, failed] }
       description: >-
-        Conclusion outcomes reached by completed deliverables, keyed by binding ID; each binding must also be listed as completed.
+        Conclusion outcomes keyed by binding ID.
         A deliverable that requires a conclusion and has no outcome here is unconcluded and blocks with plan_deliverable_conclusion_unmet.
     ProjectPlanDeliverableRelation:
       type: object
@@ -22748,7 +22797,7 @@ components:
           additionalProperties: { $ref: '#/components/schemas/NullableFieldValue' }
         conclusionId:
           $ref: '#/components/schemas/Id'
-          description: Required on an ordinary confirmation of a node with conclusions. Confirming again after a blocked overall conclusion revises the caller's conclusion.
+          description: Required on an ordinary confirmation of a node with conclusions. Confirming again after a blocked overall conclusion uses the submitted personal conclusion and current element evidence.
         comment: { type: string, maxLength: 1000, description: Completion comment under the node's comment mode. }
         overallConclusionId:
           $ref: '#/components/schemas/Id'

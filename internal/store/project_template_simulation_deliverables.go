@@ -22,14 +22,25 @@ func invalidTemplateSimulationDeliverables() error {
 func validateTemplateSimulationDeliverableInput(input TemplateSimulationInput) error {
 	if len(input.CompletedNodeDeliverableIDs) > maxProjectNodeFlowNodes ||
 		len(input.TrimmedNodeElementKeys) > maxProjectNodeFlowNodes ||
+		len(input.NodeDeliverableOutcomes) > maxProjectNodeFlowNodes ||
 		!validDefinitionIDs(input.CompletedTaskDeliverableIDs, maxPlanDeliverableSlots) ||
 		!validTemplateSimulationDeliverableOutcomes(input.TaskDeliverableOutcomes, input.CompletedTaskDeliverableIDs) {
 		return invalidTemplateSimulationDeliverables()
 	}
+	outcomeCount := 0
 	for id, outcomes := range input.NodeDeliverableOutcomes {
-		if !validTemplateSimulationDeliverableOutcomes(outcomes, input.CompletedNodeDeliverableIDs[id]) {
+		if !configIdentifier.MatchString(id) || outcomes == nil {
 			return invalidTemplateSimulationDeliverables()
 		}
+		for bindingID, outcome := range outcomes {
+			if !configIdentifier.MatchString(bindingID) || !validNodeConclusionOutcome(outcome) {
+				return invalidTemplateSimulationDeliverables()
+			}
+		}
+		outcomeCount += len(outcomes)
+	}
+	if outcomeCount > maxPlanDeliverableSlots {
+		return invalidTemplateSimulationDeliverables()
 	}
 	count := len(input.CompletedTaskDeliverableIDs)
 	for id, completed := range input.CompletedNodeDeliverableIDs {
@@ -63,7 +74,7 @@ func loadTemplateSimulationDeliverables(kind ProjectWorkItemType, flow *ProjectN
 	if !validTemplateSimulationDeliverableBindings(task, input.CompletedTaskDeliverableIDs) {
 		return templateSimulationDeliverables{}, invalidTemplateSimulationDeliverables()
 	}
-	if len(input.CompletedNodeDeliverableIDs)+len(input.TrimmedNodeElementKeys) > 0 {
+	if len(input.CompletedNodeDeliverableIDs)+len(input.TrimmedNodeElementKeys)+len(input.NodeDeliverableOutcomes) > 0 {
 		if flow == nil {
 			return templateSimulationDeliverables{}, invalidTemplateSimulationDeliverables()
 		}
@@ -75,6 +86,17 @@ func loadTemplateSimulationDeliverables(kind ProjectWorkItemType, flow *ProjectN
 				return templateSimulationDeliverables{}, invalidTemplateSimulationDeliverables()
 			}
 			count += len(completed)
+		}
+		for id, outcomes := range input.NodeDeliverableOutcomes {
+			node, exists := nodes[id]
+			if !exists {
+				return templateSimulationDeliverables{}, invalidTemplateSimulationDeliverables()
+			}
+			added, err := validateTemplateSimulationNodeOutcomes(node, input.CompletedNodeDeliverableIDs[id], outcomes, creationValues)
+			if err != nil {
+				return templateSimulationDeliverables{}, err
+			}
+			count += added
 		}
 		for id, keys := range input.TrimmedNodeElementKeys {
 			node, exists := nodes[id]
@@ -96,6 +118,33 @@ func loadTemplateSimulationDeliverables(kind ProjectWorkItemType, flow *ProjectN
 		taskBlock:      templateSimulationDeliverablesBlock(task, input.CompletedTaskDeliverableIDs, input.TaskDeliverableOutcomes, nil, creationValues),
 		nodesCompleted: input.CompletedNodeDeliverableIDs, nodeOutcomes: input.NodeDeliverableOutcomes,
 		trimmed: input.TrimmedNodeElementKeys, creationValues: creationValues}, nil
+}
+
+// An active bound conclusion can inform an element rule without finishing the
+// child. Other sample outcomes continue to describe completed deliverables.
+func validateTemplateSimulationNodeOutcomes(node ProjectWorkflowNode, completed []string, outcomes map[string]string,
+	creationValues map[string]json.RawMessage) (int, error) {
+	if !node.Conclusion.hasElementRules() || len(outcomes) == 0 {
+		if !validTemplateSimulationDeliverableOutcomes(outcomes, completed) {
+			return 0, invalidTemplateSimulationDeliverables()
+		}
+		return 0, nil
+	}
+	if node.PlanDeliverables == nil {
+		return 0, invalidTemplateSimulationDeliverables()
+	}
+	entries := indexBy(node.PlanDeliverables.Generate, func(entry ProjectPlanDeliverableGeneration) string { return entry.ID })
+	unfinished := 0
+	for id, outcome := range outcomes {
+		entry := entries[id]
+		if entry.ConclusionNodeID == "" || !entry.appliesTo(creationValues) || !validNodeConclusionOutcome(outcome) {
+			return 0, invalidTemplateSimulationDeliverables()
+		}
+		if !slices.Contains(completed, id) {
+			unfinished++
+		}
+	}
+	return unfinished, nil
 }
 
 func validateTemplateSimulationTrimmedElements(plan *ProjectPlanDeliverables, keys, completed []string, outcomes map[string]string,
@@ -133,12 +182,25 @@ func validateTemplateSimulationTrimmedElements(plan *ProjectPlanDeliverables, ke
 // completed, since an unfinished deliverable has no conclusion to gate on.
 func validTemplateSimulationDeliverableOutcomes(outcomes map[string]string, completed []string) bool {
 	for id, outcome := range outcomes {
-		if !slices.Contains(completed, id) ||
-			(outcome != NodeConclusionPassed && outcome != NodeConclusionNeutral && outcome != NodeConclusionFailed) {
+		if !slices.Contains(completed, id) || !validNodeConclusionOutcome(outcome) {
 			return false
 		}
 	}
 	return true
+}
+
+func (deliverables templateSimulationDeliverables) nodeConclusionEvidence(node ProjectWorkflowNode) recordNodeConclusionEvidence {
+	var evidence recordNodeConclusionEvidence
+	if !node.Conclusion.hasElementRules() || node.PlanDeliverables == nil {
+		return evidence
+	}
+	for _, entry := range node.PlanDeliverables.Generate {
+		if entry.ConclusionNodeID == "" || slices.Contains(deliverables.trimmed[node.ID], entry.ElementKey) || !entry.appliesTo(deliverables.creationValues) {
+			continue
+		}
+		evidence.addElementOutcome(deliverables.nodeOutcomes[node.ID][entry.ID], entry.RequireCompletion)
+	}
+	return evidence
 }
 
 func (deliverables templateSimulationDeliverables) nodeBlock(node ProjectWorkflowNode) error {

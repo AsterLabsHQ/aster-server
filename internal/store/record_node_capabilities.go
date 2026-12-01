@@ -72,13 +72,21 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 		var already, completes bool
 		var completingConclusions []string
 		var overallConclusionRequired bool
+		var evidence recordNodeConclusionEvidence
 		if assigned {
 			already, completes = recordNodeConfirmation(attempt, access.actor.MemberID, definition.Completion, eligible)
+			if completes {
+				evidence, err = access.loadRecordNodeConclusionEvidence(ctx, record.ID, definition)
+				if err != nil {
+					return err
+				}
+			}
 			completingConclusions, overallConclusionRequired = previewRecordNodeConclusion(
-				definition, attempt, eligible, access.actor.MemberID, completes)
+				definition, attempt, eligible, access.actor.MemberID, completes, evidence)
 		}
+		canComplete := completes && (definition.Conclusion == nil || len(completingConclusions) > 0)
 		finishBlock := ""
-		normalFinish := completes && (definition.Completion != "all" || allAssigned)
+		normalFinish := canComplete && (definition.Completion != "all" || allAssigned)
 		if predecessorBlock == "" && (normalFinish || delegated) {
 			err := validatePlanActivityPredecessors(ctx, access.tx, access.actor.TenantID, access.projectID, record.ID, node.NodeID, false, true)
 			if err == nil {
@@ -110,13 +118,16 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 			node.BlockingReason = recordNodeOwnerUnassigned(definition).Error()
 		case predecessorBlock != "":
 			node.BlockingReason = predecessorBlock
-		case completes && finishBlock != "" &&
-			!recordNodeCanConfirmWithoutClosing(definition, attempt, eligible, access.actor.MemberID, already, overallConclusionRequired):
+		case completes && (!canComplete || finishBlock != "") &&
+			!recordNodeCanConfirmWithoutClosing(definition, attempt, eligible, access.actor.MemberID, already, overallConclusionRequired, evidence):
 			node.BlockingReason = finishBlock
+			if node.BlockingReason == "" {
+				node.BlockingReason = "整体结论尚未通过"
+			}
 		case already && !completes:
 			node.BlockingReason = "已确认本轮节点，正在等待其他成员会签"
 		default:
-			node.CanConfirm, node.ConfirmationCompletes = true, completes && finishBlock == ""
+			node.CanConfirm, node.ConfirmationCompletes = true, canComplete && finishBlock == ""
 			if definition.Conclusion != nil {
 				node.ConclusionRequired = true
 				node.OverallConclusionRequired = overallConclusionRequired
@@ -150,7 +161,7 @@ func projectRecordNodeCapabilities(ctx context.Context, access recordAccess, rec
 }
 
 func recordNodeCanConfirmWithoutClosing(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool,
-	memberID string, alreadyConfirmed, independentChoice bool,
+	memberID string, alreadyConfirmed, independentChoice bool, evidence recordNodeConclusionEvidence,
 ) bool {
 	conclusion := node.Conclusion
 	if conclusion == nil || !conclusion.RequirePass {
@@ -169,7 +180,7 @@ func recordNodeCanConfirmWithoutClosing(node ProjectWorkflowNode, attempt Record
 	canKeepOpen := func(option, overall string) bool {
 		result, complete, err := checkRecordNodeConclusion(node, attempt, eligible, memberID,
 			RecordNodeActionInput{ConclusionID: option, Comment: comment, OverallConclusionID: overall},
-			alreadyConfirmed, true, false, time.Time{})
+			alreadyConfirmed, true, false, time.Time{}, evidence)
 		return err == nil && !complete && result != nil
 	}
 	for _, option := range conclusion.Options {

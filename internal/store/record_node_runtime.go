@@ -608,7 +608,8 @@ func recordNodeOwnerUnassigned(node ProjectWorkflowNode) error {
 // checkRecordNodeConfirmation decides whether a vote completes the node, including the overall
 // conclusion of a review node. Overrides skip the vote count but still choose a conclusion.
 func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node ProjectWorkflowNode, memberID string, eligible map[string]bool,
-	input RecordNodeActionInput, overriding bool, now time.Time) (alreadyConfirmed, complete bool, conclusion *RecordNodeConclusion, err error) {
+	input RecordNodeActionInput, overriding bool, now time.Time, evidence recordNodeConclusionEvidence,
+) (alreadyConfirmed, complete bool, conclusion *RecordNodeConclusion, err error) {
 	votesComplete := true
 	if !overriding {
 		alreadyConfirmed, votesComplete = recordNodeConfirmation(attempt, memberID, node.Completion, eligible)
@@ -616,7 +617,7 @@ func checkRecordNodeConfirmation(attempt RecordNodeAttempt, node ProjectWorkflow
 			return false, false, nil, conflict("node_already_confirmed", "当前成员已确认本轮节点")
 		}
 	}
-	conclusion, complete, err = checkRecordNodeConclusion(node, attempt, eligible, memberID, input, alreadyConfirmed, votesComplete, overriding, now)
+	conclusion, complete, err = checkRecordNodeConclusion(node, attempt, eligible, memberID, input, alreadyConfirmed, votesComplete, overriding, now, evidence)
 	if err != nil {
 		return false, false, nil, err
 	}
@@ -653,7 +654,17 @@ func (mutation *recordNodeMutation) confirm(ctx context.Context, access recordAc
 	attempt := &state.Attempts[index]
 	overriding := input.Action == recordNodeOverrideAction
 	now := nodeActionTime()
-	alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, actor.MemberID, eligible, input, overriding, now)
+	var evidence recordNodeConclusionEvidence
+	if !overriding && node.Conclusion.hasElementRules() {
+		if _, votesComplete := recordNodeConfirmation(*attempt, actor.MemberID, node.Completion, eligible); votesComplete {
+			var err error
+			evidence, err = access.loadRecordNodeConclusionEvidence(ctx, mutation.record.ID, node)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, actor.MemberID, eligible, input, overriding, now, evidence)
 	if err != nil {
 		return err
 	}

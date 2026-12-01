@@ -363,6 +363,9 @@ func validateProjectNodeFlowGraph(workflow ProjectWorkflow, location TemplatePub
 		if err := validateProjectNodePlanDeliverables(node); err != nil {
 			return projectPublicationItem(location, node.ID, node.Name), err
 		}
+		if err := validateProjectNodeConclusionElements(node); err != nil {
+			return projectPublicationItem(location, node.ID, node.Name), err
+		}
 		counts := branches[node.ID]
 		if counts.otherwise > 1 || (counts.conditional == 0 && counts.otherwise > 0) ||
 			(counts.conditional > 0 && counts.otherwise == 0 && counts.unconditional == 0) {

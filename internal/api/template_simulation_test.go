@@ -162,7 +162,7 @@ func TestSimulationReviewConclusionTransport(t *testing.T) {
 			comment := strings.Repeat("评", 1000)
 			body := prefix + `,"completedTaskDeliverableIds":["proof"],"taskDeliverableOutcomes":{"proof":"passed"},` +
 				`"completedNodeDeliverableIds":{"review":["contract","security"]},` +
-				`"nodeDeliverableOutcomes":{"review":{"contract":"neutral","security":"failed"}},` +
+				`"nodeDeliverableOutcomes":{"review":{"contract":"neutral","security":"failed","unfinished":"failed"}},` +
 				`"steps":[{"conclusionId":"go","comment":"` + comment + `","overallConclusionId":"risk",` +
 				`"nodeId":"review","actorId":"sample","action":"confirm"}]}`
 			response := serveBusinessLineRequest(server, http.MethodPost, tc.path, testToken, body)
@@ -170,7 +170,7 @@ func TestSimulationReviewConclusionTransport(t *testing.T) {
 			if response.Code != http.StatusOK || input.DraftRevision != 2 || len(input.Steps) != 1 ||
 				!maps.Equal(input.TaskDeliverableOutcomes, map[string]string{"proof": "passed"}) ||
 				len(input.NodeDeliverableOutcomes) != 1 ||
-				!maps.Equal(input.NodeDeliverableOutcomes["review"], map[string]string{"contract": "neutral", "security": "failed"}) {
+				!maps.Equal(input.NodeDeliverableOutcomes["review"], map[string]string{"contract": "neutral", "security": "failed", "unfinished": "failed"}) {
 				t.Fatalf("review simulation lost input: HTTP %d %s, decoded input: %+v", response.Code, response.Body, input)
 			}
 			if step := input.Steps[0]; step.ConclusionID != "go" || step.OverallConclusionID != "risk" || step.Comment != comment {

@@ -107,7 +107,8 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			return recordNodeRoleUnassigned()
 		}
 		now := nodeActionTime()
-		alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, step.ActorID, eligible, input, false, now)
+		alreadyConfirmed, complete, conclusion, err := checkRecordNodeConfirmation(*attempt, node, step.ActorID, eligible, input, false, now,
+			deliverables.nodeConclusionEvidence(node))
 		if err != nil {
 			return err
 		}

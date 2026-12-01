@@ -26,8 +26,8 @@ type TemplateSimulationInput struct {
 	CompletedNodeDeliverableIDs map[string][]string        `json:"completedNodeDeliverableIds,omitempty"`
 	// Trimmed elements stay detached when a new node attempt opens in the same workflow epoch.
 	TrimmedNodeElementKeys map[string][]string `json:"trimmedNodeElementKeys,omitempty"`
-	// Deliverable outcomes are the conclusions completed deliverables reached, keyed by binding,
-	// for deliverables that require a conclusion. A missing outcome is an unconcluded deliverable.
+	// Outcomes are keyed by binding. A node that aggregates elements can observe
+	// its bound outcome even while the deliverable itself remains unfinished.
 	TaskDeliverableOutcomes map[string]string            `json:"taskDeliverableOutcomes,omitempty"`
 	NodeDeliverableOutcomes map[string]map[string]string `json:"nodeDeliverableOutcomes,omitempty"`
 	Steps                   []TemplateSimulationStep     `json:"steps,omitempty"`

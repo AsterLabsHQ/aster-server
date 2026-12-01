@@ -13,6 +13,7 @@ import (
 func reviewConclusionConfiguration() store.ProjectDefinition {
 	configuration := nodeFlowConfiguration()
 	flow := configuration.Workflows[0].NodeFlow
+	percent := 50
 	conclusion := &store.ProjectNodeConclusion{
 		Options: []store.ProjectNodeConclusionOption{
 			{ID: "go", Name: "Go", Outcome: store.NodeConclusionPassed},
@@ -22,7 +23,7 @@ func reviewConclusionConfiguration() store.ProjectDefinition {
 		Comment: store.NodeConclusionCommentOptional,
 		Overall: store.NodeConclusionOverallRule,
 		Rules: []store.ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"},
-			Comparison: store.NodeConclusionMoreThan, Percent: 50}},
+			Comparison: store.NodeConclusionMoreThan, Percent: &percent}},
 		FallbackOptionID: "go",
 		RequirePass:      true,
 	}

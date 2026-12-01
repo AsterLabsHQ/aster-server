@@ -10,6 +10,7 @@ import (
 )
 
 func reviewConclusion() *ProjectNodeConclusion {
+	percent := 50
 	return &ProjectNodeConclusion{
 		Options: []ProjectNodeConclusionOption{
 			{ID: "go", Name: "Go", Outcome: NodeConclusionPassed},
@@ -17,7 +18,7 @@ func reviewConclusion() *ProjectNodeConclusion {
 			{ID: "nogo", Name: "Not go", Outcome: NodeConclusionFailed},
 		},
 		Overall:          NodeConclusionOverallRule,
-		Rules:            []ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: 50}},
+		Rules:            []ProjectNodeConclusionRule{{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: &percent}},
 		FallbackOptionID: "go",
 		RequirePass:      true,
 	}
@@ -65,8 +66,8 @@ func TestNormalizeProjectNodeConclusion(t *testing.T) {
 			c.Rules[0].WhenOptionIDs = []string{"nogo", "nogo"}
 			return "all"
 		},
-		"percent above 100":    func(c *ProjectNodeConclusion) string { c.Rules[0].Percent = 101; return "all" },
-		"more than everything": func(c *ProjectNodeConclusion) string { c.Rules[0].Percent = 100; return "all" },
+		"percent above 100":    func(c *ProjectNodeConclusion) string { *c.Rules[0].Percent = 101; return "all" },
+		"more than everything": func(c *ProjectNodeConclusion) string { *c.Rules[0].Percent = 100; return "all" },
 		"comparison":           func(c *ProjectNodeConclusion) string { c.Rules[0].Comparison = "about"; return "all" },
 	}
 	for name, mutate := range cases {
@@ -80,9 +81,10 @@ func TestNormalizeProjectNodeConclusion(t *testing.T) {
 
 func TestProjectNodeConclusionRuleEvaluation(t *testing.T) {
 	conclusion := *reviewConclusion()
+	half, zero := 50, 0
 	conclusion.Rules = []ProjectNodeConclusionRule{
-		{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: 50},
-		{OptionID: "risk", WhenOptionIDs: []string{"risk", "nogo"}, Comparison: NodeConclusionAtLeast, Percent: 0},
+		{OptionID: "nogo", WhenOptionIDs: []string{"nogo"}, Comparison: NodeConclusionMoreThan, Percent: &half},
+		{OptionID: "risk", WhenOptionIDs: []string{"risk", "nogo"}, Comparison: NodeConclusionAtLeast, Percent: &zero},
 	}
 	for name, test := range map[string]struct {
 		personal []string
@@ -95,7 +97,7 @@ func TestProjectNodeConclusionRuleEvaluation(t *testing.T) {
 		"one risky":            {[]string{"go", "risk", "go", "go"}, "risk"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := conclusion.evaluate(test.personal); got != test.want {
+			if got := conclusion.evaluate(test.personal, recordNodeConclusionEvidence{}); got != test.want {
 				t.Fatalf("evaluate(%v) = %q, want %q", test.personal, got, test.want)
 			}
 		})
@@ -116,17 +118,17 @@ func TestCheckRecordNodeConclusionBlocksFailedReview(t *testing.T) {
 	)
 
 	already, complete, conclusion, err := checkRecordNodeConfirmation(attempt, node, "cy", eligible,
-		RecordNodeActionInput{ConclusionID: "nogo"}, false, now)
+		RecordNodeActionInput{ConclusionID: "nogo"}, false, now, recordNodeConclusionEvidence{})
 	if err != nil || already || complete || conclusion == nil || !conclusion.Blocked || conclusion.OptionID != "nogo" ||
 		conclusion.Source != NodeConclusionSourceRule {
 		t.Fatalf("failed review = already %v complete %v conclusion %+v err %v", already, complete, conclusion, err)
 	}
 	_, _, _, err = checkRecordNodeConfirmation(attempt, node, "cy", eligible,
-		RecordNodeActionInput{ConclusionID: "nogo", Values: map[string]json.RawMessage{"note": json.RawMessage(`"x"`)}}, false, now)
+		RecordNodeActionInput{ConclusionID: "nogo", Values: map[string]json.RawMessage{"note": json.RawMessage(`"x"`)}}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_values_requires_completion")
 
 	_, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "cy", eligible,
-		RecordNodeActionInput{ConclusionID: "go"}, false, now)
+		RecordNodeActionInput{ConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	if err != nil || !complete || conclusion.OptionID != "go" || conclusion.Blocked {
 		t.Fatalf("passing review = complete %v conclusion %+v err %v", complete, conclusion, err)
 	}
@@ -134,9 +136,9 @@ func TestCheckRecordNodeConclusionBlocksFailedReview(t *testing.T) {
 	// After the blocked vote, ana may change her conclusion; an unchanged vote is refused.
 	attempt.Votes = append(attempt.Votes, RecordNodeVote{MemberID: "cy", ConfirmedAt: now, ConclusionID: "nogo"})
 	attempt.Conclusion = &RecordNodeConclusion{OptionID: "nogo", Outcome: NodeConclusionFailed, Source: NodeConclusionSourceRule, Blocked: true}
-	_, _, _, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "nogo"}, false, now)
+	_, _, _, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "nogo"}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_conclusion_unchanged")
-	already, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	already, complete, conclusion, err = checkRecordNodeConfirmation(attempt, node, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	if err != nil || !already || !complete || conclusion.OptionID != "go" {
 		t.Fatalf("revised review = already %v complete %v conclusion %+v err %v", already, complete, conclusion, err)
 	}
@@ -146,38 +148,38 @@ func TestCheckRecordNodeConclusionInputs(t *testing.T) {
 	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
 	eligible := map[string]bool{"ana": true, "ben": true}
 	plain := ProjectWorkflowNode{ID: "build", Completion: "any"}
-	_, _, _, err := checkRecordNodeConfirmation(reviewNodeAttempt(), plain, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	_, _, _, err := checkRecordNodeConfirmation(reviewNodeAttempt(), plain, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "invalid_node_conclusion")
 
 	review := ProjectWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
-	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{}, false, now)
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_conclusion_required")
 	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible,
-		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "go"}, false, now)
+		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "invalid_node_overall_conclusion")
 
 	review.Conclusion.Comment = NodeConclusionCommentRequired
-	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "ana", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_conclusion_comment_required")
 
 	independent := ProjectWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
 	independent.Conclusion.Overall, independent.Conclusion.Rules, independent.Conclusion.FallbackOptionID = NodeConclusionOverallIndependent, nil, ""
 	voted := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "go"})
-	_, _, _, err = checkRecordNodeConfirmation(voted, independent, "ben", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now)
+	_, _, _, err = checkRecordNodeConfirmation(voted, independent, "ben", eligible, RecordNodeActionInput{ConclusionID: "go"}, false, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_overall_conclusion_required")
 	_, complete, conclusion, err := checkRecordNodeConfirmation(voted, independent, "ben", eligible,
-		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "risk"}, false, now)
+		RecordNodeActionInput{ConclusionID: "go", OverallConclusionID: "risk"}, false, now, recordNodeConclusionEvidence{})
 	if err != nil || !complete || conclusion.OptionID != "risk" || conclusion.Source != NodeConclusionSourceIndependent {
 		t.Fatalf("independent review = complete %v conclusion %+v err %v", complete, conclusion, err)
 	}
 
 	// An override finishes the node with an explicit overall conclusion, even a failing one.
 	_, complete, conclusion, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "admin", eligible,
-		RecordNodeActionInput{OverallConclusionID: "nogo"}, true, now)
+		RecordNodeActionInput{OverallConclusionID: "nogo"}, true, now, recordNodeConclusionEvidence{})
 	if err != nil || !complete || conclusion.Source != NodeConclusionSourceOverride || conclusion.Blocked {
 		t.Fatalf("override = complete %v conclusion %+v err %v", complete, conclusion, err)
 	}
-	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "admin", eligible, RecordNodeActionInput{}, true, now)
+	_, _, _, err = checkRecordNodeConfirmation(reviewNodeAttempt(), review, "admin", eligible, RecordNodeActionInput{}, true, now, recordNodeConclusionEvidence{})
 	requireStoreErrorCode(t, err, "node_overall_conclusion_required")
 }
 
@@ -186,7 +188,7 @@ func TestRecordNodeConclusionSingleOwner(t *testing.T) {
 	node := ProjectWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
 	// With one owner the personal conclusion is the overall one, so the rule's fallback never applies.
 	_, complete, conclusion, err := checkRecordNodeConfirmation(reviewNodeAttempt(), node, "ana", map[string]bool{"ana": true},
-		RecordNodeActionInput{ConclusionID: "risk"}, false, now)
+		RecordNodeActionInput{ConclusionID: "risk"}, false, now, recordNodeConclusionEvidence{})
 	if err != nil || !complete || conclusion.OptionID != "risk" || conclusion.Source != NodeConclusionSourceSingle {
 		t.Fatalf("single owner = complete %v conclusion %+v err %v", complete, conclusion, err)
 	}
@@ -197,15 +199,15 @@ func TestPreviewRecordNodeConclusion(t *testing.T) {
 	node := ProjectWorkflowNode{ID: "review", Completion: "all", Conclusion: reviewConclusion()}
 	eligible := map[string]bool{"ana": true, "ben": true}
 	attempt := reviewNodeAttempt(RecordNodeVote{MemberID: "ana", ConfirmedAt: now, ConclusionID: "nogo"})
-	completing, overall := previewRecordNodeConclusion(node, attempt, eligible, "ben", true)
+	completing, overall := previewRecordNodeConclusion(node, attempt, eligible, "ben", true, recordNodeConclusionEvidence{})
 	if overall || !slices.Equal(completing, []string{"go", "risk"}) {
 		t.Fatalf("preview = %v overall %v", completing, overall)
 	}
-	if completing, _ := previewRecordNodeConclusion(node, attempt, eligible, "ben", false); completing != nil {
+	if completing, _ := previewRecordNodeConclusion(node, attempt, eligible, "ben", false, recordNodeConclusionEvidence{}); completing != nil {
 		t.Fatalf("incomplete votes preview = %v", completing)
 	}
 	node.Conclusion.Overall, node.Conclusion.Rules, node.Conclusion.FallbackOptionID = NodeConclusionOverallIndependent, nil, ""
-	completing, overall = previewRecordNodeConclusion(node, attempt, eligible, "ben", true)
+	completing, overall = previewRecordNodeConclusion(node, attempt, eligible, "ben", true, recordNodeConclusionEvidence{})
 	if !overall || len(completing) != 3 {
 		t.Fatalf("independent preview = %v overall %v", completing, overall)
 	}
@@ -406,13 +408,11 @@ func TestTemplateSimulationDeliverableConclusions(t *testing.T) {
 			t.Errorf("%s: got %s, want %s", test.name, got, test.want)
 		}
 	}
-	for name, input := range map[string]TemplateSimulationInput{
-		"outcome for an unfinished deliverable": {CompletedNodeDeliverableIDs: map[string][]string{"review": {"api"}},
-			NodeDeliverableOutcomes: map[string]map[string]string{"review": {"ux": NodeConclusionPassed}}},
-		"unknown outcome": {CompletedTaskDeliverableIDs: []string{"api"}, TaskDeliverableOutcomes: map[string]string{"api": "maybe"}},
-	} {
-		if err := validateTemplateSimulationDeliverableInput(input); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
+	input := TemplateSimulationInput{CompletedNodeDeliverableIDs: map[string][]string{"review": {"api"}},
+		NodeDeliverableOutcomes: map[string]map[string]string{"review": {"ux": NodeConclusionPassed}}}
+	flow := &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "review", PlanDeliverables: plan}}}
+	_, err := loadTemplateSimulationDeliverables(ProjectWorkItemType{}, flow, input, nil)
+	requireStoreErrorCode(t, err, "invalid_template_simulation_deliverables")
+	input = TemplateSimulationInput{CompletedTaskDeliverableIDs: []string{"api"}, TaskDeliverableOutcomes: map[string]string{"api": "maybe"}}
+	requireStoreErrorCode(t, validateTemplateSimulationDeliverableInput(input), "invalid_template_simulation_deliverables")
 }

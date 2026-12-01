@@ -19,8 +19,13 @@ const (
 	NodeConclusionOverallRule        = "rule"
 	NodeConclusionOverallIndependent = "independent"
 
-	NodeConclusionMoreThan = "more_than"
-	NodeConclusionAtLeast  = "at_least"
+	NodeConclusionMoreThan  = "more_than"
+	NodeConclusionAtLeast   = "at_least"
+	NodeConclusionVeto      = "veto"
+	NodeConclusionUnanimous = "unanimous"
+
+	NodeConclusionRuleSourcePersonal = "personal"
+	NodeConclusionRuleSourceElements = "elements"
 
 	NodeConclusionSourceSingle      = "single"
 	NodeConclusionSourceRule        = "rule"
@@ -47,13 +52,39 @@ type ProjectNodeConclusionOption struct {
 	Outcome string `json:"outcome"`
 }
 
-// ProjectNodeConclusionRule matches when the share of personal conclusions among WhenOptionIDs
-// passes the threshold. Rules are evaluated in order and the first match decides.
+// ProjectNodeConclusionRule matches personal options or generated review elements' outcomes.
+// Rules are evaluated in order and the first match decides.
 type ProjectNodeConclusionRule struct {
-	OptionID      string   `json:"optionId"`
-	WhenOptionIDs []string `json:"whenOptionIds"`
-	Comparison    string   `json:"comparison"`
-	Percent       int      `json:"percent"`
+	OptionID             string   `json:"optionId"`
+	WhenOptionIDs        []string `json:"whenOptionIds"`
+	Comparison           string   `json:"comparison"`
+	Percent              *int     `json:"percent,omitempty"`
+	Quorum               *int     `json:"quorum,omitempty"`
+	Source               string   `json:"source,omitempty"`
+	RequiredElementsOnly bool     `json:"requiredElementsOnly,omitempty"`
+}
+
+// Eligible counts include every applicable, attached conclusion-bound element,
+// including those that have yet to record a result. Outcome slices hold only results.
+type recordNodeConclusionEvidence struct {
+	Elements                 []string
+	ElementsEligible         int
+	RequiredElements         []string
+	RequiredElementsEligible int
+}
+
+func (evidence *recordNodeConclusionEvidence) addElementOutcome(outcome string, requiresCompletion bool) {
+	evidence.ElementsEligible++
+	if requiresCompletion {
+		evidence.RequiredElementsEligible++
+	}
+	if !validNodeConclusionOutcome(outcome) {
+		return
+	}
+	evidence.Elements = append(evidence.Elements, outcome)
+	if requiresCompletion {
+		evidence.RequiredElements = append(evidence.RequiredElements, outcome)
+	}
 }
 
 // RecordNodeConclusion is the overall conclusion of one node attempt.
@@ -81,6 +112,14 @@ func cloneProjectNodeConclusion(conclusion *ProjectNodeConclusion) *ProjectNodeC
 	for i, rule := range conclusion.Rules {
 		cloned.Rules[i] = rule
 		cloned.Rules[i].WhenOptionIDs = slices.Clone(rule.WhenOptionIDs)
+		if rule.Percent != nil {
+			percent := *rule.Percent
+			cloned.Rules[i].Percent = &percent
+		}
+		if rule.Quorum != nil {
+			quorum := *rule.Quorum
+			cloned.Rules[i].Quorum = &quorum
+		}
 	}
 	if len(cloned.Rules) == 0 {
 		cloned.Rules = nil
@@ -153,18 +192,74 @@ func normalizeProjectNodeConclusion(conclusion *ProjectNodeConclusion, completio
 	for i := range conclusion.Rules {
 		rule := &conclusion.Rules[i]
 		rule.WhenOptionIDs = sliceOrEmpty(rule.WhenOptionIDs)
-		if options[rule.OptionID].ID == "" || len(rule.WhenOptionIDs) == 0 || rule.Percent < 0 || rule.Percent > 100 ||
-			(rule.Comparison != NodeConclusionMoreThan && rule.Comparison != NodeConclusionAtLeast) ||
-			(rule.Comparison == NodeConclusionMoreThan && rule.Percent == 100) {
-			return invalidProjectNodeConclusion("汇总规则须选择整体结论、参与统计的个人结论和 0 至 100 的有效比例")
+		if err := validateProjectNodeConclusionRule(*rule, options); err != nil {
+			return err
 		}
-		seen := make(map[string]bool, len(rule.WhenOptionIDs))
-		for _, id := range rule.WhenOptionIDs {
-			if options[id].ID == "" || seen[id] {
-				return invalidProjectNodeConclusion("汇总规则引用的个人结论须为不重复的已定义选项")
-			}
-			seen[id] = true
+	}
+	return nil
+}
+
+func validateProjectNodeConclusionRule(rule ProjectNodeConclusionRule, options map[string]ProjectNodeConclusionOption) error {
+	if options[rule.OptionID].ID == "" || len(rule.WhenOptionIDs) == 0 {
+		return invalidProjectNodeConclusion("汇总规则须选择整体结论和至少一个匹配条件")
+	}
+	switch rule.Source {
+	case "", NodeConclusionRuleSourcePersonal:
+		if rule.RequiredElementsOnly {
+			return invalidProjectNodeConclusion("仅按评审要素汇总的规则可以只统计必需要素")
 		}
+	case NodeConclusionRuleSourceElements:
+	default:
+		return invalidProjectNodeConclusion("汇总规则的结论来源须为个人或评审要素")
+	}
+	if rule.Quorum != nil && *rule.Quorum <= 0 {
+		return invalidProjectNodeConclusion("汇总规则的最少票数须为正整数")
+	}
+	switch rule.Comparison {
+	case NodeConclusionMoreThan, NodeConclusionAtLeast:
+		if rule.Percent == nil || *rule.Percent < 0 || *rule.Percent > 100 ||
+			(rule.Comparison == NodeConclusionMoreThan && *rule.Percent == 100) {
+			return invalidProjectNodeConclusion("比例规则须填写 0 至 100 的有效比例，超过规则不能使用 100")
+		}
+	case NodeConclusionVeto, NodeConclusionUnanimous:
+		if rule.Percent != nil {
+			return invalidProjectNodeConclusion("一票否决和全票规则无需填写比例")
+		}
+	default:
+		return invalidProjectNodeConclusion("汇总规则须选择超过、至少、一票否决或全票")
+	}
+	seen := make(map[string]bool, len(rule.WhenOptionIDs))
+	for _, id := range rule.WhenOptionIDs {
+		valid := options[id].ID != ""
+		if rule.Source == NodeConclusionRuleSourceElements {
+			valid = validNodeConclusionOutcome(id)
+		}
+		if !valid || seen[id] {
+			return invalidProjectNodeConclusion("汇总规则须引用此来源有效且不重复的结论")
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func validNodeConclusionOutcome(outcome string) bool {
+	return outcome == NodeConclusionPassed || outcome == NodeConclusionFailed || outcome == NodeConclusionNeutral
+}
+
+func (conclusion *ProjectNodeConclusion) hasElementRules() bool {
+	return conclusion != nil && slices.ContainsFunc(conclusion.Rules, func(rule ProjectNodeConclusionRule) bool {
+		return rule.Source == NodeConclusionRuleSourceElements
+	})
+}
+
+func validateProjectNodeConclusionElements(node ProjectWorkflowNode) error {
+	if !node.Conclusion.hasElementRules() {
+		return nil
+	}
+	if plan := node.PlanDeliverables; plan == nil || !slices.ContainsFunc(plan.Generate, func(entry ProjectPlanDeliverableGeneration) bool {
+		return entry.ConclusionNodeID != ""
+	}) {
+		return invalidProjectNodeConclusion("按评审要素汇总时，节点须配置至少一个绑定结论的评审要素")
 	}
 	return nil
 }
@@ -177,26 +272,45 @@ func (conclusion ProjectNodeConclusion) option(id string) (ProjectNodeConclusion
 	return conclusion.Options[index], true
 }
 
-// evaluate applies the ordered rules to the personal conclusions of one attempt.
-func (conclusion ProjectNodeConclusion) evaluate(personal []string) string {
-	if len(personal) == 0 {
-		return conclusion.FallbackOptionID
-	}
+// evaluate applies the ordered rules to the effective evidence of one attempt.
+func (conclusion ProjectNodeConclusion) evaluate(personal []string, evidence recordNodeConclusionEvidence) string {
 	for _, rule := range conclusion.Rules {
+		results, eligible := personal, len(personal)
+		if rule.Source == NodeConclusionRuleSourceElements {
+			results, eligible = evidence.Elements, evidence.ElementsEligible
+			if rule.RequiredElementsOnly {
+				results, eligible = evidence.RequiredElements, evidence.RequiredElementsEligible
+			}
+		}
+		if len(results) == 0 || (rule.Quorum != nil && len(results) < *rule.Quorum) {
+			continue
+		}
 		matched := 0
-		for _, id := range personal {
+		for _, id := range results {
 			if slices.Contains(rule.WhenOptionIDs, id) {
 				matched++
 			}
 		}
-		// Compare matched/total with percent/100 in integers so 1 of 3 is never rounded to 33%.
-		share, threshold := matched*100, rule.Percent*len(personal)
-		if (rule.Comparison == NodeConclusionMoreThan && share > threshold) ||
-			(rule.Comparison == NodeConclusionAtLeast && share >= threshold && matched > 0) {
+		if rule.matches(matched, len(results), eligible) {
 			return rule.OptionID
 		}
 	}
 	return conclusion.FallbackOptionID
+}
+
+func (rule ProjectNodeConclusionRule) matches(matched, resolved, eligible int) bool {
+	switch rule.Comparison {
+	case NodeConclusionVeto:
+		return matched > 0
+	case NodeConclusionUnanimous:
+		return matched == resolved && resolved == eligible
+	case NodeConclusionMoreThan, NodeConclusionAtLeast:
+		// Compare integers so 1 of 3 is never rounded to 33%.
+		share, threshold := matched*100, *rule.Percent*resolved
+		return share > threshold || (rule.Comparison == NodeConclusionAtLeast && share == threshold && matched > 0)
+	default:
+		return false
+	}
 }
 
 func validNodeConclusionComment(comment string) bool {
@@ -233,7 +347,7 @@ func recordNodePersonalConclusions(attempt RecordNodeAttempt, eligible map[strin
 
 // decideRecordNodeConclusion derives the overall conclusion of an attempt whose votes are complete.
 func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
-	input RecordNodeActionInput, overriding bool, now time.Time) (*RecordNodeConclusion, error) {
+	input RecordNodeActionInput, overriding bool, now time.Time, evidence recordNodeConclusionEvidence) (*RecordNodeConclusion, error) {
 	config := *node.Conclusion
 	decided := func(optionID, source string) (*RecordNodeConclusion, error) {
 		option, ok := config.option(optionID)
@@ -247,15 +361,19 @@ func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtte
 		return decided(input.OverallConclusionID, NodeConclusionSourceOverride)
 	}
 	personal := recordNodePersonalConclusions(attempt, eligible, memberID, input.ConclusionID)
-	single := node.Completion == "any" || len(personal) == 1
+	usesRulesWithSingleOwner := slices.ContainsFunc(config.Rules, func(rule ProjectNodeConclusionRule) bool {
+		return rule.Source == NodeConclusionRuleSourceElements || rule.Quorum != nil ||
+			rule.Comparison == NodeConclusionVeto || rule.Comparison == NodeConclusionUnanimous
+	})
+	single := node.Completion == "any" || (len(personal) == 1 && !usesRulesWithSingleOwner)
 	if single || config.Overall == NodeConclusionOverallRule {
 		if input.OverallConclusionID != "" {
-			return nil, invalid("invalid_node_overall_conclusion", "本节点的整体结论由个人结论确定，无需另行选择")
+			return nil, invalid("invalid_node_overall_conclusion", "本节点的完成规则会确定整体结论，无需另行选择")
 		}
 		if single {
 			return decided(input.ConclusionID, NodeConclusionSourceSingle)
 		}
-		return decided(config.evaluate(personal), NodeConclusionSourceRule)
+		return decided(config.evaluate(personal, evidence), NodeConclusionSourceRule)
 	}
 	return decided(input.OverallConclusionID, NodeConclusionSourceIndependent)
 }
@@ -264,7 +382,7 @@ func decideRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtte
 // node completes. A complete vote whose overall conclusion fails a requirePass node is recorded,
 // but the attempt stays open until an owner changes their conclusion or the node is returned.
 func checkRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
-	input RecordNodeActionInput, alreadyConfirmed, votesComplete, overriding bool, now time.Time) (*RecordNodeConclusion, bool, error) {
+	input RecordNodeActionInput, alreadyConfirmed, votesComplete, overriding bool, now time.Time, evidence recordNodeConclusionEvidence) (*RecordNodeConclusion, bool, error) {
 	config := node.Conclusion
 	if config == nil {
 		if input.ConclusionID != "" || input.Comment != "" || input.OverallConclusionID != "" {
@@ -285,7 +403,7 @@ func checkRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttem
 		}
 		return nil, false, nil
 	}
-	conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID, input, overriding, now)
+	conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID, input, overriding, now, evidence)
 	if err != nil {
 		return nil, false, err
 	}
@@ -306,7 +424,7 @@ func checkRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttem
 // previewRecordNodeConclusion reports which personal conclusions would complete the node if
 // memberID confirmed now, and whether that confirmation must also choose the overall conclusion.
 func previewRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAttempt, eligible map[string]bool, memberID string,
-	votesComplete bool) (completing []string, overallRequired bool) {
+	votesComplete bool, evidence recordNodeConclusionEvidence) (completing []string, overallRequired bool) {
 	config := node.Conclusion
 	if config == nil || !votesComplete {
 		return nil, false
@@ -320,7 +438,7 @@ func previewRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtt
 	}
 	for _, option := range config.Options {
 		conclusion, err := decideRecordNodeConclusion(node, attempt, eligible, memberID,
-			RecordNodeActionInput{ConclusionID: option.ID}, false, time.Time{})
+			RecordNodeActionInput{ConclusionID: option.ID}, false, time.Time{}, evidence)
 		if err == nil && (!config.RequirePass || conclusion.Outcome != NodeConclusionFailed) {
 			completing = append(completing, option.ID)
 		}
