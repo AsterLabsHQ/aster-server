@@ -644,15 +644,97 @@ paths:
                 required: [revision, days]
                 properties:
                   revision: { $ref: '#/components/schemas/WorkCalendarRevision' }
+                  holidayRegion: { $ref: '#/components/schemas/HolidayRegion' }
+                  holidayDataMissing:
+                    type: boolean
+                    description: True when a holidayRegion is configured and at least one year in the preview range lacks imported holiday data.
+                  missingHolidayYears:
+                    type: array
+                    items: { type: integer, minimum: 1970, maximum: 2100 }
                   days:
                     type: array
                     maxItems: 366
                     items:
                       type: object
-                      required: [date, working]
+                      required: [date, working, source]
                       properties:
                         date: { type: string, format: date }
                         working: { type: boolean }
+                        source:
+                          type: string
+                          enum: [weekday, holiday, rule]
+                          description: Precedence source determining working status (enterprise rule > regional holiday > weekly weekday).
+                        holidayName:
+                          type: string
+                          description: Regional holiday name when source is holiday.
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/holiday-calendars:
+    get:
+      operationId: listHolidayCalendars
+      summary: List platform regional holiday calendars
+      description: Active tenant members can list imported region-year holiday calendar datasets.
+      responses:
+        '200':
+          description: Imported regional holiday calendar summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [calendars]
+                properties:
+                  calendars:
+                    type: array
+                    items: { $ref: '#/components/schemas/HolidayCalendarSummary' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/holiday-calendars/{region}/{year}:
+    parameters:
+      - name: region
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/HolidayRegion' }
+      - name: year
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1970, maximum: 2100 }
+    get:
+      operationId: getHolidayCalendar
+      summary: Read a platform holiday calendar for a region and year
+      description: Active tenant members can read an imported region-year holiday calendar.
+      responses:
+        '200':
+          description: Imported holiday calendar entries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HolidayCalendar' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: replaceHolidayCalendar
+      summary: Import or replace a platform holiday calendar for a region and year
+      description: Requires a platform administrator. All dates must fall within the specified year without duplicates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplaceHolidayCalendarInput' }
+      responses:
+        '200':
+          description: Saved holiday calendar.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HolidayCalendar' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteHolidayCalendar
+      summary: Delete a platform holiday calendar for a region and year
+      description: Requires a platform administrator.
+      responses:
+        '204':
+          description: Deleted holiday calendar.
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/planning-teams:
     get:
@@ -11749,12 +11831,59 @@ components:
       minimum: 1
       maximum: 1440
       description: Configured limit for total minutes per member and work date across all tenant projects. Omitted when uncapped.
+    HolidayRegion:
+      type: string
+      pattern: '^[A-Z]{2}(-[A-Z0-9]{1,10})?$'
+      description: Platform holiday calendar region code such as CN or CN-HK.
+    HolidayCalendarDay:
+      type: object
+      additionalProperties: false
+      required: [date, working, name]
+      properties:
+        date: { type: string, format: date }
+        working: { type: boolean }
+        name: { type: string, minLength: 1, maxLength: 120 }
+    HolidayCalendarSummary:
+      type: object
+      additionalProperties: false
+      required: [region, year, revision, dayCount, updatedAt]
+      properties:
+        region: { $ref: '#/components/schemas/HolidayRegion' }
+        year: { type: integer, minimum: 1970, maximum: 2100 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        dayCount: { type: integer, minimum: 0, maximum: 366 }
+        updatedAt: { type: string, format: date-time }
+    HolidayCalendar:
+      type: object
+      additionalProperties: false
+      required: [region, year, revision, updatedAt, days]
+      properties:
+        region: { $ref: '#/components/schemas/HolidayRegion' }
+        year: { type: integer, minimum: 1970, maximum: 2100 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        updatedAt: { type: string, format: date-time }
+        days:
+          type: array
+          maxItems: 366
+          items: { $ref: '#/components/schemas/HolidayCalendarDay' }
+    ReplaceHolidayCalendarInput:
+      type: object
+      additionalProperties: false
+      required: [days]
+      properties:
+        days:
+          type: array
+          maxItems: 366
+          items: { $ref: '#/components/schemas/HolidayCalendarDay' }
     TenantWorkCalendarSettings:
       type: object
       required: [revision, workingWeekdays]
       properties:
         revision: { $ref: '#/components/schemas/WorkCalendarRevision' }
         standardDailyMinutes: { $ref: '#/components/schemas/StandardDailyMinutes' }
+        holidayRegion:
+          type: string
+          description: Optional platform holiday region code (empty string clears the region).
         workingWeekdays:
           type: array
           minItems: 1
@@ -11765,7 +11894,7 @@ components:
         rules:
           type: array
           maxItems: 100
-          description: The first rule matching a date overrides the weekly baseline.
+          description: The first rule matching a date overrides regional holidays and the weekly baseline.
           items: { $ref: '#/components/schemas/WorkCalendarRule' }
     PlanningTeamUUID:
       type: string

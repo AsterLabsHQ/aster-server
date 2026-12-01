@@ -6174,3 +6174,41 @@ CREATE TABLE metric_chart_snapshots (
 
 CREATE INDEX metric_chart_snapshots_by_capturer ON metric_chart_snapshots
     (tenant_id, captured_by_member_id) WHERE captured_by_member_id IS NOT NULL;
+
+-- plan table (phase 3)
+
+CREATE TABLE platform_admins (
+    user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    granted_at timestamptz NOT NULL DEFAULT statement_timestamp()
+);
+
+CREATE TABLE platform_holiday_calendars (
+    region text NOT NULL,
+    year integer NOT NULL,
+    revision bigint NOT NULL DEFAULT 1,
+    updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    updated_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (region, year),
+    CONSTRAINT platform_holiday_calendars_region_check CHECK ((region COLLATE "C") ~ '^[A-Z]{2}(-[A-Z0-9]{1,10})?$'),
+    CONSTRAINT platform_holiday_calendars_year_check CHECK (year >= 1970 AND year <= 2100),
+    CONSTRAINT platform_holiday_calendars_revision_check CHECK (revision > 0)
+);
+
+CREATE TABLE platform_holiday_calendar_days (
+    region text NOT NULL,
+    year integer NOT NULL,
+    holiday_date date NOT NULL,
+    working boolean NOT NULL,
+    name text NOT NULL,
+    PRIMARY KEY (region, year, holiday_date),
+    FOREIGN KEY (region, year) REFERENCES platform_holiday_calendars(region, year) ON DELETE CASCADE,
+    CONSTRAINT platform_holiday_calendar_days_year_match CHECK (EXTRACT(YEAR FROM holiday_date)::integer = year),
+    CONSTRAINT platform_holiday_calendar_days_name_check CHECK (char_length(btrim(name)) >= 1 AND char_length(btrim(name)) <= 120)
+);
+
+ALTER TABLE tenant_work_calendar_revisions
+    ADD CONSTRAINT tenant_work_calendar_holiday_region_check CHECK (
+        (NOT (settings ? 'holidayRegion'::text))
+        OR (jsonb_typeof(settings -> 'holidayRegion'::text) = 'string'::text
+            AND ((settings ->> 'holidayRegion'::text) COLLATE "C") ~ '^[A-Z]{2}(-[A-Z0-9]{1,10})?$')
+    );

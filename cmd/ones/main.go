@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -35,14 +37,18 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
 	switch command {
 	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
-	case "grant-tenant-admin", "issue-password-setup":
+	case "grant-tenant-admin", "grant-platform-admin", "issue-password-setup":
 		if len(args) != 3 {
+			return usage
+		}
+	case "import-holidays":
+		if len(args) != 4 {
 			return usage
 		}
 	case "create-tenant", "bind-member-oidc":
@@ -146,6 +152,10 @@ func run(args []string) (runErr error) {
 		return nil
 	case "grant-tenant-admin":
 		return store.New(db).GrantTenantAdmin(ctx, args[1], args[2])
+	case "grant-platform-admin":
+		return store.New(db).GrantPlatformAdmin(ctx, args[1], args[2])
+	case "import-holidays":
+		return importHolidayCalendarFile(ctx, store.New(db), args[1], args[2], args[3])
 	case "bind-member-oidc":
 		return store.New(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
@@ -175,6 +185,37 @@ func run(args []string) (runErr error) {
 func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
 	fmt.Fprintf(output, "login: %s\npassword setup link: /#password-setup=%s\nexpires: %s\n",
 		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
+}
+
+func importHolidayCalendarFile(ctx context.Context, repo *store.Store, region, yearText, path string) error {
+	year, err := strconv.Atoi(yearText)
+	if err != nil {
+		return operatorInputError("YEAR must be an integer")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read holiday file: %w", err)
+	}
+	var payload struct {
+		Region string                     `json:"region"`
+		Year   int                        `json:"year"`
+		Days   []store.HolidayCalendarDay `json:"days"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return operatorInputError("invalid holiday JSON file")
+	}
+	if payload.Region != "" && payload.Region != region {
+		return operatorInputError("holiday file region does not match command argument")
+	}
+	if payload.Year != 0 && payload.Year != year {
+		return operatorInputError("holiday file year does not match command argument")
+	}
+	saved, err := repo.OperatorImportHolidayCalendar(ctx, region, year, store.ReplaceHolidayCalendarInput{Days: payload.Days})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stdout, "holiday calendar: %s %d revision=%d days=%d\n", saved.Region, saved.Year, saved.Revision, len(saved.Days))
+	return nil
 }
 
 func requiresRuntimeSchema(command string) bool {

@@ -57,7 +57,7 @@ func TestRuntimeSchemaCommandScope(t *testing.T) {
 			t.Errorf("%s should check the runtime schema before starting", command)
 		}
 	}
-	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "grant-tenant-admin", "bind-member-oidc", "inspect-event-pipeline"} {
+	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "grant-tenant-admin", "grant-platform-admin", "import-holidays", "bind-member-oidc", "inspect-event-pipeline"} {
 		if requiresRuntimeSchema(command) {
 			t.Errorf("%s should remain available to prepare or diagnose the database", command)
 		}

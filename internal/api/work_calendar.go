@@ -54,7 +54,7 @@ func validateWorkCalendarPreviewJSON(raw []byte) error {
 }
 
 func validateWorkCalendarJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "revision", "workingWeekdays", "rules", "standardDailyMinutes", "dailyWorkTimeLimitMinutes"); err != nil {
+	if err := validateObjectProperties(raw, "revision", "workingWeekdays", "holidayRegion", "rules", "standardDailyMinutes", "dailyWorkTimeLimitMinutes"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -63,6 +63,12 @@ func validateWorkCalendarJSON(raw []byte) error {
 	}
 	if !nonnegativeJSONRevision(fields["revision"]) {
 		return errors.New("work calendar requires a nonnegative revision")
+	}
+	if value, ok := fields["holidayRegion"]; ok {
+		var region *string
+		if json.Unmarshal(value, &region) != nil || region == nil {
+			return errors.New("holidayRegion must be a string")
+		}
 	}
 	if value, ok := fields["standardDailyMinutes"]; ok {
 		var minutes int

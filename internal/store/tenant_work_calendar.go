@@ -6,16 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
 type TenantWorkCalendar struct {
-	Revision                  int64              `json:"revision"`
-	WorkingWeekdays           []int              `json:"workingWeekdays"`
-	Rules                     []WorkCalendarRule `json:"rules"`
-	StandardDailyMinutes      int                `json:"standardDailyMinutes"`
-	DailyWorkTimeLimitMinutes *int               `json:"dailyWorkTimeLimitMinutes,omitempty"`
-	CanEdit                   bool               `json:"canEdit"`
+	Revision                  int64                  `json:"revision"`
+	WorkingWeekdays           []int                  `json:"workingWeekdays"`
+	HolidayRegion             string                 `json:"holidayRegion,omitempty"`
+	Rules                     []WorkCalendarRule     `json:"rules"`
+	StandardDailyMinutes      int                    `json:"standardDailyMinutes"`
+	DailyWorkTimeLimitMinutes *int                   `json:"dailyWorkTimeLimitMinutes,omitempty"`
+	CanEdit                   bool                   `json:"canEdit"`
+	holidays                  *regionalHolidayLookup `json:"-"`
 }
 
 type WorkCalendarRule struct {
@@ -32,13 +35,18 @@ type WorkCalendarPreviewInput struct {
 }
 
 type WorkCalendarDay struct {
-	Date    string `json:"date"`
-	Working bool   `json:"working"`
+	Date        string `json:"date"`
+	Working     bool   `json:"working"`
+	Source      string `json:"source"`
+	HolidayName string `json:"holidayName,omitempty"`
 }
 
 type WorkCalendarPreview struct {
-	Revision int64             `json:"revision"`
-	Days     []WorkCalendarDay `json:"days"`
+	Revision            int64             `json:"revision"`
+	HolidayRegion       string            `json:"holidayRegion,omitempty"`
+	HolidayDataMissing  bool              `json:"holidayDataMissing,omitempty"`
+	MissingHolidayYears []int             `json:"missingHolidayYears,omitempty"`
+	Days                []WorkCalendarDay `json:"days"`
 }
 
 const defaultTenantStandardDailyMinutes = 480
@@ -57,6 +65,10 @@ func normalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 	}
 	if limit := input.DailyWorkTimeLimitMinutes; limit != nil && (*limit < 0 || *limit > 1440) {
 		return TenantWorkCalendar{}, invalid("invalid_work_calendar", "每日工时登记上限须为 0 至 1440 分钟，0 表示不限额")
+	}
+	input.HolidayRegion = strings.TrimSpace(input.HolidayRegion)
+	if input.HolidayRegion != "" && !validHolidayRegion(input.HolidayRegion) {
+		return TenantWorkCalendar{}, invalid("invalid_work_calendar", "节假日地区编码须为大写字母及可选地区后缀，例如 CN 或 CN-HK")
 	}
 	input.WorkingWeekdays = slices.Clone(input.WorkingWeekdays)
 	slices.Sort(input.WorkingWeekdays)
@@ -94,6 +106,12 @@ func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (T
 		calendar.StandardDailyMinutes = defaultTenantStandardDailyMinutes
 	}
 	calendar.Revision = revision
+	if calendar.HolidayRegion != "" {
+		calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, calendar.HolidayRegion)
+		if err != nil {
+			return TenantWorkCalendar{}, err
+		}
+	}
 	return calendar, nil
 }
 
@@ -162,6 +180,7 @@ func (s *Store) UpdateTenantWorkCalendar(ctx context.Context, actor Principal, i
 		limitChanged = current.DailyWorkTimeLimitMinutes == nil || *current.DailyWorkTimeLimitMinutes != *limit
 	}
 	if !limitChanged && current.StandardDailyMinutes == input.StandardDailyMinutes &&
+		current.HolidayRegion == input.HolidayRegion &&
 		slices.Equal(current.WorkingWeekdays, input.WorkingWeekdays) && slices.Equal(current.Rules, input.Rules) {
 		current.CanEdit = true
 		return current, tx.Commit()
@@ -169,10 +188,11 @@ func (s *Store) UpdateTenantWorkCalendar(ctx context.Context, actor Principal, i
 	input.Revision++
 	settings, err := json.Marshal(struct {
 		WorkingWeekdays           []int              `json:"workingWeekdays"`
+		HolidayRegion             string             `json:"holidayRegion,omitempty"`
 		Rules                     []WorkCalendarRule `json:"rules"`
 		StandardDailyMinutes      int                `json:"standardDailyMinutes"`
 		DailyWorkTimeLimitMinutes *int               `json:"dailyWorkTimeLimitMinutes,omitempty"`
-	}{WorkingWeekdays: input.WorkingWeekdays, Rules: input.Rules, StandardDailyMinutes: input.StandardDailyMinutes,
+	}{WorkingWeekdays: input.WorkingWeekdays, HolidayRegion: input.HolidayRegion, Rules: input.Rules, StandardDailyMinutes: input.StandardDailyMinutes,
 		DailyWorkTimeLimitMinutes: input.DailyWorkTimeLimitMinutes})
 	if err != nil {
 		return TenantWorkCalendar{}, err
@@ -212,10 +232,31 @@ func (s *Store) PreviewTenantWorkCalendar(ctx context.Context, actor Principal, 
 		if err != nil {
 			return WorkCalendarPreview{}, err
 		}
+		if calendar.HolidayRegion != "" {
+			calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, calendar.HolidayRegion)
+			if err != nil {
+				return WorkCalendarPreview{}, err
+			}
+		}
+	}
+	preview.HolidayRegion = calendar.HolidayRegion
+	if calendar.HolidayRegion != "" {
+		for year := start.Year(); year <= end.Year(); year++ {
+			if !calendar.holidays.hasYear(year) {
+				preview.HolidayDataMissing = true
+				preview.MissingHolidayYears = append(preview.MissingHolidayYears, year)
+			}
+		}
 	}
 	evaluate := newWorkCalendarEvaluator(calendar)
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		preview.Days = append(preview.Days, WorkCalendarDay{Date: day.Format(time.DateOnly), Working: evaluate.isWorking(day)})
+		working, source, holidayName := evaluate.evaluateDay(day)
+		preview.Days = append(preview.Days, WorkCalendarDay{
+			Date:        day.Format(time.DateOnly),
+			Working:     working,
+			Source:      source,
+			HolidayName: holidayName,
+		})
 	}
 	return preview, tx.Commit()
 }
@@ -235,6 +276,7 @@ func workCalendarPreviewRange(first, last string) (time.Time, time.Time, int, er
 type workCalendarEvaluator struct {
 	weekdays [8]bool
 	rules    []evaluatedWorkCalendarRule
+	holidays *regionalHolidayLookup
 }
 
 type evaluatedWorkCalendarRule struct {
@@ -245,7 +287,10 @@ type evaluatedWorkCalendarRule struct {
 }
 
 func newWorkCalendarEvaluator(calendar TenantWorkCalendar) workCalendarEvaluator {
-	evaluate := workCalendarEvaluator{rules: make([]evaluatedWorkCalendarRule, 0, len(calendar.Rules))}
+	evaluate := workCalendarEvaluator{
+		rules:    make([]evaluatedWorkCalendarRule, 0, len(calendar.Rules)),
+		holidays: calendar.holidays,
+	}
 	for _, day := range calendar.WorkingWeekdays {
 		evaluate.weekdays[day] = true
 	}
@@ -260,7 +305,7 @@ func newWorkCalendarEvaluator(calendar TenantWorkCalendar) workCalendarEvaluator
 	return evaluate
 }
 
-func (calendar workCalendarEvaluator) isWorking(day time.Time) bool {
+func (calendar workCalendarEvaluator) evaluateDay(day time.Time) (bool, string, string) {
 	number := workCalendarDayNumber(day)
 	for _, rule := range calendar.rules {
 		delta := number - rule.start
@@ -268,10 +313,18 @@ func (calendar workCalendarEvaluator) isWorking(day time.Time) bool {
 			continue
 		}
 		if delta == 0 || (rule.repeat > 0 && delta%rule.repeat == 0) {
-			return rule.working
+			return rule.working, "rule", ""
 		}
 	}
-	return calendar.weekdays[(int(day.Weekday())+6)%7+1]
+	if entry, ok := calendar.holidays.find(number); ok {
+		return entry.working, "holiday", entry.name
+	}
+	return calendar.weekdays[(int(day.Weekday())+6)%7+1], "weekday", ""
+}
+
+func (calendar workCalendarEvaluator) isWorking(day time.Time) bool {
+	working, _, _ := calendar.evaluateDay(day)
+	return working
 }
 
 func workCalendarDayNumber(day time.Time) int64 {

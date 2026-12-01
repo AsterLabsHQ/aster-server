@@ -63,6 +63,9 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	if err := seedBuiltinHolidayCalendars(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
