@@ -1879,13 +1879,14 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts:
+  /open/v1/panorama-views/{viewId}/charts:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
     get:
       operationId: listPanoramaMetricCharts
       tags: [Views]
       summary: List saved metric charts in a visible panorama
+      description: Includes display settings for available charts. Saved queries are included only when the caller can edit the panorama and the configured query is available.
       responses:
         '200':
           description: Charts and their availability under the caller's current source access.
@@ -1895,7 +1896,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
-                  items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PanoramaMetricChart' } }
+                  items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MetricChart' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1911,7 +1912,7 @@ paths:
           application/json:
             schema:
               allOf:
-                - $ref: '#/components/schemas/PanoramaMetricChartInput'
+                - $ref: '#/components/schemas/MetricChartInput'
                 - not: { required: [revision] }
       responses:
         '201':
@@ -1922,14 +1923,14 @@ paths:
               schema: { type: string, format: uri-reference }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricChart' }
+              schema: { $ref: '#/components/schemas/MetricChart' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts/recycle-bin:
+  /open/v1/panorama-views/{viewId}/charts/recycle-bin:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
       - $ref: '#/components/parameters/RecordPageLimit'
@@ -1950,26 +1951,27 @@ paths:
               schema: { type: string, const: no-store }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricChartRecycleBinPage' }
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinPage' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts/{chartId}:
+  /open/v1/panorama-views/{viewId}/charts/{chartId}:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
-      - $ref: '#/components/parameters/PanoramaMetricChartId'
+      - $ref: '#/components/parameters/MetricChartId'
     get:
       operationId: getPanoramaMetricChart
       tags: [Views]
       summary: Read one saved metric chart from a visible panorama
       responses:
         '200':
-          description: Chart metadata and availability. A panorama editor can also receive the saved query when its fields are currently accessible.
+          description: Chart metadata and availability. Available charts include display settings. A panorama editor can also receive the saved query when its fields are currently accessible.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricChart' }
+              schema: { $ref: '#/components/schemas/MetricChart' }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1985,14 +1987,14 @@ paths:
           application/json:
             schema:
               allOf:
-                - $ref: '#/components/schemas/PanoramaMetricChartInput'
+                - $ref: '#/components/schemas/MetricChartInput'
                 - required: [revision]
       responses:
         '200':
           description: Saved chart and its resulting chart revision.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricChart' }
+              schema: { $ref: '#/components/schemas/MetricChart' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -2017,10 +2019,10 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts/{chartId}:restore:
+  /open/v1/panorama-views/{viewId}/charts/{chartId}:restore:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
-      - $ref: '#/components/parameters/PanoramaMetricChartId'
+      - $ref: '#/components/parameters/MetricChartId'
     post:
       operationId: restorePanoramaMetricChartFromRecycleBin
       tags: [Views]
@@ -2041,23 +2043,23 @@ paths:
               schema: { type: string, const: no-store }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricChartRecycleBinEntry' }
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinEntry' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
-          description: The deleted revision changed (stale_panorama_metric_chart_revision) or restoring would exceed the active chart limit (panorama_metric_chart_limit).
+          description: The deleted revision changed (stale_metric_chart_revision) or restoring would exceed the active chart limit (metric_chart_limit).
           headers:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts/{chartId}:query:
+  /open/v1/panorama-views/{viewId}/charts/{chartId}:query:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
-      - $ref: '#/components/parameters/PanoramaMetricChartId'
+      - $ref: '#/components/parameters/MetricChartId'
     post:
       operationId: queryPanoramaMetricChart
       tags: [Views]
@@ -2065,6 +2067,7 @@ paths:
       description: |
         Uses the saved query and accepts no overrides or query parameters. Send no body or an empty JSON object.
         The same bucket, value, candidate parent, object, contributor pair and date range limits apply as for ad hoc metric queries.
+        A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
       requestBody:
         required: false
         content:
@@ -2089,10 +2092,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /open/v1/panorama-views/{viewId}/metric-charts/{chartId}:drilldown:
+  /open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown:
     parameters:
       - $ref: '#/components/parameters/PanoramaViewId'
-      - $ref: '#/components/parameters/PanoramaMetricChartId'
+      - $ref: '#/components/parameters/MetricChartId'
     post:
       operationId: drilldownPanoramaMetricChart
       tags: [Views]
@@ -9157,11 +9160,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
-    PanoramaMetricChartId:
+    MetricChartId:
       name: chartId
       in: path
       required: true
-      schema: { $ref: '#/components/schemas/Id' }
+      schema: { $ref: '#/components/schemas/MetricChartIdentifier' }
     AutomationRuleId:
       name: ruleId
       in: path
@@ -17696,6 +17699,9 @@ components:
           maxItems: 200
           description: A query without a dimension returns one bucket with a null key.
           items: { $ref: '#/components/schemas/PanoramaMetricBucket' }
+        pivot:
+          $ref: '#/components/schemas/MetricChartPivotResult'
+          description: Present for saved pivot charts alongside the original query buckets.
     PanoramaMetricBucket:
       type: object
       additionalProperties: false
@@ -17848,33 +17854,154 @@ components:
           type: string
           format: date
           description: The effective scheduled due date when available. For node workload, the upper bound of the member's known task and node dates when a due date is present.
-    PanoramaMetricChartInput:
+    MetricChartIdentifier:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    MetricChartOwner:
       type: object
       additionalProperties: false
-      required: [name, query]
+      required: [kind, id]
+      properties:
+        kind: { const: panorama_view }
+        id: { $ref: '#/components/schemas/Id' }
+    MetricChartInput:
+      type: object
+      additionalProperties: false
+      required: [name, query, display]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
+        display: { $ref: '#/components/schemas/MetricChartDisplay' }
         revision: { $ref: '#/components/schemas/Revision' }
-    PanoramaMetricChart:
+    MetricChart:
       type: object
       additionalProperties: false
-      required: [id, name, revision, available]
+      required: [id, name, owner, revision, available]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/MetricChartIdentifier' }
         name: { type: string }
+        owner: { $ref: '#/components/schemas/MetricChartOwner' }
         revision: { $ref: '#/components/schemas/Revision' }
         available: { type: boolean, description: The chart's saved query can run under the caller's current panorama and source access. }
         query:
           $ref: '#/components/schemas/PanoramaMetricQueryInput'
           description: The saved query is included only for callers who can edit the panorama and currently access the configured criteria and metrics.
+        display:
+          $ref: '#/components/schemas/MetricChartDisplay'
+          description: Included when the chart is available, including for readers without editing access.
       if:
         properties:
-          available: { const: false }
+          available: { const: true }
       then:
+        required: [display]
+      else:
         properties:
           query: false
-    PanoramaMetricChartRecycleBinPage:
+          display: false
+    MetricChartDisplay:
+      type: object
+      additionalProperties: false
+      required: [type]
+      description: |
+        Empty or omitted mappings inherit the query's dimensions or measures in query order.
+        Bar, horizontal bar, line and area require one or two mapped dimensions. Donut and funnel require one dimension and one measure.
+        Indicators require an ungrouped query and one measure. Tables support up to four dimensions. Pivot axes partition all query dimensions.
+      properties:
+        type: { type: string, enum: [bar, line, horizontal_bar, area, donut, funnel, indicator, table, pivot] }
+        dimensions:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/MetricChartDimensionIndex' }
+          description: Zero-based indices into the query dimensions, in display order.
+        measureIds:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+          description: Query measure IDs in display order.
+        sort: { $ref: '#/components/schemas/MetricChartSort' }
+        topN: { type: integer, minimum: 1, maximum: 200, description: Display limit for grouped charts. }
+        showValues: { type: boolean, default: false }
+        pivot: { $ref: '#/components/schemas/MetricChartPivot' }
+      allOf:
+        - if: { properties: { type: { enum: [bar, line, horizontal_bar, area] } } }
+          then: { properties: { dimensions: { maxItems: 2 } } }
+        - if: { properties: { type: { enum: [donut, funnel] } } }
+          then: { properties: { dimensions: { maxItems: 1 }, measureIds: { maxItems: 1 } } }
+        - if: { properties: { type: { const: indicator } } }
+          then: { properties: { dimensions: { maxItems: 0 }, measureIds: { maxItems: 1 }, sort: false, topN: false } }
+        - if: { properties: { type: { const: pivot } } }
+          then: { required: [pivot] }
+          else: { properties: { pivot: false } }
+    MetricChartDimensionIndex:
+      type: integer
+      minimum: 0
+      maximum: 3
+    MetricChartSort:
+      type: object
+      additionalProperties: false
+      required: [direction]
+      description: Order by exactly one dimension index or measure ID included in the display mapping.
+      properties:
+        direction: { type: string, enum: [asc, desc] }
+        dimension: { $ref: '#/components/schemas/MetricChartDimensionIndex' }
+        measureId: { $ref: '#/components/schemas/Id' }
+      oneOf:
+        - required: [dimension]
+        - required: [measureId]
+    MetricChartPivot:
+      type: object
+      additionalProperties: false
+      required: [rowDimensions, columnDimensions]
+      description: Axes contain disjoint query dimension indices and together cover all query dimensions. Each axis preserves its configured order.
+      properties:
+        rowDimensions: { $ref: '#/components/schemas/MetricChartPivotAxis' }
+        columnDimensions: { $ref: '#/components/schemas/MetricChartPivotAxis' }
+    MetricChartPivotAxis:
+      type: array
+      minItems: 1
+      maxItems: 3
+      uniqueItems: true
+      items: { $ref: '#/components/schemas/MetricChartDimensionIndex' }
+    MetricChartPivotResult:
+      type: object
+      additionalProperties: false
+      required: [rows, columns, cells]
+      properties:
+        rows:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/MetricChartPivotKeys' }
+        columns:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/MetricChartPivotKeys' }
+        cells:
+          type: array
+          maxItems: 200
+          description: One cell per matching row and column tuple. Combinations with no bucket are absent.
+          items: { $ref: '#/components/schemas/MetricChartPivotCell' }
+    MetricChartPivotKeys:
+      type: array
+      minItems: 1
+      maxItems: 3
+      items: { type: [string, 'null'], maxLength: 4096 }
+    MetricChartPivotCell:
+      type: object
+      additionalProperties: false
+      required: [row, column, rowCount, values]
+      properties:
+        row: { type: integer, minimum: 0, maximum: 199, description: Zero-based position in rows. }
+        column: { type: integer, minimum: 0, maximum: 199, description: Zero-based position in columns. }
+        rowCount: { type: integer, format: int64, minimum: 0 }
+        values:
+          type: object
+          maxProperties: 8
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties: { type: [string, 'null'], maxLength: 4096 }
+    MetricChartRecycleBinPage:
       type: object
       additionalProperties: false
       required: [items]
@@ -17882,15 +18009,16 @@ components:
         items:
           type: array
           maxItems: 100
-          items: { $ref: '#/components/schemas/PanoramaMetricChartRecycleBinEntry' }
+          items: { $ref: '#/components/schemas/MetricChartRecycleBinEntry' }
         nextCursor: { type: string, maxLength: 512 }
-    PanoramaMetricChartRecycleBinEntry:
+    MetricChartRecycleBinEntry:
       type: object
       additionalProperties: false
-      required: [id, name, revision, deletedAt]
+      required: [id, name, owner, revision, deletedAt]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/MetricChartIdentifier' }
         name: { type: string }
+        owner: { $ref: '#/components/schemas/MetricChartOwner' }
         revision:
           $ref: '#/components/schemas/Revision'
           description: Current deleted chart revision in a list entry, and the new chart revision in a restoration receipt.

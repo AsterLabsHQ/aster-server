@@ -109,7 +109,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 	conditionalOnly := store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{
 		{ID: "second-count", Operation: "count", Filter: &store.RecordQueryFilter{FieldID: "second-effort", Operator: "is_set"}},
 	}}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.PanoramaMetricChartInput{Name: "第二来源有估分记录", Query: conditionalOnly})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "第二来源有估分记录", Query: conditionalOnly})
 	must(t, err)
 	stored, err := repo.PanoramaMetricChart(ctx, owner, view.ID, chart.ID)
 	must(t, err)
@@ -132,9 +132,9 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *store.Store, owner, 
 		t.Fatalf("condition on an unavailable source left the saved chart usable: %+v", unavailable)
 	}
 	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
-	requireDomainError(t, err, http.StatusConflict, "panorama_metric_chart_unavailable")
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, savedDrill)
-	requireDomainError(t, err, http.StatusConflict, "panorama_metric_chart_unavailable")
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 	_, err = repo.SetProjectMember(ctx, owner, small.ProjectID, reader.MemberID, "viewer")
 	must(t, err)
 	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, chart.ID, chart.Revision))

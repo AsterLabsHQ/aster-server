@@ -132,7 +132,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 				Operator: "subtract", Left: store.PanoramaMetricFormulaOperand{MeasureID: "actual"}, Right: store.PanoramaMetricFormulaOperand{MeasureID: "planned"},
 			}}),
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "计划投入与实际工时", Query: nodeQuery})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "计划投入与实际工时", Query: nodeQuery})
 	must(t, err)
 	query := func(input store.PanoramaMetricQueryInput) store.PanoramaMetricResult {
 		t.Helper()

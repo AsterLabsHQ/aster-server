@@ -71,13 +71,14 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	t.Run("metric chart", func(t *testing.T) {
-		input := store.PanoramaMetricChartInput{Name: "Chart", Query: store.PanoramaMetricQueryInput{
+		input := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "Chart", Query: store.PanoramaMetricQueryInput{
 			Measures: []store.PanoramaMetricMeasure{{ID: "total", Operation: "count"}},
 		}}
 		chart, err := repo.CreatePanoramaMetricChart(ctx, actor, panorama.ID, input)
 		must(t, err)
 		input.Revision = chart.Revision
-		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM panorama_metric_charts WHERE (tenant_id,view_id,id)=($1,$2,$3)`,
+		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM metric_charts
+			WHERE (tenant_id,panorama_view_id,id)=($1,$2,$3) AND owner_kind='panorama_view'`,
 			[]any{actor.TenantID, panorama.ID, chart.ID},
 			func() error {
 				_, err := repo.UpdatePanoramaMetricChart(ctx, actor, panorama.ID, chart.ID, input)

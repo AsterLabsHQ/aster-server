@@ -117,7 +117,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "项目和人员负载", Query: input})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "项目和人员负载", Query: input})
 	must(t, err)
 	metrics := func(actor store.Principal) store.PanoramaMetricResult {
 		t.Helper()

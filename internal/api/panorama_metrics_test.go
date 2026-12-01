@@ -16,11 +16,12 @@ type panoramaMetricsHTTPStore struct {
 	testStore
 	adHoc      *store.PanoramaMetricQueryInput
 	adHocError error
-	chart      store.PanoramaMetricChart
+	chart      store.MetricChart
 	actor      store.Principal
 	viewID     string
 	chartID    string
 	queryRun   int
+	pivot      *store.MetricChartPivotResult
 }
 
 func (s *panoramaMetricsHTTPStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
@@ -32,37 +33,38 @@ func (s *panoramaMetricsHTTPStore) QueryPanoramaMetrics(_ context.Context, actor
 	return samplePanoramaMetricResult(), s.adHocError
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor store.Principal, viewID string) ([]store.PanoramaMetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor store.Principal, viewID string) ([]store.MetricChart, error) {
 	s.actor, s.viewID = actor, viewID
 	if s.chart.ID == "" {
 		return nil, nil
 	}
-	return []store.PanoramaMetricChart{s.chart}, nil
+	return []store.MetricChart{s.chart}, nil
 }
 
-func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor store.Principal, viewID, chartID string) (store.PanoramaMetricChart, error) {
+func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor store.Principal, viewID, chartID string) (store.MetricChart, error) {
 	s.actor, s.viewID, s.chartID = actor, viewID, chartID
 	if chartID != s.chart.ID {
-		return store.PanoramaMetricChart{}, &store.Error{Code: "panorama_metric_chart_not_found", Status: http.StatusNotFound}
+		return store.MetricChart{}, &store.Error{Code: "metric_chart_not_found", Status: http.StatusNotFound}
 	}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor store.Principal, viewID string, input store.PanoramaMetricChartInput) (store.PanoramaMetricChart, error) {
+func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor store.Principal, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
 	s.actor, s.viewID = actor, viewID
-	s.chart = store.PanoramaMetricChart{ID: "rollup", Name: input.Name, Revision: 1, Query: &input.Query, Available: true}
+	s.chart = store.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
+		Owner: store.MetricChartOwner{Kind: "panorama_view", ID: viewID}}
 	return s.chart, nil
 }
 
-func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor store.Principal, viewID, chartID string, input store.PanoramaMetricChartInput) (store.PanoramaMetricChart, error) {
+func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context, actor store.Principal, viewID, chartID string, input store.MetricChartInput) (store.MetricChart, error) {
 	chart, err := s.PanoramaMetricChart(ctx, actor, viewID, chartID)
 	if err != nil {
-		return store.PanoramaMetricChart{}, err
+		return store.MetricChart{}, err
 	}
 	if chart.Revision != input.Revision {
-		return store.PanoramaMetricChart{}, &store.Error{Code: "stale_panorama_metric_chart_revision", Status: http.StatusConflict}
+		return store.MetricChart{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
-	chart.Name, chart.Query, chart.Revision = input.Name, &input.Query, input.Revision+1
+	chart.Name, chart.Query, chart.Display, chart.Revision = input.Name, &input.Query, &input.Display, input.Revision+1
 	s.chart = chart
 	return chart, nil
 }
@@ -73,9 +75,9 @@ func (s *panoramaMetricsHTTPStore) DeletePanoramaMetricChart(ctx context.Context
 		return err
 	}
 	if chart.Revision != revision {
-		return &store.Error{Code: "stale_panorama_metric_chart_revision", Status: http.StatusConflict}
+		return &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
-	s.chart = store.PanoramaMetricChart{}
+	s.chart = store.MetricChart{}
 	return nil
 }
 
@@ -86,10 +88,11 @@ func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context,
 	}
 	s.queryRun++
 	if !chart.Available {
-		return store.PanoramaMetricResult{}, &store.Error{Code: "panorama_metric_chart_unavailable", Status: http.StatusConflict}
+		return store.PanoramaMetricResult{}, &store.Error{Code: "metric_chart_unavailable", Status: http.StatusConflict}
 	}
 	result := samplePanoramaMetricResult()
 	result.ChartRevision = chart.Revision
+	result.Pivot = s.pivot
 	return result, nil
 }
 
@@ -118,6 +121,8 @@ func sendPanoramaMetricRequest(t *testing.T, server *kratoshttp.Server, method, 
 }
 
 const testPanoramaMetricView = "/open/v1/panorama-views/portfolio"
+const testMetricChartID = "019951e3-2c18-7000-8000-000000000011"
+const testMissingMetricChartID = "019951e3-2c18-7000-8000-000000000012"
 const testPanoramaCountMeasure = `{"id":"count","operation":"count"}`
 const testPanoramaCountQuery = `{"measures":[` + testPanoramaCountMeasure + `]}`
 
@@ -173,10 +178,10 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 func TestPanoramaMetricChartTransport(t *testing.T) {
 	data := &panoramaMetricsHTTPStore{}
 	server := testServer(t, data)
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const savedQuery = chart + ":query"
-	const settings = `{"name":"Final review","query":` + testPanoramaCountQuery
+	const settings = `{"name":"Final review","display":{"type":"table"},"query":` + testPanoramaCountQuery
 	send := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		return sendPanoramaMetricRequest(t, server, method, path, body, testToken, status)
@@ -186,9 +191,10 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		settings + `,"revision":1}`,
-		`{"name":"","query":` + testPanoramaCountQuery + `}`,
+		`{"name":"","display":{"type":"table"},"query":` + testPanoramaCountQuery + `}`,
+		`{"name":"Missing display","query":` + testPanoramaCountQuery + `}`,
 		`{"name":"Chart"}`,
-		`{"name":"Chart","query":{"measures":[],"limit":50}}`,
+		`{"name":"Chart","display":{"type":"table"},"query":{"measures":[],"limit":50}}`,
 	} {
 		send(http.MethodPost, charts, invalid, http.StatusBadRequest)
 	}
@@ -196,8 +202,10 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 		t.Fatal("malformed chart create reached the store")
 	}
 	created := send(http.MethodPost, charts, settings+`}`, http.StatusCreated)
-	if created.Header().Get("Location") != chart || data.chart.ID != "rollup" || data.chart.Revision != 1 || data.chart.Query == nil ||
-		len(data.chart.Query.Measures) != 1 || data.actor.MemberID != "member" || data.viewID != "portfolio" {
+	if created.Header().Get("Location") != chart || data.chart.ID != testMetricChartID || data.chart.Revision != 1 || data.chart.Query == nil ||
+		len(data.chart.Query.Measures) != 1 || data.actor.MemberID != "member" || data.viewID != "portfolio" ||
+		!strings.Contains(created.Body.String(), `"owner":{"kind":"panorama_view","id":"portfolio"}`) ||
+		!strings.Contains(created.Body.String(), `"display":{"type":"table"}`) {
 		t.Fatalf("saved chart or its location did not roundtrip: %s", created.Body)
 	}
 	if response := send(http.MethodGet, chart, "", http.StatusOK); !strings.Contains(response.Body.String(), `"available":true`) {
@@ -205,7 +213,7 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 	}
 	send(http.MethodPut, chart, settings+`}`, http.StatusBadRequest)
 	stale := send(http.MethodPut, chart, settings+`,"revision":2}`, http.StatusConflict)
-	if !strings.Contains(stale.Body.String(), `"stale_panorama_metric_chart_revision"`) {
+	if !strings.Contains(stale.Body.String(), `"stale_metric_chart_revision"`) {
 		t.Fatalf("stale chart update was not preserved: %s", stale.Body)
 	}
 	updated := send(http.MethodPut, chart, settings+`,"revision":1}`, http.StatusOK)
@@ -223,7 +231,8 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 	// A read-only user can execute a chart without seeing how it was authored.
 	data.chart.Query = nil
 	listed := send(http.MethodGet, charts, "", http.StatusOK)
-	if strings.Contains(listed.Body.String(), `"query"`) || !strings.Contains(listed.Body.String(), `"available":true`) {
+	if strings.Contains(listed.Body.String(), `"query"`) || !strings.Contains(listed.Body.String(), `"available":true`) ||
+		!strings.Contains(listed.Body.String(), `"display":{"type":"table"}`) {
 		t.Fatalf("chart summary changed the store's privacy projection: %s", listed.Body)
 	}
 	for _, body := range []string{"", `{}`} {
@@ -232,15 +241,15 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 			t.Fatalf("saved aggregate omitted a chart or view revision: %s", result.Body)
 		}
 	}
-	if data.queryRun != 2 || data.chartID != "rollup" {
+	if data.queryRun != 2 || data.chartID != testMetricChartID {
 		t.Fatalf("saved query route did not resolve its exact chart identifier: %+v", data)
 	}
 	data.chart.Available = false
 	unavailable := send(http.MethodPost, savedQuery, "", http.StatusConflict)
-	if !strings.Contains(unavailable.Body.String(), `"panorama_metric_chart_unavailable"`) {
+	if !strings.Contains(unavailable.Body.String(), `"metric_chart_unavailable"`) {
 		t.Fatalf("unavailable chart error was not preserved: %s", unavailable.Body)
 	}
-	send(http.MethodGet, charts+"/missing", "", http.StatusNotFound)
+	send(http.MethodGet, charts+"/"+testMissingMetricChartID, "", http.StatusNotFound)
 	send(http.MethodDelete, chart+"?revision=1&revision=2", "", http.StatusBadRequest)
 	send(http.MethodDelete, chart+"?revision=2&unknown=1", "", http.StatusBadRequest)
 	send(http.MethodDelete, chart+"?revision=1", "", http.StatusConflict)
@@ -254,8 +263,8 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drilldown = testPanoramaMetricView + "/metrics:drilldown"
 	const measure = `{"id":"effort","operation":"sum","columnId":"budget","filter":`
 	const cutoff = `{"fieldId":"budget","operator":"gte","value":9007199254740993.01}`
@@ -273,8 +282,8 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 	} {
 		query := withFilter(invalid)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","query":`+query+`}`, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","display":{"type":"table"},"query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"effort","viewRevision":7,"query":`+query+`}`, testToken, http.StatusBadRequest)
 	}
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
@@ -292,9 +301,9 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusOK)
 	assertMeasures(data.adHoc)
-	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","query":`+query+`}`, testToken, http.StatusCreated)
+	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	assertMeasures(data.chart.Query)
-	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review revision","query":`+query+`,"revision":1}`, testToken, http.StatusOK)
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review revision","display":{"type":"table"},"query":`+query+`,"revision":1}`, testToken, http.StatusOK)
 	assertMeasures(data.chart.Query)
 	if !strings.Contains(updated.Body.String(), `"filter":`+cutoff) || !strings.Contains(updated.Body.String(), `"revision":2`) {
 		t.Fatalf("saved query did not roundtrip its measure filter: %s", updated.Body)
@@ -307,8 +316,8 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drilldown = testPanoramaMetricView + "/metrics:drilldown"
 	const savedDrilldown = chart + ":drilldown"
 	const formula = `{"operator":"divide","left":{"measureId":"scaled"},"right":{"measureId":"base-count"}}`
@@ -339,8 +348,8 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 	} {
 		query := withFormula(member)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","query":`+query+`}`, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","display":{"type":"table"},"query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"ratio","viewRevision":7,"query":`+query+`}`, testToken, http.StatusBadRequest)
 	}
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
@@ -362,9 +371,9 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusOK)
 	assertFormula(data.adHoc)
-	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","query":`+query+`}`, testToken, http.StatusCreated)
+	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	assertFormula(data.chart.Query)
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review revision","query":`+query+`,"revision":1}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review revision","display":{"type":"table"},"query":`+query+`,"revision":1}`, testToken, http.StatusOK)
 	assertFormula(data.chart.Query)
 	adHoc := sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"ratio","viewRevision":7,"query":`+query+`}`, testToken, http.StatusOK)
 	assertFormula(data.input.Query)
@@ -382,23 +391,23 @@ func TestComposedPanoramaMetricTransport(t *testing.T) {
 	}
 	maxQuery := `{"measures":[` + strings.Join(measures, ",") + `]}`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, maxQuery, testToken, http.StatusOK)
-	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Max literals","query":`+maxQuery+`}`, testToken, http.StatusCreated)
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Max literals","query":`+maxQuery+`,"revision":1}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Max literals","display":{"type":"table"},"query":`+maxQuery+`}`, testToken, http.StatusCreated)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Max literals","display":{"type":"table"},"query":`+maxQuery+`,"revision":1}`, testToken, http.StatusOK)
 }
 
 func TestPanoramaMetricObjectTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drilldown = testPanoramaMetricView + "/metrics:drilldown"
 	const savedDrilldown = chart + ":drilldown"
 	for _, invalid := range []string{`null`, `true`, `1`, `""`, `"Node"`, `"task"`, `{"kind":"node"}`} {
 		query := `{"object":` + invalid + `,"measures":[` + testPanoramaCountMeasure + `]}`
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","query":`+query+`}`, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review","display":{"type":"table"},"query":`+query+`,"revision":1}`, testToken, http.StatusBadRequest)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"count","viewRevision":7,"query":`+query+`}`, testToken, http.StatusBadRequest)
 	}
 	for _, invalid := range []string{`{"Object":"node","measures":[` + testPanoramaCountMeasure + `]}`, `{"object":"node","object":"subtask","measures":[` + testPanoramaCountMeasure + `]}`} {
@@ -421,7 +430,7 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 		data.adHoc.Dimension == nil || data.adHoc.Dimension.ColumnID != "status" || data.adHoc.Measures[0].ColumnID != "estimatedMinutes" {
 		t.Fatalf("node metric selection changed in transport: %+v", data.adHoc)
 	}
-	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review nodes","query":`+nodeQuery+`}`, testToken, http.StatusCreated)
+	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review nodes","display":{"type":"table"},"query":`+nodeQuery+`}`, testToken, http.StatusCreated)
 	if data.chart.Query == nil || data.chart.Query.Object != "node" {
 		t.Fatalf("node metric was lost when saving the chart: %+v", data.chart)
 	}
@@ -437,7 +446,7 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 		t.Fatalf("unexpected projected node detail or zero estimate: %s", nodeResponse.Body)
 	}
 	const childQuery = `{"object":"subtask","measures":[` + testPanoramaCountMeasure + `]}`
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review tasks","query":`+childQuery+`,"revision":1}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Review tasks","display":{"type":"table"},"query":`+childQuery+`,"revision":1}`, testToken, http.StatusOK)
 	if data.chart.Query == nil || data.chart.Query.Object != "subtask" {
 		t.Fatalf("subtask selection was lost on chart edit: %+v", data.chart)
 	}
@@ -463,8 +472,8 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const rangeStart = `{"object":"node","dateRange":`
 	const rangeEnd = `,"measures":[{"id":"allocated","operation":"sum","columnId":"allocatedMinutes"}]}`
@@ -476,8 +485,8 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	} {
 		query := rangeStart + bounds + rangeEnd
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Capacity","query":`+query+`}`, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Capacity","revision":1,"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Capacity","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Capacity","revision":1,"display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, drill, `{"keys":[],"measureId":"allocated","viewRevision":7,"query":`+query+`}`, testToken, http.StatusBadRequest)
 	}
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
@@ -500,7 +509,7 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusOK)
 	checkRange(data.adHoc, "node")
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Capacity","query":`+query+`}`, testToken, http.StatusCreated)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Capacity","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	checkRange(data.chart.Query, "node")
 	if !strings.Contains(created.Body.String(), `"dateRange":{"startDate":"2024-02-29","endDate":"2024-02-29"}`) {
 		t.Fatalf("saved chart did not roundtrip its allocation range: %s", created.Body)
@@ -517,7 +526,7 @@ func TestPanoramaMetricAllocationTransport(t *testing.T) {
 		t.Fatalf("date range output lost its decimal or planned dates: %s", node.Body)
 	}
 	subtaskQuery := strings.Replace(query, `"node"`, `"subtask"`, 1)
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Task capacity","revision":1,"query":`+subtaskQuery+`}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Task capacity","revision":1,"display":{"type":"table"},"query":`+subtaskQuery+`}`, testToken, http.StatusOK)
 	checkRange(data.chart.Query, "subtask")
 }
 
@@ -525,8 +534,8 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const queryStart = `{"object":"node","actualDateRange":`
 	const queryEnd = `,"dateRange":{"startDate":"2024-03-01","endDate":"2024-03-31"},"measures":[{"id":"actual","operation":"sum","columnId":"actualMinutes"}]}`
@@ -539,8 +548,8 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	} {
 		query := queryStart + bounds + queryEnd
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Actual time","query":`+query+`}`, testToken, http.StatusBadRequest)
-		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Actual time","revision":1,"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Actual time","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
+		sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Actual time","revision":1,"display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusBadRequest)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, drill, drillStart+query+`}`, testToken, http.StatusBadRequest)
 	}
 	if data.adHoc != nil || data.chart.ID != "" || data.input != nil {
@@ -566,7 +575,7 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusOK)
 	checkQuery(data.adHoc, "node")
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Actual time","query":`+query+`}`, testToken, http.StatusCreated)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Actual time","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	if !strings.Contains(created.Body.String(), `"actualDateRange":`+rangeJSON) {
 		t.Fatalf("saved chart did not round-trip its recorded range: %s", created.Body)
 	}
@@ -578,7 +587,7 @@ func TestPanoramaMetricActualTimeTransport(t *testing.T) {
 		t.Fatalf("node drilldown changed actual-time projection: %s", node.Body)
 	}
 	subtaskQuery := strings.Replace(query, `"node"`, `"subtask"`, 1)
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Subtask actual time","revision":1,"query":`+subtaskQuery+`}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Subtask actual time","revision":1,"display":{"type":"table"},"query":`+subtaskQuery+`}`, testToken, http.StatusOK)
 	checkQuery(data.chart.Query, "subtask")
 	data.chart.Revision = 5
 	child := sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":drilldown", `{"keys":[],"measureId":"actual","viewRevision":7,"chartRevision":5}`, testToken, http.StatusOK)
@@ -595,8 +604,8 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const dates = `{"startDate":"2024-02-29","endDate":"2024-03-01"}`
 	const nodeQuery = `{"object":"node_contributor","actualDateRange":` + dates +
@@ -627,7 +636,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 		len(data.adHoc.Measures) != 1 || data.adHoc.Measures[0].Operation != "count" {
 		t.Fatalf("count-only query lost contributor grouping or dates: %+v", data.adHoc)
 	}
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Node contributors","query":`+nodeQuery+`}`, testToken, http.StatusCreated)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Node contributors","display":{"type":"table"},"query":`+nodeQuery+`}`, testToken, http.StatusCreated)
 	if data.chart.Query == nil || data.chart.Query.Object != "node_contributor" || !strings.Contains(created.Body.String(), `"actualDateRange":`+dates) {
 		t.Fatalf("saved chart did not round-trip the contributor query: %s", created.Body)
 	}
@@ -653,7 +662,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	assertDrilldown(node, "node_contributor", "parent-record", "review-node", "1")
 
 	const childQuery = `{"object":"subtask_contributor","measures":[{"id":"entry-count","operation":"sum","columnId":"entryCount"}]}`
-	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Subtask contributors","revision":1,"query":`+childQuery+`}`, testToken, http.StatusOK)
+	sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Subtask contributors","revision":1,"display":{"type":"table"},"query":`+childQuery+`}`, testToken, http.StatusOK)
 	if data.chart.Query == nil || data.chart.Query.Object != "subtask_contributor" || data.chart.Query.ActualDateRange != nil ||
 		len(data.chart.Query.Measures) != 1 || data.chart.Query.Measures[0].ColumnID != "entryCount" {
 		t.Fatalf("saved chart changed entry count query: %+v", data.chart.Query)
@@ -688,8 +697,8 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const selected = `{"keys":[],"measureId":"count","viewRevision":7`
 	const queryTail = `,"measures":[` + testPanoramaCountMeasure + `]}`
@@ -699,7 +708,7 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 		payload := strings.Replace(personal, `:true`, `:`+value, 1)
 		for _, request := range []struct{ path, body string }{
 			{metrics, payload},
-			{charts, `{"name":"Workload","query":` + payload + `}`},
+			{charts, `{"name":"Workload","display":{"type":"table"},"query":` + payload + `}`},
 			{drill, selected + `,"query":` + payload + `}`},
 		} {
 			response := sendPanoramaMetricRequest(t, server, http.MethodPost, request.path, request.body, testToken, http.StatusBadRequest)
@@ -725,8 +734,8 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 	if data.adHoc.Object != "work_item_personal_workload" || !data.adHoc.IncludeDirectSubtasks {
 		t.Fatalf("ad hoc workload lost expansion: %+v", data.adHoc)
 	}
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Workload","query":`+personal+`}`, testToken, http.StatusCreated)
-	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Team workload","revision":1,"query":`+team+`}`, testToken, http.StatusOK)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Workload","display":{"type":"table"},"query":`+personal+`}`, testToken, http.StatusCreated)
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Team workload","revision":1,"display":{"type":"table"},"query":`+team+`}`, testToken, http.StatusOK)
 	for _, result := range []*httptest.ResponseRecorder{created, updated} {
 		if !strings.Contains(result.Body.String(), `"includeDirectSubtasks":true`) {
 			t.Fatalf("saved chart lost expansion: %s", result.Body)
@@ -750,7 +759,7 @@ func TestPanoramaMetricDirectSubtaskExpansionTransport(t *testing.T) {
 		}
 	}
 	withoutExpansion := strings.Replace(team, `,"includeDirectSubtasks":true`, "", 1)
-	cleared := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Team workload","revision":5,"query":`+withoutExpansion+`}`, testToken, http.StatusOK)
+	cleared := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"Team workload","revision":5,"display":{"type":"table"},"query":`+withoutExpansion+`}`, testToken, http.StatusOK)
 	if data.chart.Query.IncludeDirectSubtasks || strings.Contains(cleared.Body.String(), `"includeDirectSubtasks"`) {
 		t.Fatalf("replacing the chart query did not clear expansion: %s", cleared.Body)
 	}
@@ -761,8 +770,8 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const dates = `{"startDate":"2026-01-05","endDate":"2026-01-05"}`
 	query := `{"object":"` + kind + `","dateRange":` + dates +
@@ -802,11 +811,11 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 		input.Dimension == nil || input.Dimension.ColumnID != "memberId" || len(input.Measures) != 1 || input.Measures[0].ColumnID != "allocatedMinutes" {
 		t.Fatalf("personal plan query lost its selection, measures or planned dates: %+v", input)
 	}
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"My planned time","query":`+query+`}`, testToken, http.StatusCreated)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"My planned time","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	if data.chart.Query == nil || data.chart.Query.Object != kind || !strings.Contains(created.Body.String(), `"dateRange":`+dates) {
 		t.Fatalf("saved chart lost its personal scope or planned range: %s", created.Body)
 	}
-	edited := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"My plan","revision":1,"query":`+query+`}`, testToken, http.StatusOK)
+	edited := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"My plan","revision":1,"display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusOK)
 	if data.chart.Query.Object != kind || !strings.Contains(edited.Body.String(), `"revision":2`) {
 		t.Fatalf("editing the chart changed its personal scope: %s", edited.Body)
 	}

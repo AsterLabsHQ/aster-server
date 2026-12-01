@@ -53,8 +53,8 @@ func projectSpaceAuditDetails(eventType string, raw []byte) (map[string]any, err
 		projectSpaceAuditFields(details, recorded, "templateId", "draftRevision")
 	case "space.panorama_view_created", "space.panorama_view_updated", "space.panorama_view_deleted", "space.panorama_view_restored":
 		projectSpaceAuditFields(details, recorded, "viewId", "revision")
-	case "space.panorama_metric_chart_created", "space.panorama_metric_chart_updated", "space.panorama_metric_chart_deleted", "space.panorama_metric_chart_restored":
-		projectSpaceAuditFields(details, recorded, "chartId", "viewId", "revision")
+	case "space.metric_chart_created", "space.metric_chart_updated", "space.metric_chart_deleted", "space.metric_chart_restored":
+		projectSpaceAuditFields(details, recorded, "chartId", "ownerKind", "ownerId", "revision")
 	}
 	return details, nil
 }
@@ -77,8 +77,12 @@ func projectSpaceAuditFields(result map[string]any, input map[string]json.RawMes
 	for _, key := range keys {
 		raw := input[key]
 		switch key {
-		case "id", "spaceId", "projectId", "memberId", "templateId", "viewId", "chartId", "relationId":
+		case "id", "spaceId", "projectId", "memberId", "templateId", "viewId", "ownerId", "relationId":
 			addSpaceAuditValue(result, key, raw, configIdentifier.MatchString)
+		case "chartId":
+			addSpaceAuditValue(result, key, raw, ValidMetricChartID)
+		case "ownerKind":
+			addSpaceAuditEnum(result, key, raw, metricChartPanoramaViewOwner)
 		case "name":
 			addSpaceAuditValue(result, key, raw, func(value string) bool {
 				return utf8.ValidString(value) && configText(value, 120)

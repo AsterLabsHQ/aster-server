@@ -112,7 +112,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"},
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "展开普通任务", Query: input})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "展开普通任务", Query: input})
 	must(t, err)
 	assertBucket := func(result store.PanoramaMetricResult, projectID, memberID string, count int64, raw, window string) {
 		t.Helper()

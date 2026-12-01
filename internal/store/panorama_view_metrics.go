@@ -56,9 +56,10 @@ type PanoramaMetricMeasure struct {
 }
 
 type PanoramaMetricResult struct {
-	ViewRevision  int64                  `json:"viewRevision"`
-	ChartRevision int64                  `json:"chartRevision,omitempty"`
-	Buckets       []PanoramaMetricBucket `json:"buckets"`
+	ViewRevision  int64                   `json:"viewRevision"`
+	ChartRevision int64                   `json:"chartRevision,omitempty"`
+	Buckets       []PanoramaMetricBucket  `json:"buckets"`
+	Pivot         *MetricChartPivotResult `json:"pivot,omitempty"`
 }
 
 type PanoramaMetricBucket struct {

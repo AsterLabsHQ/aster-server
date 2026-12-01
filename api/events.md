@@ -187,7 +187,7 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 
 共享全景视图新增、修改、移入回收站和恢复时，在所属空间写入内部 `space.panorama_view_created`、`space.panorama_view_updated`、`space.panorama_view_deleted` 和 `space.panorama_view_restored`。访问策略及固定清单变更使用 `space.panorama_view_updated`，并递增同一个视图修订。资源为 `panorama_view`，数据包含 `viewId` 和 `revision`。共享配置、访问策略、固定清单、审计和 outbox 同事务提交。客户订阅继续使用公开项目事件目录。
 
-共享全景图表新增、修改、移入回收站和恢复时写入内部 `space.panorama_metric_chart_created`、`space.panorama_metric_chart_updated`、`space.panorama_metric_chart_deleted` 和 `space.panorama_metric_chart_restored`。资源为 `panorama_metric_chart`，数据只包含 `chartId`、`viewId` 和本次变更后的图表 `revision`。图表变更与审计及 outbox 同事务提交。图表中的筛选、维度、指标和查询结果通过各自的授权接口读取。
+共享全景图表新增、修改、移入回收站和恢复时写入内部 `space.metric_chart_created`、`space.metric_chart_updated`、`space.metric_chart_deleted` 和 `space.metric_chart_restored`。资源类型为 `metric_chart`，数据包含 `chartId`、`ownerKind`、`ownerId` 和本次变更后的图表 `revision`。当前图表的 `ownerKind` 为 `panorama_view`。图表变更与审计及 outbox 同事务提交。图表的查询配置、显示配置和结果通过各自的授权接口读取。
 
 `space.project_template_published` 记录模板所属空间发布的不可变版本。资源为 `project_template`，数据包含 `templateId`、`spaceId`、`templateRevision` 和 `draftRevision`。空间管理员凭模板所属空间的权限发布。采集来源由模板版本记录，来源元数据受项目权限保护。模板版本、空间审计和 outbox 同事务提交。
 

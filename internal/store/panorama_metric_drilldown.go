@@ -47,7 +47,7 @@ func (s *Store) DrilldownPanoramaMetricChart(ctx context.Context, actor Principa
 	if actor.IsApplication() {
 		return PanoramaMetricDrilldownPage{}, applicationOperationForbidden()
 	}
-	if !configIdentifier.MatchString(chartID) {
+	if !ValidMetricChartID(chartID) {
 		return PanoramaMetricDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供有效的全景图表标识")
 	}
 	return s.drilldownPanoramaMetrics(ctx, actor, viewID, chartID, input)

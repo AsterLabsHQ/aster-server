@@ -199,17 +199,19 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 			[2]store.PanoramaViewRecordRef{large, small}, [2]store.PanoramaViewRecordRef{negative, unfilled}, readable)
 	})
 
-	chartInput := store.PanoramaMetricChartInput{Name: "分阶段估算", Query: input}
+	chartInput := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "分阶段估算", Query: input}
 	_, err = repo.CreatePanoramaMetricChart(ctx, reader, view.ID, chartInput)
 	requireStatus(t, err, http.StatusForbidden)
 	chart, err := repo.CreatePanoramaMetricChart(ctx, editor, view.ID, chartInput)
 	must(t, err)
-	if !chart.Available || chart.Revision != 1 || chart.Query == nil {
+	if !chart.Available || chart.Revision != 1 || chart.Query == nil || chart.Display == nil || chart.Display.Type != "table" ||
+		chart.Owner != (store.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !store.ValidMetricChartID(chart.ID) {
 		t.Fatalf("unexpected saved metric chart: %+v", chart)
 	}
 	list, err := repo.PanoramaMetricCharts(ctx, reader, view.ID)
 	must(t, err)
-	if len(list) != 1 || list[0].ID != chart.ID || !list[0].Available || list[0].Query != nil {
+	if len(list) != 1 || list[0].ID != chart.ID || list[0].Owner != chart.Owner || !list[0].Available || list[0].Query != nil ||
+		list[0].Display == nil || list[0].Display.Type != "table" {
 		t.Fatalf("authorized viewer could not list saved metrics: %+v", list)
 	}
 	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
@@ -218,24 +220,24 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Fatalf("saved metric response lost either source revision: %+v", saved)
 	}
 	value(key(saved, "待处理"), "sum", "9007199254740993.25")
-	chartInput.Revision, chartInput.Name = chart.Revision, "按阶段汇总"
+	chartInput.Revision, chartInput.Display = chart.Revision, store.MetricChartDisplay{Type: "bar", ShowValues: true}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_metrics_outbox_rollback
-		CHECK(event_type <> 'space.panorama_metric_chart_updated') NOT VALID`)
+		CHECK(event_type <> 'space.metric_chart_updated') NOT VALID`)
 	must(t, err)
 	if _, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput); err == nil {
 		t.Fatal("chart settings committed without their audit event")
 	}
 	retained, err := repo.PanoramaMetricChart(ctx, editor, view.ID, chart.ID)
 	must(t, err)
-	if retained.Revision != chart.Revision || retained.Name != chart.Name {
+	if retained.Revision != chart.Revision || retained.Name != chart.Name || retained.Display == nil || retained.Display.Type != "table" {
 		t.Fatalf("outbox failure partially committed chart update: %+v", retained)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox DROP CONSTRAINT test_panorama_metrics_outbox_rollback`)
 	must(t, err)
 	updated, err := repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
 	must(t, err)
-	if updated.Revision != chart.Revision+1 || updated.Name != chartInput.Name {
-		t.Fatalf("saved chart did not update: %+v", updated)
+	if updated.Revision != chart.Revision+1 || updated.Name != chartInput.Name || updated.Display == nil || updated.Display.Type != "bar" || !updated.Display.ShowValues {
+		t.Fatalf("display-only update did not advance the chart revision: %+v", updated)
 	}
 	_, err = repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, chart.ID, chartInput)
 	requireStatus(t, err, http.StatusConflict)
@@ -244,7 +246,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	if viewAgain.Revision != view.Revision {
 		t.Fatalf("editing a chart changed the underlying view revision: %+v", viewAgain)
 	}
-	secondOnly := store.PanoramaMetricChartInput{Name: "第二来源投入", Query: store.PanoramaMetricQueryInput{
+	secondOnly := store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "第二来源投入", Query: store.PanoramaMetricQueryInput{
 		Measures: []store.PanoramaMetricMeasure{measure("sum", "sum", "second-effort")},
 	}}
 	chart2, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, secondOnly)
@@ -252,7 +254,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))
 	unavailable, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
 	must(t, err)
-	if unavailable.Available || unavailable.Query != nil {
+	if unavailable.Available || unavailable.Query != nil || unavailable.Display != nil {
 		t.Fatalf("saved chart exposed a configuration tied to an unavailable source: %+v", unavailable)
 	}
 	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart2.ID)
@@ -275,18 +277,19 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	var payloads string
 	must(t, db.QueryRowContext(ctx, `SELECT count(*), COALESCE(string_agg((payload->'data')::text, ''), '') FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND payload->'data'->>'chartId'=$3`, owner.TenantID, home.ID, chart.ID).Scan(&entries, &payloads))
-	if entries != 3 || strings.Contains(payloads, "measures") || strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
+	if entries != 3 || strings.Contains(payloads, "measures") || strings.Contains(payloads, "display") ||
+		strings.Contains(payloads, "Release") || strings.Contains(payloads, "phase") {
 		t.Fatalf("metric chart events missing or leaked saved criteria: %d %s", entries, payloads)
 	}
-	audit, err := repo.SpaceAudit(ctx, owner, home.ID, store.SpaceAuditQuery{EventType: "space.panorama_metric_chart_updated"})
+	audit, err := repo.SpaceAudit(ctx, owner, home.ID, store.SpaceAuditQuery{EventType: "space.metric_chart_updated"})
 	must(t, err)
 	if len(audit.Items) != 1 || audit.Items[0].Resource == nil || audit.Items[0].Resource.ID != chart.ID {
 		t.Fatalf("shared chart update was not recorded in the space audit: %+v", audit)
 	}
 	auditDetail, err := repo.SpaceAuditEvent(ctx, owner, home.ID, audit.Items[0].ID)
 	must(t, err)
-	if len(auditDetail.Details) != 3 || auditDetail.Details["chartId"] != chart.ID || auditDetail.Details["viewId"] != view.ID ||
-		auditDetail.Details["revision"] != updated.Revision {
+	if len(auditDetail.Details) != 4 || auditDetail.Details["chartId"] != chart.ID || auditDetail.Details["ownerKind"] != "panorama_view" ||
+		auditDetail.Details["ownerId"] != view.ID || auditDetail.Details["revision"] != updated.Revision {
 		t.Fatalf("space audit did not project safe chart metadata: %+v", auditDetail)
 	}
 	_, err = repo.UpdateSpaceUserGroup(ctx, owner, home.ID, team.ID, store.UpdateTenantPermissionGroupInput{

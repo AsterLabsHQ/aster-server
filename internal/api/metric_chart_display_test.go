@@ -1,0 +1,135 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+	contract "ones.local/backend/api"
+	"ones.local/backend/internal/store"
+)
+
+func TestMetricChartDisplayTransport(t *testing.T) {
+	data := &panoramaMetricsHTTPStore{}
+	server := testServer(t, data)
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
+	const settings = `{"name":"Delivery","query":{"dimensions":[{"kind":"project"},{"kind":"column","columnId":"stage"}],"measures":[` + testPanoramaCountMeasure + `]},"display":`
+	for _, display := range []string{
+		`null`, `[]`, `{}`, `{"type":"pie"}`, `{"Type":"table"}`, `{"type":"table","type":"line"}`,
+		`{"type":"table","owner":"unrecognized"}`, `{"type":"table","dimensions":[null]}`,
+		`{"type":"table","dimensions":[0,0]}`, `{"type":"table","dimensions":[-1]}`, `{"type":"table","dimensions":[4]}`,
+		`{"type":"table","dimensions":[0.5]}`, `{"type":"table","measureIds":["count", "count"]}`,
+		`{"type":"table","measureIds":[null]}`, `{"type":"table","showValues":"true"}`,
+		`{"type":"table","topN":0}`, `{"type":"table","topN":201}`, `{"type":"table","showValues":null}`,
+		`{"type":"table","sort":{"direction":"asc"}}`, `{"type":"table","sort":{"direction":"asc","dimension":0,"measureId":"count"}}`,
+		`{"type":"table","sort":{"direction":"down","dimension":0}}`, `{"type":"table","sort":{"direction":"asc","dimension":null}}`,
+		`{"type":"table","sort":{"direction":"asc","Dimension":0}}`, `{"type":"indicator","topN":1}`,
+		`{"type":"table","pivot":{"rowDimensions":[0],"columnDimensions":[1]}}`, `{"type":"pivot"}`,
+		`{"type":"pivot","pivot":{"rowDimensions":[0]}}`, `{"type":"pivot","pivot":{"rowDimensions":[0],"columnDimensions":[]}}`,
+		`{"type":"pivot","pivot":{"rowDimensions":[0],"columnDimensions":[null]}}`,
+	} {
+		response := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, settings+display+`}`, testToken, http.StatusBadRequest)
+		if !strings.Contains(response.Body.String(), `"code":"invalid_json"`) || data.chart.ID != "" {
+			t.Fatalf("invalid chart display reached storage or returned the wrong error: %s %s", display, response.Body)
+		}
+	}
+	const display = `{"type":"pivot","dimensions":[1,0],"measureIds":["count"],"sort":{"dimension":0,"direction":"asc"},"topN":20,"showValues":true,"pivot":{"rowDimensions":[1],"columnDimensions":[0]}}`
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, settings+display+`}`, testToken, http.StatusCreated)
+	if data.chart.Display == nil || data.chart.Display.Pivot == nil || data.chart.Display.Sort == nil || data.chart.Display.Sort.Dimension == nil ||
+		!slices.Equal(data.chart.Display.Dimensions, []int{1, 0}) || *data.chart.Display.Sort.Dimension != 0 || data.chart.Display.TopN != 20 || !data.chart.Display.ShowValues ||
+		!strings.Contains(created.Body.String(), `"rowDimensions":[1],"columnDimensions":[0]`) {
+		t.Fatalf("chart display was not preserved: %s", created.Body)
+	}
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, settings+display+`,"revision":1}`, testToken, http.StatusOK)
+	if data.chart.Revision != 2 || !strings.Contains(updated.Body.String(), `"type":"pivot"`) {
+		t.Fatalf("updated chart title or display was not returned: %s", updated.Body)
+	}
+	project, count := "release-project", "9007199254740993"
+	data.pivot = &store.MetricChartPivotResult{
+		Rows: [][]*string{{nil}}, Columns: [][]*string{{&project}},
+		Cells: []store.MetricChartPivotCell{{Row: 0, Column: 0, RowCount: 1, Values: map[string]*string{"count": &count}}},
+	}
+	result := sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":query", "", testToken, http.StatusOK)
+	if body := result.Body.String(); !strings.Contains(body, `"pivot":{"rows":[[null]],"columns":[["release-project"]],"cells":[{"row":0,"column":0,"rowCount":1,"values":{"count":"9007199254740993"}}]}`) ||
+		!strings.Contains(body, `"buckets":[`) {
+		t.Fatalf("saved pivot response lost tuple/cell data or original buckets: %s", result.Body)
+	}
+	data.chart.Available, data.chart.Display, data.chart.Query = false, nil, nil
+	unavailable := sendPanoramaMetricRequest(t, server, http.MethodGet, chart, "", testToken, http.StatusOK)
+	if body := unavailable.Body.String(); !strings.Contains(body, `"available":false`) || strings.Contains(body, `"display"`) || strings.Contains(body, `"query"`) {
+		t.Fatalf("unavailable chart exposed its settings: %s", unavailable.Body)
+	}
+}
+
+func TestMetricChartOpenAPIPaths(t *testing.T) {
+	var document struct {
+		Paths      map[string]map[string]yaml.Node
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string
+				Properties map[string]yaml.Node
+			}
+		}
+	}
+	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
+		t.Fatal(err)
+	}
+	const base = "/open/v1/panorama-views/{viewId}/charts"
+	for suffix, methods := range map[string][]string{
+		"": {"get", "post"}, "/{chartId}": {"get", "put", "delete"}, "/recycle-bin": {"get"},
+		"/{chartId}:query": {"post"}, "/{chartId}:drilldown": {"post"}, "/{chartId}:restore": {"post"},
+	} {
+		for _, method := range methods {
+			if _, ok := document.Paths[base+suffix][method]; !ok {
+				t.Errorf("chart operation is absent from OpenAPI: %s %s", method, base+suffix)
+			}
+		}
+	}
+	for path := range document.Paths {
+		if strings.HasPrefix(path, "/open/v1/panorama-views/{viewId}/metric-charts") {
+			t.Errorf("retired metric chart path remains in OpenAPI: %s", path)
+		}
+	}
+	schemas := document.Components.Schemas
+	if !slices.Contains(schemas["MetricChartInput"].Required, "display") || !slices.Contains(schemas["MetricChart"].Required, "owner") ||
+		!slices.Contains(schemas["MetricChartRecycleBinEntry"].Required, "owner") {
+		t.Fatal("chart schemas do not require display on writes and owner on metadata")
+	}
+	if _, present := schemas["PanoramaMetricResult"].Properties["pivot"]; !present {
+		t.Fatal("saved chart result does not document pivot data")
+	}
+}
+
+func TestMetricChartRouteIdentifiers(t *testing.T) {
+	data := &panoramaMetricChartRecycleBinHTTPStore{}
+	server := testServer(t, data)
+	const chartBase = testPanoramaMetricView + "/charts/"
+	for _, id := range []string{"rollup", strings.ToUpper(testMetricChartID), strings.Replace(testMetricChartID, "-7000-", "-4000-", 1)} {
+		for _, route := range []struct{ method, suffix string }{
+			{http.MethodGet, ""}, {http.MethodPut, ""}, {http.MethodDelete, "?revision=1"},
+			{http.MethodPost, ":restore"}, {http.MethodPost, ":query"}, {http.MethodPost, ":drilldown"},
+		} {
+			response := sendPanoramaMetricRequest(t, server, route.method, chartBase+id+route.suffix, "", testToken, http.StatusBadRequest)
+			if !strings.Contains(response.Body.String(), `"code":"invalid_path"`) || data.chartID != "" || data.calls != 0 {
+				t.Fatalf("invalid chart ID reached storage or used the wrong code: %s %s", id, response.Body)
+			}
+		}
+	}
+	const retiredBase = testPanoramaMetricView + "/metric-charts"
+	for _, route := range []struct{ method, suffix string }{
+		{http.MethodGet, ""}, {http.MethodPost, ""}, {http.MethodGet, "/recycle-bin"},
+		{http.MethodGet, "/" + testMetricChartID}, {http.MethodPost, "/" + testMetricChartID + ":query"},
+	} {
+		request := httptest.NewRequest(route.method, retiredBase+route.suffix, nil)
+		request.Header.Set("Authorization", "Bearer "+testToken)
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("retired chart path is still served: %s %s returned %d", route.method, request.URL.Path, response.Code)
+		}
+	}
+}

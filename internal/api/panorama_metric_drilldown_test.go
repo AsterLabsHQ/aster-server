@@ -39,7 +39,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_query_cursor", Status: http.StatusConflict}
 	}
 	if input.ChartRevision > 0 && input.ChartRevision != 5 {
-		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_panorama_metric_chart_revision", Status: http.StatusConflict}
+		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	item := store.PanoramaMetricDrilldownItem{
 		PanoramaViewItem: store.PanoramaViewItem{Project: store.Project{ID: "project-a"}, TypeName: "Issue"},
@@ -169,7 +169,7 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const adHoc = testPanoramaMetricView + "/metrics:drilldown"
-	const saved = testPanoramaMetricView + "/metric-charts/effort:drilldown"
+	const saved = testPanoramaMetricView + "/charts/" + testMetricChartID + ":drilldown"
 	const query = `{"dimensions":[{"kind":"column","columnId":"stage"},{"kind":"project"}],"measures":[{"id":"effort","operation":"sum","columnId":"effort"}]}`
 	const common = `{"keys":[null,"project-a"],"measureId":"effort","viewRevision":7`
 	const adHocInput = common + `,"query":` + query + `}`
@@ -221,7 +221,7 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 		t.Fatalf("ad hoc drilldown response changed: %s", result.Body)
 	}
 	result = sendPanoramaMetricRequest(t, server, http.MethodPost, saved, savedInput, testToken, http.StatusOK)
-	if data.input.Query != nil || data.input.ChartRevision != 5 || data.input.Cursor != "anchor" || data.input.Limit != 50 || data.chartID != "effort" ||
+	if data.input.Query != nil || data.input.ChartRevision != 5 || data.input.Cursor != "anchor" || data.input.Limit != 50 || data.chartID != testMetricChartID ||
 		!strings.Contains(result.Body.String(), `"chartRevision":5`) || strings.Contains(result.Body.String(), `"query"`) {
 		t.Fatalf("saved drilldown crossed its revision or query boundary: %+v %s", data.input, result.Body)
 	}
@@ -230,7 +230,7 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 		t.Fatalf("stale drilldown cursor did not preserve its error code: %s", staleCursor.Body)
 	}
 	staleChart := sendPanoramaMetricRequest(t, server, http.MethodPost, saved, strings.Replace(savedInput, `"chartRevision":5`, `"chartRevision":4`, 1), testToken, http.StatusConflict)
-	if !strings.Contains(staleChart.Body.String(), `"stale_panorama_metric_chart_revision"`) {
+	if !strings.Contains(staleChart.Body.String(), `"stale_metric_chart_revision"`) {
 		t.Fatalf("stale drilldown revision did not preserve its error code: %s", staleChart.Body)
 	}
 }

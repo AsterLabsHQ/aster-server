@@ -2446,22 +2446,27 @@ CREATE TABLE module_defs (
     CONSTRAINT module_defs_visible_group_ids_check CHECK ((cardinality(visible_group_ids) <= 80))
 );
 
-CREATE TABLE panorama_metric_charts (
+CREATE TABLE metric_charts (
     tenant_id text NOT NULL,
-    view_id text NOT NULL,
-    id text NOT NULL,
+    id uuid NOT NULL,
+    owner_kind text NOT NULL,
+    panorama_view_id text,
     name text NOT NULL,
     revision bigint NOT NULL,
-    definition jsonb NOT NULL,
+    query_definition jsonb NOT NULL,
+    display jsonb NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
-    created_at timestamp with time zone DEFAULT statement_timestamp(),
-    updated_at timestamp with time zone DEFAULT statement_timestamp(),
-    CONSTRAINT panorama_metric_chart_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
-    CONSTRAINT panorama_metric_chart_timestamp_order CHECK ((updated_at >= created_at)),
-    CONSTRAINT panorama_metric_charts_definition_check CHECK ((jsonb_typeof(definition) = 'object'::text)),
-    CONSTRAINT panorama_metric_charts_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120))),
-    CONSTRAINT panorama_metric_charts_revision_check CHECK ((revision > 0))
+    created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    CONSTRAINT metric_charts_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT metric_charts_owner_check CHECK (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL),
+    CONSTRAINT metric_charts_deleted_actor_requires_time CHECK (deleted_at IS NOT NULL OR deleted_by_member_id IS NULL),
+    CONSTRAINT metric_charts_timestamp_order CHECK (updated_at >= created_at),
+    CONSTRAINT metric_charts_query_check CHECK (jsonb_typeof(query_definition) = 'object'),
+    CONSTRAINT metric_charts_display_check CHECK (jsonb_typeof(display) = 'object'),
+    CONSTRAINT metric_charts_name_check CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
+    CONSTRAINT metric_charts_revision_check CHECK (revision > 0)
 );
 
 CREATE TABLE panorama_view_group_grants (
@@ -4101,8 +4106,8 @@ ALTER TABLE ONLY member_space_access_notifications
 ALTER TABLE ONLY module_defs
     ADD CONSTRAINT module_defs_pkey PRIMARY KEY (tenant_id, project_id, id);
 
-ALTER TABLE ONLY panorama_metric_charts
-    ADD CONSTRAINT panorama_metric_charts_pkey PRIMARY KEY (tenant_id, view_id, id);
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_pkey PRIMARY KEY (tenant_id, id);
 
 ALTER TABLE ONLY panorama_view_group_grants
     ADD CONSTRAINT panorama_view_group_grants_pkey PRIMARY KEY (tenant_id, view_id, group_id);
@@ -4577,9 +4582,13 @@ CREATE INDEX module_defs_by_default_view ON module_defs USING btree (tenant_id, 
 
 CREATE UNIQUE INDEX one_active_app_installation_per_tenant ON application_installations USING btree (tenant_id, application_id) WHERE (revoked_at IS NULL);
 
-CREATE INDEX panorama_metric_charts_active ON panorama_metric_charts USING btree (tenant_id, view_id) WHERE (deleted_at IS NULL);
+CREATE INDEX metric_charts_by_panorama_view ON metric_charts (tenant_id, panorama_view_id);
 
-CREATE INDEX panorama_metric_charts_by_deletion ON panorama_metric_charts USING btree (tenant_id, view_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
+CREATE INDEX metric_charts_active_panorama ON metric_charts (tenant_id, panorama_view_id, name COLLATE "C", id)
+    WHERE owner_kind = 'panorama_view' AND deleted_at IS NULL;
+
+CREATE INDEX metric_charts_deleted_panorama ON metric_charts (tenant_id, panorama_view_id, deleted_at DESC, id DESC)
+    WHERE owner_kind = 'panorama_view' AND deleted_at IS NOT NULL;
 
 CREATE INDEX panorama_view_group_grants_by_group ON panorama_view_group_grants USING btree (tenant_id, group_id, view_id);
 
@@ -4753,7 +4762,7 @@ CREATE TRIGGER member_oidc_identities_revoke_sessions AFTER UPDATE OF revoked_at
 
 CREATE TRIGGER member_oidc_identities_touch BEFORE UPDATE ON member_oidc_identities FOR EACH ROW EXECUTE FUNCTION touch_member_oidc_identity();
 
-CREATE TRIGGER panorama_metric_charts_touch_updated_at BEFORE UPDATE OF revision ON panorama_metric_charts FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
+CREATE TRIGGER metric_charts_touch_updated_at BEFORE UPDATE OF revision ON metric_charts FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
 CREATE TRIGGER panorama_views_preserve_scope BEFORE UPDATE OF settings ON panorama_views FOR EACH ROW EXECUTE FUNCTION preserve_panorama_view_scope();
 
@@ -5130,11 +5139,11 @@ ALTER TABLE ONLY module_defs
 ALTER TABLE ONLY module_defs
     ADD CONSTRAINT module_defs_tenant_id_project_id_type_id_fkey FOREIGN KEY (tenant_id, project_id, type_id) REFERENCES entity_types(tenant_id, project_id, id);
 
-ALTER TABLE ONLY panorama_metric_charts
-    ADD CONSTRAINT panorama_metric_chart_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);
 
-ALTER TABLE ONLY panorama_metric_charts
-    ADD CONSTRAINT panorama_metric_charts_tenant_id_view_id_fkey FOREIGN KEY (tenant_id, view_id) REFERENCES panorama_views(tenant_id, id) ON DELETE CASCADE;
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_panorama_view_fk FOREIGN KEY (tenant_id, panorama_view_id) REFERENCES panorama_views(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY panorama_views
     ADD CONSTRAINT panorama_view_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);

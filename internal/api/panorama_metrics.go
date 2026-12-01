@@ -34,9 +34,9 @@ func (s service) panoramaMetricCharts(ctx kratoshttp.Context, actor store.Princi
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	if items == nil {
-		items = []store.PanoramaMetricChart{}
+		items = []store.MetricChart{}
 	}
-	return ctx.JSON(http.StatusOK, itemList[store.PanoramaMetricChart]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[store.MetricChart]{Items: items})
 }
 
 func (s service) panoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
@@ -49,7 +49,7 @@ func (s service) panoramaMetricChart(ctx kratoshttp.Context, actor store.Princip
 }
 
 func (s service) createPanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaMetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validatePanoramaMetricChartJSON(raw, false)
 	})
 	if !ok {
@@ -60,12 +60,12 @@ func (s service) createPanoramaMetricChart(ctx kratoshttp.Context, actor store.P
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	ctx.Response().Header().Set("Location", "/open/v1/panorama-views/"+url.PathEscape(viewID)+"/metric-charts/"+url.PathEscape(chart.ID))
+	ctx.Response().Header().Set("Location", "/open/v1/panorama-views/"+url.PathEscape(viewID)+"/charts/"+url.PathEscape(chart.ID))
 	return ctx.JSON(http.StatusCreated, chart)
 }
 
 func (s service) updatePanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaMetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
 		return validatePanoramaMetricChartJSON(raw, true)
 	})
 	if !ok {
@@ -109,7 +109,7 @@ func (s service) panoramaMetricChartRecycleBin(ctx kratoshttp.Context, actor sto
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []store.PanoramaMetricChartRecycleBinEntry{}
+		page.Items = []store.MetricChartRecycleBinEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
@@ -171,7 +171,7 @@ func validateSavedPanoramaMetricQueryRequest(ctx kratoshttp.Context) bool {
 }
 
 func validatePanoramaMetricChartJSON(raw []byte, update bool) error {
-	properties := []string{"name", "query"}
+	properties := []string{"name", "query", "display"}
 	if update {
 		properties = append(properties, "revision")
 	}
@@ -179,8 +179,9 @@ func validatePanoramaMetricChartJSON(raw []byte, update bool) error {
 		return err
 	}
 	var present struct {
-		Name  string          `json:"name"`
-		Query json.RawMessage `json:"query"`
+		Name    string          `json:"name"`
+		Query   json.RawMessage `json:"query"`
+		Display json.RawMessage `json:"display"`
 	}
 	if json.Unmarshal(raw, &present) != nil {
 		return errors.New("invalid metric chart settings")
@@ -189,7 +190,10 @@ func validatePanoramaMetricChartJSON(raw []byte, update bool) error {
 	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsRune(name, 0) {
 		return errors.New("metric chart name is required and can contain up to 120 characters")
 	}
-	return validatePanoramaMetricQueryJSON(present.Query)
+	if err := validatePanoramaMetricQueryJSON(present.Query); err != nil {
+		return err
+	}
+	return validateMetricChartDisplayJSON(present.Display)
 }
 
 const maxPanoramaMetricDimensions = 4

@@ -129,7 +129,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 		Dimensions: []store.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "memberId"}},
 		Measures:   []store.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "团队实时计划", Query: query})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "团队实时计划", Query: query})
 	must(t, err)
 	assertBucket := func(result store.PanoramaMetricResult, projectID, memberID string, rows int64, total string) {
 		t.Helper()
@@ -178,7 +178,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	private.TeamIDs = []string{privateTeam.ID}
 	_, err = repo.QueryPanoramaMetrics(ctx, analyst, view.ID, private)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
-	privateChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "私有团队图表", Query: private})
+	privateChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "私有团队图表", Query: private})
 	must(t, err)
 	projected, err := repo.PanoramaMetricChart(ctx, analyst, view.ID, privateChart.ID)
 	must(t, err)

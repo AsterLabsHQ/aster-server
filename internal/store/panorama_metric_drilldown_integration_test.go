@@ -241,7 +241,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
 
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.PanoramaMetricChartInput{Name: "多维发布检查", Query: input})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "多维发布检查", Query: input})
 	must(t, err)
 	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
@@ -262,7 +262,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	assertItems(page.Items, nil)
 	_, err = repo.SetProjectMember(ctx, owner, second.ID, reader.MemberID, "viewer")
 	must(t, err)
-	updated, err := repo.UpdatePanoramaMetricChart(ctx, owner, view.ID, chart.ID, store.PanoramaMetricChartInput{
+	updated, err := repo.UpdatePanoramaMetricChart(ctx, owner, view.ID, chart.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"},
 		Name: "多维发布检查已修改", Query: input, Revision: saved.ChartRevision,
 	})
 	must(t, err)

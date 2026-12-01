@@ -99,7 +99,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_formula")
 	}
 
-	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.PanoramaMetricChartInput{Name: "跨项目完成率", Query: input})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, owner, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "跨项目完成率", Query: input})
 	must(t, err)
 	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)

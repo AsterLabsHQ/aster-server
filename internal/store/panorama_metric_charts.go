@@ -12,21 +12,36 @@ import (
 
 const maxPanoramaMetricCharts = 50
 
-type PanoramaMetricChartInput struct {
+const metricChartPanoramaViewOwner = "panorama_view"
+
+type MetricChartOwner struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+type MetricChartInput struct {
 	Name     string                   `json:"name"`
 	Query    PanoramaMetricQueryInput `json:"query"`
+	Display  MetricChartDisplay       `json:"display"`
 	Revision int64                    `json:"revision,omitempty"`
 }
 
-type PanoramaMetricChart struct {
+type MetricChart struct {
 	ID        string                    `json:"id"`
 	Name      string                    `json:"name"`
+	Owner     MetricChartOwner          `json:"owner"`
 	Revision  int64                     `json:"revision"`
 	Query     *PanoramaMetricQueryInput `json:"query,omitempty"`
+	Display   *MetricChartDisplay       `json:"display,omitempty"`
 	Available bool                      `json:"available"`
 }
 
-func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewID string) ([]PanoramaMetricChart, error) {
+// ValidMetricChartID reports whether id is a canonical UUIDv7 chart identifier.
+func ValidMetricChartID(id string) bool {
+	return validSystemID(id)
+}
+
+func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewID string) ([]MetricChart, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
@@ -54,26 +69,26 @@ func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewI
 	return charts, tx.Commit()
 }
 
-func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string) (PanoramaMetricChart, error) {
+func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string) (MetricChart, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	defer tx.Rollback()
 	view, err := findPanoramaView(ctx, tx, actor, viewID)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	chart, err := findPanoramaMetricChart(ctx, tx, actor.TenantID, view.ID, chartID)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, false)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	if err := projectPanoramaMetricChart(ctx, tx, actor, view, sources, &chart); err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	return chart, tx.Commit()
 }
@@ -92,8 +107,15 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
+	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
+	if err != nil {
+		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
+	}
 	result, err := queryPanoramaMetrics(ctx, tx, actor, view, *chart.Query)
 	if err != nil {
+		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
+	}
+	if err := applyMetricChartDisplay(display, &result); err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}
 	result.ChartRevision = chart.Revision
@@ -105,76 +127,85 @@ func panoramaMetricChartQueryError(err error) error {
 	if errors.As(err, &problem) {
 		switch problem.Code {
 		case "invalid_panorama_metric_query", "invalid_panorama_metric_formula", "invalid_panorama_metric_date_range",
-			"invalid_panorama_metric_actual_date_range", "invalid_panorama_view_column", "invalid_record_filter":
-			return conflict("panorama_metric_chart_unavailable", "全景图表的部分查询配置已不可用")
+			"invalid_panorama_metric_actual_date_range", "invalid_panorama_view_column", "invalid_record_filter", "invalid_metric_chart_display":
+			return conflict("metric_chart_unavailable", "全景图表的部分查询配置已不可用")
 		}
 	}
 	return err
 }
 
-func (s *Store) CreatePanoramaMetricChart(ctx context.Context, actor Principal, viewID string, input PanoramaMetricChartInput) (PanoramaMetricChart, error) {
+func (s *Store) CreatePanoramaMetricChart(ctx context.Context, actor Principal, viewID string, input MetricChartInput) (MetricChart, error) {
 	if input.Revision != 0 {
-		return PanoramaMetricChart{}, invalid("invalid_panorama_metric_chart", "新建图表时请省略修订号")
+		return MetricChart{}, invalid("invalid_metric_chart", "新建图表时请省略修订号")
 	}
 	return s.savePanoramaMetricChart(ctx, actor, viewID, "", input)
 }
 
 func (s *Store) UpdatePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
-	input PanoramaMetricChartInput,
-) (PanoramaMetricChart, error) {
-	if !configIdentifier.MatchString(chartID) || input.Revision < 1 {
-		return PanoramaMetricChart{}, invalid("invalid_panorama_metric_chart", "请选择有效的全景图表和当前修订号")
+	input MetricChartInput,
+) (MetricChart, error) {
+	if !ValidMetricChartID(chartID) || input.Revision < 1 {
+		return MetricChart{}, invalid("invalid_metric_chart", "请选择有效的全景图表和当前修订号")
 	}
 	return s.savePanoramaMetricChart(ctx, actor, viewID, chartID, input)
 }
 
 func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
-	input PanoramaMetricChartInput,
-) (PanoramaMetricChart, error) {
+	input MetricChartInput,
+) (MetricChart, error) {
 	if actor.IsApplication() {
-		return PanoramaMetricChart{}, applicationOperationForbidden()
+		return MetricChart{}, applicationOperationForbidden()
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	if !configText(input.Name, 120) {
-		return PanoramaMetricChart{}, invalid("invalid_panorama_metric_chart", "图表名称须为 1 至 120 字")
+		return MetricChart{}, invalid("invalid_metric_chart", "图表名称须为 1 至 120 字")
 	}
 	query, err := normalizePanoramaMetricQuery(input.Query)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
+	}
+	display, err := normalizeMetricChartDisplay(input.Display, query)
+	if err != nil {
+		return MetricChart{}, err
 	}
 	definition, err := encodePanoramaMetricChartQuery(query)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
+	}
+	presentation, err := json.Marshal(display)
+	if err != nil {
+		return MetricChart{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	defer tx.Rollback()
 	view, err := lockPanoramaMetricChartView(ctx, tx, actor, viewID, true)
 	if err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
-	chart := PanoramaMetricChart{ID: chartID, Name: input.Name, Query: &query, Available: true}
-	var before PanoramaMetricChart
+	chart := MetricChart{ID: chartID, Name: input.Name, Query: &query, Display: &display, Available: true,
+		Owner: MetricChartOwner{Kind: metricChartPanoramaViewOwner, ID: view.ID}}
+	var before MetricChart
 	if chartID != "" {
 		before, err = findPanoramaMetricChart(ctx, tx, actor.TenantID, view.ID, chartID)
 		if err != nil {
-			return PanoramaMetricChart{}, err
+			return MetricChart{}, err
 		}
 		if before.Revision != input.Revision {
-			return PanoramaMetricChart{}, stalePanoramaMetricChartRevision()
+			return MetricChart{}, stalePanoramaMetricChartRevision()
 		}
 	}
 	if err := validatePanoramaMetricQuery(ctx, tx, actor, view, query); err != nil {
-		return PanoramaMetricChart{}, err
+		return MetricChart{}, err
 	}
 	if chartID == "" {
-		if err := insertPanoramaMetricChart(ctx, tx, actor, view, &chart, definition); err != nil {
-			return PanoramaMetricChart{}, err
+		if err := insertPanoramaMetricChart(ctx, tx, actor, view, &chart, definition, presentation); err != nil {
+			return MetricChart{}, err
 		}
-	} else if err := updatePanoramaMetricChart(ctx, tx, actor, view, before, &chart, definition); err != nil {
-		return PanoramaMetricChart{}, err
+	} else if err := updatePanoramaMetricChart(ctx, tx, actor, view, before, &chart, definition, presentation); err != nil {
+		return MetricChart{}, err
 	}
 	return chart, tx.Commit()
 }
@@ -182,17 +213,19 @@ func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, vi
 // The caller holds the view write scope while checking and adding an active chart.
 func checkPanoramaMetricChartCapacity(ctx context.Context, tx *sql.Tx, tenantID, viewID string) error {
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM panorama_metric_charts
-		WHERE (tenant_id,view_id)=($1,$2) AND deleted_at IS NULL`, tenantID, viewID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM metric_charts WHERE `+panoramaMetricChartScope+`
+		AND deleted_at IS NULL`, tenantID, viewID).Scan(&count); err != nil {
 		return err
 	}
 	if count >= maxPanoramaMetricCharts {
-		return conflict("panorama_metric_chart_limit", "每个全景视图最多保存 50 张指标图表")
+		return conflict("metric_chart_limit", "每个全景视图最多保存 50 张指标图表")
 	}
 	return nil
 }
 
-func insertPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart *PanoramaMetricChart, definition []byte) error {
+func insertPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart *MetricChart,
+	definition, presentation []byte,
+) error {
 	if err := checkPanoramaMetricChartCapacity(ctx, tx, actor.TenantID, view.ID); err != nil {
 		return err
 	}
@@ -201,15 +234,16 @@ func insertPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal,
 		return err
 	}
 	chart.ID, chart.Revision = id, 1
-	if _, err := tx.ExecContext(ctx, `INSERT INTO panorama_metric_charts (tenant_id,view_id,id,name,revision,definition)
-		VALUES ($1,$2,$3,$4,$5,$6)`, actor.TenantID, view.ID, chart.ID, chart.Name, chart.Revision, string(definition)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO metric_charts (tenant_id,panorama_view_id,id,owner_kind,name,revision,query_definition,display)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, actor.TenantID, view.ID, chart.ID, chart.Owner.Kind, chart.Name, chart.Revision,
+		string(definition), string(presentation)); err != nil {
 		return err
 	}
-	return appendPanoramaMetricChartEvent(ctx, tx, actor, view, *chart, "space.panorama_metric_chart_created")
+	return appendPanoramaMetricChartEvent(ctx, tx, actor, view, *chart, "space.metric_chart_created")
 }
 
-func updatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, before PanoramaMetricChart,
-	chart *PanoramaMetricChart, definition []byte,
+func updatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, before MetricChart,
+	chart *MetricChart, definition, presentation []byte,
 ) error {
 	chart.Revision = before.Revision
 	previous, err := normalizePanoramaMetricQuery(*before.Query)
@@ -218,28 +252,32 @@ func updatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal,
 		if err != nil {
 			return err
 		}
-		if before.Name == chart.Name && bytes.Equal(encoded, definition) {
+		previousDisplay, err := json.Marshal(before.Display)
+		if err != nil {
+			return err
+		}
+		if before.Name == chart.Name && bytes.Equal(encoded, definition) && bytes.Equal(previousDisplay, presentation) {
 			return nil
 		}
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE panorama_metric_charts SET name=$5,definition=$6,revision=revision+1
-		WHERE (tenant_id,view_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
-		actor.TenantID, view.ID, chart.ID, before.Revision, chart.Name, string(definition)).Scan(&chart.Revision)
+	err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$5,query_definition=$6,display=$7,revision=revision+1
+		WHERE `+panoramaMetricChartScope+` AND (id,revision)=($3,$4) AND deleted_at IS NULL RETURNING revision`,
+		actor.TenantID, view.ID, chart.ID, before.Revision, chart.Name, string(definition), string(presentation)).Scan(&chart.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return stalePanoramaMetricChartRevision()
 	}
 	if err != nil {
 		return err
 	}
-	return appendPanoramaMetricChartEvent(ctx, tx, actor, view, *chart, "space.panorama_metric_chart_updated")
+	return appendPanoramaMetricChartEvent(ctx, tx, actor, view, *chart, "space.metric_chart_updated")
 }
 
 func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string, revision int64) error {
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
 	}
-	if !configIdentifier.MatchString(chartID) || revision < 1 {
-		return invalid("invalid_panorama_metric_chart", "请选择有效的全景图表和当前修订号")
+	if !ValidMetricChartID(chartID) || revision < 1 {
+		return invalid("invalid_metric_chart", "请选择有效的全景图表和当前修订号")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -257,8 +295,8 @@ func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, 
 	if chart.Revision != revision {
 		return stalePanoramaMetricChartRevision()
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE panorama_metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
-		WHERE (tenant_id,view_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
+	err = tx.QueryRowContext(ctx, `UPDATE metric_charts SET deleted_at=clock_timestamp(),deleted_by_member_id=$5,revision=revision+1
+		WHERE `+panoramaMetricChartScope+` AND (id,revision)=($3,$4) AND deleted_at IS NULL RETURNING revision`,
 		actor.TenantID, view.ID, chart.ID, revision, actor.MemberID).Scan(&chart.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return stalePanoramaMetricChartRevision()
@@ -266,7 +304,7 @@ func (s *Store) DeletePanoramaMetricChart(ctx context.Context, actor Principal, 
 	if err != nil {
 		return err
 	}
-	if err := appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "space.panorama_metric_chart_deleted"); err != nil {
+	if err := appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "space.metric_chart_deleted"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -314,35 +352,49 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 	return view, nil
 }
 
-const panoramaMetricChartSelect = `SELECT id,name,revision,definition FROM panorama_metric_charts
-	WHERE (tenant_id,view_id)=($1,$2) AND deleted_at IS NULL`
+const panoramaMetricChartScope = `(tenant_id,panorama_view_id)=($1,$2) AND owner_kind='` + metricChartPanoramaViewOwner + `'`
 
-func findPanoramaMetricChart(ctx context.Context, tx *sql.Tx, tenantID, viewID, chartID string) (PanoramaMetricChart, error) {
+const panoramaMetricChartSelect = `SELECT id,name,owner_kind,panorama_view_id,revision,query_definition,display FROM metric_charts
+	WHERE ` + panoramaMetricChartScope + ` AND deleted_at IS NULL`
+
+func findPanoramaMetricChart(ctx context.Context, tx *sql.Tx, tenantID, viewID, chartID string) (MetricChart, error) {
+	if !ValidMetricChartID(chartID) {
+		return MetricChart{}, invalid("invalid_metric_chart", "请选择有效的全景图表")
+	}
 	chart, err := scanPanoramaMetricChart(tx.QueryRowContext(ctx, panoramaMetricChartSelect+` AND id=$3`, tenantID, viewID, chartID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return PanoramaMetricChart{}, missing("panorama_metric_chart_not_found", "全景图表不存在或无法访问")
+		return MetricChart{}, missing("metric_chart_not_found", "全景图表不存在或无法访问")
 	}
 	return chart, err
 }
 
-func scanPanoramaMetricChart(row scanner) (PanoramaMetricChart, error) {
-	var chart PanoramaMetricChart
-	var raw []byte
-	if err := row.Scan(&chart.ID, &chart.Name, &chart.Revision, &raw); err != nil {
-		return PanoramaMetricChart{}, err
+func scanPanoramaMetricChart(row scanner) (MetricChart, error) {
+	var chart MetricChart
+	var definition, presentation []byte
+	if err := row.Scan(&chart.ID, &chart.Name, &chart.Owner.Kind, &chart.Owner.ID, &chart.Revision, &definition, &presentation); err != nil {
+		return MetricChart{}, err
 	}
 	var query PanoramaMetricQueryInput
-	if err := json.Unmarshal(raw, &query); err != nil {
-		return PanoramaMetricChart{}, err
+	if err := json.Unmarshal(definition, &query); err != nil {
+		return MetricChart{}, err
+	}
+	var display MetricChartDisplay
+	if err := json.Unmarshal(presentation, &display); err != nil {
+		return MetricChart{}, err
 	}
 	chart.Query = &query
+	chart.Display = &display
 	return chart, nil
 }
 
 func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView,
-	sources []panoramaQuerySource, chart *PanoramaMetricChart,
+	sources []panoramaQuerySource, chart *MetricChart,
 ) error {
 	query, err := normalizePanoramaMetricQuery(*chart.Query)
+	var display MetricChartDisplay
+	if err == nil {
+		display, err = normalizeMetricChartDisplay(*chart.Display, query)
+	}
 	if err == nil {
 		_, _, err = resolvePanoramaMetricColumns(query, panoramaMetricKinds(view, sources, query))
 	}
@@ -355,11 +407,13 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 		}
 	}
 	chart.Available = err == nil
-	if !chart.Available || !view.CanEdit {
-		chart.Query = nil
-		return nil
+	chart.Display, chart.Query = nil, nil
+	if chart.Available {
+		chart.Display = &display
+		if view.CanEdit {
+			chart.Query = &query
+		}
 	}
-	chart.Query = &query
 	return nil
 }
 
@@ -369,20 +423,20 @@ func encodePanoramaMetricChartQuery(query PanoramaMetricQueryInput) ([]byte, err
 		return nil, err
 	}
 	if len(definition) > maxProjectDefinitionBytes {
-		return nil, invalid("invalid_panorama_metric_chart", "单个全景图表配置最多 1 MiB")
+		return nil, invalid("invalid_metric_chart", "单个全景图表配置最多 1 MiB")
 	}
 	return definition, nil
 }
 
 func stalePanoramaMetricChartRevision() error {
-	return conflict("stale_panorama_metric_chart_revision", "全景图表已变更，请刷新后再编辑")
+	return conflict("stale_metric_chart_revision", "全景图表已变更，请刷新后再编辑")
 }
 
-func appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart PanoramaMetricChart, eventType string) error {
+func appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart, eventType string) error {
 	if view.Visibility != "shared" {
 		return nil
 	}
-	resource := eventResource{Type: "panorama_metric_chart", ID: chart.ID, Revision: chart.Revision}
-	data := map[string]any{"chartId": chart.ID, "viewId": view.ID, "revision": chart.Revision}
+	resource := eventResource{Type: "metric_chart", ID: chart.ID, Revision: chart.Revision}
+	data := map[string]any{"chartId": chart.ID, "ownerKind": chart.Owner.Kind, "ownerId": chart.Owner.ID, "revision": chart.Revision}
 	return appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, resource, time.Now().UTC(), data, data)
 }

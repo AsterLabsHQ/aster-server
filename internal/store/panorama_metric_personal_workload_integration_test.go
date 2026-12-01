@@ -92,7 +92,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 		Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"},
 			{ID: "raw", Operation: "sum", ColumnID: "estimatedMinutes"}, {ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "按节点和任务日期分摊", Query: query})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "按节点和任务日期分摊", Query: query})
 	must(t, err)
 	assertBucket := func(result store.PanoramaMetricResult, memberID string, count int64, total, window string) {
 		t.Helper()

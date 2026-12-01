@@ -145,7 +145,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("restricted node exposed a metric group: %+v", groups)
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "节点工时", Query: grouped})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点工时", Query: grouped})
 	must(t, err)
 	stored, err := repo.PanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
@@ -264,7 +264,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	}
 	window := store.PanoramaMetricQueryInput{Object: "node", Measures: allocationMeasures,
 		DateRange: &store.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-09"}}
-	allocationChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "节点区间计划投入", Query: window})
+	allocationChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点区间计划投入", Query: window})
 	must(t, err)
 	assertAllocated(query(reader, window), "117", "8", "2")
 	allocationDrill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: allocationChart.Revision,

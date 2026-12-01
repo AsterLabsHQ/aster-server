@@ -115,7 +115,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 			{ID: "window", Operation: "sum", ColumnID: "allocatedMinutes"}},
 		DateRange: &store.PanoramaMetricDateRange{StartDate: "2026-12-07", EndDate: "2026-12-08"},
 	}
-	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.PanoramaMetricChartInput{Name: "本人节点投入", Query: query})
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "本人节点投入", Query: query})
 	must(t, err)
 	assertChart := func(actor store.Principal, rows int64, raw, window string) {
 		t.Helper()

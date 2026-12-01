@@ -158,8 +158,8 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 	data := &panoramaMetricDrilldownHTTPStore{}
 	server := testServer(t, data)
 	const metrics = testPanoramaMetricView + "/metrics:query"
-	const charts = testPanoramaMetricView + "/metric-charts"
-	const chart = charts + "/rollup"
+	const charts = testPanoramaMetricView + "/charts"
+	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const drillInput = `{"keys":[],"measureId":"count","viewRevision":7`
 	const selectedIDs = `["` + testPlanningTeamID + `","` + testOtherPlanningTeamID + `"]`
@@ -169,7 +169,7 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 		body := strings.Replace(query, selectedIDs, bad, 1)
 		for _, request := range []struct{ path, body string }{
 			{metrics, body},
-			{charts, `{"name":"Selected team","query":` + body + `}`},
+			{charts, `{"name":"Selected team","display":{"type":"table"},"query":` + body + `}`},
 			{drill, drillInput + `,"query":` + body + `}`},
 		} {
 			r := sendPanoramaMetricRequest(t, server, http.MethodPost, request.path, request.body, testToken, http.StatusBadRequest)
@@ -203,7 +203,7 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 			t.Fatalf("team workload lost specified team IDs: %+v", data.adHoc)
 		}
 	}
-	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Selected team","query":`+query+`}`, testToken, http.StatusCreated)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Selected team","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)
 	if !strings.Contains(created.Body.String(), `"teamIds":`+selectedIDs) {
 		t.Fatalf("saved workload chart lost its team selector: %s", created.Body)
 	}
@@ -214,7 +214,7 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 	data.chart.Revision = 5
 	sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":drilldown", drillInput+`,"chartRevision":5}`, testToken, http.StatusOK)
 	legacy := strings.Replace(query, `,"teamIds":`+selectedIDs, "", 1)
-	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"All eligible members","revision":5,"query":`+legacy+`}`, testToken, http.StatusOK)
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"All eligible members","revision":5,"display":{"type":"table"},"query":`+legacy+`}`, testToken, http.StatusOK)
 	if data.chart.Query == nil || data.chart.Query.TeamIDs != nil || strings.Contains(updated.Body.String(), `"teamIds"`) {
 		t.Fatalf("replacing a chart query did not clear its selector: %s", updated.Body)
 	}
