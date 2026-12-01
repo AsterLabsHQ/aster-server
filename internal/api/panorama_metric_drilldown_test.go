@@ -42,7 +42,7 @@ func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *stor
 		return store.PanoramaMetricDrilldownPage{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	item := store.PanoramaMetricDrilldownItem{
-		PanoramaViewItem: store.PanoramaViewItem{Project: store.Project{ID: "project-a"}, TypeName: "Issue"},
+		PanoramaViewItem: store.PanoramaViewItem{Project: &store.Project{ID: "project-a"}, TypeName: "Issue"},
 		Contribution:     "9007199254740993.01",
 	}
 	if input.MeasureID == "ratio" {

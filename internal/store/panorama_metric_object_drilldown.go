@@ -173,12 +173,13 @@ func (plan panoramaMetricPlan) projectDrilldownObject(object panoramaMetricObjec
 	if plan.input.Object == panoramaMetricObjectSubtask || plan.input.Object == panoramaMetricObjectSubtaskContributor || panoramaMetricIsWorkItemWorkload(plan.input.Object) {
 		id = object.RecordID
 	}
+	item := source.metricDrilldownViewItem()
+	item.TypeName = object.RecordTypeName
+	item.Record = RecordQueryItem{ID: object.RecordID, TypeID: object.RecordTypeID, Title: object.RecordTitle,
+		Status: object.RecordStatus, Revision: object.RecordRevision, CreatedAt: object.RecordCreatedAt,
+		Values: map[string]json.RawMessage{}, AssigneeIDs: []string{}}
 	return PanoramaMetricDrilldownItem{
-		PanoramaViewItem: PanoramaViewItem{Project: source.project, SpaceName: source.spaceName, TypeName: object.RecordTypeName,
-			Record: RecordQueryItem{ID: object.RecordID, TypeID: object.RecordTypeID, Title: object.RecordTitle,
-				Status: object.RecordStatus, Revision: object.RecordRevision, CreatedAt: object.RecordCreatedAt,
-				Values: map[string]json.RawMessage{}, AssigneeIDs: []string{}},
-		},
+		PanoramaViewItem: item,
 		Object: &PanoramaMetricObjectItem{Kind: plan.input.Object, ID: id, ParentRecordID: object.ParentRecordID,
 			Name: object.Name, Status: object.Status, EstimatedMinutes: object.EstimateMinutes,
 			PlannedStartDate: object.PlannedStartDate, PlannedDueDate: object.PlannedDueDate, AllocatedMinutes: object.AllocatedMinutes,

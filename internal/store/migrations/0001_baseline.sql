@@ -562,6 +562,10 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.view_updated', 'project_view'),
         ('project.view_deleted', 'project_view'),
         ('project.view_restored', 'project_view'),
+        ('project.metric_chart_created', 'metric_chart'),
+        ('project.metric_chart_updated', 'metric_chart'),
+        ('project.metric_chart_deleted', 'metric_chart'),
+        ('project.metric_chart_restored', 'metric_chart'),
         ('automation.template_activated', 'automation_rule'),
         ('automation.rule_created', 'automation_rule'),
         ('automation.rule_updated', 'automation_rule'),
@@ -2451,6 +2455,8 @@ CREATE TABLE metric_charts (
     id uuid NOT NULL,
     owner_kind text NOT NULL,
     panorama_view_id text,
+    project_id text,
+    project_view_id text,
     name text NOT NULL,
     revision bigint NOT NULL,
     query_definition jsonb NOT NULL,
@@ -2460,7 +2466,10 @@ CREATE TABLE metric_charts (
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT metric_charts_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
-    CONSTRAINT metric_charts_owner_check CHECK (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL),
+    CONSTRAINT metric_charts_owner_check CHECK (
+        (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL AND project_id IS NULL AND project_view_id IS NULL)
+        OR (owner_kind = 'project_view' AND panorama_view_id IS NULL AND project_id IS NOT NULL AND project_view_id IS NOT NULL)
+    ),
     CONSTRAINT metric_charts_deleted_actor_requires_time CHECK (deleted_at IS NOT NULL OR deleted_by_member_id IS NULL),
     CONSTRAINT metric_charts_timestamp_order CHECK (updated_at >= created_at),
     CONSTRAINT metric_charts_query_check CHECK (jsonb_typeof(query_definition) = 'object'),
@@ -4590,6 +4599,14 @@ CREATE INDEX metric_charts_active_panorama ON metric_charts (tenant_id, panorama
 CREATE INDEX metric_charts_deleted_panorama ON metric_charts (tenant_id, panorama_view_id, deleted_at DESC, id DESC)
     WHERE owner_kind = 'panorama_view' AND deleted_at IS NOT NULL;
 
+CREATE INDEX metric_charts_by_project_view ON metric_charts (tenant_id, project_id, project_view_id);
+
+CREATE INDEX metric_charts_active_project_view ON metric_charts (tenant_id, project_id, project_view_id, name COLLATE "C", id)
+    WHERE owner_kind = 'project_view' AND deleted_at IS NULL;
+
+CREATE INDEX metric_charts_deleted_project_view ON metric_charts (tenant_id, project_id, project_view_id, deleted_at DESC, id DESC)
+    WHERE owner_kind = 'project_view' AND deleted_at IS NOT NULL;
+
 CREATE INDEX panorama_view_group_grants_by_group ON panorama_view_group_grants USING btree (tenant_id, group_id, view_id);
 
 CREATE INDEX panorama_view_member_grants_by_member ON panorama_view_member_grants USING btree (tenant_id, member_id, view_id);
@@ -5144,6 +5161,10 @@ ALTER TABLE ONLY metric_charts
 
 ALTER TABLE ONLY metric_charts
     ADD CONSTRAINT metric_charts_panorama_view_fk FOREIGN KEY (tenant_id, panorama_view_id) REFERENCES panorama_views(tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_project_view_fk FOREIGN KEY (tenant_id, project_id, project_view_id)
+        REFERENCES project_views(tenant_id, project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY panorama_views
     ADD CONSTRAINT panorama_view_deleted_actor_fk FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id);

@@ -145,8 +145,7 @@ func queryPanoramaMetricObjectParents(ctx context.Context, tx *sql.Tx, source pa
 	search string, remaining int,
 ) ([]panoramaMetricObjectRow, error) {
 	query := newPanoramaCandidateQuery(source, 0)
-	input := RecordQueryInput{Search: search, TypeIDs: []string{source.source.TypeID}, Filter: source.source.Filter}
-	if err := query.addCriteria(ctx, source.access, input, SavedView{}); err != nil {
+	if err := source.addRecordCriteria(ctx, query, RecordQueryInput{Search: search}); err != nil {
 		return nil, err
 	}
 	statement := `SELECT r.id, r.title, r.status, r.revision, r.created_at FROM records r WHERE ` +

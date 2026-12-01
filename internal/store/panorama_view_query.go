@@ -23,7 +23,8 @@ type PanoramaViewQueryInput struct {
 }
 
 type PanoramaViewItem struct {
-	Project        Project           `json:"project"`
+	Project        *Project          `json:"project,omitempty"`
+	ProjectID      string            `json:"projectId,omitempty"`
 	SpaceName      string            `json:"spaceName"`
 	TypeName       string            `json:"typeName"`
 	StatusName     string            `json:"statusName,omitempty"`
@@ -43,6 +44,7 @@ type panoramaQuerySource struct {
 	source               PanoramaViewSource
 	access               recordAccess
 	fixedViewID          string
+	projectViewCriteria  *projectViewMetricCriteria
 	project              Project
 	spaceName            string
 	typeName             string
@@ -154,7 +156,7 @@ func (s *Store) QueryPanoramaView(ctx context.Context, actor Principal, viewID s
 	}
 	for _, row := range candidates {
 		source := sources[row.source]
-		page.Items = append(page.Items, PanoramaViewItem{Project: source.project, SpaceName: source.spaceName,
+		page.Items = append(page.Items, PanoramaViewItem{Project: &source.project, SpaceName: source.spaceName,
 			TypeName: source.typeName, StatusName: row.statusName, StatusCategory: row.statusCategory,
 			GroupValue: row.groupValue, Record: row.RecordQueryItem, DisplayValues: row.displayValues})
 	}
@@ -207,6 +209,19 @@ func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recor
 			(r.tenant_id, `+query.bind(source.fixedViewID)+`, r.project_id, r.id))`)
 	}
 	return query
+}
+
+// Record metrics and object parents must start from the same authorized source.
+func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *recordQueryStatement, input RecordQueryInput) error {
+	input.TypeIDs, input.Filter = []string{source.source.TypeID}, source.source.Filter
+	if criteria := source.projectViewCriteria; criteria != nil {
+		if criteria.formulaIDs != nil {
+			query.predicates = append(query.predicates, "r.id = ANY("+query.bind(*criteria.formulaIDs)+"::uuid[])")
+			return nil
+		}
+		return query.addCriteria(ctx, source.access, input, criteria.view)
+	}
+	return query.addCriteria(ctx, source.access, input, SavedView{})
 }
 
 func queryPanoramaCandidates(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource, input RecordQueryInput,

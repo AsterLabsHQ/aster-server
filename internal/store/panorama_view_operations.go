@@ -213,19 +213,12 @@ func panoramaMappedCandidates(ctx context.Context, source panoramaQuerySource, i
 	ids []string, columns map[string]panoramaOperationColumn, argOffset int,
 ) (string, []any, error) {
 	query := newPanoramaCandidateQuery(source, argOffset)
-	input.TypeIDs, input.Filter = []string{source.source.TypeID}, source.source.Filter
-	if err := query.addCriteria(ctx, source.access, input, SavedView{}); err != nil {
+	if err := source.addRecordCriteria(ctx, query, input); err != nil {
 		return "", nil, err
 	}
 	relation := "FROM records r"
 	if len(ids) > 0 {
-		fields := indexBy(source.mappings, func(mapping panoramaQueryColumn) string { return mapping.id })
-		values := make([]string, 0, len(ids))
-		for _, id := range ids {
-			column, field := columns[id], fields[id].field
-			values = append(values, panoramaColumnValue(column, field, query.bind)+" AS "+column.alias)
-		}
-		relation += " CROSS JOIN LATERAL (SELECT " + strings.Join(values, ", ") + ") AS mapped"
+		relation += " CROSS JOIN LATERAL (" + panoramaMappedRecordColumns(source, ids, columns, query.bind) + ") AS mapped"
 	}
 	if filter != nil {
 		predicate, err := panoramaOperationFilter(*filter, columns, query.bind)
@@ -235,6 +228,18 @@ func panoramaMappedCandidates(ctx context.Context, source panoramaQuerySource, i
 		query.predicates = append(query.predicates, predicate)
 	}
 	return relation + " WHERE " + strings.Join(query.predicates, " AND "), query.args, nil
+}
+
+func panoramaMappedRecordColumns(source panoramaQuerySource, ids []string, columns map[string]panoramaOperationColumn,
+	bind func(any) string,
+) string {
+	fields := indexBy(source.mappings, func(mapping panoramaQueryColumn) string { return mapping.id })
+	values := make([]string, 0, len(ids))
+	for _, id := range ids {
+		column, field := columns[id], fields[id].field
+		values = append(values, panoramaColumnValue(column, field, bind)+" AS "+column.alias)
+	}
+	return "SELECT " + strings.Join(values, ", ")
 }
 
 func panoramaColumnValue(column panoramaOperationColumn, field Field, bind func(any) string) string {

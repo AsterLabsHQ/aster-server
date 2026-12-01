@@ -189,6 +189,8 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 
 共享全景图表新增、修改、移入回收站和恢复时写入内部 `space.metric_chart_created`、`space.metric_chart_updated`、`space.metric_chart_deleted` 和 `space.metric_chart_restored`。资源类型为 `metric_chart`，数据包含 `chartId`、`ownerKind`、`ownerId` 和本次变更后的图表 `revision`。当前图表的 `ownerKind` 为 `panorama_view`。图表变更与审计及 outbox 同事务提交。图表的查询配置、显示配置和结果通过各自的授权接口读取。
 
+共享项目视图图表的相同操作写入内部 `project.metric_chart_created`、`project.metric_chart_updated`、`project.metric_chart_deleted` 和 `project.metric_chart_restored`。事件的项目范围与图表归属项目相同，`ownerKind` 为 `project_view`。个人视图的图表变更不会进入共享项目审计和 outbox。
+
 `space.project_template_published` 记录模板所属空间发布的不可变版本。资源为 `project_template`，数据包含 `templateId`、`spaceId`、`templateRevision` 和 `draftRevision`。空间管理员凭模板所属空间的权限发布。采集来源由模板版本记录，来源元数据受项目权限保护。模板版本、空间审计和 outbox 同事务提交。
 
 `space.project_template_deleted` 和 `space.project_template_restored` 记录空间范围内的项目模板删除与恢复。资源为 `project_template_lifecycle`，数据包含 `templateId` 和 `lifecycleRevision`。生命周期修订独立于草稿和发布修订。空间审计和内部 outbox 随模板状态同事务写入，管理员可在空间配置审计中按事件类型和资源查询。客户项目订阅仍使用公开项目事件目录。

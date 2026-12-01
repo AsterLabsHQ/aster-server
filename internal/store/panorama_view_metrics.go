@@ -56,10 +56,11 @@ type PanoramaMetricMeasure struct {
 }
 
 type PanoramaMetricResult struct {
-	ViewRevision  int64                   `json:"viewRevision"`
-	ChartRevision int64                   `json:"chartRevision,omitempty"`
-	Buckets       []PanoramaMetricBucket  `json:"buckets"`
-	Pivot         *MetricChartPivotResult `json:"pivot,omitempty"`
+	ViewRevision       int64                   `json:"viewRevision"`
+	ChartRevision      int64                   `json:"chartRevision,omitempty"`
+	Buckets            []PanoramaMetricBucket  `json:"buckets"`
+	Pivot              *MetricChartPivotResult `json:"pivot,omitempty"`
+	PermissionFiltered bool                    `json:"permissionFiltered,omitempty"`
 }
 
 type PanoramaMetricBucket struct {
@@ -354,11 +355,26 @@ type panoramaMetricPlan struct {
 	formulas              []panoramaMetricFormulaStep
 	teamMembers           panoramaWorkloadTeamScope
 	teamRosterFingerprint string
+	permissionFiltered    bool
+	projectViewState      string
 }
 
 func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput,
 	includeProject bool,
 ) (panoramaMetricPlan, error) {
+	plan, err := newPanoramaMetricPlan(input)
+	if err != nil {
+		return panoramaMetricPlan{}, err
+	}
+	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, includeProject)
+	if err != nil {
+		return panoramaMetricPlan{}, err
+	}
+	err = plan.resolveSources(ctx, tx, actor, view.SpaceID, sources, panoramaMetricKinds(view, sources, plan.input))
+	return plan, err
+}
+
+func newPanoramaMetricPlan(input PanoramaMetricQueryInput) (panoramaMetricPlan, error) {
 	input, err := normalizePanoramaMetricQueryShape(input)
 	if err != nil {
 		return panoramaMetricPlan{}, err
@@ -371,37 +387,40 @@ func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, includeProject)
-	if err != nil {
-		return panoramaMetricPlan{}, err
-	}
-	ids, columns, err := resolvePanoramaMetricColumns(input, panoramaMetricKinds(view, sources, input))
-	if err != nil {
-		return panoramaMetricPlan{}, err
-	}
-	plan := panoramaMetricPlan{input: input, sources: sources, columnIDs: ids, columns: columns, formulas: formulas}
-	if len(input.TeamIDs) != 0 {
-		projectIDs := make([]string, 0, len(sources))
-		for _, source := range sources {
-			projectIDs = append(projectIDs, source.access.projectID)
-		}
-		slices.Sort(projectIDs)
-		plan.teamMembers, plan.teamRosterFingerprint, err = resolvePanoramaPlanningTeamMembers(ctx, tx, actor, view.SpaceID,
-			slices.Compact(projectIDs), input.TeamIDs)
-		if err != nil {
-			return panoramaMetricPlan{}, err
-		}
-		if plan.teamMembers == nil {
-			// An explicit selection must never fall back to the unfiltered scope.
-			plan.teamMembers = make(panoramaWorkloadTeamScope)
-		}
-	}
+	plan := panoramaMetricPlan{input: input, formulas: formulas}
 	for _, measure := range input.Measures {
 		if measure.Formula == nil {
 			plan.baseMeasures = append(plan.baseMeasures, measure)
 		}
 	}
 	return plan, nil
+}
+
+func (plan *panoramaMetricPlan) resolveSources(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string,
+	sources []panoramaQuerySource, kinds map[string]string,
+) error {
+	ids, columns, err := resolvePanoramaMetricColumns(plan.input, kinds)
+	if err != nil {
+		return err
+	}
+	plan.sources, plan.columnIDs, plan.columns = sources, ids, columns
+	if len(plan.input.TeamIDs) != 0 {
+		projectIDs := make([]string, 0, len(sources))
+		for _, source := range sources {
+			projectIDs = append(projectIDs, source.access.projectID)
+		}
+		slices.Sort(projectIDs)
+		plan.teamMembers, plan.teamRosterFingerprint, err = resolvePanoramaPlanningTeamMembers(ctx, tx, actor, spaceID,
+			slices.Compact(projectIDs), plan.input.TeamIDs)
+		if err != nil {
+			return err
+		}
+		if plan.teamMembers == nil {
+			// An explicit selection must never fall back to the unfiltered scope.
+			plan.teamMembers = make(panoramaWorkloadTeamScope)
+		}
+	}
+	return nil
 }
 
 func (plan panoramaMetricPlan) loadAuthorizedObjects(ctx context.Context, tx *sql.Tx, actor Principal,
@@ -436,7 +455,13 @@ func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
-	result := PanoramaMetricResult{ViewRevision: view.Revision, Buckets: []PanoramaMetricBucket{}}
+	return queryPreparedPanoramaMetrics(ctx, tx, actor, view.Revision, plan)
+}
+
+func queryPreparedPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal,
+	viewRevision int64, plan panoramaMetricPlan,
+) (PanoramaMetricResult, error) {
+	result := PanoramaMetricResult{ViewRevision: viewRevision, Buckets: []PanoramaMetricBucket{}, PermissionFiltered: plan.permissionFiltered}
 	if plan.input.Object == "" && len(plan.sources) == 0 {
 		if len(metricDimensions(plan.input)) == 0 {
 			// Without a readable column mapping only counts and formulas are valid.
@@ -453,6 +478,7 @@ func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view
 		return result, nil
 	}
 	var objectRows []panoramaMetricObjectRow
+	var err error
 	if plan.input.Object != "" {
 		var calendar TenantWorkCalendar
 		if plan.input.DateRange != nil {

@@ -29,10 +29,11 @@ type PanoramaMetricDrilldownItem struct {
 }
 
 type PanoramaMetricDrilldownPage struct {
-	Items         []PanoramaMetricDrilldownItem `json:"items"`
-	ViewRevision  int64                         `json:"viewRevision"`
-	ChartRevision int64                         `json:"chartRevision,omitempty"`
-	NextCursor    string                        `json:"nextCursor,omitempty"`
+	Items              []PanoramaMetricDrilldownItem `json:"items"`
+	ViewRevision       int64                         `json:"viewRevision"`
+	ChartRevision      int64                         `json:"chartRevision,omitempty"`
+	NextCursor         string                        `json:"nextCursor,omitempty"`
+	PermissionFiltered bool                          `json:"permissionFiltered,omitempty"`
 }
 
 func (s *Store) DrilldownPanoramaMetrics(ctx context.Context, actor Principal, viewID string,
@@ -75,12 +76,12 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 		return PanoramaMetricDrilldownPage{}, stalePanoramaViewRevision()
 	}
 	if chartID != "" {
-		chart, err := findPanoramaMetricChart(ctx, tx, actor.TenantID, view.ID, chartID)
+		chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), chartID)
 		if err != nil {
 			return PanoramaMetricDrilldownPage{}, err
 		}
 		if input.ChartRevision != chart.Revision {
-			return PanoramaMetricDrilldownPage{}, stalePanoramaMetricChartRevision()
+			return PanoramaMetricDrilldownPage{}, staleMetricChartRevision()
 		}
 		input.Query = chart.Query
 	}
@@ -189,6 +190,9 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	if plan.teamMembers != nil {
 		state = recordQueryChecksum([]byte(state + ":team_roster:" + plan.teamRosterFingerprint))
 	}
+	if plan.projectViewState != "" {
+		state = recordQueryChecksum([]byte(state + ":project_view:" + plan.projectViewState))
+	}
 	var calendar TenantWorkCalendar
 	if plan.input.DateRange != nil {
 		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
@@ -197,8 +201,12 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 		}
 		state = recordQueryChecksum([]byte(state + ":" + strconv.FormatInt(calendar.Revision, 10)))
 	}
-	scopeJSON, err := json.Marshal([]any{"panorama_metric_drilldown", actor.TenantID, actor.MemberID, view.ID,
-		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID})
+	scopeParts := []any{"panorama_metric_drilldown", actor.TenantID, actor.MemberID, view.ID,
+		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID}
+	if plan.projectViewState != "" {
+		scopeParts = append(scopeParts, "project_view", actor.AppID, actor.InstallationID)
+	}
+	scopeJSON, err := json.Marshal(scopeParts)
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
@@ -207,7 +215,8 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
-	page := PanoramaMetricDrilldownPage{Items: []PanoramaMetricDrilldownItem{}, ViewRevision: view.Revision, ChartRevision: input.ChartRevision}
+	page := PanoramaMetricDrilldownPage{Items: []PanoramaMetricDrilldownItem{}, ViewRevision: view.Revision,
+		ChartRevision: input.ChartRevision, PermissionFiltered: plan.permissionFiltered}
 	measure := plan.input.Measures[measureIndex]
 	baseMeasures := panoramaMetricBaseMeasures(plan.input.Measures, measure)
 	if len(plan.sources) == 0 || len(baseMeasures) == 0 {
@@ -244,10 +253,19 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	}
 	for i, row := range candidates {
 		source := plan.sources[row.source]
-		page.Items[i].PanoramaViewItem = PanoramaViewItem{Project: source.project, SpaceName: source.spaceName, TypeName: source.typeName,
-			StatusName: row.statusName, StatusCategory: row.statusCategory, Record: row.RecordQueryItem, DisplayValues: row.displayValues}
+		item := source.metricDrilldownViewItem()
+		item.TypeName, item.StatusName, item.StatusCategory = source.typeName, row.statusName, row.statusCategory
+		item.Record, item.DisplayValues = row.RecordQueryItem, row.displayValues
+		page.Items[i].PanoramaViewItem = item
 	}
 	return page, nil
+}
+
+func (source panoramaQuerySource) metricDrilldownViewItem() PanoramaViewItem {
+	if source.access.actor.IsApplication() {
+		return PanoramaViewItem{ProjectID: source.source.ProjectID}
+	}
+	return PanoramaViewItem{Project: &source.project, SpaceName: source.spaceName}
 }
 
 func (item *PanoramaMetricDrilldownItem) setContribution(projected *string, formula bool) error {

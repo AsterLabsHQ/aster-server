@@ -54,6 +54,11 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 	case "project.cross_project_date_rule_bindings_updated":
 		addProjectAuditRevisions(details, recorded, "revision")
 		addSpaceAuditValue(details, "bindingCount", recorded["bindingCount"], nonnegativeProjectAuditNumber)
+	case "project.metric_chart_created", "project.metric_chart_updated", "project.metric_chart_deleted", "project.metric_chart_restored":
+		addSpaceAuditValue(details, "chartId", recorded["chartId"], ValidMetricChartID)
+		addSpaceAuditEnum(details, "ownerKind", recorded["ownerKind"], metricChartProjectViewOwner)
+		addSpaceAuditValue(details, "ownerId", recorded["ownerId"], configIdentifier.MatchString)
+		addProjectAuditRevisions(details, recorded, "revision")
 	case "automation.template_activated":
 		addProjectAuditRevisions(details, recorded, "projectConfigRevision")
 	case "automation.rule_created", "automation.rule_updated", "automation.rule_paused", "automation.rule_deleted":

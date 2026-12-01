@@ -78,14 +78,36 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
 		t.Fatal(err)
 	}
-	const base = "/open/v1/panorama-views/{viewId}/charts"
-	for suffix, methods := range map[string][]string{
-		"": {"get", "post"}, "/{chartId}": {"get", "put", "delete"}, "/recycle-bin": {"get"},
-		"/{chartId}:query": {"post"}, "/{chartId}:drilldown": {"post"}, "/{chartId}:restore": {"post"},
-	} {
-		for _, method := range methods {
-			if _, ok := document.Paths[base+suffix][method]; !ok {
-				t.Errorf("chart operation is absent from OpenAPI: %s %s", method, base+suffix)
+	const projectBase = "/open/v1/projects/{projectId}/views/{viewId}/charts"
+	for _, base := range []string{"/open/v1/panorama-views/{viewId}/charts", projectBase} {
+		for suffix, methods := range map[string][]string{
+			"": {"get", "post"}, "/{chartId}": {"get", "put", "delete"}, "/recycle-bin": {"get"},
+			"/{chartId}:query": {"post"}, "/{chartId}:drilldown": {"post"}, "/{chartId}:restore": {"post"},
+		} {
+			for _, method := range methods {
+				node, ok := document.Paths[base+suffix][method]
+				if !ok {
+					t.Errorf("chart operation is absent from OpenAPI: %s %s", method, base+suffix)
+					continue
+				}
+				var operation struct{ Security []map[string][]string }
+				if err := node.Decode(&operation); err != nil {
+					t.Fatal(err)
+				}
+				application := false
+				for _, scheme := range operation.Security {
+					if scopes, present := scheme["applicationOAuth"]; present {
+						application = true
+						if !slices.Equal(scopes, []string{"work_items:read"}) {
+							t.Errorf("wrong application scopes in %s %s: %v", method, base+suffix, scopes)
+						}
+					}
+				}
+				wantApplication := base == projectBase && ((method == "get" && suffix != "/recycle-bin") ||
+					suffix == "/{chartId}:query" || suffix == "/{chartId}:drilldown")
+				if application != wantApplication {
+					t.Errorf("wrong application access in OpenAPI: %s %s", method, base+suffix)
+				}
 			}
 		}
 	}
@@ -101,6 +123,18 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 	}
 	if _, present := schemas["PanoramaMetricResult"].Properties["pivot"]; !present {
 		t.Fatal("saved chart result does not document pivot data")
+	}
+	for _, name := range []string{"PanoramaMetricResult", "PanoramaMetricDrilldownPage"} {
+		if _, present := schemas[name].Properties["permissionFiltered"]; !present {
+			t.Errorf("%s does not document the permission filtering flag", name)
+		}
+	}
+	for _, name := range []string{"SavedViewInput", "SavedView", "ProjectTemplateSharedView"} {
+		mode := schemas[name].Properties["mode"]
+		var values struct{ Enum []string }
+		if err := mode.Decode(&values); err != nil || !slices.Contains(values.Enum, "metrics") {
+			t.Errorf("%s does not support metrics mode: %v / %v", name, values.Enum, err)
+		}
 	}
 }
 

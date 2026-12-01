@@ -376,8 +376,8 @@ func normalizeView(input *ViewInput) error {
 	if input.Visibility != "private" && input.Visibility != "shared" {
 		return invalid("invalid_view_visibility", "请选择个人视图或共享视图")
 	}
-	if input.Mode != "list" && input.Mode != "board" {
-		return invalid("invalid_view_mode", "请选择列表或看板")
+	if input.Mode != "list" && input.Mode != "board" && input.Mode != "metrics" {
+		return invalid("invalid_view_mode", "请选择列表、看板或度量模式")
 	}
 	for _, id := range []string{input.TypeID, input.StatusID, input.AssigneeID, input.GroupFieldID} {
 		if id != "" && !configIdentifier.MatchString(id) {

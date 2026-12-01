@@ -50,7 +50,7 @@ func TestPanoramaMetricDirectSubtasksSavedDefinitionCompatibility(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, err := encodePanoramaMetricChartQuery(query)
+		encoded, err := encodeMetricChartQuery(query)
 		if err != nil || !bytes.Equal(encoded, test.expected) || query.IncludeDirectSubtasks != test.includes {
 			t.Fatalf("chart query encoded as %s, want %s, error %v", encoded, test.expected, err)
 		}

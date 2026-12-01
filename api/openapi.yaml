@@ -1872,7 +1872,7 @@ paths:
           description: Authorized matching objects and their contribution to the selected measure.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricDrilldownPage' }
+              schema: { $ref: '#/components/schemas/MemberPanoramaMetricDrilldownPage' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -2121,7 +2121,7 @@ paths:
             application/json:
               schema:
                 allOf:
-                  - $ref: '#/components/schemas/PanoramaMetricDrilldownPage'
+                  - $ref: '#/components/schemas/MemberPanoramaMetricDrilldownPage'
                   - required: [chartRevision]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -3799,8 +3799,8 @@ paths:
       description: |
         Requires a member identity and current project configuration administrator access.
         Newest-first summaries cover project creation, configuration and definition publication,
-        draft restoration, template operations, project membership, shared views, configuration
-        bindings, and automation configuration. This history is available through this administrator API.
+        draft restoration, template operations, project membership, shared views and their charts,
+        configuration bindings, and automation configuration. This history is available through this administrator API.
       responses:
         '200':
           description: A page of project configuration audit summaries.
@@ -3823,7 +3823,7 @@ paths:
       operationId: getProjectConfigurationAuditEvent
       tags: [Configuration]
       summary: Read projected detail for a project configuration audit event
-      description: Requires a member identity and current project configuration administrator access. Details contain approved metadata for the event type. An unavailable event returns project_configuration_audit_event_not_found when the caller can administer the project.
+      description: Requires a member identity and current project configuration administrator access. Details contain approved metadata for the event type. Shared view chart events expose chartId, ownerKind, ownerId and revision. An unavailable event returns project_configuration_audit_event_not_found when the caller can administer the project.
       responses:
         '200':
           description: The audit summary and projected detail for an event in this project.
@@ -5526,6 +5526,291 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ViewAccessResponse' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+    get:
+      operationId: listProjectViewMetricCharts
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: List saved metric charts in a visible project view
+      description: |
+        Includes display settings for available charts. Editors of the view can also receive available saved queries.
+        Applications require work_items:read, a current project grant, and a project-wide shared view.
+      responses:
+        '200':
+          description: Charts and their availability under the caller's current source access.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MetricChart' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createProjectViewMetricChart
+      tags: [Views]
+      summary: Save a metric chart in a project view
+      description: |
+        The personal view owner or a project administrator or collaborator on a shared view can create a chart.
+        The caller must have access to the configured metric fields. A project view can hold up to 50 active charts.
+        For work item metrics, query column IDs refer to current project field IDs. The view's saved conditions and chart query apply together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MetricChartInput'
+                - not: { required: [revision] }
+      responses:
+        '201':
+          description: The saved chart at revision 1.
+          headers:
+            Location:
+              description: Relative URI of the saved chart detail.
+              schema: { type: string, format: uri-reference }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - $ref: '#/components/parameters/RecordPageCursor'
+    get:
+      operationId: listProjectViewMetricChartRecycleBin
+      tags: [Views]
+      summary: List deleted metric charts in a project view
+      description: |
+        Requires a current member identity with permission to edit the project view.
+        Returns deletion metadata newest first, with descending chart ID to break ties.
+        Reuse nextCursor with the same actor and project view.
+      responses:
+        '200':
+          description: Deleted chart metadata.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+      - $ref: '#/components/parameters/MetricChartId'
+    get:
+      operationId: getProjectViewMetricChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read one saved metric chart from a visible project view
+      description: |
+        Applications require work_items:read, a current project grant, and a project-wide shared view.
+      responses:
+        '200':
+          description: Chart metadata and availability. Available charts include display settings. A project view editor can also receive the saved query when its fields are currently accessible.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateProjectViewMetricChart
+      tags: [Views]
+      summary: Replace a saved metric chart at its current chart revision
+      description: Requires permission to edit the project view and access to the chart's configured metric fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MetricChartInput'
+                - required: [revision]
+      responses:
+        '200':
+          description: Saved chart and its resulting chart revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteProjectViewMetricChart
+      tags: [Views]
+      summary: Move a saved metric chart to the recycle bin
+      description: Requires permission to edit the project view and the active chart revision. A deleted chart is unavailable in normal chart lists, detail, queries and drilldowns until restored.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '204': { description: Chart moved to the recycle bin. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: restoreProjectViewMetricChartFromRecycleBin
+      tags: [Views]
+      summary: Restore a metric chart from the project view recycle bin
+      description: |
+        Requires a current member identity with permission to edit the project view and the current deleted chart revision.
+        The restored chart keeps its ID and settings. Normal chart access and availability rules apply when it is viewed or run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ViewRecycleBinRestoreInput' }
+      responses:
+        '200':
+          description: Previous deletion metadata with the new restored chart revision.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinEntry' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The deleted revision changed (stale_metric_chart_revision) or restoring would exceed the active chart limit (metric_chart_limit).
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: queryProjectViewMetricChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Run a saved metric chart under the caller's current permissions
+      description: |
+        The saved view conditions and saved chart query are both applied. Send no body or an empty JSON object.
+        Applications require work_items:read, a current project grant, and a project-wide shared view.
+        Personal plans, personal workloads, team workloads, actual time and contributor metrics require a member identity.
+        The result includes only work items and fields visible to the current caller.
+        A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Authorized aggregate results with the project view and saved chart revisions.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PanoramaMetricResult'
+                  - required: [chartRevision]
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The saved chart is unavailable under current source access or configuration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProjectSavedViewId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: drilldownProjectViewMetricChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read the objects contributing to one saved chart bucket
+      description: |
+        Select the measure, full ordered bucket keys, view revision, and chart revision returned by the saved chart aggregate response.
+        The server reapplies the current view scope, saved chart query, measure filter and caller permissions.
+        Applications require work_items:read, a current project grant, and a project-wide shared view.
+        Personal plans, personal workloads, team workloads, actual time and contributor metrics require a member identity.
+        Applications receive the source project ID without project or space metadata. Member results include the project object.
+        Formula drilldown returns each authorized contributing object once, with values for its participating base measures. Contributor drilldown uses one row per qualifying object and member pair with aggregate time and entry count.
+        Continue with nextCursor and the same bucket, measure and revisions. An unavailable chart, changed revision, or stale cursor returns HTTP 409. Invalid inputs, invalid cursors, contributions over 4096 bytes, or excessive object scope return HTTP 400.
+        A cursor for date-range allocation also depends on the tenant work calendar revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/PanoramaMetricDrilldownInput'
+                - required: [chartRevision]
+                  not: { required: [query] }
+      responses:
+        '200':
+          description: Authorized matching objects and their contribution to the selected measure.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PanoramaMetricDrilldownPage'
+                  - required: [chartRevision]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -9156,6 +9441,11 @@ components:
       description: Current CSRF token returned by GET /open/v1/auth/session for the same browser session.
       schema: { type: string, minLength: 1 }
     PanoramaViewId:
+      name: viewId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    ProjectSavedViewId:
       name: viewId
       in: path
       required: true
@@ -14982,7 +15272,7 @@ components:
         visibility: { const: shared }
         scope: { const: condition }
         typeId: { $ref: '#/components/schemas/Id' }
-        mode: { type: string, enum: [list, board] }
+        mode: { type: string, enum: [list, board, metrics] }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean, description: Fallback title ordering in the absence of formula or explicit query ordering. }
@@ -15738,7 +16028,7 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/WorkItemId' }
           description: Create-only seed for a fixed view. IDs must identify active readable work items of the selected type in this project.
-        mode: { type: string, enum: [list, board] }
+        mode: { type: string, enum: [list, board, metrics] }
         search: { type: string }
         statusId:
           $ref: '#/components/schemas/Id'
@@ -15817,7 +16107,7 @@ components:
           enum: [condition, fixed]
           description: The fixed value identifies a fixed view. Omitted scope means condition.
         typeId: { $ref: '#/components/schemas/Id' }
-        mode: { type: string, enum: [list, board] }
+        mode: { type: string, enum: [list, board, metrics] }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean }
@@ -17063,10 +17353,20 @@ components:
           type: array
           items: { $ref: '#/components/schemas/PanoramaViewItem' }
     PanoramaViewItem:
+      allOf:
+        - $ref: '#/components/schemas/MetricSourceRecord'
+        - required: [project]
+    MetricSourceRecord:
       type: object
-      required: [project, spaceName, typeName, record]
+      required: [spaceName, typeName, record]
+      oneOf:
+        - required: [project]
+        - required: [projectId]
       properties:
         project: { $ref: '#/components/schemas/Project' }
+        projectId:
+          $ref: '#/components/schemas/Id'
+          description: Only the source project ID is returned to application identities in chart drilldown.
         spaceName:
           type: string
           description: Empty when the reader has project access without direct membership in its space.
@@ -17694,6 +17994,9 @@ components:
         chartRevision:
           $ref: '#/components/schemas/Revision'
           description: Present when running a saved metric chart.
+        permissionFiltered:
+          type: boolean
+          description: Present when the project view chart's reader permissions may narrow the result. Reports the applied access scope without indicating whether unseen work items exist.
         buckets:
           type: array
           maxItems: 200
@@ -17751,6 +18054,12 @@ components:
           type: string
           maxLength: 4096
           description: Opaque continuation cursor from a previous matching drilldown response.
+    MemberPanoramaMetricDrilldownPage:
+      allOf:
+        - $ref: '#/components/schemas/PanoramaMetricDrilldownPage'
+        - properties:
+            items:
+              items: { required: [project] }
     PanoramaMetricDrilldownPage:
       type: object
       additionalProperties: false
@@ -17758,14 +18067,17 @@ components:
       properties:
         viewRevision: { $ref: '#/components/schemas/Revision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
+        permissionFiltered:
+          type: boolean
+          description: Present when the project view chart's reader permissions may narrow the drilldown. Reports the applied access scope without indicating whether unseen work items exist.
         nextCursor: { type: string, maxLength: 4096 }
         items:
           type: array
           maxItems: 100
-          items: { $ref: '#/components/schemas/PanoramaMetricDrilldownItem' }
-    PanoramaMetricDrilldownItem:
+          items: { $ref: '#/components/schemas/MetricChartDrilldownItem' }
+    MetricChartDrilldownItem:
       allOf:
-        - $ref: '#/components/schemas/PanoramaViewItem'
+        - $ref: '#/components/schemas/MetricSourceRecord'
         - type: object
           oneOf:
             - required: [contribution]
@@ -17863,8 +18175,12 @@ components:
       additionalProperties: false
       required: [kind, id]
       properties:
-        kind: { const: panorama_view }
+        kind: { type: string, enum: [panorama_view, project_view] }
         id: { $ref: '#/components/schemas/Id' }
+        projectId: { $ref: '#/components/schemas/Id' }
+      if: { properties: { kind: { const: project_view } } }
+      then: { required: [projectId] }
+      else: { properties: { projectId: false } }
     MetricChartInput:
       type: object
       additionalProperties: false
@@ -17883,10 +18199,10 @@ components:
         name: { type: string }
         owner: { $ref: '#/components/schemas/MetricChartOwner' }
         revision: { $ref: '#/components/schemas/Revision' }
-        available: { type: boolean, description: The chart's saved query can run under the caller's current panorama and source access. }
+        available: { type: boolean, description: The saved query can run under the caller's current view and source permissions. }
         query:
           $ref: '#/components/schemas/PanoramaMetricQueryInput'
-          description: The saved query is included only for callers who can edit the panorama and currently access the configured criteria and metrics.
+          description: The saved query is included only for callers who can edit the owner view and currently access the configured criteria and metrics.
         display:
           $ref: '#/components/schemas/MetricChartDisplay'
           description: Included when the chart is available, including for readers without editing access.

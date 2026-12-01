@@ -208,12 +208,12 @@ func TestSavedViewRequests(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest(http.MethodPut, views+"/view-a", strings.NewReader(
-		`{"name":"My view","mode":"list","visibility":"private","revision":3,"columns":[],"businessLineFilter":{"lineIds":["studio"],"includeDescendants":true,"includeUnassigned":true}}`))
+		`{"name":"My view","mode":"metrics","visibility":"private","revision":3,"columns":[],"businessLineFilter":{"lineIds":["studio"],"includeDescendants":true,"includeUnassigned":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
 	if res.Code != http.StatusOK || data.actor.MemberID != "member" || data.project != "project-a" ||
-		data.viewID != "view-a" || data.view.Revision != 3 || data.view.Columns == nil || data.view.BusinessLineFilter == nil ||
+		data.viewID != "view-a" || data.view.Revision != 3 || data.view.Mode != "metrics" || data.view.Columns == nil || data.view.BusinessLineFilter == nil ||
 		len(data.view.BusinessLineFilter.LineIDs) != 1 || data.view.BusinessLineFilter.LineIDs[0] != "studio" ||
 		!data.view.BusinessLineFilter.IncludeDescendants || !data.view.BusinessLineFilter.IncludeUnassigned {
 		t.Fatalf("saved view update got %d: %s, query: %+v", res.Code, res.Body, data)

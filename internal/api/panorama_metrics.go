@@ -49,9 +49,7 @@ func (s service) panoramaMetricChart(ctx kratoshttp.Context, actor store.Princip
 }
 
 func (s service) createPanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
-		return validatePanoramaMetricChartJSON(raw, false)
-	})
+	input, ok := readMetricChartInput(ctx, false)
 	if !ok {
 		return nil
 	}
@@ -65,14 +63,9 @@ func (s service) createPanoramaMetricChart(ctx kratoshttp.Context, actor store.P
 }
 
 func (s service) updatePanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
-		return validatePanoramaMetricChartJSON(raw, true)
-	})
+	input, ok := readMetricChartInput(ctx, true)
 	if !ok {
 		return nil
-	}
-	if input.Revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current chart revision")
 	}
 	vars := ctx.Vars()
 	chart, err := s.storage.UpdatePanoramaMetricChart(ctx, actor, vars.Get("viewId"), vars.Get("chartId"), input)
@@ -83,13 +76,9 @@ func (s service) updatePanoramaMetricChart(ctx kratoshttp.Context, actor store.P
 }
 
 func (s service) deletePanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
-	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current chart revision")
-	}
-	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive chart revision")
+	revision, ok := readMetricChartDeleteRevision(ctx)
+	if !ok {
+		return nil
 	}
 	vars := ctx.Vars()
 	if err := s.storage.DeletePanoramaMetricChart(ctx, actor, vars.Get("viewId"), vars.Get("chartId"), revision); err != nil {
@@ -128,7 +117,7 @@ func (s service) restorePanoramaMetricChartFromRecycleBin(ctx kratoshttp.Context
 }
 
 func (s service) queryPanoramaMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	if !validateSavedPanoramaMetricQueryRequest(ctx) {
+	if !validateSavedMetricChartQueryRequest(ctx) {
 		return nil
 	}
 	vars := ctx.Vars()
@@ -139,7 +128,32 @@ func (s service) queryPanoramaMetricChart(ctx kratoshttp.Context, actor store.Pr
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func validateSavedPanoramaMetricQueryRequest(ctx kratoshttp.Context) bool {
+func readMetricChartInput(ctx kratoshttp.Context, update bool) (store.MetricChartInput, bool) {
+	input, ok := readJSONWithValidator[store.MetricChartInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
+		return validateMetricChartJSON(raw, update)
+	})
+	if ok && update && input.Revision < 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current chart revision")
+		return store.MetricChartInput{}, false
+	}
+	return input, ok
+}
+
+func readMetricChartDeleteRevision(ctx kratoshttp.Context) (int64, bool) {
+	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current chart revision")
+		return 0, false
+	}
+	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
+	if err != nil || revision < 1 {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive chart revision")
+		return 0, false
+	}
+	return revision, true
+}
+
+func validateSavedMetricChartQueryRequest(ctx kratoshttp.Context) bool {
 	request := ctx.Request()
 	if request.URL.RawQuery != "" {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "saved metric chart queries take no query parameters")
@@ -170,7 +184,7 @@ func validateSavedPanoramaMetricQueryRequest(ctx kratoshttp.Context) bool {
 	return true
 }
 
-func validatePanoramaMetricChartJSON(raw []byte, update bool) error {
+func validateMetricChartJSON(raw []byte, update bool) error {
 	properties := []string{"name", "query", "display"}
 	if update {
 		properties = append(properties, "revision")
