@@ -13,6 +13,7 @@ import (
 
 type RecordPlanOptions struct {
 	CriticalPath bool
+	BaselineID   string
 }
 
 type RecordPlanRowCriticalPath struct {

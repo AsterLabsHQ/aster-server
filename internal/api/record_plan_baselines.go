@@ -98,6 +98,69 @@ func (s service) batchCreateRecordPlanBaselines(ctx kratoshttp.Context, actor st
 	return ctx.JSON(http.StatusOK, result)
 }
 
+func (s service) compareRecordPlanBaselines(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
+	if !validIdentifier(projectID) || !validIdentifier(recordID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+	}
+	input, ok := readJSONWithValidator[store.CompareRecordPlanBaselinesInput](ctx, maxJSONBody, validateComparePlanBaselinesJSON)
+	if !ok {
+		return nil
+	}
+	result, err := s.storage.CompareRecordPlanBaselines(ctx, actor, projectID, recordID, input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateComparePlanBaselinesJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "baselineId", "targetBaselineId", "changedOnly", "minVarianceWorkdays", "rowKinds"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	var baselineID string
+	if json.Unmarshal(fields["baselineId"], &baselineID) != nil || !store.ValidWorkItemID(baselineID) {
+		return errors.New("baselineId must be a valid UUIDv7")
+	}
+	if rawTarget, ok := fields["targetBaselineId"]; ok {
+		var targetID string
+		if json.Unmarshal(rawTarget, &targetID) != nil || !store.ValidWorkItemID(targetID) {
+			return errors.New("targetBaselineId must be a valid UUIDv7")
+		}
+	}
+	if rawChangedOnly, ok := fields["changedOnly"]; ok {
+		var changedOnly *bool
+		if json.Unmarshal(rawChangedOnly, &changedOnly) != nil || changedOnly == nil {
+			return errors.New("changedOnly must be a boolean")
+		}
+	}
+	if rawMin, ok := fields["minVarianceWorkdays"]; ok {
+		var minVar *int
+		if json.Unmarshal(rawMin, &minVar) != nil || minVar == nil || *minVar < 0 {
+			return errors.New("minVarianceWorkdays must be a non-negative integer")
+		}
+	}
+	if rawKinds, ok := fields["rowKinds"]; ok {
+		var kinds []string
+		if json.Unmarshal(rawKinds, &kinds) != nil || kinds == nil || len(kinds) > 4 {
+			return errors.New("rowKinds must be a bounded string array")
+		}
+		for _, kind := range kinds {
+			switch kind {
+			case "work_item", "node", "task", "milestone":
+			default:
+				return errors.New("invalid row kind filter")
+			}
+		}
+	}
+	return nil
+}
+
 func validateDefinitionBaselinePolicyJSON(raw json.RawMessage) error {
 	if err := validateObjectProperties(raw, "enabled", "editorRoleIds"); err != nil {
 		return err

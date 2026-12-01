@@ -6800,6 +6800,11 @@ paths:
           required: false
           description: When true, computes critical path summary and per-row float over visible scheduled rows.
           schema: { type: boolean }
+        - name: baselineId
+          in: query
+          required: false
+          description: Optional plan baseline UUIDv7 to overlay baselineSchedule onto each matching visible row.
+          schema: { $ref: '#/components/schemas/WorkItemId' }
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7568,6 +7573,34 @@ paths:
         '204':
           description: Deleted plan baseline.
         '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    post:
+      operationId: compareRecordPlanBaselines
+      tags: [Records]
+      summary: Compare a plan baseline against the current plan or another baseline
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompareRecordPlanBaselinesInput' }
+      responses:
+        '200':
+          description: Variance summary and filtered per-row comparison under the caller's live permissions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPlanBaselineCompareResult' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/plan-baselines:batch-create:
@@ -21470,6 +21503,75 @@ components:
           type: array
           maxItems: 50
           items: { $ref: '#/components/schemas/BatchCreateRecordPlanBaselineItem' }
+    CompareRecordPlanBaselinesInput:
+      type: object
+      additionalProperties: false
+      required: [baselineId]
+      properties:
+        baselineId: { $ref: '#/components/schemas/WorkItemId' }
+        targetBaselineId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Optional second baseline to compare against. Omit to compare against the current live plan.
+        changedOnly: { type: boolean }
+        minVarianceWorkdays: { type: integer, minimum: 0 }
+        rowKinds:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items: { type: string, enum: [work_item, node, task, milestone] }
+    RecordPlanBaselineCompareRow:
+      type: object
+      additionalProperties: false
+      required: [id, kind, recordId, title, status, assigneesChanged]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [work_item, node, task, milestone] }
+        parentId: { type: string }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        milestoneId: { $ref: '#/components/schemas/Id' }
+        isMilestone: { type: boolean }
+        title: { type: string }
+        status: { type: string, enum: [added, removed, changed, unchanged] }
+        baseSchedule: { $ref: '#/components/schemas/Schedule' }
+        targetSchedule: { $ref: '#/components/schemas/Schedule' }
+        baseDurationWorkdays: { type: integer, minimum: 1 }
+        targetDurationWorkdays: { type: integer, minimum: 1 }
+        startVarianceWorkdays: { type: integer }
+        dueVarianceWorkdays: { type: integer }
+        durationVarianceWorkdays: { type: integer }
+        estimateMinutesDelta: { type: integer }
+        assigneesChanged: { type: boolean }
+        baseAssigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        targetAssigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
+    RecordPlanBaselineCompareSummary:
+      type: object
+      additionalProperties: false
+      required: [delayedRowCount, aheadRowCount, addedRowCount, removedRowCount, changedRowCount, unchangedRowCount]
+      properties:
+        delayedRowCount: { type: integer, minimum: 0 }
+        aheadRowCount: { type: integer, minimum: 0 }
+        addedRowCount: { type: integer, minimum: 0 }
+        removedRowCount: { type: integer, minimum: 0 }
+        changedRowCount: { type: integer, minimum: 0 }
+        unchangedRowCount: { type: integer, minimum: 0 }
+        baseProjectEndDate: { type: string, format: date }
+        targetProjectEndDate: { type: string, format: date }
+        projectEndVarianceWorkdays: { type: integer }
+    RecordPlanBaselineCompareResult:
+      type: object
+      additionalProperties: false
+      required: [baseBaseline, summary, rows]
+      properties:
+        baseBaseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        targetBaseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        summary: { $ref: '#/components/schemas/RecordPlanBaselineCompareSummary' }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/RecordPlanBaselineCompareRow' }
+        partial:
+          type: boolean
+          description: True when hidden rows were excluded from either side under the caller's live permissions.
     RecordPlanScheduleInput:
       allOf:
         - $ref: '#/components/schemas/RecordPlanScheduleOptions'
@@ -22026,6 +22128,10 @@ components:
           type: boolean
           description: The plan exceeded the supported hierarchy or row limit.
         criticalPath: { $ref: '#/components/schemas/RecordPlanCriticalPath' }
+        baseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        baselinePartial:
+          type: boolean
+          description: True when the overlaid baseline contained rows hidden from the caller.
         rows:
           type: array
           items:
@@ -22088,6 +22194,7 @@ components:
               actualStartAt: { type: string, format: date-time }
               actualEndAt: { type: string, format: date-time }
               criticalPath: { $ref: '#/components/schemas/RecordPlanRowCriticalPath' }
+              baselineSchedule: { $ref: '#/components/schemas/Schedule' }
     RecordPlanRowCriticalPath:
       type: object
       additionalProperties: false

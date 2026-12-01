@@ -303,6 +303,7 @@ type Store interface {
 	UpdateRecordPlanBaseline(context.Context, store.Principal, string, string, string, store.UpdateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error)
 	DeleteRecordPlanBaseline(context.Context, store.Principal, string, string, string) error
 	BatchCreateRecordPlanBaselines(context.Context, store.Principal, string, store.BatchCreateRecordPlanBaselinesInput) (store.BatchCreateRecordPlanBaselinesResult, error)
+	CompareRecordPlanBaselines(context.Context, store.Principal, string, string, store.CompareRecordPlanBaselinesInput) (store.RecordPlanBaselineCompareResult, error)
 	RecordPlanDraft(context.Context, store.Principal, string, string) (store.RecordPlanDraft, error)
 	SaveRecordPlanDraft(context.Context, store.Principal, string, string, store.SaveRecordPlanDraftInput) (store.RecordPlanDraft, error)
 	ResetRecordPlanDraft(context.Context, store.Principal, string, string, store.ResetRecordPlanDraftInput) (store.RecordPlanDraft, error)
@@ -709,6 +710,7 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.authorizedForMemberOrApplication(svc.recordPlanBaseline))
 	root.PATCH("/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.authorized(svc.updateRecordPlanBaseline))
 	root.DELETE("/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", svc.authorized(svc.deleteRecordPlanBaseline))
+	root.POST("/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare", svc.authorizedForMemberOrApplication(svc.compareRecordPlanBaselines))
 	root.POST("/open/v1/projects/{projectId}/plan-baselines:batch-create", svc.authorized(svc.batchCreateRecordPlanBaselines))
 	root.POST("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.createRecord))
 	root.GET("/open/v1/projects/{projectId}/records", svc.authorizedForMemberOrApplication(svc.listRecords))

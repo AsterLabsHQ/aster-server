@@ -19,6 +19,8 @@ type recordPlanBaselineHTTPStore struct {
 	updated      store.UpdateRecordPlanBaselineInput
 	batchCreated store.BatchCreateRecordPlanBaselinesInput
 	published    store.PublishRecordPlanDraftInput
+	compared     store.CompareRecordPlanBaselinesInput
+	planOptions  *store.RecordPlanOptions
 	deleted      bool
 }
 
@@ -71,6 +73,22 @@ func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.C
 func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ store.Principal, _, _ string, input store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error) {
 	s.published = input
 	return store.RecordPlanDraftPublishResult{Revision: 2}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ store.Principal, _, recordID string, input store.CompareRecordPlanBaselinesInput) (store.RecordPlanBaselineCompareResult, error) {
+	s.compared = input
+	return store.RecordPlanBaselineCompareResult{
+		BaseBaseline: store.RecordPlanBaselineSummary{
+			ID: input.BaselineID, RecordID: recordID, Name: "V1", RecordRevision: 1,
+			CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
+		},
+		Rows: []store.RecordPlanBaselineCompareRow{},
+	}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) RecordPlanWithOptions(_ context.Context, _ store.Principal, _, recordID string, options store.RecordPlanOptions) (store.RecordPlan, error) {
+	s.planOptions = &options
+	return store.RecordPlan{RecordID: recordID, RecordRevision: 1, Rows: []store.RecordPlanRow{}}, nil
 }
 
 func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
@@ -151,6 +169,42 @@ func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
 	if pubRes.Code != http.StatusOK || repo.published.CreateBaseline == nil || repo.published.CreateBaseline.Name != "草稿基线" {
 		t.Fatalf("draft publish with createBaseline failed: %d %s", pubRes.Code, pubRes.Body)
 	}
+
+	// Compare baselines validation and happy path.
+	for _, bad := range []string{
+		`{}`,
+		`{"baselineId":"bad"}`,
+		`{"baselineId":"` + httpTestPeerRecordID + `","minVarianceWorkdays":-1}`,
+		`{"baselineId":"` + httpTestPeerRecordID + `","rowKinds":["invalid"]}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, base+":compare", strings.NewReader(bad))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) {
+			t.Fatalf("malformed compare body %s accepted: %d %s", bad, res.Code, res.Body)
+		}
+	}
+	cmpReq := httptest.NewRequest(http.MethodPost, base+":compare",
+		strings.NewReader(`{"baselineId":"`+httpTestPeerRecordID+`","changedOnly":true,"minVarianceWorkdays":1,"rowKinds":["task","node"]}`))
+	cmpReq.Header.Set("Content-Type", "application/json")
+	cmpRes := httptest.NewRecorder()
+	server.ServeHTTP(cmpRes, cmpReq)
+	if cmpRes.Code != http.StatusOK || repo.compared.BaselineID != httpTestPeerRecordID || !repo.compared.ChangedOnly {
+		t.Fatalf("compare baselines failed: %d %s", cmpRes.Code, cmpRes.Body)
+	}
+
+	// Plan read with baselineId overlay query parameter.
+	badOverlay := httptest.NewRecorder()
+	server.ServeHTTP(badOverlay, httptest.NewRequest(http.MethodGet, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan?baselineId=not-a-uuid", nil))
+	if badOverlay.Code != http.StatusBadRequest || !strings.Contains(badOverlay.Body.String(), `"code":"invalid_query"`) {
+		t.Fatalf("invalid baselineId query accepted: %d %s", badOverlay.Code, badOverlay.Body)
+	}
+	okOverlay := httptest.NewRecorder()
+	server.ServeHTTP(okOverlay, httptest.NewRequest(http.MethodGet, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan?criticalPath=true&baselineId="+httpTestPeerRecordID, nil))
+	if okOverlay.Code != http.StatusOK || repo.planOptions == nil || !repo.planOptions.CriticalPath || repo.planOptions.BaselineID != httpTestPeerRecordID {
+		t.Fatalf("plan with baselineId overlay failed: %d %s", okOverlay.Code, okOverlay.Body)
+	}
 }
 
 func TestRecordPlanBaselineOpenAPI(t *testing.T) {
@@ -169,6 +223,7 @@ func TestRecordPlanBaselineOpenAPI(t *testing.T) {
 		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "get"},
 		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "patch"},
 		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "delete"},
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare", "post"},
 		{"/open/v1/projects/{projectId}/plan-baselines:batch-create", "post"},
 	} {
 		if _, ok := doc.Paths[op.path][op.method]; !ok {
@@ -179,6 +234,7 @@ func TestRecordPlanBaselineOpenAPI(t *testing.T) {
 		"ProjectWorkItemBaselinePolicy", "CreateRecordPlanBaselineInput", "UpdateRecordPlanBaselineInput",
 		"BatchCreateRecordPlanBaselinesInput", "RecordPlanBaselineSummary", "RecordPlanBaselineList",
 		"RecordPlanBaselineRow", "RecordPlanBaseline", "BatchCreateRecordPlanBaselineItem", "BatchCreateRecordPlanBaselinesResult",
+		"CompareRecordPlanBaselinesInput", "RecordPlanBaselineCompareRow", "RecordPlanBaselineCompareSummary", "RecordPlanBaselineCompareResult",
 	} {
 		if _, ok := doc.Components.Schemas[name]; !ok {
 			t.Errorf("missing OpenAPI schema %s", name)

@@ -22,6 +22,8 @@ type RecordPlan struct {
 	DateRulesOverridden         bool                                `json:"dateRulesOverridden,omitempty"`
 	CrossProjectDateRulePresets []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
 	CriticalPath                *RecordPlanCriticalPath             `json:"criticalPath,omitempty"`
+	Baseline                    *RecordPlanBaselineSummary          `json:"baseline,omitempty"`
+	BaselinePartial             bool                                `json:"baselinePartial,omitempty"`
 }
 
 type RecordPlanRow struct {
@@ -54,6 +56,7 @@ type RecordPlanRow struct {
 	ActualStartAt               *time.Time                       `json:"actualStartAt,omitempty"`
 	ActualEndAt                 *time.Time                       `json:"actualEndAt,omitempty"`
 	CriticalPath                *RecordPlanRowCriticalPath       `json:"criticalPath,omitempty"`
+	BaselineSchedule            *Schedule                        `json:"baselineSchedule,omitempty"`
 }
 
 const maxRecordPlanDescendants = 500
@@ -161,6 +164,28 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 			return RecordPlan{}, err
 		}
 	}
+	var baselineSummary *RecordPlanBaselineSummary
+	var baselinePartial bool
+	if options.BaselineID != "" {
+		baseline, err := loadAndProjectRecordPlanBaseline(ctx, access, root, options.BaselineID)
+		if err != nil {
+			return RecordPlan{}, err
+		}
+		copySummary := baseline.RecordPlanBaselineSummary
+		baselineSummary = &copySummary
+		baselinePartial = baseline.Partial
+		byID := make(map[string]*Schedule, len(baseline.Rows))
+		for _, baseRow := range baseline.Rows {
+			if baseRow.Schedule != nil {
+				byID[baseRow.ID] = cloneSchedule(baseRow.Schedule)
+			}
+		}
+		for i := range rows {
+			if sched, ok := byID[rows[i].ID]; ok {
+				rows[i].BaselineSchedule = sched
+			}
+		}
+	}
 	return RecordPlan{
 		RecordID: recordID, RecordRevision: root.Revision, CanEdit: canEdit,
 		CanPublishDirect: canPublishDirect,
@@ -169,6 +194,8 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 		DateRulesOverridden:         settings.dateRules != nil,
 		CrossProjectDateRulePresets: crossProjectPresets,
 		CriticalPath:                criticalPath,
+		Baseline:                    baselineSummary,
+		BaselinePartial:             baselinePartial,
 	}, tx.Commit()
 }
 
