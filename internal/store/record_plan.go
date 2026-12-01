@@ -159,7 +159,7 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 	}
 	var criticalPath *RecordPlanCriticalPath
 	if options.CriticalPath {
-		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, records, truncated, rows)
+		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, truncated, rows)
 		if err != nil {
 			return RecordPlan{}, err
 		}

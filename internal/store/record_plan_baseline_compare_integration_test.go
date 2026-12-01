@@ -155,4 +155,78 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	if !foundOverlay {
 		t.Fatalf("tKeep missing from plan with baseline overlay")
 	}
+
+	// Review fix #2 & #3:
+	// 1) Deleting (soft-deleting into recycle bin) a visible task after baseline creation keeps it visible in the baseline and marks it "removed" in comparison.
+	// 2) Deleting a restricted task that viewer cannot see MUST NOT expose it to viewer, while admin still sees it as "removed".
+	// 3) Non-admin viewer sees partial=true even when all snapshotted rows are visible (no hidden-row oracle); physically purging a record marks partial=true even for admin.
+	tDelVisible, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "open-task", OwnerID: root.ID, Title: "删进回收站的公开任务",
+		Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
+	}, "")
+	must(t, err)
+	b3, err := repo.CreateRecordPlanBaseline(ctx, admin, project.ID, root.ID, store.CreateRecordPlanBaselineInput{Name: "删除前基线"})
+	must(t, err)
+
+	// Delete both the visible task and the restricted secret task into recycle bin.
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, tDelVisible.ID, tDelVisible.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, tSecret.ID, tSecret.Revision))
+
+	viewerAfterDel, err := repo.CompareRecordPlanBaselines(ctx, viewer, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+		BaselineID: b3.ID,
+	})
+	must(t, err)
+	if !viewerAfterDel.Partial {
+		t.Fatalf("expected partial=true for permission-filtered viewer")
+	}
+	sawDeletedVisibleAsRemoved := false
+	for _, row := range viewerAfterDel.Rows {
+		if row.RecordID == tSecret.ID {
+			t.Fatalf("restricted deleted task leaked to viewer in baseline compare: %+v", row)
+		}
+		if row.RecordID == tDelVisible.ID {
+			if row.Status != "removed" || row.Title != "删进回收站的公开任务" {
+				t.Fatalf("expected soft-deleted visible task as removed with live title, got %+v", row)
+			}
+			sawDeletedVisibleAsRemoved = true
+		}
+	}
+	if !sawDeletedVisibleAsRemoved {
+		t.Fatalf("soft-deleted visible task did not appear as removed in baseline compare")
+	}
+
+	adminAfterDel, err := repo.CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+		BaselineID: b3.ID,
+	})
+	must(t, err)
+	if adminAfterDel.Partial {
+		t.Fatalf("expected partial=false for admin while deleted tasks still exist in recycle bin")
+	}
+	sawAdminSecretRemoved := false
+	for _, row := range adminAfterDel.Rows {
+		if row.RecordID == tSecret.ID && row.Status == "removed" {
+			sawAdminSecretRemoved = true
+		}
+	}
+	if !sawAdminSecretRemoved {
+		t.Fatalf("admin should see soft-deleted secret task as removed")
+	}
+
+	// Permanently purge tDelVisible from records -> omitted and sets partial=true even for admin!
+	_, err = db.ExecContext(ctx, `DELETE FROM tasks WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, tDelVisible.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, tDelVisible.ID)
+	must(t, err)
+	adminAfterPurge, err := repo.CompareRecordPlanBaselines(ctx, admin, project.ID, root.ID, store.CompareRecordPlanBaselinesInput{
+		BaselineID: b3.ID,
+	})
+	must(t, err)
+	if !adminAfterPurge.Partial {
+		t.Fatalf("expected partial=true for admin after a snapshotted record was permanently purged")
+	}
+	for _, row := range adminAfterPurge.Rows {
+		if row.RecordID == tDelVisible.ID {
+			t.Fatalf("permanently purged task should be omitted from baseline compare: %+v", row)
+		}
+	}
 }

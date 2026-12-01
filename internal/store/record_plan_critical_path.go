@@ -545,18 +545,13 @@ func attachRecordPlanCriticalPath(
 	ctx context.Context,
 	access recordAccess,
 	root Record,
-	visibleRecords []RecordPlanRow,
 	truncated bool,
 	rows []RecordPlanRow,
 ) (*RecordPlanCriticalPath, error) {
-	partial := truncated
-	if !partial {
-		hidden, err := hasHiddenRecordPlanDescendants(ctx, access, root.ID, len(visibleRecords))
-		if err != nil {
-			return nil, err
-		}
-		partial = hidden
-	}
+	// Follow the metrics permissionFiltered convention: mark partial whenever
+	// the caller's read scope is permission-filtered or the plan is truncated,
+	// without counting hidden rows and exposing their existence.
+	partial := truncated || !access.admin || access.actor.IsApplication()
 	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
 	if err != nil {
 		return nil, err
@@ -571,16 +566,18 @@ func attachRecordPlanCriticalPath(
 		_, fromOK := byID[edge.From]
 		_, toOK := byID[edge.To]
 		if !fromOK || !toOK {
-			partial = true
+			if access.admin && !access.actor.IsApplication() {
+				partial = true
+			}
 			continue
 		}
 		visibleEdges = append(visibleEdges, edge)
 	}
-	externals, hiddenCross, err := loadCrossProjectCriticalConstraints(ctx, access, root.ID, byID)
+	externals, restrictedCross, err := loadCrossProjectCriticalConstraints(ctx, access, root.ID, byID)
 	if err != nil {
 		return nil, err
 	}
-	if hiddenCross {
+	if restrictedCross {
 		partial = true
 	}
 	result, err := computeRecordPlanCriticalPath(ctx, newWorkCalendarEvaluator(calendar), rows, visibleEdges, externals, partial)
@@ -588,27 +585,6 @@ func attachRecordPlanCriticalPath(
 		return nil, err
 	}
 	return &result, nil
-}
-
-func hasHiddenRecordPlanDescendants(ctx context.Context, access recordAccess, rootID string, visibleCount int) (bool, error) {
-	var total int
-	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE plan_tree(id) AS (
-		SELECT $3::uuid
-		UNION ALL
-		SELECT child.id FROM plan_tree parent
-		CROSS JOIN LATERAL (
-			SELECT t.id FROM tasks t
-			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
-			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,parent.id)
-				AND t.id<>$3 AND r.archived_at IS NULL AND r.deleted_at IS NULL
-			ORDER BY t.id LIMIT $4
-		) child
-	) SELECT count(*) FROM (SELECT id FROM plan_tree LIMIT $4) selected`,
-		access.actor.TenantID, access.projectID, rootID, maxRecordPlanDescendants+2).Scan(&total)
-	if err != nil {
-		return false, err
-	}
-	return total != visibleCount, nil
 }
 
 func loadCrossProjectCriticalConstraints(
@@ -664,7 +640,7 @@ func loadCrossProjectCriticalConstraints(
 	}
 	reader := crossProjectPlanEndpointReader{tx: access.tx, actor: access.actor, visibility: make(map[CrossProjectPlanEndpoint]bool)}
 	var constraints []planCriticalExternalConstraint
-	hidden := false
+	restricted := false
 	for _, edge := range rawEdges {
 		targetEP := planActivityEndpoint{recordID: edge.targetRecord, nodeID: edge.targetNode}
 		predEP := planActivityEndpoint{recordID: edge.predRecord, nodeID: edge.predNode}
@@ -684,11 +660,12 @@ func loadCrossProjectCriticalConstraints(
 			peerAccessible, peerAdmin = edge.targetAccessible, edge.targetAdmin
 		}
 		if _, localVisible := visibleRows[localEP.id()]; !localVisible {
-			hidden = true
 			continue
 		}
+		if !peerAccessible || !peerAdmin {
+			restricted = true
+		}
 		if !peerAccessible {
-			hidden = true
 			continue
 		}
 		peerVisible, err := reader.visible(ctx, peerRef, peerEP, peerAdmin)
@@ -696,7 +673,7 @@ func loadCrossProjectCriticalConstraints(
 			return nil, false, err
 		}
 		if !peerVisible {
-			hidden = true
+			restricted = true
 			continue
 		}
 		start, finish, ok, err := loadVisiblePeerActivityDates(ctx, access.tx, access.actor.TenantID, peerRef.ProjectID, peerEP)
@@ -714,7 +691,7 @@ func loadCrossProjectCriticalConstraints(
 			peerFinish: finish,
 		})
 	}
-	return constraints, hidden, nil
+	return constraints, restricted, nil
 }
 
 func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planActivityEndpoint) (time.Time, time.Time, bool, error) {

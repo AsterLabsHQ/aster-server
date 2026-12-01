@@ -21484,7 +21484,7 @@ components:
               items: { $ref: '#/components/schemas/RecordPlanBaselineRow' }
             partial:
               type: boolean
-              description: True when one or more snapshotted rows are hidden under the caller's live permissions.
+              description: True when the caller's read scope is permission-filtered or a snapshotted record has been permanently purged.
     BatchCreateRecordPlanBaselineItem:
       type: object
       additionalProperties: false
@@ -21571,7 +21571,7 @@ components:
           items: { $ref: '#/components/schemas/RecordPlanBaselineCompareRow' }
         partial:
           type: boolean
-          description: True when hidden rows were excluded from either side under the caller's live permissions.
+          description: True when the caller's read scope is permission-filtered, the live plan is truncated, or a snapshotted record has been permanently purged.
     RecordPlanScheduleInput:
       allOf:
         - $ref: '#/components/schemas/RecordPlanScheduleOptions'
@@ -22131,7 +22131,7 @@ components:
         baseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
         baselinePartial:
           type: boolean
-          description: True when the overlaid baseline contained rows hidden from the caller.
+          description: True when the caller's read scope is permission-filtered or the overlaid baseline references a permanently purged record.
         rows:
           type: array
           items:
@@ -22227,7 +22227,7 @@ components:
           items: { $ref: '#/components/schemas/RecordPlanCriticalEdge' }
         partial:
           type: boolean
-          description: True when hidden local tasks or inaccessible cross-project peer dependencies were excluded.
+          description: True when the caller's read scope is permission-filtered, the plan is truncated, or a cross-project peer lies outside full admin scope.
     Schedule:
       type: object
       additionalProperties: false

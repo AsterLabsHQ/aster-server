@@ -3784,6 +3784,7 @@ CASE
     WHEN ((jsonb_typeof((settings -> 'dailyWorkTimeLimitMinutes'::text)) = 'number'::text) AND (((settings ->> 'dailyWorkTimeLimitMinutes'::text) COLLATE "C") ~ '^[1-9][0-9]{0,3}$'::text)) THEN ((((settings ->> 'dailyWorkTimeLimitMinutes'::text))::integer >= 1) AND (((settings ->> 'dailyWorkTimeLimitMinutes'::text))::integer <= 1440))
     ELSE false
 END),
+    CONSTRAINT tenant_work_calendar_holiday_region_check CHECK (((NOT (settings ? 'holidayRegion'::text)) OR ((jsonb_typeof((settings -> 'holidayRegion'::text)) = 'string'::text) AND (((settings ->> 'holidayRegion'::text) COLLATE "C") ~ '^[A-Z]{2}(-[A-Z0-9]{1,10})?$'::text)))),
     CONSTRAINT tenant_work_calendar_revisions_revision_check CHECK ((revision > 0)),
     CONSTRAINT tenant_work_calendar_revisions_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (NOT (jsonb_typeof((settings -> 'workingWeekdays'::text)) IS DISTINCT FROM 'array'::text)) AND (NOT (jsonb_typeof((settings -> 'rules'::text)) IS DISTINCT FROM 'array'::text)))),
     CONSTRAINT tenant_work_calendar_standard_daily_minutes_check CHECK (
@@ -6205,13 +6206,6 @@ CREATE TABLE platform_holiday_calendar_days (
     CONSTRAINT platform_holiday_calendar_days_year_match CHECK (EXTRACT(YEAR FROM holiday_date)::integer = year),
     CONSTRAINT platform_holiday_calendar_days_name_check CHECK (char_length(btrim(name)) >= 1 AND char_length(btrim(name)) <= 120)
 );
-
-ALTER TABLE tenant_work_calendar_revisions
-    ADD CONSTRAINT tenant_work_calendar_holiday_region_check CHECK (
-        (NOT (settings ? 'holidayRegion'::text))
-        OR (jsonb_typeof(settings -> 'holidayRegion'::text) = 'string'::text
-            AND ((settings ->> 'holidayRegion'::text) COLLATE "C") ~ '^[A-Z]{2}(-[A-Z0-9]{1,10})?$')
-    );
 
 CREATE TABLE record_plan_baselines (
     tenant_id text NOT NULL,

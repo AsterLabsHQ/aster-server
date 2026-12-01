@@ -161,12 +161,18 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	}
 
 	// Grant editor read access to projectB -> peer participates as fixed constraint (ends 06-04, FS -> t4 pushed to 06-05..06-08 -> negative float -1 -> critical!), peer itself NOT in rows!
+	// Because partial follows the permission-filtered convention (not hidden-row existence), non-admin editor still sees partial=true while admin sees partial=false.
 	_, err = repo.SetProjectMember(ctx, admin, projectB.ID, editor.MemberID, "viewer")
 	must(t, err)
 	editorWithPeer, err := repo.RecordPlanWithOptions(ctx, editor, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
 	must(t, err)
-	if editorWithPeer.CriticalPath.Partial {
-		t.Fatalf("expected partial=false once peer is visible and secret task deleted: %+v", editorWithPeer.CriticalPath)
+	if !editorWithPeer.CriticalPath.Partial {
+		t.Fatalf("expected partial=true for permission-filtered non-admin reader even with no hidden rows: %+v", editorWithPeer.CriticalPath)
+	}
+	adminWithPeer, err := repo.RecordPlanWithOptions(ctx, admin, projectA.ID, root.ID, store.RecordPlanOptions{CriticalPath: true})
+	must(t, err)
+	if adminWithPeer.CriticalPath.Partial {
+		t.Fatalf("expected partial=false for project admin with full access to both projects: %+v", adminWithPeer.CriticalPath)
 	}
 	for _, row := range editorWithPeer.Rows {
 		if row.ID == "record:"+peerTask.ID {

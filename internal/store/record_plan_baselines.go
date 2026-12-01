@@ -428,29 +428,39 @@ func projectStoredPlanBaselineRows(ctx context.Context, access recordAccess, roo
 		}
 	}
 	visibleTitles := map[string]string{}
+	existingRecords := map[string]bool{}
 	if len(recordIDs) > 0 {
 		type titleRow struct {
-			id    string
-			title string
+			id      string
+			title   string
+			visible bool
 		}
+		// Include soft-deleted (recycle-bin) records under live access rules so
+		// tasks deleted after a baseline remain visible to authorized readers
+		// and compare as "removed". Permanently purged rows no longer exist in
+		// records and are marked partial.
 		found, err := queryRows(ctx, access.tx, func(r scanner) (titleRow, error) {
 			var tr titleRow
-			err := r.Scan(&tr.id, &tr.title)
+			err := r.Scan(&tr.id, &tr.title, &tr.visible)
 			return tr, err
-		}, `SELECT r.id::text, r.title
+		}, `SELECT r.id::text, r.title, `+recordVisibilityAnyDeletionSQL("r", "$4", "$5")+`
 			FROM records r
-			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
-				AND r.deleted_at IS NULL AND `+recordVisibilitySQL("r", "$4", "$5"),
+			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`,
 			access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin)
 		if err != nil {
 			return nil, false, err
 		}
 		for _, item := range found {
-			visibleTitles[item.id] = item.title
+			existingRecords[item.id] = true
+			if item.visible {
+				visibleTitles[item.id] = item.title
+			}
 		}
 	}
 
-	partial := false
+	// Mark partial whenever the caller's read scope is permission-filtered (like
+	// metrics permissionFiltered), without revealing whether hidden rows exist.
+	partial := !access.admin || access.actor.IsApplication()
 	visibleRowIDs := make(map[string]bool, len(stored))
 	visibleRecordIDs := make(map[string]bool, len(visibleTitles))
 	for id := range visibleTitles {
@@ -461,9 +471,12 @@ func projectStoredPlanBaselineRows(ctx context.Context, access recordAccess, roo
 		var title string
 		switch item.Kind {
 		case "work_item", "task":
+			if !existingRecords[item.RecordID] {
+				partial = true
+				continue
+			}
 			t, ok := visibleTitles[item.RecordID]
 			if !ok {
-				partial = true
 				continue
 			}
 			title = t

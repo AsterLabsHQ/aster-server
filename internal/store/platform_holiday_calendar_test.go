@@ -42,6 +42,36 @@ func TestBuiltinHolidayCalendarsAreValid(t *testing.T) {
 			t.Errorf("missing builtin holiday file %s", required)
 		}
 	}
+
+	// Verify CN-2027 against State Council Notice (2026) No. 10.
+	raw2027, err := builtinHolidayCalendars.ReadFile("builtin_holidays/CN-2027.json")
+	if err != nil {
+		t.Fatalf("read CN-2027.json: %v", err)
+	}
+	var doc2027 builtinHolidayCalendarFile
+	if err := json.Unmarshal(raw2027, &doc2027); err != nil {
+		t.Fatalf("parse CN-2027.json: %v", err)
+	}
+	byDate2027 := make(map[string]HolidayCalendarDay, len(doc2027.Days))
+	for _, day := range doc2027.Days {
+		byDate2027[day.Date] = day
+	}
+	if len(doc2027.Days) != 34 {
+		t.Fatalf("CN-2027 should have 34 entries per official notice, got %d", len(doc2027.Days))
+	}
+	// Spring Festival: Feb 5..13 rest (9 days), Jan 31 & Feb 14 working.
+	if d, ok := byDate2027["2027-02-13"]; !ok || d.Working || d.Name != "春节" {
+		t.Fatalf("CN-2027 missing Spring Festival day 2027-02-13: %+v", d)
+	}
+	// Dragon Boat Festival: only Jun 9 rest, no comp workday on Jun 6 and no rest on Jun 10/11.
+	if d, ok := byDate2027["2027-06-09"]; !ok || d.Working || d.Name != "端午节" {
+		t.Fatalf("CN-2027 missing Dragon Boat day 2027-06-09: %+v", d)
+	}
+	for _, absent := range []string{"2027-06-06", "2027-06-10", "2027-06-11"} {
+		if d, ok := byDate2027[absent]; ok {
+			t.Fatalf("CN-2027 must not include %s per official notice, got %+v", absent, d)
+		}
+	}
 }
 
 func TestWorkCalendarEvaluatorPrecedence(t *testing.T) {

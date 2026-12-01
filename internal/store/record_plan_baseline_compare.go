@@ -124,7 +124,7 @@ func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal,
 	}
 	eval := newWorkCalendarEvaluator(calendar)
 
-	partial := baseBaseline.Partial
+	partial := baseBaseline.Partial || !access.admin || access.actor.IsApplication()
 	var targetSummary *RecordPlanBaselineSummary
 	var targetRows []RecordPlanBaselineRow
 
@@ -150,14 +150,6 @@ func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal,
 		}
 		if truncated {
 			partial = true
-		} else {
-			hidden, err := hasHiddenRecordPlanDescendants(ctx, access, recordID, len(records))
-			if err != nil {
-				return RecordPlanBaselineCompareResult{}, err
-			}
-			if hidden {
-				partial = true
-			}
 		}
 		extras, _, err := projectRecordPlanActivities(ctx, access, root, settings)
 		if err != nil {
