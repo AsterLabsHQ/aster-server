@@ -1,5 +1,7 @@
 package store
 
+import "slices"
+
 func (q *globalSearchSQL) workItemRows() string {
 	const updatedAt = "COALESCE(r.updated_at,r.created_at)"
 	filters := q.dateFilter("r.created_at", updatedAt)
@@ -22,14 +24,17 @@ func (q *globalSearchSQL) workItemRows() string {
 		filters += " AND matching_status.category IS DISTINCT FROM 'done'"
 	}
 
-	fragmentReadable := `hit.fragment_kind='title' OR (hit.fragment_kind='description' AND EXISTS (
+	fragmentReadable := "hit.fragment_kind='title'"
+	if !q.titleOnly && slices.Contains(q.input.MatchScopes, "description") {
+		fragmentReadable += ` OR (hit.fragment_kind='description' AND EXISTS (
 		SELECT 1 FROM field_defs field
 		WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 			AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string'
-			AND ` + recordFieldReadableSQL("r", "field", q.member, "scope.admin") + `
+			AND ` + recordFieldReadableSQL("r", "field", q.member, "hit.admin") + `
 	))`
+	}
 	// The work item comment endpoint permits members only.
-	if !q.application {
+	if !q.application && !q.titleOnly && slices.Contains(q.input.MatchScopes, "comment") {
 		fragmentReadable += ` OR (hit.fragment_kind='comment' AND EXISTS (
 			SELECT 1 FROM record_comments comment
 			WHERE (comment.tenant_id,comment.project_id,comment.record_id)=(r.tenant_id,r.project_id,r.id)
@@ -41,14 +46,23 @@ func (q *globalSearchSQL) workItemRows() string {
 
 	// Match the work item's pinned status taxonomy. Current definitions can
 	// reuse a status ID in a different category.
-	return `SELECT hit.object_kind,hit.object_id,r.project_id,scope.space_id,''::text,''::text,
+	// Resolve the small project scope before joining and filtering record rows.
+	// Otherwise a dense match can be materialized and rescanned for each project.
+	return `WITH scoped_work_item_hits AS MATERIALIZED (
+		SELECT hit.*,scope.space_id,scope.admin
+		FROM matched_search_fragments hit
+		JOIN search_projects scope ON (scope.tenant_id,scope.id)=(hit.tenant_id,hit.project_id)
+		WHERE hit.object_kind='work_item'
+	)
+	SELECT hit.object_kind,hit.object_id,r.project_id,hit.space_id,''::text,''::text,
 		r.title,r.type_id,r.status,COALESCE(matching_status.category,''),r.archived_at IS NOT NULL,
 		r.created_at,` + updatedAt + `,hit.fragment_kind,hit.fragment_id,hit.score,hit.direct,r.project_id
-	FROM matched_search_fragments hit
-	JOIN search_projects scope ON (scope.tenant_id,scope.id)=(hit.tenant_id,hit.project_id)
-	JOIN records r ON (r.tenant_id,r.project_id)=(hit.tenant_id,hit.project_id)
-		AND r.id=CASE WHEN hit.object_kind='work_item' AND pg_input_is_valid(hit.object_id,'uuid')
-			THEN hit.object_id::uuid END
+	FROM scoped_work_item_hits hit
+	JOIN records r ON (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
+		CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
+		AND r.deleted_at IS NULL
+	LEFT JOIN entity_types visible_type ON (visible_type.tenant_id,visible_type.project_id,visible_type.id)
+		=(r.tenant_id,r.project_id,r.type_id)
 	JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 	LEFT JOIN LATERAL (
@@ -57,6 +71,6 @@ func (q *globalSearchSQL) workItemRows() string {
 		WHERE status.item->>'id'=r.status
 		LIMIT 1
 	) matching_status ON true
-	WHERE hit.object_kind='work_item' AND ` + recordVisibilitySQL("r", q.member, "scope.admin") +
+	WHERE (hit.admin OR (visible_type.id IS NOT NULL AND ` + recordTypeVisibilitySQL("r", "visible_type", q.member) + `))` +
 		" AND (" + fragmentReadable + ")" + filters
 }

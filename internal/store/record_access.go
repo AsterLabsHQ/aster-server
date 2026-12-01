@@ -17,16 +17,21 @@ func recordVisibilitySQL(recordAlias, memberExpression, adminExpression string) 
 // recordVisibilityAnyDeletionSQL applies the live read rules without a deletion
 // predicate, so callers can judge recycle-bin rows by the same access rules.
 func recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression string) string {
-	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, "visibility_type.read_group_ids")
-	return fmt.Sprintf(`(COALESCE((%[3]s), false) OR EXISTS (
+	return fmt.Sprintf(`(COALESCE((%[2]s), false) OR EXISTS (
 		SELECT 1 FROM entity_types visibility_type
 		WHERE (visibility_type.tenant_id, visibility_type.project_id, visibility_type.id)
 			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id)
-		AND (cardinality(visibility_type.read_group_ids) = 0 OR %[4]s)
-		AND (visibility_type.visibility = 'project' OR project_record_is_participant(
-			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[2]s)::text))
-		AND %[5]s))`, recordAlias, memberExpression, adminExpression, groupGrant,
-		recordAudienceSQL(recordAlias, "visibility_type", memberExpression))
+		AND %[3]s))`, recordAlias, adminExpression, recordTypeVisibilitySQL(recordAlias, "visibility_type", memberExpression))
+}
+
+// The type row must be the record's type in the same tenant and project.
+func recordTypeVisibilitySQL(recordAlias, typeAlias, memberExpression string) string {
+	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, typeAlias+".read_group_ids")
+	return fmt.Sprintf(`((cardinality(%[2]s.read_group_ids) = 0 OR %[4]s)
+		AND (%[2]s.visibility = 'project' OR project_record_is_participant(
+			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[3]s)::text))
+		AND %[5]s)`, recordAlias, typeAlias, memberExpression, groupGrant,
+		recordAudienceSQL(recordAlias, typeAlias, memberExpression))
 }
 
 func recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression string, deleted bool) string {

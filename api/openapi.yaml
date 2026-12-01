@@ -71,19 +71,24 @@ paths:
         panorama views. The charts group contains saved charts and metric boards. Contextual
         charts configured on work item types are read through the work item detail chart endpoint.
         The projects group contains project names. Catalog categories match names through the
-        title scope. Creation and update time filters apply to all categories. Type, creator,
-        participant, completed and archived filters apply to work items.
-        Results and totals reflect current resource access. Members can find their own personal
-        views. Shared views, saved charts and metric boards follow their current sharing and
-        source access rules. Applications need a current installation and applicable project
-        grants. The work_items:read scope permits work items, charts and boards. The projects:read
-        scope permits project names. Applications with work_items:read receive an empty views
-        group. Comment matching requires a member identity.
-        Groups outside the application's scopes are omitted.
+        title scope. Space and project filters match the resource's owning scope. Creation and
+        update time filters apply to all categories. Type, creator, participant, completed and
+        archived filters apply to work items.
+        Counts, matches and excerpts reflect current read access to the resource and its text.
+        Members can find their own personal views and search readable comments and archives.
+        Shared views and metric boards apply their sharing rules. Each chart follows access
+        to its owning view or board. Deleted resources are excluded.
+        Applications need a current installation and applicable project grants. The work_items:read
+        scope covers active work items, readable charts and project-wide metric boards. A public
+        panorama chart requires the application to have a grant for every configured source project.
+        The projects:read scope covers project names. Applications with work_items:read receive
+        an empty views group. The response includes category groups covered by the caller's scopes.
         Title matches rank by exact match, prefix, substring and pinyin, followed by description
-        and comment matches. The last update decides the order within each rank.
-        A keyword of one or two Unicode characters only matches title prefixes.
-        Deleted work items never appear. When using a member session cookie, send its CSRF header.
+        and comment matches. The last update decides the order within each rank. Search normalizes
+        case and character width. A keyword of one or two Unicode characters after normalization
+        only matches title prefixes. Longer keywords can match full pinyin or initials such as jkps.
+        If the deadline expires, the operation returns HTTP 503 search_timeout. When using a
+        member session cookie, send its CSRF header.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -95,6 +100,11 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/GlobalSearchInput' }
+            example:
+              query: jkps
+              categories: [work_items, charts]
+              matchScopes: [title]
+              limit: 20
       responses:
         '200':
           description: A page for each selected and authorized category.
@@ -116,10 +126,11 @@ paths:
       tags: [Search]
       summary: Suggest visible resources by title or pinyin
       description: |
-        Returns up to five visible matches per category under the same access rules as search.
-        Short queries of one or two Unicode characters only match title prefixes. An omitted
-        or blank keyword returns empty groups and, for a member, their currently readable
-        recentItems. Suggestions omit count and pagination metadata.
+        Returns up to five visible title and pinyin matches per category under the same access
+        rules as search. Short queries of one or two normalized Unicode characters only match
+        title prefixes. An omitted or blank keyword returns empty groups and, for a member,
+        their currently readable recentItems. Suggestions omit count and pagination metadata.
+        If the deadline expires, the operation returns HTTP 503 search_timeout.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -12471,9 +12482,14 @@ components:
           type: array
           maxItems: 4
           uniqueItems: true
+          description: An omitted or empty selection uses all supported categories.
           items: { $ref: '#/components/schemas/SearchCategory' }
-        spaceIds: { $ref: '#/components/schemas/SearchFilterIds' }
-        projectIds: { $ref: '#/components/schemas/SearchFilterIds' }
+        spaceIds:
+          $ref: '#/components/schemas/SearchFilterIds'
+          description: Limits results to resources owned by one of these spaces.
+        projectIds:
+          $ref: '#/components/schemas/SearchFilterIds'
+          description: Limits results to resources owned by one of these projects.
         typeIds: { $ref: '#/components/schemas/SearchFilterIds' }
         creatorIds: { $ref: '#/components/schemas/SearchFilterIds' }
         participantIds: { $ref: '#/components/schemas/SearchFilterIds' }
@@ -12485,6 +12501,7 @@ components:
           type: array
           maxItems: 3
           uniqueItems: true
+          description: An omitted or empty selection uses title, description and comment where applicable.
           items: { $ref: '#/components/schemas/SearchMatchScope' }
         includeCompleted:
           type: boolean
@@ -12493,11 +12510,11 @@ components:
         includeArchived:
           type: boolean
           default: false
-          description: Include archived work items for members who can read the project's archive.
+          description: Include readable archived work items for a member caller. Application searches use active work items.
         limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
         cursors:
           type: object
-          description: Pass a category's nextCursor with the same caller, keyword and filters.
+          description: Pass a selected category's nextCursor with the same caller, keyword and filters.
           propertyNames: { $ref: '#/components/schemas/SearchCategory' }
           additionalProperties: { type: string, minLength: 1, maxLength: 1024 }
     GlobalSearchResult:
@@ -12529,8 +12546,11 @@ components:
           description: Number of visible matches, capped at 1000. Omitted for suggestions.
         totalIsLowerBound:
           type: boolean
-          description: True when the visible match count exceeds the cap.
-        nextCursor: { type: string, maxLength: 1024 }
+          description: True when total represents a lower bound of 1000 visible matches.
+        nextCursor:
+          type: string
+          maxLength: 1024
+          description: Opaque continuation for additional visible matches in this category.
     SearchItem:
       allOf:
         - $ref: '#/components/schemas/SearchItemFields'

@@ -6463,6 +6463,8 @@ CREATE INDEX search_documents_initials_trgm ON search_documents USING gin (initi
     WHERE fragment_kind = 'title';
 CREATE INDEX search_documents_title_prefix ON search_documents
     (tenant_id, project_id, left(content, 2) text_pattern_ops) WHERE fragment_kind = 'title';
+CREATE INDEX search_documents_catalog_scope ON search_documents
+    (tenant_id, object_kind, project_id) WHERE object_kind <> 'work_item';
 
 CREATE TABLE search_recent_items (
     tenant_id text NOT NULL,

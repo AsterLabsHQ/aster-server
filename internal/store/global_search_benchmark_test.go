@@ -1,0 +1,406 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"ones.local/backend/internal/store"
+)
+
+const (
+	roughSearchMemberCount  = 1000
+	roughSearchSpaceCount   = 20
+	roughSearchProjectCount = 200
+	roughSearchRecordCount  = 200_000
+	roughSearchLargest      = 50_000
+	roughSearchReindexCount = 10_000
+	roughSearchReader       = "search-member-0001"
+)
+
+func TestGlobalSearchRoughPerformanceOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
+	defer cancel()
+	var planTrace *roughSearchPlanTrace
+	var tracer pgx.QueryTracer
+	if os.Getenv("ONES_SEARCH_BENCH_EXPLAIN") == "1" {
+		planTrace = &roughSearchPlanTrace{}
+		tracer = planTrace
+	}
+	db := openBlankSearchBenchmarkDB(t, ctx, tracer)
+	repo := store.New(db)
+	var pgVersion, locale string
+	must(t, db.QueryRowContext(ctx, `SELECT current_setting('server_version'),datctype
+		FROM pg_catalog.pg_database WHERE datname=current_database()`).Scan(&pgVersion, &locale))
+	t.Logf("search_benchmark_database postgres=%q locale=%q", pgVersion, locale)
+	start := time.Now()
+	reader, largest, rebuild := seedRoughSearchBenchmark(t, ctx, db, repo)
+	t.Logf("search_benchmark_seed_ms=%.3f", roughSearchMilliseconds(time.Since(start)))
+
+	start = time.Now()
+	indexed, err := repo.ReindexSearch(ctx, "")
+	must(t, err)
+	if indexed.Projects != roughSearchProjectCount || indexed.Records != roughSearchRecordCount {
+		t.Fatalf("initial search index rebuilt unexpected sources: %+v", indexed)
+	}
+	t.Logf("search_benchmark_initial_index_ms=%.3f", roughSearchMilliseconds(time.Since(start)))
+	var titles, descriptionFragments, commentFragments, activeRecords int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE fragment_kind='title'),
+		count(*) FILTER (WHERE fragment_kind='description'),
+		count(*) FILTER (WHERE fragment_kind='comment'),
+		(SELECT count(*) FROM records WHERE tenant_id=$1 AND deleted_at IS NULL)
+		FROM search_documents WHERE tenant_id=$1 AND object_kind='work_item'`, reader.TenantID).
+		Scan(&titles, &descriptionFragments, &commentFragments, &activeRecords))
+	if titles != activeRecords || descriptionFragments == 0 || commentFragments == 0 {
+		t.Fatalf("incorrect indexed corpus: titles=%d live=%d descriptions=%d comments=%d",
+			titles, activeRecords, descriptionFragments, commentFragments)
+	}
+	t.Logf("search_benchmark_index_documents titles=%d descriptions=%d comments=%d", titles, descriptionFragments, commentFragments)
+	for _, id := range []int{1, 20} {
+		_, err = repo.Record(ctx, reader, largest.ID, roughSearchRecordID(id))
+		must(t, err)
+	}
+	_, err = repo.Record(ctx, reader, largest.ID, roughSearchRecordID(10))
+	requireStatus(t, err, http.StatusNotFound)
+
+	start = time.Now()
+	reindexed, err := repo.ReindexSearch(ctx, rebuild.ID)
+	reindexElapsed := time.Since(start)
+	must(t, err)
+	if reindexed.Projects != 1 || reindexed.Records != roughSearchReindexCount {
+		t.Fatalf("unexpected measured reindex sources: %+v", reindexed)
+	}
+	t.Logf("search_benchmark_reindex records=%d elapsed_ms=%.3f target_ms=30000", reindexed.Records, roughSearchMilliseconds(reindexElapsed))
+	_, err = db.ExecContext(ctx, `ANALYZE`)
+	must(t, err)
+	if planTrace != nil {
+		explainRoughSearch(t, ctx, db, repo, reader, planTrace)
+	}
+
+	for _, scenario := range []roughSearchScenario{
+		{name: "suggest_short_title", query: "接口", suggest: true, targetMs: 150},
+		{name: "suggest_pinyin_initials", query: "jkps", suggest: true, targetMs: 150},
+		{name: "search_first_page", query: "接口评审", targetMs: 400},
+		{name: "search_description_first_page", query: "连通依赖证据", targetMs: 400},
+		{name: "search_comment_first_page", query: "检索批注意见", targetMs: 400},
+		{name: "search_dense_first_page", query: "容量密集", targetMs: 400},
+		{name: "search_dense_work_items_only", query: "容量密集", categories: []string{store.SearchWorkItems}, targetMs: 400},
+	} {
+		measureRoughSearch(t, ctx, repo, reader, scenario)
+	}
+}
+
+func seedRoughSearchBenchmark(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store) (store.Principal, store.Project, store.Project) {
+	t.Helper()
+	tenant, err := repo.CreateTenant(ctx, store.CreateTenantInput{
+		Slug: "search-bench", Name: "搜索容量样本", AdminLogin: "search-bench-admin", AdminName: "搜索容量管理员",
+	})
+	must(t, err)
+	admin := store.Principal{TenantID: tenant.TenantID, MemberID: tenant.Setup.MemberID}
+	reader := store.Principal{TenantID: tenant.TenantID, MemberID: roughSearchReader}
+	_, err = db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
+		SELECT 'search-member-' || lpad(member.n::text,4,'0') AS member_id,
+			('0199e000-0000-7000-8000-' || lpad(to_hex(member.n),12,'0'))::uuid AS user_id,
+			'合成成员 ' || member.n AS name
+		FROM generate_series(1,$2::int) AS member(n)
+	), accounts AS (
+		INSERT INTO users (id,name) SELECT user_id,name FROM fixture RETURNING id
+	)
+	INSERT INTO tenant_members (tenant_id,id,user_id)
+	SELECT $1,fixture.member_id,accounts.id FROM fixture JOIN accounts ON accounts.id=fixture.user_id`,
+		admin.TenantID, roughSearchMemberCount-1)
+	must(t, err)
+	spaces := make([]store.Space, 0, roughSearchSpaceCount)
+	for index := range roughSearchSpaceCount {
+		space, err := repo.CreateSpace(ctx, admin, fmt.Sprintf("搜索基准空间 %02d", index+1))
+		must(t, err)
+		spaces = append(spaces, space)
+	}
+
+	bindings := []store.ProjectFieldBinding{
+		{FieldID: "description"}, {FieldID: "internal", ReadRoleIDs: []string{"reviewer"}},
+	}
+	definition := store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{
+			{ID: "case", Key: "case", Name: "业务事项", FieldBindings: bindings, RoleIDs: []string{"reviewer"}},
+			{ID: "private-case", Key: "private-case", Name: "暂限参与人", Visibility: "participants",
+				FieldBindings: bindings, RoleIDs: []string{"reviewer"}},
+		},
+		Fields: []store.ProjectField{
+			{ID: "description", Key: "description", Name: "说明", Kind: "rich_text"},
+			{ID: "internal", Key: "internal", Name: "内部评审", Kind: "text"},
+		},
+		Roles: []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审人"}},
+	}
+	var largest, rebuild store.Project
+	nextRecord := 1
+	for index := range roughSearchProjectCount {
+		project, err := repo.CreateProject(ctx, admin, store.CreateProjectInput{
+			Name: fmt.Sprintf("搜索基准项目 %03d", index+1), SpaceID: spaces[index%len(spaces)].ID,
+		})
+		must(t, err)
+		config, err := publishProjectDefinition(ctx, repo, admin, project.ID, definition)
+		must(t, err)
+		count := 707
+		switch {
+		case index == 0:
+			largest, count = project, roughSearchLargest
+		case index == 1:
+			rebuild, count = project, roughSearchReindexCount
+		case index < 16:
+			count++
+		}
+		readerProject := index == 1 || (index%2 == 0 && index != roughSearchProjectCount-2)
+		_, err = db.ExecContext(ctx, `INSERT INTO project_members (tenant_id,project_id,member_id,role)
+			SELECT $1,$2,'search-member-' || lpad(candidate.n::text,4,'0'),'viewer'
+			FROM generate_series(1,$3::int) AS candidate(n)
+			WHERE (candidate.n=1 AND $4::bool) OR (candidate.n>1 AND (candidate.n-2)%$5::int=$6::int)`,
+			admin.TenantID, project.ID, roughSearchMemberCount-1, readerProject, roughSearchProjectCount, index)
+		must(t, err)
+		seedRoughSearchProject(t, ctx, db, admin, project.ID, config.Revision, readerProject, nextRecord, count)
+		nextRecord += count
+	}
+	var projects, spaceCount, members, projectGrants, records, largestCount int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM projects WHERE tenant_id=$1),
+		(SELECT count(*) FROM spaces WHERE tenant_id=$1),
+		(SELECT count(*) FROM tenant_members WHERE tenant_id=$1),
+		(SELECT count(*) FROM project_members WHERE (tenant_id,member_id)=($1,$2)),
+		(SELECT count(*) FROM records WHERE tenant_id=$1),
+		(SELECT count(*) FROM records WHERE (tenant_id,project_id)=($1,$3))`, admin.TenantID, reader.MemberID, largest.ID).
+		Scan(&projects, &spaceCount, &members, &projectGrants, &records, &largestCount))
+	if projects != roughSearchProjectCount || spaceCount != roughSearchSpaceCount || members != roughSearchMemberCount ||
+		projectGrants != 100 || records != roughSearchRecordCount || largestCount != roughSearchLargest {
+		t.Fatalf("wrong corpus shape: projects=%d spaces=%d members=%d reader_projects=%d records=%d largest=%d",
+			projects, spaceCount, members, projectGrants, records, largestCount)
+	}
+	t.Logf("search_benchmark_fixture projects=%d spaces=%d members=%d reader_projects=%d records=%d largest=%d",
+		projects, spaceCount, members, projectGrants, records, largestCount)
+	return reader, largest, rebuild
+}
+
+func roughSearchRecordID(index int) string {
+	return fmt.Sprintf("0199e001-0000-7000-8000-%012x", index)
+}
+
+func seedRoughSearchProject(t *testing.T, ctx context.Context, db *sql.DB, admin store.Principal,
+	projectID string, revision int64, readerProject bool, first, count int,
+) {
+	t.Helper()
+	const batchSize = 2500
+	for from := first; from < first+count; from += batchSize {
+		to := min(from+batchSize, first+count) - 1
+		_, err := db.ExecContext(ctx, `WITH fixture AS MATERIALIZED (
+			SELECT seed.n,('0199e001-0000-7000-8000-' || lpad(to_hex(seed.n),12,'0'))::uuid AS id,
+				timestamptz '2026-01-01 00:00:00+00' + (seed.n%180)*interval '1 day'
+					+ (seed.n%86400)*interval '1 second' AS created,
+				lpad(seed.n::text,6,'0') AS code
+			FROM generate_series($5::int,$6::int) AS seed(n)
+		), inserted AS (
+			INSERT INTO records (tenant_id,project_id,id,type_id,title,status,attributes,config_revision,flow_key,
+				created_by_member_id,created_at,updated_at,archived_at,deleted_at,deleted_by_member_id,revision)
+			SELECT $1,$2,fixture.id,CASE WHEN fixture.n%10=0 THEN 'private-case' ELSE 'case' END,
+				(CASE WHEN fixture.n%250=1 THEN '接口评审' WHEN fixture.n%10 IN (2,3) THEN '容量密集' ELSE '日常任务' END)
+					|| ' #' || fixture.code,
+				CASE WHEN fixture.n%5=0 THEN 'done' WHEN fixture.n%3=0 THEN 'in_progress' ELSE 'todo' END,
+				jsonb_build_object('description',
+					CASE WHEN fixture.n%127=2 THEN '## 连通依赖证据' ELSE '## 工作安排' END
+					|| E'\n\n检查进度、验收记录和 **下阶段** 交付情况。编号 ' || fixture.code)
+					|| CASE WHEN fixture.n%4=0 THEN jsonb_build_object('internal','内部评审详情#' || fixture.code)
+						ELSE '{}'::jsonb END,
+				$4,'',$3,fixture.created,fixture.created + interval '8 hours',
+				CASE WHEN fixture.n%31=0 AND fixture.n%53<>0 THEN fixture.created + interval '8 hours' END,
+				CASE WHEN fixture.n%53=0 THEN fixture.created + interval '8 hours' END,
+				CASE WHEN fixture.n%53=0 THEN $3 END,
+				CASE WHEN fixture.n%31=0 OR fixture.n%53=0 THEN 2 ELSE 1 END
+			FROM fixture
+			RETURNING tenant_id,project_id,id,created_at,deleted_at
+		), assignments AS (
+			INSERT INTO record_assignees (tenant_id,project_id,record_id,member_id)
+			SELECT inserted.tenant_id,inserted.project_id,inserted.id,$8
+			FROM inserted JOIN fixture USING (id) WHERE $7::bool AND fixture.n%20=0
+		)
+		INSERT INTO record_comments (tenant_id,project_id,record_id,author_member_id,body,created_at,updated_at)
+		SELECT inserted.tenant_id,inserted.project_id,inserted.id,$3,
+			CASE WHEN fixture.n%257=3 THEN '请继续核对 **检索批注意见**。' ELSE '确认完成，后续跟踪补充资料。' END,
+			inserted.created_at + interval '1 hour',inserted.created_at + interval '1 hour'
+		FROM inserted JOIN fixture USING (id) WHERE fixture.n%5=3 AND inserted.deleted_at IS NULL`,
+			admin.TenantID, projectID, admin.MemberID, revision, from, to, readerProject, roughSearchReader)
+		must(t, err)
+	}
+}
+
+type roughSearchScenario struct {
+	name, query string
+	categories  []string
+	suggest     bool
+	targetMs    int
+}
+
+type roughSearchPlanTrace struct {
+	capture bool
+	query   string
+	args    []any
+}
+
+func (trace *roughSearchPlanTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if trace.capture && strings.HasPrefix(data.SQL, "WITH search_authorized_projects") {
+		trace.query, trace.args = data.SQL, slices.Clone(data.Args)
+	}
+	return ctx
+}
+
+func (*roughSearchPlanTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+type roughSearchPlanNode struct {
+	Type     string                `json:"Node Type"`
+	Relation string                `json:"Relation Name"`
+	Index    string                `json:"Index Name"`
+	Rows     float64               `json:"Actual Rows"`
+	Loops    float64               `json:"Actual Loops"`
+	Time     float64               `json:"Actual Total Time"`
+	Children []roughSearchPlanNode `json:"Plans"`
+}
+
+func explainRoughSearch(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, reader store.Principal, trace *roughSearchPlanTrace) {
+	t.Helper()
+	trace.capture = true
+	_, err := repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{Query: "容量密集", Categories: []string{store.SearchWorkItems}})
+	trace.capture = false
+	if err != nil {
+		var failure *store.Error
+		if !errors.As(err, &failure) || failure.Code != "search_timeout" {
+			must(t, err)
+		}
+	}
+	if trace.query == "" {
+		t.Fatal("benchmark could not capture the work item search statement")
+	}
+	logRoughSearchProfile(t, ctx, db, trace, "default", "")
+	logRoughSearchProfile(t, ctx, db, trace, "jit_off", "SET LOCAL jit=off")
+	logRoughSearchProfile(t, ctx, db, trace, "work_mem_16mb", "SET LOCAL work_mem='16MB'")
+}
+
+func logRoughSearchProfile(t *testing.T, ctx context.Context, db *sql.DB, trace *roughSearchPlanTrace, label, setting string) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	must(t, err)
+	defer tx.Rollback()
+	if setting != "" {
+		_, err = tx.ExecContext(ctx, setting)
+		must(t, err)
+	}
+	var raw []byte
+	must(t, tx.QueryRowContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+trace.query, trace.args...).Scan(&raw))
+	var reports []struct {
+		Plan          roughSearchPlanNode
+		ExecutionTime float64 `json:"Execution Time"`
+		JIT           struct {
+			Timing struct{ Total float64 }
+		}
+	}
+	must(t, json.Unmarshal(raw, &reports))
+	for _, report := range reports {
+		t.Logf("search_benchmark_plan %s execution_ms=%.3f jit_ms=%.3f", label, report.ExecutionTime, report.JIT.Timing.Total)
+		if label == "default" {
+			logRoughSearchPlan(t, report.Plan, "")
+		}
+	}
+	must(t, tx.Commit())
+}
+
+func logRoughSearchPlan(t *testing.T, node roughSearchPlanNode, indent string) {
+	t.Helper()
+	if node.Time*node.Loops < 1 {
+		return
+	}
+	t.Logf("search_benchmark_plan %s%s relation=%s index=%s rows=%.0f loops=%.0f total_ms=%.3f",
+		indent, node.Type, node.Relation, node.Index, node.Rows, node.Loops, node.Time*node.Loops)
+	for _, child := range node.Children {
+		logRoughSearchPlan(t, child, indent+"  ")
+	}
+}
+
+type roughSearchSample struct {
+	ElapsedMs         float64 `json:"elapsed_ms"`
+	ReturnedWorkItems int     `json:"returned_work_items"`
+	VisibleTotal      *int    `json:"visible_total,omitempty"`
+	TotalIsLowerBound bool    `json:"total_is_lower_bound,omitempty"`
+	Outcome           string  `json:"outcome"`
+}
+
+func measureRoughSearch(t *testing.T, ctx context.Context, repo *store.Store, reader store.Principal, scenario roughSearchScenario) {
+	t.Helper()
+	const warmups, samples = 5, 40
+	results := make([]roughSearchSample, 0, samples)
+	latencies := make([]time.Duration, 0, samples)
+	timeoutCount := 0
+	for index := range warmups + samples {
+		start := time.Now()
+		var result store.GlobalSearchResult
+		var err error
+		if scenario.suggest {
+			result, err = repo.SuggestSearch(ctx, reader, scenario.query)
+		} else {
+			result, err = repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{Query: scenario.query, Categories: scenario.categories})
+		}
+		elapsed := time.Since(start)
+		sample := roughSearchSample{ElapsedMs: roughSearchMilliseconds(elapsed), Outcome: "ok"}
+		if err != nil {
+			var failure *store.Error
+			if !errors.As(err, &failure) || failure.Code != "search_timeout" {
+				t.Fatalf("%s returned an unexpected error: %v", scenario.name, err)
+			}
+			sample.Outcome = failure.Code
+		} else {
+			group := searchWorkItemGroup(t, result)
+			sample.ReturnedWorkItems, sample.VisibleTotal, sample.TotalIsLowerBound = len(group.Items), group.Total, group.TotalIsLowerBound
+			if sample.ReturnedWorkItems == 0 {
+				t.Fatalf("%s matched no records in the seeded corpus", scenario.name)
+			}
+		}
+		if index >= warmups {
+			if sample.Outcome != "ok" {
+				timeoutCount++
+			}
+			latencies = append(latencies, elapsed)
+			results = append(results, sample)
+		}
+	}
+	slices.Sort(latencies)
+	percentile := func(p int) float64 {
+		return roughSearchMilliseconds(latencies[(len(latencies)*p+99)/100-1])
+	}
+	report := struct {
+		Scenario string              `json:"scenario"`
+		Query    string              `json:"query"`
+		Warmups  int                 `json:"warmups"`
+		Samples  []roughSearchSample `json:"samples"`
+		P50Ms    float64             `json:"p50_ms"`
+		P95Ms    float64             `json:"p95_ms"`
+		P99Ms    float64             `json:"p99_ms"`
+		TargetMs int                 `json:"target_ms"`
+		Timeouts int                 `json:"timeouts"`
+	}{
+		Scenario: scenario.name, Query: scenario.query, Warmups: warmups, Samples: results,
+		P50Ms: percentile(50), P95Ms: percentile(95), P99Ms: percentile(99), TargetMs: scenario.targetMs, Timeouts: timeoutCount,
+	}
+	encoded, err := json.Marshal(report)
+	must(t, err)
+	t.Logf("search_benchmark_read %s", encoded)
+}
+
+func roughSearchMilliseconds(elapsed time.Duration) float64 {
+	return float64(elapsed) / float64(time.Millisecond)
+}

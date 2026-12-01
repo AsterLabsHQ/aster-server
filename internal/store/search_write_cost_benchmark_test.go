@@ -1,0 +1,109 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"ones.local/backend/internal/store"
+)
+
+func openSearchBenchmarkDB(t *testing.T, ctx context.Context) *sql.DB {
+	t.Helper()
+	db := openBlankSearchBenchmarkDB(t, ctx, nil)
+	must(t, store.SeedDemo(ctx, db))
+	return db
+}
+
+func openBlankSearchBenchmarkDB(t *testing.T, ctx context.Context, tracer pgx.QueryTracer) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("ONES_SEARCH_BENCH_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ONES_SEARCH_BENCH_DATABASE_URL to enable the dedicated search benchmark")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid search benchmark database configuration")
+	}
+	const benchmarkDatabase = "ones_search_bench"
+	if config.Database != benchmarkDatabase {
+		t.Fatalf("search benchmarks require database %s", benchmarkDatabase)
+	}
+	admin := stdlib.OpenDB(*config)
+	t.Cleanup(func() { must(t, admin.Close()) })
+	var name string
+	if err := admin.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name); err != nil || name != benchmarkDatabase {
+		t.Fatalf("cannot verify the dedicated %s database", benchmarkDatabase)
+	}
+	schema := testSchemaIdentifier("ones_search_bench_")
+	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
+	must(t, err)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	isolated := config.Copy()
+	isolated.RuntimeParams["search_path"] = schema
+	isolated.Tracer = tracer
+	db := stdlib.OpenDB(*isolated)
+	t.Cleanup(func() { must(t, db.Close()) })
+	must(t, store.Migrate(ctx, db))
+	return db
+}
+
+// Keep this workload runnable on the parent of the search index commit so the
+// same calls can measure the write cost before and after index maintenance.
+func TestSearchWriteCostOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openSearchBenchmarkDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "搜索索引写入计时"})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{{
+			ID: "bench_item", Key: "bench_item", Name: "测试工作项",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "notes"}},
+		}},
+		Fields: []store.ProjectField{{ID: "notes", Key: "notes", Name: "说明", Kind: "text"}},
+	})
+	must(t, err)
+
+	const warmups, count = 20, 1000
+	inputs := make([]store.CreateRecordInput, warmups+count)
+	for index := range inputs {
+		inputs[index] = store.CreateRecordInput{
+			TypeID: "bench_item",
+			Title:  fmt.Sprintf("接口评审写入 %04d", index),
+			Values: map[string]json.RawMessage{"notes": json.RawMessage(`"需要留出设计评审和回归验收时间。"`)},
+		}
+	}
+	for _, input := range inputs[:warmups] {
+		_, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		must(t, err)
+	}
+	durations := make([]time.Duration, 0, count)
+	batchStart := time.Now()
+	for _, input := range inputs[warmups:] {
+		start := time.Now()
+		_, err := repo.CreateRecord(ctx, actor, project.ID, input, "")
+		durations = append(durations, time.Since(start))
+		must(t, err)
+	}
+	elapsed := time.Since(batchStart)
+	slices.Sort(durations)
+	p95 := durations[(count*95+99)/100-1]
+	t.Logf("search_write_cost count=%d warmups=%d total_ms=%.3f p95_ms=%.3f",
+		count, warmups, float64(elapsed)/float64(time.Millisecond), float64(p95)/float64(time.Millisecond))
+}

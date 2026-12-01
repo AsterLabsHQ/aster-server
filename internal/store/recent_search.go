@@ -149,7 +149,7 @@ func scanRecentSearchItem(row scanner) (RecentSearchItem, error) {
 }
 
 func newRecentSearchQuery(actor Principal) globalSearchSQL {
-	query := globalSearchSQL{input: GlobalSearchInput{IncludeCompleted: true, IncludeArchived: true}}
+	query := globalSearchSQL{input: GlobalSearchInput{IncludeCompleted: true, IncludeArchived: true}, titleOnly: true}
 	query.tenant = query.bind(actor.TenantID)
 	query.member = query.bind(actor.MemberID)
 	return query
