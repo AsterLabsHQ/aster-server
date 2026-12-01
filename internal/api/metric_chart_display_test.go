@@ -38,15 +38,18 @@ func TestMetricChartDisplayTransport(t *testing.T) {
 		}
 	}
 	const display = `{"type":"pivot","dimensions":[1,0],"measureIds":["count"],"sort":{"dimension":0,"direction":"asc"},"topN":20,"showValues":true,"pivot":{"rowDimensions":[1],"columnDimensions":[0]}}`
+	for _, invalidMode := range []string{`"updateMode":"manual"`, `"updateMode":""`, `"updateMode":null`, `"UpdateMode":"snapshot"`, `"updateMode":"live","updateMode":"snapshot"`} {
+		sendPanoramaMetricRequest(t, server, http.MethodPost, charts, settings+display+","+invalidMode+`}`, testToken, http.StatusBadRequest)
+	}
+	if data.chart.ID != "" {
+		t.Fatal("invalid update mode reached chart storage")
+	}
 	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, settings+display+`}`, testToken, http.StatusCreated)
 	if data.chart.Display == nil || data.chart.Display.Pivot == nil || data.chart.Display.Sort == nil || data.chart.Display.Sort.Dimension == nil ||
 		!slices.Equal(data.chart.Display.Dimensions, []int{1, 0}) || *data.chart.Display.Sort.Dimension != 0 || data.chart.Display.TopN != 20 || !data.chart.Display.ShowValues ||
-		!strings.Contains(created.Body.String(), `"rowDimensions":[1],"columnDimensions":[0]`) {
+		!strings.Contains(created.Body.String(), `"rowDimensions":[1],"columnDimensions":[0]`) ||
+		!strings.Contains(created.Body.String(), `"updateMode":"live"`) {
 		t.Fatalf("chart display was not preserved: %s", created.Body)
-	}
-	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, settings+display+`,"revision":1}`, testToken, http.StatusOK)
-	if data.chart.Revision != 2 || !strings.Contains(updated.Body.String(), `"type":"pivot"`) {
-		t.Fatalf("updated chart title or display was not returned: %s", updated.Body)
 	}
 	project, count := "release-project", "9007199254740993"
 	data.pivot = &store.MetricChartPivotResult{
@@ -58,9 +61,15 @@ func TestMetricChartDisplayTransport(t *testing.T) {
 		!strings.Contains(body, `"buckets":[`) {
 		t.Fatalf("saved pivot response lost tuple/cell data or original buckets: %s", result.Body)
 	}
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, settings+display+`,"revision":1,"updateMode":"snapshot"}`, testToken, http.StatusOK)
+	if data.chart.Revision != 2 || data.chart.UpdateMode != "snapshot" || !strings.Contains(updated.Body.String(), `"type":"pivot"`) ||
+		!strings.Contains(updated.Body.String(), `"updateMode":"snapshot"`) {
+		t.Fatalf("updated chart title or display was not returned: %s", updated.Body)
+	}
 	data.chart.Available, data.chart.Display, data.chart.Query = false, nil, nil
 	unavailable := sendPanoramaMetricRequest(t, server, http.MethodGet, chart, "", testToken, http.StatusOK)
-	if body := unavailable.Body.String(); !strings.Contains(body, `"available":false`) || strings.Contains(body, `"display"`) || strings.Contains(body, `"query"`) {
+	if body := unavailable.Body.String(); !strings.Contains(body, `"available":false`) || !strings.Contains(body, `"updateMode":"snapshot"`) ||
+		strings.Contains(body, `"display"`) || strings.Contains(body, `"query"`) {
 		t.Fatalf("unavailable chart exposed its settings: %s", unavailable.Body)
 	}
 }

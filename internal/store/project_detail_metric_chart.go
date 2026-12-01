@@ -17,11 +17,12 @@ const (
 )
 
 type ProjectDetailMetricChart struct {
-	Key     string                    `json:"key"`
-	Name    string                    `json:"name"`
-	Source  ProjectDetailMetricSource `json:"source"`
-	Query   PanoramaMetricQueryInput  `json:"query"`
-	Display MetricChartDisplay        `json:"display"`
+	Key        string                    `json:"key"`
+	Name       string                    `json:"name"`
+	Source     ProjectDetailMetricSource `json:"source"`
+	Query      PanoramaMetricQueryInput  `json:"query"`
+	Display    MetricChartDisplay        `json:"display"`
+	UpdateMode string                    `json:"updateMode,omitempty"`
 }
 
 type ProjectDetailMetricSource struct {
@@ -64,6 +65,10 @@ func normalizeProjectDetailMetricCharts(charts []ProjectDetailMetricChart) ([]Pr
 			return nil, err
 		}
 		chart.Query, chart.Display = query, display
+		chart.UpdateMode, err = normalizeMetricChartUpdateMode(chart.UpdateMode)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return charts, nil
 }

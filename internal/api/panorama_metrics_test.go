@@ -52,7 +52,10 @@ func (s *panoramaMetricsHTTPStore) PanoramaMetricChart(_ context.Context, actor 
 func (s *panoramaMetricsHTTPStore) CreatePanoramaMetricChart(_ context.Context, actor store.Principal, viewID string, input store.MetricChartInput) (store.MetricChart, error) {
 	s.actor, s.viewID = actor, viewID
 	s.chart = store.MetricChart{ID: testMetricChartID, Name: input.Name, Revision: 1, Query: &input.Query, Display: &input.Display, Available: true,
-		Owner: store.MetricChartOwner{Kind: "panorama_view", ID: viewID}}
+		Owner: store.MetricChartOwner{Kind: "panorama_view", ID: viewID}, UpdateMode: input.UpdateMode}
+	if s.chart.UpdateMode == "" {
+		s.chart.UpdateMode = "live"
+	}
 	return s.chart, nil
 }
 
@@ -65,6 +68,10 @@ func (s *panoramaMetricsHTTPStore) UpdatePanoramaMetricChart(ctx context.Context
 		return store.MetricChart{}, &store.Error{Code: "stale_metric_chart_revision", Status: http.StatusConflict}
 	}
 	chart.Name, chart.Query, chart.Display, chart.Revision = input.Name, &input.Query, &input.Display, input.Revision+1
+	chart.UpdateMode = input.UpdateMode
+	if chart.UpdateMode == "" {
+		chart.UpdateMode = "live"
+	}
 	s.chart = chart
 	return chart, nil
 }

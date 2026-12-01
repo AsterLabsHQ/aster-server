@@ -31,12 +31,13 @@ type metricBoardChartSettings struct {
 }
 
 type MetricBoardChartResult struct {
-	BoardRevision      int64                   `json:"boardRevision"`
-	ChartRevision      int64                   `json:"chartRevision"`
-	SourceRevision     string                  `json:"sourceRevision"`
-	Buckets            []PanoramaMetricBucket  `json:"buckets"`
-	Pivot              *MetricChartPivotResult `json:"pivot,omitempty"`
-	PermissionFiltered bool                    `json:"permissionFiltered,omitempty"`
+	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
+	BoardRevision      int64                       `json:"boardRevision"`
+	ChartRevision      int64                       `json:"chartRevision"`
+	SourceRevision     string                      `json:"sourceRevision"`
+	Buckets            []PanoramaMetricBucket      `json:"buckets"`
+	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
+	PermissionFiltered bool                        `json:"permissionFiltered,omitempty"`
 }
 
 type MetricBoardChartDrilldownInput struct {
@@ -109,6 +110,15 @@ func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boar
 	if err != nil {
 		return MetricBoardChartResult{}, err
 	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartBoardOwner, BoardID: board.ID, ChartID: chart.ID})
+		if err != nil {
+			return MetricBoardChartResult{}, err
+		}
+		return MetricBoardChartResult{BoardRevision: board.Revision, ChartRevision: chart.Revision,
+			SourceRevision: recordQueryChecksum([]byte(snapshot.ID)), Buckets: snapshot.Result.Buckets,
+			Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, tx.Commit()
+	}
 	plan, display, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, true)
 	if err != nil {
 		return MetricBoardChartResult{}, err
@@ -156,6 +166,9 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 	}
 	if chart.Revision != input.ChartRevision {
 		return MetricBoardChartDrilldownPage{}, staleMetricChartRevision()
+	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		return MetricBoardChartDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
 	plan, _, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, true)
 	if err != nil {

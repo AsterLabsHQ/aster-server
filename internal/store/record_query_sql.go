@@ -59,6 +59,11 @@ func newRecordQueryStatement(access recordAccess) *recordQueryStatement {
 func newRecordQueryStatementAt(access recordAccess, offset int) *recordQueryStatement {
 	query := &recordQueryStatement{argOffset: offset}
 	query.tenantParam, query.projectParam = query.bind(access.actor.TenantID), query.bind(access.projectID)
+	if access.publicMetricRead {
+		query.memberParam, query.adminParam = "NULL::text", "false"
+		query.predicates = []string{"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, metricPublicRecordVisibilitySQL("r")}
+		return query
+	}
 	query.memberParam, query.adminParam = query.bind(access.memberID()), query.bind(access.admin)
 	query.predicates = []string{
 		"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, "r.archived_at IS NULL",

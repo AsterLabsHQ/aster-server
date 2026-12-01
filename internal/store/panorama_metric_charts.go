@@ -73,6 +73,13 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartPanoramaViewOwner, ViewID: view.ID, ChartID: chart.ID})
+		if err != nil {
+			return PanoramaMetricResult{}, err
+		}
+		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), tx.Commit()
+	}
 	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
 	if err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)

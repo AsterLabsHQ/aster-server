@@ -8,15 +8,14 @@ import (
 	"fmt"
 )
 
-const metricChartDetailOwner = "work_item_type_detail"
-
 type RecordDetailMetricChartResult struct {
-	DefinitionRevision int64                   `json:"definitionRevision"`
-	RecordRevision     int64                   `json:"recordRevision"`
-	ChartRevision      int64                   `json:"chartRevision"`
-	Buckets            []PanoramaMetricBucket  `json:"buckets"`
-	Pivot              *MetricChartPivotResult `json:"pivot,omitempty"`
-	PermissionFiltered bool                    `json:"permissionFiltered,omitempty"`
+	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
+	DefinitionRevision int64                       `json:"definitionRevision"`
+	RecordRevision     int64                       `json:"recordRevision"`
+	ChartRevision      int64                       `json:"chartRevision"`
+	Buckets            []PanoramaMetricBucket      `json:"buckets"`
+	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
+	PermissionFiltered bool                        `json:"permissionFiltered,omitempty"`
 }
 
 type RecordDetailMetricChartDrilldownInput struct {
@@ -74,7 +73,7 @@ func (s *Store) RecordDetailMetricCharts(ctx context.Context, actor Principal, p
 		}
 		chart := MetricChart{ID: id, Name: definition.Name, Owner: MetricChartOwner{
 			Kind: metricChartDetailOwner, ID: detail.record.TypeID, ProjectID: projectID,
-		}, Revision: detail.definitionRevision}
+		}, Revision: detail.definitionRevision, UpdateMode: definition.UpdateMode}
 		_, display, err := detail.prepareChart(ctx, definition)
 		if err != nil {
 			var domain *Error
@@ -105,6 +104,15 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 	chart, err := detail.findChart(chartID)
 	if err != nil {
 		return RecordDetailMetricChartResult{}, err
+	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartDetailOwner, ProjectID: projectID, RecordID: recordID, ChartID: chartID})
+		if err != nil {
+			return RecordDetailMetricChartResult{}, err
+		}
+		return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
+			ChartRevision: detail.definitionRevision, Buckets: snapshot.Result.Buckets, Pivot: snapshot.Result.Pivot,
+			Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, tx.Commit()
 	}
 	plan, display, err := detail.prepareChart(ctx, chart)
 	if err != nil {
@@ -153,6 +161,9 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	}
 	if input.ChartRevision != detail.definitionRevision {
 		return RecordDetailMetricChartDrilldownPage{}, staleMetricChartRevision()
+	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		return RecordDetailMetricChartDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
 	plan, _, err := detail.prepareChart(ctx, chart)
 	if err != nil {

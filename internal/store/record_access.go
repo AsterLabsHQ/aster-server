@@ -75,16 +75,17 @@ func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor Principal, 
 }
 
 type recordAccess struct {
-	tx            *sql.Tx
-	actor         Principal
-	projectID     string
-	admin         bool
-	projectEditor bool
-	writing       bool
-	fieldAccess   map[string]map[string]recordFieldAccess
-	groupAccess   *recordGroupAccess
-	formulaAccess *recordFormulaAccess
-	roleDefaults  *recordRoleDefaultsSnapshot
+	tx               *sql.Tx
+	actor            Principal
+	projectID        string
+	admin            bool
+	projectEditor    bool
+	writing          bool
+	publicMetricRead bool
+	fieldAccess      map[string]map[string]recordFieldAccess
+	groupAccess      *recordGroupAccess
+	formulaAccess    *recordFormulaAccess
+	roleDefaults     *recordRoleDefaultsSnapshot
 }
 
 type recordGroupAccess struct {

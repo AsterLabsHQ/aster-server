@@ -167,7 +167,7 @@ func captureAccessLogResources(ctx kratoshttp.Context) {
 	for _, key := range []string{
 		"attachmentId", "boardId", "businessLineId", "chartId", "deliveryId", "entryId", "eventId", "fieldId", "groupId",
 		"installationId", "linkId", "memberId", "notificationId", "presetId", "relationId", "requestId", "ruleId",
-		"sourceId", "subscriptionId", "targetId", "taskId", "teamId", "templateId", "typeId",
+		"snapshotId", "sourceId", "subscriptionId", "targetId", "taskId", "teamId", "templateId", "typeId",
 	} {
 		other = appendAccessLogIdentifier(other, key, paths.Get(key))
 	}

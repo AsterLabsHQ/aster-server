@@ -2468,6 +2468,7 @@ CREATE TABLE metric_charts (
     query_definition jsonb NOT NULL,
     display jsonb NOT NULL,
     board_settings jsonb,
+    update_mode text DEFAULT 'live' NOT NULL CHECK (update_mode IN ('live','snapshot')),
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
@@ -6045,3 +6046,70 @@ CREATE TABLE project_type_detail_chart_ids (
     CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CHECK (chart_key COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$')
 );
+
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_id_owner_kind_key UNIQUE (tenant_id, id, owner_kind);
+
+ALTER TABLE ONLY project_type_detail_chart_ids
+    ADD CONSTRAINT project_type_detail_chart_ids_owner_id_key UNIQUE (tenant_id, project_id, type_id, id);
+
+CREATE TABLE metric_chart_snapshot_streams (
+    tenant_id text NOT NULL,
+    id uuid NOT NULL,
+    owner_kind text NOT NULL,
+    saved_chart_id uuid,
+    detail_chart_id uuid,
+    anchor_project_id text,
+    anchor_type_id text,
+    anchor_record_id uuid,
+    write_revision bigint NOT NULL CHECK (write_revision > 0),
+    PRIMARY KEY (tenant_id, id),
+    CONSTRAINT metric_chart_snapshot_streams_scope_key UNIQUE NULLS NOT DISTINCT
+        (tenant_id, saved_chart_id, detail_chart_id, anchor_project_id, anchor_type_id, anchor_record_id),
+    CONSTRAINT metric_chart_snapshot_streams_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT metric_chart_snapshot_streams_owner_check CHECK (
+        (owner_kind IN ('panorama_view', 'project_view', 'metric_board') AND saved_chart_id IS NOT NULL
+            AND detail_chart_id IS NULL AND anchor_project_id IS NULL AND anchor_type_id IS NULL AND anchor_record_id IS NULL)
+        OR (owner_kind = 'work_item_type_detail' AND saved_chart_id IS NULL AND detail_chart_id IS NOT NULL
+            AND anchor_project_id IS NOT NULL AND anchor_type_id IS NOT NULL AND anchor_record_id IS NOT NULL)
+    ),
+    CONSTRAINT metric_chart_snapshot_streams_saved_chart_fk FOREIGN KEY (tenant_id, saved_chart_id, owner_kind)
+        REFERENCES metric_charts(tenant_id, id, owner_kind) ON DELETE CASCADE,
+    CONSTRAINT metric_chart_snapshot_streams_detail_chart_fk FOREIGN KEY (tenant_id, anchor_project_id, anchor_type_id, detail_chart_id)
+        REFERENCES project_type_detail_chart_ids(tenant_id, project_id, type_id, id) ON DELETE CASCADE,
+    CONSTRAINT metric_chart_snapshot_streams_anchor_fk FOREIGN KEY (tenant_id, anchor_project_id, anchor_type_id, anchor_record_id)
+        REFERENCES records(tenant_id, project_id, type_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX metric_chart_snapshot_streams_by_detail_chart ON metric_chart_snapshot_streams
+    (tenant_id, anchor_project_id, anchor_type_id, detail_chart_id) WHERE detail_chart_id IS NOT NULL;
+CREATE INDEX metric_chart_snapshot_streams_by_anchor ON metric_chart_snapshot_streams
+    (tenant_id, anchor_project_id, anchor_type_id, anchor_record_id) WHERE anchor_record_id IS NOT NULL;
+
+CREATE TABLE metric_chart_snapshots (
+    tenant_id text NOT NULL,
+    id uuid NOT NULL,
+    stream_id uuid NOT NULL,
+    sequence bigint NOT NULL CHECK (sequence > 0),
+    captured_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    captured_by_member_id text,
+    chart_revision bigint NOT NULL CHECK (chart_revision > 0),
+    source_scope text NOT NULL CHECK (source_scope <> ''),
+    query_scope text NOT NULL CHECK (query_scope <> ''),
+    result jsonb NOT NULL CHECK (jsonb_typeof(result) = 'object'
+        AND jsonb_typeof(result->'buckets') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(result->'display') IS NOT DISTINCT FROM 'object'),
+    proof jsonb NOT NULL CHECK (jsonb_typeof(proof) = 'object'
+        AND jsonb_typeof(proof->'projectIds') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(proof->'fields') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(proof->'records') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(proof->'nodes') IS NOT DISTINCT FROM 'array'),
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, stream_id, sequence),
+    FOREIGN KEY (tenant_id, stream_id) REFERENCES metric_chart_snapshot_streams(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, captured_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (captured_by_member_id),
+    CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint)
+);
+
+CREATE INDEX metric_chart_snapshots_by_capturer ON metric_chart_snapshots
+    (tenant_id, captured_by_member_id) WHERE captured_by_member_id IS NOT NULL;

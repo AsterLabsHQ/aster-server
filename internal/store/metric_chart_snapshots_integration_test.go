@@ -1,0 +1,192 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "图表快照验收"})
+	must(t, err)
+	group, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{Name: "快照受限字段组", MemberIDs: []string{admin.MemberID}})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "事项",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "sealed"}, {FieldID: "amount", ReadGroupIDs: []string{group.ID}}},
+			VisibilityRules: []store.WorkItemVisibilityRule{{ID: "participation", Name: "参与者可见", Match: "all", Participants: true,
+				Conditions: []store.WorkItemVisibilityCondition{{FieldID: "sealed", Operator: "equals", Value: json.RawMessage("true")}}}},
+		}},
+		Fields: []store.ProjectField{{ID: "sealed", Key: "sealed", Name: "保密", Kind: "boolean"},
+			{ID: "amount", Key: "amount", Name: "内部金额", Kind: "number"}},
+	})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	must(t, err)
+	create := func(title, sealed string) store.Record {
+		t.Helper()
+		item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: title,
+			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed), "amount": json.RawMessage("7")}}, "")
+		must(t, err)
+		return item
+	}
+	first := create("已纳入的公开项", "false")
+	create("只对参与人可见", "true")
+	projectView, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{
+		Name: "项目统计", TypeID: "work", Visibility: "shared", Mode: "metrics",
+	})
+	must(t, err)
+	panorama, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+		Name: "全景统计", SpaceID: project.SpaceID, Visibility: "shared",
+		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}},
+	})
+	must(t, err)
+	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "看板统计"})
+	must(t, err)
+	input := store.MetricChartInput{Name: "事项数", UpdateMode: "snapshot", Display: store.MetricChartDisplay{Type: "indicator"},
+		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	projectChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, input)
+	must(t, err)
+	panoramaChart, err := repo.CreatePanoramaMetricChart(ctx, admin, panorama.ID, input)
+	must(t, err)
+	boardInput := store.MetricBoardChartInput{MetricChartInput: input,
+		Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: projectView.ID}}
+	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, boardInput)
+	must(t, err)
+	projectRef := store.MetricChartRef{Kind: "project_view", ChartID: projectChart.ID, ProjectID: project.ID, ViewID: projectView.ID}
+	panoramaRef := store.MetricChartRef{Kind: "panorama_view", ChartID: panoramaChart.ID, ViewID: panorama.ID}
+	boardRef := store.MetricChartRef{Kind: "metric_board", ChartID: boardChart.ID, BoardID: board.ID}
+	refresh := func(ref store.MetricChartRef, revision int64) store.MetricChartSnapshot {
+		t.Helper()
+		item, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: ref, ChartRevision: revision})
+		must(t, err)
+		if !item.Available || item.Result == nil || item.Chart != ref || item.CapturedAt.IsZero() || item.ChartRevision != revision {
+			t.Fatalf("invalid snapshot: %+v", item)
+		}
+		return item
+	}
+	expectCount := func(buckets []store.PanoramaMetricBucket, count int64) {
+		t.Helper()
+		if len(buckets) != 1 || buckets[0].RowCount != count {
+			t.Fatalf("metric count should be %d: %+v", count, buckets)
+		}
+	}
+	scopes := []string{store.ApplicationScopeWorkItemsRead}
+	credential := installLinkTestApplication(t, repo, admin, project, "快照只读应用", "viewer", scopes)
+	app := issueEventTestPrincipal(t, repo, credential, scopes)
+	refreshInput := store.MetricChartSnapshotRefreshInput{Chart: projectRef, ChartRevision: projectChart.Revision}
+	_, err = repo.RefreshMetricChartSnapshot(ctx, app, refreshInput)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.RefreshMetricChartSnapshot(ctx, reader, refreshInput)
+	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
+	_, err = repo.QueryProjectViewMetricChart(ctx, reader, project.ID, projectView.ID, projectChart.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
+	projectSnapshot := refresh(projectRef, projectChart.Revision)
+	panoramaSnapshot := refresh(panoramaRef, panoramaChart.Revision)
+	boardSnapshot := refresh(boardRef, boardChart.Revision)
+	create("快照之后新增的公开项", "false")
+	for _, candidate := range []store.Principal{admin, reader, app} {
+		result, err := repo.QueryProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID)
+		must(t, err)
+		expectCount(result.Buckets, 1)
+		if result.Snapshot == nil || result.Snapshot.ID != projectSnapshot.ID || !result.PermissionFiltered {
+			t.Fatalf("project chart lost snapshot metadata: %+v", result)
+		}
+		snapshot, err := repo.MetricChartSnapshot(ctx, candidate, projectSnapshot.ID)
+		must(t, err)
+		if !snapshot.Available || snapshot.Result == nil {
+			t.Fatalf("current reader could not open snapshot: %+v", snapshot)
+		}
+		expectCount(snapshot.Result.Buckets, 1)
+		_, err = repo.DrilldownProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID,
+			store.PanoramaMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+		requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
+	}
+	panoramaResult, err := repo.QueryPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID)
+	must(t, err)
+	expectCount(panoramaResult.Buckets, 1)
+	if panoramaResult.Snapshot == nil || panoramaResult.Snapshot.ID != panoramaSnapshot.ID {
+		t.Fatalf("panorama chart lost snapshot metadata: %+v", panoramaResult)
+	}
+	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID,
+		store.PanoramaMetricDrilldownInput{ViewRevision: panoramaResult.ViewRevision, ChartRevision: panoramaResult.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
+	boardResult, err := repo.QueryMetricBoardChart(ctx, app, board.ID, boardChart.ID)
+	must(t, err)
+	expectCount(boardResult.Buckets, 1)
+	if boardResult.Snapshot == nil || boardResult.Snapshot.ID != boardSnapshot.ID {
+		t.Fatalf("board chart lost snapshot metadata: %+v", boardResult)
+	}
+	_, err = repo.DrilldownMetricBoardChart(ctx, app, board.ID, boardChart.ID,
+		store.MetricBoardChartDrilldownInput{BoardRevision: boardResult.BoardRevision, ChartRevision: boardResult.ChartRevision,
+			SourceRevision: boardResult.SourceRevision, Keys: []*string{}, MeasureID: "count"})
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
+
+	boardInput.Source = store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID}
+	boardInput.Revision = boardChart.Revision
+	_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, boardChart.ID, boardInput)
+	must(t, err)
+	boardHistory, err := repo.MetricChartSnapshotHistory(ctx, app, boardRef)
+	must(t, err)
+	if len(boardHistory) != 1 || boardHistory[0].Available || boardHistory[0].Result != nil {
+		t.Fatalf("changed source exposed prior board result: %+v", boardHistory)
+	}
+	_, err = repo.QueryMetricBoardChart(ctx, app, board.ID, boardChart.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
+
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, first.ID, store.UpdateRecordInput{
+		Revision: first.Revision, Values: map[string]json.RawMessage{"sealed": json.RawMessage("true")},
+	})
+	must(t, err)
+	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
+	revoked, err := repo.MetricChartSnapshot(ctx, reader, projectSnapshot.ID)
+	must(t, err)
+	if revoked.Available || revoked.Result != nil {
+		t.Fatalf("permission change exposed historical values: %+v", revoked)
+	}
+	replacement := refresh(projectRef, projectChart.Revision)
+	expectCount(replacement.Result.Buckets, 1)
+	history, err := repo.MetricChartSnapshotHistory(ctx, app, projectRef)
+	must(t, err)
+	if len(history) != 2 || history[0].ID != replacement.ID || !history[0].Available || history[0].Result != nil ||
+		history[1].ID != projectSnapshot.ID || history[1].Available || history[1].Result != nil {
+		t.Fatalf("history exposed data or omitted a refresh: %+v", history)
+	}
+	secretInput := input
+	secretInput.Display = store.MetricChartDisplay{Type: "table"}
+	secretInput.Query.Measures = []store.PanoramaMetricMeasure{{ID: "total", Operation: "sum", ColumnID: "amount"}}
+	secretChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, secretInput)
+	must(t, err)
+	secretRef := projectRef
+	secretRef.ChartID = secretChart.ID
+	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: secretRef, ChartRevision: secretChart.Revision})
+	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
+
+	input.UpdateMode, input.Revision = "live", projectChart.Revision
+	liveChart, err := repo.UpdateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID, input)
+	must(t, err)
+	live, err := repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID)
+	must(t, err)
+	expectCount(live.Buckets, 3)
+	if live.Snapshot != nil || liveChart.UpdateMode != "live" {
+		t.Fatalf("switching to live retained snapshot mode: %+v", live)
+	}
+	page, err := repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID,
+		store.PanoramaMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+	must(t, err)
+	if len(page.Items) != 3 {
+		t.Fatalf("switching to live did not restore drilldown: %+v", page)
+	}
+	retained, err := repo.MetricChartSnapshot(ctx, reader, replacement.ID)
+	must(t, err)
+	if !retained.Available || retained.Result == nil {
+		t.Fatalf("switching to live removed prior capture: %+v", retained)
+	}
+}

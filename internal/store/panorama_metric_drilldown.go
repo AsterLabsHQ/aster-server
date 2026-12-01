@@ -80,6 +80,9 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 		if input.ChartRevision != chart.Revision {
 			return PanoramaMetricDrilldownPage{}, staleMetricChartRevision()
 		}
+		if chart.UpdateMode == metricChartSnapshotMode {
+			return PanoramaMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
+		}
 		input.Query = chart.Query
 	}
 	plan, err := preparePanoramaMetrics(ctx, tx, actor, view, *input.Query, true)

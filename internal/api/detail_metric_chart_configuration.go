@@ -17,15 +17,16 @@ func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {
 	}
 	seen := make(map[string]struct{}, len(charts))
 	for _, chart := range charts {
-		if err := validateObjectProperties(chart, "key", "name", "source", "query", "display"); err != nil {
+		if err := validateObjectProperties(chart, "key", "name", "source", "query", "display", "updateMode"); err != nil {
 			return err
 		}
 		var input struct {
-			Key     string          `json:"key"`
-			Name    string          `json:"name"`
-			Source  json.RawMessage `json:"source"`
-			Query   json.RawMessage `json:"query"`
-			Display json.RawMessage `json:"display"`
+			Key        string          `json:"key"`
+			Name       string          `json:"name"`
+			Source     json.RawMessage `json:"source"`
+			Query      json.RawMessage `json:"query"`
+			Display    json.RawMessage `json:"display"`
+			UpdateMode *string         `json:"updateMode"`
 		}
 		if err := json.Unmarshal(chart, &input); err != nil {
 			return err
@@ -43,7 +44,7 @@ func validateDefinitionDetailMetricChartsJSON(raw json.RawMessage) error {
 		if err := validateDetailMetricChartQueryJSON(input.Query); err != nil {
 			return err
 		}
-		if err := validateMetricChartContents(input.Name, input.Query, input.Display); err != nil {
+		if err := validateMetricChartContents(input.Name, input.Query, input.Display, input.UpdateMode); err != nil {
 			return err
 		}
 	}

@@ -1839,7 +1839,11 @@ paths:
           description: Authorized aggregate results.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PanoramaMetricResult' }
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PanoramaMetricResult'
+                  - properties:
+                      snapshot: false
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -2084,6 +2088,7 @@ paths:
         Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Actual work time, contributors, personal plans and workload calculations require a member identity.
         The same bucket, value, candidate parent, object, contributor pair and date range limits apply as for ad hoc metric queries.
         A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
+        A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current configuration and remains available.
       requestBody:
         required: false
         content:
@@ -2103,7 +2108,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
-          description: The saved chart is unavailable under current source access or configuration.
+          description: The saved chart is unavailable, the current configuration has no matching capture (metric_chart_snapshot_missing), or the capture is no longer available (metric_chart_snapshot_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -2126,6 +2131,7 @@ paths:
         Formula drilldown returns each authorized contributing object once, with values for its participating base measures. Contributor drilldown uses one row per qualifying object and member pair with aggregate time and entry count.
         Continue with nextCursor and the same bucket, measure and revisions. An unavailable chart, changed revision, or stale cursor returns HTTP 409. Invalid inputs, invalid cursors, contributions over 4096 bytes, or excessive object scope return HTTP 400.
         A cursor for date-range allocation also depends on the tenant work calendar revision.
+        Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       requestBody:
         required: true
         content:
@@ -5768,6 +5774,7 @@ paths:
         Personal plans, personal workloads, team workloads, actual time and contributor metrics require a member identity.
         The result includes only work items and fields visible to the current caller.
         A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
+        A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current configuration and remains available.
       requestBody:
         required: false
         content:
@@ -5787,7 +5794,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
-          description: The saved chart is unavailable under current source access or configuration.
+          description: The saved chart is unavailable, the current configuration has no matching capture (metric_chart_snapshot_missing), or the capture is no longer available (metric_chart_snapshot_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5814,6 +5821,7 @@ paths:
         Formula drilldown returns each authorized contributing object once, with values for its participating base measures. Contributor drilldown uses one row per qualifying object and member pair with aggregate time and entry count.
         Continue with nextCursor and the same bucket, measure and revisions. An unavailable chart, changed revision, or stale cursor returns HTTP 409. Invalid inputs, invalid cursors, contributions over 4096 bytes, or excessive object scope return HTTP 400.
         A cursor for date-range allocation also depends on the tenant work calendar revision.
+        Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       requestBody:
         required: true
         content:
@@ -6300,6 +6308,7 @@ paths:
         Board filters, source conditions and the saved chart query are applied together. Send no body or an empty JSON object.
         Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
         A chart with an unavailable source cannot be calculated. Available results only include data the caller can read.
+        A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current configuration and remains available. Otherwise it returns HTTP 409 with metric_chart_snapshot_missing or metric_chart_snapshot_unavailable.
       requestBody:
         required: false
         content:
@@ -6336,6 +6345,7 @@ paths:
         Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
         Send the boardRevision, chartRevision and sourceRevision from the aggregate on the first request and again when continuing with nextCursor.
         A change to the data source definition can return HTTP 409 with code stale_metric_board_source on the first page or any continuation. Run the chart query again to obtain a current sourceRevision.
+        Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       requestBody:
         required: true
         content:
@@ -6358,6 +6368,96 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/Error' }
         '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-chart-snapshots:refresh:
+    post:
+      operationId: refreshMetricChartSnapshot
+      tags: [Views]
+      summary: Capture a result for a snapshot-mode metric chart
+      description: |
+        A member with permission to edit the chart can capture its current result at the supplied chart revision. The server uses the saved configuration and captures only data eligible for sharing with chart readers. Each chart reference retains its 12 most recent captures.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricChartSnapshotRefreshInput' }
+      responses:
+        '201':
+          description: Metric chart snapshot captured.
+          headers:
+            Location:
+              description: URI of the captured snapshot.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartSnapshot' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The chart revision changed (stale_metric_chart_revision), the chart uses live mode (metric_chart_snapshot_mode_required), a concurrent refresh won (metric_chart_snapshot_refresh_conflict), or the source configuration or permissions prevent capture.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-chart-snapshots:history:
+    post:
+      operationId: listMetricChartSnapshotHistory
+      tags: [Views]
+      summary: List retained snapshot metadata for a metric chart
+      description: |
+        Returns up to 12 captures, newest first. Availability reflects the caller's current chart and source access. Applications need work_items:read and must satisfy the chart owner's access rules.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricChartSnapshotHistoryInput' }
+      responses:
+        '200':
+          description: Retained snapshot metadata for the requested chart.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartSnapshotHistory' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-chart-snapshots/{snapshotId}:
+    parameters:
+      - $ref: '#/components/parameters/MetricChartSnapshotId'
+    get:
+      operationId: getMetricChartSnapshot
+      tags: [Views]
+      summary: Read a retained metric chart snapshot
+      description: |
+        The server checks current chart and source access before returning a retained result. When a capture can be listed but its contents cannot be read, the response sets available to false and omits result. Applications need work_items:read and must satisfy the chart owner's access rules. The server also checks their current source project grants before returning the result.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Snapshot metadata and its captured result when available to the caller.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartSnapshot' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/task-templates:
     parameters:
@@ -8308,6 +8408,7 @@ paths:
       description: |
         Applies the published relative source, saved query and the caller's access to the anchor and related work items. Send no body or an empty JSON object.
         The chart ID is the UUIDv7 returned in the detail chart list. Applications require work_items:read and a current project grant.
+        A snapshot-mode chart returns the latest capture for this work item and a snapshot summary when the capture matches the current configuration and remains available.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8328,7 +8429,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
-          description: The chart calculation is unavailable under the current definition, source or reader permissions (metric_chart_unavailable).
+          description: The chart is unavailable, the current definition has no matching capture (metric_chart_snapshot_missing), or the capture is no longer available (metric_chart_snapshot_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8346,6 +8447,7 @@ paths:
         The server reapplies the saved source, chart query, selected measure and the caller's permissions.
         Pass the bucket keys and all three revisions from the aggregate response. Continue with nextCursor against the same anchor, chart, bucket and measure.
         Applications require work_items:read and a current project grant. Their rows identify the source project using projectId.
+        Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -10109,6 +10211,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+    MetricChartSnapshotId:
+      name: snapshotId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/MetricChartSnapshotIdentifier' }
     AutomationRuleId:
       name: ruleId
       in: path
@@ -18664,6 +18771,7 @@ components:
         pivot:
           $ref: '#/components/schemas/MetricChartPivotResult'
           description: Present for saved pivot charts alongside the original query buckets.
+        snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
     PanoramaMetricBucket:
       type: object
       additionalProperties: false
@@ -19006,6 +19114,9 @@ components:
           description: Work item columns use field IDs for direct project and project view sources. Cross-project and panorama view sources use their logical column mappings.
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
         layout: { $ref: '#/components/schemas/MetricBoardChartLayout' }
+        updateMode:
+          $ref: '#/components/schemas/MetricChartUpdateMode'
+          default: live
         revision: { $ref: '#/components/schemas/Revision' }
     CreateMetricBoardChartInput:
       allOf:
@@ -19019,7 +19130,7 @@ components:
     MetricBoardChart:
       type: object
       additionalProperties: false
-      required: [id, name, owner, revision, available]
+      required: [id, name, owner, revision, available, updateMode]
       properties:
         id: { $ref: '#/components/schemas/MetricChartIdentifier' }
         name: { type: string }
@@ -19034,6 +19145,7 @@ components:
         query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
         layout: { $ref: '#/components/schemas/MetricBoardChartLayout' }
+        updateMode: { $ref: '#/components/schemas/MetricChartUpdateMode' }
       if:
         properties:
           available: { const: true }
@@ -19063,6 +19175,7 @@ components:
           description: Present when current reader permissions can narrow the result.
         buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
         pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
+        snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
     MetricBoardChartDrilldownInput:
       type: object
       additionalProperties: false
@@ -19119,6 +19232,9 @@ components:
                 actualDateRange: false
           description: Work item metrics over the related work items selected by the source. Column IDs refer to work item fields of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
+        updateMode:
+          $ref: '#/components/schemas/MetricChartUpdateMode'
+          default: live
     ProjectDetailMetricSource:
       type: object
       additionalProperties: false
@@ -19177,6 +19293,7 @@ components:
           description: Present when reader permissions can narrow the set of related work items.
         buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
         pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
+        snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
     RecordDetailMetricChartDrilldownInput:
       type: object
       additionalProperties: false
@@ -19241,17 +19358,21 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
         display: { $ref: '#/components/schemas/MetricChartDisplay' }
+        updateMode:
+          $ref: '#/components/schemas/MetricChartUpdateMode'
+          default: live
         revision: { $ref: '#/components/schemas/Revision' }
     MetricChart:
       type: object
       additionalProperties: false
-      required: [id, name, owner, revision, available]
+      required: [id, name, owner, revision, available, updateMode]
       properties:
         id: { $ref: '#/components/schemas/MetricChartIdentifier' }
         name: { type: string }
         owner: { $ref: '#/components/schemas/MetricChartOwner' }
         revision: { $ref: '#/components/schemas/Revision' }
         available: { type: boolean, description: The saved query can run under the caller's current view and source permissions. }
+        updateMode: { $ref: '#/components/schemas/MetricChartUpdateMode' }
         query:
           $ref: '#/components/schemas/PanoramaMetricQueryInput'
           description: The saved query is included only for callers who can edit the owner view and currently access the configured criteria and metrics.
@@ -19267,6 +19388,103 @@ components:
         properties:
           query: false
           display: false
+    MetricChartUpdateMode:
+      type: string
+      enum: [live, snapshot]
+      description: Live mode calculates the saved query at read time. Snapshot mode returns the latest eligible capture.
+    MetricChartRef:
+      type: object
+      additionalProperties: false
+      required: [kind, chartId]
+      properties:
+        kind: { type: string, enum: [panorama_view, project_view, metric_board, work_item_type_detail] }
+        chartId: { $ref: '#/components/schemas/MetricChartIdentifier' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        viewId: { $ref: '#/components/schemas/Id' }
+        boardId: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+      oneOf:
+        - required: [viewId]
+          properties:
+            kind: { const: panorama_view }
+            projectId: false
+            boardId: false
+            recordId: false
+        - required: [projectId, viewId]
+          properties:
+            kind: { const: project_view }
+            boardId: false
+            recordId: false
+        - required: [boardId]
+          properties:
+            kind: { const: metric_board }
+            projectId: false
+            viewId: false
+            recordId: false
+        - required: [projectId, recordId]
+          properties:
+            kind: { const: work_item_type_detail }
+            viewId: false
+            boardId: false
+    MetricChartSnapshotIdentifier:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    MetricChartSnapshotRefreshInput:
+      type: object
+      additionalProperties: false
+      required: [chart, chartRevision]
+      properties:
+        chart: { $ref: '#/components/schemas/MetricChartRef' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+    MetricChartSnapshotHistoryInput:
+      type: object
+      additionalProperties: false
+      required: [chart]
+      properties:
+        chart: { $ref: '#/components/schemas/MetricChartRef' }
+    MetricChartSnapshotSummary:
+      type: object
+      additionalProperties: false
+      required: [id, capturedAt, chartRevision]
+      properties:
+        id: { $ref: '#/components/schemas/MetricChartSnapshotIdentifier' }
+        capturedAt: { type: string, format: date-time }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+    MetricChartSnapshotResult:
+      type: object
+      additionalProperties: false
+      required: [buckets, display]
+      properties:
+        buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
+        pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
+        display: { $ref: '#/components/schemas/MetricChartDisplay' }
+    MetricChartSnapshot:
+      type: object
+      additionalProperties: false
+      required: [id, capturedAt, chartRevision, chart, available]
+      properties:
+        id: { $ref: '#/components/schemas/MetricChartSnapshotIdentifier' }
+        capturedAt: { type: string, format: date-time }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        chart: { $ref: '#/components/schemas/MetricChartRef' }
+        available: { type: boolean, description: Current chart and source access allows reading the captured result. }
+        result: { $ref: '#/components/schemas/MetricChartSnapshotResult' }
+      if: { properties: { available: { const: false } } }
+      then: { properties: { result: false } }
+    MetricChartSnapshotHistory:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 12
+          items:
+            allOf:
+              - $ref: '#/components/schemas/MetricChartSnapshot'
+              - properties:
+                  result: false
     MetricChartDisplay:
       type: object
       additionalProperties: false

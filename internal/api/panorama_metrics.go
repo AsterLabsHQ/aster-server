@@ -189,7 +189,7 @@ func validateSavedMetricChartQueryRequest(ctx kratoshttp.Context) bool {
 }
 
 func validateMetricChartJSON(raw []byte, update bool, additionalProperties ...string) error {
-	properties := []string{"name", "query", "display"}
+	properties := []string{"name", "query", "display", "updateMode"}
 	if update {
 		properties = append(properties, "revision")
 	}
@@ -198,23 +198,27 @@ func validateMetricChartJSON(raw []byte, update bool, additionalProperties ...st
 		return err
 	}
 	var present struct {
-		Name    string          `json:"name"`
-		Query   json.RawMessage `json:"query"`
-		Display json.RawMessage `json:"display"`
+		Name       string          `json:"name"`
+		Query      json.RawMessage `json:"query"`
+		Display    json.RawMessage `json:"display"`
+		UpdateMode *string         `json:"updateMode"`
 	}
 	if json.Unmarshal(raw, &present) != nil {
 		return errors.New("invalid metric chart settings")
 	}
-	return validateMetricChartContents(present.Name, present.Query, present.Display)
+	return validateMetricChartContents(present.Name, present.Query, present.Display, present.UpdateMode)
 }
 
-func validateMetricChartContents(name string, query, display json.RawMessage) error {
+func validateMetricChartContents(name string, query, display json.RawMessage, mode *string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsRune(name, 0) {
 		return errors.New("metric chart name is required and can contain up to 120 characters")
 	}
 	if err := validatePanoramaMetricQueryJSON(query); err != nil {
 		return err
+	}
+	if mode != nil && *mode != "live" && *mode != "snapshot" {
+		return errors.New("metric chart updateMode must be live or snapshot")
 	}
 	return validateMetricChartDisplayJSON(display)
 }

@@ -56,11 +56,12 @@ type PanoramaMetricMeasure struct {
 }
 
 type PanoramaMetricResult struct {
-	ViewRevision       int64                   `json:"viewRevision"`
-	ChartRevision      int64                   `json:"chartRevision,omitempty"`
-	Buckets            []PanoramaMetricBucket  `json:"buckets"`
-	Pivot              *MetricChartPivotResult `json:"pivot,omitempty"`
-	PermissionFiltered bool                    `json:"permissionFiltered,omitempty"`
+	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
+	ViewRevision       int64                       `json:"viewRevision"`
+	ChartRevision      int64                       `json:"chartRevision,omitempty"`
+	Buckets            []PanoramaMetricBucket      `json:"buckets"`
+	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
+	PermissionFiltered bool                        `json:"permissionFiltered,omitempty"`
 }
 
 type PanoramaMetricBucket struct {
@@ -359,6 +360,7 @@ type panoramaMetricPlan struct {
 	sourceState           string
 	boardScope            *metricBoardDrilldownScope
 	detailMetricScope     *recordDetailMetricScope
+	publicMetricScope     *metricSnapshotPlanScope
 }
 
 type panoramaMetricViewFilter struct {
@@ -513,6 +515,31 @@ func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view
 func queryPreparedPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal,
 	viewRevision int64, plan panoramaMetricPlan,
 ) (PanoramaMetricResult, error) {
+	objects, err := plan.loadMetricCandidateObjects(ctx, tx, actor)
+	if err != nil {
+		return PanoramaMetricResult{}, err
+	}
+	return queryMetricCandidateBuckets(ctx, tx, viewRevision, plan, objects)
+}
+
+func (plan panoramaMetricPlan) loadMetricCandidateObjects(ctx context.Context, tx *sql.Tx, actor Principal) ([]panoramaMetricObjectRow, error) {
+	if plan.input.Object == "" {
+		return nil, nil
+	}
+	var calendar TenantWorkCalendar
+	if plan.input.DateRange != nil {
+		var err error
+		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return plan.loadAuthorizedObjects(ctx, tx, actor, calendar)
+}
+
+func queryMetricCandidateBuckets(ctx context.Context, tx *sql.Tx, viewRevision int64, plan panoramaMetricPlan,
+	objectRows []panoramaMetricObjectRow,
+) (PanoramaMetricResult, error) {
 	result := PanoramaMetricResult{ViewRevision: viewRevision, Buckets: []PanoramaMetricBucket{}, PermissionFiltered: plan.permissionFiltered}
 	if plan.input.Object == "" && len(plan.sources) == 0 {
 		if len(metricDimensions(plan.input)) == 0 {
@@ -528,21 +555,6 @@ func queryPreparedPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Princip
 			result.Buckets = append(result.Buckets, bucket)
 		}
 		return result, nil
-	}
-	var objectRows []panoramaMetricObjectRow
-	var err error
-	if plan.input.Object != "" {
-		var calendar TenantWorkCalendar
-		if plan.input.DateRange != nil {
-			calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
-			if err != nil {
-				return PanoramaMetricResult{}, err
-			}
-		}
-		objectRows, err = plan.loadAuthorizedObjects(ctx, tx, actor, calendar)
-		if err != nil {
-			return PanoramaMetricResult{}, err
-		}
 	}
 	statement, args, err := plan.statement(ctx, objectRows)
 	if err != nil {
@@ -608,27 +620,36 @@ func (plan panoramaMetricPlan) statement(ctx context.Context, objectRows []panor
 		candidates = []string{"1 AS candidate"}
 	}
 	projection := "SELECT " + strings.Join(candidates, ", ") + " "
-	var parts []string
-	if plan.input.Object != "" {
-		relation, params, err := panoramaMetricObjectCandidates(objectRows, plan.columnIDs, plan.columns, plan.input.Filter, len(query.args))
-		if err != nil {
-			return "", nil, err
-		}
-		parts = append(parts, projection+relation)
-		query.args = append(query.args, params...)
-	} else {
-		for _, source := range plan.sources {
-			relation, params, err := panoramaMappedCandidates(ctx, source, RecordQueryInput{Search: plan.input.Search}, plan.input.Filter,
-				plan.columnIDs, plan.columns, len(query.args))
-			if err != nil {
-				return "", nil, err
-			}
-			parts = append(parts, projection+relation)
-			query.args = append(query.args, params...)
-		}
+	parts, args, err := plan.metricCandidateParts(ctx, objectRows, projection, len(query.args))
+	if err != nil {
+		return "", nil, err
 	}
 	return "WITH candidates AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ") SELECT " +
-		strings.Join(selects, ", ") + " FROM candidates" + grouping, query.args, nil
+		strings.Join(selects, ", ") + " FROM candidates" + grouping, append(query.args, args...), nil
+}
+
+func (plan panoramaMetricPlan) metricCandidateParts(ctx context.Context, objectRows []panoramaMetricObjectRow,
+	projection string, argOffset int,
+) ([]string, []any, error) {
+	if plan.input.Object != "" {
+		relation, params, err := panoramaMetricObjectCandidates(objectRows, plan.columnIDs, plan.columns, plan.input.Filter, argOffset)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []string{projection + relation}, params, nil
+	}
+	parts := make([]string, 0, len(plan.sources))
+	var args []any
+	for _, source := range plan.sources {
+		relation, params, err := panoramaMappedCandidates(ctx, source, RecordQueryInput{Search: plan.input.Search}, plan.input.Filter,
+			plan.columnIDs, plan.columns, argOffset+len(args))
+		if err != nil {
+			return nil, nil, err
+		}
+		parts = append(parts, projection+relation)
+		args = append(args, params...)
+	}
+	return parts, args, nil
 }
 
 // Object rows come from the authorized parent/source expansion in the same

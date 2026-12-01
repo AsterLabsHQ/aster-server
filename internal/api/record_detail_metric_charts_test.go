@@ -151,6 +151,8 @@ func TestDetailMetricChartDefinitionTransport(t *testing.T) {
 		`[` + strings.Replace(one, `"measures"`, `"object":"node","measures"`, 1) + `]`,
 		`[` + strings.Replace(one, `"measures"`, `"includeDirectSubtasks":true,"measures"`, 1) + `]`,
 		`[` + strings.Replace(one, `{"type":"table"}`, `{"type":"pie"}`, 1) + `]`,
+		`[` + strings.Replace(one, `"display":`, `"updateMode":null,"display":`, 1) + `]`,
+		`[` + strings.Replace(one, `"display":`, `"updateMode":"manual","display":`, 1) + `]`,
 	} {
 		save(malformed, http.StatusBadRequest)
 	}
@@ -159,13 +161,14 @@ func TestDetailMetricChartDefinitionTransport(t *testing.T) {
 	}
 	two := strings.Replace(chartWithSource(`{"kind":"relation","relationId":"depends","direction":"reverse"}`), "delivery-total", "linked", 1)
 	three := strings.Replace(chartWithSource(`{"kind":"node_subtasks","workflowId":"review","nodeId":"approve","typeId":"step"}`), "delivery-total", "review-tasks", 1)
+	three = strings.Replace(three, `"display":`, `"updateMode":"snapshot","display":`, 1)
 	save(`[`+one+`,`+two+`,`+three+`]`, http.StatusOK)
 	for _, config := range []store.ProjectDefinition{projectStore.save.Configuration, *templateStore.draft.Definition} {
 		charts := config.Types[0].DetailMetricCharts
 		if len(charts) != 3 || charts[0].Key != "delivery-total" || charts[0].Source.TypeID != "step" ||
 			charts[1].Source.RelationID != "depends" || charts[1].Source.Direction != "reverse" ||
 			charts[2].Source.WorkflowID != "review" || charts[2].Source.NodeID != "approve" ||
-			len(charts[2].Query.Measures) != 1 || charts[2].Display.Type != "table" {
+			len(charts[2].Query.Measures) != 1 || charts[2].Display.Type != "table" || charts[2].UpdateMode != "snapshot" {
 			t.Fatalf("portable detail chart definitions lost their source/query/display: %+v", charts)
 		}
 	}

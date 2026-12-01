@@ -170,7 +170,7 @@ func projectPanoramaMetricNodes(ctx context.Context, access recordAccess, parent
 		return nil, err
 	}
 	projection := projectRecordNodeFlow(Record{Status: parent.RecordStatus}, *flow, state)
-	if !access.admin && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.Restricted }) {
+	if !access.publicMetricRead && !access.admin && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.Restricted }) {
 		record, err := findRecord(ctx, tx, tenantID, projectID, parent.RecordID)
 		if err != nil {
 			return nil, err
@@ -182,7 +182,7 @@ func projectPanoramaMetricNodes(ctx context.Context, access recordAccess, parent
 	var rows []panoramaMetricObjectRow
 	for i, node := range flow.NodeFlow.Nodes {
 		projected := projection.Nodes[i]
-		if node.Restricted && (node.Completion == automaticNodeCompletion ||
+		if node.Restricted && (access.publicMetricRead || node.Completion == automaticNodeCompletion ||
 			(!access.admin && !projected.CanReadPersonalPlan && !projected.CanReadNodeTasks)) {
 			continue
 		}
@@ -217,6 +217,13 @@ func queryPanoramaMetricSubtasks(ctx context.Context, tx *sql.Tx, actor Principa
 	for _, parent := range parents {
 		parentIDs = append(parentIDs, parent.RecordID)
 	}
+	query := &recordQueryStatement{args: []any{actor.TenantID, source.source.ProjectID, parentIDs}}
+	var visibility string
+	if source.access.publicMetricRead {
+		visibility = metricPublicRecordVisibilitySQL("child")
+	} else {
+		visibility = "child.archived_at IS NULL AND " + recordVisibilitySQL("child", query.bind(source.access.memberID()), query.bind(source.access.admin))
+	}
 	// Direct ownership and the current child ACL are independent of any node binding.
 	statement := `SELECT child.id, parent.id, child.type_id, COALESCE(kind.name,''), child.title, child.status,
 		child.revision, child.created_at, child.estimate_minutes,
@@ -226,12 +233,12 @@ func queryPanoramaMetricSubtasks(ctx context.Context, tx *sql.Tx, actor Principa
 		JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=(parent.tenant_id,parent.project_id,parent.id)
 		JOIN records child ON (child.tenant_id,child.project_id,child.id)=(task.tenant_id,task.project_id,task.id)
 		LEFT JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(child.tenant_id,child.project_id,child.type_id)
-		WHERE child.archived_at IS NULL AND ` + recordVisibilitySQL("child", "$4", "$5") + ` LIMIT $6`
+		WHERE ` + visibility + ` LIMIT ` + query.bind(remaining+1)
 	return queryRows(ctx, tx, func(row scanner) (panoramaMetricObjectRow, error) {
 		task := panoramaMetricObjectRow{ProjectID: source.source.ProjectID, SourceIndex: sourceIndex, actualTimeEligible: true}
 		err := row.Scan(&task.RecordID, &task.ParentRecordID, &task.RecordTypeID, &task.RecordTypeName, &task.Name, &task.Status,
 			&task.RecordRevision, &task.RecordCreatedAt, &task.EstimateMinutes, &task.PlannedStartDate, &task.PlannedDueDate)
 		task.RecordTitle, task.RecordStatus, task.RecordCreatedAt = task.Name, task.Status, task.RecordCreatedAt.UTC()
 		return task, err
-	}, statement, actor.TenantID, source.source.ProjectID, parentIDs, source.access.memberID(), source.access.admin, remaining+1)
+	}, statement, query.args...)
 }

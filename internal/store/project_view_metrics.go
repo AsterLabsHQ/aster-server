@@ -29,6 +29,13 @@ func validateProjectViewMetricQuery(ctx context.Context, tx *sql.Tx, actor Princ
 func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, chart MetricChart,
 ) (PanoramaMetricResult, error) {
+	if chart.UpdateMode == metricChartSnapshotMode {
+		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID})
+		if err != nil {
+			return PanoramaMetricResult{}, err
+		}
+		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), nil
+	}
 	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
 	if err != nil {
 		return PanoramaMetricResult{}, projectViewMetricChartQueryError(err)
@@ -59,6 +66,9 @@ func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Prin
 	}
 	if input.ChartRevision != chart.Revision {
 		return PanoramaMetricDrilldownPage{}, staleMetricChartRevision()
+	}
+	if chart.UpdateMode == metricChartSnapshotMode {
+		return PanoramaMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
 	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
 	if err != nil {
