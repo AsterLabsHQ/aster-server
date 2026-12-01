@@ -280,6 +280,8 @@ type Store interface {
 	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	GlobalSearch(context.Context, store.Principal, store.GlobalSearchInput) (store.GlobalSearchResult, error)
 	SuggestSearch(context.Context, store.Principal, string) (store.GlobalSearchResult, error)
+	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
+	RecentSearchItems(context.Context, store.Principal) ([]store.RecentSearchItem, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
 	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdateResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
@@ -469,6 +471,8 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	root.GET("/open/v1/planning-teams/{teamId}", svc.authorized(svc.planningTeam))
 	root.PUT("/open/v1/planning-teams/{teamId}", svc.authorized(svc.updatePlanningTeam))
 	root.GET("/open/v1/me", svc.authorizedForMemberOrApplication(svc.me))
+	root.GET("/open/v1/me/recent-items", svc.authorized(svc.recentSearchItems))
+	root.POST("/open/v1/me/recent-items", svc.authorized(svc.recordRecentSearchItem))
 	root.GET("/open/v1/me/notifications", svc.authorized(svc.memberNotifications))
 	root.GET("/open/v1/me/notifications/unread-count", svc.authorized(svc.countUnreadMemberNotifications))
 	root.GET("/open/v1/me/followed-work-items", svc.authorized(svc.followedRecords))

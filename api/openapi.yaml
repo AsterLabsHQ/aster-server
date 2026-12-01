@@ -117,8 +117,9 @@ paths:
       summary: Suggest visible resources by title or pinyin
       description: |
         Returns up to five visible matches per category under the same access rules as search.
-        Short queries of one or two Unicode characters only match title prefixes. A blank
-        keyword returns empty groups. Suggestions omit count and pagination metadata.
+        Short queries of one or two Unicode characters only match title prefixes. An omitted
+        or blank keyword returns empty groups and, for a member, their currently readable
+        recentItems. Suggestions omit count and pagination metadata.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -1082,6 +1083,58 @@ paths:
                   - $ref: '#/components/schemas/ApplicationIdentity'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/me/recent-items:
+    get:
+      operationId: listRecentSearchItems
+      tags: [Search]
+      summary: List the signed-in member's recent items
+      description: Returns the member's currently readable items in most-recent-first order.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      responses:
+        '200':
+          description: Up to 100 recent work items, views and dashboards.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecentSearchItemsResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: recordRecentSearchItem
+      tags: [Search]
+      summary: Report a visit by the signed-in member
+      description: |
+        Report an item after opening it. A repeat visit moves that item to the front.
+        The item must be readable at the time of the report. The server records its own
+        timestamp and keeps the most recent 100 entries for the member.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/SessionCSRF'
+      requestBody:
+        required: true
+        description: One JSON object, up to 4 KiB.
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecentSearchItemRef' }
+      responses:
+        '204':
+          description: Visit recorded.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/RequestId' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/me/password:
     put:
@@ -12455,6 +12508,11 @@ components:
         groups:
           type: array
           items: { $ref: '#/components/schemas/SearchGroup' }
+        recentItems:
+          type: array
+          maxItems: 100
+          description: Present on a member's suggestions request with no keyword, even when empty.
+          items: { $ref: '#/components/schemas/RecentSearchItem' }
     SearchGroup:
       type: object
       additionalProperties: false
@@ -12474,8 +12532,11 @@ components:
           description: True when the visible match count exceeds the cap.
         nextCursor: { type: string, maxLength: 1024 }
     SearchItem:
+      allOf:
+        - $ref: '#/components/schemas/SearchItemFields'
+      unevaluatedProperties: false
+    SearchItemFields:
       type: object
-      additionalProperties: false
       required: [id, kind, spaceId, apiPath, title, createdAt, updatedAt, matchedScopes, snippet]
       properties:
         id: { $ref: '#/components/schemas/Id' }
@@ -12522,6 +12583,48 @@ components:
                 properties:
                   start: { type: integer, minimum: 0 }
                   end: { type: integer, minimum: 1 }
+    RecentSearchItemRef:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind: { type: string, enum: [work_item, view, dashboard] }
+        id: { $ref: '#/components/schemas/Id' }
+        projectId:
+          $ref: '#/components/schemas/Id'
+          description: Supply for a work item or project view. Omit for a panorama view.
+      allOf:
+        - if:
+            properties:
+              kind: { const: work_item }
+          then:
+            required: [projectId]
+            properties:
+              id: { $ref: '#/components/schemas/WorkItemId' }
+        - if:
+            properties:
+              kind: { const: dashboard }
+          then:
+            properties:
+              id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+    RecentSearchItem:
+      allOf:
+        - $ref: '#/components/schemas/SearchItemFields'
+        - type: object
+          required: [accessedAt]
+          properties:
+            kind: { type: string, enum: [work_item, view, dashboard] }
+            accessedAt: { type: string, format: date-time }
+      unevaluatedProperties: false
+    RecentSearchItemsResult:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/RecentSearchItem' }
     Error:
       type: object
       required: [code, message]

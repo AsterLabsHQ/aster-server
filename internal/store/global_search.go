@@ -82,6 +82,14 @@ func (s *Store) search(ctx context.Context, actor Principal, input GlobalSearchI
 		return GlobalSearchResult{}, err
 	}
 	result.Groups = []SearchGroup{}
+	if input.Query == "" && !access.application {
+		items, err := readRecentSearchItems(ctx, tx, actor)
+		if err != nil {
+			return GlobalSearchResult{}, err
+		}
+		result.RecentItems = &items
+		return result, tx.Commit()
+	}
 	authorizedCategory := false
 	for _, category := range input.Categories {
 		if !access.allowsCategory(category) {

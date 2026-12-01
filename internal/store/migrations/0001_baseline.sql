@@ -6463,3 +6463,20 @@ CREATE INDEX search_documents_initials_trgm ON search_documents USING gin (initi
     WHERE fragment_kind = 'title';
 CREATE INDEX search_documents_title_prefix ON search_documents
     (tenant_id, project_id, left(content, 2) text_pattern_ops) WHERE fragment_kind = 'title';
+
+CREATE TABLE search_recent_items (
+    tenant_id text NOT NULL,
+    member_id text NOT NULL,
+    project_id text,
+    object_kind text NOT NULL CHECK (object_kind IN ('work_item', 'view', 'dashboard')),
+    object_id text NOT NULL CHECK (object_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    accessed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    UNIQUE NULLS NOT DISTINCT (tenant_id, member_id, project_id, object_kind, object_id),
+    FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
+    CHECK (project_id <> ''),
+    CHECK (object_kind <> 'work_item' OR project_id IS NOT NULL)
+);
+
+CREATE INDEX search_recent_items_by_access ON search_recent_items
+    (tenant_id, member_id, accessed_at DESC);

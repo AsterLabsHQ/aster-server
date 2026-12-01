@@ -46,7 +46,8 @@ type GlobalSearchInput struct {
 }
 
 type GlobalSearchResult struct {
-	Groups []SearchGroup `json:"groups"`
+	Groups      []SearchGroup       `json:"groups"`
+	RecentItems *[]RecentSearchItem `json:"recentItems,omitempty"`
 }
 
 type SearchGroup struct {
