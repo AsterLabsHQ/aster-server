@@ -44,6 +44,7 @@ type ProjectWorkflowNode struct {
 	PlanDeliverables           *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
 	DefaultScheduleMode        string                   `json:"defaultScheduleMode,omitempty"`
 	RoleIDs                    []string                 `json:"roleIds"`
+	TrimRoleIDs                []string                 `json:"trimRoleIds,omitempty"`
 	FormID                     string                   `json:"formId,omitempty"`
 	ReturnToNodeIDs            []string                 `json:"returnToNodeIds,omitempty"`
 	BaseDurationWorkdays       *int                     `json:"baseDurationWorkdays,omitempty"`
@@ -213,6 +214,9 @@ func normalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
 			(node.FormID != "" && !configIdentifier.MatchString(node.FormID)) ||
 			(node.Completion != "any" && node.Completion != "all" && node.Completion != automaticNodeCompletion) {
 			return invalid("invalid_project_workflow_node", "节点标识、名称、完成方式、角色、表单或退回配置无效")
+		}
+		if !validDefinitionIDs(node.TrimRoleIDs, 80) {
+			return invalid("invalid_project_node_trim_role", "节点的评审要素裁剪角色须使用有效且不重复的角色标识，最多配置 80 个")
 		}
 		if err := validateProjectNodeWorkTime(*node); err != nil {
 			return err
@@ -464,6 +468,11 @@ func validateProjectNodeReferences(node ProjectWorkflowNode, roles map[string]Pr
 			return invalid("invalid_project_node_role", "节点引用了未定义的流程角色")
 		}
 	}
+	for _, roleID := range node.TrimRoleIDs {
+		if roles[roleID].ID == "" {
+			return invalid("invalid_project_node_trim_role", "节点的评审要素裁剪角色须使用已定义的流程角色")
+		}
+	}
 	if node.FormID != "" && forms[node.FormID].Context != "transition" {
 		return invalid("invalid_project_node_form", "节点完成必须使用已定义的流转表单")
 	}
@@ -488,6 +497,11 @@ func validateProjectNodeBinding(node ProjectWorkflowNode, typeID string, roles m
 	for _, roleID := range node.RoleIDs {
 		if !roles[roleID] {
 			return invalid("invalid_project_node_role", "节点负责人角色须绑定到使用该流程的工作项类型")
+		}
+	}
+	for _, roleID := range node.TrimRoleIDs {
+		if !roles[roleID] {
+			return invalid("invalid_project_node_trim_role", "节点的评审要素裁剪角色须绑定到使用该流程的工作项类型")
 		}
 	}
 	if node.FormID != "" && forms[node.FormID].TypeID != typeID {

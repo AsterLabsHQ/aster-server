@@ -14,7 +14,8 @@ func hasCurrentReviewElementConclusionBinding(ctx context.Context, tx *sql.Tx, t
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM record_plan_generated_deliverables g
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(g.tenant_id,g.project_id,g.source_id)
-		WHERE (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,$3) AND g.conclusion_node_id<>''
+		WHERE (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,$3)
+		AND g.binding_state='attached' AND g.conclusion_node_id<>''
 		AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision)
 			OR (g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
 				=(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`)))

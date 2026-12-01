@@ -359,6 +359,7 @@ func rewriteProjectImportNodeFlow(flow ProjectNodeFlow, rewrite func(kind, id st
 		node := &flow.Nodes[i]
 		node.ResourceID = rewrite(projectDefinitionNodeResource, node.ResourceID)
 		node.RoleIDs = roles(node.RoleIDs)
+		node.TrimRoleIDs = roles(node.TrimRoleIDs)
 		node.AssigneeDefaults = rewriteNodeAssigneeDefaults(node.AssigneeDefaults, rewrite, roles)
 		node.PlanDeliverables = rewriteProjectPlanDeliverables(node.PlanDeliverables, rewrite)
 		node.FormID = rewrite(projectDefinitionForm, node.FormID)

@@ -636,6 +636,8 @@ CREATE FUNCTION project_customer_event(scope_tenant text, scope_project text, so
     AS $$
     SELECT CASE WHEN source_type IN ('work_item.deleted', 'work_item.recovered')
         THEN project_customer_record_recycle_event(scope_tenant, scope_project, source_type, event_payload, false)
+        WHEN source_type IN ('work_item.review_element_trimmed', 'work_item.review_element_added')
+        THEN project_customer_review_element_event(scope_tenant, scope_project, source_type, event_payload)
         WHEN source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
         THEN project_cross_space_customer_event(scope_tenant, scope_project, source_type, event_payload)
         ELSE project_customer_single_project_event(scope_tenant, scope_project, source_type, event_payload) END
@@ -687,6 +689,51 @@ CREATE FUNCTION project_customer_record_recycle_event(scope_tenant text, scope_p
       AND kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0
       AND project_record_audience_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
           r.attributes, kind.visibility_rules, NULL)
+$$;
+
+CREATE FUNCTION project_customer_review_element_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
+    LANGUAGE sql STABLE STRICT
+    AS $$
+    SELECT event_payload
+    FROM records source
+    JOIN record_plan_generated_deliverables binding ON (binding.tenant_id, binding.project_id, binding.source_id)
+        = (source.tenant_id, source.project_id, source.id)
+    JOIN records child ON (child.tenant_id, child.project_id, child.id)
+        = (binding.tenant_id, binding.project_id, binding.deliverable_id)
+    JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id)
+        = (source.tenant_id, source.project_id, source.type_id)
+    JOIN entity_types child_kind ON (child_kind.tenant_id, child_kind.project_id, child_kind.id)
+        = (child.tenant_id, child.project_id, child.type_id)
+    JOIN project_record_flows origin ON (origin.tenant_id, origin.project_id, origin.type_id, origin.flow_key, origin.config_revision)
+        = (source.tenant_id, source.project_id, source.type_id, binding.source_workflow_id, binding.source_config_revision)
+    JOIN project_record_flows current_flow ON (current_flow.tenant_id, current_flow.project_id, current_flow.type_id, current_flow.flow_key, current_flow.config_revision)
+        = (source.tenant_id, source.project_id, source.type_id, source.flow_key, source.flow_config_revision)
+    WHERE (source.tenant_id, source.project_id, source.id)
+        = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
+      AND child.id = parse_work_item_uuid(event_payload #>> '{data,deliverableId}')
+      AND binding.element_key <> '' AND binding.source_node_id <> ''
+      AND (source_type = 'work_item.review_element_trimmed' OR child.deleted_at IS NULL)
+      AND source.deleted_at IS NULL
+      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
+      AND event_payload->'project_id' = to_jsonb(scope_project)
+      AND event_payload->'type' = to_jsonb(source_type)
+      AND event_payload->'schema_version' = '1'::jsonb
+      AND event_payload #> '{resource,type}' = '"work_item"'::jsonb
+      AND jsonb_typeof(event_payload #> '{resource,revision}') = 'number'
+      AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
+      AND event_payload->'data' = jsonb_build_object(
+            'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'deliverableId', child.id)
+      AND source_kind.visibility = 'project' AND cardinality(source_kind.read_group_ids) = 0
+      AND child_kind.visibility = 'project' AND cardinality(child_kind.read_group_ids) = 0
+      AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+            source.attributes, source_kind.visibility_rules, NULL)
+      AND project_record_audience_allows(child.tenant_id, child.project_id, child.id, child.created_by_member_id,
+            child.attributes, child_kind.visibility_rules, NULL)
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
+            WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
+      AND current_flow.flow_key = binding.source_workflow_id
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
+            WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
 $$;
 
 CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -3154,9 +3201,19 @@ CREATE TABLE record_plan_generated_deliverables (
     conclusion_workflow_epoch bigint DEFAULT 0 NOT NULL,
     element_key text DEFAULT ''::text NOT NULL,
     trimmable boolean DEFAULT false NOT NULL,
+    require_conclusion text DEFAULT ''::text NOT NULL,
+    binding_state text DEFAULT 'attached'::text NOT NULL,
+    trimmed_node_attempt integer,
     CONSTRAINT record_plan_generated_deliverables_element_check CHECK (
         (element_key = '' AND NOT trimmable) OR
         ((element_key COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$' AND source_node_id <> '')
+    ),
+    CONSTRAINT record_plan_generated_deliverables_requirement_check CHECK (
+        require_conclusion = '' OR (require_conclusion IN ('not_failed', 'passed') AND requires_completion AND conclusion_node_id <> '')
+    ),
+    CONSTRAINT record_plan_generated_deliverables_trim_check CHECK (
+        (binding_state = 'attached' AND trimmed_node_attempt IS NULL) OR
+        (binding_state IN ('trimmed','detached') AND trimmable AND trimmed_node_attempt IS NOT NULL AND trimmed_node_attempt > 0)
     ),
     CONSTRAINT record_plan_generated_deliverables_conclusion_pin_check CHECK ((((conclusion_node_id = ''::text) AND (conclusion_workflow_id = ''::text) AND (conclusion_flow_config_revision = 0) AND (conclusion_workflow_epoch = 0)) OR (((conclusion_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((conclusion_workflow_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND (conclusion_flow_config_revision > 0) AND (conclusion_workflow_epoch >= 0)))),
     CONSTRAINT record_plan_generated_deliverables_binding_id_check CHECK ((binding_id <> ''::text)),
@@ -4334,6 +4391,9 @@ ALTER TABLE ONLY record_plan_generated_deliverables
 
 ALTER TABLE ONLY record_plan_generated_deliverables
     ADD CONSTRAINT record_plan_generated_deliverables_pkey PRIMARY KEY (tenant_id, project_id, source_id, source_workflow_epoch, source_node_id, binding_id);
+
+CREATE UNIQUE INDEX record_plan_generated_deliverables_element_key ON record_plan_generated_deliverables
+    (tenant_id, project_id, source_id, source_workflow_epoch, source_node_id, element_key) WHERE element_key <> '';
 
 ALTER TABLE ONLY record_plan_revisions
     ADD CONSTRAINT record_plan_revisions_pkey PRIMARY KEY (tenant_id, project_id, record_id, revision);
@@ -5681,6 +5741,11 @@ ALTER TABLE ONLY record_plan_generated_deliverables
 
 ALTER TABLE ONLY record_plan_generated_deliverables
     ADD CONSTRAINT record_plan_generated_deliver_tenant_id_project_id_source__fkey FOREIGN KEY (tenant_id, project_id, source_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY record_plan_generated_deliverables
+    ADD CONSTRAINT record_plan_generated_deliverables_trim_attempt_fkey
+    FOREIGN KEY (tenant_id, project_id, source_id, source_node_id, trimmed_node_attempt)
+    REFERENCES record_node_attempts(tenant_id, project_id, record_id, node_id, attempt) DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY record_plan_revisions
     ADD CONSTRAINT record_plan_revisions_tenant_id_project_id_record_id_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;

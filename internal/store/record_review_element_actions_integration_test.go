@@ -1,0 +1,231 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	owner := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	trimmer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	other := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "评审要素裁剪"})
+	must(t, err)
+	for _, actor := range []store.Principal{owner, trimmer, other} {
+		_, err := repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+
+	definition := reviewElementConfiguration()
+	definition.Roles = append(definition.Roles, store.ProjectRoleDefinition{ID: "trimmer", Key: "trimmer", Name: "可裁剪角色"})
+	definition.Types[0].RoleIDs = append(definition.Types[0].RoleIDs, "trimmer")
+	definition.ReviewElements = []store.ProjectReviewElementDefinition{
+		{Key: "required", TargetTypeID: "element", Title: "必须提交", RequireCompletion: true, Trimmable: true},
+		{Key: "fixed", TargetTypeID: "element", Title: "固定要素"},
+		{Key: "decided", TargetTypeID: "element", WorkflowID: "element-flow", Title: "已有结论", Trimmable: true, ConclusionNodeID: "decide"},
+		{Key: "supplement", TargetTypeID: "element", Title: "补充材料", RequireCompletion: true, Trimmable: true},
+		{Key: "conditional", TargetTypeID: "element", Title: "高并发评审", Trimmable: true,
+			Conditions: []store.ProjectNodeCondition{{FieldID: "highload", Equals: json.RawMessage("true")}}},
+	}
+	graph := definition.Workflows[0].NodeFlow
+	graph.Nodes[0].TrimRoleIDs = []string{"trimmer"}
+	graph.Nodes[0].PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{
+		{ID: "required-slot", ElementKey: "required"}, {ID: "fixed-slot", ElementKey: "fixed"}, {ID: "decided-slot", ElementKey: "decided"},
+	}}
+	graph.Nodes = append(graph.Nodes, store.ProjectWorkflowNode{
+		ID: "followup", Name: "后续确认", Completion: "any", RoleIDs: []string{"pm"}, ReturnToNodeIDs: []string{"review"},
+	})
+	graph.Edges = []store.ProjectNodeEdge{{From: "review", To: "followup"}}
+	definition.Workflows[1].NodeFlow.Nodes[0].Conclusion.RequirePass = true
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
+	must(t, err)
+
+	parent, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "requirement", Title: "申请评审", Values: map[string]json.RawMessage{"highload": json.RawMessage("false")},
+		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
+	}, "")
+	must(t, err)
+	readFlow := func() store.RecordNodeFlow {
+		t.Helper()
+		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, parent.ID)
+		must(t, err)
+		return flow
+	}
+	readBinding := func(key, expected string) string {
+		t.Helper()
+		var id, state string
+		must(t, db.QueryRowContext(ctx, `SELECT deliverable_id,binding_state FROM record_plan_generated_deliverables
+			WHERE (tenant_id,project_id,source_id,source_node_id,element_key)=($1,$2,$3,'review',$4)`,
+			admin.TenantID, project.ID, parent.ID, key).Scan(&id, &state))
+		if state != expected {
+			t.Fatalf("binding %s has state %s, want %s", key, state, expected)
+		}
+		return id
+	}
+	trim := func(actor store.Principal, id string) error {
+		t.Helper()
+		flow := readFlow()
+		_, err := repo.TrimRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
+			store.TrimRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, DeliverableID: id})
+		return err
+	}
+	add := func(actor store.Principal, key string) error {
+		t.Helper()
+		flow := readFlow()
+		_, err := repo.AddRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
+			store.AddRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, ElementKey: key})
+		return err
+	}
+	restore := func(id string) {
+		t.Helper()
+		page, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(page.Items, func(item store.RecordRecycleBinEntry) bool { return item.ID == id })
+		if index < 0 {
+			t.Fatalf("element %s was not in the recycle bin: %+v", id, page)
+		}
+		_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, id, page.Items[index].Revision)
+		must(t, err)
+	}
+	confirm := func(attempt int) error {
+		t.Helper()
+		flow := readFlow()
+		_, err := repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "review",
+			store.RecordNodeActionInput{Revision: flow.Revision, Attempt: attempt, Action: "confirm"})
+		return err
+	}
+
+	requiredID := readBinding("required", "attached")
+	required, err := repo.Record(ctx, admin, project.ID, requiredID)
+	must(t, err)
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, requiredID, required.Revision),
+		http.StatusConflict, "record_delete_blocked")
+	requireDomainError(t, trim(other, requiredID), http.StatusForbidden, "review_element_action_forbidden")
+	requireDomainError(t, trim(admin, readBinding("fixed", "attached")), http.StatusConflict, "review_element_not_trimmable")
+	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
+
+	decidedID := readBinding("decided", "attached")
+	decided, err := repo.Record(ctx, admin, project.ID, decidedID)
+	must(t, err)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, decidedID, store.UpdateRecordInput{Revision: decided.Revision,
+		RoleAssignments: map[string][]string{"owner": {admin.MemberID}}})
+	must(t, err)
+	decision, err := repo.RecordNodeFlow(ctx, admin, project.ID, decidedID)
+	must(t, err)
+	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, decidedID, "decide", store.RecordNodeActionInput{
+		Revision: decision.Revision, Attempt: 1, Action: "confirm", ConclusionID: "nogo",
+	})
+	must(t, err)
+	requireDomainError(t, trim(admin, decidedID), http.StatusConflict, "review_element_already_concluded")
+
+	beforeTrim := readFlow().Revision
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_review_element_trim_receipt
+		CHECK (event_type <> 'work_item.review_element_trimmed') NOT VALID`)
+	must(t, err)
+	if err := trim(trimmer, requiredID); err == nil {
+		t.Fatal("expected the trim receipt failure to roll back the action")
+	}
+	readBinding("required", "attached")
+	_, err = repo.Record(ctx, admin, project.ID, requiredID)
+	must(t, err)
+	if readFlow().Revision != beforeTrim {
+		t.Fatal("failed trim advanced the source revision")
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_review_element_trim_receipt`)
+	must(t, err)
+
+	must(t, trim(trimmer, requiredID))
+	readBinding("required", "trimmed")
+	requireDomainError(t, add(owner, "required"), http.StatusConflict, "review_element_already_generated")
+	restore(requiredID)
+	readBinding("required", "attached")
+	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
+
+	must(t, trim(owner, requiredID))
+	requireDomainError(t, add(trimmer, "conditional"), http.StatusConflict, "review_element_condition_unmet")
+	must(t, add(trimmer, "supplement"))
+	supplementID := readBinding("supplement", "attached")
+	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
+	must(t, trim(admin, supplementID))
+	must(t, confirm(1))
+	requireDomainError(t, trim(admin, decidedID), http.StatusConflict, "node_not_active")
+
+	flow := readFlow()
+	flow, err = repo.AddRecordReviewElement(ctx, owner, project.ID, parent.ID, "followup",
+		store.AddRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, ElementKey: "supplement"})
+	must(t, err)
+	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "followup", store.RecordNodeActionInput{
+		Revision: flow.Revision, Attempt: 1, Action: "confirm",
+	})
+	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
+	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "followup", store.RecordNodeActionInput{
+		Revision: flow.Revision, Attempt: 1, Action: "return", TargetNodeID: "review", Reason: "复核",
+	})
+	must(t, err)
+	requireNodeState(t, readFlow(), "review", "active")
+	restore(requiredID)
+	readBinding("required", "detached")
+	_, err = repo.Record(ctx, admin, project.ID, requiredID)
+	must(t, err)
+	plan, err := repo.RecordPlan(ctx, admin, project.ID, parent.ID)
+	must(t, err)
+	for _, row := range plan.Rows {
+		for _, item := range row.GeneratedDeliverables {
+			if item.RecordID == requiredID {
+				t.Fatalf("detached record still appears as a live deliverable: %+v", item)
+			}
+		}
+	}
+	must(t, confirm(2))
+
+	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
+		definition.Types[1].Visibility = "participants"
+	})
+	must(t, err)
+	privateSource, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "requirement", Title: "仅参与人可看要素",
+		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
+	}, "")
+	must(t, err)
+	_, err = repo.AddRecordReviewElement(ctx, trimmer, project.ID, privateSource.ID, "review",
+		store.AddRecordReviewElementInput{Revision: privateSource.Revision, Attempt: 1, ElementKey: "required"})
+	requireDomainError(t, err, http.StatusNotFound, "review_element_not_found")
+}
+
+func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "自动评审裁剪"})
+	must(t, err)
+	definition := reviewElementConfiguration()
+	definition.ReviewElements = []store.ProjectReviewElementDefinition{
+		{Key: "proof", TargetTypeID: "element", Title: "待提交证明", RequireCompletion: true, Trimmable: true},
+	}
+	node := &definition.Workflows[0].NodeFlow.Nodes[0]
+	node.RoleIDs, node.Completion, node.AutoCompleteOnDeliverables = nil, "automatic", true
+	node.PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{ID: "proof-slot", ElementKey: "proof"}}}
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
+	must(t, err)
+	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "自动评审"}, "")
+	must(t, err)
+	var childID string
+	must(t, db.QueryRowContext(ctx, `SELECT deliverable_id FROM record_plan_generated_deliverables
+		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'proof')`,
+		admin.TenantID, project.ID, root.ID).Scan(&childID))
+	flow, err := repo.TrimRecordReviewElement(ctx, admin, project.ID, root.ID, "review",
+		store.TrimRecordReviewElementInput{Revision: root.Revision, Attempt: 1, DeliverableID: childID})
+	must(t, err)
+	if flow.State != "completed" {
+		t.Fatalf("trimming the last required binding left the automatic node blocked: %+v", flow)
+	}
+}

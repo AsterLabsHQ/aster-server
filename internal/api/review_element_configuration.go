@@ -63,9 +63,39 @@ func validateDefinitionReviewElementsJSON(raw []byte) error {
 			if err := validateReviewElementBindingsJSON(node, true, false); err != nil {
 				return err
 			}
+			if err := validateTrimRoleIDsJSON(node); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func validateTrimRoleIDsJSON(node json.RawMessage) error {
+	return validateObjectMembers(node, false, func(name string, value json.RawMessage) error {
+		if !strings.EqualFold(name, "trimRoleIds") {
+			return nil
+		}
+		var ids []string
+		if name != "trimRoleIds" || json.Unmarshal(value, &ids) != nil || !validUniqueIdentifiers(ids, 80) {
+			return errors.New("invalid review element trim role identifiers")
+		}
+		return nil
+	})
+}
+
+func validUniqueIdentifiers(ids []string, limit int) bool {
+	if len(ids) > limit || !validIdentifiers(ids) {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 func validateReviewElementBindingsJSON(owner json.RawMessage, allowReferences, generationOnly bool) error {

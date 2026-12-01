@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -17,7 +18,8 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 		Fields: []ProjectField{{ID: "urgent", Name: "Urgent", Kind: "boolean"}},
 		Roles:  []ProjectRoleDefinition{{ID: "reviewer", Name: "Reviewer"}},
 		ReviewElements: []ProjectReviewElementDefinition{
-			{Key: "required", TargetTypeID: "evidence", Title: "Required evidence", RequireCompletion: true, Trimmable: true},
+			{Key: "required", TargetTypeID: "evidence", Title: "Required evidence", RequireCompletion: true, Trimmable: true,
+				Conditions: []ProjectNodeCondition{{FieldID: "urgent", Equals: json.RawMessage(`true`)}}},
 			{Key: "optional", TargetTypeID: "evidence", Title: "Optional evidence", RequireCompletion: true,
 				Conditions: []ProjectNodeCondition{{FieldID: "urgent", Equals: json.RawMessage(`true`)}}},
 		},
@@ -40,6 +42,7 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 	contents := projectTemplateContentsFor(definition, nil, nil, nil, nil, nil)
 	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "request",
 		RoleAssignments: map[string][]string{"reviewer": {"alice"}},
+		Values:          map[string]json.RawMessage{"urgent": json.RawMessage(`true`)},
 		Steps:           []TemplateSimulationStep{{ActorID: "alice", Action: "confirm", NodeID: "review"}},
 	}
 	blocked, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
@@ -58,6 +61,78 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 	const want = `[{"id":"required-binding","elementKey":"required"},{"id":"optional-binding","elementKey":"optional","overrides":{"conditions":[],"requireCompletion":false}},{"id":"inline","targetTypeId":"evidence","title":"Inline evidence"}]`
 	if string(raw) != want {
 		t.Fatalf("simulation response bindings = %s, want %s", raw, want)
+	}
+	for _, test := range []struct {
+		name        string
+		key         string
+		values      map[string]json.RawMessage
+		completed   []string
+		outcome     string
+		wantProblem string
+	}{
+		{name: "remove required gate", key: "required"},
+		{name: "completed without conclusion", key: "required", completed: []string{"required-binding"}},
+		{name: "fixed element", key: "optional", wantProblem: "invalid_template_simulation_review_element_trim"},
+		{name: "binding ID is not an element key", key: "required-binding", wantProblem: "invalid_template_simulation_deliverables"},
+		{name: "inline binding", key: "inline", wantProblem: "invalid_template_simulation_deliverables"},
+		{name: "conditional element was not generated", key: "required", values: map[string]json.RawMessage{"urgent": json.RawMessage(`false`)},
+			wantProblem: "invalid_template_simulation_review_element_trim"},
+		{name: "concluded element", key: "required", completed: []string{"required-binding"}, outcome: NodeConclusionFailed,
+			wantProblem: "invalid_template_simulation_review_element_trim"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sample := input
+			sample.TrimmedNodeElementKeys = map[string][]string{"review": {test.key}}
+			sample.CompletedNodeDeliverableIDs = nil
+			if test.completed != nil {
+				sample.CompletedNodeDeliverableIDs = map[string][]string{"review": test.completed}
+			}
+			if test.outcome != "" {
+				sample.NodeDeliverableOutcomes = map[string]map[string]string{"review": {"required-binding": test.outcome}}
+			}
+			if test.values != nil {
+				sample.Values = test.values
+			}
+			result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, sample)
+			if test.wantProblem != "" {
+				var problem *Error
+				if !errors.As(err, &problem) || problem.Code != test.wantProblem {
+					t.Fatalf("got %v, want %s", err, test.wantProblem)
+				}
+			} else if err != nil || result.Status != "done" || len(result.Steps) != 1 || !result.Steps[0].Accepted {
+				t.Fatalf("trim did not release the node gate: %+v (%v)", result, err)
+			}
+		})
+	}
+}
+
+func TestSimulationTrimmedElementsRemainDetachedAfterReturn(t *testing.T) {
+	flow := recordFlowSnapshot{NodeFlow: &ProjectNodeFlow{
+		StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
+		Nodes: []ProjectWorkflowNode{
+			{ID: "review", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: &ProjectPlanDeliverables{
+				Generate: []ProjectPlanDeliverableGeneration{{ID: "binding", ElementKey: "required", RequireCompletion: true, Trimmable: true}},
+			}},
+			{ID: "approve", Completion: "all", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"review"}},
+		},
+		Edges: []ProjectNodeEdge{{From: "review", To: "approve"}},
+	}}
+	sample := TemplateSimulationInput{TrimmedNodeElementKeys: map[string][]string{"review": {"required"}}}
+	deliverables, err := loadTemplateSimulationDeliverables(ProjectWorkItemType{}, flow.NodeFlow, sample, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := Record{RoleAssignments: map[string][]string{"reviewer": {"alice"}}}
+	state := newRecordNodeState(*flow.NodeFlow)
+	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, deliverables)
+	step := TemplateSimulationStep{Action: "return", ActorID: "alice", NodeID: "approve", TargetNodeID: "review", Reason: "Reconsider"}
+	if err := templateSimulationNodeStep(&record, flow, nil, &state, step, nil, deliverables); err != nil {
+		t.Fatal(err)
+	}
+	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, deliverables)
+	review := state.Attempts[state.currentAttempts()["review"]]
+	if review.Attempt != 2 || review.State != nodeCompleted {
+		t.Fatalf("trimmed element blocked the reopened automatic node: %+v", review)
 	}
 }
 

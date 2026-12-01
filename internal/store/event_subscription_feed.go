@@ -27,7 +27,8 @@ const customerSnapshotRequiredEventTypesSQL = `('project.config_published',
 	'work_item.linked', 'work_item.unlinked', 'work_item.cross_space_linked', 'work_item.cross_space_unlinked',
 	'` + recordBusinessLineChangedEvent + `', '` + recordNodeAssigneesChangedEvent + `', '` + recordAssigneesChangedEvent + `', '` + recordRolesChangedEvent + `',
 	'` + recordFollowedEvent + `', '` + recordUnfollowedEvent + `', '` + recordCommentMentionedEvent + `',
-	'` + recordDeletedEvent + `', '` + recordRecoveredEvent + `')`
+	'` + recordDeletedEvent + `', '` + recordRecoveredEvent + `',
+	'` + recordReviewElementTrimmedEvent + `', '` + recordReviewElementAddedEvent + `')`
 
 // New configuration, link, and work item signals require an emit-time customer snapshot.
 // Earlier public work-item events retain their fallback to the original outbox envelope.

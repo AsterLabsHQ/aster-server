@@ -24,6 +24,8 @@ type TemplateSimulationInput struct {
 	RoleAppearanceOverrides     map[string]bool            `json:"roleAppearanceOverrides,omitempty"`
 	CompletedTaskDeliverableIDs []string                   `json:"completedTaskDeliverableIds,omitempty"`
 	CompletedNodeDeliverableIDs map[string][]string        `json:"completedNodeDeliverableIds,omitempty"`
+	// Trimmed elements stay detached when a new node attempt opens in the same workflow epoch.
+	TrimmedNodeElementKeys map[string][]string `json:"trimmedNodeElementKeys,omitempty"`
 	// Deliverable outcomes are the conclusions completed deliverables reached, keyed by binding,
 	// for deliverables that require a conclusion. A missing outcome is an unconcluded deliverable.
 	TaskDeliverableOutcomes map[string]string            `json:"taskDeliverableOutcomes,omitempty"`

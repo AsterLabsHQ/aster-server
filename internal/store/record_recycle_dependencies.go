@@ -32,7 +32,7 @@ func checkRecordDeletionReferences(ctx context.Context, tx *sql.Tx, tenantID, pr
 			AND ((edge.source_project_id,edge.source_record_id)=($2,$3) OR (edge.target_project_id,edge.target_record_id)=($2,$3)))
 			THEN '请先解除此工作项的跨空间关联'
 		WHEN EXISTS (SELECT 1 FROM record_plan_generated_deliverables d
-			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.source_id,d.deliverable_id))
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND $3 IN (d.source_id,d.deliverable_id))
 			THEN '此工作项与生成的计划交付物仍有关联'
 		WHEN EXISTS (SELECT 1 FROM record_plan_template_date_rules d
 			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.parent_id,d.source_id,d.target_id))

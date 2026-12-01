@@ -70,6 +70,21 @@ func validateDefinitionSimulationJSON(raw []byte, project bool) error {
 			})
 		case "taskDeliverableOutcomes":
 			return validateSimulationDeliverableOutcomesJSON(value)
+		case "trimmedNodeElementKeys":
+			nodes, keys := 0, 0
+			return validateObjectMembers(value, false, func(nodeID string, elements json.RawMessage) error {
+				nodes++
+				var ids []string
+				if nodes > 50 || !validIdentifier(nodeID) || json.Unmarshal(elements, &ids) != nil ||
+					!validUniqueIdentifiers(ids, 40) {
+					return errors.New("invalid sample trimmed review elements")
+				}
+				keys += len(ids)
+				if keys > 40 {
+					return errors.New("too many sample trimmed review elements")
+				}
+				return nil
+			})
 		case "nodeDeliverableOutcomes":
 			nodes := 0
 			return validateObjectMembers(value, false, func(nodeID string, outcomes json.RawMessage) error {

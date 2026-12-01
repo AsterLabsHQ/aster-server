@@ -89,7 +89,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 			SELECT definition FROM jsonb_array_elements(COALESCE(element_node.definition->'conclusion'->'options', '[]'::jsonb)) AS option(definition)
 			WHERE definition->>'id' = element.conclusion->>'optionId' LIMIT 1
 		) element_option ON true
-		WHERE r.archived_at IS NULL
+		WHERE r.archived_at IS NULL AND g.binding_state='attached'
 			AND (g.source_node_id='' OR (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)
 				=(source.flow_config_revision,source.flow_key,source.workflow_epoch))
 			AND `+recordVisibilitySQL("r", "$4", "$5")+`

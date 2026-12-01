@@ -70,7 +70,7 @@ func generateRecordPlanDeliverablesAtEpoch(ctx context.Context, access recordAcc
 		if existing[key] {
 			continue
 		}
-		if err := createRecordPlanDeliverable(ctx, access, source, epoch, binding, remaining); err != nil {
+		if _, err := createRecordPlanDeliverable(ctx, access, source, epoch, binding, remaining); err != nil {
 			return err
 		}
 		existing[key] = true
@@ -92,19 +92,19 @@ func (binding planDeliverableBinding) recordInput(remaining *int) (CreateRecordI
 }
 
 func createRecordPlanDeliverable(ctx context.Context, access recordAccess, source recordCreation, epoch int64,
-	binding planDeliverableBinding, remaining *int) error {
+	binding planDeliverableBinding, remaining *int) (Record, error) {
 	// The source creator also needs the ordinary authority to create the deliverable.
 	input, err := binding.recordInput(remaining)
 	if err != nil {
-		return err
+		return Record{}, err
 	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	created, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, actor, projectID, source.configRevision, input)
 	if err != nil {
-		return err
+		return Record{}, err
 	}
 	if created.isTask {
-		return invalidGeneratedTaskDeliverable()
+		return Record{}, invalidGeneratedTaskDeliverable()
 	}
 	workflowID := ""
 	if binding.nodeID != "" {
@@ -119,14 +119,17 @@ func createRecordPlanDeliverable(ctx context.Context, access recordAccess, sourc
 	if _, err := tx.ExecContext(ctx, `INSERT INTO record_plan_generated_deliverables
 		(tenant_id,project_id,source_id,source_node_id,source_workflow_id,source_workflow_epoch,binding_id,
 		 source_config_revision,deliverable_id,requires_completion,conclusion_node_id,conclusion_workflow_id,
-		 conclusion_flow_config_revision,conclusion_workflow_epoch,element_key,trimmable)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
+		 conclusion_flow_config_revision,conclusion_workflow_epoch,element_key,trimmable,require_conclusion)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16)`, actor.TenantID, projectID, source.ID, binding.nodeID, workflowID, epoch,
 		binding.ID, source.configRevision, created.ID, binding.RequireCompletion, binding.ConclusionNodeID,
-		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable); err != nil {
-		return err
+		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable, binding.RequireConclusion); err != nil {
+		return Record{}, err
 	}
 	created.deliverableBudget = remaining
-	return finishRecordWithInitialLinks(ctx, access, created, initialLinks)
+	if err := finishRecordWithInitialLinks(ctx, access, created, initialLinks); err != nil {
+		return Record{}, err
+	}
+	return created.Record, nil
 }
 
 func validateAutomationPlanDeliverables(ctx context.Context, access recordAccess, source recordCreation, remaining *int) error {

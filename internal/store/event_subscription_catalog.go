@@ -47,13 +47,15 @@ const (
 	recordAssigneesChangedEvent      = "work_item.assignees_changed"
 	recordFollowedEvent              = "work_item.followed"
 	recordUnfollowedEvent            = "work_item.unfollowed"
-	recordCommentMentionedEvent     = "work_item.comment_mentioned"
+	recordCommentMentionedEvent      = "work_item.comment_mentioned"
 	recordRolesChangedEvent          = "work_item.roles_changed"
 	recordRoleAppearanceChangedEvent = "work_item.role_appearance_changed"
 	recordDeletedEvent               = "work_item.deleted"
 	recordRecoveredEvent             = "work_item.recovered"
 	recordPlanBaselineCreatedEvent   = "work_item.plan_baseline_created"
 	recordPlanBaselineDeletedEvent   = "work_item.plan_baseline_deleted"
+	recordReviewElementTrimmedEvent  = "work_item.review_element_trimmed"
+	recordReviewElementAddedEvent    = "work_item.review_element_added"
 )
 
 var subscriptionEventTypes = map[string]struct {
@@ -78,6 +80,8 @@ var subscriptionEventTypes = map[string]struct {
 	recordRecoveredEvent:                   {"工作项已从回收站恢复。", []string{"previousDeletedAt"}},
 	recordPlanBaselineCreatedEvent:         {"工作项已创建计划基线。", []string{"baselineId"}},
 	recordPlanBaselineDeletedEvent:         {"工作项已删除计划基线。", []string{"baselineId"}},
+	recordReviewElementTrimmedEvent:        {"节点的评审要素已裁剪并移入回收站。", []string{"workflowId", "nodeId", "deliverableId"}},
+	recordReviewElementAddedEvent:          {"节点已补充评审要素。", []string{"workflowId", "nodeId", "deliverableId"}},
 	"work_item.linked":                     {"两个可见工作项建立关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.unlinked":                   {"两个可见工作项解除关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
@@ -96,6 +100,7 @@ type eventFieldKind string
 
 const (
 	eventIdentifier         eventFieldKind = "identifier"
+	eventWorkItemID         eventFieldKind = "work-item-id"
 	eventNullableIdentifier eventFieldKind = "nullable-identifier"
 	eventInteger            eventFieldKind = "positive-integer"
 	eventBoolean            eventFieldKind = "boolean"
@@ -136,6 +141,7 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"deletedAt":              {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"previousDeletedAt":      {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"nodeId":                 {eventIdentifier, `"review"`},
+	"deliverableId":          {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34c"`},
 	"attempt":                {eventInteger, `1`},
 	"completed":              {eventBoolean, `true`},
 	"confirmationOverridden": {eventBoolean, `true`},
@@ -167,7 +173,8 @@ func EventCatalog() []EventType {
 		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
-		} else if isRecordLinkEvent(eventType) || isCrossSpaceLinkEvent(eventType) || isRecordRecycleEvent(eventType) ||
+		} else if isRecordLinkEvent(eventType) || isCrossSpaceLinkEvent(eventType) ||
+			isRecordRecycleEvent(eventType) || isRecordReviewElementEvent(eventType) ||
 			eventType == recordBusinessLineChangedEvent || eventType == recordRolesChangedEvent ||
 			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent ||
 			eventType == recordPlanBaselineCreatedEvent || eventType == recordPlanBaselineDeletedEvent {
@@ -198,6 +205,10 @@ func isRecordRecycleEvent(eventType string) bool {
 	return eventType == recordDeletedEvent || eventType == recordRecoveredEvent
 }
 
+func isRecordReviewElementEvent(eventType string) bool {
+	return eventType == recordReviewElementTrimmedEvent || eventType == recordReviewElementAddedEvent
+}
+
 func projectConfigEventRevisionField(eventType string) string {
 	switch eventType {
 	case "project.config_published":
@@ -218,6 +229,8 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 	switch kind {
 	case eventIdentifier:
 		return map[string]any{"type": "string", "pattern": configIdentifier.String()}
+	case eventWorkItemID:
+		return map[string]any{"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
 	case eventNullableIdentifier:
 		return map[string]any{"type": []string{"string", "null"}, "pattern": configIdentifier.String()}
 	case eventInteger:
@@ -337,6 +350,14 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		(event.Resource.Revision < 1 || len(public) != len(definition.fields)) {
 		return SubscriptionEvent{}, errors.New("invalid plan baseline event data")
 	}
+	if isRecordReviewElementEvent(event.Type) {
+		var deliverableID string
+		if event.Resource.Revision < 1 || !ValidWorkItemID(event.Resource.ID) ||
+			len(public) != len(definition.fields) || json.Unmarshal(public["deliverableId"], &deliverableID) != nil ||
+			deliverableID == event.Resource.ID {
+			return SubscriptionEvent{}, errors.New("invalid review element event data")
+		}
+	}
 	if isRecordRecycleEvent(event.Type) {
 		if event.Resource.Revision < 1 || len(public) != len(definition.fields) {
 			return SubscriptionEvent{}, errors.New("invalid work item recycle event data")
@@ -386,6 +407,9 @@ func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (js
 	case eventIdentifier:
 		var value string
 		return raw, json.Unmarshal(raw, &value) == nil && configIdentifier.MatchString(value)
+	case eventWorkItemID:
+		var value string
+		return raw, json.Unmarshal(raw, &value) == nil && ValidWorkItemID(value)
 	case eventNullableIdentifier:
 		var value *string
 		return raw, json.Unmarshal(raw, &value) == nil && (value == nil || configIdentifier.MatchString(*value))

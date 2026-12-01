@@ -198,7 +198,10 @@ func (access recordAccess) writeRecordRecovered(ctx context.Context, record Reco
 		return RecordRecycleBinEntry{}, err
 	}
 	record.Revision = entry.Revision
-	return entry, appendEvent(ctx, tx, actor, projectID, recordRecoveredEvent, recordResource(record), map[string]time.Time{"previousDeletedAt": entry.DeletedAt})
+	if err := appendEvent(ctx, tx, actor, projectID, recordRecoveredEvent, recordResource(record), map[string]time.Time{"previousDeletedAt": entry.DeletedAt}); err != nil {
+		return RecordRecycleBinEntry{}, err
+	}
+	return entry, access.recoverTrimmedRecordReviewElement(ctx, record.ID)
 }
 
 func (s *Store) writeRecordRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision int64,

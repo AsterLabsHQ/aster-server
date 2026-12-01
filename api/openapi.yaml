@@ -1341,6 +1341,7 @@ paths:
         only deletedAt or previousDeletedAt, respectively, along with the standard
         event envelope and work item resource revision. Delivery requires an emission-time
         public snapshot and current project and work-item access.
+        Review element signals contain only the workflow, node, and deliverable identifiers.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9313,6 +9314,76 @@ paths:
         '413': { $ref: '#/components/responses/Error' }
         '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: nodeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: trimRecordReviewElement
+      tags: [Records]
+      summary: Trim a generated review element from an active node
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      description: >-
+        Requires a member with project write access and work item visibility who owns the node, holds a configured trim role on the work item, or administers the project.
+        The source revision and active attempt must match. The generated element must be visible to the caller, allow trimming in the pinned definition, and have no conclusion.
+        The element moves to the recycle bin and is removed from completion requirements in the same transaction. Recovery restores its binding only while the original attempt is still active.
+        An element that disallows trimming returns 409 review_element_not_trimmable. An existing conclusion returns 409 review_element_already_concluded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrimRecordReviewElementInput' }
+      responses:
+        '200': { $ref: '#/components/responses/RecordNodeFlowResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:add:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: nodeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: addRecordReviewElement
+      tags: [Records]
+      summary: Generate another review element for an active node
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      description: >-
+        Requires a member with project write access and work item visibility who owns the node, holds a configured trim role on the work item, or administers the project.
+        The source revision and active attempt must match. Select an element key from the pinned library that this node has not previously generated.
+        Conditions are evaluated against current source values before the new work item is created. Creation also requires the normal work item permissions of the target type.
+        An already generated element returns 409 review_element_already_generated. Unmet conditions return 409 review_element_condition_unmet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddRecordReviewElementInput' }
+      responses:
+        '200': { $ref: '#/components/responses/RecordNodeFlowResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -12583,6 +12654,27 @@ components:
                 properties:
                   nodeId: { $ref: '#/components/schemas/Id' }
                   workflowId: { $ref: '#/components/schemas/Id' }
+        - if:
+            required: [type]
+            properties:
+              type: { enum: [work_item.review_element_trimmed, work_item.review_element_added] }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                required: [revision]
+                properties:
+                  type: { const: work_item }
+                  id: { $ref: '#/components/schemas/WorkItemId' }
+              data:
+                type: object
+                required: [workflowId, nodeId, deliverableId]
+                additionalProperties: false
+                description: Review element signals contain only identifiers and require project-wide visibility of the source, element and node.
+                properties:
+                  workflowId: { $ref: '#/components/schemas/Id' }
+                  nodeId: { $ref: '#/components/schemas/Id' }
+                  deliverableId: { $ref: '#/components/schemas/WorkItemId' }
       properties:
         event_id: { $ref: '#/components/schemas/Id' }
         type: { type: string }
@@ -14693,6 +14785,12 @@ components:
             not: { required: [resourceId] }
       properties:
         planDeliverables: { $ref: '#/components/schemas/ProjectWorkflowNodePlanDeliverables' }
+        trimRoleIds:
+          type: array
+          maxItems: 80
+          uniqueItems: true
+          description: Workflow roles whose active members on the work item can trim and add review elements. Each role must be bound to the work item type using this workflow.
+          items: { $ref: '#/components/schemas/Id' }
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
         milestone: { type: boolean, description: A human workflow node with a due date only. Node ownership and workflow actions continue to use the pinned node definition. }
@@ -16305,6 +16403,16 @@ components:
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/TemplateSimulationDeliverableOutcomes' }
           description: Conclusion outcomes of completed node deliverables, by node of the selected workflow.
+        trimmedNodeElementKeys:
+          type: object
+          maxProperties: 50
+          propertyNames: { $ref: '#/components/schemas/Id' }
+          additionalProperties:
+            type: array
+            maxItems: 40
+            uniqueItems: true
+            items: { $ref: '#/components/schemas/Id' }
+          description: Library element keys to treat as trimmed for each node. Trimmed elements must match their generation conditions, allow trimming, and have no supplied conclusion. At most 40 keys across all nodes, subject to the total bound on simulated deliverable selections.
         roleAppearanceOverrides: { $ref: '#/components/schemas/RoleAppearanceOverrides' }
         steps:
           type: array
@@ -21214,7 +21322,7 @@ components:
           required: [key]
           properties:
             key: { $ref: '#/components/schemas/Id' }
-            trimmable: { type: boolean, default: false }
+            trimmable: { type: boolean, default: false, description: Allows an active node to trim the generated element before it has a conclusion. }
       unevaluatedProperties: false
     ProjectReviewElementBinding:
       type: object
@@ -22397,6 +22505,22 @@ components:
         assigneeIds:
           type: array
           items: { $ref: '#/components/schemas/Id' }
+    TrimRecordReviewElementInput:
+      type: object
+      additionalProperties: false
+      required: [revision, attempt, deliverableId]
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        attempt: { type: integer, minimum: 1 }
+        deliverableId: { $ref: '#/components/schemas/WorkItemId' }
+    AddRecordReviewElementInput:
+      type: object
+      additionalProperties: false
+      required: [revision, attempt, elementKey]
+      properties:
+        revision: { $ref: '#/components/schemas/Revision' }
+        attempt: { type: integer, minimum: 1 }
+        elementKey: { $ref: '#/components/schemas/Id' }
     RecordNodeAction:
       type: object
       additionalProperties: false
@@ -23095,7 +23219,7 @@ components:
         revision: { $ref: '#/components/schemas/Revision' }
         data:
           type: object
-          description: Event-specific details, such as the previous and new status or the linked record IDs.
+          description: Event-specific details, such as the previous and new status or the linked record IDs. Review element history omits a deliverable ID the caller cannot read and omits all identifiers for a restricted node the caller cannot access.
           additionalProperties: true
         changes:
           type: array

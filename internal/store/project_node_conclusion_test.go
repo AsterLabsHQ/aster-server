@@ -354,9 +354,12 @@ func TestPlanDeliverableConclusionRequirement(t *testing.T) {
 	if err := checkPlanDeliverableConclusionWorkflow(workflow, plan.Generate[0]); err != nil {
 		t.Fatal(err)
 	}
-	plan.Generate[0].RequireConclusion = PlanDeliverableConclusionPassed
-	if got := planDeliverableConclusionIDs(plan, PlanDeliverableConclusionPassed); !slices.Equal(got, []string{"api"}) {
-		t.Fatalf("passed bindings = %v", got)
+	plan.Generate = append(plan.Generate,
+		ProjectPlanDeliverableGeneration{ID: "conditional", RequireCompletion: true,
+			Conditions: []ProjectNodeCondition{{FieldID: "required", Equals: json.RawMessage("true")}}},
+		ProjectPlanDeliverableGeneration{ID: "optional"})
+	if got := unconditionalRequiredPlanDeliverableIDs(plan); !slices.Equal(got, []string{"api"}) {
+		t.Fatalf("unconditional required bindings = %v", got)
 	}
 }
 
@@ -399,7 +402,7 @@ func TestTemplateSimulationDeliverableConclusions(t *testing.T) {
 			planDeliverableConclusionUnmetCode},
 		{"met", []string{"api", "ux"}, map[string]string{"api": NodeConclusionPassed, "ux": NodeConclusionNeutral}, "<nil>"},
 	} {
-		if got := code(templateSimulationDeliverablesBlock(plan, test.completed, test.outcomes, nil)); got != test.want {
+		if got := code(templateSimulationDeliverablesBlock(plan, test.completed, test.outcomes, nil, nil)); got != test.want {
 			t.Errorf("%s: got %s, want %s", test.name, got, test.want)
 		}
 	}

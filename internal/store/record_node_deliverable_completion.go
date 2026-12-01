@@ -85,7 +85,8 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, access recordAccess
 		SELECT g.deliverable_id FROM generated
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,generated.record_id)
 		JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.source_id)=($1,$2,r.id)
-		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
+		WHERE g.binding_state='attached' AND r.archived_at IS NULL AND r.deleted_at IS NULL
+			AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
 			(g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)=
 				(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`)))
 	), affected(id) AS (
@@ -94,9 +95,9 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, access recordAccess
 		UNION SELECT r.id FROM generated
 		JOIN record_plan_generated_deliverables g ON (g.tenant_id,g.project_id,g.deliverable_id)=($1,$2,generated.record_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,g.source_id)
-		WHERE (g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
+		WHERE g.binding_state='attached' AND ((g.source_node_id='' AND g.source_config_revision=r.config_revision) OR
 			(g.source_node_id<>'' AND (g.source_config_revision,g.source_workflow_id,g.source_workflow_epoch)=
-				(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`))
+				(r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`)))
 		UNION SELECT target_record_id FROM record_plan_activity_dependencies
 		WHERE (tenant_id,project_id)=($1,$2) AND predecessor_record_id=ANY($3::uuid[])
 		UNION SELECT task_id FROM task_dependencies WHERE (tenant_id,project_id)=($1,$2) AND predecessor_id=ANY($3::uuid[])
@@ -176,7 +177,8 @@ func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[str
 			index, exists := current[nodeID]
 			node := definitions[nodeID]
 			if !exists || state.Attempts[index].State != nodeActive || state.Attempts[index].ArchivedByWorkflowMigration || len(state.Attempts[index].Votes) != 0 ||
-				node.Completion != automaticNodeCompletion || !node.AutoCompleteOnDeliverables || len(requiredPlanDeliverableIDs(node.PlanDeliverables)) == 0 {
+				node.Completion != automaticNodeCompletion || !node.AutoCompleteOnDeliverables || node.PlanDeliverables == nil ||
+				!slices.ContainsFunc(node.PlanDeliverables.Generate, func(binding ProjectPlanDeliverableGeneration) bool { return binding.RequireCompletion }) {
 				continue
 			}
 			if !yield(node, index) {

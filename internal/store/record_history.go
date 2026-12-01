@@ -112,7 +112,7 @@ func (s *Store) RecordHistory(ctx context.Context, actor Principal, projectID, r
 		}
 	}
 	for i := range page.Items {
-		if err := projectRecordHistoryEntry(ctx, access, readable, pinnedHiddenFields[page.Items[i].Revision], &page.Items[i]); err != nil {
+		if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision], &page.Items[i]); err != nil {
 			return RecordHistoryPage{}, err
 		}
 	}
@@ -277,7 +277,7 @@ func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, rec
 	return hidden, nil
 }
 
-func projectRecordHistoryEntry(ctx context.Context, access recordAccess, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *RecordHistoryEntry) error {
+func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record Record, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *RecordHistoryEntry) error {
 	memberID := access.memberID()
 	if !access.admin && (memberID == "" || entry.Actor.ID != memberID) {
 		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
@@ -287,6 +287,9 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, readabl
 	if entry.Type == recordCommentMentionedEvent {
 		entry.Data = json.RawMessage("{}")
 		return nil
+	}
+	if isRecordReviewElementEvent(entry.Type) {
+		return projectRecordReviewElementHistory(ctx, access, record, entry)
 	}
 	if entry.Type == recordNodeAssigneesChangedEvent {
 		var step struct {
