@@ -170,6 +170,9 @@ func projectImportRenames(source map[ProjectTemplateImportReference]projectImpor
 }
 
 func renamedProjectImportID(rename ProjectTemplateImportRename) string {
+	if rename.Kind == projectDefinitionReviewElement {
+		return rename.TargetKey
+	}
 	identity := strings.Join([]string{"ones:space-template-component", rename.Kind, rename.ID, rename.TargetKey, rename.TargetName}, "\x00")
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(identity)).String()
 }
@@ -195,7 +198,7 @@ func projectImportConflict(candidate projectImportComponent, occupied []projectI
 		if candidate.Key != "" && strings.EqualFold(candidate.Key, existing.Key) {
 			keyConflict = true
 		}
-		if strings.EqualFold(strings.TrimSpace(candidate.Name), strings.TrimSpace(existing.Name)) {
+		if candidate.Ref.Kind != projectDefinitionReviewElement && strings.EqualFold(strings.TrimSpace(candidate.Name), strings.TrimSpace(existing.Name)) {
 			nameConflict = true
 		}
 	}

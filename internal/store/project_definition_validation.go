@@ -78,6 +78,10 @@ func collectProjectPublicationGroupIssues(ctx context.Context, tx *sql.Tx, tenan
 }
 
 func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublicationIssueVisitor) {
+	config, valid := visitProjectReviewElementExpansion(config, visit)
+	if !valid {
+		return
+	}
 	types := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 	fields := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
 	roles := indexBy(config.Roles, func(role ProjectRoleDefinition) string { return role.ID })

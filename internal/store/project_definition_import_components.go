@@ -13,6 +13,7 @@ const (
 	projectDefinitionAggregateField = "aggregateField"
 	projectDefinitionNodeResource   = "nodeResource"
 	projectDefinitionTaskResource   = "taskResource"
+	projectDefinitionReviewElement  = "reviewElement"
 )
 
 type ProjectTemplateImportReference struct {
@@ -31,7 +32,7 @@ type projectImportComponent struct {
 func projectImportComponents(config ProjectDefinition) []projectImportComponent {
 	result := make([]projectImportComponent, 0, len(config.Types)+len(config.Fields)+len(config.Roles)+
 		len(config.Workflows)+len(config.Forms)+len(config.Relations)+len(config.Rollups)+len(config.AggregateFields)+
-		len(config.NodeResources)+len(config.TaskResources))
+		len(config.NodeResources)+len(config.TaskResources)+len(config.ReviewElements))
 	record := func(kind, id, key, name string, definition any) {
 		component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: kind, ID: id}, Definition: definition}
 		result = append(result, rewriteProjectImportComponent(component, nil, key, name))
@@ -65,6 +66,9 @@ func projectImportComponents(config ProjectDefinition) []projectImportComponent 
 	}
 	for _, resource := range config.TaskResources {
 		record(projectDefinitionTaskResource, resource.ID, resource.Key, resource.Name, resource)
+	}
+	for _, element := range config.ReviewElements {
+		record(projectDefinitionReviewElement, element.Key, element.Key, element.Title, element)
 	}
 	return result
 }
@@ -207,7 +211,11 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		value.FormID = rewrite(projectDefinitionForm, value.FormID)
 		value.BaseDurationWorkdays = cloneNodeBaseDuration(value.BaseDurationWorkdays)
 		value.Conclusion = cloneProjectNodeConclusion(value.Conclusion)
+		value.PlanDeliverables = rewriteProjectPlanDeliverables(value.PlanDeliverables, rewrite)
 		return value
+	case ProjectReviewElementDefinition:
+		value.Key, value.Title = id, name
+		return rewriteProjectReviewElement(value, rewrite)
 	case ProjectTaskResource:
 		value.ID, value.Key, value.Name = id, key, name
 		value.TypeID = rewrite(projectDefinitionType, value.TypeID)
@@ -448,6 +456,8 @@ func appendProjectImportComponent(config *ProjectDefinition, component projectIm
 		config.NodeResources = append(config.NodeResources, value)
 	case ProjectTaskResource:
 		config.TaskResources = append(config.TaskResources, value)
+	case ProjectReviewElementDefinition:
+		config.ReviewElements = append(config.ReviewElements, value)
 	default:
 		panic("unexpected project definition type")
 	}

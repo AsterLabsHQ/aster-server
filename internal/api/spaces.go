@@ -113,6 +113,9 @@ func validateDefinitionProperties(raw []byte) error {
 	if err := validateDefinitionRelatedViewsJSON(raw); err != nil {
 		return err
 	}
+	if err := validateDefinitionReviewElementsJSON(raw); err != nil {
+		return err
+	}
 	return validateDefinitionWorkPolicies(raw)
 }
 

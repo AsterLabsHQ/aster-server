@@ -4005,8 +4005,9 @@ paths:
         Synchronization runs in the background and keeps imported definitions
         read-only while the link is active. Existing records stay on their
         current workflow version until upgraded.
-        A source type that depends on another work item type requires an
-        explicit mapping and returns work_item_type_reuse_requires_type_mapping.
+        Target types referenced by copied library review elements are synchronized
+        as read-only components of the same link. Other type dependencies require
+        an explicit mapping and return work_item_type_reuse_requires_type_mapping.
       requestBody:
         required: true
         content:
@@ -4251,6 +4252,9 @@ paths:
         Existing work items retain their pinned workflow definitions until explicitly
         migrated. The space or template that supplied the starting definitions is
         independent of the published project definition.
+        Review element references resolve against this draft's library. A missing
+        entry returns 400 review_element_referenced with the affected nodes and
+        resources. The publication preview identifies each location.
         An authorized retry with the same draft and base revisions returns the original
         publication. Publication updates the draft's base project revision and retains
         its draft revision. Project-owned definitions can declare cross-space fields.
@@ -5107,6 +5111,8 @@ paths:
         Publishing creates an immutable template revision with its own copy of the
         definition. Any current home-space administrator can publish the draft.
         Projects created from earlier revisions keep their own definitions.
+        Review element references resolve against this draft's library. A missing
+        entry returns 400 review_element_referenced with the affected nodes and resources.
         With autoUpgradeUnfinished, active type reuse links can automatically
         migrate matching unfinished items after synchronization.
       requestBody:
@@ -12949,6 +12955,11 @@ components:
           items: { $ref: '#/components/schemas/ProjectAggregateField' }
         nodeResources: { type: array, maxItems: 160, items: { $ref: '#/components/schemas/ProjectNodeResource' } }
         taskResources: { type: array, maxItems: 80, items: { $ref: '#/components/schemas/ProjectTaskResource' } }
+        reviewElements:
+          type: array
+          maxItems: 160
+          description: Reusable review elements scoped to this project or template definition revision. Keys are unique within the library. Read projections hide this library from callers without access to restricted definition data.
+          items: { $ref: '#/components/schemas/ProjectReviewElementDefinition' }
     ProjectNodeResource:
       type: object
       additionalProperties: false
@@ -12975,6 +12986,9 @@ components:
         conclusion:
           $ref: '#/components/schemas/ProjectNodeConclusion'
           description: Optional review conclusions copied to attached nodes in each published definition.
+        planDeliverables:
+          $ref: '#/components/schemas/ProjectNodeResourcePlanDeliverables'
+          description: Optional generation bindings applied to nodes using this resource.
     ProjectTaskResource:
       type: object
       additionalProperties: false
@@ -14634,7 +14648,17 @@ components:
                   fieldIds: { maxItems: 0 }
                   relations: { maxItems: 0 }
                   generate:
-                    contains: { required: [requireCompletion], properties: { requireCompletion: { const: true } } }
+                    contains:
+                      anyOf:
+                        - required: [requireCompletion]
+                          properties: { requireCompletion: { const: true } }
+                        - required: [elementKey]
+                          not:
+                            required: [overrides]
+                            properties:
+                              overrides:
+                                required: [requireCompletion]
+                                properties: { requireCompletion: { const: false } }
         - if: { required: [milestone], properties: { milestone: { const: true } } }
           then:
             properties:
@@ -14668,7 +14692,7 @@ components:
               completion: { enum: [any, all] }
             not: { required: [resourceId] }
       properties:
-        planDeliverables: { $ref: '#/components/schemas/ProjectPlanDeliverables' }
+        planDeliverables: { $ref: '#/components/schemas/ProjectWorkflowNodePlanDeliverables' }
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
         milestone: { type: boolean, description: A human workflow node with a due date only. Node ownership and workflow actions continue to use the pinned node definition. }
@@ -15920,6 +15944,7 @@ components:
         workflows: { type: integer, minimum: 0 }
         nodeResources: { type: integer, minimum: 0 }
         taskResources: { type: integer, minimum: 0 }
+        reviewElements: { type: integer, minimum: 0 }
         forms: { type: integer, minimum: 0 }
         roles: { type: integer, minimum: 0 }
         modules: { type: integer, minimum: 0 }
@@ -16191,7 +16216,7 @@ components:
       properties:
         section:
           type: string
-          enum: [types, fields, roles, workflows, forms, relations, rollups, aggregateFields, nodeResources, taskResources, modules, taskTemplates, sharedViews, automationTemplates]
+          enum: [types, fields, roles, workflows, forms, relations, rollups, aggregateFields, nodeResources, taskResources, reviewElements, modules, taskTemplates, sharedViews, automationTemplates]
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         itemId:
@@ -16361,7 +16386,7 @@ components:
           items: { $ref: '#/components/schemas/RecordFlowTransition' }
         nodeFlow:
           $ref: '#/components/schemas/RecordNodeFlowSnapshot'
-          description: Simulated node progress with a synthetic work item ID. Participant IDs come from the sample and resolved people bindings.
+          description: Simulated node progress with a synthetic work item ID. Participant IDs come from the sample and resolved people bindings. Listed generation bindings include inherited node resource bindings and retain their authored library references.
         steps:
           type: array
           maxItems: 50
@@ -16402,14 +16427,14 @@ components:
               items: { $ref: '#/components/schemas/ProjectTemplateSharedView' }
     ProjectTemplateImportComponentKind:
       type: string
-      enum: [type, field, role, workflow, form, relation, rollup, aggregateField, nodeResource, taskResource, module, sharedView, taskTemplate, automationTemplate]
+      enum: [type, field, role, workflow, form, relation, rollup, aggregateField, nodeResource, taskResource, reviewElement, module, sharedView, taskTemplate, automationTemplate]
     ProjectTemplateImportReference:
       type: object
       additionalProperties: false
       required: [kind, id]
       properties:
         kind: { $ref: '#/components/schemas/ProjectTemplateImportComponentKind' }
-        id: { $ref: '#/components/schemas/Id' }
+        id: { $ref: '#/components/schemas/Id', description: For a reviewElement, use its library key. }
     ProjectTemplateImportRename:
       type: object
       additionalProperties: false
@@ -16418,10 +16443,10 @@ components:
         kind: { $ref: '#/components/schemas/ProjectTemplateImportComponentKind' }
         id: { $ref: '#/components/schemas/Id' }
         targetName: { type: string, minLength: 1, maxLength: 120 }
-        targetKey: { $ref: '#/components/schemas/Id' }
+        targetKey: { $ref: '#/components/schemas/Id', description: For a reviewElement, becomes the destination library key. }
       if:
         properties:
-          kind: { enum: [type, field, role, workflow, form, aggregateField, nodeResource, taskResource] }
+          kind: { enum: [type, field, role, workflow, form, aggregateField, nodeResource, taskResource, reviewElement] }
       then:
         required: [targetKey]
       else:
@@ -16436,12 +16461,12 @@ components:
         selections:
           type: array
           minItems: 1
-          maxItems: 1670
+          maxItems: 1830
           uniqueItems: true
           items: { $ref: '#/components/schemas/ProjectTemplateImportReference' }
         renames:
           type: array
-          maxItems: 1670
+          maxItems: 1830
           items: { $ref: '#/components/schemas/ProjectTemplateImportRename' }
           description: At most one decision per source component in the selected dependency closure.
     ProjectTemplateUpgradeProject:
@@ -16474,7 +16499,7 @@ components:
               projectId: { $ref: '#/components/schemas/Id' }
               resolutions:
                 type: object
-                maxProperties: 1670
+                maxProperties: 1830
                 propertyNames: { type: string, minLength: 1, maxLength: 1024 }
                 additionalProperties: { type: string, enum: [project, template] }
                 description: Decisions keyed by the change identifiers in a preview. Conflicts retain the existing project value unless an explicit choice takes the template value. Protected removals cannot be selected.
@@ -16903,7 +16928,7 @@ components:
         action: { $ref: '#/components/schemas/ProjectDefinitionChangeAction' }
     ProjectDefinitionChangeKind:
       type: string
-      enum: [type, field, role, relation, workflow, form, rollup, aggregate_field, node_resource, task_resource]
+      enum: [type, field, role, relation, workflow, form, rollup, aggregate_field, node_resource, task_resource, review_element]
     ProjectDefinitionChangeAction:
       type: string
       enum: [added, updated, removed]
@@ -21137,26 +21162,85 @@ components:
         dueDate: { type: string, format: date }
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
     ProjectPlanDeliverables:
-      type: object
-      additionalProperties: false
       description: Bound fields, directed work item relations, and automatic work item generation configured for a plan activity. Node field and relation settings use the owning record.
+      allOf:
+        - $ref: '#/components/schemas/ProjectPlanDeliverableBindings'
+        - type: object
+          properties:
+            generate:
+              type: array
+              maxItems: 40
+              description: Creates independent work items when the source record is created. Binding IDs are unique per configured activity.
+              items: { $ref: '#/components/schemas/ProjectPlanDeliverableGeneration' }
+      unevaluatedProperties: false
+    ProjectPlanDeliverableBindings:
+      type: object
       properties:
         fieldIds: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/Id' } }
         relations: { type: array, maxItems: 40, uniqueItems: true, items: { $ref: '#/components/schemas/ProjectPlanDeliverableRelation' } }
+    ProjectWorkflowNodePlanDeliverables:
+      description: Bound fields, directed work item relations, and automatic work item generation for a workflow node. An attached node resource contributes its generation bindings before the node's own bindings. Binding IDs and referenced library keys must be unique across both sets.
+      allOf:
+        - $ref: '#/components/schemas/ProjectPlanDeliverableBindings'
+        - $ref: '#/components/schemas/ProjectReviewElementPlanGeneration'
+      unevaluatedProperties: false
+    ProjectNodeResourcePlanDeliverables:
+      allOf:
+        - $ref: '#/components/schemas/ProjectReviewElementPlanGeneration'
+      unevaluatedProperties: false
+    ProjectReviewElementPlanGeneration:
+      type: object
+      properties:
         generate:
           type: array
           maxItems: 40
-          description: Creates independent work items when the source record is created. Binding IDs are unique per configured activity.
-          items: { $ref: '#/components/schemas/ProjectPlanDeliverableGeneration' }
+          description: Creates independent work items when the source record is created. Binding IDs are unique per configured activity; a node can mix inline entries and library references.
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/ProjectPlanDeliverableGeneration'
+              - $ref: '#/components/schemas/ProjectReviewElementBinding'
     ProjectPlanDeliverableGeneration:
+      allOf:
+        - $ref: '#/components/schemas/ProjectReviewElementGenerationSettings'
+        - type: object
+          required: [id]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+      unevaluatedProperties: false
+    ProjectReviewElementDefinition:
+      allOf:
+        - $ref: '#/components/schemas/ProjectReviewElementGenerationSettings'
+        - type: object
+          required: [key]
+          properties:
+            key: { $ref: '#/components/schemas/Id' }
+            trimmable: { type: boolean, default: false }
+      unevaluatedProperties: false
+    ProjectReviewElementBinding:
       type: object
       additionalProperties: false
-      required: [id, targetTypeId, title]
+      required: [id, elementKey]
+      properties:
+        id: { $ref: '#/components/schemas/Id', description: Stable identifier of this binding within the node. }
+        elementKey: { $ref: '#/components/schemas/Id', description: Key of an entry in this definition's reviewElements library. }
+        overrides:
+          type: object
+          additionalProperties: false
+          description: Optional binding settings. Omitted properties inherit the library entry. Publication validates the resolved settings and source work item fields.
+          properties:
+            conditions:
+              $ref: '#/components/schemas/ProjectReviewElementGenerationConditions'
+              description: Replace the library conditions. Provide an empty array for unconditional generation.
+            requireCompletion:
+              type: boolean
+              description: Replace the library completion requirement. Explicit false disables the requirement when the library entry has no conclusion requirement.
+    ProjectReviewElementGenerationSettings:
+      type: object
+      required: [targetTypeId, title]
       dependentRequired:
         conclusionNodeId: [workflowId]
         requireConclusion: [requireCompletion, conclusionNodeId]
       properties:
-        id: { $ref: '#/components/schemas/Id' }
         targetTypeId: { $ref: '#/components/schemas/Id', description: An enabled non-task work item type in the same project configuration. }
         workflowId: { $ref: '#/components/schemas/Id', description: Optional target workflow. If absent, the target type's workflow selection rules apply. }
         title: { type: string, minLength: 1, maxLength: 200 }
@@ -21173,20 +21257,7 @@ components:
             Merged with the target type's defaults before the create form is checked at publication.
           propertyNames: { $ref: '#/components/schemas/Id' }
           additionalProperties: { $ref: '#/components/schemas/FieldValue' }
-        conditions:
-          type: array
-          maxItems: 10
-          description: >-
-            Generate this work item only when every condition matches the source work item's values at generation time: on creation, or when a workflow upgrade starts a new deliverable epoch.
-            Later edits never add or remove generated work items. Each field must be bound to the source type and must not have read restrictions,
-            since whether the item exists and gates completion would reveal the value; publication otherwise fails with 400 restricted_plan_deliverable_condition_field.
-          items:
-            type: object
-            additionalProperties: false
-            required: [fieldId, equals]
-            properties:
-              fieldId: { $ref: '#/components/schemas/Id' }
-              equals: { type: [string, boolean], description: A select option ID or a boolean. }
+        conditions: { $ref: '#/components/schemas/ProjectReviewElementGenerationConditions' }
         conclusionNodeId:
           allOf: [{ $ref: '#/components/schemas/Id' }]
           description: >-
@@ -21201,6 +21272,20 @@ components:
             not_failed accepts a passed or neutral outcome, passed only a passed one. Requires requireCompletion and conclusionNodeId, and the conclusion node
             must offer an accepted outcome. Unmet requirements return 409 plan_deliverable_conclusion_unmet.
             Template simulation reads the outcome from taskDeliverableOutcomes or nodeDeliverableOutcomes.
+    ProjectReviewElementGenerationConditions:
+      type: array
+      maxItems: 10
+      description: >-
+        Generate this work item only when every condition matches the source work item's values at generation time: on creation, or when a workflow upgrade starts a new deliverable epoch.
+        Later edits never add or remove generated work items. Each field must be bound to the source type and must not have read restrictions,
+        since whether the item exists and gates completion would reveal the value; publication otherwise fails with 400 restricted_plan_deliverable_condition_field.
+      items:
+        type: object
+        additionalProperties: false
+        required: [fieldId, equals]
+        properties:
+          fieldId: { $ref: '#/components/schemas/Id' }
+          equals: { type: [string, boolean], description: A select option ID or a boolean. }
     TemplateSimulationDeliverableOutcomes:
       type: object
       maxProperties: 40

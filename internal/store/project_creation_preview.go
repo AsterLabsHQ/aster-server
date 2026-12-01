@@ -20,6 +20,7 @@ type TemplateConfigurationSummary struct {
 	Workflows           int `json:"workflows"`
 	NodeResources       int `json:"nodeResources,omitempty"`
 	TaskResources       int `json:"taskResources,omitempty"`
+	ReviewElements      int `json:"reviewElements,omitempty"`
 	Forms               int `json:"forms"`
 	Roles               int `json:"roles"`
 	Modules             int `json:"modules"`
@@ -402,6 +403,7 @@ func summarizeTemplateConfiguration(config ProjectConfig, definition *ProjectDef
 		summary.AggregateFields = len(definition.AggregateFields)
 		summary.Fields, summary.Workflows = len(definition.Fields), len(definition.Workflows)
 		summary.NodeResources, summary.TaskResources = len(definition.NodeResources), len(definition.TaskResources)
+		summary.ReviewElements = len(definition.ReviewElements)
 		summary.Forms, summary.Roles = len(definition.Forms), len(definition.Roles)
 		return summary
 	}

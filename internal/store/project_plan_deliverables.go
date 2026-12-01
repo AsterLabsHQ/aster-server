@@ -27,9 +27,9 @@ type ProjectPlanDeliverableRelation struct {
 
 type ProjectPlanDeliverableGeneration struct {
 	ID                string `json:"id"`
-	TargetTypeID      string `json:"targetTypeId"`
+	TargetTypeID      string `json:"targetTypeId,omitempty"`
 	WorkflowID        string `json:"workflowId,omitempty"`
-	Title             string `json:"title"`
+	Title             string `json:"title,omitempty"`
 	RequireCompletion bool   `json:"requireCompletion,omitempty"`
 	// Values prefill the generated work item, as a review element carries its checklist.
 	Values map[string]json.RawMessage `json:"values,omitempty"`
@@ -42,6 +42,11 @@ type ProjectPlanDeliverableGeneration struct {
 	// RequireConclusion also gates completion on that conclusion: not_failed accepts passed or
 	// neutral, passed accepts only passed.
 	RequireConclusion string `json:"requireConclusion,omitempty"`
+	// Authored references supply only ID, ElementKey, and Overrides. Expanded entries
+	// keep ElementKey and inherit Trimmable for generation and gate history.
+	ElementKey string                         `json:"elementKey,omitempty"`
+	Overrides  *ProjectReviewElementOverrides `json:"overrides,omitempty"`
+	Trimmable  bool                           `json:"trimmable,omitempty"`
 }
 
 const (
@@ -176,33 +181,58 @@ func normalizeProjectPlanDeliverables(config **ProjectPlanDeliverables) error {
 	generated := make(map[string]bool, len(value.Generate))
 	for i := range value.Generate {
 		entry := &value.Generate[i]
-		if !configIdentifier.MatchString(entry.ID) || generated[entry.ID] || !configIdentifier.MatchString(entry.TargetTypeID) ||
-			(entry.WorkflowID != "" && !configIdentifier.MatchString(entry.WorkflowID)) {
+		if !configIdentifier.MatchString(entry.ID) || generated[entry.ID] {
 			return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物须使用唯一标识及有效的工作项类型和流程标识")
 		}
-		title, err := normalizeTitle(entry.Title)
-		if err != nil {
-			return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物标题须为 1 至 200 个字符")
+		generated[entry.ID] = true
+		if entry.ElementKey != "" {
+			if err := normalizeProjectReviewElementReference(entry); err != nil {
+				return err
+			}
+			continue
 		}
-		entry.Title = title
-		if err := normalizePlanDeliverableGenerationInputs(entry); err != nil {
+		if entry.Overrides != nil || entry.Trimmable {
+			return invalidProjectReviewElementReference()
+		}
+		if err := normalizePlanDeliverableGeneration(entry); err != nil {
 			return err
 		}
-		if entry.ConclusionNodeID != "" && (!configIdentifier.MatchString(entry.ConclusionNodeID) || entry.WorkflowID == "") {
-			return invalid("invalid_project_plan_deliverable_conclusion", "交付物结论节点须使用有效节点标识，并指定交付物流程")
-		}
-		switch entry.RequireConclusion {
-		case "":
-		case PlanDeliverableConclusionNotFailed, PlanDeliverableConclusionPassed:
-			if !entry.RequireCompletion || entry.ConclusionNodeID == "" {
-				return invalid("invalid_project_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程中的结论节点")
-			}
-		default:
-			return invalid("invalid_project_plan_deliverable_conclusion", "交付物结论要求须为未失败或已通过")
-		}
-		generated[entry.ID] = true
 	}
 	return nil
+}
+
+func normalizePlanDeliverableGeneration(entry *ProjectPlanDeliverableGeneration) error {
+	if !configIdentifier.MatchString(entry.TargetTypeID) || (entry.WorkflowID != "" && !configIdentifier.MatchString(entry.WorkflowID)) {
+		return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物须使用有效的工作项类型和流程标识")
+	}
+	title, err := normalizeTitle(entry.Title)
+	if err != nil {
+		return invalid("invalid_project_plan_deliverable_generation", "自动生成的交付物标题须为 1 至 200 个字符")
+	}
+	entry.Title = title
+	if err := normalizePlanDeliverableGenerationInputs(entry); err != nil {
+		return err
+	}
+	if entry.ConclusionNodeID != "" && (!configIdentifier.MatchString(entry.ConclusionNodeID) || entry.WorkflowID == "") {
+		return invalid("invalid_project_plan_deliverable_conclusion", "交付物结论节点须使用有效节点标识，并指定交付物流程")
+	}
+	switch entry.RequireConclusion {
+	case "":
+	case PlanDeliverableConclusionNotFailed, PlanDeliverableConclusionPassed:
+		if !entry.RequireCompletion || entry.ConclusionNodeID == "" {
+			return invalid("invalid_project_plan_deliverable_conclusion", "要求交付物结论时须同时要求完成交付物，并指定交付物流程中的结论节点")
+		}
+	default:
+		return invalid("invalid_project_plan_deliverable_conclusion", "交付物结论要求须为未失败或已通过")
+	}
+	return nil
+}
+
+func projectPlanDeliverableMayRequireCompletion(entry ProjectPlanDeliverableGeneration) bool {
+	if entry.ElementKey != "" && entry.TargetTypeID == "" {
+		return entry.Overrides == nil || entry.Overrides.RequireCompletion == nil || *entry.Overrides.RequireCompletion
+	}
+	return entry.RequireCompletion
 }
 
 func validateProjectPlanDeliverables(config *ProjectPlanDeliverables, typeID string, bindings map[string]bool,
@@ -235,6 +265,7 @@ func visitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 		location TemplatePublicationLocation
 	}
 	edges := make(map[string][]edge)
+	fields := indexBy(config.Fields, func(field ProjectField) string { return field.ID })
 	creationFieldsValid := make(map[string]bool)
 	check := func(sourceID string, plan *ProjectPlanDeliverables, location TemplatePublicationLocation) bool {
 		if plan == nil {
@@ -267,6 +298,14 @@ func visitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 					}
 					continue
 				}
+			} else if (entry.ElementKey != "" || location.Section == "nodeResources") && slices.ContainsFunc(entry.Conditions, func(condition ProjectNodeCondition) bool {
+				field := fields[condition.FieldID]
+				return field.ID == "" || validateRecordFieldValue(field.asProjectField(false), condition.Equals) != nil
+			}) {
+				if visit(invalid("invalid_project_plan_deliverable_condition", "生成条件须引用已定义字段及其有效取值"), location) {
+					return true
+				}
+				continue
 			}
 			if len(entry.Values) > 0 {
 				values, err := recordDefaults(entry.Values, config, target)
@@ -315,6 +354,19 @@ func visitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 			}
 		}
 		return false
+	}
+	for _, element := range config.ReviewElements {
+		location := TemplatePublicationLocation{Section: "reviewElements", ID: element.Key, Name: element.Title}
+		plan := ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{element.generation(element.Key)}}
+		if check("", &plan, location) {
+			return true
+		}
+	}
+	for _, resource := range config.NodeResources {
+		location := TemplatePublicationLocation{Section: "nodeResources", ID: resource.ID, Name: resource.Name}
+		if check("", resource.PlanDeliverables, location) {
+			return true
+		}
 	}
 	attached := make(map[string]bool)
 	for _, kind := range config.Types {
@@ -410,23 +462,49 @@ func rewriteProjectPlanDeliverables(config *ProjectPlanDeliverables, rewrite fun
 	}
 	for i := range value.Generate {
 		entry := &value.Generate[i]
-		entry.TargetTypeID = rewrite(projectDefinitionType, entry.TargetTypeID)
-		if entry.WorkflowID != "" {
-			entry.WorkflowID = rewrite(projectDefinitionWorkflow, entry.WorkflowID)
-		}
-		if entry.Values != nil {
-			values := make(map[string]json.RawMessage, len(entry.Values))
-			// Sorted keys keep the collected import dependencies in a stable order.
-			for _, id := range slices.Sorted(maps.Keys(entry.Values)) {
-				values[rewrite(projectDefinitionField, id)] = slices.Clone(entry.Values[id])
+		if entry.ElementKey != "" {
+			entry.ElementKey = rewrite(projectDefinitionReviewElement, entry.ElementKey)
+			if entry.Overrides != nil {
+				overrides := *entry.Overrides
+				if overrides.Conditions != nil {
+					conditions := rewritePlanDeliverableConditions(*overrides.Conditions, rewrite)
+					overrides.Conditions = &conditions
+				}
+				if overrides.RequireCompletion != nil {
+					completion := *overrides.RequireCompletion
+					overrides.RequireCompletion = &completion
+				}
+				entry.Overrides = &overrides
 			}
-			entry.Values = values
+			continue
 		}
-		entry.Conditions = slices.Clone(entry.Conditions)
-		for j := range entry.Conditions {
-			entry.Conditions[j].FieldID = rewrite(projectDefinitionField, entry.Conditions[j].FieldID)
-			entry.Conditions[j].Equals = slices.Clone(entry.Conditions[j].Equals)
-		}
+		*entry = rewriteProjectPlanDeliverableGeneration(*entry, rewrite)
 	}
 	return &value
+}
+
+func rewriteProjectPlanDeliverableGeneration(entry ProjectPlanDeliverableGeneration, rewrite func(kind, id string) string) ProjectPlanDeliverableGeneration {
+	entry.TargetTypeID = rewrite(projectDefinitionType, entry.TargetTypeID)
+	if entry.WorkflowID != "" {
+		entry.WorkflowID = rewrite(projectDefinitionWorkflow, entry.WorkflowID)
+	}
+	if entry.Values != nil {
+		values := make(map[string]json.RawMessage, len(entry.Values))
+		// Sorted keys keep the collected import dependencies in a stable order.
+		for _, id := range slices.Sorted(maps.Keys(entry.Values)) {
+			values[rewrite(projectDefinitionField, id)] = slices.Clone(entry.Values[id])
+		}
+		entry.Values = values
+	}
+	entry.Conditions = rewritePlanDeliverableConditions(entry.Conditions, rewrite)
+	return entry
+}
+
+func rewritePlanDeliverableConditions(conditions []ProjectNodeCondition, rewrite func(kind, id string) string) []ProjectNodeCondition {
+	result := slices.Clone(conditions)
+	for i := range result {
+		result[i].FieldID = rewrite(projectDefinitionField, result[i].FieldID)
+		result[i].Equals = slices.Clone(result[i].Equals)
+	}
+	return result
 }

@@ -206,7 +206,7 @@ func validateProjectTemplateUpgradeInput(input ProjectTemplateUpgradeInput) erro
 	}
 	seen := make(map[string]bool, len(input.Projects))
 	for _, selected := range input.Projects {
-		if !configIdentifier.MatchString(selected.ProjectID) || seen[selected.ProjectID] || len(selected.Resolutions) > 1670 {
+		if !configIdentifier.MatchString(selected.ProjectID) || seen[selected.ProjectID] || len(selected.Resolutions) > MaxProjectTemplateComponents {
 			return invalid("invalid_project_template_upgrade", "项目标识和冲突决策须有效且不得重复")
 		}
 		seen[selected.ProjectID] = true

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode"
@@ -11,7 +12,6 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-const maxTemplateUpgradeResolutions = 1670
 const maxTemplateUpgradeChangeIDLength = 1024
 
 func (s service) templateUpgradeProjects(ctx kratoshttp.Context, actor store.Principal) error {
@@ -77,8 +77,9 @@ func readTemplateUpgrade(ctx kratoshttp.Context, apply bool) (store.ApplyProject
 			return input, false
 		}
 		seen[project.ProjectID] = true
-		if len(project.Resolutions) > maxTemplateUpgradeResolutions {
-			_ = writeError(ctx, http.StatusBadRequest, "invalid_template_upgrade_resolutions", "supply at most 1670 conflict resolutions per project")
+		if len(project.Resolutions) > store.MaxProjectTemplateComponents {
+			_ = writeError(ctx, http.StatusBadRequest, "invalid_template_upgrade_resolutions",
+				fmt.Sprintf("supply at most %d conflict resolutions per project", store.MaxProjectTemplateComponents))
 			return input, false
 		}
 	}

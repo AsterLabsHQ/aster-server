@@ -70,7 +70,14 @@ func buildRecordFlow(config ProjectDefinition, kind ProjectWorkItemType, workflo
 	if index < 0 || !slices.Contains(kind.WorkflowIDs, workflowID) {
 		return recordFlowSnapshot{}, invalid("invalid_workflow", "请选择当前工作项类型已配置的流程")
 	}
-	workflow := config.Workflows[index]
+	// Compile only the selected workflow. The definition and its reusable
+	// resources still store the authored references for future edits.
+	config.Workflows = config.Workflows[index : index+1]
+	compiled, err := expandProjectReviewElements(config)
+	if err != nil {
+		return recordFlowSnapshot{}, err
+	}
+	workflow := compiled.Workflows[0]
 	flow.InitialStatusID, flow.Statuses, flow.Transitions = workflow.InitialStatusID, workflow.Statuses, workflow.Transitions
 	flow.NodeFlow = withoutNodeResourceLinks(workflow.NodeFlow)
 	forms := indexBy(config.Forms, func(form ProjectForm) string { return form.ID })

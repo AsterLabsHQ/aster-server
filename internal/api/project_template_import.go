@@ -55,7 +55,7 @@ func readProjectTemplateImport(ctx kratoshttp.Context, commit bool) (projectTemp
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the source release and current target draft revision")
 		return input, false
 	}
-	const componentLimit = 1670
+	const componentLimit = store.MaxProjectTemplateComponents
 	if len(input.Selections) == 0 || len(input.Selections) > componentLimit || len(input.Renames) > componentLimit {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_project_template_import", "select at least one component and stay within the configuration limits")
 		return input, false
@@ -116,6 +116,10 @@ func validateTemplateImportJSON(raw []byte, commit bool) error {
 			switch rename.Kind {
 			case "relation", "rollup", "module", "sharedView", "taskTemplate", "automationTemplate":
 				unkeyed = true
+			case "reviewElement":
+				if rename.TargetKey == nil {
+					return errors.New("a review element rename requires a target key")
+				}
 			}
 			if rename.TargetKey != nil && (unkeyed || !validIdentifier(*rename.TargetKey)) {
 				return errors.New("invalid target key")

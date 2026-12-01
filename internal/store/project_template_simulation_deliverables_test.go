@@ -5,6 +5,62 @@ import (
 	"testing"
 )
 
+func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
+	completion := false
+	conditions := []ProjectNodeCondition{}
+	definition := ProjectDefinition{
+		Types: []ProjectWorkItemType{
+			{ID: "request", Name: "Request", RoleIDs: []string{"reviewer"}, WorkflowIDs: []string{"review-flow"},
+				DefaultWorkflowID: "review-flow", FieldBindings: []ProjectFieldBinding{{FieldID: "urgent"}}},
+			{ID: "evidence", Name: "Evidence"},
+		},
+		Fields: []ProjectField{{ID: "urgent", Name: "Urgent", Kind: "boolean"}},
+		Roles:  []ProjectRoleDefinition{{ID: "reviewer", Name: "Reviewer"}},
+		ReviewElements: []ProjectReviewElementDefinition{
+			{Key: "required", TargetTypeID: "evidence", Title: "Required evidence", RequireCompletion: true, Trimmable: true},
+			{Key: "optional", TargetTypeID: "evidence", Title: "Optional evidence", RequireCompletion: true,
+				Conditions: []ProjectNodeCondition{{FieldID: "urgent", Equals: json.RawMessage(`true`)}}},
+		},
+		NodeResources: []ProjectNodeResource{
+			{ID: "shared", Name: "Shared review", Completion: "any", RoleIDs: []string{"reviewer"},
+				PlanDeliverables: &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{{ID: "required-binding", ElementKey: "required"}}}},
+		},
+		Workflows: []ProjectWorkflow{{ID: "review-flow", Name: "Review", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses,
+			NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
+				Nodes: []ProjectWorkflowNode{{ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"reviewer"}, ResourceID: "shared",
+					PlanDeliverables: &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{
+						{ID: "optional-binding", ElementKey: "optional",
+							Overrides: &ProjectReviewElementOverrides{Conditions: &conditions, RequireCompletion: &completion}},
+						{ID: "inline", TargetTypeID: "evidence", Title: "Inline evidence"},
+					}},
+				}},
+			},
+		}},
+	}
+	contents := projectTemplateContentsFor(definition, nil, nil, nil, nil, nil)
+	input := TemplateSimulationInput{DraftRevision: 1, TypeID: "request",
+		RoleAssignments: map[string][]string{"reviewer": {"alice"}},
+		Steps:           []TemplateSimulationStep{{ActorID: "alice", Action: "confirm", NodeID: "review"}},
+	}
+	blocked, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+	if err != nil || len(blocked.Steps) != 1 || blocked.Steps[0].Issue == nil || blocked.Steps[0].Issue.Code != "plan_deliverable_incomplete" {
+		t.Fatalf("simulation did not enforce the inherited completion gate: %+v, %v", blocked, err)
+	}
+	input.CompletedNodeDeliverableIDs = map[string][]string{"review": {"required-binding"}}
+	result, err := replayTemplateSimulation(t.Context(), nil, "tenant", "space", contents, input)
+	if err != nil || result.Status != "done" || result.NodeFlow == nil {
+		t.Fatalf("simulation did not honor the explicit completion override: %+v, %v", result, err)
+	}
+	raw, err := json.Marshal(result.NodeFlow.NodeFlow.Nodes[0].PlanDeliverables.Generate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"id":"required-binding","elementKey":"required"},{"id":"optional-binding","elementKey":"optional","overrides":{"conditions":[],"requireCompletion":false}},{"id":"inline","targetTypeId":"evidence","title":"Inline evidence"}]`
+	if string(raw) != want {
+		t.Fatalf("simulation response bindings = %s, want %s", raw, want)
+	}
+}
+
 func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 	plan := func(bindingID string) *ProjectPlanDeliverables {
 		return &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{{

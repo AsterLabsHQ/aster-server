@@ -61,35 +61,50 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 		mappedBySource[mapping.source], mappedByLocal[mapping.local] = mapping, mapping
 	}
 	currentComponents := projectImportComponents(current)
+	currentByID := definitionComponentIndex(currentComponents)
+	components := projectImportComponents(source)
+	retained, err := scope.retainRetiredReviewComponents(ctx, item.SourceTypeID, currentByID, definitionComponentIndex(components), mappings)
+	if err != nil {
+		return result, nil, "", false, err
+	}
 	occupiedKeys := make(map[ProjectTemplateImportReference]bool, len(currentComponents)+len(mappings))
 	mappingCount := 0
 	for _, component := range currentComponents {
 		if mapping := mappedByLocal[component.Ref]; mapping.claimed {
 			mappingCount++
-			continue
+			if !retained[component.Ref] {
+				continue
+			}
 		}
 		occupiedKeys[ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: component.Key}] = true
 		appendProjectImportComponent(&result, component)
 	}
-	// Keep historical keys reserved within the link so a removed dependency
-	// returns to the same identity if the source later reintroduces it.
+	// Reserve historical keys for dependencies that may be reintroduced.
+	// A dependency retained as local configuration keeps its own key.
 	for _, mapping := range mappings {
 		if mapping.key != "" {
 			occupiedKeys[ProjectTemplateImportReference{Kind: mapping.local.Kind, ID: mapping.key}] = true
 		}
 	}
-	components := projectImportComponents(source)
 	selected := make([]workItemTypeReuseComponent, 0, len(components))
 	ids := make(map[ProjectTemplateImportReference]string, len(components))
 	for _, component := range components {
 		mapping, exists := mappedBySource[component.Ref]
-		if !exists {
+		_, localExists := currentByID[mapping.local]
+		// An unclaimed component still present in the project belongs to the
+		// project now. A renewed source dependency needs its own copy.
+		if !exists || (!mapping.claimed && localExists) {
 			id, err := newSystemID()
 			if err != nil {
 				return result, nil, "", false, err
 			}
 			mapping = workItemTypeReuseComponent{source: component.Ref, local: ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: id}, key: component.Key}
-			if component.Key != "" {
+			if component.Ref.Kind == projectDefinitionReviewElement {
+				// For library elements the key is also the persisted component identity.
+				// Keys from removed dependencies can remain reserved by other links.
+				mapping.key = "reuse-" + id
+				mapping.local.ID = mapping.key
+			} else if component.Key != "" {
 				key := ProjectTemplateImportReference{Kind: component.Ref.Kind, ID: component.Key}
 				if occupiedKeys[key] {
 					key.ID = "reuse-" + id
@@ -111,7 +126,6 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 		return result, nil, "", false, err
 	}
 	changed := mappingCount != len(selected)
-	currentByID := definitionComponentIndex(currentComponents)
 	for _, component := range projectImportComponents(local) {
 		previous := currentByID[component.Ref]
 		changed = changed || !sameDefinition(previous.Definition, component.Definition)
@@ -124,6 +138,76 @@ func (scope configScope) prepareWorkItemTypeReuseDefinition(ctx context.Context,
 	return result, selected, targetTypeID, changed, nil
 }
 
+// A review element or its target type can leave the synchronized closure while
+// the project still needs that configuration for local definitions or work items.
+func (scope configScope) retainRetiredReviewComponents(ctx context.Context, primaryTypeID string,
+	current, source map[ProjectTemplateImportReference]projectImportComponent, mappings []workItemTypeReuseComponent,
+) (map[ProjectTemplateImportReference]bool, error) {
+	offClosure := make(map[ProjectTemplateImportReference]bool)
+	claimed := make(map[ProjectTemplateImportReference]bool, len(mappings))
+	var types []string
+	var reviewRoots []ProjectTemplateImportReference
+	for _, mapping := range mappings {
+		if !mapping.claimed {
+			continue
+		}
+		claimed[mapping.local] = true
+		if _, retainedBySource := source[mapping.source]; retainedBySource {
+			continue
+		}
+		offClosure[mapping.local] = true
+		if mapping.source.Kind == projectDefinitionType && mapping.source.ID != primaryTypeID {
+			types = append(types, mapping.local.ID)
+			reviewRoots = append(reviewRoots, mapping.local)
+		}
+		if mapping.source.Kind == projectDefinitionReviewElement {
+			reviewRoots = append(reviewRoots, mapping.local)
+		}
+	}
+	if len(reviewRoots) == 0 {
+		return nil, nil
+	}
+	var used []ProjectTemplateImportReference
+	if len(types) > 0 {
+		var err error
+		used, err = queryRows(ctx, scope.tx, func(row scanner) (ProjectTemplateImportReference, error) {
+			ref := ProjectTemplateImportReference{Kind: projectDefinitionType}
+			err := row.Scan(&ref.ID)
+			return ref, err
+		}, `SELECT DISTINCT type_id FROM records
+			WHERE (tenant_id,project_id)=($1,$2) AND type_id=ANY($3::text[])`, scope.args(types)...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	reviewDependencies := retiredWorkItemTypeReuseClosure(current, offClosure, reviewRoots)
+	for ref, component := range current {
+		if !claimed[ref] {
+			for _, dependency := range component.Dependencies {
+				if reviewDependencies[dependency] {
+					used = append(used, dependency)
+				}
+			}
+		}
+	}
+	return retiredWorkItemTypeReuseClosure(current, offClosure, used), nil
+}
+
+func retiredWorkItemTypeReuseClosure(current map[ProjectTemplateImportReference]projectImportComponent,
+	offClosure map[ProjectTemplateImportReference]bool, pending []ProjectTemplateImportReference,
+) map[ProjectTemplateImportReference]bool {
+	retained := make(map[ProjectTemplateImportReference]bool)
+	for i := 0; i < len(pending); i++ {
+		ref := pending[i]
+		if !offClosure[ref] || retained[ref] {
+			continue
+		}
+		retained[ref] = true
+		pending = append(pending, current[ref].Dependencies...)
+	}
+	return retained
+}
+
 func (scope configScope) persistWorkItemTypeReuseComponents(ctx context.Context, id string, components []workItemTypeReuseComponent) error {
 	if err := scope.exec(ctx, `UPDATE work_item_type_reuse_components SET claimed=false
 		WHERE (tenant_id,target_project_id,reuse_id)=($1,$2,$3) AND claimed`, id); err != nil {
@@ -133,7 +217,7 @@ func (scope configScope) persistWorkItemTypeReuseComponents(ctx context.Context,
 		if err := scope.exec(ctx, `INSERT INTO work_item_type_reuse_components
 			(tenant_id,target_project_id,reuse_id,kind,source_id,local_id,local_key,claimed)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,true) ON CONFLICT (tenant_id,target_project_id,reuse_id,kind,source_id)
-			DO UPDATE SET claimed=true`, id, component.source.Kind, component.source.ID, component.local.ID, component.key); err != nil {
+			DO UPDATE SET claimed=true,local_id=excluded.local_id,local_key=excluded.local_key`, id, component.source.Kind, component.source.ID, component.local.ID, component.key); err != nil {
 			return err
 		}
 	}

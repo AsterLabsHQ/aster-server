@@ -3152,6 +3152,12 @@ CREATE TABLE record_plan_generated_deliverables (
     conclusion_workflow_id text DEFAULT ''::text NOT NULL,
     conclusion_flow_config_revision bigint DEFAULT 0 NOT NULL,
     conclusion_workflow_epoch bigint DEFAULT 0 NOT NULL,
+    element_key text DEFAULT ''::text NOT NULL,
+    trimmable boolean DEFAULT false NOT NULL,
+    CONSTRAINT record_plan_generated_deliverables_element_check CHECK (
+        (element_key = '' AND NOT trimmable) OR
+        ((element_key COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$' AND source_node_id <> '')
+    ),
     CONSTRAINT record_plan_generated_deliverables_conclusion_pin_check CHECK ((((conclusion_node_id = ''::text) AND (conclusion_workflow_id = ''::text) AND (conclusion_flow_config_revision = 0) AND (conclusion_workflow_epoch = 0)) OR (((conclusion_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND ((conclusion_workflow_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND (conclusion_flow_config_revision > 0) AND (conclusion_workflow_epoch >= 0)))),
     CONSTRAINT record_plan_generated_deliverables_binding_id_check CHECK ((binding_id <> ''::text)),
     CONSTRAINT record_plan_generated_deliverables_check CHECK (((source_node_id = ''::text) = (source_workflow_id = ''::text))),
@@ -5539,7 +5545,7 @@ CREATE TABLE work_item_type_reuse_components (
     tenant_id text NOT NULL,
     target_project_id text NOT NULL,
     reuse_id uuid NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('type','field','role','workflow','form','relation','rollup','aggregateField','nodeResource','taskResource')),
+    kind text NOT NULL CHECK (kind IN ('type','field','role','workflow','form','relation','rollup','aggregateField','nodeResource','taskResource','reviewElement')),
     source_id text NOT NULL,
     local_id text NOT NULL,
     local_key text NOT NULL,

@@ -12,6 +12,8 @@ type ProjectNodeResource struct {
 	BaseDurationWorkdays *int     `json:"baseDurationWorkdays,omitempty"`
 	// Conclusion is inherited by every node that links this resource.
 	Conclusion *ProjectNodeConclusion `json:"conclusion,omitempty"`
+	// Generated deliverables are inherited by linked nodes at publication and runtime.
+	PlanDeliverables *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
 }
 
 func normalizeProjectNodeResources(resources []ProjectNodeResource) error {
@@ -36,6 +38,12 @@ func normalizeProjectNodeResources(resources []ProjectNodeResource) error {
 		}
 		if err := normalizeProjectNodeConclusion(resource.Conclusion, resource.Completion); err != nil {
 			return err
+		}
+		if err := normalizeProjectPlanDeliverables(&resource.PlanDeliverables); err != nil {
+			return err
+		}
+		if resource.PlanDeliverables != nil && len(resource.PlanDeliverables.FieldIDs)+len(resource.PlanDeliverables.Relations) > 0 {
+			return invalid("invalid_project_node_resource", "节点资源的交付物只支持自动生成配置")
 		}
 	}
 	return nil

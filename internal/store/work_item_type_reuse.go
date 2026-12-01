@@ -142,11 +142,11 @@ func (s *Store) CreateWorkItemTypeReuse(ctx context.Context, actor Principal, pr
 	request := workItemTypeReuseState{tenant: actor.TenantID, creator: actor.MemberID, groupMappings: input.GroupMappings,
 		WorkItemTypeReuse: WorkItemTypeReuse{TargetProjectID: projectID, SourceProjectID: input.SourceProjectID,
 			SourceTemplateID: input.SourceTemplateID, SourceTypeID: input.SourceTypeID}}
-	sourceSpace, _, _, err := loadWorkItemTypeReuseSource(ctx, tx, actor, request)
+	sourceSpace, _, source, err := loadWorkItemTypeReuseSource(ctx, tx, actor, request)
 	if err != nil {
 		return WorkItemTypeReuse{}, err
 	}
-	if err := scope.checkWorkItemTypeReuseCycle(ctx, input.SourceProjectID, input.SourceTypeID); err != nil {
+	if err := scope.checkWorkItemTypeReuseCycle(ctx, input.SourceProjectID, source.Types); err != nil {
 		return WorkItemTypeReuse{}, err
 	}
 	state := "active"
@@ -190,14 +190,21 @@ func appendWorkItemTypeReuseEvent(ctx context.Context, scope configScope, actor 
 			"sourceRevision": item.SourceRevision, "state": item.State, "issueCode": item.IssueCode})
 }
 
-func (scope configScope) checkWorkItemTypeReuseCycle(ctx context.Context, sourceProjectID, sourceTypeID string) error {
+func (scope configScope) checkWorkItemTypeReuseCycle(ctx context.Context, sourceProjectID string, sourceTypes []ProjectWorkItemType) error {
 	if sourceProjectID == "" {
 		return nil
 	}
+	ids := make([]string, 0, len(sourceTypes))
+	for _, kind := range sourceTypes {
+		ids = append(ids, kind.ID)
+	}
 	return scope.requireNoMatch(ctx, "work_item_type_reuse_cycle", "项目类型复用不能构成循环", `WITH RECURSIVE sources(project_id,type_id) AS (
-		SELECT $3::text,$4::text UNION
-		SELECT reuse.source_project_id,reuse.source_type_id FROM work_item_type_reuses reuse JOIN sources s
-			ON (s.project_id,s.type_id)=(reuse.target_project_id,reuse.target_type_id)
-		WHERE reuse.tenant_id=$1 AND reuse.state<>'detached' AND reuse.source_project_id IS NOT NULL
-	) SELECT EXISTS(SELECT 1 FROM sources WHERE project_id=$2)`, sourceProjectID, sourceTypeID)
+		SELECT $3::text,unnest($4::text[]) UNION
+		SELECT reuse.source_project_id,component.source_id FROM sources s
+		JOIN work_item_type_reuse_components component ON (component.tenant_id,component.target_project_id,component.kind,component.local_id)
+			=($1,s.project_id,'type',s.type_id) AND component.claimed
+		JOIN work_item_type_reuses reuse ON (reuse.tenant_id,reuse.target_project_id,reuse.id)
+			=(component.tenant_id,component.target_project_id,component.reuse_id)
+		WHERE reuse.state<>'detached' AND reuse.source_project_id IS NOT NULL
+	) SELECT EXISTS(SELECT 1 FROM sources WHERE project_id=$2)`, sourceProjectID, ids)
 }

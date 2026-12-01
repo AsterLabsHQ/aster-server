@@ -269,6 +269,7 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 	result.Status, result.Values, result.RoleAssignments = record.Status, record.Values, record.RoleAssignments
 	if flow.NodeFlow != nil {
 		projected := projectRecordNodeFlow(record, flow, nodeState)
+		projectSimulatedReviewElementBindings(&projected.NodeFlow, definition, workflowID)
 		for i, definition := range flow.NodeFlow.Nodes {
 			mode := effectiveNodeAssigneeMode(definition)
 			if mode == NodeAssigneeModeDirect || mode == NodeAssigneeModeRoleScope {
@@ -279,6 +280,35 @@ func replayDefinitionSimulation(ctx context.Context, tx *sql.Tx, tenantID, space
 		result.NodeFlow = &projected
 	}
 	return result, nil
+}
+
+func projectSimulatedReviewElementBindings(projected *ProjectNodeFlow, definition ProjectDefinition, workflowID string) {
+	if len(definition.ReviewElements) == 0 {
+		return
+	}
+	index := slices.IndexFunc(definition.Workflows, func(workflow ProjectWorkflow) bool { return workflow.ID == workflowID })
+	authored := definition.Workflows[index].NodeFlow
+	resources := indexBy(definition.NodeResources, func(resource ProjectNodeResource) string { return resource.ID })
+	projected.Nodes = slices.Clone(projected.Nodes)
+	// Replay uses compiled gates. The response keeps the original reference shapes
+	// and lists inherited bindings alongside the node's own bindings.
+	for i, node := range authored.Nodes {
+		effective := projected.Nodes[i].PlanDeliverables
+		if effective == nil || !slices.ContainsFunc(effective.Generate, func(entry ProjectPlanDeliverableGeneration) bool {
+			return entry.ElementKey != ""
+		}) {
+			continue
+		}
+		plan := *effective
+		plan.Generate = nil
+		if resource := resources[node.ResourceID].PlanDeliverables; resource != nil {
+			plan.Generate = slices.Clone(resource.Generate)
+		}
+		if node.PlanDeliverables != nil {
+			plan.Generate = append(plan.Generate, node.PlanDeliverables.Generate...)
+		}
+		projected.Nodes[i].PlanDeliverables = &plan
+	}
 }
 
 func templateSimulationNodeAssignees(flow *ProjectNodeFlow, record Record, businessLineKey string, explicit, bindings map[string][]string) (map[string][]string, error) {

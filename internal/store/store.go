@@ -271,6 +271,7 @@ func redactUnscopedFieldMetadata(fields []Field) []Field {
 func redactRestrictedDefinitionData(definition *ProjectDefinition) {
 	redactProjectNodeResources(definition)
 	definition.TaskResources = nil
+	definition.ReviewElements = nil
 	definition.AggregateFields = nil
 	definition.Workflows = slices.Clone(definition.Workflows)
 	for i := range definition.Workflows {

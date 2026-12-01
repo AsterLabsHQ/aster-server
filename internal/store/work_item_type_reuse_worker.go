@@ -141,6 +141,9 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Princ
 	if sourceRevision == item.SourceRevision {
 		return item, nil
 	}
+	if err := scope.checkWorkItemTypeReuseCycle(ctx, item.SourceProjectID, source.Types); err != nil {
+		return item, err
+	}
 	definition, mappings, targetType, changed, err := scope.prepareWorkItemTypeReuseDefinition(ctx, current, item, source)
 	if err != nil {
 		return item, err

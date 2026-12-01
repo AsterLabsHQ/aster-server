@@ -101,7 +101,7 @@ func validateProjectNodePlanDeliverables(node ProjectWorkflowNode) error {
 	plan := node.PlanDeliverables
 	if node.AutoCompleteOnDeliverables {
 		if node.Completion != automaticNodeCompletion || plan == nil ||
-			!slices.ContainsFunc(plan.Generate, func(binding ProjectPlanDeliverableGeneration) bool { return binding.RequireCompletion }) {
+			!slices.ContainsFunc(plan.Generate, projectPlanDeliverableMayRequireCompletion) {
 			return invalid("invalid_project_plan_deliverable_automatic_node", "交付物自动完成须使用自动节点，并配置至少一个完成前必需的生成交付物")
 		}
 		if len(plan.FieldIDs)+len(plan.Relations) != 0 {

@@ -74,6 +74,8 @@ func diffProjectDefinitions(previous, proposed ProjectDefinition) ([]ProjectDefi
 			kind = "node_resource"
 		case projectDefinitionTaskResource:
 			kind = "task_resource"
+		case projectDefinitionReviewElement:
+			kind = "review_element"
 		case projectDefinitionAggregateField:
 			kind = "aggregate_field"
 		}

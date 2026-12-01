@@ -12,6 +12,9 @@ import (
 )
 
 // ProjectTemplateImportInput selects a set of components from one published version.
+// MaxProjectTemplateComponents bounds selections, renames and upgrade conflict resolutions.
+const MaxProjectTemplateComponents = 1670 + maxProjectReviewElements
+
 type ProjectTemplateImportInput struct {
 	SourceTemplateID       string                           `json:"sourceTemplateId"`
 	SourceTemplateRevision int64                            `json:"sourceTemplateRevision"`

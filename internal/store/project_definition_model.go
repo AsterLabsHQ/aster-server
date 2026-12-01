@@ -10,17 +10,18 @@ import (
 )
 
 type ProjectDefinition struct {
-	Revision        int64                   `json:"revision"`
-	Types           []ProjectWorkItemType   `json:"types"`
-	Fields          []ProjectField          `json:"fields"`
-	Roles           []ProjectRoleDefinition `json:"roles"`
-	Relations       []Relation              `json:"relations"`
-	Workflows       []ProjectWorkflow       `json:"workflows"`
-	Forms           []ProjectForm           `json:"forms"`
-	Rollups         []ProjectRollup         `json:"rollups,omitempty"`
-	AggregateFields []ProjectAggregateField `json:"aggregateFields,omitempty"`
-	NodeResources   []ProjectNodeResource   `json:"nodeResources,omitempty"`
-	TaskResources   []ProjectTaskResource   `json:"taskResources,omitempty"`
+	Revision        int64                            `json:"revision"`
+	Types           []ProjectWorkItemType            `json:"types"`
+	Fields          []ProjectField                   `json:"fields"`
+	Roles           []ProjectRoleDefinition          `json:"roles"`
+	Relations       []Relation                       `json:"relations"`
+	Workflows       []ProjectWorkflow                `json:"workflows"`
+	Forms           []ProjectForm                    `json:"forms"`
+	Rollups         []ProjectRollup                  `json:"rollups,omitempty"`
+	AggregateFields []ProjectAggregateField          `json:"aggregateFields,omitempty"`
+	NodeResources   []ProjectNodeResource            `json:"nodeResources,omitempty"`
+	TaskResources   []ProjectTaskResource            `json:"taskResources,omitempty"`
+	ReviewElements  []ProjectReviewElementDefinition `json:"reviewElements,omitempty"`
 }
 
 type ProjectWorkItemType struct {
@@ -297,6 +298,9 @@ func normalizeProjectDefinition(config *ProjectDefinition) error {
 	if err := normalizeProjectTaskResources(config.TaskResources); err != nil {
 		return err
 	}
+	if err := normalizeProjectReviewElements(config.ReviewElements); err != nil {
+		return err
+	}
 	resolveProjectNodeResources(config)
 	if err := normalizeProjectFlowAndRelations(config); err != nil {
 		return err
@@ -388,6 +392,11 @@ func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]Proje
 	}
 	if err := normalizeProjectPlanDeliverables(&kind.PlanDeliverables); err != nil {
 		return err
+	}
+	if kind.PlanDeliverables != nil && slices.ContainsFunc(kind.PlanDeliverables.Generate, func(entry ProjectPlanDeliverableGeneration) bool {
+		return entry.ElementKey != ""
+	}) {
+		return invalid("invalid_review_element_reference", "只有流程节点或节点资源可以引用共享评审要素")
 	}
 	if err := normalizeProjectBusinessLineForm(kind.BusinessLineForm); err != nil {
 		return err

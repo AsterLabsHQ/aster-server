@@ -200,6 +200,8 @@ func compareProjectDefinitionHistory(previous, next ProjectDefinition) ([]Projec
 			ref.Kind = projectDefinitionNodeResource
 		case "task_resource":
 			ref.Kind = projectDefinitionTaskResource
+		case "review_element":
+			ref.Kind = projectDefinitionReviewElement
 		case "aggregate_field":
 			ref.Kind = projectDefinitionAggregateField
 		}

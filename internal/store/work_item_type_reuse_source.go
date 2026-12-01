@@ -78,8 +78,15 @@ func loadWorkItemTypeReuseSource(ctx context.Context, tx *sql.Tx, actor Principa
 			return "", 0, definition, err
 		}
 	}
-	if len(portable.Types) > 1 {
-		return "", 0, definition, conflict("work_item_type_reuse_requires_type_mapping", "来源类型依赖其他工作项类型，需先移除此依赖或配置目标类型映射")
+	// Copy the generated type alongside a shared review element so the
+	// element and its dependencies use the same published definition.
+	reviewTargets := indexBy(portable.ReviewElements, func(element ProjectReviewElementDefinition) string {
+		return element.TargetTypeID
+	})
+	for _, kind := range portable.Types {
+		if kind.ID != item.SourceTypeID && reviewTargets[kind.ID].Key == "" {
+			return "", 0, definition, conflict("work_item_type_reuse_requires_type_mapping", "来源类型依赖其他工作项类型，需先移除此依赖或配置目标类型映射")
+		}
 	}
 	return space, revision, portable, nil
 }
@@ -207,7 +214,11 @@ func (s *Store) ApproveWorkItemTypeReuse(ctx context.Context, actor Principal, p
 		}
 		return WorkItemTypeReuse{}, conflict("work_item_type_reuse_not_pending", "当前复用关系无需审批")
 	}
-	if _, _, _, err := loadWorkItemTypeReuseSource(ctx, tx, actor, item); err != nil {
+	_, _, source, err := loadWorkItemTypeReuseSource(ctx, tx, actor, item)
+	if err != nil {
+		return WorkItemTypeReuse{}, err
+	}
+	if err := scope.checkWorkItemTypeReuseCycle(ctx, item.SourceProjectID, source.Types); err != nil {
 		return WorkItemTypeReuse{}, err
 	}
 	item, err = scanWorkItemTypeReuse(tx.QueryRowContext(ctx, `UPDATE work_item_type_reuses SET state='active',

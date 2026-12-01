@@ -33,7 +33,7 @@ type templateUpgradeMerger struct {
 }
 
 var templateUpgradeDefinitionLists = []string{
-	"types", "fields", "roles", "relations", "workflows", "forms", "rollups", "aggregateFields", "nodeResources", "taskResources",
+	"types", "fields", "roles", "relations", "workflows", "forms", "rollups", "aggregateFields", "nodeResources", "taskResources", "reviewElements",
 }
 
 var templateUpgradeContentLists = []string{"modules", "taskTemplates", "sharedViews", "automationTemplates", "recordNumberSeries"}
@@ -73,7 +73,11 @@ func mergeTemplateUpgradeContents(base, local, incoming projectTemplateContents,
 	definition := map[string]any{"revision": 0}
 	for _, key := range templateUpgradeDefinitionLists {
 		path := "definition." + key
-		result, err := merger.mergeTopLevelList("definition", path, "id",
+		idField := "id"
+		if key == "reviewElements" {
+			idField = "key"
+		}
+		result, err := merger.mergeTopLevelList("definition", path, idField,
 			templateUpgradeMember(old["definition"].(map[string]any), key),
 			templateUpgradeMember(current["definition"].(map[string]any), key),
 			templateUpgradeMember(target["definition"].(map[string]any), key))
