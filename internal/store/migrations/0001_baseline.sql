@@ -6031,3 +6031,17 @@ CREATE INDEX metric_board_group_grants_by_group ON metric_board_group_grants (te
 ALTER TABLE ONLY metric_charts
     ADD CONSTRAINT metric_charts_board_fk FOREIGN KEY (tenant_id, metric_board_id)
         REFERENCES metric_boards(tenant_id, id) ON DELETE CASCADE;
+
+CREATE TABLE project_type_detail_chart_ids (
+    tenant_id text NOT NULL,
+    id uuid NOT NULL,
+    project_id text NOT NULL,
+    type_id text NOT NULL,
+    chart_key text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, project_id, type_id, chart_key),
+    FOREIGN KEY (tenant_id, project_id, type_id) REFERENCES entity_types(tenant_id, project_id, id) ON DELETE CASCADE,
+    CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CHECK (chart_key COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$')
+);

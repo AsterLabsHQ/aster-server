@@ -211,6 +211,9 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID}
 	if plan.boardScope != nil {
 		scopeParts = append(scopeParts, "metric_board", actor.AppID, actor.InstallationID, plan.boardScope)
+	} else if plan.detailMetricScope != nil {
+		scopeParts = append(scopeParts, metricChartDetailOwner, actor.AppID, actor.InstallationID,
+			plan.detailMetricScope.ProjectID, plan.detailMetricScope.TypeID, plan.detailMetricScope.RecordRevision)
 	} else if plan.sourceState != "" {
 		scopeParts = append(scopeParts, "project_view", actor.AppID, actor.InstallationID)
 	} else if actor.IsApplication() {

@@ -186,6 +186,12 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if err := validateProjectTypeFormSelection(kind, forms, boundRoles); err != nil && visit(err, location) {
 			return
 		}
+		for _, chart := range kind.DetailMetricCharts {
+			if err := validatePublishedProjectDetailMetricChart(config, kind, chart); err != nil &&
+				visit(err, projectPublicationItem(location, chart.Key, chart.Name)) {
+				return
+			}
+		}
 		if policy := kind.BusinessLineForm; policy != nil && policy.RequiredWhen != nil {
 			condition := policy.RequiredWhen
 			if err := validateProjectFormCondition(condition, fields, bindings, restricted); err != nil &&

@@ -43,9 +43,27 @@ func invalidMetricChartDisplay(message string) error {
 	return invalid("invalid_metric_chart_display", message)
 }
 
+func cloneMetricChartDisplay(display MetricChartDisplay) MetricChartDisplay {
+	display.Dimensions = slices.Clone(display.Dimensions)
+	display.MeasureIDs = slices.Clone(display.MeasureIDs)
+	if display.Sort != nil {
+		sort := *display.Sort
+		if sort.Dimension != nil {
+			dimension := *sort.Dimension
+			sort.Dimension = &dimension
+		}
+		display.Sort = &sort
+	}
+	if display.Pivot != nil {
+		display.Pivot = &MetricChartPivot{RowDimensions: slices.Clone(display.Pivot.RowDimensions),
+			ColumnDimensions: slices.Clone(display.Pivot.ColumnDimensions)}
+	}
+	return display
+}
+
 func normalizeMetricChartDisplay(display MetricChartDisplay, query PanoramaMetricQueryInput) (MetricChartDisplay, error) {
 	dimensionCount := len(metricDimensions(query))
-	display.Dimensions = slices.Clone(display.Dimensions)
+	display = cloneMetricChartDisplay(display)
 	if len(display.Dimensions) == 0 {
 		for index := range dimensionCount {
 			display.Dimensions = append(display.Dimensions, index)
@@ -59,7 +77,6 @@ func normalizeMetricChartDisplay(display MetricChartDisplay, query PanoramaMetri
 		dimensions[dimension] = true
 	}
 
-	display.MeasureIDs = slices.Clone(display.MeasureIDs)
 	queryMeasures := make(map[string]bool, len(query.Measures))
 	for _, measure := range query.Measures {
 		queryMeasures[measure.ID] = true
@@ -87,22 +104,15 @@ func normalizeMetricChartDisplay(display MetricChartDisplay, query PanoramaMetri
 		return MetricChartDisplay{}, invalidMetricChartDisplay("有分组的图表可设置 1 至 200 的 TopN")
 	}
 	if display.Sort != nil {
-		sort := *display.Sort
+		sort := display.Sort
 		switch {
 		case sort.Direction != "asc" && sort.Direction != "desc", display.Type == "indicator":
 			return MetricChartDisplay{}, invalidMetricChartDisplay("图表排序须使用有效的升序或降序")
 		case sort.Dimension != nil && sort.MeasureID == "" && dimensions[*sort.Dimension]:
-			dimension := *sort.Dimension
-			sort.Dimension = &dimension
 		case sort.Dimension == nil && measures[sort.MeasureID]:
 		default:
 			return MetricChartDisplay{}, invalidMetricChartDisplay("图表排序须选择一个已显示的维度或度量")
 		}
-		display.Sort = &sort
-	}
-	if display.Pivot != nil {
-		display.Pivot = &MetricChartPivot{RowDimensions: slices.Clone(display.Pivot.RowDimensions),
-			ColumnDimensions: slices.Clone(display.Pivot.ColumnDimensions)}
 	}
 	return display, nil
 }

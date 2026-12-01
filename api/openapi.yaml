@@ -8264,6 +8264,113 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/charts:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: listRecordDetailMetricCharts
+      tags: [Records]
+      summary: List published detail metric charts for a work item
+      description: |
+        The work item must be active and readable. The current published type definition determines which charts appear.
+        The response provides chart availability and display configuration for the reader. Administrators edit chart definitions through the project definition draft.
+        Applications require work_items:read and a current project grant.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Published charts and their availability for this work item.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/RecordDetailMetricChart' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: queryRecordDetailMetricChart
+      tags: [Records]
+      summary: Calculate a published detail chart for a work item
+      description: |
+        Applies the published relative source, saved query and the caller's access to the anchor and related work items. Send no body or an empty JSON object.
+        The chart ID is the UUIDv7 returned in the detail chart list. Applications require work_items:read and a current project grant.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Authorized aggregate with the current definition, anchor work item and chart revisions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordDetailMetricChartResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The chart calculation is unavailable under the current definition, source or reader permissions (metric_chart_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: drilldownRecordDetailMetricChart
+      tags: [Records]
+      summary: Read work items contributing to one detail chart bucket
+      description: |
+        The server reapplies the saved source, chart query, selected measure and the caller's permissions.
+        Pass the bucket keys and all three revisions from the aggregate response. Continue with nextCursor against the same anchor, chart, bucket and measure.
+        Applications require work_items:read and a current project grant. Their rows identify the source project using projectId.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordDetailMetricChartDrilldownInput' }
+      responses:
+        '200':
+          description: Authorized contributors and their exact values for the selected measure.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordDetailMetricChartDrilldownPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The definition, work item, or chart revision changed (stale_definition_revision, stale_revision, stale_metric_chart_revision), the cursor is stale, or the chart is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/rollups:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -13345,6 +13452,11 @@ components:
         detailFormId:
           $ref: '#/components/schemas/Id'
           description: Optional fallback form of context detail belonging to this type.
+        detailMetricCharts:
+          type: array
+          maxItems: 50
+          description: Detail charts authored in a definition draft. Chart keys are unique within this work item type. Publishing makes the charts available on readable work items of the type.
+          items: { $ref: '#/components/schemas/ProjectDetailMetricChart' }
         detailFormVariants:
           type: array
           maxItems: 80
@@ -18986,6 +19098,121 @@ components:
           description: Present when current reader permissions can narrow the result.
         items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MetricChartDrilldownItem' } }
         nextCursor: { type: string, maxLength: 4096 }
+    ProjectDetailMetricChart:
+      type: object
+      additionalProperties: false
+      required: [key, name, source, query, display]
+      properties:
+        key:
+          $ref: '#/components/schemas/Id'
+          description: Portable key within the work item type. Publishing assigns a stable runtime UUIDv7 for the project, type and key.
+        name: { type: string, minLength: 1, maxLength: 120 }
+        source: { $ref: '#/components/schemas/ProjectDetailMetricSource' }
+        query:
+          allOf:
+            - $ref: '#/components/schemas/PanoramaMetricQueryInput'
+            - properties:
+                object: { const: work_item }
+                includeDirectSubtasks: false
+                teamIds: false
+                dateRange: false
+                actualDateRange: false
+          description: Work item metrics over the related work items selected by the source. Column IDs refer to work item fields of the source type. For hierarchy or node subtasks, specify the source type when using custom fields. A relation selects its opposite endpoint type.
+        display: { $ref: '#/components/schemas/MetricChartDisplay' }
+    ProjectDetailMetricSource:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [hierarchy_children, relation, node_subtasks]
+          description: Select hierarchy children, the opposite endpoint of a project relation, or tasks bound to a workflow node on the current work item.
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: Optional target type restriction for hierarchy children or node subtasks.
+        relationId: { $ref: '#/components/schemas/Id' }
+        direction:
+          type: string
+          enum: [forward, reverse]
+          description: Forward starts from the relation source. Reverse starts from the target.
+        workflowId: { $ref: '#/components/schemas/Id' }
+        nodeId: { $ref: '#/components/schemas/Id' }
+      oneOf:
+        - properties:
+            kind: { const: hierarchy_children }
+            relationId: false
+            direction: false
+            workflowId: false
+            nodeId: false
+        - required: [relationId, direction]
+          properties:
+            kind: { const: relation }
+            typeId: false
+            workflowId: false
+            nodeId: false
+        - required: [workflowId, nodeId]
+          properties:
+            kind: { const: node_subtasks }
+            relationId: false
+            direction: false
+    RecordDetailMetricChart:
+      allOf:
+        - $ref: '#/components/schemas/MetricChart'
+        - properties:
+            query: false
+            owner:
+              properties:
+                kind: { const: work_item_type_detail }
+    RecordDetailMetricChartResult:
+      type: object
+      additionalProperties: false
+      required: [definitionRevision, recordRevision, chartRevision, buckets]
+      properties:
+        definitionRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        permissionFiltered:
+          type: boolean
+          description: Present when reader permissions can narrow the set of related work items.
+        buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
+        pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
+    RecordDetailMetricChartDrilldownInput:
+      type: object
+      additionalProperties: false
+      required: [keys, measureId, definitionRevision, recordRevision, chartRevision]
+      properties:
+        keys:
+          type: array
+          maxItems: 4
+          description: Ordered bucket keys from the aggregate. Pass an empty array for the ungrouped total.
+          items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
+        measureId: { $ref: '#/components/schemas/Id' }
+        definitionRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor: { type: string, maxLength: 4096 }
+    RecordDetailMetricChartDrilldownPage:
+      type: object
+      additionalProperties: false
+      required: [items, definitionRevision, recordRevision, chartRevision]
+      properties:
+        definitionRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        permissionFiltered:
+          type: boolean
+          description: Present when reader permissions can narrow the drilldown.
+        items:
+          type: array
+          maxItems: 100
+          items:
+            allOf:
+              - $ref: '#/components/schemas/MetricChartDrilldownItem'
+              - properties:
+                  object: false
+        nextCursor: { type: string, maxLength: 4096 }
     MetricChartIdentifier:
       type: string
       format: uuid
@@ -18995,10 +19222,10 @@ components:
       additionalProperties: false
       required: [kind, id]
       properties:
-        kind: { type: string, enum: [panorama_view, project_view, metric_board] }
+        kind: { type: string, enum: [panorama_view, project_view, metric_board, work_item_type_detail] }
         id: { $ref: '#/components/schemas/Id' }
         projectId: { $ref: '#/components/schemas/Id' }
-      if: { properties: { kind: { const: project_view } } }
+      if: { properties: { kind: { enum: [project_view, work_item_type_detail] } } }
       then: { required: [projectId] }
       else: { properties: { projectId: false } }
       allOf:

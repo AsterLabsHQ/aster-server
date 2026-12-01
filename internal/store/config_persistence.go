@@ -70,6 +70,9 @@ func (scope configScope) persist(ctx context.Context, previous, next ProjectConf
 		return err
 	}
 	if next.Revision == 1 || publication.draftRevision > 0 {
+		if err := scope.persistProjectDetailMetricChartIDs(ctx, definition); err != nil {
+			return err
+		}
 		if err := scope.persistDefinitionRecordFlows(ctx, next.Revision, definition); err != nil {
 			return err
 		}

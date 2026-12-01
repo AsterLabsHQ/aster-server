@@ -22,6 +22,12 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 	}
 	for _, kind := range definition.Types {
 		if err := validateObjectMembers(kind, false, func(name string, value json.RawMessage) error {
+			if strings.EqualFold(name, "detailMetricCharts") {
+				if name != "detailMetricCharts" {
+					return errors.New("use the detailMetricCharts work item type property")
+				}
+				return validateDefinitionDetailMetricChartsJSON(value)
+			}
 			if strings.EqualFold(name, "overallSchedule") {
 				if name != "overallSchedule" {
 					return errors.New("invalid work item overall schedule property")

@@ -133,6 +133,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		value.BusinessLineForm = rewriteProjectBusinessLineForm(value.BusinessLineForm, rewrite)
 		value.CreateFormID = rewrite(projectDefinitionForm, value.CreateFormID)
 		value.DetailFormID = rewrite(projectDefinitionForm, value.DetailFormID)
+		value.DetailMetricCharts = rewriteProjectDetailMetricCharts(value.DetailMetricCharts, rewrite)
 		value.DetailFormVariants = slices.Clone(value.DetailFormVariants)
 		for i := range value.DetailFormVariants {
 			variant := &value.DetailFormVariants[i]
@@ -375,6 +376,46 @@ func rewriteProjectImportReferences(ids []string, kind string, rewrite func(kind
 	result := slices.Clone(ids)
 	for i, id := range result {
 		result[i] = rewrite(kind, id)
+	}
+	return result
+}
+
+func rewriteProjectDetailMetricCharts(charts []ProjectDetailMetricChart, rewrite func(kind, id string) string) []ProjectDetailMetricChart {
+	result := slices.Clone(charts)
+	field := func(id string) string { return rewrite(projectDefinitionField, id) }
+	for i := range result {
+		chart := &result[i]
+		chart.Source.TypeID = rewrite(projectDefinitionType, chart.Source.TypeID)
+		chart.Source.RelationID = rewrite(projectDefinitionRelation, chart.Source.RelationID)
+		chart.Source.WorkflowID = rewrite(projectDefinitionWorkflow, chart.Source.WorkflowID)
+		query := &chart.Query
+		query.Filter = cloneRecordFilter(query.Filter, field)
+		if query.Dimension != nil {
+			dimension := *query.Dimension
+			dimension.ColumnID = field(dimension.ColumnID)
+			query.Dimension = &dimension
+		}
+		query.Dimensions = slices.Clone(query.Dimensions)
+		for j := range query.Dimensions {
+			query.Dimensions[j].ColumnID = field(query.Dimensions[j].ColumnID)
+		}
+		query.Measures = slices.Clone(query.Measures)
+		for j := range query.Measures {
+			measure := &query.Measures[j]
+			measure.ColumnID = field(measure.ColumnID)
+			measure.Filter = cloneRecordFilter(measure.Filter, field)
+			if measure.Formula != nil {
+				formula := *measure.Formula
+				for _, operand := range []*PanoramaMetricFormulaOperand{&formula.Left, &formula.Right} {
+					if operand.Value != nil {
+						constant := *operand.Value
+						operand.Value = &constant
+					}
+				}
+				measure.Formula = &formula
+			}
+		}
+		chart.Display = cloneMetricChartDisplay(chart.Display)
 	}
 	return result
 }

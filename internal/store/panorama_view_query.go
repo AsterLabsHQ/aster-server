@@ -46,6 +46,7 @@ type panoramaQuerySource struct {
 	fixedViewID          string
 	projectViewCriteria  *projectViewMetricCriteria
 	boardFilters         *MetricBoardFilters
+	detailMetricScope    *recordDetailMetricScope
 	mappedViewFilter     *panoramaMetricViewFilter
 	project              Project
 	spaceName            string
@@ -221,6 +222,9 @@ func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recor
 func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *recordQueryStatement, input RecordQueryInput) error {
 	if source.boardFilters != nil {
 		source.boardFilters.addRecordCriteria(source.source, query)
+	}
+	if source.detailMetricScope != nil {
+		source.detailMetricScope.addRecordCriteria(query)
 	}
 	input.TypeIDs, input.Filter = []string{source.source.TypeID}, source.source.Filter
 	if criteria := source.projectViewCriteria; criteria != nil {

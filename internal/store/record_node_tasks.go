@@ -113,11 +113,15 @@ const currentRecordTaskNodeScope = `(binding.tenant_id,binding.project_id,bindin
 // Node task lists and dynamic estimates share visibility and ownership. Each
 // caller applies its own projection and any presentation limit.
 func visibleRecordNodeTasksSQL() string {
+	return parameterizedVisibleRecordNodeTasksSQL("$1", "$2", "$3", "$4", "$5", "$6")
+}
+
+func parameterizedVisibleRecordNodeTasksSQL(tenant, project, record, node, member, admin string) string {
 	return `FROM records r JOIN record_node_task_bindings binding ON ` + currentRecordTaskNodeScope + `
 	JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 		(binding.tenant_id,binding.project_id,binding.task_id)
-	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
-	AND task.archived_at IS NULL AND ` + recordVisibilitySQL("task", "$5", "$6")
+	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=(` + tenant + `,` + project + `,` + record + `,` + node + `)
+	AND task.archived_at IS NULL AND ` + recordVisibilitySQL("task", member, admin)
 }
 
 func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projectID, recordID, nodeID string) (RecordNodeTasks, error) {

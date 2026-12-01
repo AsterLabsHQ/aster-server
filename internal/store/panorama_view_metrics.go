@@ -358,6 +358,7 @@ type panoramaMetricPlan struct {
 	permissionFiltered    bool
 	sourceState           string
 	boardScope            *metricBoardDrilldownScope
+	detailMetricScope     *recordDetailMetricScope
 }
 
 type panoramaMetricViewFilter struct {

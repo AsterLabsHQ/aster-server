@@ -49,6 +49,7 @@ type ProjectWorkItemType struct {
 	CreateFormID                 string                             `json:"createFormId,omitempty"`
 	DetailFormID                 string                             `json:"detailFormId,omitempty"`
 	DetailFormVariants           []ProjectDetailFormVariant         `json:"detailFormVariants,omitempty"`
+	DetailMetricCharts           []ProjectDetailMetricChart         `json:"detailMetricCharts,omitempty"`
 }
 
 type ProjectDetailFormVariant struct {
@@ -383,6 +384,10 @@ func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]Proje
 		return err
 	}
 	if err := normalizeProjectBusinessLineForm(kind.BusinessLineForm); err != nil {
+		return err
+	}
+	kind.DetailMetricCharts, err = normalizeProjectDetailMetricCharts(kind.DetailMetricCharts)
+	if err != nil {
 		return err
 	}
 	return normalizeProjectTypeFormSelection(kind)

@@ -189,15 +189,27 @@ func projectViewMetricProject(ctx context.Context, access recordAccess) (Project
 func loadProjectViewMetricSources(ctx context.Context, access recordAccess, project Project, spaceName, typeID string,
 	revision int64, input PanoramaMetricQueryInput,
 ) ([]panoramaQuerySource, map[string]string, error) {
+	var typeIDs []string
+	if typeID != "" {
+		typeIDs = []string{typeID}
+	}
+	sources, kinds, err := loadProjectMetricSources(ctx, access, project, spaceName, typeIDs, revision, input)
+	if err == nil && len(sources) == 0 && typeID != "" {
+		err = conflict("metric_chart_unavailable", "视图的工作项类型已不可用")
+	}
+	return sources, kinds, err
+}
+
+// A nil type set selects the project catalog. An empty set selects no types.
+func loadProjectMetricSources(ctx context.Context, access recordAccess, project Project, spaceName string, typeIDs []string,
+	revision int64, input PanoramaMetricQueryInput,
+) ([]panoramaQuerySource, map[string]string, error) {
 	types, err := queryRows(ctx, access.tx, scanType, projectTypesQuery+`
-		AND ($3::text='' OR t.id=$3) AND ($4::boolean OR cardinality(t.read_group_ids)=0 OR `+
+		AND ($3::text[] IS NULL OR t.id=ANY($3::text[])) AND ($4::boolean OR cardinality(t.read_group_ids)=0 OR `+
 		activePermissionGroupSQL("t.tenant_id", "t.project_id", "$5", "t.read_group_ids")+`) ORDER BY t.position,t.id`,
-		access.actor.TenantID, project.ID, typeID, access.admin, access.memberID())
+		access.actor.TenantID, project.ID, typeIDs, access.admin, access.memberID())
 	if err != nil {
 		return nil, nil, err
-	}
-	if len(types) == 0 && typeID != "" {
-		return nil, nil, conflict("metric_chart_unavailable", "视图的工作项类型已不可用")
 	}
 	sources := make([]panoramaQuerySource, 0, len(types))
 	kinds, unavailable := make(map[string]string), make(map[string]bool)

@@ -205,14 +205,18 @@ func validateMetricChartJSON(raw []byte, update bool, additionalProperties ...st
 	if json.Unmarshal(raw, &present) != nil {
 		return errors.New("invalid metric chart settings")
 	}
-	name := strings.TrimSpace(present.Name)
+	return validateMetricChartContents(present.Name, present.Query, present.Display)
+}
+
+func validateMetricChartContents(name string, query, display json.RawMessage) error {
+	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsRune(name, 0) {
 		return errors.New("metric chart name is required and can contain up to 120 characters")
 	}
-	if err := validatePanoramaMetricQueryJSON(present.Query); err != nil {
+	if err := validatePanoramaMetricQueryJSON(query); err != nil {
 		return err
 	}
-	return validateMetricChartDisplayJSON(present.Display)
+	return validateMetricChartDisplayJSON(display)
 }
 
 const maxPanoramaMetricDimensions = 4
