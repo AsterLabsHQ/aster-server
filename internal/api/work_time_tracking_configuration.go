@@ -28,6 +28,12 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				}
 				return validateDefinitionDetailMetricChartsJSON(value)
 			}
+			if strings.EqualFold(name, "baseline") {
+				if name != "baseline" {
+					return errors.New("use the baseline work item type property")
+				}
+				return validateDefinitionBaselinePolicyJSON(value)
+			}
 			if strings.EqualFold(name, "overallSchedule") {
 				if name != "overallSchedule" {
 					return errors.New("invalid work item overall schedule property")

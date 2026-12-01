@@ -170,6 +170,10 @@ func (access recordAccess) writeRecordDeleted(ctx context.Context, record Record
 		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, actor.TenantID, projectID, record.ID); err != nil {
 		return 0, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM record_plan_baselines
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, actor.TenantID, projectID, record.ID); err != nil {
+		return 0, err
+	}
 	return record.Revision, appendEvent(ctx, tx, actor, projectID, recordDeletedEvent, recordResource(record), map[string]time.Time{"deletedAt": deletedAt.UTC()})
 }
 

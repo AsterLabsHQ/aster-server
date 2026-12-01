@@ -134,6 +134,12 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		value.CreateFormID = rewrite(projectDefinitionForm, value.CreateFormID)
 		value.DetailFormID = rewrite(projectDefinitionForm, value.DetailFormID)
 		value.DetailMetricCharts = rewriteProjectDetailMetricCharts(value.DetailMetricCharts, rewrite)
+		if value.Baseline != nil {
+			policy := *value.Baseline
+			policy.EditorRoleIDs = roles(policy.EditorRoleIDs)
+			slices.Sort(policy.EditorRoleIDs)
+			value.Baseline = &policy
+		}
 		value.DetailFormVariants = slices.Clone(value.DetailFormVariants)
 		for i := range value.DetailFormVariants {
 			variant := &value.DetailFormVariants[i]

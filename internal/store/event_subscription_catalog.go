@@ -52,6 +52,8 @@ const (
 	recordRoleAppearanceChangedEvent = "work_item.role_appearance_changed"
 	recordDeletedEvent               = "work_item.deleted"
 	recordRecoveredEvent             = "work_item.recovered"
+	recordPlanBaselineCreatedEvent   = "work_item.plan_baseline_created"
+	recordPlanBaselineDeletedEvent   = "work_item.plan_baseline_deleted"
 )
 
 var subscriptionEventTypes = map[string]struct {
@@ -74,6 +76,8 @@ var subscriptionEventTypes = map[string]struct {
 	"work_item.restored":                   {"已归档的工作项恢复。", []string{"previousArchivedAt"}},
 	recordDeletedEvent:                     {"工作项已移入回收站。", []string{"deletedAt"}},
 	recordRecoveredEvent:                   {"工作项已从回收站恢复。", []string{"previousDeletedAt"}},
+	recordPlanBaselineCreatedEvent:         {"工作项已创建计划基线。", []string{"baselineId"}},
+	recordPlanBaselineDeletedEvent:         {"工作项已删除计划基线。", []string{"baselineId"}},
 	"work_item.linked":                     {"两个可见工作项建立关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.unlinked":                   {"两个可见工作项解除关联。", []string{"relationId", "sourceId", "targetId"}},
 	"work_item.cross_space_linked":         {"两个空间的工作项建立关联。应用须持续持有两端项目授权才能接收。", crossSpaceLinkEventFields},
@@ -146,6 +150,7 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"conclusionSource":       {eventIdentifier, `"rule"`},
 	"conclusionRevised":      {eventBoolean, `true`},
 	"conclusionBlocked":      {eventBoolean, `true`},
+	"baselineId":             {eventIdentifier, `"019b76da-a801-7a87-858d-5ed207400010"`},
 }
 
 func EventCatalog() []EventType {
@@ -164,7 +169,8 @@ func EventCatalog() []EventType {
 			dataSchema["required"] = []string{configRevisionField}
 		} else if isRecordLinkEvent(eventType) || isCrossSpaceLinkEvent(eventType) || isRecordRecycleEvent(eventType) ||
 			eventType == recordBusinessLineChangedEvent || eventType == recordRolesChangedEvent ||
-			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent {
+			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent ||
+			eventType == recordPlanBaselineCreatedEvent || eventType == recordPlanBaselineDeletedEvent {
 			dataSchema["required"] = slices.Clone(fields)
 		}
 		if eventType == recordRolesChangedEvent {
@@ -326,6 +332,10 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	}
 	if event.Type == recordNodeAssigneesChangedEvent && (event.Resource.Revision < 1 || len(public) != len(definition.fields)) {
 		return SubscriptionEvent{}, errors.New("invalid node assignee change event data")
+	}
+	if (event.Type == recordPlanBaselineCreatedEvent || event.Type == recordPlanBaselineDeletedEvent) &&
+		(event.Resource.Revision < 1 || len(public) != len(definition.fields)) {
+		return SubscriptionEvent{}, errors.New("invalid plan baseline event data")
 	}
 	if isRecordRecycleEvent(event.Type) {
 		if event.Resource.Revision < 1 || len(public) != len(definition.fields) {

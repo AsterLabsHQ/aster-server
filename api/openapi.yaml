@@ -7465,6 +7465,7 @@ paths:
                   required: [previewHash]
                   properties:
                     previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+                    createBaseline: { $ref: '#/components/schemas/CreateRecordPlanBaselineInput' }
               unevaluatedProperties: false
       responses:
         '200':
@@ -7472,6 +7473,121 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraftPublishResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/plan/baselines:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    get:
+      operationId: listRecordPlanBaselines
+      tags: [Records]
+      summary: List plan baselines saved for a work item
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Plan baseline metadata list and caller edit capability.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPlanBaselineList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createRecordPlanBaseline
+      tags: [Records]
+      summary: Create a plan baseline snapshot for a work item
+      description: Requires baseline management enabled on the work item type and project administrator or configured editor role permission. Limited to 10 baselines per work item.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRecordPlanBaselineInput' }
+      responses:
+        '201':
+          description: Created plan baseline summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+      - name: baselineId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    get:
+      operationId: getRecordPlanBaseline
+      tags: [Records]
+      summary: Read a plan baseline with live-projected titles and visibility
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Plan baseline detail filtered to the caller's live permissions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPlanBaseline' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateRecordPlanBaseline
+      tags: [Records]
+      summary: Rename or update the description of a plan baseline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRecordPlanBaselineInput' }
+      responses:
+        '200':
+          description: Updated plan baseline summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteRecordPlanBaseline
+      tags: [Records]
+      summary: Delete a plan baseline
+      responses:
+        '204':
+          description: Deleted plan baseline.
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/plan-baselines:batch-create:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: batchCreateRecordPlanBaselines
+      tags: [Records]
+      summary: Create plan baselines across up to 50 work items independently
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BatchCreateRecordPlanBaselinesInput' }
+      responses:
+        '200':
+          description: Per-work-item baseline creation results.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchCreateRecordPlanBaselinesResult' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope:
     parameters:
@@ -13979,6 +14095,7 @@ components:
           maxItems: 50
           description: Detail charts authored in a definition draft. Chart keys are unique within this work item type. Publishing makes the charts available on readable work items of the type.
           items: { $ref: '#/components/schemas/ProjectDetailMetricChart' }
+        baseline: { $ref: '#/components/schemas/ProjectWorkItemBaselinePolicy' }
         detailFormVariants:
           type: array
           maxItems: 80
@@ -21241,6 +21358,118 @@ components:
           required: [revision]
           properties:
             revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+            baseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+    ProjectWorkItemBaselinePolicy:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        editorRoleIds:
+          type: array
+          maxItems: 80
+          uniqueItems: true
+          description: Project roles bound to this work item type that can create, rename, and delete plan baselines. Project administrators can always manage baselines.
+          items: { $ref: '#/components/schemas/Id' }
+    CreateRecordPlanBaselineInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+    UpdateRecordPlanBaselineInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+    BatchCreateRecordPlanBaselinesInput:
+      type: object
+      additionalProperties: false
+      required: [recordIds, name]
+      properties:
+        recordIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/WorkItemId' }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+    RecordPlanBaselineSummary:
+      type: object
+      additionalProperties: false
+      required: [id, recordId, name, recordRevision, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+        recordRevision: { $ref: '#/components/schemas/Revision' }
+        createdAt: { type: string, format: date-time }
+        createdByMemberId: { $ref: '#/components/schemas/Id' }
+        updatedAt: { type: string, format: date-time }
+    RecordPlanBaselineList:
+      type: object
+      additionalProperties: false
+      required: [enabled, canEdit, items]
+      properties:
+        enabled: { type: boolean }
+        canEdit: { type: boolean }
+        items:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+    RecordPlanBaselineRow:
+      type: object
+      additionalProperties: false
+      required: [id, kind, recordId, title]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [work_item, node, task, milestone] }
+        parentId: { type: string }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        milestoneId: { $ref: '#/components/schemas/Id' }
+        isMilestone: { type: boolean }
+        title: { type: string }
+        schedule: { $ref: '#/components/schemas/Schedule' }
+        plannedDurationWorkdays: { type: integer, minimum: 1, maximum: 366 }
+        assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        predecessorIds: { type: array, items: { type: string } }
+        taskDependencies: { type: array, items: { $ref: '#/components/schemas/TaskDependency' } }
+        activityDependencies: { type: array, items: { $ref: '#/components/schemas/PlanActivityDependency' } }
+    RecordPlanBaseline:
+      allOf:
+        - $ref: '#/components/schemas/RecordPlanBaselineSummary'
+        - type: object
+          required: [rows]
+          properties:
+            rows:
+              type: array
+              items: { $ref: '#/components/schemas/RecordPlanBaselineRow' }
+            partial:
+              type: boolean
+              description: True when one or more snapshotted rows are hidden under the caller's live permissions.
+    BatchCreateRecordPlanBaselineItem:
+      type: object
+      additionalProperties: false
+      required: [recordId]
+      properties:
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        baseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
+        errorCode: { type: string }
+        errorMessage: { type: string }
+    BatchCreateRecordPlanBaselinesResult:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/BatchCreateRecordPlanBaselineItem' }
     RecordPlanScheduleInput:
       allOf:
         - $ref: '#/components/schemas/RecordPlanScheduleOptions'

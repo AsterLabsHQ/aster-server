@@ -35,7 +35,8 @@ type PreviewRecordPlanDraftInput struct {
 
 type PublishRecordPlanDraftInput struct {
 	PreviewRecordPlanDraftInput
-	PreviewHash string `json:"previewHash"`
+	PreviewHash    string                         `json:"previewHash"`
+	CreateBaseline *CreateRecordPlanBaselineInput `json:"createBaseline,omitempty"`
 }
 
 type RecordPlanDraftPreview struct {
@@ -50,7 +51,8 @@ type RecordPlanDraftDifference struct {
 }
 
 type RecordPlanDraftPublishResult struct {
-	Revision int64 `json:"revision"`
+	Revision int64                      `json:"revision"`
+	Baseline *RecordPlanBaselineSummary `json:"baseline,omitempty"`
 	RecordPlanScheduleApplyResult
 }
 
@@ -248,7 +250,19 @@ func (s *Store) PublishRecordPlanDraft(ctx context.Context, actor Principal, pro
 		if err := draft.storeHead(ctx, next); err != nil {
 			return err
 		}
-		result = RecordPlanDraftPublishResult{Revision: next.revision, RecordPlanScheduleApplyResult: applied.RecordPlanScheduleApplyResult}
+		var createdBaseline *RecordPlanBaselineSummary
+		if input.CreateBaseline != nil {
+			refreshedRoot, err := findRecord(ctx, draft.access.tx, actor.TenantID, projectID, recordID)
+			if err != nil {
+				return err
+			}
+			summary, err := createRecordPlanBaselineInTx(ctx, draft.access, draft.configRevision, refreshedRoot, *input.CreateBaseline)
+			if err != nil {
+				return err
+			}
+			createdBaseline = &summary
+		}
+		result = RecordPlanDraftPublishResult{Revision: next.revision, Baseline: createdBaseline, RecordPlanScheduleApplyResult: applied.RecordPlanScheduleApplyResult}
 		return appendEvent(ctx, draft.access.tx, actor, projectID, "work_item.plan_published",
 			eventResource{Type: "work_item_plan", ID: recordID, Revision: next.revision}, map[string]any{
 				"draftRevision": head.revision, "planRevision": result.PlanRevision, "recordRevision": result.RecordRevision, "changedCount": result.ChangedCount,

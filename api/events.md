@@ -58,6 +58,7 @@
 | `project.view_restored` | 从回收站恢复共享视图 | `viewId`，供内部审计及 outbox 使用 |
 | `task_template.applied` | 按已发布任务模板创建整批子任务并提交配置的节点归属和依赖 | `parentId`、`templateId`、`taskIds`、`configRevision`。自动排期附带 `calendarRevision` 和 `scheduleDirection` |
 | `work_item.plan_updated` | 保存工作项的节点排期、里程碑或实例日期规则 | `planRevision`、`recordRevision`。资源类型是 `work_item_plan`，资源 ID 为根工作项 ID。进入内部审计及 outbox |
+| `work_item.plan_baseline_created`、`work_item.plan_baseline_deleted` | 创建或删除工作项计划基线 | `baselineId`。资源为对应工作项及其修订，正文仅包含基线 ID，符合可见性条件时可订阅 |
 | `work_item.node_personal_plan_updated` | 修改节点的排期方式、保存或清除自己的排期 | 内部审计及 outbox 记录节点、个人排期修订和工作项修订。个人日期、工时和成员明细通过有权限的计划接口读取。该事件不进入客户订阅 |
 | `work_item.task_node_changed` | 新建节点任务、移动或清除任务的节点归属 | 内部审计及 outbox 记录父工作项、来源和目标节点、固定流程版本及最近一次流程迁移修订。资源为任务及其修订。该事件不进入客户订阅 |
 | `work_item.task_dependencies_updated` | 在工作项计划表增改或移除任务依赖，含设置日期联动 | `setCount`、`removeCount`、`recordRevision`。资源为修订后的任务，进入内部审计及 outbox |

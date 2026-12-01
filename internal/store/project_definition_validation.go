@@ -180,6 +180,13 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if err := validateWorkItemActionPolicyBindings(kind.ActionPolicy, boundRoles); err != nil && visit(err, location) {
 			return
 		}
+		if kind.Baseline != nil {
+			for _, roleID := range kind.Baseline.EditorRoleIDs {
+				if !boundRoles[roleID] && visit(invalid("invalid_baseline_policy_roles", "基线编辑授权角色须绑定到该工作项类型"), projectPublicationItem(location, roleID, "")) {
+					return
+				}
+			}
+		}
 		if err := validateProjectDefinitionOverallSchedule(kind, fields, roles); err != nil && visit(err, location) {
 			return
 		}

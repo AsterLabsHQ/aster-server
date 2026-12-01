@@ -50,6 +50,12 @@ type ProjectWorkItemType struct {
 	DetailFormID                 string                             `json:"detailFormId,omitempty"`
 	DetailFormVariants           []ProjectDetailFormVariant         `json:"detailFormVariants,omitempty"`
 	DetailMetricCharts           []ProjectDetailMetricChart         `json:"detailMetricCharts,omitempty"`
+	Baseline                     *ProjectWorkItemBaselinePolicy     `json:"baseline,omitempty"`
+}
+
+type ProjectWorkItemBaselinePolicy struct {
+	Enabled       bool     `json:"enabled"`
+	EditorRoleIDs []string `json:"editorRoleIds,omitempty"`
 }
 
 type ProjectDetailFormVariant struct {
@@ -389,6 +395,19 @@ func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]Proje
 	kind.DetailMetricCharts, err = normalizeProjectDetailMetricCharts(kind.DetailMetricCharts)
 	if err != nil {
 		return err
+	}
+	if kind.Baseline != nil {
+		policy := *kind.Baseline
+		if len(policy.EditorRoleIDs) > 0 {
+			if !validDefinitionIDs(policy.EditorRoleIDs, 80) {
+				return invalid("invalid_baseline_policy", "基线编辑授权角色标识无效或重复")
+			}
+			policy.EditorRoleIDs = slices.Clone(policy.EditorRoleIDs)
+			slices.Sort(policy.EditorRoleIDs)
+		} else {
+			policy.EditorRoleIDs = nil
+		}
+		kind.Baseline = &policy
 	}
 	return normalizeProjectTypeFormSelection(kind)
 }

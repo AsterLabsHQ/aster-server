@@ -136,7 +136,7 @@ func validatePlanDraftDeliverablesJSON(raw json.RawMessage) error {
 func validateRecordPlanDraftReviewJSON(raw []byte, publishing bool) error {
 	allowed := []string{"direction"}
 	if publishing {
-		allowed = append(allowed, "previewHash")
+		allowed = append(allowed, "previewHash", "createBaseline")
 	}
 	fields, err := recordPlanDraftJSON(raw, allowed...)
 	if err != nil {
@@ -152,6 +152,11 @@ func validateRecordPlanDraftReviewJSON(raw []byte, publishing bool) error {
 		var hash string
 		if json.Unmarshal(fields["previewHash"], &hash) != nil || !validRecordPlanPreviewHash(hash) {
 			return errors.New("a valid draft preview hash is required")
+		}
+		if value, present := fields["createBaseline"]; present {
+			if err := validateCreatePlanBaselineJSON(value); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

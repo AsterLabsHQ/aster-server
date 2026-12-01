@@ -1,0 +1,187 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+	contract "ones.local/backend/api"
+	"ones.local/backend/internal/store"
+)
+
+type recordPlanBaselineHTTPStore struct {
+	testStore
+	created      store.CreateRecordPlanBaselineInput
+	updated      store.UpdateRecordPlanBaselineInput
+	batchCreated store.BatchCreateRecordPlanBaselinesInput
+	published    store.PublishRecordPlanDraftInput
+	deleted      bool
+}
+
+func (s *recordPlanBaselineHTTPStore) ListRecordPlanBaselines(context.Context, store.Principal, string, string) (store.RecordPlanBaselineList, error) {
+	return store.RecordPlanBaselineList{Enabled: true, CanEdit: true, Items: []store.RecordPlanBaselineSummary{}}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) RecordPlanBaseline(context.Context, store.Principal, string, string, string) (store.RecordPlanBaseline, error) {
+	return store.RecordPlanBaseline{
+		RecordPlanBaselineSummary: store.RecordPlanBaselineSummary{
+			ID: httpTestPeerRecordID, RecordID: httpTestRecordID, Name: "V1", RecordRevision: 1,
+			CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
+		},
+		Rows: []store.RecordPlanBaselineRow{},
+	}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) CreateRecordPlanBaseline(_ context.Context, _ store.Principal, _, recordID string, input store.CreateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error) {
+	s.created = input
+	return store.RecordPlanBaselineSummary{
+		ID: httpTestPeerRecordID, RecordID: recordID, Name: input.Name, Description: input.Description, RecordRevision: 1,
+		CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
+	}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) UpdateRecordPlanBaseline(_ context.Context, _ store.Principal, _, recordID, baselineID string, input store.UpdateRecordPlanBaselineInput) (store.RecordPlanBaselineSummary, error) {
+	s.updated = input
+	name := "V1"
+	if input.Name != nil {
+		name = *input.Name
+	}
+	return store.RecordPlanBaselineSummary{
+		ID: baselineID, RecordID: recordID, Name: name, RecordRevision: 1,
+		CreatedAt: time.Unix(1700000000, 0).UTC(), UpdatedAt: time.Unix(1700000000, 0).UTC(),
+	}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) DeleteRecordPlanBaseline(context.Context, store.Principal, string, string, string) error {
+	s.deleted = true
+	return nil
+}
+
+func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.Context, _ store.Principal, _ string, input store.BatchCreateRecordPlanBaselinesInput) (store.BatchCreateRecordPlanBaselinesResult, error) {
+	s.batchCreated = input
+	return store.BatchCreateRecordPlanBaselinesResult{
+		Items: []store.BatchCreateRecordPlanBaselineItem{{RecordID: input.RecordIDs[0]}},
+	}, nil
+}
+
+func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ store.Principal, _, _ string, input store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error) {
+	s.published = input
+	return store.RecordPlanDraftPublishResult{Revision: 2}, nil
+}
+
+func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
+	repo := &recordPlanBaselineHTTPStore{}
+	server := signedInTestServer(t, repo)
+	base := "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/baselines"
+
+	// Invalid payloads rejected.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, base, `{}`},
+		{http.MethodPost, base, `{"name":null}`},
+		{http.MethodPost, base, `{"name":"V1","extra":1}`},
+		{http.MethodPatch, base + "/" + httpTestPeerRecordID, `{}`},
+		{http.MethodPatch, base + "/" + httpTestPeerRecordID, `{"name":null}`},
+		{http.MethodPost, "/open/v1/projects/project/plan-baselines:batch-create", `{"recordIds":[],"name":"V1"}`},
+		{http.MethodPost, "/open/v1/projects/project/plan-baselines:batch-create", `{"recordIds":["bad-id"],"name":"V1"}`},
+		{http.MethodPost, "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/draft:publish",
+			`{"revision":1,"previewHash":"` + strings.Repeat("a", 64) + `","createBaseline":{"description":"missing name"}}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_json"`) {
+			t.Fatalf("malformed request %s %s (%s) accepted: %d %s", tc.method, tc.path, tc.body, res.Code, res.Body)
+		}
+	}
+
+	// Valid CRUD + batch + draft publish with createBaseline.
+	postReq := httptest.NewRequest(http.MethodPost, base, strings.NewReader(`{"name":"基线 V1","description":"发布前快照"}`))
+	postReq.Header.Set("Content-Type", "application/json")
+	postRes := httptest.NewRecorder()
+	server.ServeHTTP(postRes, postReq)
+	if postRes.Code != http.StatusCreated || repo.created.Name != "基线 V1" {
+		t.Fatalf("create baseline failed: %d %s", postRes.Code, postRes.Body)
+	}
+
+	listRes := httptest.NewRecorder()
+	server.ServeHTTP(listRes, httptest.NewRequest(http.MethodGet, base, nil))
+	if listRes.Code != http.StatusOK || !strings.Contains(listRes.Body.String(), `"enabled":true`) {
+		t.Fatalf("list baselines failed: %d %s", listRes.Code, listRes.Body)
+	}
+
+	getRes := httptest.NewRecorder()
+	server.ServeHTTP(getRes, httptest.NewRequest(http.MethodGet, base+"/"+httpTestPeerRecordID, nil))
+	if getRes.Code != http.StatusOK || !strings.Contains(getRes.Body.String(), `"name":"V1"`) {
+		t.Fatalf("get baseline failed: %d %s", getRes.Code, getRes.Body)
+	}
+
+	patchReq := httptest.NewRequest(http.MethodPatch, base+"/"+httpTestPeerRecordID, strings.NewReader(`{"name":"基线 V2"}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchRes := httptest.NewRecorder()
+	server.ServeHTTP(patchRes, patchReq)
+	if patchRes.Code != http.StatusOK || repo.updated.Name == nil || *repo.updated.Name != "基线 V2" {
+		t.Fatalf("update baseline failed: %d %s", patchRes.Code, patchRes.Body)
+	}
+
+	delRes := httptest.NewRecorder()
+	server.ServeHTTP(delRes, httptest.NewRequest(http.MethodDelete, base+"/"+httpTestPeerRecordID, nil))
+	if delRes.Code != http.StatusNoContent || !repo.deleted {
+		t.Fatalf("delete baseline failed: %d %s", delRes.Code, delRes.Body)
+	}
+
+	batchReq := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/plan-baselines:batch-create",
+		strings.NewReader(`{"recordIds":["`+httpTestRecordID+`"],"name":"季度基线"}`))
+	batchReq.Header.Set("Content-Type", "application/json")
+	batchRes := httptest.NewRecorder()
+	server.ServeHTTP(batchRes, batchReq)
+	if batchRes.Code != http.StatusOK || len(repo.batchCreated.RecordIDs) != 1 {
+		t.Fatalf("batch create failed: %d %s", batchRes.Code, batchRes.Body)
+	}
+
+	pubReq := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan/draft:publish",
+		strings.NewReader(`{"revision":1,"previewHash":"`+strings.Repeat("a", 64)+`","createBaseline":{"name":"草稿基线"}}`))
+	pubReq.Header.Set("Content-Type", "application/json")
+	pubRes := httptest.NewRecorder()
+	server.ServeHTTP(pubRes, pubReq)
+	if pubRes.Code != http.StatusOK || repo.published.CreateBaseline == nil || repo.published.CreateBaseline.Name != "草稿基线" {
+		t.Fatalf("draft publish with createBaseline failed: %d %s", pubRes.Code, pubRes.Body)
+	}
+}
+
+func TestRecordPlanBaselineOpenAPI(t *testing.T) {
+	var doc struct {
+		Paths      map[string]map[string]any `yaml:"paths"`
+		Components struct {
+			Schemas map[string]any `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(contract.OpenAPI(), &doc); err != nil {
+		t.Fatalf("parse OpenAPI: %v", err)
+	}
+	for _, op := range []struct{ path, method string }{
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines", "get"},
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines", "post"},
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "get"},
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "patch"},
+		{"/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}", "delete"},
+		{"/open/v1/projects/{projectId}/plan-baselines:batch-create", "post"},
+	} {
+		if _, ok := doc.Paths[op.path][op.method]; !ok {
+			t.Errorf("missing OpenAPI operation %s %s", op.method, op.path)
+		}
+	}
+	for _, name := range []string{
+		"ProjectWorkItemBaselinePolicy", "CreateRecordPlanBaselineInput", "UpdateRecordPlanBaselineInput",
+		"BatchCreateRecordPlanBaselinesInput", "RecordPlanBaselineSummary", "RecordPlanBaselineList",
+		"RecordPlanBaselineRow", "RecordPlanBaseline", "BatchCreateRecordPlanBaselineItem", "BatchCreateRecordPlanBaselinesResult",
+	} {
+		if _, ok := doc.Components.Schemas[name]; !ok {
+			t.Errorf("missing OpenAPI schema %s", name)
+		}
+	}
+}

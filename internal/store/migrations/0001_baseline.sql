@@ -6212,3 +6212,28 @@ ALTER TABLE tenant_work_calendar_revisions
         OR (jsonb_typeof(settings -> 'holidayRegion'::text) = 'string'::text
             AND ((settings ->> 'holidayRegion'::text) COLLATE "C") ~ '^[A-Z]{2}(-[A-Z0-9]{1,10})?$')
     );
+
+CREATE TABLE record_plan_baselines (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    id uuid NOT NULL,
+    name text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    record_revision bigint NOT NULL CHECK (record_revision > 0),
+    rows jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    created_by_member_id text,
+    updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, record_id, id),
+    UNIQUE (tenant_id, project_id, id),
+    FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (created_by_member_id),
+    CONSTRAINT record_plan_baselines_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT record_plan_baselines_name_check CHECK (char_length(btrim(name)) >= 1 AND char_length(btrim(name)) <= 60),
+    CONSTRAINT record_plan_baselines_description_check CHECK (char_length(description) <= 500),
+    CONSTRAINT record_plan_baselines_rows_check CHECK (jsonb_typeof(rows) = 'array')
+);
+
+CREATE INDEX record_plan_baselines_by_record ON record_plan_baselines
+    (tenant_id, project_id, record_id, created_at DESC, id DESC);
