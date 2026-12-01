@@ -4,17 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/store"
 )
+
+// testSchemaIdentifier returns a quoted schema name that stays unique across
+// concurrent test processes sharing one database.
+func testSchemaIdentifier(prefix string) string {
+	return pgx.Identifier{prefix + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
+}
 
 func openProjectModelTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
@@ -31,7 +38,7 @@ func openProjectModelTestDBWithTracer(t *testing.T, ctx context.Context, tracer 
 	must(t, err)
 	admin := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { must(t, admin.Close()) })
-	schema := pgx.Identifier{fmt.Sprintf("ones_test_%d", time.Now().UnixNano())}.Sanitize()
+	schema := testSchemaIdentifier("ones_test_")
 	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	must(t, err)
 	t.Cleanup(func() {

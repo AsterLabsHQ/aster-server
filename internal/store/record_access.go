@@ -14,6 +14,8 @@ func recordVisibilitySQL(recordAlias, memberExpression, adminExpression string) 
 	return recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression, false)
 }
 
+// recordVisibilityAnyDeletionSQL applies the live read rules without a deletion
+// predicate, so callers can judge recycle-bin rows by the same access rules.
 func recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression string) string {
 	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, "visibility_type.read_group_ids")
 	return fmt.Sprintf(`(COALESCE((%[3]s), false) OR EXISTS (
@@ -28,20 +30,11 @@ func recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpressi
 }
 
 func recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression string, deleted bool) string {
-	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, "visibility_type.read_group_ids")
 	deletionPredicate := recordAlias + ".deleted_at IS NULL"
 	if deleted {
 		deletionPredicate = recordAlias + ".deleted_at IS NOT NULL"
 	}
-	return fmt.Sprintf(`(%[6]s AND (COALESCE((%[3]s), false) OR EXISTS (
-		SELECT 1 FROM entity_types visibility_type
-		WHERE (visibility_type.tenant_id, visibility_type.project_id, visibility_type.id)
-			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id)
-		AND (cardinality(visibility_type.read_group_ids) = 0 OR %[4]s)
-		AND (visibility_type.visibility = 'project' OR project_record_is_participant(
-			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[2]s)::text))
-		AND %[5]s)))`, recordAlias, memberExpression, adminExpression, groupGrant,
-		recordAudienceSQL(recordAlias, "visibility_type", memberExpression), deletionPredicate)
+	return "(" + deletionPredicate + " AND " + recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression) + ")"
 }
 
 func recordAudienceSQL(recordAlias, typeAlias, memberExpression string) string {

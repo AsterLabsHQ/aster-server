@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -26,7 +25,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	admin := stdlib.OpenDB(*cfg)
 	defer admin.Close()
-	schema := pgx.Identifier{fmt.Sprintf("ones_cfg_test_%d", time.Now().UnixNano())}.Sanitize()
+	schema := testSchemaIdentifier("ones_cfg_test_")
 	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	must(t, err)
 	defer func() {

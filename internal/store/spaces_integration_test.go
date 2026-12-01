@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -28,7 +27,7 @@ func openUnmigratedSpacesTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	must(t, err)
 	admin := stdlib.OpenDB(*config)
 	t.Cleanup(func() { must(t, admin.Close()) })
-	schema := pgx.Identifier{fmt.Sprintf("ones_spaces_test_%d", time.Now().UnixNano())}.Sanitize()
+	schema := testSchemaIdentifier("ones_spaces_test_")
 	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	must(t, err)
 	t.Cleanup(func() {
