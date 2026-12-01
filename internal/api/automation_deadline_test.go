@@ -27,6 +27,9 @@ func (s *deadlineAutomationTestStore) PutAutomationRule(_ context.Context, _ sto
 }
 
 func (s *deadlineAutomationTestStore) PreviewAutomationRule(_ context.Context, _ store.Principal, _, _ string, input store.AutomationPreviewInput) (store.AutomationPreview, error) {
+	if s.previewResult.ActionKind != automationSendMetricDigest && input.EventID == "" && input.RecordID == "" {
+		return store.AutomationPreview{}, &store.Error{Code: "invalid_automation_preview_selector", Status: http.StatusBadRequest}
+	}
 	s.preview = input
 	return s.previewResult, nil
 }

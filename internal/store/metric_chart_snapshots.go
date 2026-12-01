@@ -130,7 +130,7 @@ func (s *Store) MetricChartSnapshot(ctx context.Context, actor Principal, snapsh
 	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, snapshot.Scope.Ref, false)
 	if err != nil {
 		var domain *Error
-		if errors.As(err, &domain) && domain.Status == 404 {
+		if errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404) {
 			return MetricChartSnapshot{}, metricChartSnapshotNotFound()
 		}
 		return MetricChartSnapshot{}, err
@@ -147,10 +147,14 @@ func queryLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, actor Principal,
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}
+	return readLatestMetricSnapshot(ctx, tx, actor.TenantID, chart)
+}
+
+func readLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, tenantID string, chart metricSnapshotChart) (MetricChartSnapshot, error) {
 	if chart.sourceError != nil {
 		return MetricChartSnapshot{}, chart.sourceError
 	}
-	snapshot, err := latestMetricSnapshot(ctx, tx, actor.TenantID, chart.scope)
+	snapshot, err := latestMetricSnapshot(ctx, tx, tenantID, chart.scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricChartSnapshot{}, metricChartSnapshotMissing()
 	}
@@ -160,7 +164,7 @@ func queryLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, actor Principal,
 	if snapshot.QueryScope != chart.queryScope {
 		return MetricChartSnapshot{}, metricChartSnapshotMissing()
 	}
-	available, err := chart.verifyPublicSnapshot(ctx, tx, actor.TenantID, snapshot)
+	available, err := chart.verifyPublicSnapshot(ctx, tx, tenantID, snapshot)
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}

@@ -110,6 +110,14 @@ func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boar
 	if err != nil {
 		return MetricBoardChartResult{}, err
 	}
+	result, err := evaluateMetricBoardChart(ctx, tx, actor, board, chart)
+	if err != nil {
+		return MetricBoardChartResult{}, err
+	}
+	return result, tx.Commit()
+}
+
+func evaluateMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart) (MetricBoardChartResult, error) {
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartBoardOwner, BoardID: board.ID, ChartID: chart.ID})
 		if err != nil {
@@ -117,7 +125,7 @@ func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boar
 		}
 		return MetricBoardChartResult{BoardRevision: board.Revision, ChartRevision: chart.Revision,
 			SourceRevision: recordQueryChecksum([]byte(snapshot.ID)), Buckets: snapshot.Result.Buckets,
-			Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, tx.Commit()
+			Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, nil
 	}
 	plan, display, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, true)
 	if err != nil {
@@ -135,7 +143,7 @@ func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boar
 		return MetricBoardChartResult{}, err
 	}
 	return MetricBoardChartResult{BoardRevision: board.Revision, ChartRevision: chart.Revision, Buckets: result.Buckets,
-		SourceRevision: sourceRevision, Pivot: result.Pivot, PermissionFiltered: result.PermissionFiltered}, tx.Commit()
+		SourceRevision: sourceRevision, Pivot: result.Pivot, PermissionFiltered: result.PermissionFiltered}, nil
 }
 
 func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, boardID, chartID string,

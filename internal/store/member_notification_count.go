@@ -5,13 +5,13 @@ import (
 	"database/sql"
 )
 
-const memberNotificationFilter = ` AND ($3::text='' OR r.project_id=$3)
+const memberNotificationFilter = ` AND ($3::text='' OR notification_project.id=$3)
 	AND ($4::text='' OR notification.kind=$4)`
 
 // ValidMemberNotificationKind reports whether the inbox can filter on a kind.
 func ValidMemberNotificationKind(kind string) bool {
 	switch kind {
-	case "space_access_review", "space_access_result", "automation_work_item", followerNotificationKind, commentMentionNotificationKind:
+	case "space_access_review", "space_access_result", "automation_work_item", followerNotificationKind, commentMentionNotificationKind, metricDigestNotificationKind:
 		return true
 	default:
 		return false

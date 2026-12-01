@@ -90,11 +90,15 @@ func (s service) exportRecords(ctx kratoshttp.Context, actor store.Principal) er
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
+	return writeCSVAttachment(ctx, result, "work-items.csv", "X-Exported-Records")
+}
+
+func writeCSVAttachment(ctx kratoshttp.Context, result store.RecordExportResult, filename, countHeader string) error {
 	headers := ctx.Response().Header()
-	headers.Set("Content-Disposition", `attachment; filename="work-items.csv"`)
+	headers.Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
-	headers.Set("X-Exported-Records", strconv.Itoa(result.Count))
+	headers.Set(countHeader, strconv.Itoa(result.Count))
 	return ctx.Blob(http.StatusOK, "text/csv; charset=utf-8", result.CSV)
 }
 

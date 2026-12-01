@@ -161,6 +161,9 @@ func findMetricBoard(ctx context.Context, tx *sql.Tx, actor Principal, id string
 		return MetricBoard{}, err
 	}
 	if actor.IsApplication() && scope.ProjectID == "" {
+		if actor.metricDigest != nil {
+			return findMetricDigestSpaceBoard(ctx, tx, actor, id, scope.SpaceID)
+		}
 		return MetricBoard{}, metricBoardMissing()
 	}
 	scope, role, err := resolveMetricBoardScope(ctx, tx, actor, scope, write)

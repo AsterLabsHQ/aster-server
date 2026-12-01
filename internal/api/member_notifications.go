@@ -24,6 +24,17 @@ func (s service) memberNotifications(ctx kratoshttp.Context, actor store.Princip
 	return ctx.JSON(http.StatusOK, page)
 }
 
+func (s service) memberMetricDigest(ctx kratoshttp.Context, actor store.Principal) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "metric digest reads do not accept query parameters")
+	}
+	content, err := s.storage.MemberMetricDigest(ctx, actor, ctx.Vars().Get("notificationId"))
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, content)
+}
+
 func readMemberNotificationQuery(ctx kratoshttp.Context) (store.MemberNotificationQuery, bool) {
 	var query store.MemberNotificationQuery
 	values, ok := readMemberNotificationFilters(ctx, "projectId", "kind", "limit", "cursor", "unreadOnly")

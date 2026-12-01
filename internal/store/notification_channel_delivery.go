@@ -53,13 +53,29 @@ func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess
 	return err
 }
 
+func enqueueChannelMetricDigest(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, runID string) error {
+	reference, err := requireProjectNotificationChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID, true)
+	if err != nil {
+		return err
+	}
+	id, err := newSystemID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO notification_channel_deliveries
+		(tenant_id,project_id,run_id,space_id,channel_id,channel_kind,channel_generation,id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id,project_id,run_id) DO NOTHING`,
+		rule.TenantID, rule.ProjectID, runID, reference.spaceID, rule.Action.ChannelID, reference.kind, reference.generation, id)
+	return err
+}
+
 type notificationChannelDeliveryLease struct {
 	notificationChannelScope
-	id, projectID, recordID, runID string
-	token, kind, status            string
-	generation                     int64
-	attemptCount                   int
-	deadline, expiresAt            time.Time
+	id, projectID, recordID, runID  string
+	token, kind, status, originKind string
+	generation                      int64
+	attemptCount                    int
+	deadline, expiresAt             time.Time
 }
 
 const notificationChannelLeaseEligibleSQL = `status IN ('pending','retrying','leased')
@@ -90,11 +106,11 @@ func (s *Store) leaseNotificationChannelDelivery(ctx context.Context) (notificat
 		failure_reason=due.terminal_reason,
 		finished_at=CASE WHEN due.terminal_reason IS NOT NULL THEN statement_timestamp() END
 	FROM due WHERE (d.tenant_id,d.id)=(due.tenant_id,due.id)
-	RETURNING d.tenant_id,d.space_id,d.channel_id,d.channel_kind,d.channel_generation,d.id,d.project_id,d.record_id,d.run_id,
-		d.status,d.attempt_count,d.deadline_at,COALESCE(d.lease_expires_at,statement_timestamp())`,
+	RETURNING d.tenant_id,d.space_id,d.channel_id,d.channel_kind,d.channel_generation,d.id,d.project_id,COALESCE(d.record_id::text,''),d.run_id,
+		d.origin_kind,d.status,d.attempt_count,d.deadline_at,COALESCE(d.lease_expires_at,statement_timestamp())`,
 		token, int(WebhookLeaseDuration/time.Second), maxNotificationChannelAttempts).
 		Scan(&job.tenantID, &job.spaceID, &job.channelID, &job.kind, &job.generation, &job.id, &job.projectID, &job.recordID,
-			&job.runID, &job.status, &job.attemptCount, &job.deadline, &job.expiresAt)
+			&job.runID, &job.originKind, &job.status, &job.attemptCount, &job.deadline, &job.expiresAt)
 	return job, err
 }
 
@@ -171,7 +187,25 @@ type notificationChannelDispatch struct {
 }
 
 func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job notificationChannelDeliveryLease) (*notificationChannelDispatch, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	if job.originKind != metricDigestNotificationKind {
+		return s.prepareNotificationChannelDeliveryOnce(ctx, job, nil)
+	}
+	// All digest sections share one authorization and data snapshot. Retry
+	// serialization conflicts under the same lease, before contacting the sender.
+	options := &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
+	for attempts := 1; ; attempts++ {
+		dispatch, err := s.prepareNotificationChannelDeliveryOnce(ctx, job, options)
+		var postgresErr interface{ SQLState() string }
+		if attempts == 3 || !errors.As(err, &postgresErr) || postgresErr.SQLState() != "40001" {
+			return dispatch, err
+		}
+	}
+}
+
+func (s *Store) prepareNotificationChannelDeliveryOnce(ctx context.Context, job notificationChannelDeliveryLease,
+	options *sql.TxOptions,
+) (*notificationChannelDispatch, error) {
+	tx, err := s.db.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +231,7 @@ func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job noti
 	case !credentials.enabled || credentials.generation != job.generation || credentials.kind != job.kind:
 		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "channel_changed", 0, nil)
 	}
-	template, authorized, err := loadNotificationDeliveryAuthority(ctx, tx, job)
+	delivery, authorized, err := loadNotificationDeliveryAuthority(ctx, tx, job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -211,8 +245,7 @@ func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job noti
 	if failure != "" {
 		return nil, finishNotificationChannelDelivery(ctx, tx, job, "failed", failure, 0, nil)
 	}
-	link := notificationWorkItemURL(s.channels.workItemURL, job.projectID, job.recordID)
-	content, err := renderChannelNotification(ctx, tx, job.tenantID, job.projectID, job.recordID, job.runID, template, link)
+	content, err := s.renderNotificationChannelDelivery(ctx, tx, job, delivery)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, finishNotificationChannelDelivery(ctx, tx, job, "canceled", "authorization_revoked", 0, nil)
 	}
@@ -242,31 +275,57 @@ func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job noti
 	}, nil
 }
 
-func loadNotificationDeliveryAuthority(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease) (NotificationTemplate, bool, error) {
-	var template NotificationTemplate
-	var raw []byte
-	var installationID string
+type notificationChannelDeliveryData struct {
+	raw          []byte
+	title        string
+	scheduledFor sql.NullTime
+	principal    Principal
+}
+
+func loadNotificationDeliveryAuthority(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease) (notificationChannelDeliveryData, bool, error) {
+	var data notificationChannelDeliveryData
+	var installationID, publisherID string
 	var authorizationID int64
-	err := tx.QueryRowContext(ctx, `SELECT d.notification_template, rule.installation_id, rule.authorization_id
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(d.notification_template,rule.action),rule.name,run.scheduled_for,
+		rule.installation_id,rule.authorization_id,rule.created_by_member_id
 		FROM notification_channel_deliveries d
 		JOIN automation_runs run ON (run.tenant_id,run.project_id,run.id)=(d.tenant_id,d.project_id,d.run_id)
 		JOIN automation_rule_revisions rule ON (rule.tenant_id,rule.project_id,rule.rule_id,rule.revision)=
 			(run.tenant_id,run.project_id,run.rule_id,run.rule_revision)
 		WHERE (d.tenant_id,d.id,d.lease_token)=($1,$2,$3) AND d.status='leased'
 			AND d.lease_expires_at>clock_timestamp() AND run.status='succeeded' FOR UPDATE OF d`,
-		job.tenantID, job.id, job.token).Scan(&raw, &installationID, &authorizationID)
+		job.tenantID, job.id, job.token).Scan(&data.raw, &data.title, &data.scheduledFor, &installationID, &authorizationID, &publisherID)
 	if err != nil {
-		return template, false, err
+		return data, false, err
 	}
-	_, err = readAutomationGrant(ctx, tx, job.tenantID, job.projectID, installationID, authorizationID, true)
+	if job.originKind == metricDigestNotificationKind {
+		data.principal, err = loadMetricDigestChannelPrincipal(ctx, tx, job.tenantID, job.projectID, job.spaceID, installationID, publisherID, authorizationID)
+	} else {
+		_, err = readAutomationGrant(ctx, tx, job.tenantID, job.projectID, installationID, authorizationID, true)
+	}
 	if automationDomainCode(err) == "automation_authority_unavailable" {
-		return template, false, nil
+		return data, false, nil
 	}
-	if err != nil {
-		return template, false, err
+	return data, err == nil, err
+}
+
+func (s *Store) renderNotificationChannelDelivery(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease,
+	data notificationChannelDeliveryData,
+) (NotificationContent, error) {
+	if job.originKind == metricDigestNotificationKind {
+		var action AutomationAction
+		if err := json.Unmarshal(data.raw, &action); err != nil {
+			return NotificationContent{}, err
+		}
+		return renderMetricDigest(ctx, tx, data.principal, data.title, action.Charts, data.scheduledFor.Time,
+			notificationMetricDigestBaseURL(s.channels.workItemURL))
 	}
-	err = json.Unmarshal(raw, &template)
-	return template, err == nil, err
+	var template NotificationTemplate
+	if err := json.Unmarshal(data.raw, &template); err != nil {
+		return NotificationContent{}, err
+	}
+	link := notificationWorkItemURL(s.channels.workItemURL, job.projectID, job.recordID)
+	return renderChannelNotification(ctx, tx, job.tenantID, job.projectID, job.recordID, job.runID, template, link)
 }
 
 func (s *Store) notificationDeliveryEndpoint(job notificationChannelDeliveryLease,

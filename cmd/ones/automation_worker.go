@@ -32,6 +32,9 @@ func runAutomation(data *store.Store) error {
 		{"collection", func(attempt context.Context) (bool, error) {
 			return data.RunNextAutomationCollection(attempt, time.Now())
 		}},
+		{"metric_digest", func(attempt context.Context) (bool, error) {
+			return data.RunNextMetricDigestAutomation(attempt, time.Now())
+		}},
 	}
 	for ctx.Err() == nil {
 		progressed, failed := false, false

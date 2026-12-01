@@ -46,11 +46,12 @@ type MemberNotificationPage struct {
 }
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
-	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(r.project_id,''),
+	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(notification_project.id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
-	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL`
+	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
+	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,'')`
 
 const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_space_access_notifications access
@@ -62,8 +63,15 @@ const memberNotificationFrom = ` FROM member_notifications notification
 		ON (automation.tenant_id,automation.notification_id,automation.recipient_member_id,automation.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 		AND automation.run_id=notification.latest_source_id
+	LEFT JOIN member_metric_digest_notifications digest
+		ON (digest.tenant_id,digest.notification_id,digest.recipient_member_id,digest.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN automation_runs run
-		ON (run.tenant_id,run.project_id,run.id)=(automation.tenant_id,automation.project_id,automation.run_id)
+		ON (run.tenant_id,run.project_id,run.id)=(notification.tenant_id,
+			COALESCE(automation.project_id,digest.project_id),COALESCE(automation.run_id,digest.run_id))
+	LEFT JOIN automation_rule_revisions rule_revision
+		ON (rule_revision.tenant_id,rule_revision.project_id,rule_revision.rule_id,rule_revision.revision)=
+			(run.tenant_id,run.project_id,run.rule_id,run.rule_revision)
 	LEFT JOIN member_follower_notifications followed
 		ON (followed.tenant_id,followed.notification_id,followed.recipient_member_id,followed.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
@@ -78,9 +86,9 @@ const memberNotificationFrom = ` FROM member_notifications notification
 		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id),
 			COALESCE(run.source_record_id,followed.record_id,mention.record_id))
 	LEFT JOIN active_projects notification_project
-		ON (notification_project.tenant_id,notification_project.id)=(r.tenant_id,r.project_id)
+		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id))
 	LEFT JOIN project_members recipient
-		ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=(r.tenant_id,r.project_id,notification.recipient_member_id)`
+		ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=(notification_project.tenant_id,notification_project.id,notification.recipient_member_id)`
 
 // The typed row establishes the original recipient. Review access also uses
 // the same active configuration and effective membership as request review.
@@ -97,21 +105,22 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 			WHERE (approver.tenant_id,approver.space_id,approver.member_id)=
 				(access.tenant_id,access.space_id,notification.recipient_member_id)))
 		OR (notification_project.id IS NOT NULL AND recipient.member_id IS NOT NULL AND (
-			((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
+			(notification.kind='metric_digest' AND run.status='succeeded')
+			OR (((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
 				OR notification.kind='followed_work_item'
 				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL))
-			AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `
+				AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `)
 			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
 				AND ` + recordVisibilityForDeletionSQL("r", "recipient.member_id", "recipient.role='admin'", true) + `))))`
 
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
-	var commentID, mentionedRecordTitle string
+	var commentID, mentionedRecordTitle, digestTitle string
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
-		&commentID, &mentionedRecordTitle, &archived)
+		&commentID, &mentionedRecordTitle, &archived, &digestTitle)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.LatestAt = item.LatestAt.UTC()
@@ -121,6 +130,9 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 		}
 		if item.Kind == commentMentionNotificationKind {
 			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, mentionedRecordTitle, archived)
+		}
+		if item.Kind == metricDigestNotificationKind {
+			item.Content = &NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
 		}
 	}
 	return item, err
@@ -271,7 +283,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 	scopes.projects, err = queryRows(ctx, tx, scanMemberNotificationScopeID, `SELECT project.id FROM projects project
 		WHERE project.tenant_id=$1 AND ($4::text='' OR project.id=$4) AND project_scope_is_active(project.tenant_id,project.id)
 		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
-			AND r.project_id=project.id AND `+memberNotificationWriteSelection+`)
+			AND notification_project.id=project.id AND `+memberNotificationWriteSelection+`)
 		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, actor.TenantID, actor.MemberID, notificationID, projectID)
 	if err != nil {
 		return scopes, err
@@ -307,7 +319,7 @@ func scanMemberNotificationScopeID(row scanner) (string, error) {
 	return id, err
 }
 
-const memberNotificationScopeLocks = `(notification.kind NOT IN ('automation_work_item','followed_work_item','comment_mention') OR r.project_id=ANY($4::text[]))
+const memberNotificationScopeLocks = `(notification_project.id IS NULL OR notification_project.id=ANY($4::text[]))
 	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
 
 func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor Principal, notificationID, projectID string,
@@ -315,7 +327,7 @@ func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor P
 ) (int64, error) {
 	result, err := tx.ExecContext(ctx, `WITH target AS MATERIALIZED (
 		SELECT notification.id`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
-			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR r.project_id=$6)
+			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR notification_project.id=$6)
 			AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
 		ORDER BY notification.id COLLATE "C" FOR UPDATE OF notification
 	) UPDATE member_notifications notification SET read_at=clock_timestamp() FROM target

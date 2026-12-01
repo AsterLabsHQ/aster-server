@@ -19,16 +19,18 @@ const (
 	automationDwellStatus              = "status"
 	automationDwellNode                = "node"
 	automationCollectionEventType      = "automation.collection_scheduled"
+	automationRecurringScheduledEvent  = "automation.recurring_scheduled"
 	automationCollectionDay            = "day"
 	automationCollectionWeek           = "week"
 	automationCollectionMonth          = "month"
 	automationTransitionStatus         = "transition_status"
 	automationSendChannelMessage       = "send_channel_message"
+	automationSendMetricDigest         = "send_metric_digest"
 )
 
 type AutomationTrigger struct {
 	EventType  string                        `json:"eventType"`
-	TypeID     string                        `json:"typeId"`
+	TypeID     string                        `json:"typeId,omitempty"`
 	FieldID    string                        `json:"fieldId,omitempty"`
 	StatusID   string                        `json:"statusId,omitempty"`
 	NodeID     string                        `json:"nodeId,omitempty"`
@@ -37,6 +39,7 @@ type AutomationTrigger struct {
 	Deadline   *AutomationDeadline           `json:"deadline,omitempty"`
 	Dwell      *AutomationDwell              `json:"dwell,omitempty"`
 	Collection *AutomationCollectionSchedule `json:"collection,omitempty"`
+	Schedule   *AutomationSchedule           `json:"schedule,omitempty"`
 }
 
 type AutomationDeadline struct {
@@ -69,9 +72,20 @@ type AutomationCollectionSchedule struct {
 	Filters   []AutomationCollectionFilter `json:"filters,omitempty"`
 }
 
+type AutomationSchedule struct {
+	Frequency string `json:"frequency"`
+	Every     int    `json:"every"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate,omitempty"`
+	LocalTime string `json:"localTime"`
+	TimeZone  string `json:"timeZone"`
+	Weekday   int    `json:"weekday,omitempty"`
+	MonthDay  int    `json:"monthDay,omitempty"`
+}
+
 func isAutomationScheduledTrigger(trigger AutomationTrigger) bool {
 	return trigger.EventType == automationDeadlineEventType || trigger.EventType == automationDwellEventType ||
-		trigger.EventType == automationCollectionEventType
+		trigger.EventType == automationCollectionEventType || trigger.EventType == automationRecurringScheduledEvent
 }
 
 func (trigger *AutomationTrigger) normalizeSelectors() {
@@ -106,6 +120,8 @@ type AutomationAction struct {
 	Recipients           []AutomationNotificationRecipient `json:"recipients,omitempty"`
 	NotificationTemplate *NotificationTemplate             `json:"notificationTemplate,omitempty"`
 	ChannelID            string                            `json:"channelId,omitempty"`
+	Charts               []MetricChartRef                  `json:"charts,omitempty"`
+	MemberIDs            []string                          `json:"memberIds,omitempty"`
 }
 
 func (action *AutomationAction) normalize() {
@@ -114,6 +130,9 @@ func (action *AutomationAction) normalize() {
 		action.Title = strings.TrimSpace(action.Title)
 	case automationSendNotification, automationSendChannelMessage:
 		action.NotificationTemplate = action.NotificationTemplate.normalized()
+	case automationSendMetricDigest:
+		action.MemberIDs = slices.Clone(action.MemberIDs)
+		slices.Sort(action.MemberIDs)
 	}
 }
 
@@ -150,6 +169,8 @@ type automationRuleRevision struct {
 	RecurrenceActiveSince sql.NullTime  `json:"-"`
 	CollectionGeneration  sql.NullInt64 `json:"-"`
 	CollectionActiveSince sql.NullTime  `json:"-"`
+	ScheduleGeneration    sql.NullInt64 `json:"-"`
+	ScheduleActiveSince   sql.NullTime  `json:"-"`
 }
 
 func invalidAutomationDefinition(message string) error {
@@ -170,6 +191,9 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction, executing bool) error {
 	if err := validateAutomationTriggerShape(trigger, conditions, action); err != nil {
 		return err
+	}
+	if trigger.EventType == automationRecurringScheduledEvent {
+		return nil
 	}
 	types, err := loadProjectTypes(ctx, tx, tenantID, projectID)
 	if err != nil {
@@ -201,6 +225,12 @@ func validateAutomationDefinitionFor(ctx context.Context, tx *sql.Tx, tenantID, 
 }
 
 func validateAutomationTriggerShape(trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
+	if trigger.EventType == automationRecurringScheduledEvent || action.Kind == automationSendMetricDigest {
+		return validateMetricDigestAutomation(trigger, conditions, action)
+	}
+	if trigger.Schedule != nil || action.Charts != nil || action.MemberIDs != nil {
+		return invalidAutomationDefinition("定时循环、度量图表和直接收件人仅用于度量摘要")
+	}
 	if trigger.Dwell != nil && trigger.EventType != automationDwellEventType {
 		return invalidAutomationDefinition("只有停留时长触发器可以配置停留条件")
 	}
@@ -255,8 +285,8 @@ func validateAutomationCollectionTrigger(trigger AutomationTrigger, conditions [
 		return invalidAutomationDefinition("定时集合触发器使用工作项类型和条件筛选，不使用事件或工作流选择器")
 	}
 	schedule := trigger.Collection
-	if schedule == nil || schedule.Every < 1 || schedule.Every > 365 {
-		return invalidAutomationDefinition("定时集合的执行间隔须为 1 至 365 个周期")
+	if schedule == nil {
+		return invalidAutomationDefinition("定时集合须设置执行时间表")
 	}
 	filterCount := len(conditions) + len(schedule.Filters)
 	if filterCount < 1 || filterCount > 20 {
@@ -264,6 +294,16 @@ func validateAutomationCollectionTrigger(trigger AutomationTrigger, conditions [
 	}
 	if err := validateAutomationCollectionFilters(schedule.Filters); err != nil {
 		return err
+	}
+	return validateAutomationSchedule(AutomationSchedule{
+		Frequency: schedule.Frequency, Every: schedule.Every, StartDate: schedule.StartDate, EndDate: schedule.EndDate,
+		LocalTime: schedule.LocalTime, TimeZone: schedule.TimeZone, Weekday: schedule.Weekday, MonthDay: schedule.MonthDay,
+	})
+}
+
+func validateAutomationSchedule(schedule AutomationSchedule) error {
+	if schedule.Every < 1 || schedule.Every > 365 {
+		return invalidAutomationDefinition("定时循环的执行间隔须为 1 至 365 个周期")
 	}
 	if schedule.StartDate == "" || !validScheduleDate(schedule.StartDate) ||
 		(schedule.EndDate != "" && (!validScheduleDate(schedule.EndDate) || schedule.EndDate < schedule.StartDate)) {

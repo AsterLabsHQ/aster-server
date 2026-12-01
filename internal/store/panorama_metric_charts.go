@@ -73,12 +73,20 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
+	result, err := evaluatePanoramaMetricChart(ctx, tx, actor, view, chart)
+	if err != nil {
+		return PanoramaMetricResult{}, err
+	}
+	return result, tx.Commit()
+}
+
+func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart) (PanoramaMetricResult, error) {
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartPanoramaViewOwner, ViewID: view.ID, ChartID: chart.ID})
 		if err != nil {
 			return PanoramaMetricResult{}, err
 		}
-		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), tx.Commit()
+		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), nil
 	}
 	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
 	if err != nil {
@@ -92,7 +100,7 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}
 	result.ChartRevision = chart.Revision
-	return result, tx.Commit()
+	return result, nil
 }
 
 // A directly addressed shared view may expose saved charts to an application

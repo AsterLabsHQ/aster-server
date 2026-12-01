@@ -29,11 +29,13 @@ type NotificationTemplateField struct {
 }
 
 type NotificationContent struct {
-	Title      string                     `json:"title"`
-	Paragraphs []string                   `json:"paragraphs,omitempty"`
-	Fields     []NotificationContentField `json:"fields,omitempty"`
-	Link       *NotificationLink          `json:"link,omitempty"`
-	Actions    []NotificationAction       `json:"actions,omitempty"`
+	Title        string                     `json:"title"`
+	Paragraphs   []string                   `json:"paragraphs,omitempty"`
+	Fields       []NotificationContentField `json:"fields,omitempty"`
+	Link         *NotificationLink          `json:"link,omitempty"`
+	Actions      []NotificationAction       `json:"actions,omitempty"`
+	MetricDigest *MetricDigestContent       `json:"metricDigest,omitempty"`
+	DigestURL    string                     `json:"digestUrl,omitempty"`
 }
 
 type NotificationContentField struct {

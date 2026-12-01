@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -45,6 +46,36 @@ func (c *Client) SendFeishu(ctx context.Context, endpoint string, secret []byte,
 		content = append(content, []feishuPostElement{{Tag: "text", Text: line}})
 	}
 	content = append(content, []feishuPostElement{{Tag: "a", Text: "查看工作项", Href: workItemURL}})
+	return c.sendFeishuPost(ctx, endpoint, secret, title, content)
+}
+
+type FeishuNotificationSection struct {
+	Title string
+	Text  string
+	URL   string
+}
+
+// SendFeishuDigest renders chart summaries and individual links as rich-text elements.
+func (c *Client) SendFeishuDigest(ctx context.Context, endpoint string, secret []byte, title string,
+	sections []FeishuNotificationSection,
+) (int, time.Duration, error) {
+	content := make([][]feishuPostElement, 0, 2*len(sections))
+	for _, section := range sections {
+		row := []feishuPostElement{{Tag: "text", Text: section.Title}}
+		if section.URL != "" {
+			row = append(row, feishuPostElement{Tag: "a", Text: "查看图表", Href: section.URL})
+		}
+		content = append(content, row)
+		if section.Text != "" {
+			content = append(content, []feishuPostElement{{Tag: "text", Text: section.Text}})
+		}
+	}
+	return c.sendFeishuPost(ctx, endpoint, secret, title, content)
+}
+
+func (c *Client) sendFeishuPost(ctx context.Context, endpoint string, secret []byte, title string,
+	content [][]feishuPostElement,
+) (int, time.Duration, error) {
 	message := feishuPostMessage{
 		MessageType: "post",
 		Content: map[string]map[string]feishuPostLocale{
@@ -56,15 +87,17 @@ func (c *Client) SendFeishu(ctx context.Context, endpoint string, secret []byte,
 		mac := hmac.New(sha256.New, []byte(message.Timestamp+"\n"+string(secret)))
 		message.Sign = base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	}
-	payload, err := json.Marshal(message)
-	if err != nil {
+	var payload bytes.Buffer
+	encoder := json.NewEncoder(&payload)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(message); err != nil {
 		return 0, 0, err
 	}
 	const maxBotRequest = 20 * 1024
-	if len(payload) > maxBotRequest {
+	if payload.Len() > maxBotRequest {
 		return 0, 0, ErrProviderRejected
 	}
-	response, err := c.postJSON(ctx, endpoint, payload, nil)
+	response, err := c.postJSON(ctx, endpoint, payload.Bytes(), nil)
 	if err != nil {
 		return 0, 0, err
 	}

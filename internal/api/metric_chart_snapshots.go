@@ -12,7 +12,7 @@ import (
 
 const metricChartSnapshotsPath = "/open/v1/metric-chart-snapshots"
 
-type metricChartSnapshotHistoryInput struct {
+type metricChartReferenceInput struct {
 	Chart store.MetricChartRef `json:"chart"`
 }
 
@@ -21,7 +21,7 @@ func (s service) refreshMetricChartSnapshot(ctx kratoshttp.Context, actor store.
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send the chart and revision in the JSON body")
 	}
 	input, ok := readJSONWithValidator[store.MetricChartSnapshotRefreshInput](ctx, maxJSONBody, func(raw []byte) error {
-		return validateMetricChartSnapshotInput(raw, true)
+		return validateMetricChartReferenceInputJSON(raw, true)
 	})
 	if !ok {
 		return nil
@@ -38,8 +38,8 @@ func (s service) metricChartSnapshotHistory(ctx kratoshttp.Context, actor store.
 	if ctx.Request().URL.RawQuery != "" {
 		return writeError(ctx, http.StatusBadRequest, "invalid_query", "send the chart in the JSON body")
 	}
-	input, ok := readJSONWithValidator[metricChartSnapshotHistoryInput](ctx, maxJSONBody, func(raw []byte) error {
-		return validateMetricChartSnapshotInput(raw, false)
+	input, ok := readJSONWithValidator[metricChartReferenceInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateMetricChartReferenceInputJSON(raw, false)
 	})
 	if !ok {
 		return nil
@@ -65,9 +65,9 @@ func (s service) metricChartSnapshot(ctx kratoshttp.Context, actor store.Princip
 	return ctx.JSON(http.StatusOK, snapshot)
 }
 
-func validateMetricChartSnapshotInput(raw []byte, refresh bool) error {
+func validateMetricChartReferenceInputJSON(raw []byte, requireRevision bool) error {
 	properties := []string{"chart"}
-	if refresh {
+	if requireRevision {
 		properties = append(properties, "chartRevision")
 	}
 	if err := validateObjectProperties(raw, properties...); err != nil {
@@ -80,37 +80,38 @@ func validateMetricChartSnapshotInput(raw []byte, refresh bool) error {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
-	if refresh && input.ChartRevision < 1 {
+	if requireRevision && input.ChartRevision < 1 {
 		return errors.New("supply the current chart revision")
 	}
-	return validateMetricChartRefJSON(input.Chart)
+	_, err := decodeMetricChartRefJSON(input.Chart)
+	return err
 }
 
-func validateMetricChartRefJSON(raw json.RawMessage) error {
+func decodeMetricChartRefJSON(raw json.RawMessage) (store.MetricChartRef, error) {
 	var ref store.MetricChartRef
 	if err := json.Unmarshal(raw, &ref); err != nil {
-		return err
+		return ref, err
 	}
 	if !store.ValidMetricChartID(ref.ChartID) {
-		return errors.New("supply a valid chart ID")
+		return ref, errors.New("supply a valid chart ID")
 	}
 	switch ref.Kind {
 	case "panorama_view":
 		if validIdentifier(ref.ViewID) {
-			return validateObjectProperties(raw, "kind", "chartId", "viewId")
+			return ref, validateObjectProperties(raw, "kind", "chartId", "viewId")
 		}
 	case "project_view":
 		if validIdentifier(ref.ProjectID) && validIdentifier(ref.ViewID) {
-			return validateObjectProperties(raw, "kind", "chartId", "projectId", "viewId")
+			return ref, validateObjectProperties(raw, "kind", "chartId", "projectId", "viewId")
 		}
 	case "metric_board":
 		if store.ValidMetricBoardID(ref.BoardID) {
-			return validateObjectProperties(raw, "kind", "chartId", "boardId")
+			return ref, validateObjectProperties(raw, "kind", "chartId", "boardId")
 		}
 	case "work_item_type_detail":
 		if validIdentifier(ref.ProjectID) && store.ValidWorkItemID(ref.RecordID) {
-			return validateObjectProperties(raw, "kind", "chartId", "projectId", "recordId")
+			return ref, validateObjectProperties(raw, "kind", "chartId", "projectId", "recordId")
 		}
 	}
-	return errors.New("supply the owner identifiers for the chart kind")
+	return ref, errors.New("supply the owner identifiers for the chart kind")
 }

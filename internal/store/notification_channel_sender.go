@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"ones.local/backend/internal/webhook"
 )
@@ -30,7 +32,8 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 		if len(secret) == 0 {
 			return WebhookDeliveryResult{FailureReason: "signing_unavailable"}
 		}
-		message := NotificationContent{Title: content.Title, Paragraphs: content.Paragraphs, Fields: content.Fields}
+		message := NotificationContent{Title: content.Title, Paragraphs: content.Paragraphs, Fields: content.Fields,
+			MetricDigest: content.MetricDigest}
 		if content.Link != nil {
 			message.Link = &NotificationLink{
 				ProjectID: content.Link.ProjectID, WorkItemID: content.Link.WorkItemID, URL: content.Link.URL,
@@ -43,6 +46,11 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 		}
 		status, delay, err = sender.client.Send(ctx, endpoint, deliveryID, secret, payload)
 	case notificationChannelFeishu:
+		if content.MetricDigest != nil {
+			title := feishuMetricDigestText(content.Title, 160)
+			status, delay, err = sender.client.SendFeishuDigest(ctx, endpoint, secret, title, feishuMetricDigestSections(content.MetricDigest))
+			break
+		}
 		if content.Link == nil || content.Link.URL == "" {
 			return WebhookDeliveryResult{FailureReason: "delivery_error"}
 		}
@@ -71,4 +79,50 @@ func (sender notificationChannelSender) SendNotificationChannel(ctx context.Cont
 		}
 	}
 	return result
+}
+
+func feishuMetricDigestSections(digest *MetricDigestContent) []webhook.FeishuNotificationSection {
+	sections := make([]webhook.FeishuNotificationSection, 0, len(digest.Charts))
+	for _, chart := range digest.Charts {
+		line := webhook.FeishuNotificationSection{Title: feishuMetricDigestText(chart.Name, 100)}
+		if strings.HasPrefix(chart.URL, "https://") {
+			line.URL = chart.URL
+		}
+		if chart.Available {
+			capacity := len(chart.Rows) + 2
+			rows := make([]string, 0, capacity)
+			if len(chart.Rows) == 0 {
+				rows = append(rows, "无数据")
+			} else {
+				rows = append(rows, strings.Join(chart.Columns, " | "))
+			}
+			for _, row := range chart.Rows {
+				cells := make([]string, len(row))
+				for i, cell := range row {
+					if cell != nil {
+						cells[i] = feishuMetricDigestText(*cell, maxMetricDigestCellBytes)
+					}
+				}
+				rows = append(rows, strings.Join(cells, " | "))
+			}
+			if chart.Truncated {
+				rows = append(rows, "…")
+			}
+			// Quotes and backslashes can double in JSON. Leave room within Feishu's
+			// 20 KiB message limit for ten sections and their separate links.
+			line.Text = trimMetricDigestText(strings.Join(rows, "\n"), 440)
+		}
+		sections = append(sections, line)
+	}
+	return sections
+}
+
+func feishuMetricDigestText(value string, maxBytes int) string {
+	plain := strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) {
+			return ' '
+		}
+		return char
+	}, value)
+	return trimMetricDigestText(plain, maxBytes)
 }

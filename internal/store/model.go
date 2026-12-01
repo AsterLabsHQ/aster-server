@@ -19,6 +19,7 @@ type Principal struct {
 	InstallationID             string
 	AppTokenDigest             [32]byte `json:"-"`
 	automation                 *automationPrincipal
+	metricDigest               *metricDigestAuthority
 	crossSpaceSync             *crossSpaceSyncAuthority
 	crossProjectNodeStart      bool
 	deliverableAutomaticNode   bool

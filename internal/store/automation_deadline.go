@@ -32,7 +32,7 @@ const automationDeadlineTimeSQL = `
 
 // Finding a still-live grant avoids scanning revoked rules. The worker locks
 // and verifies the installation and authorization epoch after the project.
-const automationScheduledQueueRulesSQL = `
+const automationScheduledGrantedRulesSQL = `
 	FROM automation_rules h
 	JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision) =
 		(h.tenant_id, h.project_id, h.id, h.current_revision)
@@ -41,6 +41,9 @@ const automationScheduledQueueRulesSQL = `
 		(r.tenant_id, r.project_id, r.installation_id, r.authorization_id) AND g.role = 'editor'
 	JOIN application_installations i ON (i.tenant_id, i.id) = (g.tenant_id, g.installation_id)
 		AND i.revoked_at IS NULL AND $2::text[] <@ i.authorized_scopes
+`
+
+const automationScheduledQueueRulesSQL = automationScheduledGrantedRulesSQL + `
 	JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.trigger->>'typeId')
 		AND ` + automationDeadlinePublicTypeSQL + `
 `

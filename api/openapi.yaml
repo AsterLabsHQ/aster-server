@@ -962,7 +962,8 @@ paths:
       description: |
         Requires an active member identity in the current tenant. Includes space
         access review and decision notices, automated work item reminders,
-        changes to followed work items, and comment mentions under current access permissions.
+        changes to followed work items, comment mentions and scheduled metric digests under current access permissions.
+        Metric digests include a link to fetch their charts under the recipient's current permissions.
         Results are ordered by latest activity with newest first. The unread count
         covers visible notifications matching the project and kind filters independent of pagination.
         Customer event APIs are separate.
@@ -1031,6 +1032,36 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MemberNotification' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/me/notifications/{notificationId}/metric-digest:
+    parameters:
+      - name: notificationId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    get:
+      operationId: getMemberMetricDigest
+      tags: [Member Identity, Views]
+      summary: Read the chart sections of a metric digest notification
+      description: Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Unavailable charts are represented by a placeholder.
+      responses:
+        '200':
+          description: Metric digest content for the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationContent'
+                required: [metricDigest]
+                properties:
+                  digestUrl: false
+                  paragraphs: false
+                  fields: false
+                  link: false
+                  actions: false
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -6369,6 +6400,40 @@ paths:
         '413': { $ref: '#/components/responses/Error' }
         '415': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-charts:export:
+    post:
+      operationId: exportMetricChartCSV
+      tags: [Views]
+      summary: Download a saved chart's aggregate data as CSV
+      description: Applies the same chart, source, work item and field permissions as the saved chart query. In snapshot mode exports the current available capture. The CSV contains grouping keys, row counts and measures, with a maximum size of 10 MiB.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricChartExportInput' }
+      responses:
+        '200':
+          description: UTF-8 CSV attachment of authorized aggregate rows.
+          headers:
+            Content-Disposition:
+              schema: { type: string, example: 'attachment; filename="metric-chart.csv"' }
+            X-Exported-Rows:
+              schema: { type: integer, minimum: 0, maximum: 200 }
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/metric-chart-snapshots:refresh:
     post:
       operationId: refreshMetricChartSnapshot
@@ -8635,6 +8700,7 @@ paths:
         Scheduled triggers use the configured calendar date or elapsed time in a status or node.
         The installation must hold a current editor grant and approved events and work item scopes.
         A channel message requires an enabled channel in this project's space.
+        A recurring metric digest uses saved project view, panorama view or metric board charts. Choose active members of this project or one enabled channel in its space.
         A deleted rule ID cannot be reused.
       requestBody:
         required: true
@@ -8643,6 +8709,16 @@ paths:
             schema: { $ref: '#/components/schemas/AutomationRuleInput' }
       responses:
         '200': { $ref: '#/components/responses/AutomationRuleResult' }
+        '400':
+          description: Invalid rule settings or an unavailable digest recipient or channel.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: The project or a referenced chart is unavailable to the caller.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
     delete:
@@ -8713,7 +8789,7 @@ paths:
     post:
       operationId: previewAutomationRule
       tags: [Automation]
-      summary: Check a rule against a recorded event or a selected work item
+      summary: Preview an automation rule
       description: |
         A read-only trial using the installation's current permissions. A date or dwell trial
         evaluates the selected work item and resolves the trigger time, including future times.
@@ -8721,6 +8797,7 @@ paths:
         dwell rule reports skipped with timing details if the threshold was reached before this
         rule revision was enabled. A channel trial checks whether the destination is available.
         Use the collection-preview operation for collection rules.
+        For a recurring metric digest, send an empty object or only expectedRevision. The trial checks the schedule and destination without evaluating chart data for other recipients.
       requestBody:
         required: true
         content:
@@ -10302,7 +10379,7 @@ components:
       description: Scope notifications to one kind.
       schema:
         type: string
-        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention]
+        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest]
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -11144,6 +11221,7 @@ components:
         - $ref: '#/components/schemas/MemberAutomationWorkItemNotification'
         - $ref: '#/components/schemas/MemberFollowedWorkItemNotification'
         - $ref: '#/components/schemas/MemberCommentMentionNotification'
+        - $ref: '#/components/schemas/MemberMetricDigestNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -11152,6 +11230,7 @@ components:
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
+          metric_digest: '#/components/schemas/MemberMetricDigestNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -11253,6 +11332,28 @@ components:
         mergeCount: { type: integer, minimum: 1 }
         triggerActor: { $ref: '#/components/schemas/MemberNotificationActor' }
         readAt: { type: string, format: date-time }
+    MemberMetricDigestNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, content, actionable, createdAt, latestAt, mergeCount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, const: metric_digest }
+        projectId: { $ref: '#/components/schemas/Id' }
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+          required: [digestUrl]
+          properties:
+            metricDigest: false
+            paragraphs: false
+            fields: false
+            link: false
+            actions: false
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        latestAt: { type: string, format: date-time }
+        mergeCount: { type: integer, const: 1 }
+        readAt: { type: string, format: date-time }
     MemberNotificationActor:
       type: object
       additionalProperties: false
@@ -11286,7 +11387,7 @@ components:
       type: object
       additionalProperties: false
       required: [title]
-      description: Rendered using the recipient's current permissions. Restricted field values appear as "***".
+      description: Inbox content uses the recipient's current permissions. Channel digests use project-wide readable data. Restricted work item field values are masked as "***".
       properties:
         title: { type: string }
         paragraphs:
@@ -11302,11 +11403,65 @@ components:
               label: { type: string }
               value: { type: string }
         link: { $ref: '#/components/schemas/NotificationLink' }
+        digestUrl:
+          type: string
+          format: uri-reference
+          description: API URL for reading a metric digest's chart sections.
+        metricDigest: { $ref: '#/components/schemas/NotificationMetricDigest' }
         actions:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/NotificationAction' }
           description: Available actions for the referenced active node attempt under the recipient's current permissions.
+    NotificationMetricDigest:
+      type: object
+      additionalProperties: false
+      required: [scheduledFor, charts]
+      properties:
+        scheduledFor: { type: string, format: date-time }
+        charts:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { $ref: '#/components/schemas/NotificationMetricDigestChart' }
+    NotificationMetricDigestChart:
+      type: object
+      additionalProperties: false
+      required: [available, name]
+      properties:
+        available: { type: boolean }
+        name:
+          type: string
+          description: The chart name if available, or a generic placeholder.
+        chart: { $ref: '#/components/schemas/MetricDigestChartRef' }
+        url: { type: string, format: uri-reference }
+        columns:
+          type: array
+          minItems: 2
+          maxItems: 13
+          items: { type: string }
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 3
+          description: At most three aggregate rows. Non-null cell text is capped at 128 UTF-8 bytes.
+          items:
+            type: array
+            minItems: 2
+            maxItems: 13
+            items: { type: [string, 'null'], maxLength: 128 }
+        truncated: { type: boolean, description: Additional rows or longer cell values were omitted. }
+        snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
+      if: { properties: { available: { const: true } } }
+      then: { required: [chart, columns] }
+      else:
+        properties:
+          chart: false
+          url: false
+          columns: false
+          rows: false
+          truncated: false
+          snapshot: false
     NotificationAction:
       type: object
       additionalProperties: false
@@ -12627,11 +12782,11 @@ components:
     AutomationTrigger:
       type: object
       additionalProperties: false
-      required: [eventType, typeId]
+      required: [eventType]
       properties:
         eventType:
-          enum: [work_item.created, work_item.updated, work_item.status_changed, work_item.assignees_changed, work_item.node_activated, work_item.node_completed, work_item.date_reached, work_item.dwell_elapsed, automation.collection_scheduled]
-          description: work_item.date_reached, work_item.dwell_elapsed and automation.collection_scheduled are reserved for the automation scheduler.
+          enum: [work_item.created, work_item.updated, work_item.status_changed, work_item.assignees_changed, work_item.node_activated, work_item.node_completed, work_item.date_reached, work_item.dwell_elapsed, automation.collection_scheduled, automation.recurring_scheduled]
+          description: Date, dwell, collection and recurring triggers are evaluated by the automation scheduler.
         typeId: { $ref: '#/components/schemas/Id' }
         fieldId:
           $ref: '#/components/schemas/Id'
@@ -12661,6 +12816,9 @@ components:
         collection:
           $ref: '#/components/schemas/AutomationCollectionSchedule'
           description: Calendar settings for automation.collection_scheduled.
+        schedule:
+          $ref: '#/components/schemas/AutomationSchedule'
+          description: Record-independent calendar for automation.recurring_scheduled.
       if:
         properties:
           eventType: { const: work_item.date_reached }
@@ -12731,6 +12889,29 @@ components:
                 - required: [deadline]
                 - required: [dwell]
           else: { not: { required: [collection] } }
+        - if:
+            properties:
+              eventType: { const: automation.recurring_scheduled }
+          then:
+            required: [schedule]
+            properties:
+              typeId: false
+              fieldId: false
+              statusId: false
+              nodeId: false
+              nodeIds: false
+              workflowId: false
+              deadline: false
+              dwell: false
+              collection: false
+          else:
+            required: [typeId]
+            properties:
+              schedule: false
+    AutomationSchedule:
+      $ref: '#/components/schemas/AutomationCollectionSchedule'
+      properties:
+        filters: false
     AutomationCollectionSchedule:
       type: object
       additionalProperties: false
@@ -12954,7 +13135,7 @@ components:
       additionalProperties: false
       required: [kind]
       properties:
-        kind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message] }
+        kind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message, send_metric_digest] }
         typeId:
           $ref: '#/components/schemas/Id'
           description: Work item type for create_record.
@@ -12981,10 +13162,29 @@ components:
           items: { $ref: '#/components/schemas/AutomationNotificationRecipient' }
         channelId:
           $ref: '#/components/schemas/NotificationChannelId'
-          description: Enabled channel from the project's space, used by send_channel_message.
+          description: Enabled channel from the project's space for a channel message or metric digest.
         notificationTemplate:
           $ref: '#/components/schemas/NotificationTemplate'
           description: Channel messages mask fields with read restrictions as "***" and include a work item link.
+        charts:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/MetricDigestChartRef' }
+          description: >
+            Ordered charts included by a metric digest. Each chart ID occurs at most once.
+            Member delivery reads each chart as the current recipient.
+            Channel delivery requires the rule revision's author to retain access to each chart source and the installation
+            to retain its source project grants. A channel renders only project-public work items and fields.
+            An unavailable section omits its chart identity and values.
+        memberIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+          description: Active project members receiving a metric digest. Mutually exclusive with channelId.
       allOf:
         - if: { properties: { kind: { const: create_record } } }
           then: { required: [typeId, title] }
@@ -13016,11 +13216,28 @@ components:
             not:
               anyOf: [{ required: [typeId] }, { required: [title] }, { required: [values] }]
           else:
-            not: { required: [channelId] }
+            if: { required: [channelId] }
+            then:
+              properties:
+                kind: { const: send_metric_digest }
         - if: { properties: { kind: { enum: [send_notification, send_channel_message] } } }
           else:
             not:
               required: [notificationTemplate]
+        - if: { properties: { kind: { const: send_metric_digest } } }
+          then:
+            required: [charts]
+            oneOf:
+              - required: [memberIds]
+              - required: [channelId]
+            properties:
+              typeId: false
+              title: false
+              values: false
+          else:
+            properties:
+              charts: false
+              memberIds: false
     NotificationTemplate:
       type: object
       additionalProperties: false
@@ -13174,14 +13391,17 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
-        trigger: { $ref: '#/components/schemas/AutomationTrigger' }
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+          properties:
+            eventType: { not: { const: automation.recurring_scheduled } }
         conditions: { $ref: '#/components/schemas/AutomationConditions' }
         action:
           $ref: '#/components/schemas/AutomationAction'
           properties:
-            kind: { not: { const: send_channel_message } }
+            kind: { not: { enum: [send_channel_message, send_metric_digest] } }
     AutomationTemplate:
-      description: Portable rule definition. A copied rule requires activation with an eligible application installation in the destination project. Channel messages are configured on individual project rules.
+      description: Portable rule definition. A copied rule requires activation with an eligible application installation in the destination project. Channel messages and scheduled metric digests are configured on individual project rules.
       allOf:
         - $ref: '#/components/schemas/AutomationTemplateFields'
       unevaluatedProperties: false
@@ -13192,6 +13412,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
         - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
+        - $ref: '#/components/schemas/AutomationMetricDigestRuleShape'
       properties:
         expectedRevision:
           type: integer
@@ -13199,7 +13420,9 @@ components:
           default: 0
           description: Zero creates a new rule. Replacement requires its current revision.
         name: { type: string, minLength: 1, maxLength: 120 }
-        installationId: { $ref: '#/components/schemas/Id' }
+        installationId:
+          $ref: '#/components/schemas/Id'
+          description: Installed automation executor with the editor grant on this project and events:read, work_items:read and work_items:write scopes.
         enabled: { type: boolean }
         trigger: { $ref: '#/components/schemas/AutomationTrigger' }
         conditions: { $ref: '#/components/schemas/AutomationConditions' }
@@ -13210,6 +13433,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
         - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
+        - $ref: '#/components/schemas/AutomationMetricDigestRuleShape'
       properties:
         id: { $ref: '#/components/schemas/Id' }
         projectId: { $ref: '#/components/schemas/Id' }
@@ -13221,12 +13445,33 @@ components:
         conditions: { $ref: '#/components/schemas/AutomationConditions' }
         action: { $ref: '#/components/schemas/AutomationAction' }
         updatedAt: { type: string, format: date-time }
+    AutomationMetricDigestRuleShape:
+      if:
+        properties:
+          trigger:
+            properties:
+              eventType: { const: automation.recurring_scheduled }
+      then:
+        properties:
+          conditions: { maxItems: 0 }
+          action:
+            properties:
+              kind: { const: send_metric_digest }
+      else:
+        properties:
+          action:
+            properties:
+              kind: { not: { const: send_metric_digest } }
     AutomationPreviewInput:
       type: object
       additionalProperties: false
       oneOf:
         - required: [eventId]
         - required: [recordId]
+        - properties:
+            eventId: false
+            recordId: false
+          description: Supply neither selector when previewing a recurring metric digest.
       dependentRequired:
         nodeId: [recordId]
       properties:
@@ -13249,7 +13494,7 @@ components:
         sourceNodeAttempt: [sourceNodeId]
         sourceStatusId: [sourceEnteredAt, scheduledFor]
         sourceEnteredAt: [scheduledFor]
-        occurrenceDate: [datePhase, scheduledFor]
+        occurrenceDate: [scheduledFor]
         datePhase: [occurrenceDate]
       if: { required: [sourceEnteredAt] }
       then:
@@ -13257,6 +13502,20 @@ components:
           - required: [sourceStatusId]
           - required: [sourceNodeId]
       allOf:
+        - if: { properties: { actionKind: { const: send_metric_digest } } }
+          then:
+            properties:
+              eventId: false
+              sourceRecordId: false
+              sourceNodeId: false
+              sourceNodeAttempt: false
+              sourceStatusId: false
+              sourceEnteredAt: false
+              datePhase: false
+              recipientResolution: false
+          else:
+            dependentRequired:
+              occurrenceDate: [datePhase]
         - if: { required: [sourceNodeId] }
           then:
             oneOf:
@@ -13273,7 +13532,7 @@ components:
         scheduledFor:
           type: string
           format: date-time
-          description: Resolved UTC timestamp when a date or dwell occurrence can be computed.
+          description: Resolved UTC timestamp when a date, dwell, or metric digest occurrence can be computed.
         occurrenceDate:
           type: string
           format: date
@@ -13297,7 +13556,7 @@ components:
           type: string
           format: date-time
           description: UTC time at which the selected status or node dwell began.
-        actionKind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message] }
+        actionKind: { enum: [set_fields, create_record, transition_status, send_notification, send_channel_message, send_metric_digest] }
         status: { enum: [would_apply, skipped, failed] }
         recipientResolution:
           type: array
@@ -13324,7 +13583,7 @@ components:
               reasonCode: { enum: [trigger_actor_excluded, member_disabled, not_project_member, work_item_not_readable, node_editor_required] }
     AutomationRun:
       type: object
-      required: [id, ruleId, ruleRevision, sourceRecordId, status, processedAt]
+      required: [id, ruleId, ruleRevision, originKind, status, processedAt]
       oneOf:
         - required: [eventId]
         - required: [scheduledFor]
@@ -13333,7 +13592,7 @@ components:
         sourceNodeAttempt: [sourceNodeId]
         sourceStatusId: [sourceEnteredAt, scheduledFor]
         sourceEnteredAt: [scheduledFor]
-        occurrenceDate: [datePhase, scheduledFor]
+        occurrenceDate: [scheduledFor]
         datePhase: [occurrenceDate]
         collectionBatchId: [scheduledFor]
       if: { required: [sourceEnteredAt] }
@@ -13341,17 +13600,36 @@ components:
         oneOf:
           - required: [sourceStatusId]
           - required: [sourceNodeId]
+      allOf:
+        - if: { properties: { originKind: { const: metric_digest } } }
+          then:
+            required: [scheduledFor, occurrenceDate]
+            properties:
+              eventId: false
+              sourceRecordId: false
+              resultRecordId: false
+              sourceNodeId: false
+              sourceNodeAttempt: false
+              sourceStatusId: false
+              sourceEnteredAt: false
+              collectionBatchId: false
+              datePhase: false
+          else:
+            required: [sourceRecordId]
+            dependentRequired:
+              occurrenceDate: [datePhase]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         ruleId: { $ref: '#/components/schemas/Id' }
         ruleRevision: { $ref: '#/components/schemas/Revision' }
+        originKind: { type: string, enum: [work_item, metric_digest] }
         eventId:
           $ref: '#/components/schemas/Id'
           description: Recorded project event for an event-triggered run.
         scheduledFor:
           type: string
           format: date-time
-          description: Scheduled UTC timestamp for a date- or dwell-triggered run.
+          description: Scheduled UTC timestamp for a date, dwell, collection or metric digest run.
         occurrenceDate:
           type: string
           format: date
@@ -19426,6 +19704,16 @@ components:
             kind: { const: work_item_type_detail }
             viewId: false
             boardId: false
+    MetricDigestChartRef:
+      $ref: '#/components/schemas/MetricChartRef'
+      properties:
+        kind: { enum: [panorama_view, project_view, metric_board] }
+    MetricChartExportInput:
+      type: object
+      additionalProperties: false
+      required: [chart]
+      properties:
+        chart: { $ref: '#/components/schemas/MetricChartRef' }
     MetricChartSnapshotIdentifier:
       type: string
       format: uuid
@@ -19468,7 +19756,9 @@ components:
         capturedAt: { type: string, format: date-time }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         chart: { $ref: '#/components/schemas/MetricChartRef' }
-        available: { type: boolean, description: Current chart and source access allows reading the captured result. }
+        available:
+          type: boolean
+          description: Current chart and source access allows reading the captured result. Archived source work items can still support a capture while their public visibility holds.
         result: { $ref: '#/components/schemas/MetricChartSnapshotResult' }
       if: { properties: { available: { const: false } } }
       then: { properties: { result: false } }
@@ -19491,7 +19781,8 @@ components:
       required: [type]
       description: |
         Empty or omitted mappings inherit the query's dimensions or measures in query order.
-        Bar, horizontal bar, line and area require one or two mapped dimensions. Donut and funnel require one dimension and one measure.
+        Bar, horizontal bar, line and area use all query dimensions and require one or two dimensions.
+        Donut and funnel require a single query dimension and one displayed measure.
         Indicators require an ungrouped query and one measure. Tables support up to four dimensions. Pivot axes partition all query dimensions.
       properties:
         type: { type: string, enum: [bar, line, horizontal_bar, area, donut, funnel, indicator, table, pivot] }

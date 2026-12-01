@@ -34,6 +34,7 @@ type AutomationPreview struct {
 
 type AutomationRun struct {
 	ID                string                              `json:"id"`
+	OriginKind        string                              `json:"originKind"`
 	RuleID            string                              `json:"ruleId"`
 	RuleRevision      int64                               `json:"ruleRevision"`
 	EventID           string                              `json:"eventId,omitempty"`
@@ -41,7 +42,7 @@ type AutomationRun struct {
 	OccurrenceDate    string                              `json:"occurrenceDate,omitempty"`
 	DatePhase         string                              `json:"datePhase,omitempty"`
 	CollectionBatchID string                              `json:"collectionBatchId,omitempty"`
-	SourceRecordID    string                              `json:"sourceRecordId"`
+	SourceRecordID    string                              `json:"sourceRecordId,omitempty"`
 	SourceNodeID      string                              `json:"sourceNodeId,omitempty"`
 	SourceNodeAttempt int                                 `json:"sourceNodeAttempt,omitempty"`
 	SourceStatusID    string                              `json:"sourceStatusId,omitempty"`
@@ -59,7 +60,7 @@ type AutomationRunPage struct {
 }
 
 func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, projectID, ruleID string, input AutomationPreviewInput) (AutomationPreview, error) {
-	if (input.EventID == "") == (input.RecordID == "") {
+	if input.EventID != "" && input.RecordID != "" {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "请填写一个事件或工作项标识用于预览")
 	}
 	if input.EventID != "" && !configIdentifier.MatchString(input.EventID) {
@@ -92,6 +93,19 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	}
 	if input.ExpectedRevision != nil && *input.ExpectedRevision != rule.Revision {
 		return AutomationPreview{}, conflict("stale_revision", "自动化规则已修改，请刷新后重试")
+	}
+	if rule.Trigger.EventType == automationRecurringScheduledEvent {
+		if input.EventID != "" || input.RecordID != "" {
+			return AutomationPreview{}, invalid("invalid_automation_preview_selector", "度量摘要预览无需选择事件或工作项")
+		}
+		result, err := previewMetricDigestAutomation(ctx, tx, rule)
+		if err != nil {
+			return AutomationPreview{}, err
+		}
+		return result, tx.Commit()
+	}
+	if input.EventID == "" && input.RecordID == "" {
+		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "请填写一个事件或工作项标识用于预览")
 	}
 	if rule.Trigger.EventType == automationCollectionEventType {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "定时集合规则使用集合试算入口")
@@ -281,8 +295,8 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 		}
 		before = &position
 	}
-	items, err := queryRows(ctx, tx, scanAutomationRun, `SELECT id, rule_id, rule_revision, COALESCE(trigger_event_id, ''),
-		source_record_id, COALESCE(result_record_id::text,''), status, COALESCE(reason_code,''), processed_at, scheduled_for,
+	items, err := queryRows(ctx, tx, scanAutomationRun, `SELECT id, origin_kind, rule_id, rule_revision, COALESCE(trigger_event_id, ''),
+		COALESCE(source_record_id::text,''), COALESCE(result_record_id::text,''), status, COALESCE(reason_code,''), processed_at, scheduled_for,
 		COALESCE(source_node_id,''), COALESCE(source_node_attempt,0), COALESCE(source_status_id,''), source_entered_at,
 		COALESCE(to_char(occurrence_date, 'YYYY-MM-DD'), ''), COALESCE(date_phase, ''), COALESCE(collection_batch_id::text, '')
 		FROM automation_runs
@@ -305,7 +319,7 @@ func (s *Store) ListAutomationRuns(ctx context.Context, actor Principal, project
 func scanAutomationRun(row scanner) (AutomationRun, error) {
 	var result AutomationRun
 	var scheduledFor, enteredAt sql.NullTime
-	err := row.Scan(&result.ID, &result.RuleID, &result.RuleRevision, &result.EventID,
+	err := row.Scan(&result.ID, &result.OriginKind, &result.RuleID, &result.RuleRevision, &result.EventID,
 		&result.SourceRecordID, &result.ResultRecordID, &result.Status, &result.ReasonCode, &result.ProcessedAt, &scheduledFor,
 		&result.SourceNodeID, &result.SourceNodeAttempt, &result.SourceStatusID, &enteredAt, &result.OccurrenceDate, &result.DatePhase,
 		&result.CollectionBatchID)

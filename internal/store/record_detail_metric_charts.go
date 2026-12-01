@@ -105,20 +105,29 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 	if err != nil {
 		return RecordDetailMetricChartResult{}, err
 	}
+	result, err := detail.evaluateChart(ctx, chartID, chart)
+	if err != nil {
+		return RecordDetailMetricChartResult{}, err
+	}
+	return result, tx.Commit()
+}
+
+func (detail recordDetailMetricContext) evaluateChart(ctx context.Context, chartID string, chart ProjectDetailMetricChart) (RecordDetailMetricChartResult, error) {
 	if chart.UpdateMode == metricChartSnapshotMode {
-		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartDetailOwner, ProjectID: projectID, RecordID: recordID, ChartID: chartID})
+		snapshot, err := queryLatestMetricSnapshot(ctx, detail.access.tx, detail.access.actor,
+			MetricChartRef{Kind: metricChartDetailOwner, ProjectID: detail.project.ID, RecordID: detail.record.ID, ChartID: chartID})
 		if err != nil {
 			return RecordDetailMetricChartResult{}, err
 		}
 		return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
 			ChartRevision: detail.definitionRevision, Buckets: snapshot.Result.Buckets, Pivot: snapshot.Result.Pivot,
-			Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, tx.Commit()
+			Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, nil
 	}
 	plan, display, err := detail.prepareChart(ctx, chart)
 	if err != nil {
 		return RecordDetailMetricChartResult{}, err
 	}
-	metric, err := queryPreparedPanoramaMetrics(ctx, tx, actor, detail.definitionRevision, plan)
+	metric, err := queryPreparedPanoramaMetrics(ctx, detail.access.tx, detail.access.actor, detail.definitionRevision, plan)
 	if err != nil {
 		return RecordDetailMetricChartResult{}, recordDetailMetricChartQueryError(err)
 	}
@@ -126,7 +135,7 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 		return RecordDetailMetricChartResult{}, recordDetailMetricChartQueryError(err)
 	}
 	return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
-		ChartRevision: detail.definitionRevision, Buckets: metric.Buckets, Pivot: metric.Pivot, PermissionFiltered: metric.PermissionFiltered}, tx.Commit()
+		ChartRevision: detail.definitionRevision, Buckets: metric.Buckets, Pivot: metric.Pivot, PermissionFiltered: metric.PermissionFiltered}, nil
 }
 
 func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Principal, projectID, recordID, chartID string,

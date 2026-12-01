@@ -176,7 +176,7 @@ func validateMetricSnapshotRecords(ctx context.Context, tx *sql.Tx, tenantID str
 		FROM unnest($2::text[],$3::text[],$4::uuid[]) picked(project_id,type_id,record_id)
 		JOIN active_projects p ON (p.tenant_id,p.id)=($1,picked.project_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.type_id,r.id)=(p.tenant_id,p.id,picked.type_id,picked.record_id)
-		WHERE `+metricPublicRecordVisibilitySQL("r"), tenantID, projects, types, ids).Scan(&allowed)
+		WHERE `+metricSnapshotRecordVisibilitySQL("r"), tenantID, projects, types, ids).Scan(&allowed)
 	return allowed, err
 }
 
@@ -200,7 +200,7 @@ func validateMetricSnapshotNodes(ctx context.Context, tx *sql.Tx, tenantID strin
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)=
 			(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		WHERE picked.workflow_epoch=`+recordWorkflowEpochForRecordSQL+`
-		AND `+metricPublicRecordVisibilitySQL("r")+` AND EXISTS (
+		AND `+metricSnapshotRecordVisibilitySQL("r")+` AND EXISTS (
 			SELECT 1 FROM jsonb_array_elements(flow.snapshot#>'{nodeFlow,nodes}') AS node(item)
 			WHERE item->>'id'=picked.node_id AND COALESCE(item->'restricted','false'::jsonb)='false'::jsonb)`,
 		tenantID, projects, records, flows, revisions, epochs, ids).Scan(&allowed)

@@ -17,6 +17,8 @@ import (
 const automationCollectionScheduled = "automation.collection_scheduled"
 const automationSendNotification = "send_notification"
 const automationSendChannelMessage = "send_channel_message"
+const automationRecurringScheduled = "automation.recurring_scheduled"
+const automationSendMetricDigest = "send_metric_digest"
 
 func (s service) recordRollups(ctx kratoshttp.Context, actor store.Principal) error {
 	projectID, recordID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
@@ -84,6 +86,9 @@ func (s service) putAutomationRule(ctx kratoshttp.Context, actor store.Principal
 }
 
 func validateAutomationRuleJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditions", "action"); err != nil {
+		return err
+	}
 	var trigger, conditions, action json.RawMessage
 	if err := validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		switch name {
@@ -102,8 +107,20 @@ func validateAutomationRuleJSON(raw []byte) error {
 }
 
 func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage, templateAction bool) error {
+	var origin struct {
+		EventType string `json:"eventType"`
+	}
+	if trigger != nil {
+		if err := json.Unmarshal(trigger, &origin); err != nil {
+			return err
+		}
+	}
+	recurring := origin.EventType == automationRecurringScheduled
+	if recurring && (templateAction || action == nil) {
+		return errors.New("recurring schedules require a project metric digest action")
+	}
 	if action != nil {
-		if err := validateAutomationActionJSON(action, trigger, templateAction); err != nil {
+		if err := validateAutomationActionJSON(action, trigger, templateAction, recurring); err != nil {
 			return err
 		}
 	}
@@ -113,8 +130,8 @@ func validateAutomationAuthoringJSON(trigger, conditions, action json.RawMessage
 	return validateAutomationTriggerJSON(trigger, conditions)
 }
 
-func validateAutomationActionJSON(raw, trigger []byte, templateAction bool) error {
-	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate"); err != nil {
+func validateAutomationActionJSON(raw, trigger []byte, templateAction, recurring bool) error {
+	if err := validateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -127,7 +144,12 @@ func validateAutomationActionJSON(raw, trigger []byte, templateAction bool) erro
 			return err
 		}
 	}
+	if recurring != (kind == automationSendMetricDigest) || (templateAction && kind == automationSendMetricDigest) {
+		return errors.New("metric digest actions require a recurring schedule on a project rule")
+	}
 	switch kind {
+	case automationSendMetricDigest:
+		return validateAutomationMetricDigestActionJSON(fields)
 	case automationSendNotification:
 		if len(fields) != 3 || fields["recipients"] == nil || fields["notificationTemplate"] == nil {
 			return errors.New("notification actions require only kind, recipients and notificationTemplate")
@@ -147,11 +169,45 @@ func validateAutomationActionJSON(raw, trigger []byte, templateAction bool) erro
 		}
 		return validateAutomationNotificationTemplateJSON(fields["notificationTemplate"])
 	}
-	if fields["recipients"] != nil || fields["channelId"] != nil || fields["notificationTemplate"] != nil {
-		return errors.New("recipients, channelId and notificationTemplate require a notification action")
+	if fields["recipients"] != nil || fields["channelId"] != nil || fields["notificationTemplate"] != nil ||
+		fields["charts"] != nil || fields["memberIds"] != nil {
+		return errors.New("notification settings require a matching notification action")
 	}
 	if values := fields["values"]; values != nil {
 		return validateFieldAssignmentsJSON(values)
+	}
+	return nil
+}
+
+func validateAutomationMetricDigestActionJSON(fields map[string]json.RawMessage) error {
+	members, channel := fields["memberIds"], fields["channelId"]
+	if len(fields) != 3 || (members == nil) == (channel == nil) {
+		return errors.New("metric digests require charts and either memberIds or channelId")
+	}
+	var charts []json.RawMessage
+	if err := json.Unmarshal(fields["charts"], &charts); err != nil || len(charts) < 1 || len(charts) > store.MaxMetricDigestCharts {
+		return errors.New("metric digests require one to ten charts")
+	}
+	seen := make(map[string]struct{}, len(charts))
+	for _, raw := range charts {
+		ref, err := decodeMetricChartRefJSON(raw)
+		if err != nil {
+			return err
+		}
+		if ref.Kind == "work_item_type_detail" {
+			return errors.New("metric digests accept panorama, project view and metric board charts")
+		}
+		if _, duplicate := seen[ref.ChartID]; duplicate {
+			return errors.New("metric digest charts must be unique")
+		}
+		seen[ref.ChartID] = struct{}{}
+	}
+	if members != nil {
+		return validatePlanningIdentifierList(members, 1, store.MaxMetricDigestMembers, validIdentifier)
+	}
+	var channelID string
+	if err := json.Unmarshal(channel, &channelID); err != nil || !store.ValidNotificationChannelID(channelID) {
+		return errors.New("supply a valid notification channel ID")
 	}
 	return nil
 }
@@ -204,7 +260,7 @@ func validateAutomationNotificationTemplateJSON(templateJSON []byte) error {
 }
 
 func validateAutomationTriggerJSON(raw, conditions []byte) error {
-	if err := validateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "deadline", "dwell", "collection"); err != nil {
+	if err := validateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "deadline", "dwell", "collection", "schedule"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -215,6 +271,12 @@ func validateAutomationTriggerJSON(raw, conditions []byte) error {
 	_ = json.Unmarshal(fields["eventType"], &eventType)
 	if eventType == automationCollectionScheduled {
 		return validateAutomationCollectionTriggerJSON(raw, conditions, fields)
+	}
+	if eventType == automationRecurringScheduled {
+		return validateAutomationRecurringTriggerJSON(raw, conditions, fields["schedule"])
+	}
+	if fields["schedule"] != nil {
+		return errors.New("schedule settings require a recurring trigger")
 	}
 	if fields["collection"] != nil {
 		return errors.New("collection settings require a collection schedule trigger")
@@ -240,6 +302,36 @@ func validateAutomationTriggerJSON(raw, conditions []byte) error {
 	return nil
 }
 
+func validateAutomationRecurringTriggerJSON(raw, conditions, calendar json.RawMessage) error {
+	if err := validateObjectProperties(raw, "eventType", "schedule"); err != nil {
+		return err
+	}
+	if err := validateObjectProperties(calendar, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay"); err != nil {
+		return err
+	}
+	var matches []json.RawMessage
+	if conditions != nil && (json.Unmarshal(conditions, &matches) != nil || len(matches) != 0) {
+		return errors.New("recurring schedules do not use work item conditions")
+	}
+	var schedule automationCalendarJSON
+	if err := json.Unmarshal(calendar, &schedule); err != nil {
+		return err
+	}
+	return validateAutomationCalendar(schedule)
+}
+
+type automationCalendarJSON struct {
+	Frequency string            `json:"frequency"`
+	Every     int               `json:"every"`
+	StartDate string            `json:"startDate"`
+	EndDate   *string           `json:"endDate"`
+	LocalTime string            `json:"localTime"`
+	TimeZone  string            `json:"timeZone"`
+	Weekday   *int              `json:"weekday"`
+	MonthDay  *int              `json:"monthDay"`
+	Filters   []json.RawMessage `json:"filters"`
+}
+
 func validateAutomationCollectionTriggerJSON(raw, conditions []byte, fields map[string]json.RawMessage) error {
 	if err := validateObjectProperties(raw, "eventType", "typeId", "collection"); err != nil {
 		return err
@@ -252,49 +344,12 @@ func validateAutomationCollectionTriggerJSON(raw, conditions []byte, fields map[
 	if err := validateObjectProperties(collection, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay", "filters"); err != nil {
 		return err
 	}
-	var schedule struct {
-		Frequency string            `json:"frequency"`
-		Every     int               `json:"every"`
-		StartDate string            `json:"startDate"`
-		EndDate   *string           `json:"endDate"`
-		LocalTime string            `json:"localTime"`
-		TimeZone  string            `json:"timeZone"`
-		Weekday   *int              `json:"weekday"`
-		MonthDay  *int              `json:"monthDay"`
-		Filters   []json.RawMessage `json:"filters"`
-	}
+	var schedule automationCalendarJSON
 	if err := json.Unmarshal(collection, &schedule); err != nil {
 		return err
 	}
-	switch schedule.Frequency {
-	case "day":
-		if schedule.Weekday != nil || schedule.MonthDay != nil {
-			return errors.New("daily schedules do not accept weekday or monthDay")
-		}
-	case "week":
-		if schedule.Weekday == nil || *schedule.Weekday < 1 || *schedule.Weekday > 7 || schedule.MonthDay != nil {
-			return errors.New("weekly schedules require an ISO weekday and do not accept monthDay")
-		}
-	case "month":
-		if schedule.MonthDay == nil || (*schedule.MonthDay != -1 && (*schedule.MonthDay < 1 || *schedule.MonthDay > 31)) || schedule.Weekday != nil {
-			return errors.New("monthly schedules require a month day and do not accept weekday")
-		}
-	default:
-		return errors.New("unknown collection frequency")
-	}
-	if schedule.Every < 1 || schedule.Every > 365 {
-		return errors.New("collection schedule interval must be an integer from 1 to 365")
-	}
-	if !validAutomationCollectionDate(schedule.StartDate) || (schedule.EndDate != nil &&
-		(!validAutomationCollectionDate(*schedule.EndDate) || *schedule.EndDate < schedule.StartDate)) {
-		return errors.New("collection schedule requires ordered calendar dates")
-	}
-	clock, err := time.Parse("15:04", schedule.LocalTime)
-	if err != nil || clock.Format("15:04") != schedule.LocalTime {
-		return errors.New("collection schedule requires HH:MM local time")
-	}
-	if schedule.TimeZone == "" || len(schedule.TimeZone) > 128 || strings.TrimSpace(schedule.TimeZone) != schedule.TimeZone {
-		return errors.New("collection schedule requires a time zone")
+	if err := validateAutomationCalendar(schedule); err != nil {
+		return err
 	}
 	var matches []json.RawMessage
 	if conditions != nil {
@@ -309,6 +364,40 @@ func validateAutomationCollectionTriggerJSON(raw, conditions []byte, fields map[
 		return err
 	}
 	return validateAutomationScalarConditionsJSON(matches)
+}
+
+func validateAutomationCalendar(schedule automationCalendarJSON) error {
+	switch schedule.Frequency {
+	case "day":
+		if schedule.Weekday != nil || schedule.MonthDay != nil {
+			return errors.New("daily schedules do not accept weekday or monthDay")
+		}
+	case "week":
+		if schedule.Weekday == nil || *schedule.Weekday < 1 || *schedule.Weekday > 7 || schedule.MonthDay != nil {
+			return errors.New("weekly schedules require an ISO weekday and do not accept monthDay")
+		}
+	case "month":
+		if schedule.MonthDay == nil || (*schedule.MonthDay != -1 && (*schedule.MonthDay < 1 || *schedule.MonthDay > 31)) || schedule.Weekday != nil {
+			return errors.New("monthly schedules require a month day and do not accept weekday")
+		}
+	default:
+		return errors.New("unknown schedule frequency")
+	}
+	if schedule.Every < 1 || schedule.Every > 365 {
+		return errors.New("schedule interval must be an integer from 1 to 365")
+	}
+	if !validAutomationCollectionDate(schedule.StartDate) || (schedule.EndDate != nil &&
+		(!validAutomationCollectionDate(*schedule.EndDate) || *schedule.EndDate < schedule.StartDate)) {
+		return errors.New("schedule requires ordered calendar dates")
+	}
+	clock, err := time.Parse("15:04", schedule.LocalTime)
+	if err != nil || clock.Format("15:04") != schedule.LocalTime {
+		return errors.New("schedule requires HH:MM local time")
+	}
+	if schedule.TimeZone == "" || len(schedule.TimeZone) > 128 || strings.TrimSpace(schedule.TimeZone) != schedule.TimeZone {
+		return errors.New("schedule requires a time zone")
+	}
+	return nil
 }
 
 func validAutomationCollectionDate(value string) bool {
@@ -491,16 +580,18 @@ func (s service) pauseAutomationRule(ctx kratoshttp.Context, actor store.Princip
 }
 
 func (s service) previewAutomationRule(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSON[struct {
+	input, ok := readJSONWithValidator[struct {
 		store.AutomationPreviewInput
 		EventID  *string `json:"eventId"`
 		RecordID *string `json:"recordId"`
 		NodeID   *string `json:"nodeId"`
-	}](ctx)
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "eventId", "recordId", "nodeId", "expectedRevision")
+	})
 	if !ok {
 		return nil
 	}
-	if (input.EventID == nil) == (input.RecordID == nil) {
+	if input.EventID != nil && input.RecordID != nil {
 		return writeError(ctx, http.StatusBadRequest, "invalid_automation_preview_selector", "supply either an event identifier or a work item identifier")
 	}
 	if input.NodeID != nil {
@@ -513,8 +604,15 @@ func (s service) previewAutomationRule(ctx kratoshttp.Context, actor store.Princ
 		input.AutomationPreviewInput.NodeID = *input.NodeID
 	}
 	if input.EventID != nil {
+		if *input.EventID == "" {
+			return writeError(ctx, http.StatusBadRequest, "invalid_event_id", "supply a valid event identifier")
+		}
 		input.AutomationPreviewInput.EventID = *input.EventID
-	} else {
+	}
+	if input.RecordID != nil {
+		if *input.RecordID == "" {
+			return writeError(ctx, http.StatusBadRequest, "invalid_record_id", "supply a valid work item identifier")
+		}
 		input.AutomationPreviewInput.RecordID = *input.RecordID
 	}
 	vars := ctx.Vars()

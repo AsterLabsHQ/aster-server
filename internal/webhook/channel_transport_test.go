@@ -121,3 +121,62 @@ func TestFeishuChannelSignsRichTextAndRequiresProviderSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestFeishuDigestUsesPlainSectionsAndIndividualLinks(t *testing.T) {
+	client := NewClient()
+	const chartURL = "https://workspace.example.test/open/v1/metric-boards/board/charts/chart"
+	const sectionText = "<at user_id=\"all\"> | 42"
+	client.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var message feishuPostMessage
+		if err := json.NewDecoder(req.Body).Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		post := message.Content["post"]["zh_cn"]
+		if message.MessageType != "post" || post.Title != "项目日报" || message.Sign == "" ||
+			len(post.Content) != 3 || len(post.Content[0]) != 2 || len(post.Content[1]) != 1 || len(post.Content[2]) != 1 ||
+			post.Content[0][0] != (feishuPostElement{Tag: "text", Text: "公开度量"}) ||
+			post.Content[0][1] != (feishuPostElement{Tag: "a", Text: "查看图表", Href: chartURL}) ||
+			post.Content[1][0] != (feishuPostElement{Tag: "text", Text: sectionText}) ||
+			post.Content[2][0] != (feishuPostElement{Tag: "text", Text: "图表不可用"}) {
+			t.Fatalf("incorrect Feishu digest message: %+v", post)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":0}`))}, nil
+	})
+	status, _, err := client.SendFeishuDigest(t.Context(), "https://bot.example.test/hook/credential", []byte("test secret"),
+		"项目日报", []FeishuNotificationSection{{Title: "公开度量", Text: sectionText, URL: chartURL}, {Title: "图表不可用"}})
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("digest send failed: status=%d err=%v", status, err)
+	}
+}
+
+func TestFeishuDigestTextFitsTheProviderLimitAfterEncoding(t *testing.T) {
+	client := NewClient()
+	const sectionCount = 10
+	sections := make([]FeishuNotificationSection, sectionCount)
+	for i := range sections {
+		sections[i] = FeishuNotificationSection{
+			Title: strings.Repeat("<&>", 33),
+			Text:  strings.Repeat("<&>", 146),
+			URL:   "https://" + strings.Repeat("a", 250) + "/open/v1/" + strings.Repeat("b", 330),
+		}
+	}
+	client.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		wire, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var message feishuPostMessage
+		if err := json.Unmarshal(wire, &message); err != nil {
+			t.Fatal(err)
+		}
+		content := message.Content["post"]["zh_cn"].Content
+		if len(wire) > 20*1024 || len(content) != 2*sectionCount || content[19][0].Text != sections[9].Text {
+			t.Fatalf("escaped digest lost data or exceeded 20 KiB: bytes=%d sections=%d", len(wire), len(content))
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":0}`))}, nil
+	})
+	status, _, err := client.SendFeishuDigest(t.Context(), "https://bot.example.test/hook/credential", nil, "项目日报", sections)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("ten-section digest exceeded the provider limit: status=%d err=%v", status, err)
+	}
+}

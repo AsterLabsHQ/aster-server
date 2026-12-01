@@ -50,8 +50,6 @@ var memberNotificationContentQuery = `SELECT notification.id, automation.notific
 		AND (r.flow_key, r.flow_config_revision) = (automation.source_flow_key, automation.source_flow_config_revision)
 		THEN source_node.item END
 	` + memberNotificationFrom + `
-	JOIN automation_rule_revisions rule_revision ON (rule_revision.tenant_id, rule_revision.project_id, rule_revision.rule_id, rule_revision.revision) =
-		(run.tenant_id, run.project_id, run.rule_id, run.rule_revision)
 	LEFT JOIN entity_types record_kind ON (record_kind.tenant_id, record_kind.project_id, record_kind.id) =
 		(r.tenant_id, r.project_id, r.type_id)
 	LEFT JOIN project_record_flows current_flow ON

@@ -124,12 +124,12 @@ func validateMetricChartDisplayType(display MetricChartDisplay, queryDimensionCo
 	dimensions, measures := len(display.Dimensions), len(display.MeasureIDs)
 	switch display.Type {
 	case "bar", "line", "horizontal_bar", "area":
-		if dimensions < 1 || dimensions > 2 {
-			return invalidMetricChartDisplay("柱状图、条形图、折线图和面积图须选择 1 至 2 个显示维度")
+		if dimensions != queryDimensionCount || dimensions < 1 || dimensions > 2 {
+			return invalidMetricChartDisplay("柱状图、条形图、折线图和面积图须显示查询的全部维度，查询须按 1 至 2 个维度分组")
 		}
 	case "donut", "funnel":
-		if dimensions != 1 || measures != 1 {
-			return invalidMetricChartDisplay("环形图和漏斗图须选择一个维度和一个度量")
+		if dimensions != 1 || queryDimensionCount != 1 || measures != 1 {
+			return invalidMetricChartDisplay("环形图和漏斗图须使用一个查询分组维度并显示一个度量")
 		}
 	case "indicator":
 		if queryDimensionCount != 0 || measures != 1 {

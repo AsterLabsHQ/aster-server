@@ -149,6 +149,15 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			if result.Snapshot == nil || result.Snapshot.ID != captured.ID || result.RecordRevision != root.Revision || chart.UpdateMode != "snapshot" {
 				t.Fatalf("detail chart lost snapshot mode or anchor context: %+v, %+v", chart, result)
 			}
+			export, err := repo.ExportMetricChartCSV(ctx, admin, ref)
+			must(t, err)
+			if export.Count != 1 || string(export.CSV) != "row_count,metric:count\n2,2\n" {
+				t.Fatalf("detail CSV did not use the anchor's frozen result: %q", export.CSV)
+			}
+			otherRef := ref
+			otherRef.RecordID = other.ID
+			_, err = repo.ExportMetricChartCSV(ctx, admin, otherRef)
+			requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
 			_, err = repo.QueryRecordDetailMetricChart(ctx, admin, project.ID, other.ID, chart.ID)
 			requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_missing")
 			_, err = repo.DrilldownRecordDetailMetricChart(ctx, admin, project.ID, root.ID, chart.ID, store.RecordDetailMetricChartDrilldownInput{
@@ -164,10 +173,15 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, nonContributor.ID, nonContributor.Revision, true)
 	must(t, err)
 	checkAvailability(subtaskSnapshot, true)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, contributor.ID, contributor.Revision, true)
+	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, contributor.ID, contributor.Revision, true)
 	must(t, err)
-	checkAvailability(subtaskSnapshot, false)
+	checkAvailability(subtaskSnapshot, true)
+	checkCount(refresh(subtaskRef, subtaskRevision), 0)
 	checkAvailability(nodeSnapshot, true)
+	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, false)
+	must(t, err)
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, restored.ID, restored.Revision))
+	checkAvailability(subtaskSnapshot, false)
 
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)

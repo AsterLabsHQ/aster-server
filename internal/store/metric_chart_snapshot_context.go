@@ -130,6 +130,10 @@ func newMetricSnapshotChart(actor Principal, scope metricSnapshotScope, chart Me
 	projectIDs []string, sources any, criteria any, prepareErr error,
 ) (metricSnapshotChart, error) {
 	result := metricSnapshotChart{scope: scope, chart: chart, plan: plan}
+	if prepareErr == nil {
+		_, displayErr := normalizeMetricChartDisplay(*chart.Display, plan.input)
+		prepareErr = panoramaMetricChartQueryError(displayErr)
+	}
 	if prepareErr != nil {
 		var domain *Error
 		if errors.As(prepareErr, &domain) && (domain.Code == "metric_chart_unavailable" || domain.Code == "application_operation_forbidden") {

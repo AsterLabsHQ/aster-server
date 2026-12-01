@@ -12,7 +12,8 @@ import (
 
 const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision, r.name, r.installation_id,
 	r.authorization_id, r.enabled, r.trigger, r.conditions, r.action, r.start_position, r.created_at,
-	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since`
+	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since,
+	r.schedule_generation, r.schedule_active_since`
 
 const automationCurrentRuleFrom = ` FROM automation_rules h JOIN automation_rule_revisions r
 	ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
@@ -27,7 +28,8 @@ func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRev
 	var trigger, conditions, action []byte
 	if err := row.Scan(append(prefix, &rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
 		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &action, &rule.StartPosition, &rule.UpdatedAt,
-		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince)...); err != nil {
+		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince,
+		&rule.ScheduleGeneration, &rule.ScheduleActiveSince)...); err != nil {
 		return automationRuleRevision{}, err
 	}
 	if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
@@ -188,7 +190,12 @@ func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	if err := validateAutomationDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, input.Conditions, input.Action); err != nil {
 		return AutomationRule{}, err
 	}
-	if input.Action.Kind == automationSendChannelMessage {
+	if input.Action.Kind == automationSendMetricDigest {
+		if err := authorizeMetricDigestConfiguration(ctx, tx, actor, projectID, input.Action); err != nil {
+			return AutomationRule{}, err
+		}
+	}
+	if input.Action.Kind == automationSendChannelMessage || (input.Action.Kind == automationSendMetricDigest && input.Action.ChannelID != "") {
 		if _, err := requireProjectNotificationChannel(ctx, tx, actor.TenantID, projectID, input.Action.ChannelID, true); err != nil {
 			return AutomationRule{}, err
 		}
@@ -200,6 +207,9 @@ func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	}
 	if collection := input.Trigger.Collection; collection != nil {
 		timeZone = collection.TimeZone
+	}
+	if schedule := input.Trigger.Schedule; schedule != nil {
+		timeZone = schedule.TimeZone
 	}
 	if timeZone != "" {
 		var available bool
@@ -221,6 +231,9 @@ func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal
 		return AutomationRule{}, err
 	}
 	if err := assignAutomationCollection(ctx, tx, &rule, previous); err != nil {
+		return AutomationRule{}, err
+	}
+	if err := assignAutomationSchedule(ctx, tx, &rule, previous); err != nil {
 		return AutomationRule{}, err
 	}
 	if rule.Enabled && !isAutomationScheduledTrigger(rule.Trigger) {
@@ -373,12 +386,13 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO automation_rule_revisions
 		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, action, start_position,
-		 created_by_member_id, recurrence_generation, recurrence_started_at, recurrence_active_since, collection_generation, collection_active_since)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING created_at`,
+		 created_by_member_id, recurrence_generation, recurrence_started_at, recurrence_active_since, collection_generation, collection_active_since,
+		 schedule_generation, schedule_active_since)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING created_at`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, rule.Name, rule.InstallationID, rule.AuthorizationID, rule.Enabled,
 		string(trigger), string(conditions), string(action), rule.StartPosition, memberID,
 		rule.RecurrenceGeneration, rule.RecurrenceStartedAt, rule.RecurrenceActiveSince,
-		rule.CollectionGeneration, rule.CollectionActiveSince).Scan(&rule.UpdatedAt)
+		rule.CollectionGeneration, rule.CollectionActiveSince, rule.ScheduleGeneration, rule.ScheduleActiveSince).Scan(&rule.UpdatedAt)
 	if err != nil {
 		return err
 	}

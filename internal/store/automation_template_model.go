@@ -43,6 +43,9 @@ func normalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 	if preset.Action.Kind == automationSendChannelMessage {
 		return invalid("invalid_automation_template", "外部通知渠道归属空间，须在项目规则中选择")
 	}
+	if preset.Action.Kind == automationSendMetricDigest {
+		return invalid("invalid_automation_template", "度量摘要引用已保存图表和发送目标，须在项目规则中配置")
+	}
 	preset.Action.normalize()
 	if err := validateAutomationTriggerShape(preset.Trigger, preset.Conditions, preset.Action); err != nil {
 		return automationTemplateError(preset.ID, err)
@@ -90,7 +93,7 @@ func captureProjectAutomationTemplates(ctx context.Context, tx *sql.Tx, tenantID
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := seen[rule.ID]; exists || rule.Action.Kind == automationSendChannelMessage {
+		if _, exists := seen[rule.ID]; exists || rule.Action.Kind == automationSendChannelMessage || rule.Action.Kind == automationSendMetricDigest {
 			continue
 		}
 		// Old standalone rules can reference definitions that changed after the rule was saved.

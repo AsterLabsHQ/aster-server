@@ -1632,6 +1632,9 @@ CREATE TABLE automation_rule_revisions (
     recurrence_active_since timestamp with time zone,
     collection_generation bigint,
     collection_active_since timestamp with time zone,
+    schedule_generation bigint,
+    schedule_active_since timestamp with time zone,
+    schedule_generation_key bigint GENERATED ALWAYS AS (COALESCE(schedule_generation, 0)) STORED NOT NULL,
     CONSTRAINT automation_rule_revisions_action_check CHECK ((jsonb_typeof(action) = 'object'::text)),
     CONSTRAINT automation_rule_revisions_authorization_id_check CHECK ((authorization_id > 0)),
     CONSTRAINT automation_rule_revisions_collection_check CHECK ((((trigger_event_type <> 'automation.collection_scheduled'::text) AND ((trigger -> 'collection'::text) IS NULL) AND (collection_generation IS NULL) AND (collection_active_since IS NULL)) OR ((trigger_event_type = 'automation.collection_scheduled'::text) AND ((jsonb_typeof((trigger -> 'collection'::text)) = 'object'::text) IS TRUE) AND (collection_generation IS NOT NULL) AND ((collection_generation >= 1) AND (collection_generation <= revision)) AND (((collection_active_since IS NULL) AND (NOT enabled)) OR ((collection_active_since IS NOT NULL) AND isfinite(collection_active_since)))))),
@@ -1639,9 +1642,20 @@ CREATE TABLE automation_rule_revisions (
     CONSTRAINT automation_rule_revisions_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120))),
     CONSTRAINT automation_rule_revisions_recurrence_check CHECK ((((recurrence_started_at IS NULL) = (recurrence_active_since IS NULL)) AND (((recurrence_generation IS NULL) AND (recurrence_started_at IS NULL) AND ((trigger #> '{deadline,recurrence}'::text[]) IS NULL)) OR ((recurrence_generation IS NOT NULL) AND ((recurrence_generation >= 1) AND (recurrence_generation <= revision)) AND (trigger_event_type = 'work_item.date_reached'::text) AND ((jsonb_typeof((trigger #> '{deadline,recurrence}'::text[])) = 'object'::text) IS TRUE) AND (((recurrence_started_at IS NULL) AND (NOT enabled)) OR ((recurrence_started_at IS NOT NULL) AND isfinite(recurrence_started_at) AND isfinite(recurrence_active_since) AND (recurrence_active_since >= recurrence_started_at))))))),
     CONSTRAINT automation_rule_revisions_revision_check CHECK ((revision > 0)),
+    CONSTRAINT automation_rule_revisions_schedule_check CHECK (
+        (trigger_event_type = 'automation.recurring_scheduled'
+            AND jsonb_typeof(trigger->'schedule') IS NOT DISTINCT FROM 'object'
+            AND NOT (trigger ?| ARRAY['typeId','fieldId','statusId','nodeId','nodeIds','workflowId','deadline','dwell','collection'])
+            AND conditions = '[]'::jsonb AND action->>'kind' IS NOT DISTINCT FROM 'send_metric_digest'
+            AND schedule_generation IS NOT NULL AND schedule_generation BETWEEN 1 AND revision
+            AND (schedule_active_since IS NOT NULL OR NOT enabled)
+            AND (schedule_active_since IS NULL OR isfinite(schedule_active_since)))
+        OR (trigger_event_type <> 'automation.recurring_scheduled' AND NOT (trigger ? 'schedule')
+            AND action->>'kind' IS DISTINCT FROM 'send_metric_digest'
+            AND schedule_generation IS NULL AND schedule_active_since IS NULL)),
     CONSTRAINT automation_rule_revisions_start_position_check CHECK ((start_position >= 0)),
     CONSTRAINT automation_rule_revisions_trigger_check CHECK ((jsonb_typeof(trigger) = 'object'::text)),
-    CONSTRAINT automation_rule_revisions_trigger_event_type_check CHECK ((trigger_event_type = ANY (ARRAY['work_item.created'::text, 'work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.assignees_changed'::text, 'work_item.date_reached'::text, 'work_item.dwell_elapsed'::text, 'automation.collection_scheduled'::text])))
+    CONSTRAINT automation_rule_revisions_trigger_event_type_check CHECK ((trigger_event_type = ANY (ARRAY['work_item.created'::text, 'work_item.updated'::text, 'work_item.status_changed'::text, 'work_item.node_completed'::text, 'work_item.node_activated'::text, 'work_item.assignees_changed'::text, 'work_item.date_reached'::text, 'work_item.dwell_elapsed'::text, 'automation.collection_scheduled'::text, 'automation.recurring_scheduled'::text])))
 );
 
 CREATE TABLE automation_rules (
@@ -1666,7 +1680,7 @@ CREATE TABLE automation_runs (
     trigger_position bigint NOT NULL,
     status text NOT NULL,
     reason_code text,
-    source_record_id uuid NOT NULL,
+    source_record_id uuid,
     result_record_id uuid,
     processed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     scheduled_for timestamp with time zone,
@@ -1677,8 +1691,20 @@ CREATE TABLE automation_runs (
     occurrence_date date,
     date_phase text,
     collection_batch_id uuid,
+    schedule_generation bigint,
+    schedule_generation_key bigint GENERATED ALWAYS AS (COALESCE(schedule_generation, 0)) STORED NOT NULL,
+    origin_kind text GENERATED ALWAYS AS (CASE WHEN schedule_generation IS NULL THEN 'work_item' ELSE 'metric_digest' END) STORED NOT NULL,
     CONSTRAINT automation_runs_collection_origin_check CHECK (((collection_batch_id IS NULL) OR ((scheduled_for IS NOT NULL) AND (source_node_id IS NULL) AND (source_entered_at IS NULL)))),
-    CONSTRAINT automation_runs_date_occurrence_check CHECK ((((occurrence_date IS NULL) AND (date_phase IS NULL)) OR ((occurrence_date IS NOT NULL) AND (date_phase IS NOT NULL) AND (date_phase = ANY (ARRAY['early'::text, 'due'::text, 'late'::text])) AND (scheduled_for IS NOT NULL) AND (source_entered_at IS NULL)))),
+    CONSTRAINT automation_runs_date_occurrence_check CHECK (schedule_generation IS NOT NULL OR
+        (((occurrence_date IS NULL) AND (date_phase IS NULL)) OR ((occurrence_date IS NOT NULL) AND (date_phase IS NOT NULL) AND
+            (date_phase = ANY (ARRAY['early'::text, 'due'::text, 'late'::text])) AND (scheduled_for IS NOT NULL) AND (source_entered_at IS NULL)))),
+    CONSTRAINT automation_runs_digest_origin_check CHECK (
+        (schedule_generation IS NULL AND source_record_id IS NOT NULL)
+        OR (schedule_generation IS NOT NULL AND schedule_generation BETWEEN 1 AND rule_revision
+            AND source_record_id IS NULL AND result_record_id IS NULL AND trigger_event_id IS NULL
+            AND scheduled_for IS NOT NULL AND isfinite(scheduled_for) AND occurrence_date IS NOT NULL AND isfinite(occurrence_date)
+            AND num_nonnulls(source_node_id,source_node_attempt,source_status_id,source_entered_at,date_phase,collection_batch_id) = 0)),
+    CONSTRAINT automation_runs_origin_scope_key UNIQUE (tenant_id, project_id, id, origin_kind),
     CONSTRAINT automation_runs_dwell_source_check CHECK ((((source_entered_at IS NULL) AND (source_status_id IS NULL)) OR ((source_entered_at IS NOT NULL) AND isfinite(source_entered_at) AND (scheduled_for IS NOT NULL) AND (scheduled_for > source_entered_at) AND (((source_status_id IS NOT NULL) AND ((source_status_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND (source_node_id IS NULL)) OR ((source_status_id IS NULL) AND (source_node_id IS NOT NULL)))))),
     CONSTRAINT automation_runs_reason_code_check CHECK ((reason_code ~ '^[a-z][a-z0-9_]{0,79}$'::text)),
     CONSTRAINT automation_runs_source_node_check CHECK ((((source_node_id IS NULL) AND (source_node_attempt IS NULL)) OR ((scheduled_for IS NOT NULL) AND (source_node_id IS NOT NULL) AND ((source_node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'::text) AND (source_node_attempt IS NOT NULL) AND (source_node_attempt > 0)))),
@@ -2280,6 +2306,7 @@ CREATE TABLE member_automation_notifications (
     notification_id text NOT NULL,
     project_id text NOT NULL,
     run_id text NOT NULL,
+    run_origin_kind text GENERATED ALWAYS AS ('work_item'::text) STORED NOT NULL,
     recipient_member_id text NOT NULL,
     kind text NOT NULL,
     notification_template jsonb NOT NULL,
@@ -2334,6 +2361,18 @@ CREATE TABLE member_comment_mention_notifications (
 
 CREATE INDEX member_comment_mention_notifications_comment_scope ON member_comment_mention_notifications
     (tenant_id, project_id, record_id, comment_id, recipient_member_id);
+
+CREATE TABLE member_metric_digest_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind = 'metric_digest'),
+    project_id text NOT NULL,
+    run_id text NOT NULL,
+    run_origin_kind text GENERATED ALWAYS AS ('metric_digest'::text) STORED NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, run_id, recipient_member_id)
+);
 
 CREATE TABLE member_follower_notifications (
     tenant_id text NOT NULL,
@@ -2897,13 +2936,14 @@ CREATE TABLE notification_channel_deliveries (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     run_id text NOT NULL,
-    record_id uuid NOT NULL,
+    record_id uuid,
+    origin_kind text GENERATED ALWAYS AS (CASE WHEN record_id IS NULL THEN 'metric_digest' ELSE 'work_item' END) STORED NOT NULL,
     space_id text NOT NULL,
     channel_id uuid NOT NULL,
     channel_kind text NOT NULL,
     channel_generation bigint NOT NULL,
     id uuid NOT NULL,
-    notification_template jsonb NOT NULL,
+    notification_template jsonb,
     status text DEFAULT 'pending' NOT NULL,
     attempt_count integer DEFAULT 0 NOT NULL,
     next_attempt_at timestamptz DEFAULT statement_timestamp(),
@@ -2918,7 +2958,9 @@ CREATE TABLE notification_channel_deliveries (
     PRIMARY KEY (tenant_id, id),
     UNIQUE (tenant_id, project_id, run_id),
     CONSTRAINT notification_channel_deliveries_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
-    CONSTRAINT notification_channel_deliveries_template_check CHECK (jsonb_typeof(notification_template) = 'object'),
+    CONSTRAINT notification_channel_deliveries_template_check CHECK (
+        (origin_kind = 'work_item' AND jsonb_typeof(notification_template) IS NOT DISTINCT FROM 'object')
+        OR (origin_kind = 'metric_digest' AND notification_template IS NULL)),
     CONSTRAINT notification_channel_deliveries_status_check CHECK (
         status IN ('pending', 'leased', 'retrying', 'delivered', 'failed', 'canceled')
         AND ((status IN ('pending', 'retrying')) = (next_attempt_at IS NOT NULL))
@@ -3963,6 +4005,9 @@ ALTER TABLE ONLY automation_rule_revisions
     ADD CONSTRAINT automation_rule_revisions_collection_revision_key UNIQUE (tenant_id, project_id, rule_id, revision, collection_generation);
 
 ALTER TABLE ONLY automation_rule_revisions
+    ADD CONSTRAINT automation_rule_revisions_schedule_revision_key UNIQUE (tenant_id, project_id, rule_id, revision, schedule_generation_key);
+
+ALTER TABLE ONLY automation_rule_revisions
     ADD CONSTRAINT automation_rule_revisions_pkey PRIMARY KEY (tenant_id, project_id, rule_id, revision);
 
 ALTER TABLE ONLY automation_rules
@@ -4522,6 +4567,9 @@ CREATE INDEX automation_runs_by_rule ON automation_runs USING btree (tenant_id, 
 
 CREATE UNIQUE INDEX automation_runs_collection_batch_source ON automation_runs USING btree (tenant_id, project_id, collection_batch_id, source_record_id) WHERE (collection_batch_id IS NOT NULL);
 
+CREATE UNIQUE INDEX automation_runs_schedule_occurrence ON automation_runs
+    (tenant_id, project_id, rule_id, schedule_generation, occurrence_date) WHERE schedule_generation IS NOT NULL;
+
 CREATE INDEX cross_project_node_start_jobs_ready ON cross_project_node_start_jobs USING btree (ready_at, id);
 
 CREATE INDEX cross_project_node_start_jobs_target ON cross_project_node_start_jobs USING btree (tenant_id, project_id, record_id);
@@ -4952,6 +5000,9 @@ ALTER TABLE ONLY automation_rule_revisions
     ADD CONSTRAINT automation_rule_revisions_recurrence_generation_fk FOREIGN KEY (tenant_id, project_id, rule_id, recurrence_generation) REFERENCES automation_rule_revisions(tenant_id, project_id, rule_id, revision);
 
 ALTER TABLE ONLY automation_rule_revisions
+    ADD CONSTRAINT automation_rule_revisions_schedule_generation_fk FOREIGN KEY (tenant_id, project_id, rule_id, schedule_generation) REFERENCES automation_rule_revisions(tenant_id, project_id, rule_id, revision);
+
+ALTER TABLE ONLY automation_rule_revisions
     ADD CONSTRAINT automation_rule_revisions_tenant_id_created_by_member_id_fkey FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id);
 
 ALTER TABLE ONLY automation_rule_revisions
@@ -4976,7 +5027,8 @@ ALTER TABLE ONLY automation_runs
     ADD CONSTRAINT automation_runs_tenant_id_project_id_result_record_id_fkey FOREIGN KEY (tenant_id, project_id, result_record_id) REFERENCES records(tenant_id, project_id, id);
 
 ALTER TABLE ONLY automation_runs
-    ADD CONSTRAINT automation_runs_tenant_id_project_id_rule_id_rule_revision_fkey FOREIGN KEY (tenant_id, project_id, rule_id, rule_revision) REFERENCES automation_rule_revisions(tenant_id, project_id, rule_id, revision);
+    ADD CONSTRAINT automation_runs_rule_revision_scope_fk FOREIGN KEY (tenant_id, project_id, rule_id, rule_revision, schedule_generation_key)
+        REFERENCES automation_rule_revisions(tenant_id, project_id, rule_id, revision, schedule_generation_key);
 
 ALTER TABLE ONLY automation_runs
     ADD CONSTRAINT automation_runs_tenant_id_project_id_source_record_id_fkey FOREIGN KEY (tenant_id, project_id, source_record_id) REFERENCES records(tenant_id, project_id, id);
@@ -5120,7 +5172,8 @@ ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notificatio_tenant_id_notification_id_re_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind) REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind);
 
 ALTER TABLE ONLY member_automation_notifications
-    ADD CONSTRAINT member_automation_notification_tenant_id_project_id_run_id_fkey FOREIGN KEY (tenant_id, project_id, run_id) REFERENCES automation_runs(tenant_id, project_id, id);
+    ADD CONSTRAINT member_automation_notifications_run_fkey FOREIGN KEY (tenant_id, project_id, run_id, run_origin_kind)
+        REFERENCES automation_runs(tenant_id, project_id, id, origin_kind);
 
 ALTER TABLE ONLY record_comments
     ADD CONSTRAINT record_comments_notification_scope_key UNIQUE (tenant_id, project_id, record_id, id);
@@ -5529,7 +5582,15 @@ ALTER TABLE ONLY notification_channel_deliveries
     ADD CONSTRAINT notification_channel_deliveries_channel_fkey FOREIGN KEY (tenant_id, space_id, channel_id, channel_kind)
         REFERENCES notification_channels(tenant_id, space_id, id, kind),
     ADD CONSTRAINT notification_channel_deliveries_run_fkey FOREIGN KEY (tenant_id, project_id, run_id, record_id)
-        REFERENCES automation_runs(tenant_id, project_id, id, source_record_id);
+        REFERENCES automation_runs(tenant_id, project_id, id, source_record_id),
+    ADD CONSTRAINT notification_channel_deliveries_run_origin_fkey FOREIGN KEY (tenant_id, project_id, run_id, origin_kind)
+        REFERENCES automation_runs(tenant_id, project_id, id, origin_kind);
+
+ALTER TABLE ONLY member_metric_digest_notifications
+    ADD CONSTRAINT member_metric_digest_notifications_header_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind),
+    ADD CONSTRAINT member_metric_digest_notifications_run_fkey FOREIGN KEY (tenant_id, project_id, run_id, run_origin_kind)
+        REFERENCES automation_runs(tenant_id, project_id, id, origin_kind);
 
 ALTER TABLE ONLY record_comment_mentions
     ADD CONSTRAINT record_comment_mentions_scope_comment_fkey FOREIGN KEY (tenant_id, project_id, record_id, comment_id)

@@ -60,10 +60,15 @@ func metricSnapshotProofLimit() error {
 	return invalid("metric_snapshot_proof_limit", "快照最多记录 10000 条参与统计的工作项，请缩小查询范围")
 }
 
-// Match the public work item audience used for channel notifications without
-// consulting an editor, personal role, group, or application installation.
+// New public aggregates select active work items.
 func metricPublicRecordVisibilitySQL(record string) string {
-	return `(` + record + `.archived_at IS NULL AND ` + record + `.deleted_at IS NULL
+	return `(` + record + `.archived_at IS NULL AND ` + metricSnapshotRecordVisibilitySQL(record) + `)`
+}
+
+// A historical result can still use an archived item while its public read
+// access holds. Removing an item from ordinary reads invalidates that proof.
+func metricSnapshotRecordVisibilitySQL(record string) string {
+	return `(` + record + `.deleted_at IS NULL
 		AND EXISTS (SELECT 1 FROM entity_types snapshot_kind
 			WHERE (snapshot_kind.tenant_id,snapshot_kind.project_id,snapshot_kind.id)=(` + record + `.tenant_id,` + record + `.project_id,` + record + `.type_id)
 			AND snapshot_kind.visibility='project' AND cardinality(snapshot_kind.read_group_ids)=0

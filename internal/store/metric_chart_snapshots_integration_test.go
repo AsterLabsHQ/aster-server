@@ -10,7 +10,8 @@ import (
 
 func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	reader := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
 	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "图表快照验收"})
@@ -91,6 +92,13 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	panoramaSnapshot := refresh(panoramaRef, panoramaChart.Revision)
 	boardSnapshot := refresh(boardRef, boardChart.Revision)
 	create("快照之后新增的公开项", "false")
+	for _, ref := range []store.MetricChartRef{projectRef, panoramaRef, boardRef} {
+		export, err := repo.ExportMetricChartCSV(ctx, app, ref)
+		must(t, err)
+		if export.Count != 1 || string(export.CSV) != "row_count,metric:count\n1,1\n" {
+			t.Fatalf("%s export did not use the authorized frozen result: %q", ref.Kind, export.CSV)
+		}
+	}
 	for _, candidate := range []store.Principal{admin, reader, app} {
 		result, err := repo.QueryProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID)
 		must(t, err)
@@ -146,6 +154,8 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID)
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
+	_, err = repo.ExportMetricChartCSV(ctx, admin, projectRef)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
 	revoked, err := repo.MetricChartSnapshot(ctx, reader, projectSnapshot.ID)
 	must(t, err)
 	if revoked.Available || revoked.Result != nil {
@@ -168,6 +178,8 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	secretRef.ChartID = secretChart.ID
 	_, err = repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{Chart: secretRef, ChartRevision: secretChart.Revision})
 	requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
+	_, err = repo.ExportMetricChartCSV(ctx, reader, secretRef)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
 
 	input.UpdateMode, input.Revision = "live", projectChart.Revision
 	liveChart, err := repo.UpdateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID, input)
@@ -178,6 +190,18 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	if live.Snapshot != nil || liveChart.UpdateMode != "live" {
 		t.Fatalf("switching to live retained snapshot mode: %+v", live)
 	}
+	adminExport, err := repo.ExportMetricChartCSV(ctx, admin, projectRef)
+	must(t, err)
+	readerExport, err := repo.ExportMetricChartCSV(ctx, reader, projectRef)
+	must(t, err)
+	if string(adminExport.CSV) != "row_count,metric:count\n3,3\n" || string(readerExport.CSV) != "row_count,metric:count\n1,1\n" {
+		t.Fatalf("live export did not apply the reader's ACL: admin=%q reader=%q", adminExport.CSV, readerExport.CSV)
+	}
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID))
+	_, err = repo.ExportMetricChartCSV(ctx, app, projectRef)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.MetricChartSnapshot(ctx, app, replacement.ID)
+	requireDomainError(t, err, http.StatusNotFound, "metric_chart_snapshot_not_found")
 	page, err := repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID,
 		store.PanoramaMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	must(t, err)
@@ -188,5 +212,22 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	must(t, err)
 	if !retained.Available || retained.Result == nil {
 		t.Fatalf("switching to live removed prior capture: %+v", retained)
+	}
+	input.Revision, input.UpdateMode, input.Display = 0, "snapshot", store.MetricChartDisplay{Type: "bar"}
+	input.Query.Dimensions = []store.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "sealed"}}
+	grouped, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, input)
+	must(t, err)
+	groupedRef := projectRef
+	groupedRef.ChartID = grouped.ID
+	groupedSnapshot := refresh(groupedRef, grouped.Revision)
+	_, err = db.ExecContext(ctx, `UPDATE metric_charts SET display='{"type":"bar","dimensions":[0]}' WHERE (tenant_id,id)=($1,$2)`,
+		admin.TenantID, grouped.ID)
+	must(t, err)
+	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, grouped.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	invalidDisplay, err := repo.MetricChartSnapshot(ctx, admin, groupedSnapshot.ID)
+	must(t, err)
+	if invalidDisplay.Available || invalidDisplay.Result != nil {
+		t.Fatalf("invalid display exposed a stored aggregate: %+v", invalidDisplay)
 	}
 }
