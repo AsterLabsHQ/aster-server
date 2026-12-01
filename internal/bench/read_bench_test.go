@@ -1,0 +1,153 @@
+package bench
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"ones.local/backend/internal/store"
+)
+
+func TestPercentileAndScenarioFilter(t *testing.T) {
+	vals := []float64{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}
+	if p50 := percentile(vals, 50); p50 != 55 {
+		t.Fatalf("p50 = %v, want 55", p50)
+	}
+	if p95 := percentile(vals, 95); p95 < 95 || p95 > 96 {
+		t.Fatalf("p95 = %v, want ~95.5", p95)
+	}
+	if got := ParseScenarioList("a, b , ,c"); len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
+		t.Fatalf("ParseScenarioList = %v", got)
+	}
+	if got := ParseScenarioList("all"); got != nil {
+		t.Fatalf("ParseScenarioList(all) = %v, want nil", got)
+	}
+}
+
+func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
+	baseDSN := os.Getenv("ONES_TEST_DATABASE_URL")
+	if baseDSN == "" {
+		t.Skip("set ONES_TEST_DATABASE_URL to run PostgreSQL read benchmark integration test")
+	}
+
+	// Public RunReadBench must refuse ones_test.
+	if _, err := RunReadBench(context.Background(), baseDSN, ReadBenchOptions{}); !errors.Is(err, ErrWrongDatabase) {
+		t.Fatalf("RunReadBench against ONES_TEST_DATABASE_URL = %v, want ErrWrongDatabase", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "bench_read_" + hex.EncodeToString(suffix[:])
+
+	adminDB, err := sql.Open("pgx", baseDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adminDB.Close()
+	if _, err := adminDB.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = adminDB.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
+
+	parsed, err := url.Parse(baseDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	q.Set("search_path", schema)
+	parsed.RawQuery = q.Encode()
+	schemaDSN := parsed.String()
+
+	db, err := sql.Open("pgx", schemaDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: 7, Reset: false, Verify: true}); err != nil {
+		t.Fatalf("seedDatabase failed: %v", err)
+	}
+
+	report, err := runReadBenchOnDB(ctx, db, schemaDSN, ReadBenchOptions{
+		Duration:    50 * time.Millisecond,
+		MinIters:    2,
+		MaxIters:    3,
+		IncludeHTTP: true,
+		ExplainSlow: true,
+		GitCommit:   "testcommit",
+	})
+	if err != nil {
+		t.Fatalf("runReadBenchOnDB failed: %v", err)
+	}
+	if len(report.Scenarios) != 17 {
+		t.Fatalf("expected 17 scenarios (12 store + 5 http), got %d", len(report.Scenarios))
+	}
+	for _, sc := range report.Scenarios {
+		if len(sc.Identities) != 3 {
+			t.Fatalf("scenario %s expected 3 identities, got %d", sc.Name, len(sc.Identities))
+		}
+		for _, id := range sc.Identities {
+			if id.Applicable && id.Errors > 0 {
+				t.Fatalf("scenario %s identity %s had %d errors: %s", sc.Name, id.Identity, id.Errors, id.LastError)
+			}
+			if id.Applicable && id.Iterations < 2 {
+				t.Fatalf("scenario %s identity %s ran %d iterations, want >= 2", sc.Name, id.Identity, id.Iterations)
+			}
+		}
+	}
+
+	// Verify EXPLAIN capture works explicitly on a real query.
+	tracedDB, tracer, err := openTracedDB(schemaDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracedDB.Close()
+	m, err := LoadManifest(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer.reset(true)
+	if _, err := store.New(tracedDB).CountUnreadMemberNotifications(ctx, m.RestrictedMember, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	captured := tracer.snapshot()
+	tracer.reset(false)
+	explains := captureSlowExplains(ctx, db, captured, 1)
+	if len(explains) != 1 || !strings.Contains(explains[0].Plan, "Execution Time") {
+		t.Fatalf("expected EXPLAIN ANALYZE output with Execution Time, got: %+v", explains)
+	}
+
+	// Verify report Markdown + JSON serialization.
+	outPrefix := filepath.Join(t.TempDir(), "2026-12-02-TEST")
+	mdPath, jsonPath, err := WriteReadBenchReport(outPrefix, report)
+	if err != nil {
+		t.Fatalf("WriteReadBenchReport failed: %v", err)
+	}
+	mdRaw, err := os.ReadFile(mdPath)
+	if err != nil || !strings.Contains(string(mdRaw), "读取基准报告") || !strings.Contains(string(mdRaw), "testcommit") {
+		t.Fatalf("unexpected markdown report: err=%v len=%d", err, len(mdRaw))
+	}
+	jsonRaw, err := os.ReadFile(jsonPath)
+	if err != nil || !strings.Contains(string(jsonRaw), `"gitCommit": "testcommit"`) {
+		t.Fatalf("unexpected json report: err=%v len=%d", err, len(jsonRaw))
+	}
+}

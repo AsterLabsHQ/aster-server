@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,11 +12,16 @@ import (
 	"ones.local/backend/internal/store"
 )
 
-const (
-	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios.
-	BenchAdminToken            = "ones_pat_bench_admin_token_000000000000000000000000000001"
-	BenchRestrictedMemberToken = "ones_pat_bench_member_token_00000000000000000000000000002"
-	BenchAppAccessToken        = "ones_app_bench_token_000000000000000000000000000000000003"
+func deterministicBenchToken(prefix, label string) string {
+	sum := sha256.Sum256([]byte("ones-bench-token:" + label))
+	return prefix + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+var (
+	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios (valid 32-byte opaque credentials).
+	BenchAdminToken            = deterministicBenchToken(store.MemberAccessTokenPrefix, "admin")
+	BenchRestrictedMemberToken = deterministicBenchToken(store.MemberAccessTokenPrefix, "restricted-member")
+	BenchAppAccessToken        = deterministicBenchToken(store.ApplicationTokenPrefix, "app")
 )
 
 // Manifest holds the discovered identities and target IDs inside a seeded benchmark database.

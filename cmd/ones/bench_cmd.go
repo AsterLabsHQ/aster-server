@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"ones.local/backend/internal/bench"
 )
@@ -61,10 +64,85 @@ func runBenchSeed(ctx context.Context, dsn string, args []string, out io.Writer)
 	return nil
 }
 
+func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("bench-run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	scenariosFlag := fs.String("scenarios", "all", "comma-separated scenarios, 'all', or 'fast'")
+	durationFlag := fs.Duration("duration", 5*time.Second, "duration per (scenario, identity)")
+	minItersFlag := fs.Int("min-iters", 3, "minimum iterations per (scenario, identity)")
+	maxItersFlag := fs.Int("max-iters", 300, "maximum iterations per (scenario, identity)")
+	includeHTTP := fs.Bool("http", true, "include HTTP control scenarios")
+	explainSlow := fs.Bool("explain-slow", true, "capture EXPLAIN (ANALYZE, BUFFERS) for scenarios exceeding p95 target")
+	outDirFlag := fs.String("out-dir", "", "directory for <date>-<scale>.{md,json} report files")
+	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
+	if err := fs.Parse(args); err != nil {
+		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX]")
+	}
+	if fs.NArg() != 0 {
+		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX]")
+	}
+	if err := bench.ValidateDSN(dsn); err != nil {
+		return operatorInputError(err.Error())
+	}
+	report, err := bench.RunReadBench(ctx, dsn, bench.ReadBenchOptions{
+		Scenarios:   bench.ParseScenarioList(*scenariosFlag),
+		Duration:    *durationFlag,
+		MinIters:    *minItersFlag,
+		MaxIters:    *maxItersFlag,
+		IncludeHTTP: *includeHTTP,
+		ExplainSlow: *explainSlow,
+	})
+	if err != nil {
+		if errors.Is(err, bench.ErrWrongDatabase) {
+			return operatorInputError(err.Error())
+		}
+		fmt.Fprintf(os.Stderr, "bench-run error: %v\n", err)
+		return err
+	}
+
+	var mdPath, jsonPath string
+	basePath := strings.TrimSpace(*outputFlag)
+	if basePath == "" && strings.TrimSpace(*outDirFlag) != "" {
+		scaleName := strings.ToUpper(report.Scale)
+		if scaleName == "" {
+			scaleName = "M"
+		}
+		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-%s", report.GeneratedAt.Format("2006-01-02"), scaleName))
+	}
+	if basePath != "" {
+		mdPath, jsonPath, err = bench.WriteReadBenchReport(basePath, report)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "bench-run write report error: %v\n", err)
+			return err
+		}
+	}
+
+	summary := struct {
+		Scale        string `json:"scale"`
+		GitCommit    string `json:"gitCommit"`
+		Scenarios    int    `json:"scenarios"`
+		DurationSec  float64 `json:"durationSeconds"`
+		MarkdownPath string `json:"markdownPath,omitempty"`
+		JSONPath     string `json:"jsonPath,omitempty"`
+	}{
+		Scale:        report.Scale,
+		GitCommit:    report.GitCommit,
+		Scenarios:    len(report.Scenarios),
+		DurationSec:  report.DurationSeconds,
+		MarkdownPath: mdPath,
+		JSONPath:     jsonPath,
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(summary)
+}
+
 func runBenchCommand(ctx context.Context, command string, dsn string, args []string) error {
 	switch command {
 	case "bench-seed":
 		return runBenchSeed(ctx, dsn, args, os.Stdout)
+	case "bench-run":
+		return runBenchRun(ctx, dsn, args, os.Stdout)
 	default:
 		return operatorInputError("unknown benchmark command")
 	}
