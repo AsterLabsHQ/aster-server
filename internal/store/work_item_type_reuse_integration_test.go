@@ -270,9 +270,17 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 		t.Fatalf("template opt-in did not upgrade the reused target record: %+v", upgraded.Workflow)
 	}
 	must(t, repo.RemoveSpaceMember(ctx, sourceAdmin, source.SpaceID, targetAdmin.MemberID))
-	blocked := runWorkItemTypeReuse(t, ctx, db, repo, targetAdmin, target.ID, link.ID)
-	if blocked.State != "blocked" || blocked.IssueCode != "template_not_found" || blocked.TargetProjectRevision != synced.TargetProjectRevision {
-		t.Fatalf("revoked source access did not freeze synchronization: %+v", blocked)
+	for attempt := 1; attempt <= 10; attempt++ {
+		blocked := runWorkItemTypeReuse(t, ctx, db, repo, targetAdmin, target.ID, link.ID)
+		if blocked.State != "blocked" || blocked.IssueCode != "template_not_found" ||
+			blocked.TargetProjectRevision != synced.TargetProjectRevision || blocked.SyncStopped != (attempt == 10) {
+			t.Fatalf("attempt %d after revoking source access: %+v", attempt, blocked)
+		}
+	}
+	ran, err = repo.RunNextWorkItemTypeReuse(ctx)
+	must(t, err)
+	if ran {
+		t.Fatal("worker retried a stopped reuse link")
 	}
 }
 
