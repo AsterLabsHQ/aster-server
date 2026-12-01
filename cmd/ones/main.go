@@ -38,14 +38,14 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L --seed=N|bench-run --scenarios=... --duration=...|bench-write --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
 	var reindexProject string
 	switch command {
 	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
 			return usage
 		}
-	case "bench-seed", "bench-run", "bench-write":
+	case "bench-seed", "bench-run", "bench-write", "bench-fast":
 	case "search-reindex":
 		if len(args) == 2 {
 			var ok bool
@@ -96,7 +96,7 @@ func run(args []string) (runErr error) {
 	}
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write":
+	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -116,7 +116,7 @@ func run(args []string) (runErr error) {
 	if dsn == "" {
 		return operatorInputError("ONES_DATABASE_URL is required")
 	}
-	if command == "bench-seed" || command == "bench-run" || command == "bench-write" {
+	if command == "bench-seed" || command == "bench-run" || command == "bench-write" || command == "bench-fast" {
 		return runBenchCommand(processContext, command, dsn, args[1:])
 	}
 	db, err := sql.Open("pgx", dsn)

@@ -75,11 +75,12 @@ func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) 
 	explainSlow := fs.Bool("explain-slow", true, "capture EXPLAIN (ANALYZE, BUFFERS) for scenarios exceeding p95 target")
 	outDirFlag := fs.String("out-dir", "", "directory for <date>-<scale>.{md,json} report files")
 	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
+	compareFlag := fs.String("compare", "", "optional path to a previous ReadBenchReport .json file for p95 comparison")
 	if err := fs.Parse(args); err != nil {
-		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX]")
+		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
 	}
 	if fs.NArg() != 0 {
-		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX]")
+		return operatorInputError("usage: ones bench-run [--scenarios=all|fast|a,b] [--duration=5s] [--http=true] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
 	}
 	if err := bench.ValidateDSN(dsn); err != nil {
 		return operatorInputError(err.Error())
@@ -97,6 +98,9 @@ func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) 
 			return operatorInputError(err.Error())
 		}
 		fmt.Fprintf(os.Stderr, "bench-run error: %v\n", err)
+		return err
+	}
+	if err := attachReadBenchComparison(&report, *compareFlag); err != nil {
 		return err
 	}
 
@@ -118,17 +122,145 @@ func runBenchRun(ctx context.Context, dsn string, args []string, out io.Writer) 
 	}
 
 	summary := struct {
-		Scale        string `json:"scale"`
-		GitCommit    string `json:"gitCommit"`
-		Scenarios    int    `json:"scenarios"`
-		DurationSec  float64 `json:"durationSeconds"`
-		MarkdownPath string `json:"markdownPath,omitempty"`
-		JSONPath     string `json:"jsonPath,omitempty"`
+		Scale        string                     `json:"scale"`
+		GitCommit    string                     `json:"gitCommit"`
+		Scenarios    int                        `json:"scenarios"`
+		DurationSec  float64                    `json:"durationSeconds"`
+		Comparison   *bench.ReadBenchComparison `json:"comparison,omitempty"`
+		MarkdownPath string                     `json:"markdownPath,omitempty"`
+		JSONPath     string                     `json:"jsonPath,omitempty"`
 	}{
 		Scale:        report.Scale,
 		GitCommit:    report.GitCommit,
 		Scenarios:    len(report.Scenarios),
 		DurationSec:  report.DurationSeconds,
+		Comparison:   report.Comparison,
+		MarkdownPath: mdPath,
+		JSONPath:     jsonPath,
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(summary)
+}
+
+func attachReadBenchComparison(report *bench.ReadBenchReport, comparePath string) error {
+	comparePath = strings.TrimSpace(comparePath)
+	if comparePath == "" {
+		return nil
+	}
+	baseline, err := bench.LoadReadBenchReport(comparePath)
+	if err != nil {
+		return operatorInputError(err.Error())
+	}
+	comp := bench.CompareReadBenchReports(baseline, *report, comparePath)
+	report.Comparison = &comp
+	return nil
+}
+
+func runBenchFast(ctx context.Context, dsn string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("bench-fast", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	seedFlag := fs.Int64("seed", 42, "deterministic PRNG seed for S-scale data")
+	durationFlag := fs.Duration("duration", 2*time.Second, "duration per (scenario, identity)")
+	minItersFlag := fs.Int("min-iters", 3, "minimum iterations per (scenario, identity)")
+	maxItersFlag := fs.Int("max-iters", 200, "maximum iterations per (scenario, identity)")
+	includeHTTP := fs.Bool("http", true, "include HTTP control scenarios")
+	explainSlow := fs.Bool("explain-slow", true, "capture EXPLAIN (ANALYZE, BUFFERS) for scenarios exceeding p95 target")
+	skipSeed := fs.Bool("skip-seed", false, "reuse existing S-scale data in ones_bench instead of re-seeding")
+	outDirFlag := fs.String("out-dir", "", "directory for <date>-S-fast.{md,json} report files")
+	outputFlag := fs.String("output", "", "explicit output path prefix for .{md,json} report files")
+	compareFlag := fs.String("compare", "", "optional path to a previous ReadBenchReport .json file for p95 comparison")
+	if err := fs.Parse(args); err != nil {
+		return operatorInputError("usage: ones bench-fast [--seed=42] [--duration=2s] [--skip-seed=false] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
+	}
+	if fs.NArg() != 0 {
+		return operatorInputError("usage: ones bench-fast [--seed=42] [--duration=2s] [--skip-seed=false] [--out-dir=DIR] [--output=PREFIX] [--compare=PREV.json]")
+	}
+	if err := bench.ValidateDSN(dsn); err != nil {
+		return operatorInputError(err.Error())
+	}
+
+	started := time.Now()
+	var seedSeconds float64
+	if !*skipSeed {
+		seedReport, err := bench.Seed(ctx, dsn, bench.SeedOptions{
+			Scale:  bench.ScaleS,
+			Seed:   *seedFlag,
+			Reset:  true,
+			Verify: true,
+		})
+		if err != nil {
+			if errors.Is(err, bench.ErrWrongDatabase) {
+				return operatorInputError(err.Error())
+			}
+			fmt.Fprintf(os.Stderr, "bench-fast seed error: %v\n", err)
+			return err
+		}
+		seedSeconds = seedReport.DurationSeconds
+	}
+
+	report, err := bench.RunReadBench(ctx, dsn, bench.ReadBenchOptions{
+		Scenarios:   append([]string(nil), bench.DefaultFastScenarios...),
+		Duration:    *durationFlag,
+		MinIters:    *minItersFlag,
+		MaxIters:    *maxItersFlag,
+		IncludeHTTP: *includeHTTP,
+		ExplainSlow: *explainSlow,
+	})
+	if err != nil {
+		if errors.Is(err, bench.ErrWrongDatabase) {
+			return operatorInputError(err.Error())
+		}
+		fmt.Fprintf(os.Stderr, "bench-fast run error: %v\n", err)
+		return err
+	}
+	if err := attachReadBenchComparison(&report, *compareFlag); err != nil {
+		return err
+	}
+
+	var mdPath, jsonPath string
+	basePath := strings.TrimSpace(*outputFlag)
+	if basePath == "" && strings.TrimSpace(*outDirFlag) != "" {
+		basePath = filepath.Join(*outDirFlag, fmt.Sprintf("%s-%s-fast", report.GeneratedAt.Format("2006-01-02"), strings.ToUpper(report.Scale)))
+	}
+	if basePath != "" {
+		mdPath, jsonPath, err = bench.WriteReadBenchReport(basePath, report)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "bench-fast write report error: %v\n", err)
+			return err
+		}
+	}
+
+	passedAll := true
+	for _, sc := range report.Scenarios {
+		for _, id := range sc.Identities {
+			if id.Applicable && (!id.Passed || id.Errors > 0) {
+				passedAll = false
+			}
+		}
+	}
+	summary := struct {
+		Scale        string                     `json:"scale"`
+		Seed         int64                      `json:"seed"`
+		GitCommit    string                     `json:"gitCommit"`
+		Scenarios    int                        `json:"scenarios"`
+		PassedAll    bool                       `json:"passedAll"`
+		SeedSeconds  float64                    `json:"seedSeconds"`
+		ReadSeconds  float64                    `json:"readSeconds"`
+		TotalSeconds float64                    `json:"totalSeconds"`
+		Comparison   *bench.ReadBenchComparison `json:"comparison,omitempty"`
+		MarkdownPath string                     `json:"markdownPath,omitempty"`
+		JSONPath     string                     `json:"jsonPath,omitempty"`
+	}{
+		Scale:        report.Scale,
+		Seed:         report.Seed,
+		GitCommit:    report.GitCommit,
+		Scenarios:    len(report.Scenarios),
+		PassedAll:    passedAll,
+		SeedSeconds:  seedSeconds,
+		ReadSeconds:  report.DurationSeconds,
+		TotalSeconds: time.Since(started).Seconds(),
+		Comparison:   report.Comparison,
 		MarkdownPath: mdPath,
 		JSONPath:     jsonPath,
 	}
@@ -214,6 +346,8 @@ func runBenchCommand(ctx context.Context, command string, dsn string, args []str
 		return runBenchRun(ctx, dsn, args, os.Stdout)
 	case "bench-write":
 		return runBenchWrite(ctx, dsn, args, os.Stdout)
+	case "bench-fast":
+		return runBenchFast(ctx, dsn, args, os.Stdout)
 	default:
 		return operatorInputError("unknown benchmark command")
 	}

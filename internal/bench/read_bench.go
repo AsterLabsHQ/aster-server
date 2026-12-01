@@ -78,14 +78,15 @@ type MachineInfo struct {
 
 // ReadBenchReport is the full structured report written as both .md and .json.
 type ReadBenchReport struct {
-	GeneratedAt     time.Time        `json:"generatedAt"`
-	GitCommit       string           `json:"gitCommit"`
-	Scale           string           `json:"scale"`
-	Seed            int64            `json:"seed"`
-	DurationSeconds float64          `json:"durationSeconds"`
-	Machine         MachineInfo      `json:"machine"`
-	RowCounts       map[string]int64 `json:"rowCounts"`
-	Scenarios       []ScenarioResult `json:"scenarios"`
+	GeneratedAt     time.Time            `json:"generatedAt"`
+	GitCommit       string               `json:"gitCommit"`
+	Scale           string               `json:"scale"`
+	Seed            int64                `json:"seed"`
+	DurationSeconds float64              `json:"durationSeconds"`
+	Machine         MachineInfo          `json:"machine"`
+	RowCounts       map[string]int64     `json:"rowCounts"`
+	Scenarios       []ScenarioResult     `json:"scenarios"`
+	Comparison      *ReadBenchComparison `json:"comparison,omitempty"`
 }
 
 type benchIdentity struct {

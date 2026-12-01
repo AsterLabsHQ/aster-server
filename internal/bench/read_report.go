@@ -58,6 +58,26 @@ func FormatReadBenchMarkdown(r ReadBenchReport) string {
 	}
 	sb.WriteString("\n")
 
+	if r.Comparison != nil && len(r.Comparison.Rows) > 0 {
+		sb.WriteString("## 与基线报告对比\n\n")
+		fmt.Fprintf(&sb, "- 基线提交：`%s`（规模 `%s`，生成时间 `%s`）\n",
+			r.Comparison.BaselineCommit, r.Comparison.BaselineScale, r.Comparison.BaselineGeneratedAt.Format("2006-01-02 15:04:05 MST"))
+		fmt.Fprintf(&sb, "- 变化汇总：改善 `%d` 项 / 稳定 `%d` 项 / 退化 `%d` 项（退化判定：p95 增幅 ≥ 20%% 且增加 > 5 ms，或由 PASS 变为 OVER）\n\n",
+			r.Comparison.ImprovedCount, r.Comparison.StableCount, r.Comparison.RegressedCount)
+		sb.WriteString("| 场景 | 通道 | 身份 | 基线 p95 (ms) | 当前 p95 (ms) | 差值 (ms) | 变化 (%) | 判定 |\n")
+		sb.WriteString("|---|---|---|---:|---:|---:|---:|---|\n")
+		for _, row := range r.Comparison.Rows {
+			status := row.Status
+			if status == "REGRESSED" {
+				status = "**REGRESSED**"
+			}
+			fmt.Fprintf(&sb, "| %s (`%s`) | %s | `%s` | %.2f | %.2f | %+.2f | %+.1f%% | %s |\n",
+				row.Label, row.Scenario, row.Transport, row.Identity,
+				row.BaselineP95Ms, row.CurrentP95Ms, row.DeltaMs, row.DeltaPercent, status)
+		}
+		sb.WriteString("\n")
+	}
+
 	// Append EXPLAIN (ANALYZE, BUFFERS) sections for any over-target scenarios.
 	hasSlow := false
 	for _, sc := range r.Scenarios {
