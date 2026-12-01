@@ -221,7 +221,10 @@ func insertMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *
 			NULLIF($4,''),$5,$6,$7,$8,$9,CASE WHEN $2='metric_board' THEN ($3::text)::uuid END,$10,$11)`,
 		tenantID, chart.Owner.Kind, chart.Owner.ID, chart.Owner.ProjectID, chart.ID, chart.Name, chart.Revision,
 		string(definition), string(display), boardSettings, chart.UpdateMode)
-	return err
+	if err != nil {
+		return err
+	}
+	return writeCatalogSearchTitle(ctx, tx, tenantID, chart.Owner.ProjectID, "chart", chart.ID, chart.Name)
 }
 
 func updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, before MetricChart,
@@ -256,7 +259,15 @@ func updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, before 
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, staleMetricChartRevision()
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if before.Name != chart.Name {
+		if err := writeCatalogSearchTitle(ctx, tx, tenantID, chart.Owner.ProjectID, "chart", chart.ID, chart.Name); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func deleteMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, owner MetricChartOwner, chartID string, revision int64) (MetricChart, error) {
@@ -273,7 +284,10 @@ func deleteMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, owner M
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricChart{}, staleMetricChartRevision()
 	}
-	return chart, err
+	if err != nil {
+		return MetricChart{}, err
+	}
+	return chart, writeCatalogSearchTitle(ctx, tx, actor.TenantID, chart.Owner.ProjectID, "chart", chart.ID, "")
 }
 
 func metricChartEventDetails(chart MetricChart) map[string]any {

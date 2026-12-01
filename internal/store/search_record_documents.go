@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+)
+
+const recordSearchTextFieldKinds = "('text','rich_text')"
+
+func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID string) searchDocumentKey {
+	return searchDocumentKey{
+		tenantID: tenantID, projectID: projectID, objectKind: "work_item", objectID: recordID,
+		fragmentKind: fragmentKind, fragmentID: fragmentID,
+	}
+}
+
+// Index only source text. Search queries apply the current record, field and
+// project permissions and read lifecycle state from the source row.
+func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record Record,
+	titleChanged bool, fieldIDs []string,
+) error {
+	if !titleChanged && len(fieldIDs) == 0 {
+		return nil
+	}
+	documents := make([]searchDocumentWrite, 0, len(fieldIDs)+1)
+	if titleChanged {
+		documents = append(documents, searchDocumentWrite{
+			key: recordSearchKey(tenantID, projectID, record.ID, "title", ""), raw: record.Title,
+		})
+	}
+	if len(fieldIDs) > 0 {
+		fields, err := queryRows(ctx, tx, func(row scanner) (searchDocumentWrite, error) {
+			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, record.ID, "description", "")}
+			err := row.Scan(&document.key.fragmentID, &document.rich)
+			return document, err
+		}, `SELECT id,kind='rich_text' FROM field_defs
+			WHERE (tenant_id,project_id,type_id)=($1,$2,$3) AND id=ANY($4::text[])
+			AND kind IN `+recordSearchTextFieldKinds+` ORDER BY id COLLATE "C"`, tenantID, projectID, record.TypeID, fieldIDs)
+		if err != nil {
+			return err
+		}
+		for _, field := range fields {
+			// Empty or cleared values are represented by an absent fragment.
+			if raw, present := record.Values[field.key.fragmentID]; present {
+				if err := json.Unmarshal(raw, &field.raw); err != nil {
+					return err
+				}
+			}
+			documents = append(documents, field)
+		}
+	}
+	return upsertSearchDocuments(ctx, tx, documents)
+}
+
+func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment RecordComment) error {
+	key := recordSearchKey(tenantID, projectID, comment.RecordID, "comment", comment.ID)
+	return upsertSearchDocument(ctx, tx, key, comment.Body, true)
+}
+
+func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM search_documents
+		WHERE (tenant_id,project_id,object_kind)=($1,$2,'work_item') AND object_id=ANY($3::text[])`, tenantID, projectID, recordIDs)
+	return err
+}
+
+// The caller holds the project write lock when concurrent changes are
+// possible. Bound both the number of source records and returned fragments.
+// Unbound values retain their latest published type so compatible rebinds
+// need no write. Reads still require a current field binding.
+func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
+	if len(recordIDs) == 0 {
+		return nil
+	}
+	if err := removeRecordSearchDocuments(ctx, tx, tenantID, projectID, recordIDs); err != nil {
+		return err
+	}
+	const fragmentBatchSize = 256
+	var after searchDocumentKey
+	for {
+		documents, err := queryRows(ctx, tx, func(row scanner) (searchDocumentWrite, error) {
+			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, "", "", "")}
+			err := row.Scan(&document.key.objectID, &document.key.fragmentKind, &document.key.fragmentID, &document.raw, &document.rich)
+			return document, err
+		}, `WITH selected AS MATERIALIZED (
+			SELECT r.id,r.type_id,r.title,r.attributes FROM records r
+			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.deleted_at IS NULL
+		), string_values AS MATERIALIZED (
+			SELECT r.id AS record_id,r.type_id,attribute.field_id
+			FROM selected r CROSS JOIN LATERAL jsonb_each(r.attributes) AS attribute(field_id,value)
+			WHERE jsonb_typeof(attribute.value)='string'
+		), fields AS MATERIALIZED (
+			SELECT candidate.type_id,candidate.field_id,COALESCE(current_field.kind,retained.kind) AS kind
+			FROM (SELECT DISTINCT value.type_id,value.field_id FROM string_values value) candidate
+			LEFT JOIN field_defs current_field
+				ON (current_field.tenant_id,current_field.project_id,current_field.type_id,current_field.id)
+				=($1,$2,candidate.type_id,candidate.field_id)
+			LEFT JOIN LATERAL (
+				SELECT historical_field.item->>'kind' AS kind
+				FROM project_config_revisions config
+				CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(config.snapshot->'types')='array'
+					THEN config.snapshot->'types' ELSE '[]'::jsonb END) AS historical_type(item)
+				CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(historical_type.item->'fields')='array'
+					THEN historical_type.item->'fields' ELSE '[]'::jsonb END) AS historical_field(item)
+				WHERE current_field.id IS NULL AND (config.tenant_id,config.project_id)=($1,$2)
+					AND historical_type.item->>'id'=candidate.type_id AND historical_field.item->>'id'=candidate.field_id
+				ORDER BY config.revision DESC LIMIT 1
+			) retained ON true
+		), fragments(record_id,kind,id,raw,rich) AS (
+			SELECT r.id,'title'::text,''::text,r.title,false FROM selected r
+			UNION ALL
+			SELECT r.id,'description',value.field_id,r.attributes->>value.field_id,field.kind='rich_text'
+			FROM string_values value JOIN fields field USING (type_id,field_id)
+			JOIN selected r ON r.id=value.record_id
+			WHERE field.kind IN `+recordSearchTextFieldKinds+`
+			UNION ALL
+			SELECT r.id,'comment',comment.id::text,comment.body,true FROM selected r
+			JOIN record_comments comment ON (comment.tenant_id,comment.project_id,comment.record_id)=($1,$2,r.id)
+			WHERE comment.deleted_at IS NULL
+		)
+		SELECT fragment.record_id,fragment.kind,fragment.id,fragment.raw,fragment.rich FROM fragments fragment
+		WHERE ($4='' OR (fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C")>
+			(NULLIF($4,'')::uuid,$5::text COLLATE "C",$6::text COLLATE "C"))
+		ORDER BY fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C" LIMIT $7`,
+			tenantID, projectID, recordIDs, after.objectID, after.fragmentKind, after.fragmentID, fragmentBatchSize)
+		if err != nil {
+			return err
+		}
+		if err := upsertSearchDocuments(ctx, tx, documents); err != nil {
+			return err
+		}
+		if len(documents) < fragmentBatchSize {
+			return nil
+		}
+		after = documents[len(documents)-1].key
+	}
+}
+
+func seedDemoRecordSearchDocuments(ctx context.Context, tx *sql.Tx) error {
+	recordIDs, err := queryRows(ctx, tx, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	}, `SELECT id FROM records
+		WHERE (tenant_id,project_id)=($1,$2) ORDER BY id`, DemoTenantID, DemoProjectID)
+	if err != nil {
+		return err
+	}
+	return syncRecordSearchDocumentsBatch(ctx, tx, DemoTenantID, DemoProjectID, recordIDs)
+}

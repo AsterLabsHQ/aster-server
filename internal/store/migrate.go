@@ -86,6 +86,12 @@ func SeedDemo(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, demoSQL); err != nil {
 			return fmt.Errorf("seed demo: %w", err)
 		}
+		if err := seedDemoRecordSearchDocuments(ctx, tx); err != nil {
+			return fmt.Errorf("index demo work items: %w", err)
+		}
+		if err := seedDemoCatalogSearchDocuments(ctx, tx); err != nil {
+			return fmt.Errorf("index demo project: %w", err)
+		}
 	}
 	if err := ensureFixtureTenantAdmin(ctx, tx, DemoTenantID, DemoMemberID, uuid.MustParse("019b76da-a801-7a87-858d-5ed207400001")); err != nil {
 		return err

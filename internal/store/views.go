@@ -142,6 +142,9 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 		actor.TenantID, projectID, view.ID, actor.MemberID, view.Visibility, view.Revision, string(data), access.Mode); err != nil {
 		return SavedView{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", view.ID, view.Name); err != nil {
+		return SavedView{}, err
+	}
 	if err := insertViewAccessGrants(ctx, tx, actor.TenantID, projectID, view.ID, access.Grants); err != nil {
 		return SavedView{}, err
 	}
@@ -235,6 +238,11 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 		actor.TenantID, projectID, viewID, string(data), candidate.Revision); err != nil {
 		return SavedView{}, err
+	}
+	if item.Name != candidate.Name {
+		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", viewID, candidate.Name); err != nil {
+			return SavedView{}, err
+		}
 	}
 	if err := appendSharedViewEvent(ctx, tx, actor, projectID, candidate, "project.view_updated"); err != nil {
 		return SavedView{}, err

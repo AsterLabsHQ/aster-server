@@ -212,6 +212,9 @@ func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projec
 			actor.TenantID, projectID, id, actor.MemberID, string(body)); err != nil {
 			return nil, err
 		}
+		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", id, input.Name); err != nil {
+			return nil, err
+		}
 		if view.SourceID != "" {
 			ids[view.SourceID] = id
 		}

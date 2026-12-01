@@ -156,7 +156,8 @@ func TestBatchProjectTemplateUpgradeOnPostgres(t *testing.T) {
 
 func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	space, err := repo.CreateSpace(ctx, owner, "模板视图升级空间")
 	must(t, err)
@@ -168,6 +169,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	firstViews := []store.ProjectTemplateSharedView{
 		{SourceID: "template-obsolete", ViewInput: store.ViewInput{Name: "过时模板视图", Visibility: "shared", TypeID: "issue", Mode: "list"}},
 		{SourceID: "template-customizable", ViewInput: store.ViewInput{Name: "可修改模板视图", Visibility: "shared", TypeID: "issue", Mode: "list"}},
+		{SourceID: "template-rename", ViewInput: store.ViewInput{Name: "待改名模板视图", Visibility: "shared", TypeID: "issue", Mode: "list"}},
 	}
 	publishTemplate := func(base int64, views []store.ProjectTemplateSharedView) store.ProjectTemplateRelease {
 		t.Helper()
@@ -195,6 +197,9 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 		return inherited[index]
 	}
 	obsolete, customized := getInherited(firstViews[0].Name), getInherited(firstViews[1].Name)
+	renamed := getInherited(firstViews[2].Name)
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", obsolete.ID, obsolete.Name)
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
 	edit := customized.ViewInput
 	edit.Name = "项目改名后的模板视图"
 	customized, err = repo.UpdateView(ctx, owner, project.ID, customized.ID, edit)
@@ -204,7 +209,11 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	target := publishTemplate(first.DraftRevision, []store.ProjectTemplateSharedView{})
+	addition := store.ProjectTemplateSharedView{SourceID: "template-new",
+		ViewInput: store.ViewInput{Name: "升级新增视图", Visibility: "shared", TypeID: "issue", Mode: "list"}}
+	replacement := firstViews[2]
+	replacement.Name = "升级改名视图"
+	target := publishTemplate(first.DraftRevision, []store.ProjectTemplateSharedView{addition, replacement})
 	input := store.ProjectTemplateUpgradeInput{TemplateRevision: target.Revision,
 		Projects: []store.ProjectTemplateUpgradeSelection{{ProjectID: project.ID}}}
 	preview, err := repo.PreviewTemplateUpgrade(ctx, owner, template.ID, input)
@@ -250,6 +259,14 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	}
 	_, err = repo.View(ctx, owner, project.ID, obsolete.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", obsolete.ID, "")
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", local.ID, local.Name)
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", renamed.ID, replacement.Name)
+	inherited, err = repo.Views(ctx, owner, project.ID)
+	must(t, err)
+	added := getInherited(addition.Name)
+	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", added.ID, added.Name)
 	recycled, err := repo.ViewRecycleBin(ctx, owner, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(recycled.Items) != 1 || recycled.Items[0].ID != obsolete.ID {

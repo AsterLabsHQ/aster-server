@@ -3393,7 +3393,7 @@ CREATE TABLE records (
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
     recovered_revision bigint DEFAULT 0 NOT NULL,
-    updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    updated_at timestamp with time zone DEFAULT now(),
     CONSTRAINT record_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
     CONSTRAINT records_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT records_business_line_columns_match CHECK (((business_line_id IS NULL) = (business_line_space_id IS NULL))),
@@ -6414,3 +6414,52 @@ CREATE TABLE member_review_issue_notifications (
 
 CREATE INDEX member_review_issue_notifications_issue ON member_review_issue_notifications
     (tenant_id, project_id, issue_record_id);
+
+-- global search (phase 7)
+
+-- Migrate holds its database-wide transaction advisory lock while applying
+-- this baseline. The extension survives the removal of any one app schema.
+DO $$
+DECLARE
+    extension_schema name;
+BEGIN
+    SELECT namespace.nspname INTO extension_schema
+    FROM pg_catalog.pg_extension extension
+    JOIN pg_catalog.pg_namespace namespace ON namespace.oid = extension.extnamespace
+    WHERE extension.extname = 'pg_trgm';
+
+    IF extension_schema IS NULL THEN
+        CREATE SCHEMA IF NOT EXISTS extensions;
+        CREATE EXTENSION pg_trgm WITH SCHEMA extensions;
+    ELSIF extension_schema <> 'extensions' THEN
+        RAISE EXCEPTION 'pg_trgm must be installed in the extensions schema, found %', extension_schema;
+    END IF;
+END;
+$$;
+
+CREATE TABLE search_documents (
+    tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    project_id text,
+    object_kind text NOT NULL CHECK (object_kind IN ('work_item', 'view', 'chart', 'dashboard', 'project')),
+    object_id text NOT NULL CHECK (object_id <> ''),
+    fragment_kind text NOT NULL CHECK (fragment_kind IN ('title', 'description', 'comment')),
+    fragment_id text NOT NULL DEFAULT '',
+    content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 4096),
+    pinyin text NOT NULL DEFAULT '',
+    initials text NOT NULL DEFAULT '',
+    UNIQUE NULLS NOT DISTINCT (tenant_id, project_id, object_kind, object_id, fragment_kind, fragment_id),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
+    CHECK (project_id <> ''),
+    CHECK (object_kind NOT IN ('work_item', 'project') OR project_id IS NOT NULL),
+    CHECK (object_kind <> 'project' OR object_id = project_id),
+    CHECK ((fragment_kind = 'title') = (fragment_id = '')),
+    CHECK (fragment_kind = 'title' OR (object_kind = 'work_item' AND pinyin = '' AND initials = ''))
+);
+
+CREATE INDEX search_documents_content_trgm ON search_documents USING gin (content extensions.gin_trgm_ops);
+CREATE INDEX search_documents_pinyin_trgm ON search_documents USING gin (pinyin extensions.gin_trgm_ops)
+    WHERE fragment_kind = 'title';
+CREATE INDEX search_documents_initials_trgm ON search_documents USING gin (initials extensions.gin_trgm_ops)
+    WHERE fragment_kind = 'title';
+CREATE INDEX search_documents_title_prefix ON search_documents
+    (tenant_id, project_id, left(content, 2) text_pattern_ops) WHERE fragment_kind = 'title';

@@ -58,6 +58,9 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 		if err != nil {
 			return err
 		}
+		if err := syncRecordCommentSearchDocument(ctx, tx, actor.TenantID, projectID, result); err != nil {
+			return err
+		}
 		result.MentionMemberIDs = sliceOrEmpty(mentions)
 		mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
 		if err != nil {
@@ -119,6 +122,11 @@ func (s *Store) UpdateRecordComment(ctx context.Context, actor Principal, projec
 			if err != nil {
 				return err
 			}
+			if current.Body != result.Body {
+				if err := syncRecordCommentSearchDocument(ctx, access.tx, actor.TenantID, projectID, result); err != nil {
+					return err
+				}
+			}
 			result.MentionMemberIDs = desired
 			mentionEvent, err := access.saveRecordCommentMentions(ctx, current.MentionMemberIDs, result)
 			if err != nil {
@@ -147,6 +155,10 @@ func (s *Store) DeleteRecordComment(ctx context.Context, actor Principal, projec
 				return staleRecordCommentRevision()
 			}
 			if err != nil {
+				return err
+			}
+			key := recordSearchKey(actor.TenantID, projectID, recordID, "comment", commentID)
+			if err := upsertSearchDocument(ctx, access.tx, key, "", false); err != nil {
 				return err
 			}
 			return access.appendRecordCommentEvent(ctx, "work_item.comment_deleted", current)

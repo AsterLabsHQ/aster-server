@@ -590,7 +590,11 @@ func stageRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, p
 		number.seriesID, number.number); err != nil {
 		return recordCreation{}, err
 	}
-	if err := claimRecordAttachments(ctx, tx, principal, projectID, result, slices.Sorted(maps.Keys(result.Values))); err != nil {
+	fieldIDs := slices.Sorted(maps.Keys(result.Values))
+	if err := syncRecordSearchText(ctx, tx, principal.TenantID, projectID, result, true, fieldIDs); err != nil {
+		return recordCreation{}, err
+	}
+	if err := claimRecordAttachments(ctx, tx, principal, projectID, result, fieldIDs); err != nil {
 		return recordCreation{}, err
 	}
 	if creation.isTask {
@@ -1064,6 +1068,9 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	if err != nil {
+		return Record{}, err
+	}
+	if err := syncRecordSearchText(ctx, tx, principal.TenantID, projectID, result, titleChanged, changedIDs); err != nil {
 		return Record{}, err
 	}
 	if err := claimRecordAttachments(ctx, tx, principal, projectID, result, changedIDs); err != nil {

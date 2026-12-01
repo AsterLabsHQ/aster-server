@@ -83,6 +83,9 @@ func (s *Store) RestorePanoramaViewFromRecycleBin(ctx context.Context, actor Pri
 	if err != nil {
 		return ViewRecycleBinEntry{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", entry.ID, entry.Name); err != nil {
+		return ViewRecycleBinEntry{}, err
+	}
 	restored := PanoramaView{ID: entry.ID, PanoramaViewInput: PanoramaViewInput{SpaceID: spaceID, Visibility: entry.Visibility, Revision: entry.Revision}}
 	if err := appendPanoramaViewEvent(ctx, tx, actor, restored, "space.panorama_view_restored"); err != nil {
 		return ViewRecycleBinEntry{}, err

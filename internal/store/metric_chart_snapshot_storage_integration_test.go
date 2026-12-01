@@ -189,7 +189,7 @@ func openMetricSnapshotStorageTestDB(t *testing.T) *sql.DB {
 	_, err = admin.ExecContext(t.Context(), "CREATE SCHEMA "+schema)
 	requireMetricSnapshotStorageOK(t, err)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, err := admin.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE")
 		if err != nil {

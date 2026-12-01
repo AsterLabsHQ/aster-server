@@ -176,6 +176,9 @@ func (access recordAccess) writeRecordDeleted(ctx context.Context, record Record
 		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, actor.TenantID, projectID, record.ID); err != nil {
 		return 0, err
 	}
+	if err := removeRecordSearchDocuments(ctx, tx, actor.TenantID, projectID, []string{record.ID}); err != nil {
+		return 0, err
+	}
 	return record.Revision, appendEvent(ctx, tx, actor, projectID, recordDeletedEvent, recordResource(record), map[string]time.Time{"deletedAt": deletedAt.UTC()})
 }
 
@@ -197,6 +200,9 @@ func (access recordAccess) writeRecordRecovered(ctx context.Context, record Reco
 		return RecordRecycleBinEntry{}, staleRecordRecycleRevision()
 	}
 	if err != nil {
+		return RecordRecycleBinEntry{}, err
+	}
+	if err := syncRecordSearchDocumentsBatch(ctx, tx, actor.TenantID, projectID, []string{record.ID}); err != nil {
 		return RecordRecycleBinEntry{}, err
 	}
 	record.Revision = entry.Revision

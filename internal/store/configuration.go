@@ -337,6 +337,9 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		principal.TenantID, result.ID, result.Name, result.SpaceID, result.TemplateID, result.TemplateRevision); err != nil {
 		return Project{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, principal.TenantID, result.ID, "project", result.ID, result.Name); err != nil {
+		return Project{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_members (tenant_id, project_id, member_id, role)
 		VALUES ($1, $2, $3, 'admin')`, principal.TenantID, result.ID, principal.MemberID); err != nil {
 		return Project{}, err

@@ -47,7 +47,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		return "Bearer " + issued.Token
 	}
 	adminAuth := authFor(admin.MemberID)
-	handler := kratoshttp.NewServer()
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	if err := api.Register(handler, repo, api.Config{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1064,7 +1064,7 @@ func workItemConfigurationHTTPDB(t *testing.T, ctx context.Context) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Error(err)

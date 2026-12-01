@@ -330,6 +330,9 @@ func (s *Store) CreateMetricBoard(ctx context.Context, actor Principal, scope Me
 		board.Name, string(filters), board.AccessMode, actor.MemberID); err != nil {
 		return MetricBoard{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, board.ProjectID, "dashboard", board.ID, board.Name); err != nil {
+		return MetricBoard{}, err
+	}
 	if err := replaceMetricBoardGrants(ctx, tx, actor.TenantID, board, ViewAccessSettings{}, access); err != nil {
 		return MetricBoard{}, err
 	}
@@ -373,6 +376,11 @@ func (s *Store) UpdateMetricBoard(ctx context.Context, actor Principal, id strin
 	}
 	if err != nil {
 		return MetricBoard{}, err
+	}
+	if board.Name != input.Name {
+		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, board.ProjectID, "dashboard", board.ID, input.Name); err != nil {
+			return MetricBoard{}, err
+		}
 	}
 	board.Name, board.Filters = input.Name, input.Filters
 	if err := appendMetricBoardEvent(ctx, tx, actor, board, "updated"); err != nil {

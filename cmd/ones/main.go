@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,10 +38,21 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	var reindexProject string
 	switch command {
 	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
 		if len(args) > 1 {
+			return usage
+		}
+	case "search-reindex":
+		if len(args) == 2 {
+			var ok bool
+			reindexProject, ok = strings.CutPrefix(args[1], "--project=")
+			if !ok || reindexProject == "" {
+				return usage
+			}
+		} else if len(args) != 1 {
 			return usage
 		}
 	case "grant-tenant-admin", "grant-platform-admin", "issue-password-setup":
@@ -83,7 +95,7 @@ func run(args []string) (runErr error) {
 	}
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate":
+	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -135,6 +147,13 @@ func run(args []string) (runErr error) {
 		return store.Migrate(migrationContext, db)
 	case "seed-demo":
 		return store.SeedDemo(ctx, db)
+	case "search-reindex":
+		indexed, err := store.New(db).ReindexSearch(processContext, reindexProject)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stdout, "search reindex: projects=%d records=%d catalog=%d\n", indexed.Projects, indexed.Records, indexed.Catalog)
+		return nil
 	case "create-tenant":
 		created, err := store.New(db).CreateTenant(ctx, store.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
 		if err != nil {
@@ -220,7 +239,7 @@ func importHolidayCalendarFile(ctx context.Context, repo *store.Store, region, y
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection":
+	case "serve", "run-workflow-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
 		return true
 	default:
 		return false

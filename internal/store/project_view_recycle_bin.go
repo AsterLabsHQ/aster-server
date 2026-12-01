@@ -95,6 +95,9 @@ func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, 
 	if err != nil {
 		return ViewRecycleBinEntry{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", entry.ID, entry.Name); err != nil {
+		return ViewRecycleBinEntry{}, err
+	}
 	view := SavedView{ID: entry.ID, ViewInput: ViewInput{Visibility: entry.Visibility, Revision: entry.Revision}}
 	if err := appendSharedViewEvent(ctx, tx, actor, projectID, view, "project.view_restored"); err != nil {
 		return ViewRecycleBinEntry{}, err
@@ -110,6 +113,9 @@ func markProjectViewDeleted(ctx context.Context, tx *sql.Tx, actor Principal, pr
 		return conflict("stale_view_revision", "视图已更改，请刷新后重试")
 	}
 	if err != nil {
+		return err
+	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", view.ID, ""); err != nil {
 		return err
 	}
 	return appendSharedViewEvent(ctx, tx, actor, projectID, view, "project.view_deleted")

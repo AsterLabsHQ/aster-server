@@ -133,6 +133,9 @@ func restoreMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, owner 
 	if err != nil {
 		return MetricChartRecycleBinEntry{}, err
 	}
+	if err := writeCatalogSearchTitle(ctx, tx, tenantID, entry.Owner.ProjectID, "chart", entry.ID, entry.Name); err != nil {
+		return MetricChartRecycleBinEntry{}, err
+	}
 	return entry, nil
 }
 

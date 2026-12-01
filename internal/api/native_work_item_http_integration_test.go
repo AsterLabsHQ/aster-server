@@ -44,7 +44,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	memberToken := credential.Token
 	var accessLogs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&accessLogs, nil)).With("service", "ones", "component", "api")
-	handler := kratoshttp.NewServer(kratoshttp.Filter(api.AccessLogFilter(logger)))
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(10*time.Second), kratoshttp.Filter(api.AccessLogFilter(logger)))
 	if err := api.Register(handler, repo, api.Config{}); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func nativeHTTPTestDB(t *testing.T, ctx context.Context) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Error(err)

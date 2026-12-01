@@ -393,6 +393,11 @@ func (s *Store) savePanoramaView(ctx context.Context, actor Principal, viewID st
 	if err != nil {
 		return PanoramaView{}, err
 	}
+	if viewID == "" || before.Name != view.Name {
+		if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, view.Name); err != nil {
+			return PanoramaView{}, err
+		}
+	}
 	if err := appendPanoramaViewEvent(ctx, tx, actor, view, eventType); err != nil {
 		return PanoramaView{}, err
 	}
@@ -434,6 +439,9 @@ func (s *Store) DeletePanoramaView(ctx context.Context, actor Principal, viewID 
 		return stalePanoramaViewRevision()
 	}
 	if err != nil {
+		return err
+	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, "", "view", view.ID, ""); err != nil {
 		return err
 	}
 	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_deleted"); err != nil {

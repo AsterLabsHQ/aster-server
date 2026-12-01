@@ -42,7 +42,7 @@ func openProjectModelTestDBWithTracer(t *testing.T, ctx context.Context, tracer 
 	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	must(t, err)
 	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Error(err)

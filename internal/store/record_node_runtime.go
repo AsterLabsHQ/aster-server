@@ -755,6 +755,9 @@ func persistRecordNodeMutation(ctx context.Context, access recordAccess, before 
 		return err
 	}
 	fieldIDs := changedRecordFields(before.Values, record.Values)
+	if err := syncRecordSearchText(ctx, tx, actor.TenantID, projectID, *record, false, fieldIDs); err != nil {
+		return err
+	}
 	if err := claimRecordAttachments(ctx, tx, actor, projectID, *record, fieldIDs); err != nil {
 		return err
 	}

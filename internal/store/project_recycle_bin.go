@@ -169,8 +169,13 @@ func (s *Store) changeProjectLifecycle(ctx context.Context, actor Principal, pro
 	}
 	occurredAt = occurredAt.UTC()
 	action := "restored"
+	title := entry.Name
 	if deleting {
 		entry.DeletedAt, action = &occurredAt, "deleted"
+		title = ""
+	}
+	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "project", projectID, title); err != nil {
+		return ProjectRecycleBinEntry{}, err
 	}
 	resource := eventResource{Type: "project_lifecycle", ID: projectID, Revision: entry.Revision}
 	data := map[string]any{"projectId": projectID, "lifecycleRevision": entry.Revision}

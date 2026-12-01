@@ -166,6 +166,11 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Pr
 		if err != nil {
 			return err
 		}
+		if old.ID == "" || old.Name != candidate.Name {
+			if err := writeCatalogSearchTitle(ctx, scope.tx, scope.tenant, scope.project, "view", candidate.SourceID, candidate.Name); err != nil {
+				return err
+			}
+		}
 		view := SavedView{ID: candidate.SourceID, ViewInput: candidate.ViewInput}
 		view.Revision = revision
 		if err := appendSharedViewEvent(ctx, scope.tx, actor, scope.project, view, eventType); err != nil {
