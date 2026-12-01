@@ -38,7 +38,7 @@ func run(args []string) (runErr error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|L --seed=N|create-tenant SLUG NAME ADMIN_LOGIN ADMIN_NAME|issue-password-setup TENANT_ID MEMBER_ID|grant-tenant-admin TENANT_ID MEMBER_ID|grant-platform-admin TENANT_ID MEMBER_ID|import-holidays REGION YEAR FILE_PATH|bind-member-oidc TENANT_ID MEMBER_ID ISSUER SUBJECT]")
 	var reindexProject string
 	switch command {
 	case "serve", "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "migrate", "seed-demo":
@@ -55,6 +55,7 @@ func run(args []string) (runErr error) {
 		} else if len(args) != 1 {
 			return usage
 		}
+	case "bench-seed":
 	case "grant-tenant-admin", "grant-platform-admin", "issue-password-setup":
 		if len(args) != 3 {
 			return usage
@@ -95,7 +96,7 @@ func run(args []string) (runErr error) {
 	}
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex":
+	case "run-workflow-jobs", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -114,6 +115,9 @@ func run(args []string) (runErr error) {
 	dsn := os.Getenv("ONES_DATABASE_URL")
 	if dsn == "" {
 		return operatorInputError("ONES_DATABASE_URL is required")
+	}
+	if command == "bench-seed" {
+		return runBenchCommand(processContext, command, dsn, args[1:])
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

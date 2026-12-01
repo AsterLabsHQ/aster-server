@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -713,18 +712,8 @@ func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, pro
 		f, _ := time.Parse(time.DateOnly, dueStr)
 		return s, f, true, nil
 	}
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT settings FROM record_plan_settings
-		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`,
-		tenantID, projectID, ep.recordID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, time.Time{}, false, nil
-	}
+	settings, err := loadRecordPlanSettings(ctx, tx, tenantID, projectID, ep.recordID)
 	if err != nil {
-		return time.Time{}, time.Time{}, false, err
-	}
-	var settings RecordPlanSettings
-	if err := json.Unmarshal(raw, &settings); err != nil {
 		return time.Time{}, time.Time{}, false, err
 	}
 	for _, ns := range settings.NodeSchedules {

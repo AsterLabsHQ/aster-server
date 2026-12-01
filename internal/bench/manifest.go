@@ -1,0 +1,224 @@
+package bench
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"ones.local/backend/internal/store"
+)
+
+const (
+	// Deterministic HTTP tokens seeded for benchmark HTTP control scenarios.
+	BenchAdminToken            = "ones_pat_bench_admin_token_000000000000000000000000000001"
+	BenchRestrictedMemberToken = "ones_pat_bench_member_token_00000000000000000000000000002"
+	BenchAppAccessToken        = "ones_app_bench_token_000000000000000000000000000000000003"
+)
+
+// Manifest holds the discovered identities and target IDs inside a seeded benchmark database.
+type Manifest struct {
+	ScaleName             string
+	Seed                  int64
+	TenantID              string
+	TenantSlug            string
+	Admin                 store.Principal
+	RestrictedMember      store.Principal
+	App                   store.Principal
+	SpaceIDs              []string
+	ProjectIDs            []string
+	LargestProjectID      string
+	PlanRootRecordID      string
+	DetailRecordID        string
+	PanoramaViewID        string
+	PanoramaChartIDs      []string
+	ProjectViewID         string
+	ProjectViewChartIDs   []string
+	MetricBoardID         string
+	MetricBoardChartIDs   []string
+	AutomationProjectIDs  []string
+	MemberIDs             []string
+}
+
+// LoadManifest inspects a seeded benchmark database and returns the deterministic benchmark targets.
+func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
+	var m Manifest
+	if err := db.QueryRowContext(ctx, `SELECT id, slug FROM tenants ORDER BY id LIMIT 1`).Scan(&m.TenantID, &m.TenantSlug); err != nil {
+		return Manifest{}, fmt.Errorf("load bench tenant: %w", err)
+	}
+	// Slug format: bench-<scale>-s<seed>
+	parts := strings.Split(m.TenantSlug, "-")
+	if len(parts) >= 3 && parts[0] == "bench" {
+		m.ScaleName = strings.ToUpper(parts[1])
+		if seedText, ok := strings.CutPrefix(parts[2], "s"); ok {
+			if parsed, err := strconv.ParseInt(seedText, 10, 64); err == nil {
+				m.Seed = parsed
+			}
+		}
+	}
+
+	// Members: deterministic order by id (mem-00000 = admin, mem-00001 = restricted member).
+	rows, err := db.QueryContext(ctx, `SELECT id FROM tenant_members WHERE tenant_id = $1 ORDER BY id`, m.TenantID)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("load bench members: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.MemberIDs = append(m.MemberIDs, id)
+	}
+	rows.Close()
+	if len(m.MemberIDs) < 2 {
+		return Manifest{}, fmt.Errorf("bench database needs at least 2 members, found %d", len(m.MemberIDs))
+	}
+	m.Admin = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[0]}
+	m.RestrictedMember = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[1]}
+
+	// Application principal
+	var appID, instID string
+	if err := db.QueryRowContext(ctx, `SELECT application_id, id
+		FROM application_installations WHERE tenant_id = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1`,
+		m.TenantID).Scan(&appID, &instID); err != nil {
+		return Manifest{}, fmt.Errorf("load bench app installation: %w", err)
+	}
+	m.App = store.Principal{
+		TenantID:       m.TenantID,
+		AppID:          appID,
+		InstallationID: instID,
+		AppTokenDigest: sha256.Sum256([]byte(BenchAppAccessToken)),
+	}
+
+	// Spaces
+	rows, err = db.QueryContext(ctx, `SELECT id FROM spaces WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id`, m.TenantID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.SpaceIDs = append(m.SpaceIDs, id)
+	}
+	rows.Close()
+
+	// Projects
+	rows, err = db.QueryContext(ctx, `SELECT id FROM projects WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id`, m.TenantID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.ProjectIDs = append(m.ProjectIDs, id)
+	}
+	rows.Close()
+	if len(m.ProjectIDs) == 0 {
+		return Manifest{}, fmt.Errorf("no projects found in bench database")
+	}
+	m.LargestProjectID = m.ProjectIDs[0]
+
+	// Dedicated Plan Root and Detail Record in LargestProjectID (identified by deterministic title prefix)
+	if err := db.QueryRowContext(ctx, `SELECT id::text FROM records
+		WHERE tenant_id = $1 AND project_id = $2 AND title = 'Bench Plan Root Requirement'
+		ORDER BY id LIMIT 1`, m.TenantID, m.LargestProjectID).Scan(&m.PlanRootRecordID); err != nil {
+		return Manifest{}, fmt.Errorf("load plan root record: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT id::text FROM records
+		WHERE tenant_id = $1 AND project_id = $2 AND title = 'Bench Detail Requirement'
+		ORDER BY id LIMIT 1`, m.TenantID, m.LargestProjectID).Scan(&m.DetailRecordID); err != nil {
+		return Manifest{}, fmt.Errorf("load detail record: %w", err)
+	}
+
+	// Panorama view and charts
+	if err := db.QueryRowContext(ctx, `SELECT id FROM panorama_views
+		WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY id LIMIT 1`, m.TenantID).Scan(&m.PanoramaViewID); err != nil {
+		return Manifest{}, fmt.Errorf("load panorama view: %w", err)
+	}
+	rows, err = db.QueryContext(ctx, `SELECT id::text FROM metric_charts
+		WHERE tenant_id = $1 AND owner_kind = 'panorama_view' AND panorama_view_id = $2 AND deleted_at IS NULL
+		ORDER BY name COLLATE "C", id`, m.TenantID, m.PanoramaViewID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.PanoramaChartIDs = append(m.PanoramaChartIDs, id)
+	}
+	rows.Close()
+
+	// Project view and charts
+	if err := db.QueryRowContext(ctx, `SELECT id FROM project_views
+		WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+		m.TenantID, m.LargestProjectID).Scan(&m.ProjectViewID); err != nil {
+		return Manifest{}, fmt.Errorf("load project view: %w", err)
+	}
+	rows, err = db.QueryContext(ctx, `SELECT id::text FROM metric_charts
+		WHERE tenant_id = $1 AND owner_kind = 'project_view' AND project_id = $2 AND project_view_id = $3 AND deleted_at IS NULL
+		ORDER BY name COLLATE "C", id`, m.TenantID, m.LargestProjectID, m.ProjectViewID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.ProjectViewChartIDs = append(m.ProjectViewChartIDs, id)
+	}
+	rows.Close()
+
+	// Metric board and 10 charts
+	if err := db.QueryRowContext(ctx, `SELECT id::text FROM metric_boards
+		WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+		m.TenantID, m.LargestProjectID).Scan(&m.MetricBoardID); err != nil {
+		return Manifest{}, fmt.Errorf("load metric board: %w", err)
+	}
+	rows, err = db.QueryContext(ctx, `SELECT id::text FROM metric_charts
+		WHERE tenant_id = $1 AND owner_kind = 'metric_board' AND metric_board_id = $2::uuid AND deleted_at IS NULL
+		ORDER BY name COLLATE "C", id`, m.TenantID, m.MetricBoardID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.MetricBoardChartIDs = append(m.MetricBoardChartIDs, id)
+	}
+	rows.Close()
+
+	// Automation-enabled projects
+	rows, err = db.QueryContext(ctx, `SELECT DISTINCT project_id FROM automation_rules
+		WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY project_id`, m.TenantID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Manifest{}, err
+		}
+		m.AutomationProjectIDs = append(m.AutomationProjectIDs, id)
+	}
+	rows.Close()
+
+	return m, nil
+}
