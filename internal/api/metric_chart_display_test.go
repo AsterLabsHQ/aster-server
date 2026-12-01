@@ -78,8 +78,7 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
 		t.Fatal(err)
 	}
-	const projectBase = "/open/v1/projects/{projectId}/views/{viewId}/charts"
-	for _, base := range []string{"/open/v1/panorama-views/{viewId}/charts", projectBase} {
+	for _, base := range []string{"/open/v1/panorama-views/{viewId}/charts", "/open/v1/projects/{projectId}/views/{viewId}/charts"} {
 		for suffix, methods := range map[string][]string{
 			"": {"get", "post"}, "/{chartId}": {"get", "put", "delete"}, "/recycle-bin": {"get"},
 			"/{chartId}:query": {"post"}, "/{chartId}:drilldown": {"post"}, "/{chartId}:restore": {"post"},
@@ -103,8 +102,8 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 						}
 					}
 				}
-				wantApplication := base == projectBase && ((method == "get" && suffix != "/recycle-bin") ||
-					suffix == "/{chartId}:query" || suffix == "/{chartId}:drilldown")
+				wantApplication := method == "get" && suffix != "/recycle-bin" ||
+					suffix == "/{chartId}:query" || suffix == "/{chartId}:drilldown"
 				if application != wantApplication {
 					t.Errorf("wrong application access in OpenAPI: %s %s", method, base+suffix)
 				}

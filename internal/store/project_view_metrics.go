@@ -14,6 +14,11 @@ type projectViewMetricCriteria struct {
 	formulaIDs *[]string
 }
 
+type projectViewMetricSourceState struct {
+	BusinessLineDirectoryRevision *int64
+	FormulaRecords                string
+}
+
 func validateProjectViewMetricQuery(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, query PanoramaMetricQueryInput,
 ) error {
@@ -111,11 +116,8 @@ func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Princip
 	if err := plan.resolveSources(ctx, tx, actor, project.SpaceID, sources, kinds); err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	if actor.IsApplication() && plan.input.Object != "" {
-		_, usesActualMinutes := plan.columns[panoramaMetricActualMinutes]
-		if usesActualMinutes || panoramaMetricByContributor(plan.input.Object) {
-			return panoramaMetricPlan{}, applicationOperationForbidden()
-		}
+	if err := validateMetricPlanApplicationAccess(plan, actor); err != nil {
+		return panoramaMetricPlan{}, err
 	}
 	// Formula ordering is a presentation preference. Membership still uses
 	// the same native conditions and bounded formula operands as the view.
@@ -124,40 +126,48 @@ func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Princip
 	for i := range plan.sources {
 		source := &plan.sources[i]
 		source.projectViewCriteria = &projectViewMetricCriteria{view: view}
-		query := newRecordQueryStatement(access)
-		query.allowFormulaCriteria = true
-		if err := source.addRecordCriteria(ctx, query, RecordQueryInput{Search: plan.input.Search}); err != nil {
+		criteriaState, err := plan.prepareProjectViewSourceCriteria(ctx, source, execute)
+		if err != nil {
 			return panoramaMetricPlan{}, err
 		}
-		state = append(state, query.businessLineDirectoryRevision)
-		if execute && query.formulaPlan != nil {
-			if plan.input.Object == "" && plan.input.Filter != nil {
-				// The same chart predicate can narrow the candidate set before
-				// loading native formula operands. Object filters run on children.
-				ids := collectRecordFilterFields(*plan.input.Filter, nil)
-				projection := panoramaMappedRecordColumns(*source, ids, plan.columns, query.bind)
-				predicate, err := panoramaMetricFilter(plan.input.Filter, plan.columns, query.bind)
-				if err != nil {
-					return panoramaMetricPlan{}, err
-				}
-				query.predicates = append(query.predicates,
-					"EXISTS (SELECT 1 FROM LATERAL ("+projection+") AS mapped WHERE "+predicate+")")
-			}
-			ids, err := query.formulaRecordIDs(ctx, access, recordQueryOrderFor(recordQueryCreatedDesc, SavedView{}))
-			if err != nil {
-				return panoramaMetricPlan{}, err
-			}
-			ids = sliceOrEmpty(ids)
-			source.projectViewCriteria.formulaIDs = &ids
-			state = append(state, recordQueryChecksum([]byte(strings.Join(ids, "\n"))))
-		}
+		state = append(state, criteriaState)
 	}
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	plan.projectViewState = recordQueryChecksum(encoded)
+	plan.sourceState = recordQueryChecksum(encoded)
 	return plan, nil
+}
+
+func (plan panoramaMetricPlan) prepareProjectViewSourceCriteria(ctx context.Context, source *panoramaQuerySource,
+	execute bool,
+) (projectViewMetricSourceState, error) {
+	query := newRecordQueryStatement(source.access)
+	query.allowFormulaCriteria = true
+	if err := source.addRecordCriteria(ctx, query, RecordQueryInput{Search: plan.input.Search}); err != nil {
+		return projectViewMetricSourceState{}, err
+	}
+	state := projectViewMetricSourceState{BusinessLineDirectoryRevision: query.businessLineDirectoryRevision}
+	if !execute || query.formulaPlan == nil {
+		return state, nil
+	}
+	if plan.input.Object == "" && plan.input.Filter != nil {
+		// The chart predicate narrows candidates before loading formula operands.
+		// Object filters apply to expanded child objects instead.
+		filter := panoramaMetricViewFilter{filter: plan.input.Filter, ids: collectRecordFilterFields(*plan.input.Filter, nil), columns: plan.columns}
+		if err := source.addMappedMetricFilter(query, &filter); err != nil {
+			return projectViewMetricSourceState{}, err
+		}
+	}
+	ids, err := query.formulaRecordIDs(ctx, source.access, recordQueryOrderFor(recordQueryCreatedDesc, SavedView{}))
+	if err != nil {
+		return projectViewMetricSourceState{}, err
+	}
+	ids = sliceOrEmpty(ids)
+	source.projectViewCriteria.formulaIDs = &ids
+	state.FormulaRecords = recordQueryChecksum([]byte(strings.Join(ids, "\n")))
+	return state, nil
 }
 
 func projectViewMetricProject(ctx context.Context, access recordAccess) (Project, string, bool, error) {

@@ -45,9 +45,6 @@ func (s *Store) DrilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 func (s *Store) DrilldownPanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string,
 	input PanoramaMetricDrilldownInput,
 ) (PanoramaMetricDrilldownPage, error) {
-	if actor.IsApplication() {
-		return PanoramaMetricDrilldownPage{}, applicationOperationForbidden()
-	}
 	if !ValidMetricChartID(chartID) {
 		return PanoramaMetricDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供有效的全景图表标识")
 	}
@@ -57,7 +54,7 @@ func (s *Store) DrilldownPanoramaMetricChart(ctx context.Context, actor Principa
 func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, viewID, chartID string,
 	input PanoramaMetricDrilldownInput,
 ) (PanoramaMetricDrilldownPage, error) {
-	if actor.IsApplication() {
+	if actor.IsApplication() && chartID == "" {
 		return PanoramaMetricDrilldownPage{}, applicationOperationForbidden()
 	}
 	if err := normalizePanoramaMetricDrilldown(&input, viewID, chartID != ""); err != nil {
@@ -68,7 +65,7 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 		return PanoramaMetricDrilldownPage{}, err
 	}
 	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
+	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
@@ -172,6 +169,29 @@ func normalizePanoramaMetricNumericKey(value string) (string, bool) {
 	return string(normalized), err == nil
 }
 
+func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, plan panoramaMetricPlan,
+) (string, TenantWorkCalendar, error) {
+	_, state, err := panoramaQueryFingerprints(actor, view, "", plan.sources, PanoramaViewOperations{}, false)
+	if err != nil {
+		return "", TenantWorkCalendar{}, err
+	}
+	if plan.teamMembers != nil {
+		state = recordQueryChecksum([]byte(state + ":team_roster:" + plan.teamRosterFingerprint))
+	}
+	if plan.sourceState != "" {
+		state = recordQueryChecksum([]byte(state + ":source:" + plan.sourceState))
+	}
+	var calendar TenantWorkCalendar
+	if plan.input.DateRange != nil {
+		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		if err != nil {
+			return "", TenantWorkCalendar{}, err
+		}
+		state = recordQueryChecksum([]byte(state + ":" + strconv.FormatInt(calendar.Revision, 10)))
+	}
+	return state, calendar, nil
+}
+
 func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chartID string,
 	plan panoramaMetricPlan, input PanoramaMetricDrilldownInput,
 ) (PanoramaMetricDrilldownPage, error) {
@@ -183,28 +203,18 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
-	_, state, err := panoramaQueryFingerprints(actor, view, "", plan.sources, PanoramaViewOperations{}, false)
+	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, view, plan)
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
-	if plan.teamMembers != nil {
-		state = recordQueryChecksum([]byte(state + ":team_roster:" + plan.teamRosterFingerprint))
-	}
-	if plan.projectViewState != "" {
-		state = recordQueryChecksum([]byte(state + ":project_view:" + plan.projectViewState))
-	}
-	var calendar TenantWorkCalendar
-	if plan.input.DateRange != nil {
-		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
-		if err != nil {
-			return PanoramaMetricDrilldownPage{}, err
-		}
-		state = recordQueryChecksum([]byte(state + ":" + strconv.FormatInt(calendar.Revision, 10)))
-	}
 	scopeParts := []any{"panorama_metric_drilldown", actor.TenantID, actor.MemberID, view.ID,
 		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID}
-	if plan.projectViewState != "" {
+	if plan.boardScope != nil {
+		scopeParts = append(scopeParts, "metric_board", actor.AppID, actor.InstallationID, plan.boardScope)
+	} else if plan.sourceState != "" {
 		scopeParts = append(scopeParts, "project_view", actor.AppID, actor.InstallationID)
+	} else if actor.IsApplication() {
+		scopeParts = append(scopeParts, "application", actor.AppID, actor.InstallationID)
 	}
 	scopeJSON, err := json.Marshal(scopeParts)
 	if err != nil {

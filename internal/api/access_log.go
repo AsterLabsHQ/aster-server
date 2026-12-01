@@ -165,7 +165,7 @@ func captureAccessLogResources(ctx kratoshttp.Context) {
 	}
 	var other []slog.Attr
 	for _, key := range []string{
-		"attachmentId", "businessLineId", "chartId", "deliveryId", "entryId", "eventId", "fieldId", "groupId",
+		"attachmentId", "boardId", "businessLineId", "chartId", "deliveryId", "entryId", "eventId", "fieldId", "groupId",
 		"installationId", "linkId", "memberId", "notificationId", "presetId", "relationId", "requestId", "ruleId",
 		"sourceId", "subscriptionId", "targetId", "taskId", "teamId", "templateId", "typeId",
 	} {

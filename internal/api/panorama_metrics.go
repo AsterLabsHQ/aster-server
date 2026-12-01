@@ -140,14 +140,18 @@ func readMetricChartInput(ctx kratoshttp.Context, update bool) (store.MetricChar
 }
 
 func readMetricChartDeleteRevision(ctx kratoshttp.Context) (int64, bool) {
+	return readMetricDeleteRevision(ctx, "chart")
+}
+
+func readMetricDeleteRevision(ctx kratoshttp.Context, resource string) (int64, bool) {
 	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current chart revision")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current "+resource+" revision")
 		return 0, false
 	}
 	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
 	if err != nil || revision < 1 {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive chart revision")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive "+resource+" revision")
 		return 0, false
 	}
 	return revision, true
@@ -184,11 +188,12 @@ func validateSavedMetricChartQueryRequest(ctx kratoshttp.Context) bool {
 	return true
 }
 
-func validateMetricChartJSON(raw []byte, update bool) error {
+func validateMetricChartJSON(raw []byte, update bool, additionalProperties ...string) error {
 	properties := []string{"name", "query", "display"}
 	if update {
 		properties = append(properties, "revision")
 	}
+	properties = append(properties, additionalProperties...)
 	if err := validateObjectProperties(raw, properties...); err != nil {
 		return err
 	}

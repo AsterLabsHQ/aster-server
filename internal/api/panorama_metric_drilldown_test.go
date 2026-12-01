@@ -31,7 +31,14 @@ func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetrics(_ context.Co
 
 func (s *panoramaMetricDrilldownHTTPStore) DrilldownPanoramaMetricChart(_ context.Context, actor store.Principal, viewID, chartID string, input store.PanoramaMetricDrilldownInput) (store.PanoramaMetricDrilldownPage, error) {
 	s.actor, s.viewID, s.chartID, s.input = actor, viewID, chartID, &input
-	return sampleMetricDrilldown(input, s.chart.Query)
+	page, err := sampleMetricDrilldown(input, s.chart.Query)
+	if err == nil && actor.IsApplication() {
+		for i := range page.Items {
+			page.Items[i].ProjectID, page.Items[i].Project = page.Items[i].Project.ID, nil
+		}
+		page.PermissionFiltered = true
+	}
+	return page, err
 }
 
 func sampleMetricDrilldown(input store.PanoramaMetricDrilldownInput, query *store.PanoramaMetricQueryInput) (store.PanoramaMetricDrilldownPage, error) {
@@ -196,12 +203,13 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 		{saved, common + `,"ChartRevision":5}`},
 		{saved, common + `,"chartRevision":5,"query":` + query + `}`},
 		{saved, common + `,"chartRevision":5,"keys":[null]}`},
+		{saved, common + `,"chartRevision":5,"sourceRevision":"` + testMetricBoardSourceRevision + `"}`},
 		{saved + "?limit=1", savedInput},
 	} {
 		sendPanoramaMetricRequest(t, server, http.MethodPost, item.path, item.input, testToken, http.StatusBadRequest)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, adHoc, adHocInput, "", http.StatusUnauthorized)
-	sendPanoramaMetricRequest(t, server, http.MethodPost, saved, savedInput, oauthTestAccessToken, http.StatusForbidden)
+	sendPanoramaMetricRequest(t, server, http.MethodPost, adHoc, adHocInput, oauthTestAccessToken, http.StatusForbidden)
 	if data.input != nil {
 		t.Fatal("malformed or unauthorized drilldown reached the store")
 	}
@@ -224,6 +232,11 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 	if data.input.Query != nil || data.input.ChartRevision != 5 || data.input.Cursor != "anchor" || data.input.Limit != 50 || data.chartID != testMetricChartID ||
 		!strings.Contains(result.Body.String(), `"chartRevision":5`) || strings.Contains(result.Body.String(), `"query"`) {
 		t.Fatalf("saved drilldown crossed its revision or query boundary: %+v %s", data.input, result.Body)
+	}
+	appResult := sendPanoramaMetricRequest(t, server, http.MethodPost, saved, savedInput, oauthTestAccessToken, http.StatusOK)
+	if !data.actor.IsApplication() || data.chartID != testMetricChartID ||
+		!strings.Contains(appResult.Body.String(), `"projectId":"project-a"`) || strings.Contains(appResult.Body.String(), `"project":`) {
+		t.Fatalf("saved application drilldown lost its caller or project projection: %s", appResult.Body)
 	}
 	staleCursor := sendPanoramaMetricRequest(t, server, http.MethodPost, saved, strings.Replace(savedInput, `"anchor"`, `"stale"`, 1), testToken, http.StatusConflict)
 	if !strings.Contains(staleCursor.Body.String(), `"stale_query_cursor"`) {

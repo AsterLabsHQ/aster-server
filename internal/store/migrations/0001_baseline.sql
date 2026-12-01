@@ -566,6 +566,11 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
         ('project.metric_chart_updated', 'metric_chart'),
         ('project.metric_chart_deleted', 'metric_chart'),
         ('project.metric_chart_restored', 'metric_chart'),
+        ('project.metric_board_created', 'metric_board'),
+        ('project.metric_board_updated', 'metric_board'),
+        ('project.metric_board_access_updated', 'metric_board'),
+        ('project.metric_board_deleted', 'metric_board'),
+        ('project.metric_board_restored', 'metric_board'),
         ('automation.template_activated', 'automation_rule'),
         ('automation.rule_created', 'automation_rule'),
         ('automation.rule_updated', 'automation_rule'),
@@ -2457,18 +2462,27 @@ CREATE TABLE metric_charts (
     panorama_view_id text,
     project_id text,
     project_view_id text,
+    metric_board_id uuid,
     name text NOT NULL,
     revision bigint NOT NULL,
     query_definition jsonb NOT NULL,
     display jsonb NOT NULL,
+    board_settings jsonb,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     CONSTRAINT metric_charts_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT metric_charts_owner_check CHECK (
-        (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL AND project_id IS NULL AND project_view_id IS NULL)
-        OR (owner_kind = 'project_view' AND panorama_view_id IS NULL AND project_id IS NOT NULL AND project_view_id IS NOT NULL)
+        (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL AND project_id IS NULL AND project_view_id IS NULL AND metric_board_id IS NULL)
+        OR (owner_kind = 'project_view' AND panorama_view_id IS NULL AND project_id IS NOT NULL AND project_view_id IS NOT NULL AND metric_board_id IS NULL)
+        OR (owner_kind = 'metric_board' AND panorama_view_id IS NULL AND project_id IS NULL AND project_view_id IS NULL AND metric_board_id IS NOT NULL)
+    ),
+    CONSTRAINT metric_charts_board_settings_check CHECK (
+        (owner_kind = 'metric_board') = (board_settings IS NOT NULL)
+        AND (board_settings IS NULL OR (jsonb_typeof(board_settings) = 'object'
+            AND jsonb_typeof(board_settings->'source') IS NOT DISTINCT FROM 'object'
+            AND (NOT (board_settings ? 'layout') OR jsonb_typeof(board_settings->'layout') = 'object')))
     ),
     CONSTRAINT metric_charts_deleted_actor_requires_time CHECK (deleted_at IS NOT NULL OR deleted_by_member_id IS NULL),
     CONSTRAINT metric_charts_timestamp_order CHECK (updated_at >= created_at),
@@ -4607,6 +4621,14 @@ CREATE INDEX metric_charts_active_project_view ON metric_charts (tenant_id, proj
 CREATE INDEX metric_charts_deleted_project_view ON metric_charts (tenant_id, project_id, project_view_id, deleted_at DESC, id DESC)
     WHERE owner_kind = 'project_view' AND deleted_at IS NOT NULL;
 
+CREATE INDEX metric_charts_by_board ON metric_charts (tenant_id, metric_board_id) WHERE metric_board_id IS NOT NULL;
+
+CREATE INDEX metric_charts_active_board ON metric_charts (tenant_id, metric_board_id, name COLLATE "C", id)
+    WHERE owner_kind = 'metric_board' AND deleted_at IS NULL;
+
+CREATE INDEX metric_charts_deleted_board ON metric_charts (tenant_id, metric_board_id, deleted_at DESC, id DESC)
+    WHERE owner_kind = 'metric_board' AND deleted_at IS NOT NULL;
+
 CREATE INDEX panorama_view_group_grants_by_group ON panorama_view_group_grants USING btree (tenant_id, group_id, view_id);
 
 CREATE INDEX panorama_view_member_grants_by_member ON panorama_view_member_grants USING btree (tenant_id, member_id, view_id);
@@ -5932,3 +5954,80 @@ CREATE TABLE record_related_view_settings (
     CHECK (form_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'),
     CHECK (view_id COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$')
 );
+
+CREATE TABLE metric_boards (
+    tenant_id text NOT NULL,
+    id uuid NOT NULL,
+    space_id text NOT NULL,
+    project_id text CHECK (project_id <> ''),
+    project_scope_key text GENERATED ALWAYS AS (COALESCE(project_id, '')) STORED NOT NULL,
+    name text NOT NULL,
+    filters jsonb NOT NULL,
+    access_mode text NOT NULL,
+    revision bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    created_by_member_id text,
+    updated_by_member_id text,
+    deleted_at timestamptz,
+    deleted_by_member_id text,
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, id, project_scope_key),
+    FOREIGN KEY (tenant_id, space_id) REFERENCES spaces(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, space_id, project_id) REFERENCES projects(tenant_id, space_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, created_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (created_by_member_id),
+    FOREIGN KEY (tenant_id, updated_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (updated_by_member_id),
+    FOREIGN KEY (tenant_id, deleted_by_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (deleted_by_member_id),
+    CONSTRAINT metric_boards_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT metric_boards_access_mode_check CHECK (
+        access_mode = 'restricted' OR (project_id IS NULL AND access_mode = 'space') OR (project_id IS NOT NULL AND access_mode = 'project')
+    ),
+    CHECK (char_length(btrim(name)) BETWEEN 1 AND 120 AND revision > 0),
+    CHECK (jsonb_typeof(filters) = 'object'),
+    CHECK (updated_at >= created_at AND (deleted_at IS NOT NULL OR deleted_by_member_id IS NULL))
+);
+
+CREATE INDEX metric_boards_by_scope ON metric_boards (tenant_id, space_id, project_id);
+CREATE INDEX metric_boards_active_by_space ON metric_boards (tenant_id, space_id, name COLLATE "C", id)
+    WHERE project_id IS NULL AND deleted_at IS NULL;
+CREATE INDEX metric_boards_active_by_project ON metric_boards (tenant_id, project_id, name COLLATE "C", id)
+    WHERE project_id IS NOT NULL AND deleted_at IS NULL;
+CREATE INDEX metric_boards_deleted_by_scope ON metric_boards (tenant_id, space_id, project_id, deleted_at DESC, id DESC)
+    WHERE deleted_at IS NOT NULL;
+
+CREATE TRIGGER metric_boards_touch_updated_at BEFORE UPDATE OF revision ON metric_boards
+    FOR EACH ROW WHEN (old.revision IS DISTINCT FROM new.revision) EXECUTE FUNCTION set_core_entity_updated_at();
+
+CREATE TABLE metric_board_member_grants (
+    tenant_id text NOT NULL,
+    board_id uuid NOT NULL,
+    project_id text CHECK (project_id <> ''),
+    project_scope_key text GENERATED ALWAYS AS (COALESCE(project_id, '')) STORED NOT NULL,
+    member_id text NOT NULL,
+    role text NOT NULL CHECK (role IN ('viewer', 'collaborator')),
+    PRIMARY KEY (tenant_id, board_id, member_id),
+    CONSTRAINT metric_board_member_grants_board_scope_fk FOREIGN KEY (tenant_id, board_id, project_scope_key)
+        REFERENCES metric_boards(tenant_id, id, project_scope_key) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, member_id) REFERENCES project_members(tenant_id, project_id, member_id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX metric_board_member_grants_by_member ON metric_board_member_grants (tenant_id, member_id);
+CREATE INDEX metric_board_member_grants_by_project_member ON metric_board_member_grants (tenant_id, project_id, member_id)
+    WHERE project_id IS NOT NULL;
+
+CREATE TABLE metric_board_group_grants (
+    tenant_id text NOT NULL,
+    board_id uuid NOT NULL,
+    group_id text NOT NULL,
+    role text NOT NULL CHECK (role IN ('viewer', 'collaborator')),
+    PRIMARY KEY (tenant_id, board_id, group_id),
+    FOREIGN KEY (tenant_id, board_id) REFERENCES metric_boards(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, group_id) REFERENCES tenant_permission_groups(tenant_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX metric_board_group_grants_by_group ON metric_board_group_grants (tenant_id, group_id);
+
+ALTER TABLE ONLY metric_charts
+    ADD CONSTRAINT metric_charts_board_fk FOREIGN KEY (tenant_id, metric_board_id)
+        REFERENCES metric_boards(tenant_id, id) ON DELETE CASCADE;

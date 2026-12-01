@@ -45,6 +45,8 @@ type panoramaQuerySource struct {
 	access               recordAccess
 	fixedViewID          string
 	projectViewCriteria  *projectViewMetricCriteria
+	boardFilters         *MetricBoardFilters
+	mappedViewFilter     *panoramaMetricViewFilter
 	project              Project
 	spaceName            string
 	typeName             string
@@ -168,6 +170,10 @@ func loadPanoramaQuerySources(ctx context.Context, tx *sql.Tx, actor Principal, 
 	if err != nil {
 		return nil, err
 	}
+	return panoramaQuerySourcesFromCatalog(view, catalog, includeProject), nil
+}
+
+func panoramaQuerySourcesFromCatalog(view PanoramaView, catalog []panoramaSourceCatalogEntry, includeProject bool) []panoramaQuerySource {
 	type fieldMapping struct{ columnID, fieldID string }
 	mappingsBySource := make(map[[2]string][]fieldMapping, len(catalog))
 	for _, column := range view.Columns {
@@ -198,7 +204,7 @@ func loadPanoramaQuerySources(ctx context.Context, tx *sql.Tx, actor Principal, 
 		}
 		sources = append(sources, entry)
 	}
-	return sources, nil
+	return sources
 }
 
 func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recordQueryStatement {
@@ -213,6 +219,9 @@ func newPanoramaCandidateQuery(source panoramaQuerySource, argOffset int) *recor
 
 // Record metrics and object parents must start from the same authorized source.
 func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *recordQueryStatement, input RecordQueryInput) error {
+	if source.boardFilters != nil {
+		source.boardFilters.addRecordCriteria(source.source, query)
+	}
 	input.TypeIDs, input.Filter = []string{source.source.TypeID}, source.source.Filter
 	if criteria := source.projectViewCriteria; criteria != nil {
 		if criteria.formulaIDs != nil {
@@ -221,7 +230,13 @@ func (source panoramaQuerySource) addRecordCriteria(ctx context.Context, query *
 		}
 		return query.addCriteria(ctx, source.access, input, criteria.view)
 	}
-	return query.addCriteria(ctx, source.access, input, SavedView{})
+	if err := query.addCriteria(ctx, source.access, input, SavedView{}); err != nil {
+		return err
+	}
+	if source.mappedViewFilter != nil {
+		return source.addMappedMetricFilter(query, source.mappedViewFilter)
+	}
+	return nil
 }
 
 func queryPanoramaCandidates(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource, input RecordQueryInput,

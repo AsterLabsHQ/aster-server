@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	maxMetricChartsPerView       = 50
+	maxMetricChartsPerOwner      = 50
 	metricChartPanoramaViewOwner = "panorama_view"
 	metricChartProjectViewOwner  = "project_view"
+	metricChartBoardOwner        = "metric_board"
 )
 
 type MetricChartOwner struct {
@@ -36,6 +37,7 @@ type MetricChart struct {
 	Query     *PanoramaMetricQueryInput `json:"query,omitempty"`
 	Display   *MetricChartDisplay       `json:"display,omitempty"`
 	Available bool                      `json:"available"`
+	board     *metricBoardChartSettings
 }
 
 // ValidMetricChartID reports whether id is a canonical UUIDv7 chart identifier.
@@ -51,20 +53,28 @@ func projectViewMetricChartOwner(projectID, viewID string) MetricChartOwner {
 	return MetricChartOwner{Kind: metricChartProjectViewOwner, ID: viewID, ProjectID: projectID}
 }
 
+func metricBoardChartOwner(boardID string) MetricChartOwner {
+	return MetricChartOwner{Kind: metricChartBoardOwner, ID: boardID}
+}
+
 func (owner MetricChartOwner) where() string {
-	if owner.Kind == metricChartProjectViewOwner {
+	switch owner.Kind {
+	case metricChartProjectViewOwner:
 		return `(tenant_id,project_view_id,project_id)=($1,$2,$3) AND owner_kind='project_view'`
+	case metricChartBoardOwner:
+		return `(tenant_id,metric_board_id)=($1,$2) AND owner_kind='metric_board' AND NULLIF($3,'') IS NULL`
+	default:
+		return `(tenant_id,panorama_view_id)=($1,$2) AND owner_kind='panorama_view' AND project_id IS NOT DISTINCT FROM NULLIF($3,'')`
 	}
-	return `(tenant_id,panorama_view_id)=($1,$2) AND owner_kind='panorama_view' AND project_id IS NOT DISTINCT FROM NULLIF($3,'')`
 }
 
 func (owner MetricChartOwner) args(tenantID string, extra ...any) []any {
 	return append([]any{tenantID, owner.ID, owner.ProjectID}, extra...)
 }
 
-const metricChartOwnerColumns = `owner_kind,COALESCE(panorama_view_id,project_view_id),COALESCE(project_id,'')`
+const metricChartOwnerColumns = `owner_kind,COALESCE(panorama_view_id,project_view_id,metric_board_id::text),COALESCE(project_id,'')`
 
-const metricChartColumns = `SELECT id,name,` + metricChartOwnerColumns + `,revision,query_definition,display FROM metric_charts WHERE `
+const metricChartColumns = `SELECT id,name,` + metricChartOwnerColumns + `,revision,query_definition,display,board_settings FROM metric_charts WHERE `
 
 func listMetricCharts(ctx context.Context, tx *sql.Tx, tenantID string, owner MetricChartOwner) ([]MetricChart, error) {
 	return queryRows(ctx, tx, scanMetricChart, metricChartColumns+owner.where()+`
@@ -85,9 +95,9 @@ func findMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, owner Met
 
 func scanMetricChart(row scanner) (MetricChart, error) {
 	var chart MetricChart
-	var definition, presentation []byte
+	var definition, presentation, boardSettings []byte
 	if err := row.Scan(&chart.ID, &chart.Name, &chart.Owner.Kind, &chart.Owner.ID, &chart.Owner.ProjectID,
-		&chart.Revision, &definition, &presentation); err != nil {
+		&chart.Revision, &definition, &presentation, &boardSettings); err != nil {
 		return MetricChart{}, err
 	}
 	var query PanoramaMetricQueryInput
@@ -97,6 +107,11 @@ func scanMetricChart(row scanner) (MetricChart, error) {
 	var display MetricChartDisplay
 	if err := json.Unmarshal(presentation, &display); err != nil {
 		return MetricChart{}, err
+	}
+	if boardSettings != nil {
+		if err := json.Unmarshal(boardSettings, &chart.board); err != nil {
+			return MetricChart{}, err
+		}
 	}
 	chart.Query, chart.Display = &query, &display
 	return chart, nil
@@ -141,8 +156,8 @@ func checkMetricChartCapacity(ctx context.Context, tx *sql.Tx, tenantID string, 
 		owner.args(tenantID)...).Scan(&count); err != nil {
 		return err
 	}
-	if count >= maxMetricChartsPerView {
-		return conflict("metric_chart_limit", "每个视图最多保存 50 张指标图表")
+	if count >= maxMetricChartsPerOwner {
+		return conflict("metric_chart_limit", "每个视图或度量看板最多保存 50 张图表")
 	}
 	return nil
 }
@@ -155,6 +170,10 @@ func persistMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart 
 		return "", err
 	}
 	display, err := json.Marshal(chart.Display)
+	if err != nil {
+		return "", err
+	}
+	boardSettings, err := encodeMetricBoardChartSettings(chart.board)
 	if err != nil {
 		return "", err
 	}
@@ -172,16 +191,16 @@ func persistMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart 
 		return "", err
 	}
 	if chart.ID == "" {
-		return "created", insertMetricChart(ctx, tx, tenantID, chart, definition, display)
+		return "created", insertMetricChart(ctx, tx, tenantID, chart, definition, display, boardSettings)
 	}
-	changed, err := updateMetricChart(ctx, tx, tenantID, before, chart, definition, display)
+	changed, err := updateMetricChart(ctx, tx, tenantID, before, chart, definition, display, boardSettings)
 	if err != nil || !changed {
 		return "", err
 	}
 	return "updated", nil
 }
 
-func insertMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *MetricChart, definition, display []byte) error {
+func insertMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *MetricChart, definition, display []byte, boardSettings *string) error {
 	if err := checkMetricChartCapacity(ctx, tx, tenantID, chart.Owner); err != nil {
 		return err
 	}
@@ -191,15 +210,16 @@ func insertMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *
 	}
 	chart.ID, chart.Revision = id, 1
 	_, err = tx.ExecContext(ctx, `INSERT INTO metric_charts
-		(tenant_id,owner_kind,panorama_view_id,project_view_id,project_id,id,name,revision,query_definition,display)
+		(tenant_id,owner_kind,panorama_view_id,project_view_id,project_id,id,name,revision,query_definition,display,metric_board_id,board_settings)
 		VALUES ($1,$2,CASE WHEN $2='panorama_view' THEN $3::text END,CASE WHEN $2='project_view' THEN $3::text END,
-			NULLIF($4,''),$5,$6,$7,$8,$9)`, tenantID, chart.Owner.Kind, chart.Owner.ID, chart.Owner.ProjectID,
-		chart.ID, chart.Name, chart.Revision, string(definition), string(display))
+			NULLIF($4,''),$5,$6,$7,$8,$9,CASE WHEN $2='metric_board' THEN ($3::text)::uuid END,$10)`,
+		tenantID, chart.Owner.Kind, chart.Owner.ID, chart.Owner.ProjectID, chart.ID, chart.Name, chart.Revision,
+		string(definition), string(display), boardSettings)
 	return err
 }
 
 func updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, before MetricChart,
-	chart *MetricChart, definition, display []byte,
+	chart *MetricChart, definition, display []byte, boardSettings *string,
 ) (bool, error) {
 	chart.Revision = before.Revision
 	if before.Name == chart.Name {
@@ -213,13 +233,20 @@ func updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, before 
 				return false, err
 			}
 			if bytes.Equal(encoded, definition) && bytes.Equal(previousDisplay, display) {
-				return false, nil
+				previousSettings, err := encodeMetricBoardChartSettings(before.board)
+				if err != nil {
+					return false, err
+				}
+				same, err := sameMetricBoardChartSettings(ctx, tx, previousSettings, boardSettings)
+				if err != nil || same {
+					return false, err
+				}
 			}
 		}
 	}
-	err := tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,revision=revision+1
+	err := tx.QueryRowContext(ctx, `UPDATE metric_charts SET name=$6,query_definition=$7,display=$8,board_settings=$9,revision=revision+1
 		WHERE `+chart.Owner.where()+` AND (id,revision)=($4,$5) AND deleted_at IS NULL RETURNING revision`,
-		chart.Owner.args(tenantID, chart.ID, before.Revision, chart.Name, string(definition), string(display))...).Scan(&chart.Revision)
+		chart.Owner.args(tenantID, chart.ID, before.Revision, chart.Name, string(definition), string(display), boardSettings)...).Scan(&chart.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, staleMetricChartRevision()
 	}

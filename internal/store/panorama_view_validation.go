@@ -26,40 +26,10 @@ func normalizePanoramaView(input PanoramaViewInput) (PanoramaViewInput, error) {
 	default:
 		return PanoramaViewInput{}, invalid("invalid_panorama_view", "请选择有效的排序方式")
 	}
-	sources := make(map[[2]string]bool, len(input.Sources))
-	input.Sources = slices.Clone(input.Sources)
-	for i := range input.Sources {
-		source := &input.Sources[i]
-		key := [2]string{source.ProjectID, source.TypeID}
-		if !configIdentifier.MatchString(source.ProjectID) || !configIdentifier.MatchString(source.TypeID) || sources[key] {
-			return PanoramaViewInput{}, invalid("invalid_panorama_view_source", "每个工作项来源须有有效且唯一的项目和类型")
-		}
-		sources[key] = true
-		filter, err := normalizeRecordQueryFilter(source.Filter)
-		if err != nil {
-			return PanoramaViewInput{}, err
-		}
-		source.Filter = filter
-	}
-	columnIDs := make(map[string]bool, len(input.Columns))
-	input.Columns = slices.Clone(input.Columns)
-	for i := range input.Columns {
-		column := &input.Columns[i]
-		column.Name = strings.TrimSpace(column.Name)
-		column.OperationsKind = ""
-		if !configIdentifier.MatchString(column.ID) || columnIDs[column.ID] || !configText(column.Name, 120) ||
-			len(column.Mappings) == 0 || len(column.Mappings) > len(input.Sources) {
-			return PanoramaViewInput{}, invalid("invalid_panorama_view_column", "映射列须有唯一标识、名称和至少一个有效字段")
-		}
-		columnIDs[column.ID] = true
-		mapped := make(map[[2]string]bool, len(column.Mappings))
-		for _, mapping := range column.Mappings {
-			key := [2]string{mapping.ProjectID, mapping.TypeID}
-			if !sources[key] || mapped[key] || !configIdentifier.MatchString(mapping.FieldID) {
-				return PanoramaViewInput{}, invalid("invalid_panorama_view_column", "同一映射列对每个已选来源只能引用一个字段")
-			}
-			mapped[key] = true
-		}
+	var err error
+	input.Sources, input.Columns, err = normalizePanoramaSourceMappings(input.Sources, input.Columns)
+	if err != nil {
+		return PanoramaViewInput{}, err
 	}
 	if input.DefaultOperations != nil {
 		operations, err := normalizePanoramaOperations(*input.DefaultOperations)
@@ -74,6 +44,48 @@ func normalizePanoramaView(input PanoramaViewInput) (PanoramaViewInput, error) {
 	}
 	input.WorkloadTimelineDefaults = defaults
 	return input, nil
+}
+
+func normalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputColumns []PanoramaViewColumn) ([]PanoramaViewSource, []PanoramaViewColumn, error) {
+	if len(inputSources) == 0 || len(inputSources) > MaxPanoramaSources || len(inputColumns) > maxPanoramaColumns {
+		return nil, nil, invalidPanoramaSource()
+	}
+	sources := make(map[[2]string]bool, len(inputSources))
+	inputSources = slices.Clone(inputSources)
+	for i := range inputSources {
+		source := &inputSources[i]
+		key := [2]string{source.ProjectID, source.TypeID}
+		if !configIdentifier.MatchString(source.ProjectID) || !configIdentifier.MatchString(source.TypeID) || sources[key] {
+			return nil, nil, invalid("invalid_panorama_view_source", "每个工作项来源须有有效且唯一的项目和类型")
+		}
+		sources[key] = true
+		filter, err := normalizeRecordQueryFilter(source.Filter)
+		if err != nil {
+			return nil, nil, err
+		}
+		source.Filter = filter
+	}
+	columnIDs := make(map[string]bool, len(inputColumns))
+	inputColumns = slices.Clone(inputColumns)
+	for i := range inputColumns {
+		column := &inputColumns[i]
+		column.Name = strings.TrimSpace(column.Name)
+		column.OperationsKind = ""
+		if !configIdentifier.MatchString(column.ID) || columnIDs[column.ID] || !configText(column.Name, 120) ||
+			len(column.Mappings) == 0 || len(column.Mappings) > len(inputSources) {
+			return nil, nil, invalid("invalid_panorama_view_column", "映射列须有唯一标识、名称和至少一个有效字段")
+		}
+		columnIDs[column.ID] = true
+		mapped := make(map[[2]string]bool, len(column.Mappings))
+		for _, mapping := range column.Mappings {
+			key := [2]string{mapping.ProjectID, mapping.TypeID}
+			if !sources[key] || mapped[key] || !configIdentifier.MatchString(mapping.FieldID) {
+				return nil, nil, invalid("invalid_panorama_view_column", "同一映射列对每个已选来源只能引用一个字段")
+			}
+			mapped[key] = true
+		}
+	}
+	return inputSources, inputColumns, nil
 }
 
 func unavailablePanoramaSource() error {

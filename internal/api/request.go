@@ -37,6 +37,8 @@ func validPathIdentifier(name, value string) bool {
 		return store.ValidNotificationChannelID(value)
 	case "chartId":
 		return store.ValidMetricChartID(value)
+	case "boardId":
+		return store.ValidMetricBoardID(value)
 	default:
 		return validIdentifier(value)
 	}

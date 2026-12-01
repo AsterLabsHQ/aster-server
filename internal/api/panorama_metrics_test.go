@@ -224,9 +224,8 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 		send(http.MethodPost, savedQuery, invalid, http.StatusBadRequest)
 	}
 	send(http.MethodPost, savedQuery+"?search=override", "", http.StatusBadRequest)
-	sendPanoramaMetricRequest(t, server, http.MethodPost, savedQuery, "", oauthTestAccessToken, http.StatusForbidden)
 	if data.queryRun != 0 {
-		t.Fatal("invalid or unauthorized saved query reached the store")
+		t.Fatal("invalid saved query reached the store")
 	}
 	// A read-only user can execute a chart without seeing how it was authored.
 	data.chart.Query = nil
@@ -244,6 +243,19 @@ func TestPanoramaMetricChartTransport(t *testing.T) {
 	if data.queryRun != 2 || data.chartID != testMetricChartID {
 		t.Fatalf("saved query route did not resolve its exact chart identifier: %+v", data)
 	}
+	for _, path := range []string{charts, chart} {
+		result := sendPanoramaMetricRequest(t, server, http.MethodGet, path, "", oauthTestAccessToken, http.StatusOK)
+		if !data.actor.IsApplication() || strings.Contains(result.Body.String(), `"query"`) ||
+			!strings.Contains(result.Body.String(), `"available":true`) {
+			t.Fatalf("application could not read saved panorama chart metadata: %s", result.Body)
+		}
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodPost, savedQuery, "", oauthTestAccessToken, http.StatusOK)
+	if !data.actor.IsApplication() || data.chartID != testMetricChartID || data.queryRun != 3 {
+		t.Fatalf("saved query route lost application or chart identity: %+v", data)
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, settings+`}`, oauthTestAccessToken, http.StatusForbidden)
+	sendPanoramaMetricRequest(t, server, http.MethodGet, charts+"/recycle-bin", "", oauthTestAccessToken, http.StatusForbidden)
 	data.chart.Available = false
 	unavailable := send(http.MethodPost, savedQuery, "", http.StatusConflict)
 	if !strings.Contains(unavailable.Body.String(), `"metric_chart_unavailable"`) {

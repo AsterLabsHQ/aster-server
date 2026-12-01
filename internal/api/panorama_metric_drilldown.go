@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -42,27 +43,36 @@ func readPanoramaMetricDrilldown(ctx kratoshttp.Context, saved bool) (store.Pano
 		return store.PanoramaMetricDrilldownInput{}, false
 	}
 	return readJSONWithValidator[store.PanoramaMetricDrilldownInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
-		return validatePanoramaMetricDrilldownJSON(raw, saved)
+		return validateMetricDrilldownJSON(raw, "viewRevision", saved)
 	})
 }
 
-func validatePanoramaMetricDrilldownJSON(raw []byte, saved bool) error {
+func validateMetricDrilldownJSON(raw []byte, ownerRevision string, saved bool, extraProperties ...string) error {
 	if !utf8.Valid(raw) {
 		return errors.New("metric drilldown must use valid UTF-8")
 	}
-	properties := []string{"keys", "measureId", "viewRevision", "limit", "cursor"}
+	properties := []string{"keys", "measureId", ownerRevision, "limit", "cursor"}
 	if saved {
 		properties = append(properties, "chartRevision")
 	} else {
 		properties = append(properties, "query")
 	}
-	if err := validateObjectProperties(raw, properties...); err != nil {
+	properties = append(properties, extraProperties...)
+	var revision int64
+	if err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		if !slices.Contains(properties, name) {
+			return errors.New("unknown drilldown property")
+		}
+		if name == ownerRevision {
+			return json.Unmarshal(value, &revision)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	var request struct {
 		Keys          []*string       `json:"keys"`
 		MeasureID     string          `json:"measureId"`
-		ViewRevision  int64           `json:"viewRevision"`
 		ChartRevision int64           `json:"chartRevision"`
 		Query         json.RawMessage `json:"query"`
 		Limit         *int            `json:"limit"`
@@ -71,7 +81,7 @@ func validatePanoramaMetricDrilldownJSON(raw []byte, saved bool) error {
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return err
 	}
-	if !validIdentifier(request.MeasureID) || request.ViewRevision < 1 || (saved && request.ChartRevision < 1) {
+	if !validIdentifier(request.MeasureID) || revision < 1 || (saved && request.ChartRevision < 1) {
 		return errors.New("supply the metric measure identifier and current revision")
 	}
 	if request.Keys == nil || len(request.Keys) > maxPanoramaMetricDimensions {

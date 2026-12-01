@@ -356,7 +356,34 @@ type panoramaMetricPlan struct {
 	teamMembers           panoramaWorkloadTeamScope
 	teamRosterFingerprint string
 	permissionFiltered    bool
-	projectViewState      string
+	sourceState           string
+	boardScope            *metricBoardDrilldownScope
+}
+
+type panoramaMetricViewFilter struct {
+	filter  *RecordQueryFilter
+	ids     []string
+	columns map[string]panoramaOperationColumn
+}
+
+func (source panoramaQuerySource) addMappedMetricFilter(query *recordQueryStatement, mapping *panoramaMetricViewFilter) error {
+	projection := panoramaMappedRecordColumns(source, mapping.ids, mapping.columns, query.bind)
+	predicate, err := panoramaMetricFilter(mapping.filter, mapping.columns, query.bind)
+	if err != nil {
+		return err
+	}
+	query.predicates = append(query.predicates, "EXISTS (SELECT 1 FROM LATERAL ("+projection+") AS mapped WHERE "+predicate+")")
+	return nil
+}
+
+func validateMetricPlanApplicationAccess(plan panoramaMetricPlan, actor Principal) error {
+	if actor.IsApplication() && plan.input.Object != "" {
+		_, usesActualMinutes := plan.columns[panoramaMetricActualMinutes]
+		if usesActualMinutes || panoramaMetricByContributor(plan.input.Object) || panoramaMetricUsesMemberSchedule(plan.input.Object) {
+			return applicationOperationForbidden()
+		}
+	}
+	return nil
 }
 
 func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput,
@@ -366,12 +393,36 @@ func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, includeProject)
+	sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, includeProject)
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	err = plan.resolveSources(ctx, tx, actor, view.SpaceID, sources, panoramaMetricKinds(view, sources, plan.input))
-	return plan, err
+	if actor.IsApplication() && panoramaMetricUsesMemberSchedule(plan.input.Object) {
+		return panoramaMetricPlan{}, applicationOperationForbidden()
+	}
+	if err := plan.resolveSources(ctx, tx, actor, view.SpaceID, sources, panoramaMetricKinds(view, sources, plan.input)); err != nil {
+		return panoramaMetricPlan{}, err
+	}
+	if err := validateMetricPlanApplicationAccess(plan, actor); err != nil {
+		return panoramaMetricPlan{}, err
+	}
+	plan.permissionFiltered = actor.IsApplication() || len(sources) != len(view.Sources) || slices.ContainsFunc(sources, func(source panoramaQuerySource) bool {
+		return !source.access.admin
+	})
+	return plan, nil
+}
+
+func loadPanoramaMetricReadSources(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView,
+	includeProject bool,
+) ([]panoramaQuerySource, error) {
+	if !actor.IsApplication() {
+		return loadPanoramaQuerySources(ctx, tx, actor, view, includeProject)
+	}
+	catalog, err := loadPanoramaSourceCatalogForPrincipal(ctx, tx, actor, view.Sources, includeProject)
+	if err != nil {
+		return nil, err
+	}
+	return panoramaQuerySourcesFromCatalog(view, catalog, includeProject), nil
 }
 
 func newPanoramaMetricPlan(input PanoramaMetricQueryInput) (panoramaMetricPlan, error) {

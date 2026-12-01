@@ -1885,8 +1885,14 @@ paths:
     get:
       operationId: listPanoramaMetricCharts
       tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
       summary: List saved metric charts in a visible panorama
-      description: Includes display settings for available charts. Saved queries are included only when the caller can edit the panorama and the configured query is available.
+      description: |
+        Includes display settings for available charts. Saved queries are included only when the caller can edit the panorama and the configured query is available.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Charts based on member-only calculations appear unavailable to applications.
       responses:
         '200':
           description: Charts and their availability under the caller's current source access.
@@ -1964,7 +1970,12 @@ paths:
     get:
       operationId: getPanoramaMetricChart
       tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
       summary: Read one saved metric chart from a visible panorama
+      description: Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Charts based on member-only calculations appear unavailable to applications.
       responses:
         '200':
           description: Chart metadata and availability. Available charts include display settings. A panorama editor can also receive the saved query when its fields are currently accessible.
@@ -2063,9 +2074,14 @@ paths:
     post:
       operationId: queryPanoramaMetricChart
       tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
       summary: Run a saved metric chart under the caller's current permissions
       description: |
         Uses the saved query and accepts no overrides or query parameters. Send no body or an empty JSON object.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Actual work time, contributors, personal plans and workload calculations require a member identity.
         The same bucket, value, candidate parent, object, contributor pair and date range limits apply as for ad hoc metric queries.
         A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
       requestBody:
@@ -2099,9 +2115,14 @@ paths:
     post:
       operationId: drilldownPanoramaMetricChart
       tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
       summary: Read the objects contributing to one saved chart bucket
       description: |
         Select the measure, full ordered bucket keys, view revision, and chart revision returned by the saved chart aggregate response. The server uses the saved query and selected measure's filter, and applies the caller's current permissions.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Actual work time, contributors, personal plans and workload calculations require a member identity. Application drilldown identifies each source using projectId.
         Formula drilldown returns each authorized contributing object once, with values for its participating base measures. Contributor drilldown uses one row per qualifying object and member pair with aggregate time and entry count.
         Continue with nextCursor and the same bucket, measure and revisions. An unavailable chart, changed revision, or stale cursor returns HTTP 409. Invalid inputs, invalid cursors, contributions over 4096 bytes, or excessive object scope return HTTP 400.
         A cursor for date-range allocation also depends on the tenant work calendar revision.
@@ -2121,7 +2142,7 @@ paths:
             application/json:
               schema:
                 allOf:
-                  - $ref: '#/components/schemas/MemberPanoramaMetricDrilldownPage'
+                  - $ref: '#/components/schemas/PanoramaMetricDrilldownPage'
                   - required: [chartRevision]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -5817,6 +5838,527 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/metric-boards:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectMetricBoards
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: List metric boards in a project
+      description: |
+        Returns the boards visible in the specified project. Applications require work_items:read and a current project grant and can see project-wide boards.
+      responses:
+        '200':
+          description: Metric boards visible under the current credentials.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createProjectMetricBoard
+      tags: [Views]
+      summary: Create a project metric board
+      description: Requires current project administrator access. The owner is taken from the path and is immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProjectMetricBoardInput' }
+      responses:
+        '201':
+          description: The new metric board.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoard' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/metric-boards/recycle-bin:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - $ref: '#/components/parameters/RecordPageCursor'
+    get:
+      operationId: listProjectMetricBoardRecycleBin
+      tags: [Views]
+      summary: List deleted project metric boards
+      description: Requires current project administrator access. Only boards whose direct owner matches the path are returned.
+      responses:
+        '200':
+          description: A page of deleted boards in this owner scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardRecycleBinPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/spaces/{spaceId}/metric-boards:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      operationId: listSpaceMetricBoards
+      tags: [Views]
+      summary: List metric boards in a space
+      description: |
+        Requires an effective member of the specified space. Board visibility is evaluated for that member.
+      responses:
+        '200':
+          description: Metric boards visible under the current credentials.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createSpaceMetricBoard
+      tags: [Views]
+      summary: Create a space metric board
+      description: Requires current space administrator access. The owner is taken from the path and is immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSpaceMetricBoardInput' }
+      responses:
+        '201':
+          description: The new metric board.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoard' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/spaces/{spaceId}/metric-boards/recycle-bin:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - $ref: '#/components/parameters/RecordPageCursor'
+    get:
+      operationId: listSpaceMetricBoardRecycleBin
+      tags: [Views]
+      summary: List deleted space metric boards
+      description: Requires current space administrator access. Only boards whose direct owner matches the path are returned.
+      responses:
+        '200':
+          description: A page of deleted boards in this owner scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardRecycleBinPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+    get:
+      operationId: getMetricBoard
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read an active metric board
+      description: |
+        Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications.
+        Filters are returned to board editors.
+      responses:
+        '200':
+          description: The visible metric board.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoard' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateMetricBoard
+      tags: [Views]
+      summary: Replace a metric board's name and filters
+      description: Requires board collaborator or owner administrator access and the current board revision. Omitted filters clear the current filters. Update sharing separately using the access endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMetricBoardInput' }
+      responses:
+        '200':
+          description: The updated metric board.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoard' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMetricBoard
+      tags: [Views]
+      summary: Move a metric board to the recycle bin
+      description: Requires current owner administrator access and the active board revision. Its charts are inaccessible while the board is deleted.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '204': { description: Board moved to the recycle bin. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}:restore:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+    post:
+      operationId: restoreMetricBoardFromRecycleBin
+      tags: [Views]
+      summary: Restore a metric board from the recycle bin
+      description: Requires current owner administrator access and the deleted board revision. Restoring the board preserves each chart's own deletion state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ViewRecycleBinRestoreInput' }
+      responses:
+        '200':
+          description: The board's deletion metadata with its new revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardRecycleBinEntry' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/access:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+    get:
+      operationId: getMetricBoardAccess
+      tags: [Views]
+      summary: Read metric board sharing and grants
+      description: Requires current owner administrator access.
+      responses:
+        '200':
+          description: Board sharing configuration and revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardAccessInput' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateMetricBoardAccess
+      tags: [Views]
+      summary: Replace metric board sharing and grants
+      description: Requires current owner administrator access and the current board revision. Use space for a space-wide board, project for a project-wide board, or restricted for either owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricBoardAccessInput' }
+      responses:
+        '200':
+          description: The resulting sharing configuration and board revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardAccessInput' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+    get:
+      operationId: listMetricBoardCharts
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: List the charts of a visible metric board
+      description: |
+        Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
+        A chart with an inaccessible source is marked unavailable, independently of other charts. Only editors can receive a chart query and source configuration.
+      responses:
+        '200':
+          description: The board's charts and individually evaluated availability.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChartList' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createMetricBoardChart
+      tags: [Views]
+      summary: Save a chart on a metric board
+      description: Requires permission to edit the board and access to each configured source. A space board can use only sources in that space. Layout is stored as an opaque JSON object.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMetricBoardChartInput' }
+      responses:
+        '201':
+          description: The saved chart.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts/recycle-bin:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - $ref: '#/components/parameters/RecordPageCursor'
+    get:
+      operationId: listMetricBoardChartRecycleBin
+      tags: [Views]
+      summary: List deleted charts for an active metric board
+      description: Requires permission to edit the board.
+      responses:
+        '200':
+          description: A page of deleted charts scoped to the board.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts/{chartId}:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+      - $ref: '#/components/parameters/MetricChartId'
+    get:
+      operationId: getMetricBoardChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read a chart on a visible metric board
+      description: |
+        Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
+        Readers receive a chart's layout and available display settings. Source and query configuration require edit access.
+      responses:
+        '200':
+          description: The saved chart under the caller's current access.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateMetricBoardChart
+      tags: [Views]
+      summary: Replace a metric board chart
+      description: Requires edit and source access and the current chart revision. Send the complete query, display and source configuration, with a layout if one is needed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMetricBoardChartInput' }
+      responses:
+        '200':
+          description: The updated chart.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChart' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMetricBoardChart
+      tags: [Views]
+      summary: Move a metric board chart to the recycle bin
+      description: Requires permission to edit the board and the active chart revision.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '204': { description: Chart moved to the recycle bin. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts/{chartId}:restore:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: restoreMetricBoardChartFromRecycleBin
+      tags: [Views]
+      summary: Restore a chart to an active metric board
+      description: Requires permission to edit the board and the deleted chart revision. The restored chart retains its ID, source, query, display and layout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ViewRecycleBinRestoreInput' }
+      responses:
+        '200':
+          description: The chart's deletion metadata with its new revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricChartRecycleBinEntry' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts/{chartId}:query:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: queryMetricBoardChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Calculate the current chart on a metric board
+      description: |
+        Board filters, source conditions and the saved chart query are applied together. Send no body or an empty JSON object.
+        Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
+        A chart with an unavailable source cannot be calculated. Available results only include data the caller can read.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Authorized aggregate result with current board, chart and source revisions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChartResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown:
+    parameters:
+      - $ref: '#/components/parameters/MetricBoardId'
+      - $ref: '#/components/parameters/MetricChartId'
+    post:
+      operationId: drilldownMetricBoardChart
+      tags: [Views]
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      summary: Read contributors to one metric board chart bucket
+      description: |
+        Reapplies the board, source, saved query, selected measure and current caller permissions.
+        Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
+        Send the boardRevision, chartRevision and sourceRevision from the aggregate on the first request and again when continuing with nextCursor.
+        A change to the data source definition can return HTTP 409 with code stale_metric_board_source on the first page or any continuation. Run the chart query again to obtain a current sourceRevision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MetricBoardChartDrilldownInput' }
+      responses:
+        '200':
+          description: The authorized work items or metric objects that contribute to the selected bucket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MetricBoardChartDrilldownPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The chart is unavailable, the board or chart revision changed, the source revision changed (stale_metric_board_source), or the continuation cursor is stale.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/task-templates:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -9455,6 +9997,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/MetricChartIdentifier' }
+    MetricBoardId:
+      name: boardId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/MetricBoardIdentifier' }
     AutomationRuleId:
       name: ruleId
       in: path
@@ -17996,7 +18543,7 @@ components:
           description: Present when running a saved metric chart.
         permissionFiltered:
           type: boolean
-          description: Present when the project view chart's reader permissions may narrow the result. Reports the applied access scope without indicating whether unseen work items exist.
+          description: Present when the reader's permissions may narrow the result. Reports the applied access scope.
         buckets:
           type: array
           maxItems: 200
@@ -18069,7 +18616,7 @@ components:
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
-          description: Present when the project view chart's reader permissions may narrow the drilldown. Reports the applied access scope without indicating whether unseen work items exist.
+          description: Present when the reader's permissions may narrow the drilldown. Reports the applied access scope.
         nextCursor: { type: string, maxLength: 4096 }
         items:
           type: array
@@ -18166,6 +18713,279 @@ components:
           type: string
           format: date
           description: The effective scheduled due date when available. For node workload, the upper bound of the member's known task and node dates when a due date is present.
+    MetricBoardIdentifier:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      description: Canonical lowercase UUIDv7 of a metric board.
+    MetricBoardFilters:
+      type: object
+      additionalProperties: false
+      properties:
+        createdFrom:
+          type: string
+          format: date-time
+          description: Inclusive work item creation timestamp, normalized to UTC.
+        createdBefore:
+          type: string
+          format: date-time
+          description: Exclusive work item creation timestamp, normalized to UTC.
+        assigneeMemberIds:
+          type: array
+          maxItems: 200
+          uniqueItems: true
+          description: Include work items assigned to any of these members. An empty list applies no assignee filter.
+          items: { $ref: '#/components/schemas/Id' }
+        workItemTypes:
+          type: array
+          maxItems: 200
+          uniqueItems: true
+          description: Include one of these project and type pairs. An empty list applies no type filter.
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, typeId]
+            properties:
+              projectId: { $ref: '#/components/schemas/Id' }
+              typeId: { $ref: '#/components/schemas/Id' }
+    CreateProjectMetricBoardInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        filters: { $ref: '#/components/schemas/MetricBoardFilters' }
+        access: { $ref: '#/components/schemas/ViewAccessSettings' }
+    CreateSpaceMetricBoardInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        filters: { $ref: '#/components/schemas/MetricBoardFilters' }
+        access: { $ref: '#/components/schemas/PanoramaViewAccessSettings' }
+    UpdateMetricBoardInput:
+      type: object
+      additionalProperties: false
+      required: [name, revision]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        filters: { $ref: '#/components/schemas/MetricBoardFilters' }
+        revision: { $ref: '#/components/schemas/Revision' }
+    MetricBoard:
+      type: object
+      additionalProperties: false
+      required: [id, name, spaceId, revision, accessMode, canEdit, canDelete, canManageAccess]
+      if: { required: [projectId] }
+      then:
+        properties:
+          accessMode: { enum: [project, restricted] }
+      else:
+        properties:
+          accessMode: { enum: [space, restricted] }
+      properties:
+        id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        spaceId:
+          $ref: '#/components/schemas/Id'
+          description: The board's space, including the home space of a project board.
+        projectId:
+          $ref: '#/components/schemas/Id'
+          description: Present for project boards.
+        filters:
+          $ref: '#/components/schemas/MetricBoardFilters'
+          description: Nonempty saved filters are returned to board editors.
+        revision: { $ref: '#/components/schemas/Revision' }
+        accessMode: { type: string, enum: [space, project, restricted] }
+        canEdit: { type: boolean }
+        canDelete: { type: boolean }
+        canManageAccess: { type: boolean }
+    MetricBoardList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/MetricBoard' } }
+    MetricBoardAccessInput:
+      type: object
+      additionalProperties: false
+      required: [mode, grants, revision]
+      properties:
+        mode: { type: string, enum: [space, project, restricted] }
+        grants: { $ref: '#/components/schemas/ViewAccessGrants' }
+        groupGrants: { $ref: '#/components/schemas/ViewAccessGroupGrants' }
+        revision: { $ref: '#/components/schemas/Revision' }
+    MetricBoardRecycleBinEntry:
+      type: object
+      additionalProperties: false
+      required: [id, name, spaceId, revision, deletedAt]
+      properties:
+        id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        spaceId: { $ref: '#/components/schemas/Id' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        revision: { $ref: '#/components/schemas/Revision' }
+        deletedAt: { type: string, format: date-time }
+        deletedByMemberId: { $ref: '#/components/schemas/Id' }
+    MetricBoardRecycleBinPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MetricBoardRecycleBinEntry' } }
+        nextCursor: { type: string, maxLength: 512 }
+    MetricBoardChartSource:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      oneOf:
+        - required: [projectId]
+          properties:
+            kind: { const: project }
+            viewId: false
+            sources: false
+            columns: false
+        - required: [sources]
+          properties:
+            kind: { const: cross_project }
+            projectId: false
+            viewId: false
+        - required: [projectId, viewId]
+          properties:
+            kind: { const: project_view }
+            sources: false
+            columns: false
+        - required: [viewId]
+          properties:
+            kind: { const: panorama_view }
+            projectId: false
+            sources: false
+            columns: false
+      properties:
+        kind: { type: string, enum: [project, cross_project, project_view, panorama_view] }
+        projectId: { $ref: '#/components/schemas/Id' }
+        viewId: { $ref: '#/components/schemas/Id' }
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/PanoramaViewSource' }
+        columns:
+          type: array
+          maxItems: 20
+          items:
+            allOf:
+              - $ref: '#/components/schemas/PanoramaViewColumn'
+              - required: [mappings]
+                properties:
+                  operationsKind: false
+    MetricBoardChartLayout:
+      type: object
+      description: Opaque chart placement and size settings. The server stores the JSON object without interpreting its properties. The encoded layout is limited to 8 KiB.
+    MetricBoardChartInput:
+      type: object
+      additionalProperties: false
+      required: [name, source, query, display]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        source: { $ref: '#/components/schemas/MetricBoardChartSource' }
+        query:
+          $ref: '#/components/schemas/PanoramaMetricQueryInput'
+          description: Work item columns use field IDs for direct project and project view sources. Cross-project and panorama view sources use their logical column mappings.
+        display: { $ref: '#/components/schemas/MetricChartDisplay' }
+        layout: { $ref: '#/components/schemas/MetricBoardChartLayout' }
+        revision: { $ref: '#/components/schemas/Revision' }
+    CreateMetricBoardChartInput:
+      allOf:
+        - $ref: '#/components/schemas/MetricBoardChartInput'
+        - properties:
+            revision: false
+    UpdateMetricBoardChartInput:
+      allOf:
+        - $ref: '#/components/schemas/MetricBoardChartInput'
+        - required: [revision]
+    MetricBoardChart:
+      type: object
+      additionalProperties: false
+      required: [id, name, owner, revision, available]
+      properties:
+        id: { $ref: '#/components/schemas/MetricChartIdentifier' }
+        name: { type: string }
+        owner:
+          allOf:
+            - $ref: '#/components/schemas/MetricChartOwner'
+            - properties:
+                kind: { const: metric_board }
+        revision: { $ref: '#/components/schemas/Revision' }
+        available: { type: boolean }
+        source: { $ref: '#/components/schemas/MetricBoardChartSource' }
+        query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
+        display: { $ref: '#/components/schemas/MetricChartDisplay' }
+        layout: { $ref: '#/components/schemas/MetricBoardChartLayout' }
+      if:
+        properties:
+          available: { const: true }
+      then:
+        required: [display]
+      else:
+        properties:
+          source: false
+          query: false
+          display: false
+    MetricBoardChartList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MetricBoardChart' } }
+    MetricBoardChartResult:
+      type: object
+      additionalProperties: false
+      required: [boardRevision, chartRevision, sourceRevision, buckets]
+      properties:
+        boardRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        sourceRevision: { $ref: '#/components/schemas/MetricBoardChartSourceRevision' }
+        permissionFiltered:
+          type: boolean
+          description: Present when current reader permissions can narrow the result.
+        buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
+        pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
+    MetricBoardChartDrilldownInput:
+      type: object
+      additionalProperties: false
+      required: [keys, measureId, boardRevision, chartRevision, sourceRevision]
+      properties:
+        keys:
+          type: array
+          maxItems: 4
+          description: Full ordered bucket keys from the aggregate. Use an empty array for an ungrouped total.
+          items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
+        measureId: { $ref: '#/components/schemas/Id' }
+        boardRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        sourceRevision: { $ref: '#/components/schemas/MetricBoardChartSourceRevision' }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor: { type: string, maxLength: 4096 }
+    MetricBoardChartSourceRevision:
+      type: string
+      minLength: 43
+      maxLength: 43
+      pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
+      description: Opaque data source revision from the chart query. Pass it back unchanged with every drilldown request for that result.
+    MetricBoardChartDrilldownPage:
+      type: object
+      additionalProperties: false
+      required: [items, boardRevision, chartRevision, sourceRevision]
+      properties:
+        boardRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        sourceRevision: { $ref: '#/components/schemas/MetricBoardChartSourceRevision' }
+        permissionFiltered:
+          type: boolean
+          description: Present when current reader permissions can narrow the result.
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MetricChartDrilldownItem' } }
+        nextCursor: { type: string, maxLength: 4096 }
     MetricChartIdentifier:
       type: string
       format: uuid
@@ -18175,12 +18995,17 @@ components:
       additionalProperties: false
       required: [kind, id]
       properties:
-        kind: { type: string, enum: [panorama_view, project_view] }
+        kind: { type: string, enum: [panorama_view, project_view, metric_board] }
         id: { $ref: '#/components/schemas/Id' }
         projectId: { $ref: '#/components/schemas/Id' }
       if: { properties: { kind: { const: project_view } } }
       then: { required: [projectId] }
       else: { properties: { projectId: false } }
+      allOf:
+        - if: { properties: { kind: { const: metric_board } } }
+          then:
+            properties:
+              id: { $ref: '#/components/schemas/MetricBoardIdentifier' }
     MetricChartInput:
       type: object
       additionalProperties: false

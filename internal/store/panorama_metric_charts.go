@@ -13,7 +13,7 @@ func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewI
 		return nil, err
 	}
 	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
+	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
 	if err != nil {
 		return nil, err
 	}
@@ -22,7 +22,7 @@ func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewI
 		return nil, err
 	}
 	if len(charts) > 0 {
-		sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, false)
+		sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, false)
 		if err != nil {
 			return nil, err
 		}
@@ -41,7 +41,7 @@ func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID
 		return MetricChart{}, err
 	}
 	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
+	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
 	if err != nil {
 		return MetricChart{}, err
 	}
@@ -49,7 +49,7 @@ func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID
 	if err != nil {
 		return MetricChart{}, err
 	}
-	sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, false)
+	sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, false)
 	if err != nil {
 		return MetricChart{}, err
 	}
@@ -65,7 +65,7 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 		return PanoramaMetricResult{}, err
 	}
 	defer tx.Rollback()
-	view, err := findPanoramaView(ctx, tx, actor, viewID)
+	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
@@ -86,6 +86,44 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 	}
 	result.ChartRevision = chart.Revision
 	return result, tx.Commit()
+}
+
+// A directly addressed shared view may expose saved charts to an application
+// only if its installation can read every configured source project.
+func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal, viewID string) (PanoramaView, error) {
+	if !actor.IsApplication() {
+		return findPanoramaView(ctx, tx, actor, viewID)
+	}
+	if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+		return PanoramaView{}, err
+	}
+	view, err := scanPanoramaView(tx.QueryRowContext(ctx, `SELECT v.id,v.space_id,v.visibility,v.revision,v.settings,
+		v.access_mode,false,false,false,false FROM panorama_views v
+		JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
+		WHERE (v.tenant_id,v.id)=($1,$2) AND v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`,
+		actor.TenantID, viewID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PanoramaView{}, missing("panorama_view_not_found", "全景视图不存在或无法访问")
+	}
+	if err != nil {
+		return PanoramaView{}, err
+	}
+
+	verified := make(map[string]bool, len(view.Sources))
+	for _, source := range view.Sources {
+		if verified[source.ProjectID] {
+			continue
+		}
+		_, err := applicationProjectRevision(ctx, tx, actor, source.ProjectID, ApplicationScopeWorkItemsRead, false)
+		if panoramaSourceUnavailable(err) {
+			return PanoramaView{}, missing("panorama_view_not_found", "全景视图不存在或无法访问")
+		}
+		if err != nil {
+			return PanoramaView{}, err
+		}
+		verified[source.ProjectID] = true
+	}
+	return view, nil
 }
 
 func panoramaMetricChartQueryError(err error) error {
@@ -227,7 +265,11 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 		display, err = normalizeMetricChartDisplay(*chart.Display, query)
 	}
 	if err == nil {
-		_, _, err = resolvePanoramaMetricColumns(query, panoramaMetricKinds(view, sources, query))
+		var columns map[string]panoramaOperationColumn
+		_, columns, err = resolvePanoramaMetricColumns(query, panoramaMetricKinds(view, sources, query))
+		if err == nil {
+			err = validateMetricPlanApplicationAccess(panoramaMetricPlan{input: query, columns: columns}, actor)
+		}
 	}
 	if err == nil && len(query.TeamIDs) != 0 {
 		// Chart metadata needs current discoverability but never the roster.

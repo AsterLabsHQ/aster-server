@@ -1,0 +1,191 @@
+package store_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"ones.local/backend/internal/store"
+)
+
+func TestMetricBoardChartLifecycleOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "度量看板图表管理"})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, sampleProjectDefinition())
+	must(t, err)
+	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "交付度量"})
+	must(t, err)
+	input := store.MetricBoardChartInput{
+		MetricChartInput: store.MetricChartInput{Name: "数量", Display: store.MetricChartDisplay{Type: "indicator"},
+			Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}},
+		Source: store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+		Layout: json.RawMessage(`{"y":1,"x":3,"size":{"width":4,"height":2}}`),
+	}
+	chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, input)
+	must(t, err)
+	owner := store.MetricChartOwner{Kind: "metric_board", ID: board.ID}
+	if !chart.Available || chart.Owner != owner || chart.Source == nil || chart.Source.ProjectID != project.ID {
+		t.Fatalf("incorrect board chart owner or source: %+v", chart)
+	}
+	input.Revision = chart.Revision
+	input.Layout = json.RawMessage(`{"size":{"height":2,"width":4},"x":3,"y":1}`)
+	unchanged, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	must(t, err)
+	if unchanged.Revision != chart.Revision {
+		t.Fatalf("equivalent layout advanced chart revision: %+v", unchanged)
+	}
+	input.Layout = json.RawMessage(`{"x":4}`)
+	changed, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	must(t, err)
+	input.Revision, input.Layout = changed.Revision, json.RawMessage(`{"x":4e0}`)
+	unchanged, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+	must(t, err)
+	if unchanged.Revision != changed.Revision {
+		t.Fatalf("same JSONB value advanced the chart revision: %+v", unchanged)
+	}
+	result, err := repo.QueryMetricBoardChart(ctx, admin, board.ID, chart.ID)
+	must(t, err)
+	if changed.Revision != chart.Revision+1 || result.ChartRevision != changed.Revision || result.BoardRevision != board.Revision {
+		t.Fatalf("layout is not on the chart revision: %+v %+v", changed, result)
+	}
+	input.Revision = changed.Revision
+	for _, invalid := range []string{`[3,4]`, `{"position":"\u0000"}`, `{"x":1e10000}`, `{"x":1e200000}`} {
+		input.Layout = json.RawMessage(invalid)
+		_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, input)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_metric_chart_layout")
+	}
+	unassignedBoard, err := uuid.NewV7()
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE metric_charts SET metric_board_id=$3
+		WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, chart.ID, unassignedBoard.String())
+	if err == nil || !strings.Contains(err.Error(), "metric_charts_board_fk") {
+		t.Fatalf("expected typed board owner FK rejection: %v", err)
+	}
+	must(t, repo.DeleteMetricBoardChart(ctx, admin, board.ID, chart.ID, changed.Revision))
+	must(t, repo.DeleteMetricBoard(ctx, admin, board.ID, board.Revision))
+	_, err = repo.MetricBoardChartRecycleBin(ctx, admin, board.ID, store.RecordPageQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
+	_, err = repo.RestoreMetricBoardFromRecycleBin(ctx, admin, board.ID, board.Revision+1)
+	must(t, err)
+	listed, err := repo.MetricBoardCharts(ctx, admin, board.ID)
+	must(t, err)
+	if len(listed) != 0 {
+		t.Fatalf("restoring the board revived a deleted chart: %+v", listed)
+	}
+	page, err := repo.MetricBoardChartRecycleBin(ctx, admin, board.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(page.Items) != 1 || page.Items[0].Owner != owner || page.Items[0].ID != chart.ID {
+		t.Fatalf("board did not preserve child tombstone: %+v", page)
+	}
+	restored, err := repo.RestoreMetricBoardChartFromRecycleBin(ctx, admin, board.ID, chart.ID, page.Items[0].Revision)
+	must(t, err)
+	current, err := repo.MetricBoardChart(ctx, admin, board.ID, chart.ID)
+	must(t, err)
+	var layout map[string]int
+	must(t, json.Unmarshal(current.Layout, &layout))
+	if current.Revision != restored.Revision || len(layout) != 1 || layout["x"] != 4 {
+		t.Fatalf("restored chart lost placement: %+v", current)
+	}
+	audit, err := repo.ProjectConfigurationAudit(ctx, admin, project.ID, store.ProjectConfigurationAuditQuery{EventType: "project.metric_chart_restored"})
+	must(t, err)
+	if len(audit.Items) != 1 || audit.Items[0].Resource.ID != chart.ID {
+		t.Fatalf("chart restoration is missing from project configuration audit: %+v", audit)
+	}
+	detail, err := repo.ProjectConfigurationAuditEvent(ctx, admin, project.ID, audit.Items[0].ID)
+	must(t, err)
+	if detail.Details["ownerKind"] != "metric_board" || detail.Details["ownerId"] != board.ID {
+		t.Fatalf("chart restoration lost its board audit scope: %+v", detail)
+	}
+}
+
+func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	projectA, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "全景来源甲"})
+	must(t, err)
+	projectB, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "全景来源乙"})
+	must(t, err)
+	definition := sampleProjectDefinition()
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "sealed", Key: "sealed", Name: "受限项", Visibility: "participants"})
+	for _, project := range []store.Project{projectA, projectB} {
+		_, err := publishProjectDefinition(ctx, repo, admin, project.ID, definition)
+		must(t, err)
+		_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "公共项"}, "")
+		must(t, err)
+	}
+	_, err = repo.CreateRecord(ctx, admin, projectA.ID, store.CreateRecordInput{TypeID: "sealed", Title: "受限项"}, "")
+	must(t, err)
+	view, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
+		Sources: []store.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
+	})
+	must(t, err)
+	input := store.MetricChartInput{Name: "可见数量", Display: store.MetricChartDisplay{Type: "indicator"},
+		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	chart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, input)
+	must(t, err)
+	scopes := []string{store.ApplicationScopeWorkItemsRead}
+	credential := installLinkTestApplication(t, repo, admin, projectA, "全景只读应用", "viewer", scopes)
+	app := issueEventTestPrincipal(t, repo, credential, scopes)
+	_, err = repo.PanoramaMetricCharts(ctx, app, view.ID)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, projectB.ID, "viewer")
+	must(t, err)
+	listed, err := repo.PanoramaMetricCharts(ctx, app, view.ID)
+	must(t, err)
+	if len(listed) != 1 || !listed[0].Available || listed[0].Query != nil || listed[0].Display == nil {
+		t.Fatalf("unexpected application panorama chart metadata: %+v", listed)
+	}
+	projectBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: projectA.ID}, store.MetricBoardInput{Name: "项目看板"})
+	must(t, err)
+	spaceBoard, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{SpaceID: projectA.SpaceID}, store.MetricBoardInput{Name: "空间看板"})
+	must(t, err)
+	boardInput := store.MetricBoardChartInput{MetricChartInput: input, Source: store.MetricBoardChartSource{Kind: "panorama_view", ViewID: view.ID}}
+	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, projectBoard.ID, boardInput)
+	must(t, err)
+	_, err = repo.CreateMetricBoardChart(ctx, admin, spaceBoard.ID, boardInput)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	boardResult, err := repo.QueryMetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	must(t, err)
+	if !boardResult.PermissionFiltered || len(boardResult.Buckets) != 1 || boardResult.Buckets[0].RowCount != 2 {
+		t.Fatalf("project board did not respect panorama source authorization: %+v", boardResult)
+	}
+	result, err := repo.QueryPanoramaMetricChart(ctx, app, view.ID, chart.ID)
+	must(t, err)
+	if !result.PermissionFiltered || len(result.Buckets) != 1 || result.Buckets[0].RowCount != 2 {
+		t.Fatalf("application aggregates escaped public row scope: %+v", result)
+	}
+	memberResult, err := repo.QueryPanoramaMetricChart(ctx, admin, view.ID, chart.ID)
+	must(t, err)
+	if memberResult.PermissionFiltered || len(memberResult.Buckets) != 1 || memberResult.Buckets[0].RowCount != 3 {
+		t.Fatalf("member lost valid panorama data: %+v", memberResult)
+	}
+	drill := store.PanoramaMetricDrilldownInput{Keys: []*string{}, MeasureID: "count", ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision}
+	page, err := repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	must(t, err)
+	if len(page.Items) != 2 || !page.PermissionFiltered {
+		t.Fatalf("application drilldown did not match the aggregate: %+v", page)
+	}
+	for _, item := range page.Items {
+		if item.Project != nil || item.SpaceName != "" || (item.ProjectID != projectA.ID && item.ProjectID != projectB.ID) || item.Record.TypeID != "bug" {
+			t.Fatalf("unexpected application drilldown item: %+v", item)
+		}
+	}
+	_, err = repo.QueryPanoramaMetrics(ctx, app, view.ID, input.Query)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, projectB.ID))
+	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	blocked, err := repo.MetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	must(t, err)
+	if blocked.Available || blocked.Query != nil || blocked.Source != nil || blocked.Display != nil {
+		t.Fatalf("revoked panorama source remained visible on its project board: %+v", blocked)
+	}
+}
