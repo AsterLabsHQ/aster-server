@@ -6793,7 +6793,13 @@ paths:
     get:
       operationId: getRecordPlan
       summary: Read a work item plan and its visible descendant tasks
-      description: Combines the root work item, its pinned workflow nodes, milestones, and active visible descendant tasks. Returns dependencies with both endpoints present in the response. Each activity also includes its active generated deliverables when the caller can access both the activity and the deliverable. Read a descendant's own plan to view its workflow nodes.
+      description: Combines the root work item, its pinned workflow nodes, milestones, and active visible descendant tasks. Returns dependencies with both endpoints present in the response. Each activity also includes its active generated deliverables when the caller can access both the activity and the deliverable. Read a descendant's own plan to view its workflow nodes. Pass criticalPath=true to compute CPM total float and critical paths over visible scheduled rows.
+      parameters:
+        - name: criticalPath
+          in: query
+          required: false
+          description: When true, computes critical path summary and per-row float over visible scheduled rows.
+          schema: { type: boolean }
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -6804,6 +6810,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlan' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
     put:
       operationId: updateRecordPlan
@@ -12011,6 +12018,7 @@ components:
         code: { type: string }
         message: { type: string }
         requestId: { type: string }
+        details: { type: object }
     MemberSession:
       type: object
       required: [tenantId, memberId, name, tenantAdmin, expiresAt, csrfToken]
@@ -21788,6 +21796,7 @@ components:
         truncated:
           type: boolean
           description: The plan exceeded the supported hierarchy or row limit.
+        criticalPath: { $ref: '#/components/schemas/RecordPlanCriticalPath' }
         rows:
           type: array
           items:
@@ -21849,6 +21858,40 @@ components:
               assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
               actualStartAt: { type: string, format: date-time }
               actualEndAt: { type: string, format: date-time }
+              criticalPath: { $ref: '#/components/schemas/RecordPlanRowCriticalPath' }
+    RecordPlanRowCriticalPath:
+      type: object
+      additionalProperties: false
+      required: [critical]
+      properties:
+        totalFloatWorkdays:
+          type: integer
+          description: Latest start minus earliest start in workdays. Omitted when skipped.
+        critical: { type: boolean }
+        skipped:
+          type: boolean
+          description: True when the row has no schedule and did not participate in critical path calculation.
+    RecordPlanCriticalEdge:
+      type: object
+      additionalProperties: false
+      required: [predecessorId, successorId, kind]
+      properties:
+        predecessorId: { type: string }
+        successorId: { type: string }
+        kind: { type: string, enum: [finish_to_start, finish_to_finish] }
+    RecordPlanCriticalPath:
+      type: object
+      additionalProperties: false
+      required: [criticalRowCount, criticalEdges]
+      properties:
+        projectEndDate: { type: string, format: date }
+        criticalRowCount: { type: integer, minimum: 0 }
+        criticalEdges:
+          type: array
+          items: { $ref: '#/components/schemas/RecordPlanCriticalEdge' }
+        partial:
+          type: boolean
+          description: True when hidden local tasks or inaccessible cross-project peer dependencies were excluded.
     Schedule:
       type: object
       additionalProperties: false

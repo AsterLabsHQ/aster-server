@@ -21,6 +21,7 @@ type RecordPlan struct {
 	DateRules                   []RecordPlanDateRule                `json:"dateRules,omitempty"`
 	DateRulesOverridden         bool                                `json:"dateRulesOverridden,omitempty"`
 	CrossProjectDateRulePresets []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
+	CriticalPath                *RecordPlanCriticalPath             `json:"criticalPath,omitempty"`
 }
 
 type RecordPlanRow struct {
@@ -52,11 +53,16 @@ type RecordPlanRow struct {
 	GeneratedDeliverables       []RecordPlanGeneratedDeliverable `json:"generatedDeliverables,omitempty"`
 	ActualStartAt               *time.Time                       `json:"actualStartAt,omitempty"`
 	ActualEndAt                 *time.Time                       `json:"actualEndAt,omitempty"`
+	CriticalPath                *RecordPlanRowCriticalPath       `json:"criticalPath,omitempty"`
 }
 
 const maxRecordPlanDescendants = 500
 
 func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlan, error) {
+	return s.RecordPlanWithOptions(ctx, actor, projectID, recordID, RecordPlanOptions{})
+}
+
+func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, projectID, recordID string, options RecordPlanOptions) (RecordPlan, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordPlan{}, err
@@ -148,6 +154,13 @@ func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, reco
 	if err != nil {
 		return RecordPlan{}, err
 	}
+	var criticalPath *RecordPlanCriticalPath
+	if options.CriticalPath {
+		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, records, truncated, rows)
+		if err != nil {
+			return RecordPlan{}, err
+		}
+	}
 	return RecordPlan{
 		RecordID: recordID, RecordRevision: root.Revision, CanEdit: canEdit,
 		CanPublishDirect: canPublishDirect,
@@ -155,6 +168,7 @@ func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, reco
 		DateRules:                   projectRecordPlanDateRules(rows, dateRules),
 		DateRulesOverridden:         settings.dateRules != nil,
 		CrossProjectDateRulePresets: crossProjectPresets,
+		CriticalPath:                criticalPath,
 	}, tx.Commit()
 }
 

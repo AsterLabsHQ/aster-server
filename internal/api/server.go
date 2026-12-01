@@ -295,6 +295,7 @@ type Store interface {
 	UpdateRecord(context.Context, store.Principal, string, string, store.UpdateRecordInput) (store.Record, error)
 	RecordNodeFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
 	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
+	RecordPlanWithOptions(context.Context, store.Principal, string, string, store.RecordPlanOptions) (store.RecordPlan, error)
 	UpdateRecordPlan(context.Context, store.Principal, string, string, store.UpdateRecordPlanInput) (store.RecordPlanSettings, error)
 	RecordPlanDraft(context.Context, store.Principal, string, string) (store.RecordPlanDraft, error)
 	SaveRecordPlanDraft(context.Context, store.Principal, string, string, store.SaveRecordPlanDraftInput) (store.RecordPlanDraft, error)
@@ -1039,7 +1040,7 @@ func (s service) storeError(ctx kratoshttp.Context, requestID string, err error)
 		case public.Code == "insufficient_scope":
 			ctx.Response().Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
 		}
-		return writeError(ctx, public.Status, public.Code, public.Message)
+		return writeErrorWithDetails(ctx, public.Status, public.Code, public.Message, public.Details)
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -1064,11 +1065,16 @@ type errorResponse struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	RequestID string `json:"requestId,omitempty"`
+	Details   any    `json:"details,omitempty"`
 }
 
 func writeError(ctx kratoshttp.Context, status int, code, message string) error {
+	return writeErrorWithDetails(ctx, status, code, message, nil)
+}
+
+func writeErrorWithDetails(ctx kratoshttp.Context, status int, code, message string, details any) error {
 	captureAccessLogErrorCode(ctx, code)
 	return ctx.JSON(status, errorResponse{
-		Code: code, Message: message, RequestID: ctx.Response().Header().Get("X-Request-ID"),
+		Code: code, Message: message, RequestID: ctx.Response().Header().Get("X-Request-ID"), Details: details,
 	})
 }

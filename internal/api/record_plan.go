@@ -16,7 +16,26 @@ func (s service) recordPlan(ctx kratoshttp.Context, actor store.Principal) error
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
 	}
-	plan, err := s.storage.RecordPlan(ctx, actor, projectID, recordID)
+	query := ctx.Request().URL.Query()
+	var options store.RecordPlanOptions
+	for key, values := range query {
+		switch key {
+		case "criticalPath":
+			if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+				return writeError(ctx, http.StatusBadRequest, "invalid_query", "criticalPath must be true or false")
+			}
+			options.CriticalPath = values[0] == "true"
+		default:
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "unsupported query parameter")
+		}
+	}
+	var plan store.RecordPlan
+	var err error
+	if options.CriticalPath {
+		plan, err = s.storage.RecordPlanWithOptions(ctx, actor, projectID, recordID, options)
+	} else {
+		plan, err = s.storage.RecordPlan(ctx, actor, projectID, recordID)
+	}
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
