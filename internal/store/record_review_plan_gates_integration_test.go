@@ -133,6 +133,21 @@ func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
 	}
 	limited := readNode(viewer, source.ID)
 	assertHiddenCounts(limited)
+
+	// An archived element that still gates the node stays visible to a reader who can
+	// read it, as an unmet requirement, instead of turning into a hidden count.
+	lifecycle := createReview("归档要素")
+	archived, err := repo.Record(ctx, admin, project.ID, bindingID(lifecycle.ID, "pending"))
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	must(t, err)
+	lifecycleRow := readNode(admin, lifecycle.ID)
+	if lifecycleRow.ElementsHidden || lifecycleRow.ElementsTotal == nil || *lifecycleRow.ElementsTotal != 5 {
+		t.Fatalf("archived element was reported as hidden to an administrator: %+v", lifecycleRow)
+	}
+	if item := details(lifecycleRow, "pending"); item.GateState != "unmet" || !item.Archived {
+		t.Fatalf("archived element gate = %+v, want an archived unmet requirement", item)
+	}
 	if slices.ContainsFunc(limited.GeneratedDeliverables, func(item store.RecordPlanGeneratedDeliverable) bool {
 		return item.ElementKey == "private" || item.ElementKey == "trimmed"
 	}) {

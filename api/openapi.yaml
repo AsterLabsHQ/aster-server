@@ -21640,8 +21640,12 @@ components:
           enum: [satisfied, pending, unmet, trimmed]
           description: >-
             Satisfied means the element is complete and any required conclusion is accepted. Pending means the element is incomplete or its required conclusion is pending.
-            Unmet means a completed conclusion does not satisfy the requirement. Trimmed means an element is in the recycle bin and excluded from completion checks.
+            Unmet means a completed conclusion does not satisfy the requirement, or the element is archived while still attached, so it can no longer satisfy completion.
+            Trimmed means an element is in the recycle bin and excluded from completion checks.
             Omitted if the required conclusion is unreadable.
+        archived:
+          type: boolean
+          description: Present and true when the element was archived while still attached. It still gates its originating node.
         conclusion:
           type: object
           description: >-

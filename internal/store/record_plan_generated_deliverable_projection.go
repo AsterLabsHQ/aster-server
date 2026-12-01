@@ -20,6 +20,8 @@ type RecordPlanGeneratedDeliverable struct {
 	RequireConclusion    string `json:"requireConclusion,omitempty"`
 	ConclusionNodeID     string `json:"conclusionNodeId,omitempty"`
 	GateState            string `json:"gateState,omitempty"`
+	// Archived marks an attached element that was archived. It still gates its node.
+	Archived bool `json:"archived,omitempty"`
 	// Conclusion is the current overall conclusion of the deliverable's configured conclusion node,
 	// so a review node can read the conclusions of its generated review elements.
 	Conclusion *RecordPlanDeliverableConclusion `json:"conclusion,omitempty"`
@@ -83,7 +85,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 		var concluded bool
 		err := row.Scan(&item.recordID, &item.nodeID, &item.BindingID, &item.SourceConfigRevision,
 			&item.RecordID, &item.TypeID, &item.Title, &item.Status, &item.StatusName, &item.StatusCategory, &item.RequireCompletion,
-			&item.ElementKey, &item.RequireConclusion, &item.ConclusionNodeID, &item.trimmed, &item.visible, &item.restrictedNode,
+			&item.ElementKey, &item.RequireConclusion, &item.ConclusionNodeID, &item.trimmed, &item.visible, &item.Archived, &item.restrictedNode,
 			&concluded, &item.conclusionCompleted, &conclusion.NodeID, &conclusion.NodeName, &conclusion.OptionID, &conclusion.OptionName,
 			&conclusion.Outcome, &conclusion.Blocked)
 		if concluded {
@@ -94,7 +96,8 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 			r.id, r.type_id, r.title, r.status, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), g.requires_completion,
 			g.element_key, g.require_conclusion, g.conclusion_node_id, g.binding_state='trimmed',
 			CASE WHEN g.binding_state='trimmed' THEN r.deleted_at IS NOT NULL
-				ELSE r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "$6")+` END,
+				ELSE `+recordVisibilitySQL("r", "$5", "$6")+` END,
+			g.binding_state='attached' AND r.archived_at IS NOT NULL,
 		CASE WHEN element_node.definition->>'restricted'='true' THEN element_node.definition END,
 			element.node_id IS NOT NULL, COALESCE(element.completed, false), COALESCE(element.node_id, ''), COALESCE(element_node.definition->>'name', ''),
 			COALESCE(element.conclusion->>'optionId', ''), COALESCE(element_option.definition->>'name', ''),
@@ -201,6 +204,10 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 func generatedPlanDeliverableGateState(item RecordPlanGeneratedDeliverable, trimmed, conclusionCompleted bool) string {
 	if trimmed {
 		return PlanDeliverableGateTrimmed
+	}
+	// Completion never accepts an archived child, so it cannot satisfy the gate.
+	if item.Archived {
+		return PlanDeliverableGateUnmet
 	}
 	if item.StatusCategory != "done" {
 		return PlanDeliverableGatePending
