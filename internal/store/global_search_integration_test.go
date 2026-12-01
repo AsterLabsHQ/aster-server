@@ -246,6 +246,9 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	})
 	publicAudience := create(store.CreateRecordInput{TypeID: "audience-only", Title: "规则公开可见项目"})
 	other := searchFixtureRecord(t, repo, admin, otherProject.ID, store.CreateRecordInput{TypeID: "bug", Title: public.Title})
+	archived := create(store.CreateRecordInput{TypeID: "bug", Title: "归档搜索只对成员可用"})
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	must(t, err)
 	for _, record := range []store.Record{public, audience} {
 		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID, store.CreateRecordCommentInput{
 			Body: "**评论检索标记**",
@@ -311,6 +314,9 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(app, "共用证据", "description"), 1, public.ID)
 	assertSearchItemIDs(t, query(app, "评论检索标记", "comment"), 0)
 	assertSearchItemIDs(t, query(app, audience.Title), 0)
+	archiveSearch := store.GlobalSearchInput{Query: archived.Title, IncludeArchived: true}
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, archiveSearch), 1, archived.ID)
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, app, archiveSearch), 0)
 	_, err = repo.GlobalSearch(ctx, token([]string{store.ApplicationScopeProjectsRead}), store.GlobalSearchInput{
 		Query: public.Title, Categories: []string{searchWorkItems},
 	})
@@ -375,6 +381,9 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	assertSearchItemIDs(t, full, 5, archived.ID, completed.ID, otherType.ID, otherCreator.ID, first.ID)
 	if !full.Items[0].Archived || full.Items[1].Archived || full.Items[1].StatusCategory != "done" {
 		t.Fatalf("archived/completed labels are incorrect: %+v", full.Items[:2])
+	}
+	if full.Items[0].APIPath != "/open/v1/projects/"+project.ID+"/records/archived" {
+		t.Fatalf("archived result has an invalid access path: %+v", full.Items[0])
 	}
 
 	createdFrom, createdTo := base.Add(-time.Minute), base.Add(30*time.Minute)

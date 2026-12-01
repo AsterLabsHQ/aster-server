@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -98,23 +99,31 @@ func resolveMetricBoardScope(ctx context.Context, tx *sql.Tx, actor Principal, s
 	return scope, role, nil
 }
 
-const metricBoardSelect = `SELECT b.id,b.space_id,COALESCE(b.project_id,''),b.name,b.filters,b.revision,b.access_mode,
+var metricBoardSelect = `SELECT b.id,b.space_id,COALESCE(b.project_id,''),b.name,b.filters,b.revision,b.access_mode,
 	($3::boolean OR COALESCE(board_grant.role,'')='collaborator'),$3::boolean,$3::boolean,COALESCE(board_grant.is_direct,false)
-	FROM metric_boards b LEFT JOIN LATERAL (
+	FROM metric_boards b` + metricBoardGrantJoinSQL("$2") + `
+	WHERE b.tenant_id=$1 AND ` + metricBoardVisibilitySQL("$2", "$3")
+
+func metricBoardGrantJoinSQL(memberExpression string) string {
+	return fmt.Sprintf(` LEFT JOIN LATERAL (
 		SELECT candidate.role,candidate.is_direct FROM (
 			SELECT grant_row.role,true AS is_direct FROM metric_board_member_grants grant_row
-			WHERE (grant_row.tenant_id,grant_row.board_id,grant_row.member_id)=(b.tenant_id,b.id,$2)
+			WHERE (grant_row.tenant_id,grant_row.board_id,grant_row.member_id)=(b.tenant_id,b.id,%[1]s)
 			UNION ALL
 			SELECT grant_row.role,false FROM metric_board_group_grants grant_row
 			JOIN tenant_permission_groups g ON (g.tenant_id,g.id)=(grant_row.tenant_id,grant_row.group_id)
-			JOIN tenant_permission_group_effective_members roster ON (roster.tenant_id,roster.group_id,roster.member_id)=(g.tenant_id,g.id,$2)
+			JOIN tenant_permission_group_effective_members roster ON (roster.tenant_id,roster.group_id,roster.member_id)=(g.tenant_id,g.id,%[1]s)
 			WHERE (grant_row.tenant_id,grant_row.board_id)=(b.tenant_id,b.id) AND g.active
-			AND permission_group_space_allows(g.tenant_id,g.space_id,b.project_id,CASE WHEN b.project_id IS NULL THEN b.space_id END,$2)
+			AND permission_group_space_allows(g.tenant_id,g.space_id,b.project_id,CASE WHEN b.project_id IS NULL THEN b.space_id END,%[1]s)
 		) candidate ORDER BY (candidate.role='collaborator') DESC,candidate.is_direct DESC LIMIT 1
-	) board_grant ON $2<>''
-	WHERE b.tenant_id=$1 AND b.deleted_at IS NULL
-	AND (b.access_mode<>'restricted' OR $3::boolean OR board_grant.role IS NOT NULL)
-	AND ($2<>'' OR b.access_mode='project')`
+	) board_grant ON %[1]s<>''`, memberExpression)
+}
+
+func metricBoardVisibilitySQL(memberExpression, adminExpression string) string {
+	return fmt.Sprintf(`b.deleted_at IS NULL
+	AND (b.access_mode<>'restricted' OR (%[2]s)::boolean OR board_grant.role IS NOT NULL)
+	AND (%[1]s<>'' OR b.access_mode='project')`, memberExpression, adminExpression)
+}
 
 func scanMetricBoard(row scanner) (MetricBoard, error) {
 	var board MetricBoard

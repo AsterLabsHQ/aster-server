@@ -154,22 +154,32 @@ func (q *globalSearchSQL) projectScopes(access globalSearchAccess) string {
 
 var searchLikeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
-func (q *globalSearchSQL) matchedFragments() string {
+func (q *globalSearchSQL) matchedFragments(category string) string {
 	parts := q.input.Query
 	short := utf8.RuneCountInString(parts) < 3
-	key := `sd.tenant_id=` + q.tenant + ` AND sd.object_kind='work_item'`
+	kind := "sd.object_kind='work_item'"
+	switch category {
+	case SearchProjects:
+		kind = "sd.object_kind='project'"
+	case SearchViews:
+		kind = "sd.object_kind='view'"
+	case SearchCharts:
+		kind = "sd.object_kind IN ('chart','dashboard')"
+	}
+	key := `sd.tenant_id=` + q.tenant + ` AND ` + kind
 	if short {
 		literal := q.bind(parts)
 		prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
-		matches := `false`
-		if slices.Contains(q.input.MatchScopes, "title") {
-			matches = `sd.fragment_kind='title' AND left(sd.content,2) LIKE ` + prefix + ` ESCAPE '!'`
+		matches := `sd.fragment_kind='title' AND left(sd.content,2) LIKE ` + prefix + ` ESCAPE '!'`
+		join, projectScope := "JOIN", ""
+		if category == SearchCharts || category == SearchViews {
+			join, projectScope = "LEFT JOIN", "(sd.project_id IS NULL OR p.id IS NOT NULL) AND "
 		}
 		return `matched_search_fragments AS (
 			SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 				CASE WHEN sd.content=` + literal + ` THEN 5 ELSE 4 END AS score,true AS direct
-			FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
-			WHERE ` + key + ` AND ` + matches + `)`
+			FROM search_documents sd ` + join + ` search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
+			WHERE ` + projectScope + key + ` AND ` + matches + `)`
 	}
 	exact := q.bind(parts)
 	prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
@@ -224,10 +234,10 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	if err != nil {
 		return group, err
 	}
-	if category != SearchWorkItems {
+	if category == SearchViews && access.application {
 		return group, nil
 	}
-	if utf8.RuneCountInString(input.Query) < 3 && !slices.Contains(input.MatchScopes, "title") {
+	if (category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3) && !slices.Contains(input.MatchScopes, "title") {
 		return group, nil
 	}
 	query := globalSearchSQL{input: input, application: access.application}
@@ -237,8 +247,13 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 		query.member = query.bind(access.member)
 	}
 	scopes := query.projectScopes(access)
-	fragments := query.matchedFragments()
-	visible := query.workItemRows()
+	fragments := query.matchedFragments(category)
+	var visible string
+	if category == SearchWorkItems {
+		visible = query.workItemRows()
+	} else {
+		visible = query.catalogRows(category)
+	}
 	statement := query.pageStatement(scopes, fragments, visible, position, suggest)
 	var total int
 	var raw []byte
@@ -275,6 +290,7 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 			item.MatchedScopes = append(item.MatchedScopes, "comment")
 		}
 		item.Snippet = renderSearchSnippet(row.Content, input.Query, row.Direct)
+		item.APIPath = item.resourceAPIPath(access.application)
 		group.Items = append(group.Items, item)
 	}
 	return group, nil
@@ -298,7 +314,7 @@ func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, posit
 	}
 	return `WITH ` + scopes + `,` + fragments + `,
 		visible_search_fragments(object_kind,object_id,project_id,space_id,owner_kind,owner_id,title,type_id,status,status_category,
-			archived,created_at,updated_at,fragment_kind,fragment_id,score,direct) AS (` + visible + `),
+			archived,created_at,updated_at,fragment_kind,fragment_id,score,direct,document_project_id) AS (` + visible + `),
 		search_objects AS (
 			SELECT DISTINCT ON (` + searchPageColumns + `) fragment.*,
 				bool_or(fragment_kind='title') OVER object_key AS title_matched,
@@ -322,7 +338,7 @@ func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, posit
 		FROM search_page page JOIN search_documents document
 			ON (document.tenant_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
 				=(` + q.tenant + `,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-			AND document.project_id IS NOT DISTINCT FROM NULLIF(page.project_id,'')`
+			AND document.project_id IS NOT DISTINCT FROM NULLIF(page.document_project_id,'')`
 }
 
 func renderSearchSnippet(content, query string, direct bool) SearchSnippet {

@@ -89,6 +89,12 @@ func findProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 	return view, chart, err
 }
 
+const applicationProjectViewVisibilitySQL = `project_views.deleted_at IS NULL
+	AND project_views.visibility='shared' AND project_views.access_mode='project'
+	AND (NULLIF(project_views.settings->>'typeId','') IS NULL OR EXISTS (
+		SELECT 1 FROM entity_types kind WHERE (kind.tenant_id,kind.project_id,kind.id)=
+		(project_views.tenant_id,project_views.project_id,project_views.settings->>'typeId') AND cardinality(kind.read_group_ids)=0))`
+
 func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal, projectID, viewID string, write bool) (SavedView, error) {
 	if actor.IsApplication() {
 		if write {
@@ -97,12 +103,8 @@ func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal
 		if _, err := applicationProjectRevision(ctx, tx, actor, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
 			return SavedView{}, err
 		}
-		view, err := scanProjectView(tx.QueryRowContext(ctx, `SELECT id,revision,settings,access_mode FROM project_views pv
-			WHERE (pv.tenant_id,pv.project_id,pv.id)=($1,$2,$3) AND pv.deleted_at IS NULL
-			AND pv.visibility='shared' AND pv.access_mode='project'
-			AND (NULLIF(pv.settings->>'typeId','') IS NULL OR EXISTS (
-				SELECT 1 FROM entity_types kind WHERE (kind.tenant_id,kind.project_id,kind.id)=
-				(pv.tenant_id,pv.project_id,pv.settings->>'typeId') AND cardinality(kind.read_group_ids)=0))`,
+		view, err := scanProjectView(tx.QueryRowContext(ctx, `SELECT id,revision,settings,access_mode FROM project_views
+			WHERE (project_views.tenant_id,project_views.project_id,project_views.id)=($1,$2,$3) AND `+applicationProjectViewVisibilitySQL,
 			actor.TenantID, projectID, viewID), true, false)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SavedView{}, missing("view_not_found", "视图不存在或无法访问")

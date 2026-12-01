@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ type SearchItem struct {
 	SpaceID        string        `json:"spaceId"`
 	OwnerKind      string        `json:"ownerKind,omitempty"`
 	OwnerID        string        `json:"ownerId,omitempty"`
+	APIPath        string        `json:"apiPath"`
 	Title          string        `json:"title"`
 	TypeID         string        `json:"typeId,omitempty"`
 	Status         string        `json:"status,omitempty"`
@@ -82,6 +84,41 @@ type SearchSnippet struct {
 type SearchHighlight struct {
 	Start int `json:"start"`
 	End   int `json:"end"`
+}
+
+func (item SearchItem) resourceAPIPath(application bool) string {
+	id := url.PathEscape(item.ID)
+	project := "/open/v1/projects/" + url.PathEscape(item.ProjectID)
+	owner := url.PathEscape(item.OwnerID)
+	switch item.Kind {
+	case "work_item":
+		if item.Archived {
+			return project + "/records/archived"
+		}
+		return project + "/records/" + id
+	case "project":
+		if application {
+			return "/open/v1/projects"
+		}
+		return project + "/workspace"
+	case "view":
+		if item.ProjectID != "" {
+			return project + "/views/" + id
+		}
+		return "/open/v1/panorama-views/" + id
+	case "dashboard":
+		return "/open/v1/metric-boards/" + id
+	case "chart":
+		switch item.OwnerKind {
+		case "project_view":
+			return project + "/views/" + owner + "/charts/" + id
+		case "panorama_view":
+			return "/open/v1/panorama-views/" + owner + "/charts/" + id
+		case "metric_board":
+			return "/open/v1/metric-boards/" + owner + "/charts/" + id
+		}
+	}
+	return ""
 }
 
 func normalizeGlobalSearchInput(input *GlobalSearchInput, suggest bool) error {

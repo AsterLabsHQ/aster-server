@@ -103,6 +103,8 @@ func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principa
 	return result, nil
 }
 
+const applicationPanoramaMetricVisibilitySQL = `v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`
+
 // A directly addressed shared view may expose saved charts to an application
 // only if its installation can read every configured source project.
 func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal, viewID string) (PanoramaView, error) {
@@ -115,7 +117,7 @@ func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal
 	view, err := scanPanoramaView(tx.QueryRowContext(ctx, `SELECT v.id,v.space_id,v.visibility,v.revision,v.settings,
 		v.access_mode,false,false,false,false FROM panorama_views v
 		JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
-		WHERE (v.tenant_id,v.id)=($1,$2) AND v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`,
+		WHERE (v.tenant_id,v.id)=($1,$2) AND `+applicationPanoramaMetricVisibilitySQL,
 		actor.TenantID, viewID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return PanoramaView{}, missing("panorama_view_not_found", "全景视图不存在或无法访问")

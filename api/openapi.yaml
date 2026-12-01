@@ -65,12 +65,21 @@ paths:
     post:
       operationId: globalSearch
       tags: [Search]
-      summary: Search across the caller's readable projects
+      summary: Search work items, saved views, charts, boards and projects
       description: |
-        The work_items category is searchable in this stage. Other category groups are empty.
-        Work item, field and comment visibility are checked before matching counts or snippets
-        are returned. Applications need a current installation and project grant. Comment
-        matching requires a member identity. Groups outside the application's scopes are omitted.
+        The work_items group contains work items. The views group contains saved project and
+        panorama views. The charts group contains saved charts and metric boards. Contextual
+        charts configured on work item types are read through the work item detail chart endpoint.
+        The projects group contains project names. Catalog categories match names through the
+        title scope. Creation and update time filters apply to all categories. Type, creator,
+        participant, completed and archived filters apply to work items.
+        Results and totals reflect current resource access. Members can find their own personal
+        views. Shared views, saved charts and metric boards follow their current sharing and
+        source access rules. Applications need a current installation and applicable project
+        grants. The work_items:read scope permits work items, charts and boards. The projects:read
+        scope permits project names. Applications with work_items:read receive an empty views
+        group. Comment matching requires a member identity.
+        Groups outside the application's scopes are omitted.
         Title matches rank by exact match, prefix, substring and pinyin, followed by description
         and comment matches. The last update decides the order within each rank.
         A keyword of one or two Unicode characters only matches title prefixes.
@@ -105,11 +114,11 @@ paths:
     get:
       operationId: suggestSearch
       tags: [Search]
-      summary: Suggest work items by title or pinyin
+      summary: Suggest visible resources by title or pinyin
       description: |
-        Returns up to five matching visible items per category. Short queries of one or two
-        Unicode characters only match title prefixes. A blank keyword returns empty groups
-        in this stage. Suggestions omit count and pagination metadata.
+        Returns up to five visible matches per category under the same access rules as search.
+        Short queries of one or two Unicode characters only match title prefixes. A blank
+        keyword returns empty groups. Suggestions omit count and pagination metadata.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -12390,6 +12399,7 @@ components:
     SearchCategory:
       type: string
       enum: [work_items, views, charts, projects]
+      description: The charts category includes saved charts and metric boards.
     SearchMatchScope:
       type: string
       enum: [title, description, comment]
@@ -12427,7 +12437,10 @@ components:
           type: boolean
           default: false
           description: Include work items whose pinned status has category done.
-        includeArchived: { type: boolean, default: false }
+        includeArchived:
+          type: boolean
+          default: false
+          description: Include archived work items for members who can read the project's archive.
         limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
         cursors:
           type: object
@@ -12463,12 +12476,26 @@ components:
     SearchItem:
       type: object
       additionalProperties: false
-      required: [id, kind, spaceId, title, createdAt, updatedAt, matchedScopes, snippet]
+      required: [id, kind, spaceId, apiPath, title, createdAt, updatedAt, matchedScopes, snippet]
       properties:
         id: { $ref: '#/components/schemas/Id' }
-        kind: { type: string, enum: [work_item] }
-        projectId: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [work_item, view, chart, dashboard, project] }
+        projectId:
+          $ref: '#/components/schemas/Id'
+          description: Present when the resource belongs to a project.
         spaceId: { $ref: '#/components/schemas/Id' }
+        ownerKind: { type: string, description: Kind of the parent resource for a nested result. }
+        ownerId:
+          $ref: '#/components/schemas/Id'
+          description: Stable identifier of the parent resource for a nested result.
+        apiPath:
+          type: string
+          format: uri-reference
+          pattern: '^/open/v1/'
+          description: |
+            Relative GET path for this result. Project results link to the project workspace for
+            members and to the projects catalog for applications. Use id to identify the project
+            in that catalog. Archived work items link to the project's archive collection.
         title: { type: string }
         typeId: { $ref: '#/components/schemas/Id' }
         status: { $ref: '#/components/schemas/Id' }

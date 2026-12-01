@@ -68,16 +68,25 @@ type panoramaViewSettingsData struct {
 	WorkloadNavigationPublished bool              `json:"workloadNavigationPublished,omitempty"`
 }
 
-const panoramaViewSelect = `SELECT v.id, v.space_id, v.visibility, v.revision, v.settings,
+var panoramaViewSelect = `SELECT v.id, v.space_id, v.visibility, v.revision, v.settings,
 		CASE WHEN v.visibility = 'shared' THEN v.access_mode ELSE '' END,
 		(v.visibility = 'private' OR m.role = 'admin' OR COALESCE(view_grant.role,'') = 'collaborator'),
 		(v.visibility = 'private' OR m.role = 'admin'), (v.visibility = 'shared' AND m.role = 'admin'),
 		COALESCE(view_grant.is_direct, false)
-	FROM panorama_views v
+	FROM panorama_views v` + panoramaViewMemberJoinsSQL("$2") + `
+	WHERE v.tenant_id = $1 AND ` + panoramaViewVisibilitySQL("$2")
+
+func panoramaViewMemberJoinsSQL(memberExpression string) string {
+	return `
 	JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
-	JOIN space_effective_members m ON (m.tenant_id, m.space_id, m.member_id) = (v.tenant_id, v.space_id, $2)` + panoramaViewGrantJoinSQL + `
-	WHERE v.tenant_id = $1 AND v.deleted_at IS NULL AND ((v.visibility = 'private' AND v.created_by_member_id = $2)
-		OR (v.visibility = 'shared' AND (m.role = 'admin' OR v.access_mode = 'space' OR view_grant.role IS NOT NULL)))`
+	JOIN space_effective_members m ON (m.tenant_id,m.space_id,m.member_id)=(v.tenant_id,v.space_id,` + memberExpression + `)` +
+		panoramaViewGrantJoinSQL(memberExpression)
+}
+
+func panoramaViewVisibilitySQL(memberExpression string) string {
+	return `v.deleted_at IS NULL AND ((v.visibility='private' AND v.created_by_member_id=` + memberExpression + `)
+		OR (v.visibility='shared' AND (m.role='admin' OR v.access_mode='space' OR view_grant.role IS NOT NULL)))`
+}
 
 func scanPanoramaView(row scanner) (PanoramaView, error) {
 	var view PanoramaView

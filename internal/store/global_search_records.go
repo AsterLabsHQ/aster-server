@@ -15,7 +15,7 @@ func (q *globalSearchSQL) workItemRows() string {
 			WHERE project_record_is_participant(r.tenant_id,r.project_id,r.id,r.created_by_member_id,participant.member_id)
 		)`
 	}
-	if !q.input.IncludeArchived {
+	if !q.input.IncludeArchived || q.application {
 		filters += " AND r.archived_at IS NULL"
 	}
 	if !q.input.IncludeCompleted {
@@ -43,7 +43,7 @@ func (q *globalSearchSQL) workItemRows() string {
 	// reuse a status ID in a different category.
 	return `SELECT hit.object_kind,hit.object_id,r.project_id,scope.space_id,''::text,''::text,
 		r.title,r.type_id,r.status,COALESCE(matching_status.category,''),r.archived_at IS NOT NULL,
-		r.created_at,` + updatedAt + `,hit.fragment_kind,hit.fragment_id,hit.score,hit.direct
+		r.created_at,` + updatedAt + `,hit.fragment_kind,hit.fragment_id,hit.score,hit.direct,r.project_id
 	FROM matched_search_fragments hit
 	JOIN search_projects scope ON (scope.tenant_id,scope.id)=(hit.tenant_id,hit.project_id)
 	JOIN records r ON (r.tenant_id,r.project_id)=(hit.tenant_id,hit.project_id)
