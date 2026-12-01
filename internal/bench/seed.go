@@ -1359,6 +1359,12 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 				tenantID, pid, rule.presetID, rule.ruleID); err != nil {
 				return fmt.Errorf("insert automation template activation %s: %w", rule.ruleID, err)
 			}
+			if _, err := conn.Exec(ctx,
+				`INSERT INTO automation_rule_progress (tenant_id, project_id, rule_id, rule_revision, last_position)
+				 VALUES ($1, $2, $3, 1, 0) ON CONFLICT DO NOTHING`,
+				tenantID, pid, rule.ruleID); err != nil {
+				return fmt.Errorf("insert automation rule progress %s: %w", rule.ruleID, err)
+			}
 		}
 	}
 	return nil
