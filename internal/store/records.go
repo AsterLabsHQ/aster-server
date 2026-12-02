@@ -14,26 +14,78 @@ import (
 	"unicode/utf8"
 )
 
-func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
+func normalizeCreateRecordInput(principal Principal, projectID string, input CreateRecordInput) (CreateRecordInput, error) {
 	if principal.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil) {
-		return Record{}, applicationOperationForbidden()
+		return CreateRecordInput{}, applicationOperationForbidden()
 	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
-		return Record{}, invalid("invalid_revision", "预期配置修订号须为正整数")
+		return CreateRecordInput{}, invalid("invalid_revision", "预期配置修订号须为正整数")
 	}
 	if err := validateExpectedRoleDefaultsRevision(input.ExpectedRoleDefaultsRevision); err != nil {
-		return Record{}, err
+		return CreateRecordInput{}, err
 	}
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
-		return Record{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
+		return CreateRecordInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
 	title, err := normalizeTitle(input.Title)
 	if err != nil {
-		return Record{}, err
+		return CreateRecordInput{}, err
 	}
 	input.Title = title
+	if input.Values == nil {
+		input.Values = make(map[string]json.RawMessage)
+	}
+	members, err := normalizeAssignees(input.AssigneeIDs)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	input.AssigneeIDs = members
+	if input.BusinessLineID != "" && !configIdentifier.MatchString(input.BusinessLineID) {
+		return CreateRecordInput{}, invalid("invalid_business_line", "业务线标识无效")
+	}
+	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected < 0 {
+		return CreateRecordInput{}, invalid("invalid_revision", "预期业务线目录修订号须为非负整数")
+	}
+	if input.SkipBusinessLineDefault && input.BusinessLineID != "" {
+		return CreateRecordInput{}, invalid("invalid_business_line_default_choice", "业务线选择与跳过默认值须择一提交")
+	}
+	if input.WorkflowID != "" && !configIdentifier.MatchString(input.WorkflowID) {
+		return CreateRecordInput{}, invalid("invalid_workflow", "流程标识无效")
+	}
+	if input.ExpectedWorkflowID != nil && (input.WorkflowID != "" || !configIdentifier.MatchString(*input.ExpectedWorkflowID)) {
+		return CreateRecordInput{}, invalid("invalid_expected_workflow", "预期工作流须使用有效标识，且仅适用于自动选择")
+	}
+	input.RoleAssignments, err = normalizeRecordRoles(input.RoleAssignments)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	input.Schedule, err = normalizeSchedule(input.Schedule)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	input.TaskTemplate, err = normalizeCreateRecordTaskTemplate(principal, input.TaskTemplate)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	input.InitialLinks, err = normalizeCreateRecordInitialLinks(input.InitialLinks)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	input.CrossSpaceFieldValues, err = normalizeCrossSpaceFieldValues(projectID, input.CrossSpaceFieldValues)
+	if err != nil {
+		return CreateRecordInput{}, err
+	}
+	return input, nil
+}
+
+func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
 	if len(key) > 128 {
 		return Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
+	}
+	var err error
+	input, err = normalizeCreateRecordInput(principal, projectID, input)
+	if err != nil {
+		return Record{}, err
 	}
 	var viewAnchorProject string
 	if guard := input.CrossSpaceRelatedView; guard != nil {
@@ -48,52 +100,9 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 		}
 		viewAnchorProject = guard.AnchorProjectID
 	}
-	if input.Values == nil {
-		input.Values = make(map[string]json.RawMessage)
-	}
-	members, err := normalizeAssignees(input.AssigneeIDs)
-	if err != nil {
-		return Record{}, err
-	}
-	input.AssigneeIDs = members
-	if input.BusinessLineID != "" && !configIdentifier.MatchString(input.BusinessLineID) {
-		return Record{}, invalid("invalid_business_line", "业务线标识无效")
-	}
-	if expected := input.ExpectedBusinessLineDirectoryRevision; expected != nil && *expected < 0 {
-		return Record{}, invalid("invalid_revision", "预期业务线目录修订号须为非负整数")
-	}
-	if input.SkipBusinessLineDefault && input.BusinessLineID != "" {
-		return Record{}, invalid("invalid_business_line_default_choice", "业务线选择与跳过默认值须择一提交")
-	}
-	if input.WorkflowID != "" && !configIdentifier.MatchString(input.WorkflowID) {
-		return Record{}, invalid("invalid_workflow", "流程标识无效")
-	}
-	if input.ExpectedWorkflowID != nil && (input.WorkflowID != "" || !configIdentifier.MatchString(*input.ExpectedWorkflowID)) {
-		return Record{}, invalid("invalid_expected_workflow", "预期工作流须使用有效标识，且仅适用于自动选择")
-	}
-	input.RoleAssignments, err = normalizeRecordRoles(input.RoleAssignments)
-	if err != nil {
-		return Record{}, err
-	}
-	input.Schedule, err = normalizeSchedule(input.Schedule)
-	if err != nil {
-		return Record{}, err
-	}
-	input.TaskTemplate, err = normalizeCreateRecordTaskTemplate(principal, input.TaskTemplate)
-	if err != nil {
-		return Record{}, err
-	}
-	input.InitialLinks, err = normalizeCreateRecordInitialLinks(input.InitialLinks)
-	if err != nil {
-		return Record{}, err
-	}
 	guardedInitialLinks := slices.ContainsFunc(input.InitialLinks, func(link CreateRecordInitialLink) bool { return link.ViewID != "" })
 	if guardedInitialLinks && input.ExpectedConfigRevision == nil {
 		return Record{}, invalid("invalid_revision", "从关联视图创建工作项须指定预期项目配置修订号")
-	}
-	input.CrossSpaceFieldValues, err = normalizeCrossSpaceFieldValues(projectID, input.CrossSpaceFieldValues)
-	if err != nil {
-		return Record{}, err
 	}
 	payload := input
 	payload.ExpectedConfigRevision = nil

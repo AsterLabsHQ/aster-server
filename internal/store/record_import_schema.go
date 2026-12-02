@@ -31,16 +31,18 @@ const (
 )
 
 type RecordImportColumn struct {
-	Index        int    `json:"index"`
-	RawHeader    string `json:"rawHeader"`
-	LabelHeader  string `json:"labelHeader,omitempty"`
-	Target       string `json:"target,omitempty"`
-	TargetName   string `json:"targetName,omitempty"`
-	TargetKind   string `json:"targetKind,omitempty"`
-	Ignored      bool   `json:"ignored,omitempty"`
-	Status       string `json:"status"`
-	ErrorCode    string `json:"errorCode,omitempty"`
-	ErrorMessage string `json:"errorMessage,omitempty"`
+	Index          int    `json:"index"`
+	RawHeader      string `json:"rawHeader"`
+	LabelHeader    string `json:"labelHeader,omitempty"`
+	Target         string `json:"target,omitempty"`
+	TargetName     string `json:"targetName,omitempty"`
+	TargetKind     string `json:"targetKind,omitempty"`
+	Ignored        bool   `json:"ignored,omitempty"`
+	Status         string `json:"status"`
+	WarningCode    string `json:"warningCode,omitempty"`
+	WarningMessage string `json:"warningMessage,omitempty"`
+	ErrorCode      string `json:"errorCode,omitempty"`
+	ErrorMessage   string `json:"errorMessage,omitempty"`
 }
 
 type RecordImportTemplateColumn struct {
@@ -58,20 +60,33 @@ type RecordImportTemplateResult struct {
 	Columns     []RecordImportTemplateColumn
 }
 
+func ValidRecordImportID(id string) bool {
+	return ValidWorkItemID(id)
+}
+
 type recordImportTarget struct {
-	ID              string
-	Name            string
-	Category        string
-	FieldKind       string
-	Required        bool
-	Writable        bool
-	Hidden          bool
-	ReadOnlyReason  string
-	ForbiddenReason string
-	Options         []Option
+	ID                      string
+	Name                    string
+	Category                string
+	FieldKind               string
+	Required                bool
+	Writable                bool
+	Hidden                  bool
+	ReadOnlyReason          string
+	ForbiddenReason         string
+	Options                 []Option
+	Field                   *Field
+	Relation                *Relation
+	RelationDirection       string
+	CrossSpaceField         *ProjectCrossSpaceFieldDefinition
+	CrossSpaceRelationID    string
+	CrossSpacePeerProjectID string
 }
 
 type recordImportSchemaContext struct {
+	typeID             string
+	kind               ProjectWorkItemType
+	definition         ProjectDefinition
 	targets            []recordImportTarget
 	byID               map[string]recordImportTarget
 	byName             map[string][]recordImportTarget
@@ -86,6 +101,16 @@ func (schema recordImportSchemaContext) writableTargets() []recordImportTarget {
 		}
 	}
 	return result
+}
+
+func (schema recordImportSchemaContext) selfHierarchyRelation() *Relation {
+	for i := range schema.hierarchyRelations {
+		if schema.hierarchyRelations[i].SourceTypeID == schema.typeID &&
+			schema.hierarchyRelations[i].TargetTypeID == schema.typeID {
+			return &schema.hierarchyRelations[i]
+		}
+	}
+	return nil
 }
 
 func (schema *recordImportSchemaContext) addTarget(target recordImportTarget) {
@@ -120,8 +145,11 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 		return recordImportSchemaContext{}, err
 	}
 	schema := recordImportSchemaContext{
-		byID:   make(map[string]recordImportTarget),
-		byName: make(map[string][]recordImportTarget),
+		typeID:     typeID,
+		kind:       kind,
+		definition: definition,
+		byID:       make(map[string]recordImportTarget),
+		byName:     make(map[string][]recordImportTarget),
 	}
 	for _, rel := range definition.Relations {
 		if rel.Hierarchy && rel.TargetTypeID == typeID {
@@ -179,6 +207,7 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 	probe := Record{TypeID: typeID}
 	for _, fieldID := range orderedIDs {
 		field := fields[fieldID]
+		fieldCopy := field
 		readGrant := recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}
 		writeGrant := recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}
 		canRead, err := access.allowsField(ctx, probe, readGrant, access.writing)
@@ -192,6 +221,7 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 			FieldKind: field.Kind,
 			Required:  field.Required || formRequired[field.ID],
 			Options:   slices.Clone(field.Options),
+			Field:     &fieldCopy,
 		}
 		if !canRead {
 			target.Hidden = true
@@ -229,17 +259,20 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 			return recordImportSchemaContext{}, err
 		}
 		if rel.SourceTypeID == typeID {
+			relCopy := rel
 			peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.TargetTypeID])
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}
 			target := recordImportTarget{
-				ID:        importRelationPrefix + rel.ID,
-				Name:      rel.Name,
-				Category:  "relation",
-				FieldKind: "relation",
-				Writable:  canReadFilter && peerReadable,
-				Hidden:    !canReadFilter || !peerReadable,
+				ID:                importRelationPrefix + rel.ID,
+				Name:              rel.Name,
+				Category:          "relation",
+				FieldKind:         "relation",
+				Writable:          canReadFilter && peerReadable,
+				Hidden:            !canReadFilter || !peerReadable,
+				Relation:          &relCopy,
+				RelationDirection: "forward",
 			}
 			if !target.Writable {
 				target.ForbiddenReason = "当前身份无权写入此关联列"
@@ -247,17 +280,20 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 			schema.addTarget(target)
 		}
 		if rel.TargetTypeID == typeID {
+			relCopy := rel
 			peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.SourceTypeID])
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}
 			target := recordImportTarget{
-				ID:        importRelationReversePrefix + rel.ID,
-				Name:      rel.ReverseName,
-				Category:  "relation",
-				FieldKind: "relation",
-				Writable:  canReadFilter && peerReadable,
-				Hidden:    !canReadFilter || !peerReadable,
+				ID:                importRelationReversePrefix + rel.ID,
+				Name:              rel.ReverseName,
+				Category:          "relation",
+				FieldKind:         "relation",
+				Writable:          canReadFilter && peerReadable,
+				Hidden:            !canReadFilter || !peerReadable,
+				Relation:          &relCopy,
+				RelationDirection: "reverse",
 			}
 			if !target.Writable {
 				target.ForbiddenReason = "当前身份无权写入此关联列"
@@ -287,14 +323,18 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 			if !slices.Contains(csField.Contexts, crossSpaceFieldCreate) {
 				continue
 			}
+			csCopy := csField
 			relID := bindings[csField.ID]
 			peerProjectID := activePeerProjects[relID]
 			target := recordImportTarget{
-				ID:        importCrossSpacePrefix + csField.ID,
-				Name:      csField.Name,
-				Category:  "cross_space_field",
-				FieldKind: "cross_space_relation",
-				Required:  csField.RequiredOnCreate,
+				ID:                      importCrossSpacePrefix + csField.ID,
+				Name:                    csField.Name,
+				Category:                "cross_space_field",
+				FieldKind:               "cross_space_relation",
+				Required:                csField.RequiredOnCreate,
+				CrossSpaceField:         &csCopy,
+				CrossSpaceRelationID:    relID,
+				CrossSpacePeerProjectID: peerProjectID,
 			}
 			if relID != "" && peerProjectID != "" {
 				target.Writable = true
@@ -494,22 +534,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 		columns[i] = col
 	}
 
-	seenTarget := make(map[string]int, len(columns))
-	for i := range columns {
-		if columns[i].Ignored || columns[i].Target == "" {
-			continue
-		}
-		if first, dup := seenTarget[columns[i].Target]; dup {
-			columns[first].Status = "error"
-			columns[first].ErrorCode = "duplicate_column_mapping"
-			columns[first].ErrorMessage = "多个列映射到同一字段「" + columns[first].Target + "」"
-			columns[i].Status = "error"
-			columns[i].ErrorCode = "duplicate_column_mapping"
-			columns[i].ErrorMessage = "多个列映射到同一字段「" + columns[i].Target + "」"
-		} else {
-			seenTarget[columns[i].Target] = i
-		}
-	}
+	markDuplicateRecordImportTargets(columns)
 
 	headerRows := 1
 	if headerMode == "id" && len(row2) > 0 && isDisplayNameHeaderRow(schema, columns, row2) {
@@ -518,28 +543,123 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 			if i < len(row2) {
 				columns[i].LabelHeader = strings.TrimSpace(row2[i])
 			}
+			applyImportColumnLabelWarning(&columns[i], schema, true)
 		}
 	}
 	return headerMode, headerRows, columns
 }
 
+func markDuplicateRecordImportTargets(columns []RecordImportColumn) {
+	seenTarget := make(map[string]int, len(columns))
+	for i := range columns {
+		if columns[i].Ignored || columns[i].Target == "" {
+			continue
+		}
+		if first, dup := seenTarget[columns[i].Target]; dup {
+			columns[first].Status = "error"
+			columns[first].WarningCode = ""
+			columns[first].WarningMessage = ""
+			columns[first].ErrorCode = "duplicate_column_mapping"
+			columns[first].ErrorMessage = "多个列映射到同一字段「" + columns[first].Target + "」"
+			columns[i].Status = "error"
+			columns[i].WarningCode = ""
+			columns[i].WarningMessage = ""
+			columns[i].ErrorCode = "duplicate_column_mapping"
+			columns[i].ErrorMessage = "多个列映射到同一字段「" + columns[i].Target + "」"
+		} else {
+			seenTarget[columns[i].Target] = i
+		}
+	}
+}
+
+func evaluateRecordImportColumnMappings(schema recordImportSchemaContext, columns []RecordImportColumn) []RecordImportColumn {
+	result := slices.Clone(columns)
+	for i := range result {
+		col := &result[i]
+		col.WarningCode = ""
+		col.WarningMessage = ""
+		if col.Ignored {
+			col.Target = ""
+			col.TargetName = ""
+			col.TargetKind = ""
+			col.Status = "ignored"
+			col.ErrorCode = ""
+			col.ErrorMessage = ""
+			continue
+		}
+		targetID := strings.TrimSpace(col.Target)
+		col.Target = targetID
+		if targetID == "" {
+			col.TargetName = ""
+			col.TargetKind = ""
+			col.Status = "error"
+			if col.RawHeader == "" {
+				col.ErrorCode = "empty_column_header"
+				col.ErrorMessage = "表头列名为空"
+			} else if col.ErrorCode != "ambiguous_column_name" && col.ErrorCode != "unknown_column" {
+				col.ErrorCode = "unmapped_column"
+				col.ErrorMessage = "该列尚未映射到有效字段"
+			}
+			continue
+		}
+		target, exists := schema.byID[targetID]
+		if !exists {
+			col.TargetName = ""
+			col.TargetKind = ""
+			col.Status = "error"
+			col.ErrorCode = "unknown_column"
+			col.ErrorMessage = "找不到字段 ID「" + targetID + "」"
+			continue
+		}
+		evaluateImportTargetColumn(col, target)
+	}
+	markDuplicateRecordImportTargets(result)
+	hasLabelRow := slices.ContainsFunc(result, func(c RecordImportColumn) bool { return c.LabelHeader != "" })
+	for i := range result {
+		applyImportColumnLabelWarning(&result[i], schema, hasLabelRow)
+	}
+	return result
+}
+
+func normalizeImportHeaderLabel(raw string) string {
+	return strings.ToLower(strings.Join(strings.Fields(raw), " "))
+}
+
+func applyImportColumnLabelWarning(col *RecordImportColumn, schema recordImportSchemaContext, hasLabelRow bool) {
+	col.WarningCode = ""
+	col.WarningMessage = ""
+	if !hasLabelRow || col.Status != "matched" || col.Target == "" || col.RawHeader != col.Target {
+		return
+	}
+	target, exists := schema.byID[col.Target]
+	if !exists || target.Hidden || target.Name == "" {
+		return
+	}
+	if normalizeImportHeaderLabel(col.LabelHeader) != normalizeImportHeaderLabel(target.Name) {
+		col.WarningCode = "label_header_mismatch"
+		col.WarningMessage = "模板中的名称与当前字段名称不一致，已按字段 ID 匹配"
+	}
+}
+
 func isDisplayNameHeaderRow(schema recordImportSchemaContext, columns []RecordImportColumn, row2 []string) bool {
-	matchedKnown := 0
+	knownCount := 0
+	matchedCount := 0
 	for i, col := range columns {
 		target, exists := schema.byID[col.RawHeader]
 		if !exists || target.Hidden {
 			continue
 		}
+		knownCount++
 		var cell string
 		if i < len(row2) {
-			cell = strings.TrimSpace(row2[i])
+			cell = row2[i]
 		}
-		if cell == "" || cell != target.Name {
-			return false
+		normalizedCell := normalizeImportHeaderLabel(cell)
+		if normalizedCell != "" && normalizedCell == normalizeImportHeaderLabel(target.Name) {
+			matchedCount++
 		}
-		matchedKnown++
 	}
-	return matchedKnown > 0
+	return matchedCount > 0 && matchedCount*2 >= knownCount
 }
 
 func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, field Field, hasField bool, column string, forCSV bool) string {

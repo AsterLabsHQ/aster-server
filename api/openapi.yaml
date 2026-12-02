@@ -8619,6 +8619,141 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: createRecordImport
+      tags: [Records]
+      summary: Upload a CSV or XLSX file to create a work item batch import session
+      description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records for the specified creatable work item type without retaining the raw uploaded file. Matches headers by field ID (optional 2-row template header) or unique visible field name. Sessions expire after 7 days.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [typeId, file]
+              properties:
+                typeId: { $ref: '#/components/schemas/Id' }
+                format:
+                  type: string
+                  enum: [xlsx, csv]
+                sourceFormat:
+                  type: string
+                  enum: [ones]
+                  default: ones
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Created import session with column recognition and mapping state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    get:
+      operationId: getRecordImport
+      tags: [Records]
+      summary: Read a work item batch import session, column mappings and progress
+      description: Accessible to the session initiator or a project administrator.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '200':
+          description: Import session metadata, column mappings, preview summary and execution progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}/mapping:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    put:
+      operationId: updateRecordImportMapping
+      tags: [Records]
+      summary: Update column-to-field mappings or mark columns as ignored on a pending import session
+      description: Only editable by the initiator while the session has not been applied. Increments mappingRevision and invalidates any previous previewHash.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRecordImportMappingInput' }
+      responses:
+        '200':
+          description: Updated import session with re-evaluated column recognition status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}:preview:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    post:
+      operationId: previewRecordImport
+      tags: [Records]
+      summary: Validate all rows of a pending import session without creating work items
+      description: Re-evaluates column write permissions against the current project configuration, validates all field types, parent references (#rowNumber cycles/depth/cascading errors and existing work item visibility), intra-project and cross-space relations, and shared CreateRecord rules. Returns previewHash when there are no column errors and at least one creatable row.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '200':
+          description: Validation counts, column errors, per-row errors, configuration revision and previewHash.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportPreviewResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/workflow-migrations:preview:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -24090,3 +24225,150 @@ components:
         records: { type: array, items: { $ref: '#/components/schemas/Record' } }
         members: { type: array, items: { $ref: '#/components/schemas/Member' } }
         links: { type: array, items: { $ref: '#/components/schemas/Link' } }
+    RecordImportColumn:
+      type: object
+      additionalProperties: false
+      required: [index, rawHeader, status]
+      properties:
+        index: { type: integer, minimum: 0 }
+        rawHeader: { type: string }
+        labelHeader: { type: string }
+        target: { type: string }
+        targetName: { type: string }
+        targetKind: { type: string }
+        ignored: { type: boolean }
+        status:
+          type: string
+          enum: [matched, ignored, error]
+        warningCode: { type: string }
+        warningMessage: { type: string }
+        errorCode: { type: string }
+        errorMessage: { type: string }
+    RecordImportColumnMappingInput:
+      type: object
+      additionalProperties: false
+      required: [index]
+      properties:
+        index: { type: integer, minimum: 0 }
+        target: { type: string, maxLength: 256 }
+        ignored: { type: boolean }
+    UpdateRecordImportMappingInput:
+      type: object
+      additionalProperties: false
+      required: [columns]
+      properties:
+        expectedMappingRevision: { $ref: '#/components/schemas/Revision' }
+        columns:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: '#/components/schemas/RecordImportColumnMappingInput' }
+    RecordImportRowError:
+      type: object
+      additionalProperties: false
+      required: [rowNumber, code, message]
+      properties:
+        rowNumber: { type: integer, minimum: 1 }
+        column: { type: string }
+        code: { type: string }
+        message: { type: string }
+    RecordImportSession:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - projectId
+        - typeId
+        - sourceFormat
+        - fileFormat
+        - fileName
+        - headerMode
+        - headerRows
+        - columns
+        - mappingRevision
+        - status
+        - totalRows
+        - validRows
+        - errorRows
+        - createdRows
+        - failedRows
+        - skippedRows
+        - createdAt
+        - updatedAt
+        - expiresAt
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        typeId: { $ref: '#/components/schemas/Id' }
+        sourceFormat:
+          type: string
+          enum: [ones]
+        fileFormat:
+          type: string
+          enum: [csv, xlsx]
+        fileName: { type: string }
+        headerMode:
+          type: string
+          enum: [id, name]
+        headerRows:
+          type: integer
+          enum: [1, 2]
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/RecordImportColumn' }
+        mappingRevision: { $ref: '#/components/schemas/Revision' }
+        status:
+          type: string
+          enum: [pending, running, succeeded, partially_succeeded, failed, canceled]
+        totalRows: { type: integer, minimum: 0, maximum: 5000 }
+        validRows: { type: integer, minimum: 0, maximum: 5000 }
+        errorRows: { type: integer, minimum: 0, maximum: 5000 }
+        createdRows: { type: integer, minimum: 0, maximum: 5000 }
+        failedRows: { type: integer, minimum: 0, maximum: 5000 }
+        skippedRows: { type: integer, minimum: 0, maximum: 5000 }
+        previewHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        previewConfigRevision: { $ref: '#/components/schemas/Revision' }
+        previewMappingRevision: { $ref: '#/components/schemas/Revision' }
+        previewedAt: { type: string, format: date-time }
+        queuedAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        canceledAt: { type: string, format: date-time }
+        errorCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    RecordImportPreviewResult:
+      type: object
+      additionalProperties: false
+      required:
+        - importId
+        - configRevision
+        - mappingRevision
+        - totalRows
+        - creatableRows
+        - errorRows
+        - columns
+        - columnErrors
+        - rowErrors
+      properties:
+        importId: { $ref: '#/components/schemas/WorkItemId' }
+        configRevision: { $ref: '#/components/schemas/Revision' }
+        mappingRevision: { $ref: '#/components/schemas/Revision' }
+        totalRows: { type: integer, minimum: 0, maximum: 5000 }
+        creatableRows: { type: integer, minimum: 0, maximum: 5000 }
+        errorRows: { type: integer, minimum: 0, maximum: 5000 }
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/RecordImportColumn' }
+        columnErrors:
+          type: array
+          items: { $ref: '#/components/schemas/RecordImportColumn' }
+        rowErrors:
+          type: array
+          items: { $ref: '#/components/schemas/RecordImportRowError' }
+        previewHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'

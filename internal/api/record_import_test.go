@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +20,15 @@ type recordImportTestStore struct {
 	templateTypeID  string
 	templateFormat  string
 	exported        store.RecordExportInput
+
+	createdProject string
+	createdInput   store.CreateRecordImportInput
+	createdBytes   []byte
+	gotProject     string
+	gotImportID    string
+	mappedImportID string
+	mappedInput    store.UpdateRecordImportMappingInput
+	previewedID    string
 }
 
 func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ store.Principal, projectID, typeID, format string) (store.RecordImportTemplateResult, error) {
@@ -50,6 +63,83 @@ func (s *recordImportTestStore) ExportRecords(_ context.Context, _ store.Princip
 		ContentType: store.RecordImportContentTypeCSV,
 		Filename:    "work-items.csv",
 		Count:       1,
+	}, nil
+}
+
+func (s *recordImportTestStore) CreateRecordImport(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordImportInput) (store.RecordImportSession, error) {
+	s.createdProject = projectID
+	s.createdInput = input
+	if input.Content != nil {
+		raw, err := io.ReadAll(input.Content)
+		if err != nil {
+			return store.RecordImportSession{}, err
+		}
+		s.createdBytes = raw
+	}
+	return store.RecordImportSession{
+		ID:              httpTestRecordID,
+		ProjectID:       projectID,
+		TypeID:          input.TypeID,
+		SourceFormat:    store.RecordImportSourceOnes,
+		FileFormat:      store.RecordImportFormatCSV,
+		FileName:        input.FileName,
+		HeaderMode:      "id",
+		HeaderRows:      2,
+		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		MappingRevision: 1,
+		Status:          store.RecordImportStatusPending,
+		TotalRows:       1,
+	}, nil
+}
+
+func (s *recordImportTestStore) RecordImport(_ context.Context, _ store.Principal, projectID, importID string) (store.RecordImportSession, error) {
+	s.gotProject, s.gotImportID = projectID, importID
+	return store.RecordImportSession{
+		ID:              importID,
+		ProjectID:       projectID,
+		TypeID:          "bug",
+		SourceFormat:    store.RecordImportSourceOnes,
+		FileFormat:      store.RecordImportFormatCSV,
+		FileName:        "bugs.csv",
+		HeaderMode:      "id",
+		HeaderRows:      2,
+		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		MappingRevision: 1,
+		Status:          store.RecordImportStatusPending,
+	}, nil
+}
+
+func (s *recordImportTestStore) UpdateRecordImportMapping(_ context.Context, _ store.Principal, projectID, importID string, input store.UpdateRecordImportMappingInput) (store.RecordImportSession, error) {
+	s.mappedImportID = importID
+	s.mappedInput = input
+	return store.RecordImportSession{
+		ID:              importID,
+		ProjectID:       projectID,
+		TypeID:          "bug",
+		SourceFormat:    store.RecordImportSourceOnes,
+		FileFormat:      store.RecordImportFormatCSV,
+		FileName:        "bugs.csv",
+		HeaderMode:      "id",
+		HeaderRows:      2,
+		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "extra", Ignored: true, Status: "ignored"}},
+		MappingRevision: 2,
+		Status:          store.RecordImportStatusPending,
+	}, nil
+}
+
+func (s *recordImportTestStore) PreviewRecordImport(_ context.Context, _ store.Principal, _, importID string) (store.RecordImportPreviewResult, error) {
+	s.previewedID = importID
+	return store.RecordImportPreviewResult{
+		ImportID:        importID,
+		ConfigRevision:  3,
+		MappingRevision: 2,
+		TotalRows:       1,
+		CreatableRows:   1,
+		ErrorRows:       0,
+		Columns:         []store.RecordImportColumn{{Index: 0, RawHeader: "__title", Target: "__title", Status: "matched"}},
+		ColumnErrors:    []store.RecordImportColumn{},
+		RowErrors:       []store.RecordImportRowError{},
+		PreviewHash:     strings.Repeat("a", 64),
 	}, nil
 }
 
@@ -114,5 +204,149 @@ func TestRecordImportTemplateAndAlignedExportRoutes(t *testing.T) {
 	server.ServeHTTP(badRes, badExport)
 	if badRes.Code != http.StatusBadRequest {
 		t.Fatalf("invalid format got %d, want 400: %s", badRes.Code, badRes.Body)
+	}
+}
+
+func buildMultipartImportRequest(t *testing.T, fileFirst bool, typeID, fileName string, content []byte, extraFields map[string]string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	writeFile := func() {
+		if fileName == "" && content == nil {
+			return
+		}
+		fw, err := mw.CreateFormFile("file", fileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFields := func() {
+		if typeID != "" {
+			if err := mw.WriteField("typeId", typeID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for k, v := range extraFields {
+			if err := mw.WriteField(k, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if fileFirst {
+		writeFile()
+		writeFields()
+	} else {
+		writeFields()
+		writeFile()
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}
+
+func TestRecordImportSessionRoutes(t *testing.T) {
+	data := &recordImportTestStore{}
+	server := signedInTestServer(t, data)
+
+	// 1. POST upload with typeId before file
+	csvBody := []byte("__title\n名称\n导入测试\n")
+	req := buildMultipartImportRequest(t, false, "bug", "bugs.csv", csvBody, map[string]string{"sourceFormat": "ones"})
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated || data.createdProject != "proj" || data.createdInput.TypeID != "bug" ||
+		data.createdInput.FileName != "bugs.csv" || !bytes.Equal(data.createdBytes, csvBody) {
+		t.Fatalf("upload (typeId first) failed: %d body=%s store=%+v", res.Code, res.Body, data)
+	}
+
+	// 2. POST upload with file BEFORE typeId (multipart order independence)
+	req = buildMultipartImportRequest(t, true, "task", "tasks.csv", csvBody, map[string]string{"format": "csv"})
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated || data.createdInput.TypeID != "task" || data.createdInput.FileFormat != "csv" {
+		t.Fatalf("upload (file first) failed: %d body=%s", res.Code, res.Body)
+	}
+
+	// 3. POST upload validation errors: non-multipart 415, missing typeId 400, missing file 400, unknown field 400
+	nonMulti := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports", strings.NewReader(`{}`))
+	nonMulti.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, nonMulti)
+	if res.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415 for json upload, got %d %s", res.Code, res.Body)
+	}
+
+	for _, bad := range []*http.Request{
+		buildMultipartImportRequest(t, false, "", "bugs.csv", csvBody, nil),
+		buildMultipartImportRequest(t, false, "bug", "", nil, nil),
+		buildMultipartImportRequest(t, false, "bug", "bugs.csv", csvBody, map[string]string{"unknown": "1"}),
+	} {
+		res = httptest.NewRecorder()
+		server.ServeHTTP(res, bad)
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid multipart upload, got %d %s", res.Code, res.Body)
+		}
+	}
+
+	// 4. GET session: valid UUIDv7 vs invalid path ID
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-imports/not-a-uuid", nil))
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_path"`) {
+		t.Fatalf("expected 400 invalid_path for non-UUIDv7 importId, got %d %s", res.Code, res.Body)
+	}
+
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-imports/"+httpTestRecordID, nil))
+	if res.Code != http.StatusOK || data.gotProject != "proj" || data.gotImportID != httpTestRecordID {
+		t.Fatalf("GET record import failed: %d %s", res.Code, res.Body)
+	}
+
+	// 5. PUT mapping: valid request + strict JSON checks
+	putReq := httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+"/mapping",
+		strings.NewReader(`{"expectedMappingRevision":1,"columns":[{"index":0,"ignored":true},{"index":1,"target":"severity"}]}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, putReq)
+	if res.Code != http.StatusOK || data.mappedImportID != httpTestRecordID || len(data.mappedInput.Columns) != 2 ||
+		!data.mappedInput.Columns[0].Ignored || data.mappedInput.Columns[1].Target != "severity" {
+		t.Fatalf("PUT mapping failed: %d %s input=%+v", res.Code, res.Body, data.mappedInput)
+	}
+
+	for _, badBody := range []string{
+		`{"columns":[{"index":0,"extra":true}]}`,
+		`{"columns":null}`,
+		`{"columns":[null]}`,
+		`{"unknown":1,"columns":[]}`,
+	} {
+		badPut := httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+"/mapping", strings.NewReader(badBody))
+		badPut.Header.Set("Content-Type", "application/json")
+		res = httptest.NewRecorder()
+		server.ServeHTTP(res, badPut)
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("bad mapping payload %s got %d, want 400: %s", badBody, res.Code, res.Body)
+		}
+	}
+
+	// 6. POST :preview: rejects body, succeeds with empty body
+	badPreview := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":preview", strings.NewReader(`{}`))
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, badPreview)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"unexpected_body"`) {
+		t.Fatalf("preview with body got %d %s", res.Code, res.Body)
+	}
+
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":preview", nil))
+	if res.Code != http.StatusOK || data.previewedID != httpTestRecordID {
+		t.Fatalf("POST preview failed: %d %s", res.Code, res.Body)
+	}
+	var preview store.RecordImportPreviewResult
+	if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil || preview.CreatableRows != 1 || len(preview.PreviewHash) != 64 {
+		t.Fatalf("unexpected preview JSON: %s %v", res.Body, err)
 	}
 }

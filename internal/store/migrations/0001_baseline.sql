@@ -6482,3 +6482,134 @@ CREATE TABLE search_recent_items (
 
 CREATE INDEX search_recent_items_by_access ON search_recent_items
     (tenant_id, member_id, accessed_at DESC);
+
+-- record import (phase 6)
+
+CREATE TABLE record_import_sessions (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    id uuid NOT NULL,
+    type_id text NOT NULL,
+    source_format text NOT NULL DEFAULT 'ones',
+    file_format text NOT NULL,
+    file_name text NOT NULL,
+    header_mode text NOT NULL,
+    header_rows integer NOT NULL,
+    columns jsonb NOT NULL,
+    mapping_revision bigint NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'pending',
+    total_rows integer NOT NULL DEFAULT 0,
+    valid_rows integer NOT NULL DEFAULT 0,
+    error_rows integer NOT NULL DEFAULT 0,
+    created_rows integer NOT NULL DEFAULT 0,
+    failed_rows integer NOT NULL DEFAULT 0,
+    skipped_rows integer NOT NULL DEFAULT 0,
+    preview_hash text,
+    preview_config_revision bigint,
+    preview_mapping_revision bigint,
+    previewed_at timestamptz,
+    queued_at timestamptz,
+    apply_config_revision bigint,
+    apply_idempotency_key text,
+    apply_request_hash bytea,
+    actor_member_id text,
+    actor_application_id text,
+    actor_installation_id text,
+    actor_request_id text NOT NULL DEFAULT '',
+    started_at timestamptz,
+    finished_at timestamptz,
+    canceled_at timestamptz,
+    attempts integer NOT NULL DEFAULT 0,
+    available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    error_code text,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, project_id, id),
+    UNIQUE (tenant_id, id),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, actor_member_id) REFERENCES tenant_members(tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, actor_installation_id, actor_application_id) REFERENCES application_installations(tenant_id, id, application_id) ON DELETE CASCADE,
+    CONSTRAINT record_import_sessions_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    CONSTRAINT record_import_sessions_type_id_check CHECK ((type_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    CONSTRAINT record_import_sessions_source_format_check CHECK (source_format IN ('ones')),
+    CONSTRAINT record_import_sessions_file_format_check CHECK (file_format IN ('csv', 'xlsx')),
+    CONSTRAINT record_import_sessions_file_name_check CHECK (char_length(btrim(file_name)) BETWEEN 1 AND 255),
+    CONSTRAINT record_import_sessions_header_mode_check CHECK (header_mode IN ('id', 'name')),
+    CONSTRAINT record_import_sessions_header_rows_check CHECK (header_rows IN (1, 2)),
+    CONSTRAINT record_import_sessions_columns_check CHECK (jsonb_typeof(columns) = 'array'),
+    CONSTRAINT record_import_sessions_mapping_revision_check CHECK (mapping_revision > 0),
+    CONSTRAINT record_import_sessions_status_check CHECK (status IN ('pending', 'running', 'succeeded', 'partially_succeeded', 'failed', 'canceled')),
+    CONSTRAINT record_import_sessions_counts_check CHECK (
+        total_rows >= 0 AND total_rows <= 5000
+        AND valid_rows >= 0 AND error_rows >= 0
+        AND created_rows >= 0 AND failed_rows >= 0 AND skipped_rows >= 0
+        AND created_rows + failed_rows + skipped_rows <= total_rows
+    ),
+    CONSTRAINT record_import_sessions_actor_check CHECK (
+        (actor_member_id IS NOT NULL AND actor_application_id IS NULL AND actor_installation_id IS NULL)
+        OR (actor_member_id IS NULL AND actor_application_id IS NOT NULL AND actor_installation_id IS NOT NULL)
+    ),
+    CONSTRAINT record_import_sessions_preview_check CHECK (
+        (preview_config_revision IS NULL OR preview_config_revision > 0)
+        AND (preview_mapping_revision IS NULL OR preview_mapping_revision > 0)
+        AND (preview_hash IS NULL OR (char_length(preview_hash) = 64 AND preview_config_revision > 0 AND preview_mapping_revision > 0))
+    ),
+    CONSTRAINT record_import_sessions_idempotency_check CHECK (
+        (apply_idempotency_key IS NULL AND apply_request_hash IS NULL)
+        OR (apply_idempotency_key IS NOT NULL AND length(apply_idempotency_key) BETWEEN 1 AND 128 AND octet_length(apply_request_hash) = 32)
+    ),
+    CONSTRAINT record_import_sessions_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT record_import_sessions_time_order CHECK (updated_at >= created_at AND expires_at > created_at)
+);
+
+CREATE INDEX record_import_sessions_by_project ON record_import_sessions
+    (tenant_id, project_id, created_at DESC, id DESC);
+CREATE INDEX record_import_sessions_queue ON record_import_sessions
+    (available_at, created_at, id)
+    WHERE queued_at IS NOT NULL AND status IN ('pending', 'running');
+CREATE INDEX record_import_sessions_running_project ON record_import_sessions
+    (tenant_id, project_id)
+    WHERE status = 'running';
+CREATE INDEX record_import_sessions_running_tenant ON record_import_sessions
+    (tenant_id)
+    WHERE status = 'running';
+CREATE INDEX record_import_sessions_expires ON record_import_sessions
+    (expires_at);
+
+CREATE TABLE record_import_rows (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    import_id uuid NOT NULL,
+    row_number integer NOT NULL,
+    row_index integer NOT NULL,
+    raw_cells jsonb NOT NULL,
+    preview_valid boolean,
+    preview_errors jsonb,
+    parent_row_number integer,
+    execution_status text NOT NULL DEFAULT 'pending',
+    created_record_id uuid,
+    error_code text,
+    error_column text,
+    error_message text,
+    processed_at timestamptz,
+    PRIMARY KEY (tenant_id, project_id, import_id, row_number),
+    UNIQUE (tenant_id, project_id, import_id, row_index),
+    FOREIGN KEY (tenant_id, project_id, import_id)
+        REFERENCES record_import_sessions(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, created_record_id)
+        REFERENCES records(tenant_id, project_id, id) ON DELETE SET NULL (created_record_id),
+    CONSTRAINT record_import_rows_number_check CHECK (row_number > 0 AND row_index > 0 AND row_index <= 5000),
+    CONSTRAINT record_import_rows_raw_cells_check CHECK (jsonb_typeof(raw_cells) = 'array'),
+    CONSTRAINT record_import_rows_preview_errors_check CHECK (preview_errors IS NULL OR jsonb_typeof(preview_errors) = 'array'),
+    CONSTRAINT record_import_rows_parent_row_check CHECK (parent_row_number IS NULL OR (parent_row_number > 0 AND parent_row_number <> row_number)),
+    CONSTRAINT record_import_rows_status_check CHECK (execution_status IN ('pending', 'created', 'failed', 'skipped')),
+    CONSTRAINT record_import_rows_created_record_check CHECK (execution_status = 'created' OR created_record_id IS NULL)
+);
+
+CREATE INDEX record_import_rows_pending ON record_import_rows
+    (tenant_id, project_id, import_id, row_index)
+    WHERE execution_status = 'pending';
+CREATE INDEX record_import_rows_errors ON record_import_rows
+    (tenant_id, project_id, import_id, row_index)
+    WHERE execution_status IN ('failed', 'skipped') OR preview_valid = false;

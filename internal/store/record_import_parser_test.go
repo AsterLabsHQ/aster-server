@@ -253,6 +253,104 @@ func TestRecordImportHeaderMatching(t *testing.T) {
 	}
 }
 
+func TestRecordImportDisplayNameHeaderRecognition(t *testing.T) {
+	schema := minimalImportSchema()
+	schema.addTarget(recordImportTarget{ID: importColAssignees, Name: recordExportColumnTitles[importColAssignees], Category: "builtin", FieldKind: "multi_member", Writable: true})
+	schema.addTarget(recordImportTarget{ID: "score", Name: "评分", Category: "field", FieldKind: "number", Writable: true})
+	schema.addTarget(recordImportTarget{ID: "secret", Name: "机密字段", Category: "field", FieldKind: "text", Hidden: true, ForbiddenReason: "当前身份没有该字段的写权限"})
+
+	// Case 1: All known visible labels match (ignoring surrounding whitespace, case, and full/half-width spaces).
+	mode, headerRows, cols := matchRecordImportHeaders(schema,
+		[]string{"__title", "__assignees", "priority", "score"},
+		[]string{"  名称　", "执行成员　id", "优先级", " 评分 "},
+	)
+	if mode != "id" || headerRows != 2 {
+		t.Fatalf("all-matched case expected id/2, got %s/%d", mode, headerRows)
+	}
+	for _, col := range cols {
+		if col.Status != "matched" || col.WarningCode != "" || col.WarningMessage != "" {
+			t.Fatalf("all-matched column should have no warning: %+v", col)
+		}
+	}
+
+	// Case 2a: Partial mismatch, >= half match (2 of 4 known columns match -> recognized as 2-row header with warnings on mismatched columns).
+	mode, headerRows, cols = matchRecordImportHeaders(schema,
+		[]string{"__title", "__assignees", "priority", "score"},
+		[]string{"名称", "执行人", "旧优先级名称", "评分"},
+	)
+	if mode != "id" || headerRows != 2 {
+		t.Fatalf("half-matched (2/4) expected id/2, got %s/%d", mode, headerRows)
+	}
+	if cols[0].Status != "matched" || cols[0].WarningCode != "" ||
+		cols[3].Status != "matched" || cols[3].WarningCode != "" {
+		t.Fatalf("matching columns must remain matched without warning: col0=%+v col3=%+v", cols[0], cols[3])
+	}
+	for _, idx := range []int{1, 2} {
+		if cols[idx].Status != "matched" || cols[idx].ErrorCode != "" ||
+			cols[idx].WarningCode != "label_header_mismatch" ||
+			cols[idx].WarningMessage != "模板中的名称与当前字段名称不一致，已按字段 ID 匹配" {
+			t.Fatalf("mismatched label column %d expected matched+warning, got %+v", idx, cols[idx])
+		}
+	}
+
+	// Case 2b: Over half match (2 of 3) via parseRecordImportStream: row 2 skipped as header, only row 3 emitted as data.
+	overHalfCSV := "__title,priority,score\n名称,旧优先级名称,评分\n有效需求,high,95\n"
+	var emitted [][]string
+	mode, headerRows, cols, totalRows, err := parseRecordImportStream(schema, "csv", strings.NewReader(overHalfCSV), func(_ int, cells []string) error {
+		emitted = append(emitted, cells)
+		return nil
+	})
+	if err != nil || mode != "id" || headerRows != 2 || totalRows != 1 || len(emitted) != 1 || emitted[0][0] != "有效需求" {
+		t.Fatalf("over-half stream parse failed: mode=%s headerRows=%d total=%d emitted=%#v err=%v", mode, headerRows, totalRows, emitted, err)
+	}
+	if cols[1].Status != "matched" || cols[1].WarningCode != "label_header_mismatch" {
+		t.Fatalf("expected label_header_mismatch warning on renamed field, got %+v", cols[1])
+	}
+
+	// Hidden field must not count as known or emit label_header_mismatch.
+	mode, headerRows, cols = matchRecordImportHeaders(schema,
+		[]string{"__title", "priority", "secret"},
+		[]string{"名称", "旧优先级名称", "任意名称"},
+	)
+	if mode != "id" || headerRows != 2 || cols[2].WarningCode != "" || cols[2].ErrorCode != "field_write_forbidden" {
+		t.Fatalf("hidden field must not leak or receive label warning: mode=%s headerRows=%d col2=%+v", mode, headerRows, cols[2])
+	}
+
+	// Re-evaluation after field rename emits warning; ignoring clears warning.
+	renamedSchema := minimalImportSchema()
+	renamedSchema.byID["priority"] = recordImportTarget{ID: "priority", Name: "缺陷级别", Category: "field", FieldKind: "select", Writable: true}
+	reeval := evaluateRecordImportColumnMappings(renamedSchema, []RecordImportColumn{
+		{Index: 0, RawHeader: "__title", LabelHeader: "名称", Target: "__title", Status: "matched"},
+		{Index: 1, RawHeader: "priority", LabelHeader: "优先级", Target: "priority", Status: "matched"},
+	})
+	if reeval[0].WarningCode != "" || reeval[1].Status != "matched" || reeval[1].WarningCode != "label_header_mismatch" {
+		t.Fatalf("expected re-evaluation to emit label_header_mismatch after rename: %+v", reeval)
+	}
+	ignoredEval := evaluateRecordImportColumnMappings(renamedSchema, []RecordImportColumn{
+		{Index: 0, RawHeader: "__title", LabelHeader: "名称", Target: "__title", Status: "matched"},
+		{Index: 1, RawHeader: "priority", LabelHeader: "优先级", Ignored: true},
+	})
+	if ignoredEval[1].Status != "ignored" || ignoredEval[1].WarningCode != "" || ignoredEval[1].WarningMessage != "" {
+		t.Fatalf("ignoring column must clear warning: %+v", ignoredEval[1])
+	}
+
+	// Case 3: Mostly mismatched (< half: 1 of 3 matches) -> treated as data row (headerRows=1, both rows emitted, no warning).
+	mostlyMismatchCSV := "__title,priority,score\n名称,high,95\n第二条工作项,low,80\n"
+	emitted = nil
+	mode, headerRows, cols, totalRows, err = parseRecordImportStream(schema, "csv", strings.NewReader(mostlyMismatchCSV), func(_ int, cells []string) error {
+		emitted = append(emitted, cells)
+		return nil
+	})
+	if err != nil || mode != "id" || headerRows != 1 || totalRows != 2 || len(emitted) != 2 || emitted[0][0] != "名称" || emitted[1][0] != "第二条工作项" {
+		t.Fatalf("mostly-mismatched (1/3) must treat row 2 as data: mode=%s headerRows=%d total=%d emitted=%#v err=%v", mode, headerRows, totalRows, emitted, err)
+	}
+	for _, col := range cols {
+		if col.LabelHeader != "" || col.WarningCode != "" || col.WarningMessage != "" {
+			t.Fatalf("1-row header must not set LabelHeader or warnings: %+v", col)
+		}
+	}
+}
+
 func TestBuildRecordImportXLSXTemplateMetadata(t *testing.T) {
 	targets := []recordImportTarget{
 		{ID: importColTitle, Name: "名称", Category: "builtin", FieldKind: "text", Required: true, Writable: true},

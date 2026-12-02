@@ -41,6 +41,8 @@ func validPathIdentifier(name, value string) bool {
 		return store.ValidMetricBoardID(value)
 	case "snapshotId":
 		return store.ValidMetricChartSnapshotID(value)
+	case "importId":
+		return store.ValidRecordImportID(value)
 	default:
 		return validIdentifier(value)
 	}
