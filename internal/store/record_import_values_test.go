@@ -307,7 +307,8 @@ func TestEvaluateRecordImportColumnMappings(t *testing.T) {
 	schema.addTarget(recordImportTarget{ID: importColTitle, Name: "名称", Category: "builtin", FieldKind: "text", Writable: true})
 	schema.addTarget(recordImportTarget{ID: "severity", Name: "严重程度", Category: "field", FieldKind: "select", Writable: true})
 	schema.addTarget(recordImportTarget{ID: "calc", Name: "总分", Category: "field", FieldKind: "formula", Writable: false, ReadOnlyReason: "公式字段为自动计算只读字段，不能导入"})
-	schema.addTarget(recordImportTarget{ID: "secret", Name: "机密字段", Category: "field", FieldKind: "text", Writable: false, Hidden: true, ForbiddenReason: "当前身份没有该字段的写权限"})
+	schema.addTarget(recordImportTarget{ID: "secret", Name: "机密字段", Category: "field", FieldKind: "text", Hidden: true})
+	schema.addTarget(recordImportTarget{ID: importRelationPrefix + "secret-peer", Name: "机密关系", Category: "relation", FieldKind: "relation", Hidden: true})
 
 	evaluated := evaluateRecordImportColumnMappings(schema, []RecordImportColumn{
 		{Index: 0, RawHeader: "标题", Target: importColTitle},
@@ -316,6 +317,7 @@ func TestEvaluateRecordImportColumnMappings(t *testing.T) {
 		{Index: 3, RawHeader: "secret", Target: "secret"},
 		{Index: 4, RawHeader: "重复标题", Target: importColTitle},
 		{Index: 5, RawHeader: "未知列", Target: "does_not_exist"},
+		{Index: 6, RawHeader: "机密关联猜测", Target: importRelationPrefix + "secret-peer"},
 	})
 	if evaluated[0].Status != "error" || evaluated[0].ErrorCode != "duplicate_column_mapping" ||
 		evaluated[4].Status != "error" || evaluated[4].ErrorCode != "duplicate_column_mapping" {
@@ -327,9 +329,11 @@ func TestEvaluateRecordImportColumnMappings(t *testing.T) {
 	if evaluated[2].Status != "error" || evaluated[2].ErrorCode != "read_only_field" {
 		t.Fatalf("formula column must fail with read_only_field: %+v", evaluated[2])
 	}
-	if evaluated[3].Status != "error" || evaluated[3].ErrorCode != "field_write_forbidden" ||
-		evaluated[3].TargetName != "" || evaluated[3].TargetKind != "" {
-		t.Fatalf("hidden field must not leak name/kind: %+v", evaluated[3])
+	for _, index := range []int{3, 6} {
+		column := evaluated[index]
+		if column.Status != "error" || column.ErrorCode != "unknown_column" || column.TargetName != "" || column.TargetKind != "" {
+			t.Fatalf("hidden field or relation must evaluate like an absent target: %+v", column)
+		}
 	}
 	if evaluated[5].Status != "error" || evaluated[5].ErrorCode != "unknown_column" {
 		t.Fatalf("unknown target must fail with unknown_column: %+v", evaluated[5])

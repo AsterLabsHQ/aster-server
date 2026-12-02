@@ -718,41 +718,24 @@ func (c *recordImportPreviewChecker) loadVisibleLocalRecord(ctx context.Context,
 	return rec, true, nil
 }
 
-func (c *recordImportPreviewChecker) hierarchyAncestorDepth(ctx context.Context, recordID string, isTask bool) (int, error) {
-	cacheKey := recordID
-	if isTask {
-		cacheKey = "task:" + recordID
+func (c *recordImportPreviewChecker) hierarchyAncestorDepth(ctx context.Context, recordID string) (int, error) {
+	if depth, ok := c.parentDepths[recordID]; ok {
+		return depth, nil
 	}
-	if d, ok := c.parentDepths[cacheKey]; ok {
-		return d, nil
-	}
-	var query string
-	if isTask {
-		query = `WITH RECURSIVE ancestors(id, depth) AS (
-			SELECT $3::uuid, 0
-			UNION ALL
-			SELECT t.owner_id, ancestors.depth + 1
-			FROM ancestors
-			JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = ($1, $2, ancestors.id)
-			WHERE t.owner_id IS NOT NULL AND ancestors.depth < $4
-		)
-		SELECT COALESCE(max(depth), 0) FROM ancestors`
-	} else {
-		query = `WITH RECURSIVE ancestors(id, depth) AS (
-			SELECT $3::uuid, 0
-			UNION ALL
-			SELECT link.source_id, ancestors.depth + 1
-			FROM ancestors
-			JOIN record_links link ON (link.tenant_id, link.project_id, link.target_id) = ($1, $2, ancestors.id)
-			WHERE link.hierarchy AND ancestors.depth < $4
-		)
-		SELECT COALESCE(max(depth), 0) FROM ancestors`
-	}
+	const query = `WITH RECURSIVE ancestors(id, depth) AS (
+		SELECT $3::uuid, 0
+		UNION ALL
+		SELECT link.source_id, ancestors.depth + 1
+		FROM ancestors
+		JOIN record_links link ON (link.tenant_id, link.project_id, link.target_id) = ($1, $2, ancestors.id)
+		WHERE link.hierarchy AND ancestors.depth < $4
+	)
+	SELECT COALESCE(max(depth), 0) FROM ancestors`
 	var depth int
 	if err := c.tx.QueryRowContext(ctx, query, c.actor.TenantID, c.projectID, recordID, maxRecordHierarchyDepth+1).Scan(&depth); err != nil {
 		return 0, err
 	}
-	c.parentDepths[cacheKey] = depth
+	c.parentDepths[recordID] = depth
 	return depth, nil
 }
 
@@ -892,7 +875,7 @@ func checkImportRequiredFields(schema recordImportSchemaContext, merged map[stri
 		}
 		reportedField[fieldID] = true
 		target, ok := schema.byID[fieldID]
-		if !ok || target.Hidden {
+		if !ok {
 			if !reportedHidden {
 				reportedHidden = true
 				parsed.addError("", "required_field", "请填写所有必填字段")
@@ -1109,7 +1092,12 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 
 			parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 			if parsed.parentRowRef != 0 {
-				parentRowRefs[item.rowNumber] = parsed.parentRowRef
+				if !schema.kind.IsTask && selfHierarchyRel != nil && !access.admin {
+					// A parent created by an earlier row already exists when this row runs.
+					parsed.addErr(importColParent, recordHierarchyWriteForbidden())
+				} else {
+					parentRowRefs[item.rowNumber] = parsed.parentRowRef
+				}
 			}
 
 			var matchedHierarchyRel *Relation
@@ -1122,15 +1110,9 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 				if !visible {
 					parsed.addError(importColParent, "record_not_found", "工作项不存在或无法访问")
 				} else if schema.kind.IsTask {
-					parentDepth, err := checker.hierarchyAncestorDepth(ctx, parentRec.ID, true)
-					if err != nil {
-						return RecordImportPreviewResult{}, err
-					}
-					if parentDepth+1 > maxRecordHierarchyDepth {
-						parsed.addError(importColParent, "record_hierarchy_too_deep", "父子关系最多支持 10 层父子链接")
-					} else {
-						existingParentDepths[item.rowNumber] = parentDepth + 1
-					}
+					// Task ownership does not use the configured hierarchy limit.
+					// Count the known owner edge when checking this file's graph.
+					existingParentDepths[item.rowNumber] = 1
 				} else {
 					for i := range schema.hierarchyRelations {
 						if schema.hierarchyRelations[i].SourceTypeID == parentRec.TypeID {
@@ -1139,10 +1121,14 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 							break
 						}
 					}
-					if matchedHierarchyRel == nil {
+					capacity := recordLinkCapacity{targetKnown: true}
+					switch {
+					case matchedHierarchyRel == nil:
 						parsed.addError(importColParent, "invalid_hierarchy_parent_type", "父工作项类型不符合当前类型的层级关系配置")
-					} else {
-						parentDepth, err := checker.hierarchyAncestorDepth(ctx, parentRec.ID, false)
+					case !access.admin && !capacity.covers(*matchedHierarchyRel):
+						parsed.addErr(importColParent, recordHierarchyWriteForbidden())
+					default:
+						parentDepth, err := checker.hierarchyAncestorDepth(ctx, parentRec.ID)
 						if err != nil {
 							return RecordImportPreviewResult{}, err
 						}
@@ -1175,13 +1161,17 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 			// Validate intra-project relations.
 			rowRelCounts := make(map[string]int)
 			for _, link := range parsed.relations {
-				rowRelKey := link.Relation.ID + ":" + link.Direction
-				rowRelCounts[rowRelKey]++
-				if link.Direction == "forward" && link.Relation.SourceMax != nil && rowRelCounts[rowRelKey] > *link.Relation.SourceMax {
-					parsed.addError(link.ColumnID, "relation_limit", "此关系的关联数量已达到上限")
-					continue
+				relation := link.Relation
+				forward := link.Direction == "forward"
+				rowLimit, peerLimit := relation.TargetMax, relation.SourceMax
+				peerType, peerSide := relation.SourceTypeID, "source"
+				if forward {
+					rowLimit, peerLimit = relation.SourceMax, relation.TargetMax
+					peerType, peerSide = relation.TargetTypeID, "target"
 				}
-				if link.Direction == "reverse" && link.Relation.TargetMax != nil && rowRelCounts[rowRelKey] > *link.Relation.TargetMax {
+				rowRelKey := relation.ID + ":" + link.Direction
+				rowRelCounts[rowRelKey]++
+				if rowLimit != nil && rowRelCounts[rowRelKey] > *rowLimit {
 					parsed.addError(link.ColumnID, "relation_limit", "此关系的关联数量已达到上限")
 					continue
 				}
@@ -1193,43 +1183,29 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 					parsed.addError(link.ColumnID, "record_not_found", "工作项不存在或无法访问")
 					continue
 				}
-				if link.Direction == "forward" {
-					if peerRec.TypeID != link.Relation.TargetTypeID {
-						parsed.addError(link.ColumnID, "invalid_link_type", "工作项类型与关系定义不匹配")
-						continue
+				if peerRec.TypeID != peerType {
+					parsed.addError(link.ColumnID, "invalid_link_type", "工作项类型与关系定义不匹配")
+					continue
+				}
+				if forward && !checkRelationTargetFilterMatch(peerRec.Values, relation) {
+					parsed.addError(link.ColumnID, "invalid_link_category", "目标工作项的分类与关系定义不匹配")
+					continue
+				}
+				capacity := recordLinkCapacity{sourceKnown: forward, targetKnown: !forward}
+				if !access.admin && !capacity.covers(relation) {
+					parsed.addErr(link.ColumnID, recordLinkCapacityForbidden())
+					continue
+				}
+				if peerLimit != nil {
+					existing, err := checker.existingRelationCount(ctx, relation.ID, peerSide, peerRec.ID)
+					if err != nil {
+						return RecordImportPreviewResult{}, err
 					}
-					if !checkRelationTargetFilterMatch(peerRec.Values, link.Relation) {
-						parsed.addError(link.ColumnID, "invalid_link_category", "目标工作项的分类与关系定义不匹配")
-						continue
-					}
-					if link.Relation.TargetMax != nil {
-						existing, err := checker.existingRelationCount(ctx, link.Relation.ID, "target", peerRec.ID)
-						if err != nil {
-							return RecordImportPreviewResult{}, err
-						}
-						countKey := link.Relation.ID + ":target:" + peerRec.ID
-						if existing+batchPeerLinkCounts[countKey]+1 > *link.Relation.TargetMax {
-							parsed.addError(link.ColumnID, "relation_limit", "此关系的关联数量已达到上限")
-						} else {
-							pendingPeerCountKeys = append(pendingPeerCountKeys, countKey)
-						}
-					}
-				} else {
-					if peerRec.TypeID != link.Relation.SourceTypeID {
-						parsed.addError(link.ColumnID, "invalid_link_type", "工作项类型与关系定义不匹配")
-						continue
-					}
-					if link.Relation.SourceMax != nil {
-						existing, err := checker.existingRelationCount(ctx, link.Relation.ID, "source", peerRec.ID)
-						if err != nil {
-							return RecordImportPreviewResult{}, err
-						}
-						countKey := link.Relation.ID + ":source:" + peerRec.ID
-						if existing+batchPeerLinkCounts[countKey]+1 > *link.Relation.SourceMax {
-							parsed.addError(link.ColumnID, "relation_limit", "此关系的关联数量已达到上限")
-						} else {
-							pendingPeerCountKeys = append(pendingPeerCountKeys, countKey)
-						}
+					countKey := relation.ID + ":" + peerSide + ":" + peerRec.ID
+					if existing+batchPeerLinkCounts[countKey]+1 > *peerLimit {
+						parsed.addError(link.ColumnID, "relation_limit", "此关系的关联数量已达到上限")
+					} else {
+						pendingPeerCountKeys = append(pendingPeerCountKeys, countKey)
 					}
 				}
 			}
@@ -1256,7 +1232,7 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 			if matchedHierarchyRel != nil && !checkRelationTargetFilterMatch(mergedValues, *matchedHierarchyRel) {
 				parsed.addError(importColParent, "invalid_link_category", "目标工作项的分类与关系定义不匹配")
 			}
-			if parsed.parentRowRef != 0 && selfHierarchyRel != nil && !checkRelationTargetFilterMatch(mergedValues, *selfHierarchyRel) {
+			if parentRowRefs[item.rowNumber] != 0 && selfHierarchyRel != nil && !checkRelationTargetFilterMatch(mergedValues, *selfHierarchyRel) {
 				parsed.addError(importColParent, "invalid_link_category", "目标工作项的分类与关系定义不匹配")
 			}
 			for _, link := range parsed.relations {

@@ -114,12 +114,17 @@ func (schema recordImportSchemaContext) selfHierarchyRelation() *Relation {
 }
 
 func (schema *recordImportSchemaContext) addTarget(target recordImportTarget) {
+	// Header detection, explicit mappings and template output use the
+	// same readable index. Unreadable targets behave as missing.
+	if target.Hidden {
+		return
+	}
 	if _, exists := schema.byID[target.ID]; exists {
 		return
 	}
 	schema.targets = append(schema.targets, target)
 	schema.byID[target.ID] = target
-	if target.Name != "" && !target.Hidden {
+	if target.Name != "" {
 		schema.byName[target.Name] = append(schema.byName[target.Name], target)
 	}
 }
@@ -207,13 +212,16 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 	probe := Record{TypeID: typeID}
 	for _, fieldID := range orderedIDs {
 		field := fields[fieldID]
-		fieldCopy := field
 		readGrant := recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}
 		writeGrant := recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}
 		canRead, err := access.allowsField(ctx, probe, readGrant, access.writing)
 		if err != nil {
 			return recordImportSchemaContext{}, err
 		}
+		if !canRead {
+			continue
+		}
+		fieldCopy := field
 		target := recordImportTarget{
 			ID:        field.ID,
 			Name:      field.Name,
@@ -222,12 +230,6 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 			Required:  field.Required || formRequired[field.ID],
 			Options:   slices.Clone(field.Options),
 			Field:     &fieldCopy,
-		}
-		if !canRead {
-			target.Hidden = true
-			target.ForbiddenReason = "当前身份没有该字段的写权限"
-			schema.addTarget(target)
-			continue
 		}
 		switch field.Kind {
 		case formulaFieldKind:
@@ -274,9 +276,6 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 				Relation:          &relCopy,
 				RelationDirection: "forward",
 			}
-			if !target.Writable {
-				target.ForbiddenReason = "当前身份无权写入此关联列"
-			}
 			schema.addTarget(target)
 		}
 		if rel.TargetTypeID == typeID {
@@ -294,9 +293,6 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 				Hidden:            !canReadFilter || !peerReadable,
 				Relation:          &relCopy,
 				RelationDirection: "reverse",
-			}
-			if !target.Writable {
-				target.ForbiddenReason = "当前身份无权写入此关联列"
 			}
 			schema.addTarget(target)
 		}
@@ -434,13 +430,8 @@ func isBuiltinImportHeaderID(raw string) bool {
 
 func evaluateImportTargetColumn(col *RecordImportColumn, target recordImportTarget) {
 	col.Target = target.ID
-	if target.Hidden {
-		col.TargetName = ""
-		col.TargetKind = ""
-	} else {
-		col.TargetName = target.Name
-		col.TargetKind = target.FieldKind
-	}
+	col.TargetName = target.Name
+	col.TargetKind = target.FieldKind
 	if target.Category == "annotation" {
 		col.Target = ""
 		col.Ignored = true
@@ -632,7 +623,7 @@ func applyImportColumnLabelWarning(col *RecordImportColumn, schema recordImportS
 		return
 	}
 	target, exists := schema.byID[col.Target]
-	if !exists || target.Hidden || target.Name == "" {
+	if !exists || target.Name == "" {
 		return
 	}
 	if normalizeImportHeaderLabel(col.LabelHeader) != normalizeImportHeaderLabel(target.Name) {
@@ -646,7 +637,7 @@ func isDisplayNameHeaderRow(schema recordImportSchemaContext, columns []RecordIm
 	matchedCount := 0
 	for i, col := range columns {
 		target, exists := schema.byID[col.RawHeader]
-		if !exists || target.Hidden {
+		if !exists {
 			continue
 		}
 		knownCount++

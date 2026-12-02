@@ -222,7 +222,7 @@ func TestRecordImportHeaderMatching(t *testing.T) {
 	}
 	if cols[0].Status != "matched" || cols[1].Status != "matched" ||
 		cols[2].ErrorCode != "read_only_field" ||
-		cols[3].ErrorCode != "field_write_forbidden" || cols[3].TargetName != "" || cols[3].TargetKind != "" ||
+		cols[3].ErrorCode != "unknown_column" || cols[3].Target != "" || cols[3].TargetName != "" || cols[3].TargetKind != "" ||
 		!cols[4].Ignored || cols[4].Status != "ignored" {
 		t.Fatalf("unexpected ID header match results: %#v", cols)
 	}
@@ -312,7 +312,7 @@ func TestRecordImportDisplayNameHeaderRecognition(t *testing.T) {
 		[]string{"__title", "priority", "secret"},
 		[]string{"名称", "旧优先级名称", "任意名称"},
 	)
-	if mode != "id" || headerRows != 2 || cols[2].WarningCode != "" || cols[2].ErrorCode != "field_write_forbidden" {
+	if mode != "id" || headerRows != 2 || cols[2].WarningCode != "" || cols[2].ErrorCode != "unknown_column" {
 		t.Fatalf("hidden field must not leak or receive label warning: mode=%s headerRows=%d col2=%+v", mode, headerRows, cols[2])
 	}
 

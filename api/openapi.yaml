@@ -8653,7 +8653,7 @@ paths:
       operationId: createRecordImport
       tags: [Records]
       summary: Upload a CSV or XLSX file to create a work item batch import session
-      description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records for the specified creatable work item type without retaining the raw uploaded file. Matches headers by field ID (optional 2-row template header) or unique visible field name. Sessions expire after 7 days.
+      description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records for the specified creatable work item type without retaining the raw uploaded file. Matches headers by readable field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8730,7 +8730,7 @@ paths:
       operationId: updateRecordImportMapping
       tags: [Records]
       summary: Update column-to-field mappings or mark columns as ignored on a pending import session
-      description: Only editable by the initiator while the session has not been applied. Increments mappingRevision and invalidates any previous previewHash.
+      description: Only editable by the initiator while the session has not been applied. Increments mappingRevision and invalidates any previous previewHash. Unreadable and unknown mapping targets both produce unknown_column. Readable fields without a matching write grant produce field_write_forbidden.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8765,7 +8765,11 @@ paths:
       operationId: previewRecordImport
       tags: [Records]
       summary: Validate all rows of a pending import session without creating work items
-      description: Re-evaluates column write permissions against the current project configuration, validates all field types, parent references (#rowNumber cycles/depth/cascading errors and existing work item visibility), intra-project and cross-space relations, and shared CreateRecord rules. Returns previewHash when there are no column errors and at least one creatable row.
+      description: |
+        Re-evaluates column write permissions against the current configuration and validates field types, parent references, relations and shared CreateRecord rules.
+        Checking a relation limit on an existing endpoint requires complete authority for that endpoint.
+        Configured hierarchy parents, including file row references, require project administration. Task owner references use the same rules as task creation.
+        Returns previewHash when there are no column errors and at least one creatable row.
       security:
         - bearerAuth: []
         - memberSessionCookie: []

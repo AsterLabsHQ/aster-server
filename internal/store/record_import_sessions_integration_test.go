@@ -491,17 +491,17 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor2.MemberID, "editor")
 	must(t, err)
 
-	// 2. Write-forbidden & hidden columns must fail the column (never silently dropped) and never leak hidden field metadata.
+	// 2. A readable column reports a write denial. An unreadable target looks missing.
 	permCSV := "__title,write_locked,secret_field\n名称,审核意见,任意标题\n测试行,值1,值2\n"
 	permSess, err := repo.CreateRecordImport(ctx, editor, project.ID, store.CreateRecordImportInput{
 		TypeID: "bug", FileFormat: "csv", FileName: "perm.csv", Content: strings.NewReader(permCSV),
 	})
 	must(t, err)
 	if permSess.Columns[1].Status != "error" || permSess.Columns[1].ErrorCode != "field_write_forbidden" ||
-		permSess.Columns[2].Status != "error" || permSess.Columns[2].ErrorCode != "field_write_forbidden" {
-		t.Fatalf("expected field_write_forbidden on cols 1 and 2: %+v", permSess.Columns)
+		permSess.Columns[2].Status != "error" || permSess.Columns[2].ErrorCode != "unknown_column" {
+		t.Fatalf("expected a write denial on col 1 and an unknown target on col 2: %+v", permSess.Columns)
 	}
-	if permSess.Columns[2].TargetName != "" || permSess.Columns[2].TargetKind != "" || strings.Contains(permSess.Columns[2].ErrorMessage, "机密字段") {
+	if permSess.Columns[2].Target != "" || permSess.Columns[2].TargetName != "" || permSess.Columns[2].TargetKind != "" || strings.Contains(permSess.Columns[2].ErrorMessage, "机密字段") {
 		t.Fatalf("hidden field leaked metadata: %+v", permSess.Columns[2])
 	}
 	permPreview, err := repo.PreviewRecordImport(ctx, editor, project.ID, permSess.ID)
@@ -539,7 +539,8 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	const nonexistentID = "01961409-0ed9-720a-902a-999999999999"
 
-	// Rows 3/4 compare hidden vs nonexistent __parent; 5/6 __relation; 7/8 __cross_space; row 9 all visible.
+	// Rows 3/4 compare hidden and absent parents, rows 5/6 ordinary links, and rows 7/8 cross-space links.
+	// Row 9 has writable links. Row 10 needs complete hierarchy authority.
 	privacyCSV := strings.Join([]string{
 		"__title,__parent,__relation.relates_req,__cross_space.delivery",
 		"名称,父工作项,关联需求,跨空间交付",
@@ -549,7 +550,8 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 		"不存在关联,," + nonexistentID + ",",
 		"隐藏跨空间,,," + hiddenPeer.ID,
 		"不存在跨空间,,," + nonexistentID,
-		"全部可见," + visibleReq.ID + "," + visibleReq.ID + "," + visiblePeer.ID,
+		"可见关联和跨空间,," + visibleReq.ID + "," + visiblePeer.ID,
+		"可见父项," + visibleReq.ID + ",,",
 	}, "\n") + "\n"
 
 	privSess, err := repo.CreateRecordImport(ctx, editor, project.ID, store.CreateRecordImportInput{
@@ -558,12 +560,15 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	privPreview, err := repo.PreviewRecordImport(ctx, editor, project.ID, privSess.ID)
 	must(t, err)
-	if privPreview.CreatableRows != 1 || privPreview.ErrorRows != 6 {
+	if privPreview.CreatableRows != 1 || privPreview.ErrorRows != 7 {
 		t.Fatalf("unexpected privacy preview counts: %+v", privPreview)
 	}
 	rowErr := make(map[int]store.RecordImportRowError)
 	for _, e := range privPreview.RowErrors {
 		rowErr[e.RowNumber] = e
+	}
+	if rowErr[10].Column != "__parent" || rowErr[10].Code != "record_hierarchy_write_forbidden" {
+		t.Fatalf("visible parent needs complete hierarchy authority: %+v", rowErr[10])
 	}
 	for _, pair := range [][2]int{{3, 4}, {5, 6}, {7, 8}} {
 		a, b := rowErr[pair[0]], rowErr[pair[1]]
