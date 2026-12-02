@@ -1,0 +1,146 @@
+// Package authz defines the authority and operation vocabulary shared by
+// transport contracts and domain authorization.
+package authz
+
+import "slices"
+
+type SubjectKinds uint8
+
+const (
+	Member SubjectKinds = 1 << iota
+	Installation
+	Delegated
+	Process
+)
+
+func (kinds SubjectKinds) Names() []string {
+	var result []string
+	for _, kind := range []struct {
+		value SubjectKinds
+		name  string
+	}{
+		{Member, "member"},
+		{Installation, "installation"},
+		{Delegated, "delegated"},
+		{Process, "process"},
+	} {
+		if kinds&kind.value != 0 {
+			result = append(result, kind.name)
+		}
+	}
+	return result
+}
+
+type Denial string
+
+const (
+	Conceal Denial = "concealed"
+	Forbid  Denial = "forbidden"
+	Omit    Denial = "omitted"
+)
+
+type Permission struct {
+	Resource          string
+	Action            string
+	Parent            string
+	Subjects          SubjectKinds
+	InstallationScope string
+	Policy            string
+	Lifecycle         string
+	Denial            Denial
+	Execution         string
+}
+
+func (p Permission) ID() string { return p.Resource + "." + p.Action }
+
+func Permissions() []Permission {
+	return slices.Clone(permissions)
+}
+
+const (
+	workItemsRead      = "work_items:read"
+	workItemsWrite     = "work_items:write"
+	workItemsReadWrite = "work_items:read + work_items:write"
+	projectsRead       = "projects:read"
+	eventsRead         = "events:read"
+	eventsManage       = "events:manage"
+	humanOrApp         = Member | Installation
+)
+
+var permissions = []Permission{
+	{Resource: "tenant", Action: "read", Subjects: Member, Policy: "Active tenant membership", Lifecycle: "active", Denial: Conceal},
+	{Resource: "tenant", Action: "manage", Subjects: Member, Policy: "Direct tenant administrator", Lifecycle: "active", Denial: Forbid, Execution: "Recheck management facts before mutation"},
+	{Resource: "platform", Action: "manage", Subjects: Member, Policy: "Explicit platform administrator", Lifecycle: "active", Denial: Forbid},
+	{Resource: "application", Action: "manage", Parent: "tenant", Subjects: Member, Policy: "Tenant administrator and installation approval", Lifecycle: "active", Denial: Forbid, Execution: "Registration, approval, grant and uninstall each validate current state"},
+	{Resource: "space", Action: "read", Parent: "tenant", Subjects: Member, Policy: "Effective space membership including department grants", Lifecycle: "active", Denial: Conceal},
+	{Resource: "space", Action: "manage", Parent: "tenant", Subjects: Member, Policy: "Current effective space administrator", Lifecycle: "active", Denial: Forbid},
+	{Resource: "space_access_request", Action: "decide", Parent: "space", Subjects: Member, Policy: "Current eligible reviewer for the pending request", Lifecycle: "pending", Denial: Conceal, Execution: "Lock request and recheck role, state and revision"},
+	{Resource: "project", Action: "read", Parent: "space", Subjects: humanOrApp, InstallationScope: projectsRead, Policy: "Active project member or current installation grant", Lifecycle: "active", Denial: Conceal},
+	{Resource: "project", Action: "manage", Parent: "space", Subjects: Member, Policy: "Current project administrator or space administrator where expressly supported", Lifecycle: "active", Denial: Forbid},
+	{Resource: "project_definition", Action: "publish", Parent: "project", Subjects: Member, Policy: "Project configuration administrator, including authorized space administrator", Lifecycle: "draft", Denial: Forbid, Execution: "Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor"},
+	{Resource: "project_template", Action: "manage", Parent: "space", Subjects: Member, Policy: "Authorized template or space administrator", Lifecycle: "active or explicitly trashed", Denial: Forbid, Execution: "Preview and apply recheck source and target independently"},
+	{Resource: "permission_preview", Action: "explain", Parent: "project", Subjects: Member, Policy: "Direct project administrator", Lifecycle: "active", Denial: Forbid, Execution: "Explicit administrator preview of a specified member"},
+	{Resource: "configuration_audit", Action: "read", Parent: "project or space", Subjects: Member, Policy: "Current administrator of the applicable scope", Lifecycle: "current or retained history", Denial: Conceal},
+	{Resource: "work_item", Action: "read", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Project scope, current type and row audience", Lifecycle: "active, or explicitly archived for eligible members", Denial: Conceal},
+	{Resource: "work_item", Action: "create", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Current project write access, type create and writable initial fields", Lifecycle: "new", Denial: Forbid, Execution: "Validate proposed record and links. Replay uses current read and field policy"},
+	{Resource: "work_item", Action: "update", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Current read and write access, action and exact patch policy", Lifecycle: "active", Denial: Forbid, Execution: "Recheck locked record and evaluate the proposed state"},
+	{Resource: "work_item", Action: "batch_update", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Per-record read, update and batch permissions", Lifecycle: "active", Denial: Forbid, Execution: "Single commands retain their own checks when applied in bulk"},
+	{Resource: "work_item", Action: "transition", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Row is readable and actor may perform the current transition", Lifecycle: "active, current flow revision", Denial: Forbid, Execution: "Use live state, fixed workflow and proposed payload"},
+	{Resource: "work_item", Action: "delete", Parent: "project", Subjects: Member, Policy: "Explicit delete, readable record and project write intent", Lifecycle: "active or archived as supported", Denial: Conceal},
+	{Resource: "work_item", Action: "recover", Parent: "project", Subjects: Member, Policy: "Current visibility and explicit recover action", Lifecycle: "soft deleted", Denial: Conceal, Execution: "Identify and lock retained record before recovering"},
+	{Resource: "work_item", Action: "export", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Row read, export action and exportable field projection", Lifecycle: "active", Denial: Omit},
+	{Resource: "work_item_field", Action: "read", Parent: "work_item", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current, historical or pinned field policy with current group and role facts", Lifecycle: "current, retained or flow pinned", Denial: Omit},
+	{Resource: "work_item_field", Action: "write", Parent: "work_item", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Field is readable and field write policy permits this patch", Lifecycle: "current or flow pinned", Denial: Forbid, Execution: "Pinned field restrictions compose with current restrictions"},
+	{Resource: "work_item_link", Action: "read", Parent: "work_item on both ends", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Check both endpoints, definition and any authorized cross-scope path", Lifecycle: "active", Denial: Omit},
+	{Resource: "work_item_link", Action: "write", Parent: "work_item on both ends", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Authorized scope and exact endpoints under current relation rules", Lifecycle: "active", Denial: Forbid, Execution: "Apply relationship cardinality, cycle and locking rules"},
+	{Resource: "comment", Action: "read", Parent: "work_item", Subjects: Member, Policy: "Reader can read parent work item", Lifecycle: "not deleted", Denial: Omit},
+	{Resource: "comment", Action: "write", Parent: "work_item", Subjects: Member, Policy: "Current readable work item, project comment write access and authorship or applicable moderation", Lifecycle: "active", Denial: Forbid},
+	{Resource: "follower", Action: "write", Parent: "work_item", Subjects: Member, Policy: "Self, or authorized administrator acting for an eligible reader", Lifecycle: "active", Denial: Forbid},
+	{Resource: "work_item_history", Action: "read", Parent: "work_item", Subjects: Member, Policy: "Current readability of row, fields and related endpoints", Lifecycle: "retained", Denial: Omit},
+	{Resource: "work_item_attachment", Action: "download", Parent: "work_item_field", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Readable active row, readable field and actual file reference", Lifecycle: "mounted", Denial: Conceal},
+	{Resource: "node_attempt", Action: "read", Parent: "work_item", Subjects: Member, Policy: "Parent visibility plus node-specific restrictions for details", Lifecycle: "current or retained", Denial: Omit},
+	{Resource: "node_attempt", Action: "act", Parent: "work_item", Subjects: Member, Policy: "Current attempt, parent and transition access, node-specific claim", Lifecycle: "current active attempt", Denial: Forbid, Execution: "Preview without mutation, apply with round and action locked"},
+	{Resource: "node_attempt", Action: "assign", Parent: "work_item", Subjects: Member, Policy: "Node assignment or explicit delegation granted by current rules", Lifecycle: "current active attempt", Denial: Forbid},
+	{Resource: "record_plan", Action: "read", Parent: "work_item", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current visibility at each returned record and node", Lifecycle: "current plan or retained baseline", Denial: Omit},
+	{Resource: "record_plan_draft", Action: "read", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Parent read and projection of authorized rows", Lifecycle: "draft", Denial: Omit},
+	{Resource: "record_plan_draft", Action: "edit", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsReadWrite, Policy: "Project and record edit permission plus draft policy", Lifecycle: "draft", Denial: Forbid, Execution: "The declared scopes both apply. The baseline store save and reset checks are reviewed separately"},
+	{Resource: "record_plan_draft", Action: "preview", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsReadWrite, Policy: "Current draft read and edit access with proposed input", Lifecycle: "draft", Denial: Forbid, Execution: "Evaluate proposed changes without mutation"},
+	{Resource: "record_plan_draft", Action: "publish", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsReadWrite, Policy: "Draft publication can require ancestor policy and all affected endpoints", Lifecycle: "draft", Denial: Forbid, Execution: "Recheck complete operation authority and locked revision at apply"},
+	{Resource: "deliverable", Action: "read", Parent: "node_attempt", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current readable work item and deliverable endpoints, plus conclusion policy", Lifecycle: "current or retained", Denial: Omit},
+	{Resource: "deliverable", Action: "publish", Parent: "node_attempt", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Node, target and field or relation publication policy", Lifecycle: "current active attempt", Denial: Forbid},
+	{Resource: "review_element", Action: "change", Parent: "node_attempt", Subjects: Member, Policy: "Current node authority, eligible trim or add actions and child checks", Lifecycle: "current active attempt", Denial: Forbid},
+	{Resource: "review_issue", Action: "read", Parent: "node_attempt", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current and pinned node read plus issue and element visibility", Lifecycle: "current or retained", Denial: Omit},
+	{Resource: "review_issue", Action: "raise", Parent: "node_attempt", Subjects: Member, Policy: "Eligible reviewer for the parent and issue operation", Lifecycle: "current active attempt", Denial: Forbid},
+	{Resource: "project_view", Action: "read", Parent: "project", Subjects: Member, Policy: "Personal owner or shared scope with current effective access", Lifecycle: "active", Denial: Conceal},
+	{Resource: "project_view", Action: "edit", Parent: "project", Subjects: Member, Policy: "Owner or eligible shared view collaborator", Lifecycle: "active", Denial: Forbid, Execution: "Access management requires separate authority"},
+	{Resource: "panorama_view", Action: "read", Parent: "space", Subjects: Member, Policy: "View access and distinct current permissions on each source", Lifecycle: "active", Denial: Omit},
+	{Resource: "panorama_view", Action: "edit", Parent: "space", Subjects: Member, Policy: "Current container edit access and separate source operation authority", Lifecycle: "active", Denial: Forbid, Execution: "Save and remove validate source scope and current revision"},
+	{Resource: "metric_board", Action: "read", Parent: "project or space", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current eligible owner or public or restricted access. Installation reads require an authorized project board", Lifecycle: "active", Denial: Conceal},
+	{Resource: "metric_chart", Action: "read", Parent: "view, board or work item", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Read chart owner and authorized sources and fields", Lifecycle: "active", Denial: Omit},
+	{Resource: "metric_snapshot", Action: "read", Parent: "metric_chart", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current access and valid historical publication proof", Lifecycle: "retained", Denial: Conceal, Execution: "Public rendering is an audience boundary with separate publisher authority"},
+	{Resource: "work_time", Action: "write_own", Parent: "work_item", Subjects: Member, Policy: "Own entry, visible item and eligible time-tracking workflow", Lifecycle: "active", Denial: Forbid},
+	{Resource: "team_workload", Action: "read", Parent: "project", Subjects: Member, Policy: "Explicitly configured team workload access", Lifecycle: "active", Denial: Omit},
+	{Resource: "automation_rule", Action: "manage", Parent: "project", Subjects: Member, Policy: "Current direct project administrator", Lifecycle: "active", Denial: Forbid, Execution: "Management identity does not confer runtime installation authority"},
+	{Resource: "automation_run", Action: "execute", Parent: "automation_rule", Subjects: Process | Installation, InstallationScope: workItemsWrite, Policy: "Current installed actor and authorized command arguments", Lifecycle: "queued and eligible", Denial: Forbid, Execution: "Revalidate installation and project grant at execution"},
+	{Resource: "member_notification", Action: "read", Parent: "tenant", Subjects: Member, Policy: "Current recipient and retained content subject to current visibility", Lifecycle: "retained", Denial: Omit},
+	{Resource: "member_notification", Action: "acknowledge", Parent: "tenant", Subjects: Member, Policy: "Current recipient only", Lifecycle: "retained", Denial: Conceal},
+	{Resource: "notification_channel", Action: "manage", Parent: "space", Subjects: Member, Policy: "Current authorized space administrator", Lifecycle: "enabled or disabled", Denial: Forbid},
+	{Resource: "notification_channel", Action: "publish", Parent: "project", Subjects: Process, Policy: "Current publisher authority and project-public output boundary", Lifecycle: "pending or retryable", Denial: Omit, Execution: "Recompute projected public content before external delivery"},
+	{Resource: "event_subscription", Action: "manage", Parent: "project", Subjects: humanOrApp, InstallationScope: eventsManage, Policy: "Both tenant and direct project administrator roles, or the owning installation with a current grant", Lifecycle: "active grant generation", Denial: Conceal},
+	{Resource: "event_feed", Action: "read", Parent: "event_subscription", Subjects: humanOrApp, InstallationScope: eventsRead, Policy: "Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints", Lifecycle: "retention and grant generation", Denial: Omit},
+	{Resource: "webhook_delivery", Action: "send", Parent: "event_subscription", Subjects: Process, Policy: "Current subscription, audience, project grant and projected body", Lifecycle: "leased", Denial: Omit, Execution: "Reauthorize with the live projection before network send"},
+	{Resource: "webhook_delivery", Action: "replay", Parent: "event_subscription", Subjects: humanOrApp, InstallationScope: eventsManage, Policy: "Same administrator or current installation authority as subscription management and an eligible event", Lifecycle: "eligible recent failure", Denial: Conceal, Execution: "Refresh route and compare captured and current body"},
+	{Resource: "global_search", Action: "query", Parent: "project", Subjects: humanOrApp, InstallationScope: "projects:read or work_items:read", Policy: "Per-category scope and current row, field and container visibility before scoring, count and projection", Lifecycle: "active or eligible archived", Denial: Omit},
+	{Resource: "global_search", Action: "suggest", Parent: "project", Subjects: humanOrApp, InstallationScope: "projects:read or work_items:read", Policy: "Title-only projection under the same current visibility rules", Lifecycle: "active", Denial: Omit},
+	{Resource: "recent_item", Action: "read", Parent: "tenant", Subjects: Member, Policy: "Current user's recent items with live target access", Lifecycle: "retained and visible now", Denial: Omit},
+	{Resource: "recent_item", Action: "mark", Parent: "tenant", Subjects: Member, Policy: "Current member and current target access", Lifecycle: "active", Denial: Conceal, Execution: "Explicit member command records access"},
+	{Resource: "record_import", Action: "apply", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access and the session initiator", Lifecycle: "pending, or previously queued for exact replay", Denial: Conceal, Execution: "Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution"},
+	{Resource: "record_import", Action: "cancel", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access and the session initiator or direct project administrator", Lifecycle: "retained, while cancelable for mutation", Denial: Conceal, Execution: "Lock the session before cancellation"},
+	{Resource: "record_import", Action: "create", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access, work item type create permission and writable column policy", Lifecycle: "active project and enabled type", Denial: Forbid, Execution: "Store the originating member or installation"},
+	{Resource: "record_import", Action: "errors", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access and the session initiator or direct project administrator", Lifecycle: "retained", Denial: Conceal},
+	{Resource: "record_import", Action: "execute", Parent: "project", Subjects: humanOrApp | Process, InstallationScope: workItemsWrite, Policy: "Process claims an eligible queued session and reauthorizes its originating member or installation", Lifecycle: "queued or running", Denial: Forbid, Execution: "Recheck current project and installation grants and captured scopes for each batch. Create each row through the shared work item command"},
+	{Resource: "record_import", Action: "mapping", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access, the session initiator and current type create permission", Lifecycle: "pending and unqueued", Denial: Conceal, Execution: "Lock session and revalidate columns and mapping revision"},
+	{Resource: "record_import", Action: "preview", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access, the session initiator and current type create permission", Lifecycle: "pending and unqueued", Denial: Conceal, Execution: "Evaluate writable columns and authorized referenced work items"},
+	{Resource: "record_import", Action: "read", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access and the session initiator or direct project administrator", Lifecycle: "retained", Denial: Conceal},
+	{Resource: "record_import", Action: "template", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access, work item type create permission and writable column policy", Lifecycle: "active project and enabled type", Denial: Forbid, Execution: "Project only writable columns for the current identity"},
+}

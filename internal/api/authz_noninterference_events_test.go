@@ -1,0 +1,283 @@
+package api_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+)
+
+const authzEventVisibleType = "visible-item"
+const authzEventRestrictedType = "restricted-item"
+
+func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := nativeHTTPTestDB(t, ctx)
+	repo := store.New(db)
+	admin, project := newAuthzEventProject(t, repo, "Inbox noninterference", "project")
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+	requireAuthzEventSuccess(t, err)
+	credential, err := repo.IssueMemberAccessToken(ctx, viewer, viewer.MemberID,
+		store.IssueMemberAccessTokenInput{Name: "Inbox noninterference reader"})
+	requireAuthzEventSuccess(t, err)
+	probe := newAuthzEventHTTPProbe(t, repo, credential.Token)
+
+	notifyFollower := func(typeID, title string) store.Record {
+		t.Helper()
+		record := createAuthzEventRecord(t, repo, admin, project.ID, typeID, title)
+		requireAuthzEventSuccess(t, repo.SetRecordFollower(ctx, viewer, project.ID, record.ID, "", true))
+		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID,
+			store.CreateRecordCommentInput{Body: "Follower notification fixture"}, "")
+		requireAuthzEventSuccess(t, err)
+		return record
+	}
+	older := notifyFollower(authzEventVisibleType, "Older visible notice")
+	hidden := notifyFollower(authzEventRestrictedType, "Unavailable notice")
+	newer := notifyFollower(authzEventVisibleType, "Newer visible notice")
+	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fixTimes, err := db.ExecContext(ctx, `UPDATE member_notifications notice
+		SET created_at=$4::timestamptz + fixture.offset_seconds * interval '1 second',
+			latest_at=$4::timestamptz + fixture.offset_seconds * interval '1 second'
+		FROM member_follower_notifications follower
+		JOIN (VALUES ($5::uuid, 0), ($6::uuid, 1), ($7::uuid, 2)) AS fixture(record_id,offset_seconds)
+		ON follower.record_id=fixture.record_id
+		WHERE (follower.tenant_id,follower.project_id,follower.recipient_member_id)=($1,$2,$3)
+		AND (notice.tenant_id,notice.id)=(follower.tenant_id,follower.notification_id)`,
+		admin.TenantID, project.ID, viewer.MemberID, fixedTime, older.ID, hidden.ID, newer.ID)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, fixTimes, 3)
+	// A real notification was queued while the reader could see the source.
+	// Both worlds share the new definition and the same visible notifications.
+	draft, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+	requireAuthzEventSuccess(t, err)
+	for i := range draft.Configuration.Types {
+		if draft.Configuration.Types[i].ID == authzEventRestrictedType {
+			draft.Configuration.Types[i].Visibility = "participants"
+		}
+	}
+	draft, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
+	})
+	requireAuthzEventSuccess(t, err)
+	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+	})
+	requireAuthzEventSuccess(t, err)
+
+	var hiddenNotificationID string
+	err = db.QueryRowContext(ctx, `SELECT notification_id FROM member_follower_notifications
+		WHERE tenant_id=$1 AND project_id=$2 AND recipient_member_id=$3 AND record_id=$4`,
+		admin.TenantID, project.ID, viewer.MemberID, hidden.ID).Scan(&hiddenNotificationID)
+	requireAuthzEventSuccess(t, err)
+
+	listPath := "/open/v1/me/notifications?projectId=" + project.ID + "&kind=followed_work_item&unreadOnly=true&limit=1"
+	countPath := "/open/v1/me/notifications/unread-count?projectId=" + project.ID + "&kind=followed_work_item"
+	markPath := "/open/v1/me/notifications/" + hiddenNotificationID + ":read"
+	observe := func() (pages, unread, mark []testworld.Response) {
+		t.Helper()
+		pages = captureAuthzWorld(t, "paged personal inbox", testworld.Query{
+			Fetch: probe(http.MethodGet, listPath), Pagination: testworld.Pagination{CursorField: "nextCursor"},
+		}, http.StatusOK, 2)
+		unread = captureAuthzWorld(t, "personal unread count", testworld.Query{
+			Fetch: probe(http.MethodGet, countPath),
+		}, http.StatusOK, 1)
+		mark = captureAuthzWorld(t, "hidden personal read mark", testworld.Query{
+			Fetch: probe(http.MethodPost, markPath),
+		}, http.StatusNotFound, 1)
+		for i, record := range []store.Record{newer, older} {
+			var page store.MemberNotificationPage
+			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
+			if page.UnreadCount != 2 || len(page.Items) != 1 || page.Items[0].RecordID != record.ID ||
+				page.Items[0].EventType != "work_item.comment_created" || page.Items[0].Content == nil ||
+				(page.NextCursor != "") != (i == 0) {
+				t.Fatalf("unexpected inbox page %d: %+v", i, page)
+			}
+		}
+		var count struct {
+			UnreadCount int `json:"unreadCount"`
+		}
+		requireAuthzEventSuccess(t, json.Unmarshal(unread[0].Body, &count))
+		if count.UnreadCount != 2 {
+			t.Fatalf("unexpected unread count %d", count.UnreadCount)
+		}
+		var refusal struct {
+			Code string `json:"code"`
+		}
+		requireAuthzEventSuccess(t, json.Unmarshal(mark[0].Body, &refusal))
+		if refusal.Code != "member_notification_not_found" {
+			t.Fatalf("unexpected read-mark refusal %q", refusal.Code)
+		}
+		return pages, unread, mark
+	}
+	withHiddenPages, withHiddenUnread, withHiddenMark := observe()
+	var readAt sql.NullTime
+	err = db.QueryRowContext(ctx, `SELECT read_at FROM member_notifications
+		WHERE tenant_id=$1 AND id=$2`, admin.TenantID, hiddenNotificationID).Scan(&readAt)
+	requireAuthzEventSuccess(t, err)
+	if readAt.Valid {
+		t.Fatal("denied read mark changed the hidden notification")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	requireAuthzEventSuccess(t, err)
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM member_follower_notifications
+		WHERE tenant_id=$1 AND notification_id=$2`, admin.TenantID, hiddenNotificationID)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, result, 1)
+	result, err = tx.ExecContext(ctx, `DELETE FROM member_notifications
+		WHERE tenant_id=$1 AND id=$2`, admin.TenantID, hiddenNotificationID)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, result, 1)
+	requireAuthzEventSuccess(t, tx.Commit())
+	withoutHiddenPages, withoutHiddenUnread, withoutHiddenMark := observe()
+	requireAuthzEventSuccess(t, testworld.Equal(withHiddenPages, withoutHiddenPages))
+	requireAuthzEventSuccess(t, testworld.Equal(withHiddenUnread, withoutHiddenUnread))
+	requireAuthzEventSuccess(t, testworld.Equal(withHiddenMark, withoutHiddenMark))
+}
+
+func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := nativeHTTPTestDB(t, ctx)
+	repo := store.New(db)
+	admin, project := newAuthzEventProject(t, repo, "Event feed noninterference", "participants")
+	requireAuthzEventSuccess(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	scopes := []string{store.ApplicationScopeEventsRead, store.ApplicationScopeEventsManage}
+	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+		Name: "Event feed reader", Visibility: "private", Scopes: scopes,
+	})
+	requireAuthzEventSuccess(t, err)
+	credential, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	requireAuthzEventSuccess(t, err)
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, project.ID, "viewer")
+	requireAuthzEventSuccess(t, err)
+	token, err := repo.IssueApplicationToken(ctx, credential.ClientID, credential.ClientSecret, nil)
+	requireAuthzEventSuccess(t, err)
+	probe := newAuthzEventHTTPProbe(t, repo, token.AccessToken)
+
+	const createdEvent = "work_item.created"
+	sub, err := repo.CreateEventSubscription(ctx, admin, store.CreateEventSubscriptionInput{
+		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{createdEvent},
+	})
+	requireAuthzEventSuccess(t, err)
+	first := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "First visible event")
+	interleaved := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Expired unavailable event")
+	second := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Second visible event")
+	third := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Third visible event")
+	trailing := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Trailing unavailable event")
+	// Expiry handling must consider only the reader's event projection. The
+	// trailing invisible event also changes the final opaque cursor's anchor.
+	expiredResult, err := db.ExecContext(ctx, `UPDATE event_outbox SET occurred_at=occurred_at-interval '8 days'
+		WHERE tenant_id=$1 AND project_id=$2 AND event_type=$3 AND payload #>> '{resource,id}'=$4
+		AND NOT customer_visible`, admin.TenantID, project.ID, createdEvent, interleaved.ID)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, expiredResult, 1)
+	var trailingVisible bool
+	err = db.QueryRowContext(ctx, `SELECT customer_visible FROM event_outbox WHERE tenant_id=$1 AND project_id=$2
+		AND event_type=$3 AND payload #>> '{resource,id}'=$4`,
+		admin.TenantID, project.ID, createdEvent, trailing.ID).Scan(&trailingVisible)
+	requireAuthzEventSuccess(t, err)
+	if trailingVisible {
+		t.Fatal("trailing event was not private at emission")
+	}
+
+	feedPath := "/open/v1/subscriptions/" + sub.ID + "/events?limit=1"
+	query := testworld.Query{
+		Fetch:         probe(http.MethodGet, feedPath),
+		InitialCursor: sub.StartCursor,
+		Pagination:    testworld.Pagination{CursorField: "nextCursor", MoreField: "hasMore", Opaque: true},
+	}
+	observe := func() []testworld.Response {
+		t.Helper()
+		want := []store.Record{first, second, third}
+		pages := captureAuthzWorld(t, "application event feed and terminal poll", query, http.StatusOK, len(want)+1)
+		for i, record := range want {
+			var page store.EventFeedPage
+			requireAuthzEventSuccess(t, json.Unmarshal(pages[i].Body, &page))
+			if page.HasMore != (i < len(want)-1) || len(page.Items) != 1 || page.Items[0].Resource.ID != record.ID ||
+				page.Items[0].Type != createdEvent || page.Items[0].ProjectID != project.ID || page.NextCursor == "" {
+				t.Fatalf("unexpected event page %d: %+v", i, page)
+			}
+		}
+		var terminal store.EventFeedPage
+		requireAuthzEventSuccess(t, json.Unmarshal(pages[len(want)].Body, &terminal))
+		if terminal.HasMore || len(terminal.Items) != 0 || terminal.NextCursor == "" {
+			t.Fatalf("unexpected terminal event poll: %+v", terminal)
+		}
+		return pages
+	}
+	withHidden := observe()
+	// The native events came from a real write. Remove precisely the two
+	// hidden outbox inputs while leaving subscribed visible events, privileges,
+	// the token and its enrollment cursor unchanged.
+	result, err := db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2
+		AND event_type=$3 AND payload #>> '{resource,id}' IN ($4,$5) AND NOT customer_visible`,
+		admin.TenantID, project.ID, createdEvent, interleaved.ID, trailing.ID)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, result, 2)
+	requireAuthzEventSuccess(t, testworld.Equal(withHidden, observe()))
+}
+
+func newAuthzEventProject(t *testing.T, repo *store.Store, name, restrictedVisibility string) (store.Principal, store.Project) {
+	t.Helper()
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(t.Context(), admin, name)
+	requireAuthzEventSuccess(t, err)
+	project, err := createDefinedProject(t.Context(), repo, admin, store.CreateProjectInput{
+		Name: name, SpaceID: space.ID,
+	}, store.ProjectDefinition{Types: []store.ProjectWorkItemType{
+		{ID: authzEventVisibleType, Key: authzEventVisibleType, Name: "Visible work item"},
+		{ID: authzEventRestrictedType, Key: authzEventRestrictedType, Name: "Restricted work item", Visibility: restrictedVisibility},
+	}})
+	requireAuthzEventSuccess(t, err)
+	return admin, project
+}
+
+func createAuthzEventRecord(t *testing.T, repo *store.Store, actor store.Principal, projectID, typeID, title string) store.Record {
+	t.Helper()
+	item, err := repo.CreateRecord(t.Context(), actor, projectID, store.CreateRecordInput{TypeID: typeID, Title: title}, "")
+	requireAuthzEventSuccess(t, err)
+	return item
+}
+
+func newAuthzEventHTTPProbe(t *testing.T, repo *store.Store, token string) func(string, string) testworld.Fetch {
+	t.Helper()
+	handler := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
+	requireAuthzEventSuccess(t, api.Register(handler, repo, api.Config{}))
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	h := configurationHTTP{t: t, ctx: t.Context(), server: server}
+	return func(method, path string) testworld.Fetch {
+		return authzWorldFetch(h, method, "Bearer "+token, func(cursor string) (string, any) {
+			if cursor == "" {
+				return path, nil
+			}
+			return path + "&cursor=" + url.QueryEscape(cursor), nil
+		})
+	}
+}
+
+func requireAuthzEventSuccess(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireAuthzEventRows(t *testing.T, result sql.Result, expected int64) {
+	t.Helper()
+	rows, err := result.RowsAffected()
+	requireAuthzEventSuccess(t, err)
+	if rows != expected {
+		t.Fatalf("fixture changed %d rows, want %d", rows, expected)
+	}
+}

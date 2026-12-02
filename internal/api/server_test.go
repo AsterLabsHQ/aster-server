@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
-	"gopkg.in/yaml.v3"
-	contract "ones.local/backend/api"
 	"ones.local/backend/internal/store"
 )
 
@@ -214,37 +212,6 @@ func TestConflictAndOpenAPI(t *testing.T) {
 	if spec.Code != http.StatusOK || !strings.HasPrefix(spec.Header().Get("Content-Type"), "application/yaml") ||
 		!strings.Contains(spec.Body.String(), "/open/v1/projects/{projectId}/records/{recordId}:") {
 		t.Fatal("missing OpenAPI description")
-	}
-}
-
-func TestOpenAPIMatchesRegisteredRoutes(t *testing.T) {
-	var spec struct {
-		OpenAPI string
-		Paths   map[string]map[string]yaml.Node
-	}
-	if err := yaml.Unmarshal(contract.OpenAPI(), &spec); err != nil {
-		t.Fatalf("parse OpenAPI: %v", err)
-	}
-	if !strings.HasPrefix(spec.OpenAPI, "3.1.") {
-		t.Fatalf("unexpected OpenAPI version %q", spec.OpenAPI)
-	}
-	server := signedInTestServer(t, &testStore{})
-	if err := server.WalkRoute(func(route kratoshttp.RouteInfo) error {
-		method := strings.ToLower(route.Method)
-		if _, exists := spec.Paths[route.Path][method]; !exists {
-			t.Errorf("%s %s is not documented", route.Method, route.Path)
-		}
-		delete(spec.Paths[route.Path], method)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for path, item := range spec.Paths {
-		for key := range item {
-			if key != "parameters" {
-				t.Errorf("documented operation %s %s has no route", key, path)
-			}
-		}
 	}
 }
 

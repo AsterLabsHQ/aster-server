@@ -1,0 +1,517 @@
+# Authorization catalog
+
+Generated from the backend catalogs with `go generate ./internal/api`.
+
+HTTP credentials control entry to the handler. Domain policies control which objects, fields and operations are available. The permission points below describe decisions at the domain boundary. Equal HTTP credentials do not imply equal object access.
+
+## Permission points
+
+| Resource | Action | Parent | Subjects | Installation scope | Default policy | Lifecycle | Denial | Preview, apply and replay |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| application | manage | tenant | member | — | Tenant administrator and installation approval | active | forbidden | Registration, approval, grant and uninstall each validate current state |
+| automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
+| automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution |
+| comment | read | work_item | member | — | Reader can read parent work item | not deleted | omitted | — |
+| comment | write | work_item | member | — | Current readable work item, project comment write access and authorship or applicable moderation | active | forbidden | — |
+| configuration_audit | read | project or space | member | — | Current administrator of the applicable scope | current or retained history | concealed | — |
+| deliverable | publish | node_attempt | member, installation | work_items:write | Node, target and field or relation publication policy | current active attempt | forbidden | — |
+| deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
+| event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
+| event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
+| follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
+| global_search | query | project | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
+| global_search | suggest | project | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
+| member_notification | acknowledge | tenant | member | — | Current recipient only | retained | concealed | — |
+| member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
+| metric_board | read | project or space | member, installation | work_items:read | Current eligible owner or public or restricted access. Installation reads require an authorized project board | active | concealed | — |
+| metric_chart | read | view, board or work item | member, installation | work_items:read | Read chart owner and authorized sources and fields | active | omitted | — |
+| metric_snapshot | read | metric_chart | member, installation | work_items:read | Current access and valid historical publication proof | retained | concealed | Public rendering is an audience boundary with separate publisher authority |
+| node_attempt | act | work_item | member | — | Current attempt, parent and transition access, node-specific claim | current active attempt | forbidden | Preview without mutation, apply with round and action locked |
+| node_attempt | assign | work_item | member | — | Node assignment or explicit delegation granted by current rules | current active attempt | forbidden | — |
+| node_attempt | read | work_item | member | — | Parent visibility plus node-specific restrictions for details | current or retained | omitted | — |
+| notification_channel | manage | space | member | — | Current authorized space administrator | enabled or disabled | forbidden | — |
+| notification_channel | publish | project | process | — | Current publisher authority and project-public output boundary | pending or retryable | omitted | Recompute projected public content before external delivery |
+| panorama_view | edit | space | member | — | Current container edit access and separate source operation authority | active | forbidden | Save and remove validate source scope and current revision |
+| panorama_view | read | space | member | — | View access and distinct current permissions on each source | active | omitted | — |
+| permission_preview | explain | project | member | — | Direct project administrator | active | forbidden | Explicit administrator preview of a specified member |
+| platform | manage | — | member | — | Explicit platform administrator | active | forbidden | — |
+| project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
+| project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
+| project_definition | publish | project | member | — | Project configuration administrator, including authorized space administrator | draft | forbidden | Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor |
+| project_template | manage | space | member | — | Authorized template or space administrator | active or explicitly trashed | forbidden | Preview and apply recheck source and target independently |
+| project_view | edit | project | member | — | Owner or eligible shared view collaborator | active | forbidden | Access management requires separate authority |
+| project_view | read | project | member | — | Personal owner or shared scope with current effective access | active | concealed | — |
+| recent_item | mark | tenant | member | — | Current member and current target access | active | concealed | Explicit member command records access |
+| recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
+| record_import | apply | project | member, installation | work_items:write | Project write access and the session initiator | pending, or previously queued for exact replay | concealed | Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution |
+| record_import | cancel | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained, while cancelable for mutation | concealed | Lock the session before cancellation |
+| record_import | create | project | member, installation | work_items:write | Project write access, work item type create permission and writable column policy | active project and enabled type | forbidden | Store the originating member or installation |
+| record_import | errors | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained | concealed | — |
+| record_import | execute | project | member, installation, process | work_items:write | Process claims an eligible queued session and reauthorizes its originating member or installation | queued or running | forbidden | Recheck current project and installation grants and captured scopes for each batch. Create each row through the shared work item command |
+| record_import | mapping | project | member, installation | work_items:write | Project write access, the session initiator and current type create permission | pending and unqueued | concealed | Lock session and revalidate columns and mapping revision |
+| record_import | preview | project | member, installation | work_items:write | Project write access, the session initiator and current type create permission | pending and unqueued | concealed | Evaluate writable columns and authorized referenced work items |
+| record_import | read | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained | concealed | — |
+| record_import | template | project | member, installation | work_items:write | Project write access, work item type create permission and writable column policy | active project and enabled type | forbidden | Project only writable columns for the current identity |
+| record_plan | read | work_item | member, installation | work_items:read | Current visibility at each returned record and node | current plan or retained baseline | omitted | — |
+| record_plan_draft | edit | record_plan | member, installation | work_items:read + work_items:write | Project and record edit permission plus draft policy | draft | forbidden | The declared scopes both apply. The baseline store save and reset checks are reviewed separately |
+| record_plan_draft | preview | record_plan | member, installation | work_items:read + work_items:write | Current draft read and edit access with proposed input | draft | forbidden | Evaluate proposed changes without mutation |
+| record_plan_draft | publish | record_plan | member, installation | work_items:read + work_items:write | Draft publication can require ancestor policy and all affected endpoints | draft | forbidden | Recheck complete operation authority and locked revision at apply |
+| record_plan_draft | read | record_plan | member, installation | work_items:read | Parent read and projection of authorized rows | draft | omitted | — |
+| review_element | change | node_attempt | member | — | Current node authority, eligible trim or add actions and child checks | current active attempt | forbidden | — |
+| review_issue | raise | node_attempt | member | — | Eligible reviewer for the parent and issue operation | current active attempt | forbidden | — |
+| review_issue | read | node_attempt | member, installation | work_items:read | Current and pinned node read plus issue and element visibility | current or retained | omitted | — |
+| space | manage | tenant | member | — | Current effective space administrator | active | forbidden | — |
+| space | read | tenant | member | — | Effective space membership including department grants | active | concealed | — |
+| space_access_request | decide | space | member | — | Current eligible reviewer for the pending request | pending | concealed | Lock request and recheck role, state and revision |
+| team_workload | read | project | member | — | Explicitly configured team workload access | active | omitted | — |
+| tenant | manage | — | member | — | Direct tenant administrator | active | forbidden | Recheck management facts before mutation |
+| tenant | read | — | member | — | Active tenant membership | active | concealed | — |
+| webhook_delivery | replay | event_subscription | member, installation | events:manage | Same administrator or current installation authority as subscription management and an eligible event | eligible recent failure | concealed | Refresh route and compare captured and current body |
+| webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
+| work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
+| work_item | create | project | member, installation | work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
+| work_item | delete | project | member | — | Explicit delete, readable record and project write intent | active or archived as supported | concealed | — |
+| work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
+| work_item | read | project | member, installation | work_items:read | Project scope, current type and row audience | active, or explicitly archived for eligible members | concealed | — |
+| work_item | recover | project | member | — | Current visibility and explicit recover action | soft deleted | concealed | Identify and lock retained record before recovering |
+| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload |
+| work_item | update | project | member, installation | work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
+| work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
+| work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
+| work_item_field | write | work_item | member, installation | work_items:write | Field is readable and field write policy permits this patch | current or flow pinned | forbidden | Pinned field restrictions compose with current restrictions |
+| work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
+| work_item_link | read | work_item on both ends | member, installation | work_items:read | Check both endpoints, definition and any authorized cross-scope path | active | omitted | — |
+| work_item_link | write | work_item on both ends | member, installation | work_items:write | Authorized scope and exact endpoints under current relation rules | active | forbidden | Apply relationship cardinality, cycle and locking rules |
+| work_time | write_own | work_item | member | — | Own entry, visible item and eligible time-tracking workflow | active | forbidden | — |
+
+## HTTP entries
+
+| Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
+| --- | --- | --- | --- | --- |
+| GET | `/healthz` | public | anonymous | — |
+| POST | `/oauth/token` | credential-exchange | installation-secret | — |
+| GET | `/open/v1/application-installations` | member-only | member-session, member-token | — |
+| POST | `/open/v1/application-installations` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/application-installations/{installationId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/application-installations/{installationId}/projects` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/application-installations/{installationId}/projects/{projectId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/application-installations/{installationId}/projects/{projectId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/application-installations/{installationId}:rotate-secret` | member-only | member-session, member-token | — |
+| GET | `/open/v1/applications` | member-only | member-session, member-token | — |
+| POST | `/open/v1/applications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/auth/methods` | public | anonymous | — |
+| POST | `/open/v1/auth/oidc/backchannel-logout` | credential-exchange | oidc-logout-token | — |
+| GET | `/open/v1/auth/oidc/callback` | credential-exchange | oidc-browser-exchange | — |
+| GET | `/open/v1/auth/oidc/start` | public | anonymous | — |
+| POST | `/open/v1/auth/password-setup:complete` | credential-exchange | password-setup-token | — |
+| POST | `/open/v1/auth/password-setup:inspect` | credential-exchange | password-setup-token | — |
+| DELETE | `/open/v1/auth/session` | session-optional | anonymous, member-session | — |
+| GET | `/open/v1/auth/session` | session-only | member-session | — |
+| POST | `/open/v1/auth/session` | credential-exchange | password | — |
+| POST | `/open/v1/cross-project-plan-schedules:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/cross-project-plan-schedules:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/cross-project-plan-schedules:undo` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/event-types` | installation | member-session, member-token, installation-token | none |
+| GET | `/open/v1/holiday-calendars` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me` | installation | member-session, member-token, installation-token | none |
+| GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/notifications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/notifications/unread-count` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/notifications/{notificationId}/metric-digest` | member-only | member-session, member-token | — |
+| POST | `/open/v1/me/notifications/{notificationId}:read` | member-only | member-session, member-token | — |
+| POST | `/open/v1/me/notifications:mark-all-read` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/me/password` | session-only | member-session | — |
+| GET | `/open/v1/me/recent-items` | member-only | member-session, member-token | — |
+| POST | `/open/v1/me/recent-items` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-boards/{boardId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-boards/{boardId}/access` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/metric-boards/{boardId}/access` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-boards/{boardId}/charts` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/metric-boards/{boardId}/charts` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-boards/{boardId}/charts/recycle-bin` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/metric-boards/{boardId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-boards/{boardId}/charts/{chartId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/metric-boards/{boardId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:query` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/metric-boards/{boardId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/metric-chart-snapshots/{snapshotId}` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/metric-chart-snapshots:history` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/metric-chart-snapshots:refresh` | member-only | member-session, member-token | — |
+| POST | `/open/v1/metric-charts:export` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/my-work` | member-only | member-session, member-token | — |
+| GET | `/open/v1/my-work/time-entries` | member-only | member-session, member-token | — |
+| GET | `/open/v1/openapi.yaml` | public | anonymous | — |
+| GET | `/open/v1/panorama-views` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/panorama-views/{viewId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/panorama-views/{viewId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/panorama-views/{viewId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/panorama-views/{viewId}/access` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/panorama-views/{viewId}/access` | member-only | member-session, member-token | — |
+| GET | `/open/v1/panorama-views/{viewId}/charts` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/panorama-views/{viewId}/charts` | member-only | member-session, member-token | — |
+| GET | `/open/v1/panorama-views/{viewId}/charts/recycle-bin` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/panorama-views/{viewId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/panorama-views/{viewId}/charts/{chartId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/panorama-views/{viewId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/panorama-views/{viewId}/charts/{chartId}:query` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/panorama-views/{viewId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views/{viewId}/metrics:drilldown` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views/{viewId}/metrics:query` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/panorama-views/{viewId}/records` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views/{viewId}/records:query` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/panorama-views/{viewId}/workload-navigation` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/panorama-views/{viewId}/workload-pin` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/panorama-views/{viewId}/workload-pin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/panorama-views/{viewId}/workload-timeline:query` | member-only | member-session, member-token | — |
+| GET | `/open/v1/planning-teams` | member-only | member-session, member-token | — |
+| POST | `/open/v1/planning-teams` | member-only | member-session, member-token | — |
+| GET | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects` | installation | member-session, member-token, installation-token | projects:read |
+| POST | `/open/v1/projects` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/recycle-bin/{projectId}:restore` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/attachments` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/automation-executors` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/automation-rules/{ruleId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/automation-templates` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/automation-templates/{presetId}:activate` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/business-lines` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/configuration` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/configuration` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/configuration-audit` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/configuration-audit/{eventId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/cross-project-date-rule-bindings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/cross-project-date-rule-bindings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/cross-space-field-bindings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/cross-space-field-bindings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/definition-draft` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/definition-draft` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/definition-draft:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/definition-draft:publish` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/definition-draft:simulate` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/definition-releases` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/definition-releases:compare` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/lifecycle` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/links` | installation | member-session, member-token, installation-token | work_items:write |
+| DELETE | `/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/links/{relationId}:replace` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/member-candidates` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/members` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/metric-boards` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/metric-boards` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/metric-boards/recycle-bin` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/notification-channels` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/permission-groups` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/permissions:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/plan-baselines:batch-create` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-import-template` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-imports` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/record-imports/{importId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/record-imports/{importId}/errors` | installation | member-session, member-token, installation-token | work_items:write |
+| PUT | `/open/v1/projects/{projectId}/record-imports/{importId}/mapping` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-imports/{importId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-imports/{importId}:cancel` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-imports/{importId}:preview` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/record-recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-schema` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/record-types/{typeId}/create-form` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/archived` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-lifecycle:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-lifecycle:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-node-action:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-node-action:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-transition:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-transition:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-update:apply` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/batch-update:preview` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/workflow-migrations:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/workflow-migrations:preview` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/charts` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/comments` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/comments` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links` | installation | member-session, member-token, installation-token | work_items:write |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/detail-form` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/followers` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/history` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/link-candidates` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/links` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/links` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/node-flow` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:add` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan` | installation | member-session, member-token, installation-token | work_items:write |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules` | installation | member-session, member-token, installation-token | work_items:read |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies` | installation | member-session, member-token, installation-token | work_items:read |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies` | installation | member-session, member-token, installation-token | work_items:write |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft` | installation | member-session, member-token, installation-token | work_items:read |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/rollups` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule` | installation | member-session, member-token, installation-token | work_items:write |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/time-entries` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/time-entries` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records:query` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/task-templates` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/template-capture-preview` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/view-recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/views` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/views/{viewId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views/{viewId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/views/{viewId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views/{viewId}/access` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/views/{viewId}/access` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views/{viewId}/charts` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/charts` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/projects/{projectId}/views/{viewId}/fixed-membership` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/work-item-type-reuses` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/work-item-type-reuses` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:detach` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/workload-source-options` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/workspace` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/records:query` | installation | member-session, member-token, installation-token | work_items:read |
+| POST | `/open/v1/search` | installation | member-session, member-token, installation-token | work_items:read or projects:read |
+| GET | `/open/v1/search:suggest` | installation | member-session, member-token, installation-token | work_items:read or projects:read |
+| GET | `/open/v1/spaces` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/recycle-bin/{spaceId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/access-requests` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/access-requests` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/access-requests/{requestId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/audit` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/audit/{eventId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/business-lines` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/business-lines` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/cross-space-relations` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/cross-space-relations` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/flows` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/nodes` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-grant` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-rules` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/grant` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-grant` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-rules` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/rule` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/lifecycle` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/member-candidates` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/members` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/spaces/{spaceId}/members/{memberId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/members/{memberId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/metric-boards` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/metric-boards` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/metric-boards/recycle-bin` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/notification-channels` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/notification-channels` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/spaces/{spaceId}/notification-channels/{channelId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/notification-channels/{channelId}` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/spaces/{spaceId}/notification-channels/{channelId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/panorama-view-recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/panorama-view-recycle-bin/{viewId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/permission-groups` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/settings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/settings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/system-user-group-departments` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/system-user-group-departments` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/user-group-departments` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/user-groups` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/user-groups` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/user-groups/{groupId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/spaces/{spaceId}/user-groups/{groupId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/workload-navigation` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/workload-timeline:query` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/workload-view-pins` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}:recycle` | member-only | member-session, member-token | — |
+| GET | `/open/v1/subscriptions` | installation | member-session, member-token, installation-token | events:manage |
+| POST | `/open/v1/subscriptions` | installation | member-session, member-token, installation-token | events:manage |
+| DELETE | `/open/v1/subscriptions/{subscriptionId}` | installation | member-session, member-token, installation-token | events:manage |
+| GET | `/open/v1/subscriptions/{subscriptionId}/checkpoint` | installation | member-session, member-token, installation-token | events:read |
+| GET | `/open/v1/subscriptions/{subscriptionId}/deliveries` | installation | member-session, member-token, installation-token | events:manage |
+| POST | `/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver` | installation | member-session, member-token, installation-token | events:manage |
+| GET | `/open/v1/subscriptions/{subscriptionId}/events` | installation | member-session, member-token, installation-token | events:read |
+| POST | `/open/v1/subscriptions/{subscriptionId}:verify` | installation | member-session, member-token, installation-token | events:manage |
+| GET | `/open/v1/templates` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/drafts` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/recycle-bin` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/recycle-bin/{templateId}:restore` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/templates/{templateId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/{templateId}/draft` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/templates/{templateId}/draft` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/draft:import-template` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/draft:preview-template-import` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/draft:publish` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/draft:simulate` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/draft:validate` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/{templateId}/releases` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/{templateId}/releases/{revision}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/templates/{templateId}/upgrade-projects` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/upgrade-projects:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/templates/{templateId}/upgrade-projects:preview` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/members/{memberId}/access-tokens` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/members/{memberId}/access-tokens` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/active` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/login` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/members/{memberId}/password-setup` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/members/{memberId}/profile` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/work-calendar:preview` | member-only | member-session, member-token | — |
+
+## Workers and operators
+
+| Command | Entry class | Trust boundary |
+| --- | --- | --- |
+| `ones bench-fast` | benchmark | Explicit benchmark database guard. Seeds S-scale fixtures and runs a short comparison. |
+| `ones bench-run` | benchmark | Explicit benchmark database guard. Reads fixture identities and optionally starts a local API. |
+| `ones bench-seed` | benchmark | Explicit benchmark database guard. Replaces seeded benchmark content. |
+| `ones bench-write` | benchmark | Explicit benchmark database guard. Runs benchmark writes and fixture workers. |
+| `ones bind-member-oidc` | operator | Operator database write authority. Binds a known member to a validated issuer and subject. |
+| `ones create-tenant` | operator | Operator database write authority. Bootstraps an administrator credential. |
+| `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones grant-platform-admin` | operator | Operator database write authority. Grants platform administrator status. |
+| `ones grant-tenant-admin` | operator | Operator database write authority. Grants tenant administrator status. |
+| `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
+| `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
+| `ones issue-password-setup` | operator | Operator database write authority. Issues a member password setup credential. |
+| `ones migrate` | operator | Database migration role with authority to own the application schema. |
+| `ones project-events` | worker | Runtime database role and Kafka consume authority over the configured internal topic. |
+| `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
+| `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
+| `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
+| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades and type reuse from queue coordinates. |
+| `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
+| `ones seed-demo` | operator | Development database owner or equivalent write role. |
+| `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |
+
+### Workflow tasks
+
+`ones run-workflow-jobs` and `ones serve` with inline workflow jobs enabled use the same launcher.
+
+| Worker | Trust boundary |
+| --- | --- |
+| `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
+| `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
+| `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |
+| `RunNextRecordImport` | Recheck the originating member or installation, captured application scopes and current project grants for every batch |
+| `RunNextWorkItemTypeReuse` | Retry pending reuse under current source, target and approval state |
