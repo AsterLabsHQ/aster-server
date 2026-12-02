@@ -72,7 +72,7 @@ func (s *recordPlanBaselineHTTPStore) BatchCreateRecordPlanBaselines(_ context.C
 
 func (s *recordPlanBaselineHTTPStore) PublishRecordPlanDraft(_ context.Context, _ store.Principal, _, _ string, input store.PublishRecordPlanDraftInput) (store.RecordPlanDraftPublishResult, error) {
 	s.published = input
-	return store.RecordPlanDraftPublishResult{Revision: 2}, nil
+	return store.RecordPlanDraftPublishResult{Revision: store.RecordPlanDraftRevision(strings.Repeat("b", 64))}, nil
 }
 
 func (s *recordPlanBaselineHTTPStore) CompareRecordPlanBaselines(_ context.Context, _ store.Principal, _, recordID string, input store.CompareRecordPlanBaselinesInput) (store.RecordPlanBaselineCompareResult, error) {
@@ -95,6 +95,7 @@ func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
 	repo := &recordPlanBaselineHTTPStore{}
 	server := signedInTestServer(t, repo)
 	base := "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/baselines"
+	draftRevision := strings.Repeat("c", 64)
 
 	// Invalid payloads rejected.
 	for _, tc := range []struct{ method, path, body string }{
@@ -106,7 +107,7 @@ func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
 		{http.MethodPost, "/open/v1/projects/project/plan-baselines:batch-create", `{"recordIds":[],"name":"V1"}`},
 		{http.MethodPost, "/open/v1/projects/project/plan-baselines:batch-create", `{"recordIds":["bad-id"],"name":"V1"}`},
 		{http.MethodPost, "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/draft:publish",
-			`{"revision":1,"previewHash":"` + strings.Repeat("a", 64) + `","createBaseline":{"description":"missing name"}}`},
+			`{"revision":"` + draftRevision + `","previewHash":"` + strings.Repeat("a", 64) + `","createBaseline":{"description":"missing name"}}`},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -162,11 +163,12 @@ func TestRecordPlanBaselineTransportAndValidation(t *testing.T) {
 	}
 
 	pubReq := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/records/"+httpTestRecordID+"/plan/draft:publish",
-		strings.NewReader(`{"revision":1,"previewHash":"`+strings.Repeat("a", 64)+`","createBaseline":{"name":"草稿基线"}}`))
+		strings.NewReader(`{"revision":"`+draftRevision+`","previewHash":"`+strings.Repeat("a", 64)+`","createBaseline":{"name":"草稿基线"}}`))
 	pubReq.Header.Set("Content-Type", "application/json")
 	pubRes := httptest.NewRecorder()
 	server.ServeHTTP(pubRes, pubReq)
-	if pubRes.Code != http.StatusOK || repo.published.CreateBaseline == nil || repo.published.CreateBaseline.Name != "草稿基线" {
+	if pubRes.Code != http.StatusOK || string(repo.published.Revision) != draftRevision || repo.published.CreateBaseline == nil ||
+		repo.published.CreateBaseline.Name != "草稿基线" {
 		t.Fatalf("draft publish with createBaseline failed: %d %s", pubRes.Code, pubRes.Body)
 	}
 

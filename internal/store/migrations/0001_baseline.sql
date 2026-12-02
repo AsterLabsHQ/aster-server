@@ -3248,9 +3248,36 @@ CREATE TABLE record_plan_drafts (
     project_id text NOT NULL,
     record_id uuid NOT NULL,
     revision bigint NOT NULL,
-    cells jsonb NOT NULL,
-    CONSTRAINT record_plan_drafts_cells_check CHECK (((jsonb_typeof(cells) = 'array'::text) AND (jsonb_array_length(cells) <= 551))),
     CONSTRAINT record_plan_drafts_revision_check CHECK ((revision > 0))
+);
+
+CREATE TABLE record_plan_draft_cells (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    row_id text COLLATE "C" NOT NULL,
+    cell jsonb NOT NULL,
+    pin jsonb GENERATED ALWAYS AS (COALESCE(cell->'pin','null'::jsonb)) STORED NOT NULL,
+    CONSTRAINT record_plan_draft_cells_row_id_check CHECK (
+        row_id ~ '^record:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR row_id ~ '^node:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[A-Za-z0-9_.-]{1,128}$'),
+    CONSTRAINT record_plan_draft_cells_cell_check CHECK (
+        jsonb_typeof(cell) = 'object'
+        AND jsonb_typeof(cell->'base') IS NOT DISTINCT FROM 'object'
+        AND (cell #>> '{edit,rowId}') IS NOT DISTINCT FROM row_id),
+    CONSTRAINT record_plan_draft_cells_pin_check CHECK (
+        CASE
+            WHEN row_id LIKE 'record:%' THEN pin = 'null'::jsonb
+            WHEN jsonb_typeof(pin) = 'object' THEN
+                pin ?& ARRAY['id','revision','epoch']
+                AND (pin - ARRAY['id','revision','epoch']) = '{}'::jsonb
+                AND jsonb_typeof(pin->'id') = 'string' AND (pin->>'id') COLLATE "C" ~ '^[A-Za-z0-9_.-]{1,128}$'
+                AND jsonb_typeof(pin->'revision') = 'number' AND (pin->>'revision') ~ '^[1-9][0-9]{0,18}$'
+                AND (pin->'revision') <= '9223372036854775807'::jsonb
+                AND jsonb_typeof(pin->'epoch') = 'number' AND (pin->>'epoch') ~ '^(0|[1-9][0-9]{0,18})$'
+                AND (pin->'epoch') <= '9223372036854775807'::jsonb
+            ELSE false
+        END)
 );
 
 CREATE TABLE record_plan_generated_deliverables (
@@ -4455,6 +4482,9 @@ ALTER TABLE ONLY record_plan_activity_durations
 
 ALTER TABLE ONLY record_plan_drafts
     ADD CONSTRAINT record_plan_drafts_pkey PRIMARY KEY (tenant_id, project_id, record_id);
+
+ALTER TABLE ONLY record_plan_draft_cells
+    ADD CONSTRAINT record_plan_draft_cells_pkey PRIMARY KEY (tenant_id, project_id, record_id, row_id, pin);
 
 ALTER TABLE ONLY record_plan_generated_deliverables
     ADD CONSTRAINT record_plan_generated_deliver_tenant_id_project_id_delivera_key UNIQUE (tenant_id, project_id, deliverable_id);
@@ -5802,6 +5832,10 @@ ALTER TABLE ONLY record_plan_activity_durations
 
 ALTER TABLE ONLY record_plan_drafts
     ADD CONSTRAINT record_plan_drafts_tenant_id_project_id_record_id_record_s_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY record_plan_draft_cells
+    ADD CONSTRAINT record_plan_draft_cells_draft_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+        REFERENCES record_plan_drafts(tenant_id, project_id, record_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY record_plan_generated_deliverables
     ADD CONSTRAINT record_plan_generated_delive_tenant_id_project_id_source__fkey1 FOREIGN KEY (tenant_id, project_id, source_config_revision) REFERENCES project_config_revisions(tenant_id, project_id, revision);

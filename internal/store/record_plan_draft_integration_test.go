@@ -16,6 +16,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	reviewAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "共享计划草稿")
 	must(t, err)
 	config := nodeFlowConfiguration()
@@ -30,6 +31,8 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, reviewAdmin.MemberID, "admin")
+	must(t, err)
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
@@ -49,6 +52,12 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 		plan, err := repo.RecordPlan(ctx, actor, project.ID, root.ID)
 		must(t, err)
 		return plan
+	}
+	readDraft := func(actor store.Principal) store.RecordPlanDraft {
+		t.Helper()
+		result, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		must(t, err)
+		return result
 	}
 	row := func(plan store.RecordPlan, id string) store.RecordPlanRow {
 		t.Helper()
@@ -74,13 +83,13 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 		Rules: []store.WorkCalendarRule{{Date: "2027-01-14", Working: false}}})
 	must(t, err)
 
-	draft, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
-	must(t, err)
-	if !draft.CanEdit || draft.CanPublish || draft.Revision != 0 || len(draft.Changes) != 0 {
+	draft := readDraft(editor)
+	publisherEmpty := readDraft(publisher)
+	if !draft.CanEdit || draft.CanPublish || draft.CanReset || len(draft.Revision) != 64 || len(draft.Changes) != 0 {
 		t.Fatalf("unexpected new draft capabilities: %+v", draft)
 	}
 	before := read(admin)
-	updated, err := repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
+	_, err = repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
 		Revision: draft.Revision, Changes: []store.RecordPlanDraftEdit{
 			{RowID: node("intake"), Dates: &store.RecordPlanDraftDates{StartDate: "2027-01-13", DueDate: "2027-01-13"}},
 			{RowID: task(pack.ID), Dates: &store.RecordPlanDraftDates{StartDate: "2027-01-18", DueDate: "2027-01-18"}},
@@ -95,15 +104,15 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 		t.Fatalf("draft did not keep the work item UUID: work item %s, draft %s", nativeID, draftReference)
 	}
 	zero := 0
-	addEstimate := store.SaveRecordPlanDraftInput{Revision: draft.Revision, Changes: []store.RecordPlanDraftEdit{{
+	addEstimate := store.SaveRecordPlanDraftInput{Revision: publisherEmpty.Revision, Changes: []store.RecordPlanDraftEdit{{
 		RowID: task(pack.ID), Estimate: &store.RecordPlanDraftEstimate{Minutes: &zero},
 	}}}
 	_, err = repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, addEstimate)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_draft_revision")
-	addEstimate.Revision = updated.Revision
-	updated, err = repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, addEstimate)
+	addEstimate.Revision = readDraft(publisher).Revision
+	updated, err := repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, addEstimate)
 	must(t, err)
-	if len(updated.Changes) != 2 || !updated.CanPublish || !reflect.DeepEqual(before, read(admin)) {
+	if len(updated.Changes) != 2 || updated.CanPublish || updated.CanReset || !reflect.DeepEqual(before, read(admin)) {
 		t.Fatalf("shared draft merge touched the published plan: %+v", updated)
 	}
 
@@ -116,14 +125,21 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.UpdateRecordPlan(ctx, publisher, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: before.RecordRevision, RecordPlanSettings: before.Settings})
 	must(t, err)
-	request := store.PreviewRecordPlanDraftInput{Revision: updated.Revision, Direction: "forward"}
-	editorPreview, err := repo.PreviewRecordPlanDraft(ctx, editor, project.ID, root.ID, request)
+	editorRequest := store.PreviewRecordPlanDraftInput{Revision: readDraft(editor).Revision, Direction: "forward"}
+	_, err = repo.PreviewRecordPlanDraft(ctx, editor, project.ID, root.ID, editorRequest)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+	request := store.PreviewRecordPlanDraftInput{Revision: readDraft(admin).Revision, Direction: "forward"}
+	otherRequest := store.PreviewRecordPlanDraftInput{Revision: readDraft(reviewAdmin).Revision, Direction: request.Direction}
+	otherPreview, err := repo.PreviewRecordPlanDraft(ctx, reviewAdmin, project.ID, root.ID, otherRequest)
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, editor, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: editorPreview.PreviewHash})
-	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: editorPreview.PreviewHash})
+	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PublishRecordPlanDraftInput{
+		PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: updated.Revision, Direction: request.Direction},
+		PreviewHash:                 otherPreview.PreviewHash,
+	})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: otherPreview.PreviewHash})
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_draft_preview")
-	preview, err := repo.PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, request)
+	preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 	must(t, err)
 	proposal := map[string]store.RecordPlanScheduleItem{}
 	for _, item := range preview.Items {
@@ -141,7 +157,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_draft_publication_fixture
 		CHECK (event_type <> 'work_item.plan_published') NOT VALID`)
 	must(t, err)
-	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, publishInput)
+	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, publishInput)
 	if err == nil || !strings.Contains(err.Error(), "reject_draft_publication_fixture") {
 		t.Fatalf("publication should fail at the aggregate event write: %v", err)
 	}
@@ -152,10 +168,10 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(stillStaged, updated) || !reflect.DeepEqual(read(admin), onlineBeforePublish) {
 		t.Fatalf("publication failure did not roll back changes and keep the draft: %+v", stillStaged)
 	}
-	applied, err := repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, publishInput)
+	applied, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, publishInput)
 	must(t, err)
 	after := read(admin)
-	if applied.ChangedCount != 3 || applied.Revision <= updated.Revision || !reflect.DeepEqual(row(after, task(untouched.ID)), row(before, task(untouched.ID))) {
+	if applied.ChangedCount != 3 || applied.Revision == request.Revision || !reflect.DeepEqual(row(after, task(untouched.ID)), row(before, task(untouched.ID))) {
 		t.Fatalf("publication touched an unrelated activity or failed to advance revision: %+v", applied)
 	}
 	for id, item := range proposal {
@@ -169,9 +185,8 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	if events != 1 {
 		t.Fatalf("publication generated %d aggregate events, expected one", events)
 	}
-	cleared, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
-	must(t, err)
-	if len(cleared.Changes) != 0 || cleared.Revision != applied.Revision {
+	cleared := readDraft(editor)
+	if len(cleared.Changes) != 0 || cleared.Revision != draft.Revision || readDraft(admin).Revision != applied.Revision {
 		t.Fatalf("published draft was not cleared atomically: %+v", cleared)
 	}
 
@@ -183,30 +198,37 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	newEstimate.EstimateMinutes = &work
 	_, err = repo.UpdateRecord(ctx, publisher, project.ID, pack.ID, store.UpdateRecordInput{Revision: row(after, task(pack.ID)).RecordRevision, Schedule: &newEstimate})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanDraft(ctx, editor, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: staged.Revision})
+	adminStaged := readDraft(admin)
+	_, err = repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: adminStaged.Revision})
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_draft_cell")
-	reset, err := repo.ResetRecordPlanDraft(ctx, editor, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: staged.Revision})
+	_, err = repo.ResetRecordPlanDraft(ctx, editor, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: staged.Revision})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+	reset, err := repo.ResetRecordPlanDraft(ctx, admin, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: adminStaged.Revision})
 	must(t, err)
-	if len(reset.Changes) != 0 || reset.Revision <= staged.Revision || !reflect.DeepEqual(row(read(admin), task(pack.ID)).Schedule, &newEstimate) {
+	if len(reset.Changes) != 0 || reset.Revision == adminStaged.Revision || !reflect.DeepEqual(row(read(admin), task(pack.ID)).Schedule, &newEstimate) {
 		t.Fatalf("reset did not clear only the draft: %+v", reset)
 	}
 
+	editorEmpty := readDraft(editor)
 	orphaned, err := repo.SaveRecordPlanDraft(ctx, editor, project.ID, root.ID, store.SaveRecordPlanDraftInput{
-		Revision: reset.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: task(untouched.ID), Estimate: &store.RecordPlanDraftEstimate{Minutes: &work}}},
+		Revision: editorEmpty.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: task(untouched.ID), Estimate: &store.RecordPlanDraftEstimate{Minutes: &work}}},
 	})
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, untouched.ID, row(after, task(untouched.ID)).RecordRevision, true)
 	must(t, err)
 	hidden, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
 	must(t, err)
-	if !hidden.ChangesUnavailable || hidden.CanReset || len(hidden.Changes) != 0 || hidden.Revision != orphaned.Revision {
+	if hidden.CanReset || len(hidden.Changes) != 0 || hidden.Revision != editorEmpty.Revision || hidden.Revision == orphaned.Revision {
 		t.Fatalf("unavailable draft returned staged values or unprivileged reset rights: %+v", hidden)
 	}
 	_, err = repo.ResetRecordPlanDraft(ctx, editor, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: hidden.Revision})
 	requireStatus(t, err, http.StatusForbidden)
-	recovered, err := repo.ResetRecordPlanDraft(ctx, admin, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: hidden.Revision})
+	recovered, err := repo.ResetRecordPlanDraft(ctx, admin, project.ID, root.ID, store.ResetRecordPlanDraftInput{Revision: readDraft(admin).Revision})
 	must(t, err)
-	if recovered.Revision <= hidden.Revision || len(recovered.Changes) != 0 || recovered.ChangesUnavailable {
+	var remainingCells int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_plan_draft_cells
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, admin.TenantID, project.ID, root.ID).Scan(&remainingCells))
+	if len(recovered.Changes) != 0 || remainingCells != 0 {
 		t.Fatalf("administrator could not recover the archived draft: %+v", recovered)
 	}
 }

@@ -33,13 +33,13 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 		Revision: right.Revision, Set: []store.TaskDependency{{PredecessorID: left.ID, Kind: finishToStart}},
 	})
 	must(t, err)
-	save := func(revision int64, edits ...store.RecordPlanDraftEdit) store.RecordPlanDraft {
+	save := func(revision store.RecordPlanDraftRevision, edits ...store.RecordPlanDraftEdit) store.RecordPlanDraft {
 		t.Helper()
 		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision, Changes: edits})
 		must(t, err)
 		return result
 	}
-	preview := func(revision int64) (store.RecordPlanDraftPreview, error) {
+	preview := func(revision store.RecordPlanDraftRevision) (store.RecordPlanDraftPreview, error) {
 		return repo.PreviewRecordPlanDraft(ctx, actor, project.ID, root.ID, store.PreviewRecordPlanDraftInput{Revision: revision})
 	}
 	load := func() store.RecordPlan {
@@ -48,7 +48,11 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 		must(t, err)
 		return plan
 	}
-	first := save(0, store.RecordPlanDraftEdit{RowID: leftRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: rightRow, Kind: finishToStart}}})
+	initialDraft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+	must(t, err)
+	first := save(initialDraft.Revision, store.RecordPlanDraftEdit{
+		RowID: leftRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: rightRow, Kind: finishToStart}},
+	})
 	_, err = preview(first.Revision)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
 	second := save(first.Revision, store.RecordPlanDraftEdit{RowID: rightRow, Dependencies: &[]store.PlanActivityDependency{}})

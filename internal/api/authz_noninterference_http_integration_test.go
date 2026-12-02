@@ -57,9 +57,10 @@ func newAuthzWorkItemWorld(t *testing.T) authzWorkItemWorld {
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		Export: &store.WorkItemActionRule{ProjectEditors: true}, Recover: &store.WorkItemActionRule{ProjectEditors: true},
 	}
-	definition.Types = append(definition.Types, store.ProjectWorkItemType{
-		ID: "private-plan-task", Key: "private-plan-task", Name: "隐私工序", IsTask: true, Visibility: "participants",
-	})
+	definition.Types = append(definition.Types,
+		store.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true},
+		store.ProjectWorkItemType{ID: "private-plan-task", Key: "private-plan-task", Name: "隐私工序", IsTask: true, Visibility: "participants"},
+	)
 	project := authzWorldResult(createDefinedProject(ctx, repo, admin, store.CreateProjectInput{Name: "授权观察项目", SpaceID: space.ID}, definition)).require(t)
 	for _, grant := range []struct {
 		actor store.Principal
@@ -323,10 +324,11 @@ func TestAuthorizationPlanDraftHTTPReadOnlyNoninterferenceOnPostgres(t *testing.
 	task := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, world.project.ID, store.CreateRecordInput{
 		TypeID: "private-plan-task", Title: "不可读的隐藏计划行", OwnerID: root.ID,
 	}, "")).require(t)
+	ownerDraft := configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
 	dates := store.RecordPlanDraftDates{StartDate: "2026-02-02", DueDate: "2026-02-03"}
 	written := configurationHTTPDecode[store.RecordPlanDraft](world.http, http.MethodPatch, path, world.owner,
-		store.SaveRecordPlanDraftInput{Changes: []store.RecordPlanDraftEdit{{RowID: "record:" + task.ID, Dates: &dates}}}, http.StatusOK)
-	if written.Revision != 1 || len(written.Changes) != 1 {
+		store.SaveRecordPlanDraftInput{Revision: ownerDraft.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: "record:" + task.ID, Dates: &dates}}}, http.StatusOK)
+	if written.Revision == ownerDraft.Revision || len(written.Changes) != 1 {
 		t.Fatal("the draft fixture did not record the hidden edit")
 	}
 	after := captureAuthzWorld(t, "read-only draft after hidden change", readerQuery, http.StatusOK, 1)

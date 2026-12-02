@@ -7534,13 +7534,14 @@ paths:
       operationId: getRecordPlanDraft
       tags: [Records]
       summary: Read the shared plan draft and caller permissions
+      description: Returns the caller's visible staged changes and an opaque revision for that projection. Edit and complete-operation capabilities are evaluated independently of staged content.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       responses:
         '200':
-          description: Current draft revision and visible staged changes.
+          description: Current visible draft revision and staged changes.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraft' }
@@ -7549,7 +7550,10 @@ paths:
       operationId: saveRecordPlanDraft
       tags: [Records]
       summary: Merge changed cells into a plan's shared draft
-      description: An installation's read and write scopes are verified before evaluating the current draft or its revision.
+      description: |
+        Pass the revision returned by the caller's most recent draft response. Only the requested authorized
+        cells are changed. Inaccessible cells are kept. Changes outside the caller's visible draft do
+        not cause a revision conflict. Installation scopes are verified before evaluating the draft.
       security: &recordPlanDraftWriteSecurity
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7565,6 +7569,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraft' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset:
     parameters: *recordPlanDraftPathParameters
@@ -7572,7 +7578,7 @@ paths:
       operationId: resetRecordPlanDraft
       tags: [Records]
       summary: Clear all staged cells for the expected shared draft revision
-      description: An installation's read and write scopes apply even when the draft has no staged cells.
+      description: Requires a direct project administrator. Authorization is checked before inspecting draft content or comparing its revision.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7583,13 +7589,15 @@ paths:
               additionalProperties: false
               required: [revision]
               properties:
-                revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+                revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
       responses:
         '200':
           description: Empty draft with its current revision.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraft' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview:
     parameters: *recordPlanDraftPathParameters
@@ -7597,6 +7605,7 @@ paths:
       operationId: previewRecordPlanDraft
       tags: [Records]
       summary: Preview a plan draft and optional date propagation
+      description: Requires a direct project administrator. Authorization is checked before inspecting draft content or comparing its revision.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7612,6 +7621,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraftPreview' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish:
     parameters: *recordPlanDraftPathParameters
@@ -7619,7 +7630,7 @@ paths:
       operationId: publishRecordPlanDraft
       tags: [Records]
       summary: Publish a reviewed shared plan draft atomically
-      description: An installation's read and write scopes are verified before evaluating the draft revision and publication proposal.
+      description: Requires a direct project administrator and the revision and hash from that administrator's preview. Authorization is checked before inspecting the draft.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7640,6 +7651,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordPlanDraftPublishResult' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/baselines:
     parameters:
@@ -22378,15 +22391,20 @@ components:
           maxItems: 6
           uniqueItems: true
           items: { type: string, enum: [dates, estimate, plannedDuration, assignees, dependencies, deliverables] }
+    RecordPlanDraftRevision:
+      type: string
+      minLength: 64
+      maxLength: 64
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque revision bound to the work item and caller's visible draft. Use it unchanged as a precondition for draft commands.
     RecordPlanDraft:
       type: object
       required: [revision, canEdit, canPublish, canReset, changes]
       properties:
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
-        canEdit: { type: boolean }
-        canPublish: { type: boolean }
-        canReset: { type: boolean, description: Indicates whether the caller can discard the shared draft. A draft with inaccessible staged cells can only be reset by a project administrator. }
-        changesUnavailable: { type: boolean, description: True when permission or scope changes prevent the complete staged draft from being returned. }
+        revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
+        canEdit: { type: boolean, description: Indicates whether the caller can edit authorized parts of the draft. }
+        canPublish: { type: boolean, description: Indicates whether the caller is authorized to preview and publish the complete draft as a direct project administrator. }
+        canReset: { type: boolean, description: Indicates whether the caller is authorized to discard the complete draft as a direct project administrator. }
         deliverableTargetTitles:
           type: object
           description: Current titles of authorized work items referenced by staged deliverables, keyed by work item ID.
@@ -22401,7 +22419,7 @@ components:
       additionalProperties: false
       required: [revision, changes]
       properties:
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
         changes:
           type: array
           minItems: 1
@@ -22411,7 +22429,7 @@ components:
       type: object
       required: [revision]
       properties:
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
         direction:
           type: string
           enum: [forward, backward]
@@ -22422,7 +22440,7 @@ components:
         - type: object
           required: [revision]
           properties:
-            revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+            revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
             changes:
               type: array
               description: Authorized before and after values of staged assignees, dependencies and deliverables. Date, effort and duration results are in items.
@@ -22438,7 +22456,7 @@ components:
         - type: object
           required: [revision]
           properties:
-            revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+            revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
             baseline: { $ref: '#/components/schemas/RecordPlanBaselineSummary' }
     ProjectWorkItemBaselinePolicy:
       type: object

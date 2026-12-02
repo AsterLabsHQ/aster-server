@@ -275,8 +275,10 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Save plan draft changing t1 dates -> preview -> publish WITH createBaseline in same tx!
+	initialDraft, err := repo.RecordPlanDraft(ctx, admin, project.ID, r1.ID)
+	must(t, err)
 	draft, err := repo.SaveRecordPlanDraft(ctx, admin, project.ID, r1.ID, store.SaveRecordPlanDraftInput{
-		Revision: 0,
+		Revision: initialDraft.Revision,
 		Changes: []store.RecordPlanDraftEdit{{
 			RowID: "record:" + t1.ID,
 			Dates: &store.RecordPlanDraftDates{StartDate: "2026-06-08", DueDate: "2026-06-10"},
@@ -338,6 +340,11 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	must(t, err)
 	if t1After.Schedule.StartDate != "2026-06-08" {
 		t.Fatalf("draft publish did not roll back when createBaseline failed: %+v", t1After.Schedule)
+	}
+	stillStaged, err := repo.RecordPlanDraft(ctx, admin, project.ID, r1.ID)
+	must(t, err)
+	if stillStaged.Revision != draft2.Revision || len(stillStaged.Changes) != 1 {
+		t.Fatalf("failed baseline creation discarded or modified the staged draft: %+v", stillStaged)
 	}
 
 	// Batch create: r3 (ok), r1 (plan_baseline_limit), r2 (plan_baseline_disabled).

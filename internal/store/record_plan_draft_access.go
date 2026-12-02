@@ -32,9 +32,49 @@ func (s *Store) readRecordPlanDraft(ctx context.Context, actor Principal, projec
 	return tx.Commit()
 }
 
-func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, revision int64,
-	publish bool, run func(recordPlanDraftAccess, recordPlanDraftHead) error) error {
-	if revision < 0 {
+type planDraftCommand uint8
+
+const (
+	savePlanDraft planDraftCommand = iota
+	resetPlanDraft
+	publishPlanDraft
+)
+
+type recordPlanDraftState struct {
+	head     recordPlanDraftHead
+	scope    visibleRecordPlanDraftScope
+	edits    []RecordPlanDraftEdit
+	revision RecordPlanDraftRevision
+}
+
+func (draft recordPlanDraftAccess) loadDraftState(ctx context.Context, complete bool) (recordPlanDraftState, error) {
+	scope, err := draft.loadVisibleDraftScope(ctx)
+	if err != nil {
+		return recordPlanDraftState{}, err
+	}
+	rowIDs := scope.rowIDs()
+	if complete {
+		rowIDs = nil
+	}
+	head, err := draft.readDraftCells(ctx, rowIDs, scope.pin)
+	if err != nil {
+		return recordPlanDraftState{}, err
+	}
+	edits, err := draft.projectVisibleDraftEdits(ctx, scope, head.cells)
+	if err != nil {
+		return recordPlanDraftState{}, err
+	}
+	revision, err := draft.visibleRevision(edits, scope.pin)
+	if err != nil {
+		return recordPlanDraftState{}, err
+	}
+	return recordPlanDraftState{head: head, scope: scope, edits: edits, revision: revision}, nil
+}
+
+func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, revision RecordPlanDraftRevision,
+	command planDraftCommand, run func(recordPlanDraftAccess, recordPlanDraftState) error,
+) error {
+	if !revision.valid() {
 		return invalidRecordPlanDraft()
 	}
 	return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, configRevision int64) error {
@@ -49,24 +89,29 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 		if err != nil {
 			return err
 		}
+		if command == savePlanDraft {
+			if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
+				return err
+			}
+		}
 		authority, err := loadRecordPlanDraftAccess(ctx, access, configRevision, recordID, true)
 		if err != nil {
 			return err
 		}
-		if publish && !authority.canPublish {
+		if command == publishPlanDraft && !authority.canPublish {
 			return recordPlanDraftPublishForbidden()
 		}
-		if !authority.canEdit {
+		if !authority.canEdit || command == resetPlanDraft && !authority.canPublish {
 			return recordPlanDraftEditForbidden()
 		}
-		head, err := authority.loadHead(ctx)
+		state, err := authority.loadDraftState(ctx, command != savePlanDraft)
 		if err != nil {
 			return err
 		}
-		if err := head.requireRevision(revision); err != nil {
+		if err := state.requireRevision(revision); err != nil {
 			return err
 		}
-		return run(authority, head)
+		return run(authority, state)
 	})
 }
 
@@ -95,7 +140,10 @@ func loadRecordPlanDraftAccess(ctx context.Context, access recordAccess, configR
 	if err != nil {
 		return result, err
 	}
-	result.canEdit, result.canPublish, err = recordPlanDraftPermissions(ctx, access, root, result.flow)
+	result.canEdit, _, err = recordPlanDraftPermissions(ctx, access, root, result.flow)
+	// Only direct project administrators have complete draft authority. The
+	// entitlement must not depend on the contents of the current draft.
+	result.canPublish = result.canEdit && access.admin
 	return result, err
 }
 

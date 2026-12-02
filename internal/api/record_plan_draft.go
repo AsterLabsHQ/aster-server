@@ -73,7 +73,8 @@ func recordPlanDraftJSON(raw []byte, properties ...string) (map[string]json.RawM
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	if !nonnegativeJSONRevision(fields["revision"]) {
+	var revision string
+	if json.Unmarshal(fields["revision"], &revision) != nil || !validRecordPlanPreviewHash(revision) {
 		return nil, errors.New("a draft revision is required")
 	}
 	return fields, nil

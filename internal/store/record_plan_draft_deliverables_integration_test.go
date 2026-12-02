@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"ones.local/backend/internal/store"
@@ -83,15 +84,21 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if options == nil || len(options.Fields) != 2 || len(options.Relations) != 1 || len(options.Relations[0].Targets) != 1 || options.Relations[0].Targets[0].ID != current.ID || !options.Relations[0].CanEdit {
 		t.Fatalf("unexpected deliverable affordance: %+v", options)
 	}
-	stage := func(actor store.Principal, revision int64, value store.RecordPlanDraftDeliverables) store.RecordPlanDraft {
+	getDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision,
+		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		must(t, err)
+		return draft
+	}
+	stage := func(actor store.Principal, value store.RecordPlanDraftDeliverables) store.RecordPlanDraft {
+		t.Helper()
+		result, err := repo.SaveRecordPlanDraft(ctx, actor, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(actor).Revision,
 			Changes: []store.RecordPlanDraftEdit{{RowID: rowID, Deliverables: &value}}})
 		must(t, err)
 		return result
 	}
-	draft := stage(editor, 0, store.RecordPlanDraftDeliverables{Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}})
-	draft = stage(admin, draft.Revision, store.RecordPlanDraftDeliverables{
+	stage(editor, store.RecordPlanDraftDeliverables{Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}})
+	draft := stage(admin, store.RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"review-note": json.RawMessage(`"可交付"`)}, Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{replacement.ID}}},
 	})
 	if len(draft.Changes) != 1 || len(draft.Changes[0].Deliverables.Fields) != 2 {
@@ -105,7 +112,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	request := store.PreviewRecordPlanDraftInput{Revision: draft.Revision}
 	preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 	must(t, err)
-	result, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash})
+	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash})
 	must(t, err)
 	after, err := repo.Record(ctx, admin, project.ID, root.ID)
 	must(t, err)
@@ -117,19 +124,24 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if len(links.Items) != 1 || links.Items[0].Record.ID != replacement.ID {
 		t.Fatalf("cardinality-limited replacement did not update the relationship: %+v", links.Items)
 	}
-	staged := stage(editor, result.Revision, store.RecordPlanDraftDeliverables{Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{stagedTarget.ID}}}})
+	must(t, repo.DeleteLink(ctx, admin, project.ID, newLink))
+	empty := getDraft(editor)
+	staged := stage(editor, store.RecordPlanDraftDeliverables{Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{stagedTarget.ID}}}})
+	if len(staged.Changes) != 1 || staged.Revision == empty.Revision {
+		t.Fatalf("staged visible relation did not change the editor's draft: %+v", staged)
+	}
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, stagedTarget.ID, stagedTarget.Revision, true)
 	must(t, err)
-	hidden, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
-	must(t, err)
-	if !hidden.ChangesUnavailable || hidden.CanReset || len(hidden.Changes) != 0 || hidden.Revision != staged.Revision {
+	hidden := getDraft(editor)
+	if !hidden.CanEdit || hidden.CanPublish || hidden.CanReset || len(hidden.Changes) != 0 || hidden.Revision != empty.Revision {
 		t.Fatalf("archived staged relation target must not leak through draft GET: %+v", hidden)
 	}
 }
 
 func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	repo := store.New(openProjectModelTestDB(t, ctx))
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
 	publisher := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	space, err := repo.CreateSpace(ctx, admin, "交付物关联授权")
@@ -173,25 +185,30 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	_, err = repo.Record(ctx, publisher, project.ID, root.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	storeReplacementTestLink(t, repo, admin, project.ID, relationID, first.ID, root.ID)
-	stageAndPreview := func(revision int64, value *store.RecordPlanDraftDeliverables) store.PublishRecordPlanDraftInput {
+	getDraft := func(actor store.Principal) store.RecordPlanDraft {
 		t.Helper()
-		staged, err := repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: revision,
+		draft, err := repo.RecordPlanDraft(ctx, actor, project.ID, root.ID)
+		must(t, err)
+		return draft
+	}
+	stageAndPreview := func(value *store.RecordPlanDraftDeliverables) (store.PublishRecordPlanDraftInput, store.RecordPlanDraftRevision) {
+		t.Helper()
+		staged, err := repo.SaveRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.SaveRecordPlanDraftInput{Revision: getDraft(publisher).Revision,
 			Changes: []store.RecordPlanDraftEdit{{RowID: "node:" + root.ID + ":intake", Deliverables: value}},
 		})
 		must(t, err)
-		request := store.PreviewRecordPlanDraftInput{Revision: staged.Revision}
-		preview, err := repo.PreviewRecordPlanDraft(ctx, publisher, project.ID, root.ID, request)
+		request := store.PreviewRecordPlanDraftInput{Revision: getDraft(admin).Revision}
+		preview, err := repo.PreviewRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 		must(t, err)
-		return store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash}
+		return store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: request, PreviewHash: preview.PreviewHash}, staged.Revision
 	}
-	publish := func(revision int64, value *store.RecordPlanDraftDeliverables) int64 {
+	publish := func(value *store.RecordPlanDraftDeliverables) {
 		t.Helper()
-		request := stageAndPreview(revision, value)
-		published, err := repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, request)
+		request, _ := stageAndPreview(value)
+		_, err := repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
 		must(t, err)
-		return published.Revision
 	}
-	revision := publish(0, &store.RecordPlanDraftDeliverables{
+	publish(&store.RecordPlanDraftDeliverables{
 		Links: []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: port, TargetIDs: []string{next.ID}}},
 	})
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", store.Link{RelationID: relationID, SourceID: next.ID, TargetID: root.ID})
@@ -200,7 +217,7 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	ready := map[string]json.RawMessage{fieldID: json.RawMessage(`"ready"`)}
 	_, err = repo.UpdateRecord(ctx, publisher, project.ID, root.ID, store.UpdateRecordInput{Revision: before.Revision, Values: ready})
 	requireDomainError(t, err, http.StatusConflict, "relation_filter_conflict")
-	revision = publish(revision, &store.RecordPlanDraftDeliverables{Fields: ready, Links: []store.RecordPlanDraftDeliverableLink{
+	publish(&store.RecordPlanDraftDeliverables{Fields: ready, Links: []store.RecordPlanDraftDeliverableLink{
 		{ProjectPlanDeliverableRelation: port, TargetIDs: []string{}},
 		{ProjectPlanDeliverableRelation: readyPort, TargetIDs: []string{first.ID}},
 	}})
@@ -213,16 +230,31 @@ func TestPlanDraftDeliverablesReplaceVisibilityGrantOnPostgres(t *testing.T) {
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", readyLink)
 	stranger, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "source", Title: "未授权交付来源"}, "")
 	must(t, err)
-	unavailable := stageAndPreview(revision, &store.RecordPlanDraftDeliverables{
+	request, publisherRevision := stageAndPreview(&store.RecordPlanDraftDeliverables{
 		Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`"不可写入"`)},
 		Links:  []store.RecordPlanDraftDeliverableLink{{ProjectPlanDeliverableRelation: readyPort, TargetIDs: []string{stranger.ID}}},
 	})
-	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, unavailable)
-	requireDomainError(t, err, http.StatusForbidden, "record_visibility_rule_forbidden")
+	denied := request
+	denied.Revision = publisherRevision
+	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, denied)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+
+	// The authorized operation writes its field and link changes before the
+	// publication event. Rejecting that event must roll back both changes.
+	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_deliverable_draft_publication
+		CHECK (event_type <> 'work_item.plan_published') NOT VALID`)
+	must(t, err)
+	_, err = repo.PublishRecordPlanDraft(ctx, admin, project.ID, root.ID, request)
+	if err == nil || !strings.Contains(err.Error(), "reject_deliverable_draft_publication") {
+		t.Fatalf("publication did not reach the rollback fixture: %v", err)
+	}
 	assertReplacementLinks(t, repo, publisher, project.ID, root.ID, "inbound", readyLink)
 	rolledBack, err := repo.Record(ctx, publisher, project.ID, root.ID)
 	must(t, err)
 	if len(rolledBack.Values["evidence"]) != 0 {
 		t.Fatalf("failed publish persisted a field: %+v", rolledBack.Values)
+	}
+	if current := getDraft(admin); current.Revision != request.Revision || len(current.Changes) != 1 {
+		t.Fatalf("failed publication did not preserve the draft: %+v", current)
 	}
 }

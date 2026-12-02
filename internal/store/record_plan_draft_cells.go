@@ -23,6 +23,14 @@ type RecordPlanDraftEdit struct {
 	Dependencies    *[]PlanActivityDependency    `json:"dependencies,omitempty"`
 	Deliverables    *RecordPlanDraftDeliverables `json:"deliverables,omitempty"`
 	Revert          []string                     `json:"revert,omitempty"`
+
+	// A scoped revert resets the base only for the portion it can edit.
+	rebasedBase *recordPlanDraftRebasedBase
+}
+
+type recordPlanDraftRebasedBase struct {
+	dependencies *[]PlanActivityDependency
+	links        map[ProjectPlanDeliverableRelation]RecordPlanDraftDeliverableLink
 }
 
 const (
@@ -187,13 +195,14 @@ func mergeRecordPlanDraftCells(prior []recordPlanDraftCell, edits []RecordPlanDr
 			cell.Edit.Deliverables, cell.Base.Deliverables = mergeRecordPlanDraftDeliverables(cell.Edit.Deliverables, cell.Base.Deliverables,
 				edit.Deliverables, current.Deliverables)
 		}
+		applyRecordPlanDraftRebasedBase(&cell, edit.rebasedBase)
 		if cell.Edit.empty() {
 			delete(byRow, edit.RowID)
 			changed = changed || found
 			continue
 		}
 		byRow[edit.RowID] = cell
-		changed = changed || !sameRecordPlanDraftEdit(before.Edit, cell.Edit)
+		changed = changed || !sameRecordPlanDraftEdit(before.Edit, cell.Edit) || !sameRecordPlanDraftEdit(before.Base, cell.Base)
 	}
 	merged := make([]recordPlanDraftCell, 0, len(byRow))
 	for _, cell := range byRow {
@@ -201,6 +210,23 @@ func mergeRecordPlanDraftCells(prior []recordPlanDraftCell, edits []RecordPlanDr
 	}
 	slices.SortFunc(merged, func(a, b recordPlanDraftCell) int { return cmp.Compare(a.Edit.RowID, b.Edit.RowID) })
 	return merged, changed
+}
+
+func applyRecordPlanDraftRebasedBase(cell *recordPlanDraftCell, base *recordPlanDraftRebasedBase) {
+	if base == nil {
+		return
+	}
+	if cell.Edit.Dependencies != nil && base.dependencies != nil {
+		cell.Base.Dependencies = base.dependencies
+	}
+	if cell.Edit.Deliverables == nil || cell.Base.Deliverables == nil || len(base.links) == 0 {
+		return
+	}
+	for i, link := range cell.Base.Deliverables.Links {
+		if rebased, ok := base.links[link.ProjectPlanDeliverableRelation]; ok {
+			cell.Base.Deliverables.Links[i] = rebased
+		}
+	}
 }
 
 func mergeRecordPlanDraftWholeCell[T any](staged, base **T, edit, live *T, revert bool, equal func(*T, *T) bool) {
