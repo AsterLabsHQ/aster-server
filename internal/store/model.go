@@ -12,18 +12,17 @@ const (
 )
 
 type Principal struct {
-	TenantID                 string
-	MemberID                 string
-	RequestID                string
-	AppID                    string
-	InstallationID           string
-	appTokenDigest           [32]byte
-	automation               *automationPrincipal
-	metricDigest             *metricDigestAuthority
-	recordImportApp          *recordImportAppAuthority
-	crossSpaceSync           *crossSpaceSyncAuthority
-	deliverableAutomaticNode bool
-	automationCause          automationCause
+	TenantID        string
+	MemberID        string
+	RequestID       string
+	AppID           string
+	InstallationID  string
+	appTokenDigest  [32]byte
+	automation      *automationPrincipal
+	metricDigest    *metricDigestAuthority
+	recordImportApp *recordImportAppAuthority
+	crossSpaceSync  *crossSpaceSyncAuthority
+	automationCause automationCause
 }
 
 func (p Principal) IsApplication() bool {

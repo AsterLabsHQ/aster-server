@@ -31,9 +31,6 @@ func principalEventActor(principal Principal) eventActor {
 	if principal.crossSpaceSync != nil {
 		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
 	}
-	if principal.deliverableAutomaticNode {
-		return eventActor{Kind: "system"}
-	}
 	if principal.IsApplication() {
 		actor := eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}
 		if principal.automation != nil {
@@ -118,6 +115,10 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 		return err
 	}
 	actor, requestID, err = nodeStartEventAttribution(ctx, tx, principal, projectID, eventType, resource, data, actor, requestID)
+	if err != nil {
+		return err
+	}
+	actor, requestID, err = deliverableNodeEventAttribution(ctx, tx, principal, projectID, eventType, resource, data, actor, requestID)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"iter"
 	"maps"
 	"slices"
+	"time"
 )
 
 const deliverableAutomaticNodeActorID = "plan-deliverable-auto-complete"
@@ -50,7 +51,7 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		queue.pending[id] = true
 	}
 	ctx = context.WithValue(ctx, deliverableReconciliationKey{}, queue)
-	system := Principal{TenantID: actor.TenantID, RequestID: deliverableAutomaticNodeActorID, deliverableAutomaticNode: true}
+	system := Principal{TenantID: actor.TenantID}
 	if actor.canInheritAutomationCause() {
 		system.automationCause = actor.automationCause
 	}
@@ -58,14 +59,14 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		system.automationCause = automationCause{ProjectID: projectID, RunID: origin.runID}
 	}
 	collectCause := actor.canInheritAutomationCause() || evidence.collectPrerequisiteCauses
-	// Published definitions authorize this specific automatic action. The user
-	// completing a deliverable need not be able to see its source work item.
-	access := recordAccess{tx: tx, actor: system, projectID: projectID, admin: true, writing: true}
+	// The project lock covers the published workflow and the current attempts.
+	// Looking up possible targets does not grant project or work-item access.
+	access := recordAccess{tx: tx, actor: system, projectID: projectID}
 	changed := make(map[string]bool)
 	for len(queue.pending) > 0 {
 		seeds := slices.Collect(maps.Keys(queue.pending))
 		clear(queue.pending)
-		candidates, err := deliverableAutomaticNodeCandidates(ctx, access, seeds)
+		candidates, err := deliverableAutomaticNodeCandidates(ctx, queue, seeds)
 		if err != nil {
 			return nil, err
 		}
@@ -83,8 +84,8 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 	return changed, nil
 }
 
-func deliverableAutomaticNodeCandidates(ctx context.Context, access recordAccess, seeds []string) ([]string, error) {
-	return queryRows(ctx, access.tx, func(row scanner) (string, error) {
+func deliverableAutomaticNodeCandidates(ctx context.Context, queue *deliverableReconciliation, seeds []string) ([]string, error) {
+	return queryRows(ctx, queue.tx, func(row scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
 		return id, err
@@ -120,7 +121,7 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, access recordAccess
 	JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)=
 		(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 	WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND f.snapshot#>'{nodeFlow,nodes}' @> '[{"autoCompleteOnDeliverables":true}]'::jsonb
-	ORDER BY r.id`, access.actor.TenantID, access.projectID, seeds)
+	ORDER BY r.id`, queue.tenantID, queue.projectID, seeds)
 }
 
 func reconcileOneDeliverableNodeFlow(ctx context.Context, access recordAccess, id string, collectCause bool) (bool, error) {
@@ -137,7 +138,7 @@ func reconcileOneDeliverableNodeFlow(ctx context.Context, access recordAccess, i
 	definitions := indexBy(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	current := state.currentAttempts()
 	for node, index := range graph.deliverableCompletionCandidates(definitions, state, current) {
-		cause, err := checkDeliverableAutomaticNode(ctx, access, before, node, state.Attempts[index], collectCause)
+		command, err := authorizeDeliverableNodeCompletion(ctx, access, before, node, state.Attempts[index], collectCause)
 		if err != nil {
 			if blockedDeliverableAutomaticCompletion(err) {
 				continue
@@ -150,20 +151,7 @@ func reconcileOneDeliverableNodeFlow(ctx context.Context, access recordAccess, i
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT deliverable_automatic_node"); err != nil {
 			return false, err
 		}
-		candidate := recordNodeState{Attempts: slices.Clone(state.Attempts)}
-		candidateCurrent := maps.Clone(current)
-		mutation := recordNodeMutation{record: before, openedFrom: len(candidate.Attempts), collectAutomationCause: collectCause}
-		now := nodeActionTime()
-		attempt := &candidate.Attempts[index]
-		attempt.finish(graph.outgoing[node.ID], before.Values, now)
-		mutation.captureCompletion(attempt, false)
-		mutation.completionData["completionTrigger"] = "deliverables"
-		if err := advanceRecordNodeStartsWithCauses(ctx, tx, actor.TenantID, projectID, id, graph, &candidate, candidateCurrent, now, collectCause); err != nil {
-			return false, err
-		}
-		candidateAccess := access
-		candidateAccess.actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
-		err = commitRecordNodeMutation(ctx, candidateAccess, before, flow, candidate, candidateCurrent, &mutation, true)
+		err = command.complete(ctx, access, before, flow, graph, state, current, collectCause)
 		if err != nil {
 			if !blockedDeliverableAutomaticCompletion(err) {
 				return false, err
@@ -190,9 +178,7 @@ func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[str
 		for _, nodeID := range graph.ordered {
 			index, exists := current[nodeID]
 			node := definitions[nodeID]
-			if !exists || state.Attempts[index].State != nodeActive || state.Attempts[index].ArchivedByWorkflowMigration || len(state.Attempts[index].Votes) != 0 ||
-				node.Completion != automaticNodeCompletion || !node.AutoCompleteOnDeliverables || node.PlanDeliverables == nil ||
-				!slices.ContainsFunc(node.PlanDeliverables.Generate, func(binding ProjectPlanDeliverableGeneration) bool { return binding.RequireCompletion }) {
+			if !exists || !isDeliverableAutomaticAttempt(node, state.Attempts[index]) {
 				continue
 			}
 			if !yield(node, index) {
@@ -200,6 +186,111 @@ func (graph recordNodeGraph) deliverableCompletionCandidates(definitions map[str
 			}
 		}
 	}
+}
+
+func isDeliverableAutomaticAttempt(node ProjectWorkflowNode, attempt RecordNodeAttempt) bool {
+	return node.ID != "" && node.ID == attempt.NodeID && attempt.Attempt > 0 &&
+		attempt.State == nodeActive && attempt.InvalidatedAt == nil && !attempt.ArchivedByWorkflowMigration && len(attempt.Votes) == 0 &&
+		node.Completion == automaticNodeCompletion && node.AutoCompleteOnDeliverables && node.PlanDeliverables != nil &&
+		slices.ContainsFunc(node.PlanDeliverables.Generate, func(binding ProjectPlanDeliverableGeneration) bool { return binding.RequireCompletion })
+}
+
+// A published node definition can authorize one active attempt in its pinned
+// workflow, even if the triggering actor cannot read the work item. The
+// record revision changes when the pin or current attempt changes; the
+// existing ledger write checks that revision again under the project lock.
+type deliverableNodeCompletion struct {
+	tx                                        *sql.Tx
+	tenantID, projectID, recordID, workflowID string
+	recordRevision                            int64
+	attempt                                   recordNodeAttemptRef
+	cause                                     automationCause
+}
+
+func authorizeDeliverableNodeCompletion(ctx context.Context, access recordAccess, before Record, node ProjectWorkflowNode,
+	attempt RecordNodeAttempt, collectCause bool) (deliverableNodeCompletion, error) {
+	if access.tx == nil || before.ID == "" || before.WorkflowID == "" || before.Revision < 1 ||
+		!isDeliverableAutomaticAttempt(node, attempt) {
+		return deliverableNodeCompletion{}, invalidDeliverableNodeCompletion()
+	}
+	cause, err := checkDeliverableAutomaticNode(ctx, access, before, node, attempt, collectCause)
+	if err != nil {
+		return deliverableNodeCompletion{}, err
+	}
+	return deliverableNodeCompletion{
+		tx: access.tx, tenantID: access.actor.TenantID, projectID: access.projectID,
+		recordID: before.ID, workflowID: before.WorkflowID, recordRevision: before.Revision,
+		attempt: recordNodeAttemptRef{NodeID: attempt.NodeID, Attempt: attempt.Attempt}, cause: cause,
+	}, nil
+}
+
+func (command deliverableNodeCompletion) finish(access recordAccess, before Record, attempt *RecordNodeAttempt, outgoing []ProjectNodeEdge, now time.Time) error {
+	if attempt == nil || command.tx == nil || command.tx != access.tx || command.tenantID != access.actor.TenantID ||
+		command.projectID != access.projectID || command.recordID != before.ID || command.workflowID != before.WorkflowID ||
+		command.recordRevision != before.Revision || command.attempt.NodeID != attempt.NodeID || command.attempt.Attempt != attempt.Attempt ||
+		attempt.State != nodeActive || attempt.InvalidatedAt != nil || attempt.ArchivedByWorkflowMigration || len(attempt.Votes) != 0 {
+		return invalidDeliverableNodeCompletion()
+	}
+	attempt.finish(outgoing, before.Values, now)
+	return nil
+}
+
+func invalidDeliverableNodeCompletion() error {
+	return conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
+}
+
+func (command deliverableNodeCompletion) complete(ctx context.Context, access recordAccess, before Record, flow recordFlowSnapshot,
+	graph recordNodeGraph, state recordNodeState, current map[string]int, collectCause bool) error {
+	index, exists := current[command.attempt.NodeID]
+	if !exists || index < 0 || index >= len(state.Attempts) {
+		return invalidDeliverableNodeCompletion()
+	}
+	candidate := recordNodeState{Attempts: slices.Clone(state.Attempts)}
+	candidateCurrent := maps.Clone(current)
+	mutation := recordNodeMutation{record: before, openedFrom: len(candidate.Attempts), collectAutomationCause: collectCause}
+	now := nodeActionTime()
+	attempt := &candidate.Attempts[index]
+	if err := command.finish(access, before, attempt, graph.outgoing[command.attempt.NodeID], now); err != nil {
+		return err
+	}
+	mutation.captureCompletion(attempt, false)
+	mutation.completionData["completionTrigger"] = "deliverables"
+	if err := advanceRecordNodeStartsWithCauses(ctx, access.tx, command.tenantID, command.projectID, command.recordID,
+		graph, &candidate, candidateCurrent, now, collectCause); err != nil {
+		return err
+	}
+	mutation.record.Status = candidate.status(flow, candidateCurrent)
+	cause, err := checkRecordNodeMutationFinish(ctx, access, before, mutation, true)
+	if err != nil {
+		return err
+	}
+	access.actor.automationCause = mergeAutomationCause(mergeAutomationCause(access.actor.automationCause, command.cause), cause)
+	audit := command.completionAudit(before, mutation, candidate.Attempts[mutation.openedFrom:])
+	if err := command.persist(withDeliverableNodeAudit(ctx, audit), access, before, candidate, &mutation); err != nil {
+		return err
+	}
+	access.actor.automationCause = mutation.automationCause
+	wake := withDeliverableNodeWakeAudit(ctx, command)
+	return wakePlanNodeStartsForCompletedTask(wake, access.tx, access.actor, access.projectID, before, mutation.record,
+		nodeStartEvidence{collectCause: collectCause})
+}
+
+// Only status and revision may change on the record itself. Field, attachment,
+// assignee, and user-audience mutations stay on the ordinary command path.
+func (command deliverableNodeCompletion) persist(ctx context.Context, access recordAccess, before Record,
+	state recordNodeState, mutation *recordNodeMutation) error {
+	err := command.tx.QueryRowContext(ctx, `UPDATE records r SET status=$4, revision=revision+1
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND (r.revision,r.flow_key)=($5,$6) AND `+
+		recordLifecycleSQL("r", recordLifecycleActive)+` RETURNING r.revision`,
+		command.tenantID, command.projectID, command.recordID, mutation.record.Status, command.recordRevision, command.workflowID).
+		Scan(&mutation.record.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	if err != nil {
+		return err
+	}
+	return persistRecordNodeLedgerAndEvents(ctx, access, before, state, mutation, nil)
 }
 
 func checkDeliverableAutomaticNode(ctx context.Context, access recordAccess, before Record, node ProjectWorkflowNode,

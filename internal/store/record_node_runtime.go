@@ -763,6 +763,13 @@ func persistRecordNodeMutation(ctx context.Context, access recordAccess, before 
 	if err := claimRecordAttachments(ctx, tx, actor, projectID, *record, fieldIDs); err != nil {
 		return err
 	}
+	return persistRecordNodeLedgerAndEvents(ctx, access, before, state, mutation, fieldIDs)
+}
+
+func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, before Record,
+	state recordNodeState, mutation *recordNodeMutation, fieldIDs []string) error {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	record := &mutation.record
 	if err := saveRecordNodeState(ctx, tx, actor.TenantID, projectID, record.ID, state); err != nil {
 		return err
 	}

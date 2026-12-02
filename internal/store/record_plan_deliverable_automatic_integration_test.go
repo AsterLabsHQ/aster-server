@@ -246,7 +246,17 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		must(t, err)
 		last = transition(t, last, "accepted")
 		completed := assertAutomaticNode(t, source, "completed", 1)
-		requireNodeState(t, completed, "handoff", "active")
+		handoff := requireNodeState(t, completed, "handoff", "active")
+		var activationRequest, activationActor string
+		must(t, db.QueryRowContext(ctx, `SELECT audit.request_id, event.payload #>> '{actor,kind}'
+			FROM audit_events audit JOIN event_outbox event ON event.event_id=audit.id
+			WHERE (audit.tenant_id,audit.project_id,audit.resource_id,audit.resource_revision)=($1,$2,$3,$4)
+			AND audit.event_type='work_item.node_activated' AND audit.details->>'nodeId'='handoff'
+			AND (audit.details->>'attempt')::int=$5`,
+			admin.TenantID, project.ID, source.ID, completed.Revision, handoff.Attempt).Scan(&activationRequest, &activationActor))
+		if activationRequest != "plan-deliverable-auto-complete" || activationActor != "system" {
+			t.Fatalf("new attempt lost its automatic completion provenance: %q, %q", activationRequest, activationActor)
+		}
 		if completed.Status != "active" || artifact(t, source, optionalProof).Status != "pending" {
 			t.Fatalf("optional evidence affected the flow: %+v", completed)
 		}

@@ -25,7 +25,7 @@ func mergeAutomationCause(a, b automationCause) automationCause {
 }
 
 func (p Principal) canInheritAutomationCause() bool {
-	return p.deliverableAutomaticNode || p.crossSpaceSync != nil
+	return p.crossSpaceSync != nil
 }
 
 func recordNodeActivationAutomationCause(ctx context.Context, tx *sql.Tx, tenantID, projectID string,

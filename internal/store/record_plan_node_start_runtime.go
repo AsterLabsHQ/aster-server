@@ -122,7 +122,9 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, tx *sql.Tx,
 	if command != nil {
 		return command.appendActivations(ctx, record, state.Attempts[openedFrom:])
 	}
-	return appendRecordNodeStarts(ctx, tx, actor, projectID, record, state.Attempts[openedFrom:])
+	activated := state.Attempts[openedFrom:]
+	ctx = bindDeliverableWakeActivationAudit(ctx, tx, actor, projectID, record, activated)
+	return appendRecordNodeStarts(ctx, tx, actor, projectID, record, activated)
 }
 
 func appendRecordNodeStarts(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, attempts []RecordNodeAttempt) error {
