@@ -22,7 +22,6 @@ type Principal struct {
 	metricDigest             *metricDigestAuthority
 	recordImportApp          *recordImportAppAuthority
 	crossSpaceSync           *crossSpaceSyncAuthority
-	crossProjectNodeStart    bool
 	deliverableAutomaticNode bool
 	automationCause          automationCause
 }

@@ -51,8 +51,8 @@ func (s *Store) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) 
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT cross_project_node_start`); err != nil {
 		return false, err
 	}
-	actor := Principal{TenantID: tenantID, RequestID: crossProjectNodeStartActorID, crossProjectNodeStart: true}
-	if err := consumeCrossProjectNodeStart(ctx, tx, actor, projectID, recordID, jobID); err != nil {
+	command := nodeStartReconciliation{tx: tx, tenantID: tenantID, projectID: projectID, recordID: recordID}
+	if err := command.consume(ctx, jobID); err != nil {
 		// Restore the pre-reconciliation state and park only this job so unrelated ready work can proceed.
 		if retryErr := deferCrossProjectNodeStart(ctx, tx, jobID, attempts); retryErr != nil {
 			return false, errors.Join(err, retryErr)
@@ -68,7 +68,8 @@ func (s *Store) RunNextCrossProjectNodeStart(ctx context.Context) (bool, error) 
 	return true, nil
 }
 
-func consumeCrossProjectNodeStart(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string, jobID int64) error {
+func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64) error {
+	tx, projectID, recordID := command.tx, command.projectID, command.recordID
 	var hasNodeStartDependency, hasCompletionDependency bool
 	err := tx.QueryRowContext(ctx, `SELECT
 		COALESCE(bool_or(dependency.kind='finish_to_start' AND dependency.target_node_id<>''),false),
@@ -77,21 +78,24 @@ func consumeCrossProjectNodeStart(ctx context.Context, tx *sql.Tx, actor Princip
 		JOIN records AS target ON (target.tenant_id,target.project_id,target.id) =
 			(dependency.tenant_id,dependency.target_project_id,dependency.target_record_id)
 		WHERE (dependency.tenant_id,dependency.target_project_id,dependency.target_record_id)=($1,$2,$3)
-			AND target.archived_at IS NULL AND target.deleted_at IS NULL`, actor.TenantID, projectID, recordID).Scan(&hasNodeStartDependency, &hasCompletionDependency)
+			AND target.archived_at IS NULL AND target.deleted_at IS NULL`, command.tenantID, projectID, recordID).Scan(&hasNodeStartDependency, &hasCompletionDependency)
 	if err != nil {
 		return err
 	}
 	if hasNodeStartDependency {
-		if err := reconcileRecordNodeStartAttempts(ctx, tx, actor, projectID, recordID, false); err != nil {
+		if err := command.reconcile(ctx); err != nil {
 			return err
 		}
 	}
 	if hasNodeStartDependency || hasCompletionDependency {
-		if _, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID); err != nil {
+		actor := Principal{TenantID: command.tenantID}
+		evidence := deliverableCauseEvidence{collectPrerequisiteCauses: true}
+		if _, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, evidence, recordID); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM cross_project_node_start_jobs WHERE id=$1`, jobID)
+	_, err = tx.ExecContext(ctx, `DELETE FROM cross_project_node_start_jobs WHERE id=$1
+		AND (tenant_id,project_id,record_id)=($2,$3,$4)`, jobID, command.tenantID, projectID, recordID)
 	return err
 }
 

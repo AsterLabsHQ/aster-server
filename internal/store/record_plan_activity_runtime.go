@@ -144,21 +144,26 @@ func enteredRecordDone(before, after Record) bool {
 	return statusCategory(before.Workflow, before.Status) != "done" && statusCategory(after.Workflow, after.Status) == "done"
 }
 
-func wakePlanNodeStartsForCompletedTask(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, before, after Record, collectCause bool) error {
+type nodeStartEvidence struct {
+	collectCause bool
+	internal     bool
+}
+
+func wakePlanNodeStartsForCompletedTask(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, before, after Record, evidence nodeStartEvidence) error {
 	if !enteredRecordDone(before, after) {
 		return nil
 	}
-	_, err := wakePlanNodeStartsWithCauses(ctx, tx, actor, projectID, []string{after.ID}, collectCause)
+	_, err := wakePlanNodeStartsWithEvidence(ctx, tx, actor, projectID, []string{after.ID}, evidence)
 	return err
 }
 
 func wakePlanNodeStarts(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, completedTaskIDs []string) ([]string, error) {
-	return wakePlanNodeStartsWithCauses(ctx, tx, actor, projectID, completedTaskIDs, actor.crossProjectNodeStart)
+	return wakePlanNodeStartsWithEvidence(ctx, tx, actor, projectID, completedTaskIDs, nodeStartEvidence{})
 }
 
 // The caller holds the project lock and has saved the completion of every supplied task.
 // Activation is a consequence of those completions and carries their actor without exposing dependency endpoints in the event.
-func wakePlanNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, completedTaskIDs []string, collectCause bool) ([]string, error) {
+func wakePlanNodeStartsWithEvidence(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, completedTaskIDs []string, evidence nodeStartEvidence) ([]string, error) {
 	if len(completedTaskIDs) == 0 {
 		return nil, nil
 	}
@@ -174,7 +179,14 @@ func wakePlanNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, actor Princip
 		return nil, err
 	}
 	for _, ownerID := range owners {
-		if err := reconcileRecordNodeStartAttemptsWithCauses(ctx, tx, actor, projectID, ownerID, false, collectCause); err != nil {
+		if evidence.internal {
+			command := nodeStartReconciliation{tx: tx, tenantID: actor.TenantID, projectID: projectID, recordID: ownerID, cause: actor.automationCause}
+			if err := command.reconcile(ctx); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := reconcileRecordNodeStartAttemptsWithCauses(ctx, tx, actor, projectID, ownerID, false, evidence.collectCause, nil); err != nil {
 			return nil, err
 		}
 	}

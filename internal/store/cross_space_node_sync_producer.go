@@ -63,7 +63,7 @@ type crossSpaceNodeSyncProductionScope struct {
 // insertion. Receiver observations are rechecked under its lock by the worker.
 func enqueueCrossSpaceNodeSync(ctx context.Context, tx *sql.Tx, actor Principal, projectID, eventType string,
 	resource eventResource, eventID string, data any) error {
-	if actor.crossSpaceSync != nil || actor.automation != nil || actor.crossProjectNodeStart || actor.deliverableAutomaticNode ||
+	if actor.crossSpaceSync != nil || actor.automation != nil || actor.deliverableAutomaticNode ||
 		(actor.MemberID == "" && !actor.IsApplication()) {
 		return nil
 	}

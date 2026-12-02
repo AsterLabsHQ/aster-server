@@ -31,7 +31,7 @@ func principalEventActor(principal Principal) eventActor {
 	if principal.crossSpaceSync != nil {
 		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
 	}
-	if principal.crossProjectNodeStart || principal.deliverableAutomaticNode {
+	if principal.deliverableAutomaticNode {
 		return eventActor{Kind: "system"}
 	}
 	if principal.IsApplication() {
@@ -114,6 +114,10 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 		}
 	}
 	actor, requestID, err := projectEventAttribution(ctx, tx, principal, projectID, eventType, resource, requestID)
+	if err != nil {
+		return err
+	}
+	actor, requestID, err = nodeStartEventAttribution(ctx, tx, principal, projectID, eventType, resource, data, actor, requestID)
 	if err != nil {
 		return err
 	}
@@ -226,7 +230,7 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if publicPayload != nil {
 		switch eventType {
 		case "work_item.status_changed", "work_item.node_activated", "work_item.node_completed":
-			return enqueueCrossSpaceFlow(ctx, tx, principal, projectID, eventType, resource, event.EventID, data)
+			return enqueueCrossSpaceFlow(ctx, tx, principal, projectID, eventType, resource, event.EventID, data, event.Actor.Kind == "system")
 		}
 	}
 	return nil

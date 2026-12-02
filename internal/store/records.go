@@ -1202,16 +1202,16 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 	}
 	if statusChanged {
 		wakeActor := principal
+		var evidence nodeStartEvidence
 		if principal.crossSpaceSync != nil {
-			// Plan reconciliation emits dependent activations with its own system identity.
-			wakeActor = Principal{TenantID: principal.TenantID, RequestID: crossProjectNodeStartActorID, crossProjectNodeStart: true,
-				automationCause: principal.automationCause}
+			wakeActor = Principal{TenantID: principal.TenantID, automationCause: principal.automationCause}
+			evidence = nodeStartEvidence{collectCause: true, internal: true}
 		}
-		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, wakeActor.crossProjectNodeStart); err != nil {
+		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, evidence); err != nil {
 			return Record{}, err
 		}
 		if enteredRecordDone(before, result) {
-			changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, wakeActor, projectID, result.ID)
+			changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, principal, projectID, result.ID)
 			if err != nil {
 				return Record{}, err
 			}

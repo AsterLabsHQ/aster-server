@@ -459,6 +459,7 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 	actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
 	access.actor = actor
 	wakeActor := actor
+	evidence := nodeStartEvidence{collectCause: mutation.collectAutomationCause}
 	if identity := actor.crossSpaceSync; identity != nil {
 		identity.nodeStatusFrom, identity.nodeStatusTo = before.Status, mutation.record.Status
 		identity.nodeActivations = make(map[string]int)
@@ -467,7 +468,8 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 				identity.nodeActivations[attempt.NodeID] = attempt.Attempt
 			}
 		}
-		wakeActor = Principal{TenantID: actor.TenantID, RequestID: crossProjectNodeStartActorID, crossProjectNodeStart: true}
+		wakeActor = Principal{TenantID: actor.TenantID, automationCause: mutation.automationCause}
+		evidence.internal = true
 	}
 	if err := persistRecordNodeMutation(ctx, access, before, state, mutation); err != nil {
 		return err
@@ -475,10 +477,10 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 	if err := access.requireRecordAudienceAfterWrite(ctx, before.ID); err != nil {
 		return err
 	}
-	if wakeActor.canInheritAutomationCause() {
+	if evidence.internal || wakeActor.canInheritAutomationCause() {
 		wakeActor.automationCause = mutation.automationCause
 	}
-	return wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, mutation.record, mutation.collectAutomationCause)
+	return wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, mutation.record, evidence)
 }
 
 func checkRecordNodeMutationFinish(ctx context.Context, access recordAccess, before Record, mutation recordNodeMutation,

@@ -47,11 +47,11 @@ func (event crossSpaceFlowEvent) validFor(kind string) bool {
 // a public outbox projection. Capture rules and receiver baselines together;
 // the receiver project is deliberately left unlocked in the source command.
 func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, projectID, eventType string,
-	resource eventResource, eventID string, data any) error {
+	resource eventResource, eventID string, data any, systemOrigin bool) error {
 	kind := crossSpaceFlowEventKind(eventType)
 	// Internal progress can wake prerequisite checks for an active node. It must
 	// not replay event-driven actions or create another node attempt.
-	internalOrigin := actor.crossSpaceSync != nil || actor.automation != nil || actor.crossProjectNodeStart || actor.deliverableAutomaticNode
+	internalOrigin := systemOrigin || actor.automation != nil
 	if kind == "" || resource.Type != "work_item" || resource.Revision < 1 ||
 		(!internalOrigin && actor.MemberID == "" && !actor.IsApplication()) {
 		return nil
