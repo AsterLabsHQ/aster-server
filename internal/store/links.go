@@ -49,14 +49,17 @@ func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input L
 }
 
 type recordLinkCapacity struct {
-	sourceKnown bool
-	targetKnown bool
-	exactReplay bool
+	sourceKnown    bool
+	targetKnown    bool
+	hierarchyKnown bool
+	exactReplay    bool
 }
 
 func (capacity recordLinkCapacity) covers(definition Relation) bool {
-	return definition.Hierarchy ||
-		((definition.SourceMax == nil || capacity.sourceKnown) && (definition.TargetMax == nil || capacity.targetKnown))
+	if definition.Hierarchy {
+		return capacity.hierarchyKnown
+	}
+	return (definition.SourceMax == nil || capacity.sourceKnown) && (definition.TargetMax == nil || capacity.targetKnown)
 }
 
 func recordLinkCapacityForbidden() error {
@@ -88,6 +91,12 @@ func replayBoundedRecordLink(ctx context.Context, access recordAccess, input Lin
 
 func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation, capacity recordLinkCapacity) (bool, error) {
 	if !access.admin && !capacity.covers(definition) {
+		if definition.Hierarchy {
+			if capacity.exactReplay {
+				return false, replayVisibleHierarchyLink(ctx, access, input)
+			}
+			return false, recordHierarchyWriteForbidden()
+		}
 		if capacity.exactReplay {
 			return false, replayBoundedRecordLink(ctx, access, input)
 		}

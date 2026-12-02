@@ -59,10 +59,19 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		}
 		replay, found, err := loadLinkReplacementReceipt(ctx, tx, actor, projectID, key, digest, func(link Link) error {
 			definition, err := validateLink(ctx, access, link, false)
-			if err != nil || definition.Hierarchy {
+			if err != nil {
 				return err
 			}
-			return requireLinkReplayRead(ctx, access)
+			if err := requireLinkReplayRead(ctx, access); err != nil {
+				return err
+			}
+			if definition.Hierarchy && !access.admin {
+				if err := access.checkRecordVisibility(ctx, link.SourceID, true); err != nil {
+					return err
+				}
+				return access.checkRecordVisibility(ctx, link.TargetID, true)
+			}
+			return nil
 		})
 		if err != nil {
 			return err
@@ -98,6 +107,9 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 			}
 		}
 		var capacity recordLinkCapacity
+		if previousDefinition.Hierarchy && !access.admin {
+			return recordHierarchyWriteForbidden()
+		}
 		if !previousDefinition.Hierarchy {
 			// A valid singleton position contains only this known old edge.
 			// The new opposite position has no such proof.

@@ -110,6 +110,7 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 	}
 	pending := make([]validatedLink, 0, len(links))
 	checkedRecords := make(map[string]bool)
+	hasHierarchy, allHierarchyEndpointsNew := false, true
 	// Check all existing endpoints before creating an edge that could change access.
 	for _, link := range links {
 		for _, id := range [...]string{link.SourceID, link.TargetID} {
@@ -131,6 +132,17 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 			}
 		}
 		pending = append(pending, validatedLink{link: link, definition: definition})
+		if definition.Hierarchy {
+			hasHierarchy = true
+			_, sourceNew := newRecords[link.SourceID]
+			_, targetNew := newRecords[link.TargetID]
+			allHierarchyEndpointsNew = allHierarchyEndpointsNew && sourceNew && targetNew
+		}
+	}
+	if hasHierarchy && !access.admin {
+		if err := requireLinkReplayRead(ctx, access); err != nil {
+			return nil, err
+		}
 	}
 	inserted := make([]Link, 0, len(pending))
 	for _, item := range pending {
@@ -140,6 +152,7 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 			sourceKnown: sourceNew || item.link.SourceID == newParentID,
 			targetKnown: targetNew || item.link.TargetID == newParentID,
 		}
+		capacity.hierarchyKnown = allHierarchyEndpointsNew
 		created, err := insertRecordLink(ctx, access, item.link, item.definition, capacity)
 		if err != nil {
 			return nil, err

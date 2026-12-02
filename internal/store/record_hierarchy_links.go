@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -17,6 +18,34 @@ func isRecordHierarchyParentConflict(err error) bool {
 	var violation *pgconn.PgError
 	return errors.As(err, &violation) && violation.Code == "23505" &&
 		violation.ConstraintName == "record_links_hierarchy_single_parent"
+}
+
+func recordHierarchyWriteForbidden() error {
+	return &Error{Status: http.StatusForbidden, Code: "record_hierarchy_write_forbidden",
+		Message: "当前授权无法确认层级写入所需的完整结构"}
+}
+
+// Both endpoints have already passed the command's visibility check. This
+// exact read also enforces the active edge projection used by the link list.
+func visibleHierarchyLinkExists(ctx context.Context, access recordAccess, edge Link) (bool, error) {
+	var visible bool
+	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+
+		recordLinkReadFrom("anchor", "r", "source_id")+` AND anchor.deleted_at IS NULL
+		AND l.hierarchy AND l.relation_id=$6 AND l.target_id=$7)`,
+		access.actor.TenantID, access.projectID, access.memberID(), access.admin,
+		edge.SourceID, edge.RelationID, edge.TargetID).Scan(&visible)
+	return visible, err
+}
+
+func replayVisibleHierarchyLink(ctx context.Context, access recordAccess, edge Link) error {
+	if err := requireLinkReplayRead(ctx, access); err != nil {
+		return err
+	}
+	visible, err := visibleHierarchyLinkExists(ctx, access, edge)
+	if err != nil || visible {
+		return err
+	}
+	return recordHierarchyWriteForbidden()
 }
 
 // Hold the project write lock for the check and insertion. Archived and deleted
