@@ -20,11 +20,21 @@ type deliverableReconciliation struct {
 	pending   map[string]bool
 }
 
+// This setting selects the causal evidence collected from current prerequisites.
+type deliverableCauseEvidence struct {
+	collectPrerequisiteCauses bool
+}
+
 // The caller holds this project's write lock. Use this after the triggering
 // records and their generated bindings or node attempts have been persisted.
 // Starts opened during a completion can add more seeds to the same transaction.
 func reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	recordIDs ...string) (map[string]bool, error) {
+	return reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, deliverableCauseEvidence{}, recordIDs...)
+}
+
+func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
+	evidence deliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
 	if len(recordIDs) == 0 {
 		return nil, nil
 	}
@@ -47,7 +57,7 @@ func reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor P
 	if origin := actor.automation; origin != nil && origin.tx == tx && origin.projectID == projectID {
 		system.automationCause = automationCause{ProjectID: projectID, RunID: origin.runID}
 	}
-	collectCause := actor.canInheritAutomationCause() || actor.crossSpacePrerequisiteWake
+	collectCause := actor.canInheritAutomationCause() || evidence.collectPrerequisiteCauses
 	// Published definitions authorize this specific automatic action. The user
 	// completing a deliverable need not be able to see its source work item.
 	access := recordAccess{tx: tx, actor: system, projectID: projectID, admin: true, writing: true}

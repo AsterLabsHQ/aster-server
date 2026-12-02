@@ -192,8 +192,8 @@ func wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx *sql.Tx, job
 	}
 	// A wake is a hint. Only the current attempt's successful prerequisites
 	// establish the generated completion's provenance.
-	actor.crossSpacePrerequisiteWake = true
-	if _, err := reconcileDeliverableAutomaticNodes(ctx, tx, actor, job.TargetProjectID, job.TargetRecordID); err != nil {
+	evidence := deliverableCauseEvidence{collectPrerequisiteCauses: true}
+	if _, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, job.TargetProjectID, evidence, job.TargetRecordID); err != nil {
 		return "", "", err
 	}
 	var completed bool
