@@ -29,6 +29,11 @@ type recordImportTestStore struct {
 	mappedImportID string
 	mappedInput    store.UpdateRecordImportMappingInput
 	previewedID    string
+	appliedID      string
+	appliedInput   store.ApplyRecordImportInput
+	canceledID     string
+	errorsID       string
+	errorsFormat   string
 }
 
 func (s *recordImportTestStore) RecordImportTemplate(_ context.Context, _ store.Principal, projectID, typeID, format string) (store.RecordImportTemplateResult, error) {
@@ -349,4 +354,89 @@ func TestRecordImportSessionRoutes(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil || preview.CreatableRows != 1 || len(preview.PreviewHash) != 64 {
 		t.Fatalf("unexpected preview JSON: %s %v", res.Body, err)
 	}
+
+	// 7. POST :apply: requires valid JSON + Idempotency-Key
+	badApply := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":apply",
+		strings.NewReader(`{"previewHash":"`+preview.PreviewHash+`","unknown":1}`))
+	badApply.Header.Set("Content-Type", "application/json")
+	badApply.Header.Set("Idempotency-Key", "k1")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, badApply)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("apply with unknown field got %d %s", res.Code, res.Body)
+	}
+
+	applyReq := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":apply",
+		strings.NewReader(`{"previewHash":"`+preview.PreviewHash+`"}`))
+	applyReq.Header.Set("Content-Type", "application/json")
+	applyReq.Header.Set("Idempotency-Key", "import-apply-key-1")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, applyReq)
+	if res.Code != http.StatusAccepted || data.appliedID != httpTestRecordID ||
+		data.appliedInput.PreviewHash != preview.PreviewHash || data.appliedInput.IdempotencyKey != "import-apply-key-1" {
+		t.Fatalf("POST apply failed: %d %s input=%+v", res.Code, res.Body, data.appliedInput)
+	}
+
+	// 8. POST :cancel: rejects body, succeeds with empty body
+	badCancel := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":cancel", strings.NewReader(`{}`))
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, badCancel)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"unexpected_body"`) {
+		t.Fatalf("cancel with body got %d %s", res.Code, res.Body)
+	}
+
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+":cancel", nil))
+	if res.Code != http.StatusOK || data.canceledID != httpTestRecordID {
+		t.Fatalf("POST cancel failed: %d %s", res.Code, res.Body)
+	}
+
+	// 9. GET /errors: validates format query parameter and streams attachment
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+"/errors?format=pdf", nil))
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_import_format"`) {
+		t.Fatalf("bad errors format got %d %s", res.Code, res.Body)
+	}
+
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-imports/"+httpTestRecordID+"/errors?format=csv", nil))
+	if res.Code != http.StatusOK || data.errorsID != httpTestRecordID || data.errorsFormat != "csv" ||
+		!strings.Contains(res.Header().Get("Content-Type"), "text/csv") ||
+		!strings.Contains(res.Header().Get("Content-Disposition"), "import-errors-") {
+		t.Fatalf("GET errors csv failed: %d %v %s", res.Code, res.Header(), res.Body)
+	}
+}
+
+func (s *recordImportTestStore) ApplyRecordImport(_ context.Context, _ store.Principal, projectID, importID string, input store.ApplyRecordImportInput) (store.RecordImportSession, error) {
+	s.appliedID, s.appliedInput = importID, input
+	return store.RecordImportSession{
+		ID:        importID,
+		ProjectID: projectID,
+		Status:    store.RecordImportStatusPending,
+	}, nil
+}
+
+func (s *recordImportTestStore) CancelRecordImport(_ context.Context, _ store.Principal, projectID, importID string) (store.RecordImportSession, error) {
+	s.canceledID = importID
+	return store.RecordImportSession{
+		ID:        importID,
+		ProjectID: projectID,
+		Status:    store.RecordImportStatusCanceled,
+	}, nil
+}
+
+func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ store.Principal, _, importID, format string) (store.RecordImportTemplateResult, error) {
+	s.errorsID, s.errorsFormat = importID, format
+	if format == store.RecordImportFormatCSV {
+		return store.RecordImportTemplateResult{
+			Content:     []byte("__title,__import_error\n名称,错误说明\n,标题不能为空\n"),
+			ContentType: store.RecordImportContentTypeCSV,
+			Filename:    "import-errors-" + importID + ".csv",
+		}, nil
+	}
+	return store.RecordImportTemplateResult{
+		Content:     []byte("PK\x03\x04"),
+		ContentType: store.RecordImportContentTypeXLSX,
+		Filename:    "import-errors-" + importID + ".xlsx",
+	}, nil
 }

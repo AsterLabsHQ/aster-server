@@ -119,6 +119,11 @@ func (s *Store) writeRecordWithCrossSpaceProjects(ctx context.Context, actor Pri
 	if viewAnchorProject != "" {
 		targets[viewAnchorProject] = true
 	}
+	return s.writeRecordWithLockedPeerProjects(ctx, actor, projectID, targets, dateRuleProjects, fn)
+}
+
+func (s *Store) writeRecordWithLockedPeerProjects(ctx context.Context, actor Principal, projectID string,
+	targets map[string]bool, dateRuleProjects []string, fn func(*sql.Tx, int64, bool, bool) error) error {
 	if len(targets) == 0 && len(dateRuleProjects) == 0 {
 		// Default templates can generate node tasks that depend on the active tenant directory.
 		return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, revision int64) error {

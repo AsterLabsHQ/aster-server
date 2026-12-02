@@ -171,6 +171,9 @@ func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, req
 	if actor.metricDigest != nil {
 		return metricDigestApplicationAccess(tx, actor, requiredScope, lock)
 	}
+	if actor.recordImportApp != nil {
+		return recordImportAppInstallationAccess(ctx, tx, actor, requiredScope, lock)
+	}
 	if !validApplicationPrincipal(actor) {
 		return invalidApplicationToken()
 	}

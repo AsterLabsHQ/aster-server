@@ -269,3 +269,68 @@ func (s service) previewRecordImport(ctx kratoshttp.Context, actor store.Princip
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
+
+func (s service) applyRecordImport(ctx kratoshttp.Context, actor store.Principal) error {
+	projectID := ctx.Vars().Get("projectId")
+	importID := ctx.Vars().Get("importId")
+	input, ok := readJSONWithValidator[store.ApplyRecordImportInput](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "previewHash")
+	})
+	if !ok {
+		return nil
+	}
+	key, ok := readIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	input.IdempotencyKey = key
+	session, err := s.storage.ApplyRecordImport(ctx, actor, projectID, importID, input)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusAccepted, session)
+}
+
+func (s service) cancelRecordImport(ctx kratoshttp.Context, actor store.Principal) error {
+	if requestHasBody(ctx.Request()) {
+		return writeError(ctx, http.StatusBadRequest, "unexpected_body", "cancel does not accept a request body")
+	}
+	projectID := ctx.Vars().Get("projectId")
+	importID := ctx.Vars().Get("importId")
+	session, err := s.storage.CancelRecordImport(ctx, actor, projectID, importID)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, session)
+}
+
+func (s service) recordImportErrors(ctx kratoshttp.Context, actor store.Principal) error {
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	importID := ctx.Vars().Get("importId")
+	params, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	if err != nil {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
+	}
+	for key, values := range params {
+		switch key {
+		case "format":
+			if len(values) > 1 {
+				return writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a single value for format")
+			}
+		default:
+			return writeError(ctx, http.StatusBadRequest, "invalid_query", "unknown import errors query parameter")
+		}
+	}
+	format := params.Get("format")
+	if format != "" && format != store.RecordImportFormatCSV && format != store.RecordImportFormatXLSX {
+		return writeError(ctx, http.StatusBadRequest, "invalid_import_format", "format must be xlsx or csv")
+	}
+	result, err := s.storage.RecordImportErrors(ctx, actor, projectID, importID, format)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return writeExportAttachment(ctx, result.Content, result.ContentType, result.Filename, "", 0)
+}

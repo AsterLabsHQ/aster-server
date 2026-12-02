@@ -8754,6 +8754,109 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}:apply:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      operationId: applyRecordImport
+      tags: [Records]
+      summary: Queue a previewed import session for background batch execution
+      description: Verifies previewHash against the current project configuration revision and column mapping revision (returns 409 stale_import_preview on mismatch), enforces project (max 1) and tenant (max 3) concurrent import limits, and enqueues the import for resumable 100-row batch execution using the shared CreateRecord pipeline. Supports idempotent replay via Idempotency-Key.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyRecordImportInput' }
+      responses:
+        '202':
+          description: Import session queued for background execution.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    post:
+      operationId: cancelRecordImport
+      tags: [Records]
+      summary: Cancel a pending or running import session while preserving already created work items
+      description: Marks remaining pending rows as skipped and transitions the import session to canceled. Work items already committed in earlier batches remain preserved.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '200':
+          description: Canceled import session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordImportSession' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-imports/{importId}/errors:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: importId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [csv, xlsx]
+    get:
+      operationId: downloadRecordImportErrors
+      tags: [Records]
+      summary: Download failed or skipped import rows with an error description column
+      description: Streams failed and skipped rows (or preview-invalid rows before apply) with their original cells plus an __import_error annotation column so users can fix values and re-import directly.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      responses:
+        '200':
+          description: Error report file in CSV or XLSX format.
+          content:
+            text/csv:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/workflow-migrations:preview:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -24371,4 +24474,13 @@ components:
           items: { $ref: '#/components/schemas/RecordImportRowError' }
         previewHash:
           type: string
+    ApplyRecordImportInput:
+      type: object
+      additionalProperties: false
+      required: [previewHash]
+      properties:
+        previewHash:
+          type: string
+          minLength: 64
+          maxLength: 64
           pattern: '^[0-9a-f]{64}$'

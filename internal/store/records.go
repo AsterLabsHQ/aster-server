@@ -177,50 +177,11 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 			}
 		}
 
-		creation, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, principal, projectID, configRevision, input)
+		record, selectorFieldID, err := createRecordWithPipelineInTransaction(ctx, tx, access, principal, projectID, configRevision, input, dateRules, dateRuleProjectsLocked)
 		if err != nil {
 			return err
 		}
-		record := creation.Record
-		template, err := selectCreateRecordTaskTemplate(ctx, access, configRevision, record, input.TaskTemplate)
-		if err != nil {
-			return err
-		}
-		if template != nil && creation.flow != nil && creation.flow.NodeFlow != nil {
-			creation.holdInitialNode = template.holdsParentNodeStart(creation.flow.NodeFlow.StartNodeID)
-		}
-		if err := finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
-			return err
-		}
-		receipt := createRecordReceipt{}
-		if template != nil {
-			record.TaskTemplateApplication, err = applyCreateRecordTaskTemplate(ctx, tx, access, principal, projectID, configRevision, record, *template, input.TaskTemplate)
-			if err != nil {
-				return err
-			}
-			if template.CreateCondition != nil && (input.TaskTemplate == nil || input.TaskTemplate.ID == "") {
-				receipt.TaskTemplateSelectorFieldID = template.CreateCondition.FieldID
-			}
-		}
-		if err := applyCreateRecordDateRules(ctx, access, configRevision, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
-			return err
-		}
-		seeds := []string{record.ID}
-		if record.TaskTemplateApplication != nil {
-			seeds = append(seeds, record.TaskTemplateApplication.TaskIDs...)
-		}
-		changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, principal, projectID, seeds...)
-		if err != nil {
-			return err
-		}
-		if len(changed) != 0 {
-			application := record.TaskTemplateApplication
-			record, err = findRecord(ctx, tx, principal.TenantID, projectID, record.ID)
-			if err != nil {
-				return err
-			}
-			record.TaskTemplateApplication = application
-		}
+		receipt := createRecordReceipt{TaskTemplateSelectorFieldID: selectorFieldID}
 		result, err = access.projectRecord(ctx, record)
 		if err != nil {
 			return err
@@ -499,6 +460,61 @@ func createRecordInTransaction(ctx context.Context, tx *sql.Tx, access recordAcc
 		return Record{}, err
 	}
 	return creation.Record, nil
+}
+
+// createRecordWithPipelineInTransaction runs the full single-record creation
+// pipeline (validation, numbering, flow pinning, search indexing, initial
+// links, events/audit/outbox, default task templates, cross-project date rules,
+// and deliverable automatic node reconciliation) inside an already-locked tx.
+// Shared by Store.CreateRecord and background record import execution.
+func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal,
+	projectID string, configRevision int64, input CreateRecordInput, dateRules createRecordDateRulePlan, dateRuleProjectsLocked bool,
+) (Record, string, error) {
+	creation, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, principal, projectID, configRevision, input)
+	if err != nil {
+		return Record{}, "", err
+	}
+	record := creation.Record
+	template, err := selectCreateRecordTaskTemplate(ctx, access, configRevision, record, input.TaskTemplate)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if template != nil && creation.flow != nil && creation.flow.NodeFlow != nil {
+		creation.holdInitialNode = template.holdsParentNodeStart(creation.flow.NodeFlow.StartNodeID)
+	}
+	if err := finishRecordWithInitialLinks(ctx, access, creation, initialLinks); err != nil {
+		return Record{}, "", err
+	}
+	var selectorFieldID string
+	if template != nil {
+		record.TaskTemplateApplication, err = applyCreateRecordTaskTemplate(ctx, tx, access, principal, projectID, configRevision, record, *template, input.TaskTemplate)
+		if err != nil {
+			return Record{}, "", err
+		}
+		if template.CreateCondition != nil && (input.TaskTemplate == nil || input.TaskTemplate.ID == "") {
+			selectorFieldID = template.CreateCondition.FieldID
+		}
+	}
+	if err := applyCreateRecordDateRules(ctx, access, configRevision, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
+		return Record{}, "", err
+	}
+	seeds := []string{record.ID}
+	if record.TaskTemplateApplication != nil {
+		seeds = append(seeds, record.TaskTemplateApplication.TaskIDs...)
+	}
+	changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, principal, projectID, seeds...)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if len(changed) != 0 {
+		application := record.TaskTemplateApplication
+		record, err = findRecord(ctx, tx, principal.TenantID, projectID, record.ID)
+		if err != nil {
+			return Record{}, "", err
+		}
+		record.TaskTemplateApplication = application
+	}
+	return record, selectorFieldID, nil
 }
 
 func stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, configRevision int64, input CreateRecordInput) (recordCreation, []Link, error) {

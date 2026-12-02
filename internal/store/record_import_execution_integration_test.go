@@ -1,0 +1,721 @@
+package store_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/xuri/excelize/v2"
+	"ones.local/backend/internal/store"
+)
+
+func assertImportErrorCode(t *testing.T, err error, wantStatus int, wantCode string) {
+	t.Helper()
+	var domain *store.Error
+	if !errors.As(err, &domain) {
+		t.Fatalf("expected *store.Error (%d %s), got %v", wantStatus, wantCode, err)
+	}
+	if domain.Status != wantStatus || domain.Code != wantCode {
+		t.Fatalf("got error (%d %s: %s), want (%d %s)", domain.Status, domain.Code, domain.Message, wantStatus, wantCode)
+	}
+}
+
+func drainRecordImports(t *testing.T, ctx context.Context, repo *store.Store, maxSteps int) int {
+	t.Helper()
+	steps := 0
+	for range maxSteps {
+		worked, err := repo.RunNextRecordImport(ctx)
+		must(t, err)
+		if !worked {
+			return steps
+		}
+		steps++
+	}
+	t.Fatalf("record import worker did not finish within %d steps", maxSteps)
+	return steps
+}
+
+func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.CreateSpace(ctx, admin, "导入创建一致性空间")
+	must(t, err)
+
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft.Fields = append(draft.Fields,
+		store.ProjectField{ID: "imp_desc", Key: "imp_desc", Name: "详细描述", Kind: "rich_text"},
+		store.ProjectField{ID: "imp_default_score", Key: "imp_default_score", Name: "默认评分", Kind: "number"},
+		store.ProjectField{ID: "imp_required_tag", Key: "imp_required_tag", Name: "必填说明", Kind: "text"},
+	)
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
+		store.ProjectFieldBinding{FieldID: "imp_desc"},
+		store.ProjectFieldBinding{FieldID: "imp_default_score", DefaultValue: json.RawMessage("42")},
+		store.ProjectFieldBinding{FieldID: "imp_required_tag", Required: true},
+	)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "导入一致性项目", SpaceID: space.ID}, release.Revision)
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
+
+	// 1. Create one work item manually via Store.CreateRecord.
+	manual, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID:      "bug",
+		Title:       "对比一致性工作项",
+		AssigneeIDs: []string{editor.MemberID},
+		Schedule:    &store.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-10"},
+		Values: map[string]json.RawMessage{
+			"imp_desc":         json.RawMessage(`"检索关键词与摘要对齐验证"`),
+			"imp_required_tag": json.RawMessage(`"必须填写"`),
+		},
+	}, "manual-parity-1")
+	must(t, err)
+
+	// 2. Import an identical row + two invalid rows (missing required field, bad date range).
+	csvBody := strings.Join([]string{
+		"__title,__assignees,__schedule,imp_desc,imp_required_tag",
+		"标题,负责人,排期,详细描述,必填说明",
+		"对比一致性工作项," + editor.MemberID + ",2026-12-01 ~ 2026-12-10,检索关键词与摘要对齐验证,必须填写",
+		"缺少必填行," + editor.MemberID + ",2026-12-01 ~ 2026-12-10,正文,",
+		"排期倒挂行," + editor.MemberID + ",2026-12-15 ~ 2026-12-01,正文,有值",
+	}, "\n") + "\n"
+
+	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "parity.csv",
+		Content:  strings.NewReader(csvBody),
+	})
+	must(t, err)
+	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	must(t, err)
+	if preview.CreatableRows != 1 || preview.ErrorRows != 2 || preview.PreviewHash == "" {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	applied, err := repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+		PreviewHash:    preview.PreviewHash,
+		IdempotencyKey: "apply-parity-1",
+	})
+	must(t, err)
+	if applied.QueuedAt == nil {
+		t.Fatalf("expected queuedAt after apply: %+v", applied)
+	}
+
+	drainRecordImports(t, ctx, repo, 5)
+
+	done, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	must(t, err)
+	if done.Status != store.RecordImportStatusPartiallySucceeded || done.CreatedRows != 1 || done.FailedRows != 2 || done.SkippedRows != 0 {
+		t.Fatalf("unexpected final session: %+v", done)
+	}
+
+	var importedID string
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows
+		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_number = 3`,
+		admin.TenantID, project.ID, session.ID).Scan(&importedID))
+
+	imported, err := repo.Record(ctx, admin, project.ID, importedID)
+	must(t, err)
+
+	// Verify record attributes, defaults, initial status, assignees, schedule match manual CreateRecord.
+	if imported.TypeID != manual.TypeID || imported.Title != manual.Title || imported.Status != manual.Status {
+		t.Fatalf("record mismatch: imported=(%s,%s,%s) manual=(%s,%s,%s)",
+			imported.TypeID, imported.Title, imported.Status, manual.TypeID, manual.Title, manual.Status)
+	}
+	if string(imported.Values["imp_default_score"]) != "42" || string(imported.Values["imp_default_score"]) != string(manual.Values["imp_default_score"]) {
+		t.Fatalf("default value mismatch: imported=%s manual=%s", imported.Values["imp_default_score"], manual.Values["imp_default_score"])
+	}
+	if string(imported.Values["imp_required_tag"]) != string(manual.Values["imp_required_tag"]) ||
+		string(imported.Values["imp_desc"]) != string(manual.Values["imp_desc"]) {
+		t.Fatalf("field values mismatch: imported=%v manual=%v", imported.Values, manual.Values)
+	}
+	if len(imported.AssigneeIDs) != 1 || imported.AssigneeIDs[0] != editor.MemberID {
+		t.Fatalf("assignee mismatch: %v", imported.AssigneeIDs)
+	}
+	if imported.Schedule == nil || imported.Schedule.StartDate != manual.Schedule.StartDate || imported.Schedule.DueDate != manual.Schedule.DueDate {
+		t.Fatalf("schedule mismatch: imported=%+v manual=%+v", imported.Schedule, manual.Schedule)
+	}
+
+	// Verify work_item.created event in event_outbox matches manual CreateRecord.
+	loadCreatedOutbox := func(recID string) (bool, map[string]any) {
+		var visible bool
+		var payload []byte
+		must(t, db.QueryRowContext(ctx, `SELECT customer_visible, payload FROM event_outbox
+			WHERE tenant_id = $1 AND project_id = $2 AND event_type = 'work_item.created'
+				AND payload #>> '{resource,id}' = $3`,
+			admin.TenantID, project.ID, recID).Scan(&visible, &payload))
+		var env map[string]any
+		must(t, json.Unmarshal(payload, &env))
+		return visible, env
+	}
+	manualVis, manualEvt := loadCreatedOutbox(manual.ID)
+	importVis, importEvt := loadCreatedOutbox(imported.ID)
+	if manualVis != importVis || !importVis {
+		t.Fatalf("customer_visible mismatch: manual=%v imported=%v", manualVis, importVis)
+	}
+	if manualEvt["type"] != importEvt["type"] {
+		t.Fatalf("event type mismatch: %v vs %v", manualEvt["type"], importEvt["type"])
+	}
+
+	// Verify search_documents fragments match manual CreateRecord identically.
+	loadSearchFragments := func(recID string) map[string][3]string {
+		rows, err := db.QueryContext(ctx, `SELECT fragment_kind || ':' || fragment_id, content, pinyin, initials
+			FROM search_documents
+			WHERE tenant_id = $1 AND project_id = $2 AND object_kind = 'work_item' AND object_id = $3`,
+			admin.TenantID, project.ID, recID)
+		must(t, err)
+		defer rows.Close()
+		out := make(map[string][3]string)
+		for rows.Next() {
+			var k, c, p, in string
+			must(t, rows.Scan(&k, &c, &p, &in))
+			out[k] = [3]string{c, p, in}
+		}
+		must(t, rows.Err())
+		return out
+	}
+	manualDocs := loadSearchFragments(manual.ID)
+	importDocs := loadSearchFragments(imported.ID)
+	if len(manualDocs) < 2 || len(manualDocs) != len(importDocs) {
+		t.Fatalf("search_documents count mismatch: manual=%v imported=%v", manualDocs, importDocs)
+	}
+	for k, want := range manualDocs {
+		if got := importDocs[k]; got != want {
+			t.Fatalf("search fragment %s mismatch: got=%v want=%v", k, got, want)
+		}
+	}
+}
+
+func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.CreateSpace(ctx, admin, "导入层级与断点续跑空间")
+	must(t, err)
+
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft.Relations = append(draft.Relations,
+		store.Relation{ID: "bug_hierarchy", Name: "子缺陷", ReverseName: "父缺陷", SourceTypeID: "bug", TargetTypeID: "bug", Hierarchy: true},
+	)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "导入续跑项目", SpaceID: space.ID}, release.Revision)
+	must(t, err)
+
+	// Existing parent record that we will archive AFTER preview to trigger a runtime row failure!
+	archivedAfterPreview, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug",
+		Title:  "预览后将被归档的父项",
+	}, "existing-parent-1")
+	must(t, err)
+
+	// File layout (HeaderRows=2, data starts at row #3):
+	// row #3: child of #4 (forward reference!)
+	// row #4: root parent
+	// row #5: child of #3 (2nd level)
+	// row #6: child of archivedAfterPreview -> will fail at execution time!
+	// row #7: child of #6 -> parent failed at execution time -> must be SKIPPED!
+	csvBody := strings.Join([]string{
+		"__title,__parent",
+		"标题,父工作项",
+		"子项-引用后行,#4",
+		"根父项,",
+		"孙项-引用子项,#3",
+		"运行时失败父行," + archivedAfterPreview.ID,
+		"级联跳过子行,#6",
+	}, "\n") + "\n"
+
+	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "hierarchy.csv",
+		Content:  strings.NewReader(csvBody),
+	})
+	must(t, err)
+	preview, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	must(t, err)
+	if preview.CreatableRows != 5 || preview.ErrorRows != 0 {
+		t.Fatalf("expected all 5 rows creatable at preview, got %+v", preview)
+	}
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+		PreviewHash:    preview.PreviewHash,
+		IdempotencyKey: "apply-hierarchy-1",
+	})
+	must(t, err)
+
+	// Archive the referenced parent AFTER apply, BEFORE worker executes!
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID, archivedAfterPreview.Revision, true)
+	must(t, err)
+
+	drainRecordImports(t, ctx, repo, 10)
+
+	done, err := repo.RecordImport(ctx, admin, project.ID, session.ID)
+	must(t, err)
+	if done.Status != store.RecordImportStatusPartiallySucceeded || done.CreatedRows != 3 || done.FailedRows != 1 || done.SkippedRows != 1 {
+		t.Fatalf("unexpected hierarchy result: %+v", done)
+	}
+
+	// Verify parent-child links were created accurately in DB.
+	var id3, id4, id5, status6, status7, errCode7 string
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id = $1::uuid AND row_number = 3`, session.ID).Scan(&id3))
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id = $1::uuid AND row_number = 4`, session.ID).Scan(&id4))
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id = $1::uuid AND row_number = 5`, session.ID).Scan(&id5))
+	must(t, db.QueryRowContext(ctx, `SELECT execution_status FROM record_import_rows WHERE import_id = $1::uuid AND row_number = 6`, session.ID).Scan(&status6))
+	must(t, db.QueryRowContext(ctx, `SELECT execution_status, COALESCE(error_code,'') FROM record_import_rows WHERE import_id = $1::uuid AND row_number = 7`, session.ID).Scan(&status7, &errCode7))
+
+	if status6 != "failed" || status7 != "skipped" || errCode7 != "parent_row_failed" {
+		t.Fatalf("unexpected row 6/7 outcomes: row6=%s row7=%s/%s", status6, status7, errCode7)
+	}
+	rec3, err := repo.Record(ctx, admin, project.ID, id3)
+	must(t, err)
+	if rec3.Parent == nil || rec3.Parent.ID != id4 {
+		t.Fatalf("expected row #3 parent=%s, got %+v", id4, rec3.Parent)
+	}
+	rec5, err := repo.Record(ctx, admin, project.ID, id5)
+	must(t, err)
+	if rec5.Parent == nil || rec5.Parent.ID != id3 {
+		t.Fatalf("expected row #5 parent=%s, got %+v", id3, rec5.Parent)
+	}
+
+	// All-rows-fail -> session status must be "failed".
+	allFailCSV := "__title,__parent\n标题,父工作项\n单独失败行," + archivedAfterPreview.ID + "\n"
+	// Restore temporarily for preview, then archive again before execution.
+	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archivedAfterPreview.ID, archivedAfterPreview.Revision+1, false)
+	must(t, err)
+	failSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "all-fail.csv",
+		Content:  strings.NewReader(allFailCSV),
+	})
+	must(t, err)
+	failPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, failSess.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, failSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    failPrev.PreviewHash,
+		IdempotencyKey: "apply-all-fail-1",
+	})
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, restored.ID, restored.Revision, true)
+	must(t, err)
+	drainRecordImports(t, ctx, repo, 5)
+	failDone, err := repo.RecordImport(ctx, admin, project.ID, failSess.ID)
+	must(t, err)
+	if failDone.Status != store.RecordImportStatusFailed || failDone.CreatedRows != 0 || failDone.FailedRows != 1 {
+		t.Fatalf("expected failed status when all rows fail, got %+v", failDone)
+	}
+
+	// Resumable batching test: 105 rows -> batch 1 creates 100 (status=running), batch 2 creates 5 (status=succeeded), no duplicates.
+	var sb strings.Builder
+	sb.WriteString("__title\n名称\n")
+	for i := 1; i <= 105; i++ {
+		sb.WriteString("续跑工作项-")
+		sb.WriteString(strconv.Itoa(i))
+		sb.WriteByte('\n')
+	}
+	batchSess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "batch105.csv",
+		Content:  strings.NewReader(sb.String()),
+	})
+	must(t, err)
+	batchPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, batchSess.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, batchSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    batchPrev.PreviewHash,
+		IdempotencyKey: "apply-batch-105",
+	})
+	must(t, err)
+
+	worked1, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if !worked1 {
+		t.Fatal("expected first batch to run")
+	}
+	mid, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
+	must(t, err)
+	if mid.Status != store.RecordImportStatusRunning || mid.CreatedRows != 100 || mid.FailedRows != 0 || mid.SkippedRows != 0 {
+		t.Fatalf("expected 100 created and running after batch 1, got %+v", mid)
+	}
+
+	worked2, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if !worked2 {
+		t.Fatal("expected second batch to run")
+	}
+	finished, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
+	must(t, err)
+	if finished.Status != store.RecordImportStatusSucceeded || finished.CreatedRows != 105 {
+		t.Fatalf("expected 105 created and succeeded after batch 2, got %+v", finished)
+	}
+	worked3, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if worked3 {
+		t.Fatal("expected no remaining work after completion")
+	}
+	var distinctCreated int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT created_record_id) FROM record_import_rows
+		WHERE import_id = $1::uuid AND execution_status = 'created'`, batchSess.ID).Scan(&distinctCreated))
+	if distinctCreated != 105 {
+		t.Fatalf("expected 105 distinct created records without duplicates, got %d", distinctCreated)
+	}
+}
+
+func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.CreateSpace(ctx, admin, "导入并发与取消空间")
+	must(t, err)
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+
+	projects := make([]store.Project, 4)
+	for i := range 4 {
+		p, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+			Name:    "并发导入项目-" + strconv.Itoa(i+1),
+			SpaceID: space.ID,
+		}, release.Revision)
+		must(t, err)
+		projects[i] = p
+	}
+
+	// 1. Stale preview (409) when mapping changes OR project config is republished.
+	s1, err := repo.CreateRecordImport(ctx, admin, projects[0].ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "stale.csv",
+		Content:  strings.NewReader("__title\n标题\n测试行\n"),
+	})
+	must(t, err)
+	p1, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	must(t, err)
+	// Update mapping -> preview becomes stale -> 409.
+	_, err = repo.UpdateRecordImportMapping(ctx, admin, projects[0].ID, s1.ID, store.UpdateRecordImportMappingInput{
+		Columns: []store.RecordImportColumnMappingInput{{Index: 0, Target: "__title"}},
+	})
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+		PreviewHash:    p1.PreviewHash,
+		IdempotencyKey: "stale-mapping-key",
+	})
+	assertImportErrorCode(t, err, http.StatusConflict, "import_preview_required")
+
+	// Re-preview, then republish project config -> 409 stale_import_preview.
+	p1, err = repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	must(t, err)
+	curDraft, err := repo.ProjectDefinitionDraft(ctx, admin, projects[0].ID)
+	must(t, err)
+	curDraft.Configuration.Fields = append(curDraft.Configuration.Fields, store.ProjectField{ID: "extra_f", Key: "extra_f", Name: "新增字段", Kind: "text"})
+	savedDraft, err := repo.SaveProjectDefinitionDraft(ctx, admin, projects[0].ID, store.SaveProjectDefinitionDraftInput{
+		Revision:            curDraft.Revision,
+		BaseProjectRevision: curDraft.BaseProjectRevision,
+		Configuration:       curDraft.Configuration,
+	})
+	must(t, err)
+	_, err = repo.PublishProjectDefinitionDraft(ctx, admin, projects[0].ID, store.PublishProjectDefinitionDraftInput{
+		Revision:            savedDraft.Revision,
+		BaseProjectRevision: savedDraft.BaseProjectRevision,
+	})
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+		PreviewHash:    p1.PreviewHash,
+		IdempotencyKey: "stale-config-key",
+	})
+	assertImportErrorCode(t, err, http.StatusConflict, "stale_import_preview")
+
+	// 2. Re-preview, apply with idempotency replay & conflict, plus cancel mid-run.
+	var sb strings.Builder
+	sb.WriteString("__title\n名称\n")
+	for i := 1; i <= 105; i++ {
+		sb.WriteString("取消测试-" + strconv.Itoa(i) + "\n")
+	}
+	cancelSess, err := repo.CreateRecordImport(ctx, admin, projects[0].ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "cancel105.csv",
+		Content:  strings.NewReader(sb.String()),
+	})
+	must(t, err)
+	cancelPrev, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	must(t, err)
+
+	applied1, err := repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    cancelPrev.PreviewHash,
+		IdempotencyKey: "cancel-apply-key",
+	})
+	must(t, err)
+	// Same key + same hash -> idempotent replay.
+	appliedReplay, err := repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    cancelPrev.PreviewHash,
+		IdempotencyKey: "cancel-apply-key",
+	})
+	must(t, err)
+	if appliedReplay.ID != applied1.ID {
+		t.Fatalf("idempotent replay mismatch: %+v vs %+v", appliedReplay, applied1)
+	}
+	// Same key + different hash -> 409 idempotency_conflict.
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, cancelSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    strings.Repeat("a", 64),
+		IdempotencyKey: "cancel-apply-key",
+	})
+	assertImportErrorCode(t, err, http.StatusConflict, "idempotency_conflict")
+
+	// Per-project concurrency limit (max 1): second import in projects[0] rejected with 409.
+	p1Re, err := repo.PreviewRecordImport(ctx, admin, projects[0].ID, s1.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[0].ID, s1.ID, store.ApplyRecordImportInput{
+		PreviewHash:    p1Re.PreviewHash,
+		IdempotencyKey: "project-limit-key",
+	})
+	assertImportErrorCode(t, err, http.StatusConflict, "record_import_concurrency_limit")
+
+	// Run 1 batch (100 rows created), then cancel -> remaining 5 skipped, 100 preserved.
+	worked, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if !worked {
+		t.Fatal("expected batch 1 to execute")
+	}
+	canceled, err := repo.CancelRecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	must(t, err)
+	if canceled.Status != store.RecordImportStatusCanceled || canceled.CreatedRows != 100 || canceled.SkippedRows != 5 || canceled.CanceledAt == nil {
+		t.Fatalf("unexpected canceled session: %+v", canceled)
+	}
+	// Further worker ticks must not process canceled session.
+	workedAfterCancel, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if workedAfterCancel {
+		t.Fatal("expected canceled import not to run further")
+	}
+
+	// 3. Per-tenant concurrency limit (max 3): enqueue 1 import in projects[0..2], 4th in projects[3] rejected with 409.
+	queuedIDs := make([]string, 3)
+	for i := range 3 {
+		sess, err := repo.CreateRecordImport(ctx, admin, projects[i].ID, store.CreateRecordImportInput{
+			TypeID:   "bug",
+			FileName: "t.csv",
+			Content:  strings.NewReader("__title\n标题\n租户并发行\n"),
+		})
+		must(t, err)
+		prev, err := repo.PreviewRecordImport(ctx, admin, projects[i].ID, sess.ID)
+		must(t, err)
+		_, err = repo.ApplyRecordImport(ctx, admin, projects[i].ID, sess.ID, store.ApplyRecordImportInput{
+			PreviewHash:    prev.PreviewHash,
+			IdempotencyKey: "tenant-limit-" + strconv.Itoa(i),
+		})
+		must(t, err)
+		queuedIDs[i] = sess.ID
+	}
+	sess4, err := repo.CreateRecordImport(ctx, admin, projects[3].ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "t4.csv",
+		Content:  strings.NewReader("__title\n标题\n第四项目行\n"),
+	})
+	must(t, err)
+	prev4, err := repo.PreviewRecordImport(ctx, admin, projects[3].ID, sess4.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[3].ID, sess4.ID, store.ApplyRecordImportInput{
+		PreviewHash:    prev4.PreviewHash,
+		IdempotencyKey: "tenant-limit-3",
+	})
+	assertImportErrorCode(t, err, http.StatusConflict, "record_import_concurrency_limit")
+
+	// Drain one queued import -> now project 4 can apply!
+	workedOne, err := repo.RunNextRecordImport(ctx)
+	must(t, err)
+	if !workedOne {
+		t.Fatal("expected one tenant import to run")
+	}
+	_, err = repo.ApplyRecordImport(ctx, admin, projects[3].ID, sess4.ID, store.ApplyRecordImportInput{
+		PreviewHash:    prev4.PreviewHash,
+		IdempotencyKey: "tenant-limit-3-retry",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, repo, 10)
+	_ = queuedIDs
+}
+
+func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.CreateSpace(ctx, admin, "错误报告重导与应用执行空间")
+	must(t, err)
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft.Fields = append(draft.Fields,
+		store.ProjectField{ID: "imp_sev", Key: "imp_sev", Name: "严重程度", Kind: "select",
+			Options: []store.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
+	)
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
+		store.ProjectFieldBinding{FieldID: "imp_sev", Required: true},
+	)
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "错误报告重导项目", SpaceID: space.ID}, release.Revision)
+	must(t, err)
+
+	csvBody := "__title,imp_sev\n标题,严重程度\n成功行,高\n错误行,不存在的选项\n"
+	session, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "partial.csv",
+		Content:  strings.NewReader(csvBody),
+	})
+	must(t, err)
+	prev, err := repo.PreviewRecordImport(ctx, admin, project.ID, session.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, session.ID, store.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "apply-err-report-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, repo, 5)
+
+	// 1. Download CSV error report, fix the bad cell while keeping __import_error column, re-import directly!
+	csvReport, err := repo.RecordImportErrors(ctx, admin, project.ID, session.ID, store.RecordImportFormatCSV)
+	must(t, err)
+	csvRows, err := csv.NewReader(bytes.NewReader(csvReport.Content)).ReadAll()
+	must(t, err)
+	if len(csvRows) != 3 || csvRows[0][2] != "__import_error" || csvRows[2][0] != "错误行" || csvRows[2][2] == "" {
+		t.Fatalf("unexpected CSV error report: %#v", csvRows)
+	}
+	csvRows[2][1] = "低"
+	var fixedCSV bytes.Buffer
+	w := csv.NewWriter(&fixedCSV)
+	must(t, w.WriteAll(csvRows))
+
+	reCSV, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: csvReport.Filename,
+		Content:  bytes.NewReader(fixedCSV.Bytes()),
+	})
+	must(t, err)
+	reCSVPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, reCSV.ID)
+	must(t, err)
+	if reCSVPrev.CreatableRows != 1 || reCSVPrev.ErrorRows != 0 || len(reCSVPrev.ColumnErrors) != 0 {
+		t.Fatalf("expected fixed CSV error report to preview cleanly, got %+v", reCSVPrev)
+	}
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, reCSV.ID, store.ApplyRecordImportInput{
+		PreviewHash:    reCSVPrev.PreviewHash,
+		IdempotencyKey: "reimport-csv-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, repo, 5)
+	reCSVDone, err := repo.RecordImport(ctx, admin, project.ID, reCSV.ID)
+	must(t, err)
+	if reCSVDone.Status != store.RecordImportStatusSucceeded || reCSVDone.CreatedRows != 1 {
+		t.Fatalf("expected fixed CSV re-import to succeed, got %+v", reCSVDone)
+	}
+
+	// 2. Download XLSX error report, fix the bad cell, re-import directly!
+	xlsxReport, err := repo.RecordImportErrors(ctx, admin, project.ID, session.ID, store.RecordImportFormatXLSX)
+	must(t, err)
+	f, err := excelize.OpenReader(bytes.NewReader(xlsxReport.Content))
+	must(t, err)
+	sheet := f.GetSheetName(0)
+	must(t, f.SetCellValue(sheet, "B3", "高"))
+	var fixedXLSX bytes.Buffer
+	must(t, f.Write(&fixedXLSX))
+	_ = f.Close()
+
+	reXLSX, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: xlsxReport.Filename,
+		Content:  bytes.NewReader(fixedXLSX.Bytes()),
+	})
+	must(t, err)
+	reXLSXPrev, err := repo.PreviewRecordImport(ctx, admin, project.ID, reXLSX.ID)
+	must(t, err)
+	if reXLSXPrev.CreatableRows != 1 || reXLSXPrev.ErrorRows != 0 || len(reXLSXPrev.ColumnErrors) != 0 {
+		t.Fatalf("expected fixed XLSX error report to preview cleanly, got %+v", reXLSXPrev)
+	}
+
+	// 3. Application-initiated import executes cleanly in background and respects installation revocation.
+	app, err := repo.CreateApplication(ctx, admin, store.CreateApplicationInput{
+		Name:   "导入执行应用",
+		Scopes: []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead},
+	})
+	must(t, err)
+	cred, err := repo.InstallApplication(ctx, admin, store.InstallApplicationInput{
+		ApplicationID: app.ID,
+		Scopes:        []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead},
+	})
+	must(t, err)
+	_, err = repo.SetApplicationProjectGrant(ctx, admin, cred.Installation.ID, project.ID, "editor")
+	must(t, err)
+	tok, err := repo.IssueApplicationToken(ctx, cred.ClientID, cred.ClientSecret, []string{store.ApplicationScopeWorkItemsWrite, store.ApplicationScopeWorkItemsRead})
+	must(t, err)
+	appActor, err := repo.ResolveApplicationToken(ctx, tok.AccessToken)
+	must(t, err)
+
+	appSess, err := repo.CreateRecordImport(ctx, appActor, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "app.csv",
+		Content:  strings.NewReader("__title,imp_sev\n标题,严重程度\n应用导入行,高\n"),
+	})
+	must(t, err)
+	appPrev, err := repo.PreviewRecordImport(ctx, appActor, project.ID, appSess.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, appActor, project.ID, appSess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    appPrev.PreviewHash,
+		IdempotencyKey: "app-import-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, repo, 5)
+	appDone, err := repo.RecordImport(ctx, appActor, project.ID, appSess.ID)
+	must(t, err)
+	if appDone.Status != store.RecordImportStatusSucceeded || appDone.CreatedRows != 1 {
+		t.Fatalf("expected app background import to succeed, got %+v", appDone)
+	}
+
+	// Revoke installation before execution -> worker fails session cleanly without creating rows.
+	appSess2, err := repo.CreateRecordImport(ctx, appActor, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "app-revoked.csv",
+		Content:  strings.NewReader("__title,imp_sev\n标题,严重程度\n撤权后不应创建,高\n"),
+	})
+	must(t, err)
+	appPrev2, err := repo.PreviewRecordImport(ctx, appActor, project.ID, appSess2.ID)
+	must(t, err)
+	_, err = repo.ApplyRecordImport(ctx, appActor, project.ID, appSess2.ID, store.ApplyRecordImportInput{
+		PreviewHash:    appPrev2.PreviewHash,
+		IdempotencyKey: "app-import-revoked",
+	})
+	must(t, err)
+	must(t, repo.UninstallApplication(ctx, admin, cred.Installation.ID))
+	drainRecordImports(t, ctx, repo, 5)
+	appDone2, err := repo.RecordImport(ctx, admin, project.ID, appSess2.ID)
+	must(t, err)
+	if appDone2.Status != store.RecordImportStatusFailed || appDone2.CreatedRows != 0 {
+		t.Fatalf("expected revoked app import to fail with 0 created, got %+v", appDone2)
+	}
+}

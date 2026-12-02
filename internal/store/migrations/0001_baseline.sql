@@ -6515,6 +6515,7 @@ CREATE TABLE record_import_sessions (
     actor_member_id text,
     actor_application_id text,
     actor_installation_id text,
+    actor_scopes text[] NOT NULL DEFAULT '{}'::text[],
     actor_request_id text NOT NULL DEFAULT '',
     started_at timestamptz,
     finished_at timestamptz,

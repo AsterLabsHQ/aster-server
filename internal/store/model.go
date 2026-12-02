@@ -20,6 +20,7 @@ type Principal struct {
 	AppTokenDigest             [32]byte `json:"-"`
 	automation                 *automationPrincipal
 	metricDigest               *metricDigestAuthority
+	recordImportApp            *recordImportAppAuthority
 	crossSpaceSync             *crossSpaceSyncAuthority
 	crossProjectNodeStart      bool
 	deliverableAutomaticNode   bool
