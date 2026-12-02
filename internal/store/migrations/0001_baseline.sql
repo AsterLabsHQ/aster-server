@@ -6592,6 +6592,7 @@ CREATE TABLE record_import_sessions (
     actor_application_id text,
     actor_installation_id text,
     actor_scopes text[] NOT NULL DEFAULT '{}'::text[],
+    actor_authorization_id bigint,
     actor_request_id text NOT NULL DEFAULT '',
     started_at timestamptz,
     finished_at timestamptz,
@@ -6626,6 +6627,12 @@ CREATE TABLE record_import_sessions (
     CONSTRAINT record_import_sessions_actor_check CHECK (
         (actor_member_id IS NOT NULL AND actor_application_id IS NULL AND actor_installation_id IS NULL)
         OR (actor_member_id IS NULL AND actor_application_id IS NOT NULL AND actor_installation_id IS NOT NULL)
+    ),
+    CONSTRAINT record_import_sessions_authorization_check CHECK (
+        CASE WHEN queued_at IS NOT NULL AND actor_installation_id IS NOT NULL
+            THEN actor_authorization_id IS NOT NULL AND actor_authorization_id > 0
+            ELSE actor_authorization_id IS NULL
+        END
     ),
     CONSTRAINT record_import_sessions_preview_check CHECK (
         (preview_config_revision IS NULL OR preview_config_revision > 0)

@@ -171,8 +171,8 @@ func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, req
 	if read := metricDigestChartReadFrom(ctx); read != nil {
 		return read.requireInstallation(tx, actor, requiredScope, lock)
 	}
-	if actor.recordImportApp != nil {
-		return recordImportAppInstallationAccess(ctx, tx, actor, requiredScope, lock)
+	if execution := recordImportApplicationExecutionFrom(ctx); execution != nil {
+		return execution.requireInstallation(tx, actor, requiredScope, lock)
 	}
 	if !validApplicationPrincipal(actor) {
 		return invalidApplicationToken()

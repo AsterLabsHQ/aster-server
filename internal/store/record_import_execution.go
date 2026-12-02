@@ -31,45 +31,6 @@ type ApplyRecordImportInput struct {
 	IdempotencyKey string `json:"-"`
 }
 
-type recordImportAppAuthority struct {
-	tx     *sql.Tx
-	scopes []string
-}
-
-// recordImportAppInstallationAccess validates an application installation during
-// background import execution. It requires the live installation to remain active
-// and intersects its current authorized scopes with the token scopes captured at
-// Apply time so background execution can neither survive revocation nor escalate
-// beyond the calling token's scopes.
-func recordImportAppInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, requiredScope string, lock bool) error {
-	auth := actor.recordImportApp
-	if auth == nil || auth.tx != tx || actor.MemberID != "" || actor.TenantID == "" ||
-		actor.AppID == "" || actor.InstallationID == "" || actor.appTokenDigest != [32]byte{} {
-		return invalidApplicationToken()
-	}
-	if err := requireApplicationScope(auth.scopes, requiredScope); err != nil {
-		return err
-	}
-	query := `SELECT to_jsonb(authorized_scopes) FROM application_installations
-		WHERE tenant_id = $1 AND id = $2 AND application_id = $3 AND revoked_at IS NULL`
-	if lock {
-		query += ` FOR UPDATE`
-	}
-	var scopesRaw []byte
-	err := tx.QueryRowContext(ctx, query, actor.TenantID, actor.InstallationID, actor.AppID).Scan(&scopesRaw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return invalidApplicationToken()
-	}
-	if err != nil {
-		return err
-	}
-	var liveScopes []string
-	if err := json.Unmarshal(scopesRaw, &liveScopes); err != nil {
-		return err
-	}
-	return requireApplicationScope(liveScopes, requiredScope)
-}
-
 func validRecordImportPreviewHash(hash string) bool {
 	if len(hash) != 64 {
 		return false
@@ -181,12 +142,18 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 	}
 
 	var actorScopes []string
+	var actorAuthorizationID sql.NullInt64
 	if actor.IsApplication() {
 		identity, err := liveApplicationIdentityForActor(ctx, tx, actor)
 		if err != nil {
 			return RecordImportSession{}, err
 		}
 		actorScopes = identity.Scopes
+		grantID, err := recordImportApplicationGrantID(ctx, tx, actor, projectID)
+		if err != nil {
+			return RecordImportSession{}, err
+		}
+		actorAuthorizationID = sql.NullInt64{Int64: grantID, Valid: true}
 	}
 	if actorScopes == nil {
 		actorScopes = []string{}
@@ -199,11 +166,12 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 			apply_idempotency_key = $5,
 			apply_request_hash = $6,
 			actor_scopes = $7::text[],
+			actor_authorization_id = $8,
 			available_at = clock_timestamp(),
 			updated_at = GREATEST(updated_at, clock_timestamp())
 		WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid
 		RETURNING queued_at, updated_at`,
-		actor.TenantID, projectID, importID, revision, key, requestHash[:], actorScopes).Scan(&queuedAt, &updatedAt); err != nil {
+		actor.TenantID, projectID, importID, revision, key, requestHash[:], actorScopes, actorAuthorizationID).Scan(&queuedAt, &updatedAt); err != nil {
 		return RecordImportSession{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -313,7 +281,7 @@ type importRowOutcome struct {
 	ErrorMessage    string `json:"error_message"`
 }
 
-func (row recordImportSessionRow) principalForTx(tenantID string, tx *sql.Tx) Principal {
+func (row recordImportSessionRow) importActor(tenantID string) Principal {
 	reqID := row.actorRequestID
 	if reqID == "" {
 		reqID = "record-import-" + row.session.ID
@@ -324,10 +292,6 @@ func (row recordImportSessionRow) principalForTx(tenantID string, tx *sql.Tx) Pr
 			AppID:          row.actorApplicationID,
 			InstallationID: row.actorInstallationID,
 			RequestID:      reqID,
-			recordImportApp: &recordImportAppAuthority{
-				tx:     tx,
-				scopes: slices.Clone(row.actorScopes),
-			},
 		}
 	}
 	return Principal{
@@ -486,11 +450,25 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 		}
 		return recordImportSessionRow{}, nil, nil, err
 	}
-	if row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning {
+	if row.session.QueuedAt == nil || (row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning) {
 		return recordImportSessionRow{}, nil, nil, sql.ErrNoRows
 	}
 
-	actor := row.principalForTx(tenantID, tx)
+	actor := row.importActor(tenantID)
+	if actor.IsApplication() {
+		proof, err := loadRecordImportInstallationProof(ctx, tx, actor, false)
+		if err != nil {
+			return row, nil, nil, err
+		}
+		projects, err := recordImportApplicationDiscoveryProjects(ctx, tx, actor)
+		if err != nil {
+			return row, nil, nil, err
+		}
+		ctx, err = bindRecordImportApplicationExecution(ctx, tx, row, actor, projects, proof)
+		if err != nil {
+			return row, nil, nil, err
+		}
+	}
 	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return row, nil, nil, err
@@ -598,18 +576,12 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 	importID := sessionRow.session.ID
 	var worked bool
 
-	// Build a temporary actor for project locking; inside the transaction we
-	// re-bind recordImportApp.tx to the active write tx before any app scope check.
-	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool, lockAcquiredAt time.Time) error {
-		lockedRow, err := lockRecordImportSessionSkipLocked(ctx, tx, tenantID, projectID, importID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if lockedRow.session.Status != RecordImportStatusPending && lockedRow.session.Status != RecordImportStatusRunning {
-			return nil
+	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, func(
+		ctx context.Context, tx *sql.Tx, actor Principal, lockedRow recordImportSessionRow, configRevision int64,
+		lockedProjects map[string]bool, lockAcquiredAt time.Time,
+	) error {
+		if execution := recordImportApplicationExecutionFrom(ctx); execution != nil && execution.sessionID != importID {
+			return invalidApplicationToken()
 		}
 		if lockedRow.session.Status == RecordImportStatusPending {
 			var projectRunning, tenantRunning int
@@ -706,7 +678,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 			recordID, rowErrCol, rowErr := executeSingleImportRow(
 				ctx, tx, access, actor, projectID, importID, configRevision,
 				source, schema, columns, members, selfHierarchyRel,
-				item, dateRulePlans[item.rowNumber], targetsLocked, dateRuleProjectsLocked,
+				item, dateRulePlans[item.rowNumber], lockedProjects,
 			)
 			if rowErr != nil {
 				var domain *Error
@@ -824,7 +796,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 
 func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID string, row recordImportSessionRow,
 	targets map[string]bool, dateRuleProjects []string,
-	fn func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool, lockAcquiredAt time.Time) error,
+	fn func(context.Context, *sql.Tx, Principal, recordImportSessionRow, int64, map[string]bool, time.Time) error,
 ) error {
 	projectID := row.session.ProjectID
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -833,54 +805,75 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 	}
 	defer tx.Rollback()
 
-	actor := row.principalForTx(tenantID, tx)
+	actor := row.importActor(tenantID)
 	if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
 		return err
 	}
 
-	var lockAcquiredAt time.Time
-	targetsLocked, dateRulesLocked := true, true
-	if len(targets) > 0 || len(dateRuleProjects) > 0 {
-		projects, identity, member := crossSpaceAccessibleProjects(actor)
-		allProjects := maps.Clone(targets)
-		if allProjects == nil {
-			allProjects = make(map[string]bool)
-		}
-		for _, peer := range dateRuleProjects {
-			allProjects[peer] = true
-		}
-		ids := append(slices.Collect(maps.Keys(allProjects)), projectID)
-		locked, err := queryRows(ctx, tx, func(r scanner) (string, error) {
-			var id string
-			err := r.Scan(&id)
-			return id, err
-		}, `WITH `+projects+` SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-			WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND (peer.editor OR p.id = $4) AND p.deleted_at IS NULL
-			AND (`+member+` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = `+member+` AND m.disabled_at IS NULL))
-			ORDER BY p.id COLLATE "C" FOR UPDATE OF p`, tenantID, identity, ids, projectID)
-		if err != nil {
-			return err
-		}
-		lockAcquiredAt = time.Now()
-		for peer := range targets {
-			targetsLocked = targetsLocked && slices.Contains(locked, peer)
-		}
-		for _, peer := range dateRuleProjects {
-			dateRulesLocked = dateRulesLocked && slices.Contains(locked, peer)
-		}
+	projects, identity, member := crossSpaceAccessibleProjects(actor)
+	ids := []string{projectID}
+	for peer := range targets {
+		ids = append(ids, peer)
 	}
-
-	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, true)
+	ids = append(ids, dateRuleProjects...)
+	locked, err := queryRows(ctx, tx, scanRecordImportProjectID,
+		`WITH `+projects+` SELECT p.id FROM projects p LEFT JOIN accessible_projects peer ON peer.id = p.id
+		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND (p.id = $4 OR peer.editor)
+		AND project_scope_is_active(p.tenant_id, p.id)
+		AND (`+member+` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = `+member+` AND m.disabled_at IS NULL))
+		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`, tenantID, identity, ids, projectID)
 	if err != nil {
 		return err
 	}
-	if lockAcquiredAt.IsZero() {
-		lockAcquiredAt = time.Now()
+	if !slices.Contains(locked, projectID) {
+		return missing("project_not_found", "项目不存在或无法访问")
+	}
+	lockAcquiredAt := time.Now()
+	lockedProjects := make(map[string]bool, len(locked))
+	for _, id := range locked {
+		lockedProjects[id] = true
+	}
+
+	var revision int64
+	var proof recordImportInstallationProof
+	if actor.IsApplication() {
+		// Keep the existing project -> installation -> session lock order.
+		proof, err = loadRecordImportInstallationProof(ctx, tx, actor, true)
+		if err != nil {
+			return err
+		}
+	} else {
+		revision, err = projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, true)
+		if err != nil {
+			return err
+		}
+	}
+
+	lockedRow, err := lockRecordImportSessionSkipLocked(ctx, tx, tenantID, projectID, row.session.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if lockedRow.actorMemberID != row.actorMemberID || lockedRow.actorApplicationID != row.actorApplicationID ||
+		lockedRow.actorInstallationID != row.actorInstallationID {
+		return recordImportNotFound()
+	}
+	if actor.IsApplication() {
+		ctx, err = bindRecordImportApplicationExecution(ctx, tx, lockedRow, actor, lockedProjects, proof)
+		if err != nil {
+			return err
+		}
+		revision, err = projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, true)
+		if err != nil {
+			return err
+		}
 	}
 	if revision == 0 {
 		return conflict("project_unpublished", "项目配置尚未发布")
 	}
-	if err := fn(tx, actor, revision, targetsLocked, dateRulesLocked, lockAcquiredAt); err != nil {
+	if err := fn(ctx, tx, actor, lockedRow, revision, lockedProjects, lockAcquiredAt); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -889,7 +882,9 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 func lockRecordImportSessionSkipLocked(ctx context.Context, tx *sql.Tx, tenantID, projectID, importID string) (recordImportSessionRow, error) {
 	query := `SELECT ` + recordImportSessionColumns + `
 		FROM record_import_sessions
-		WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid AND expires_at > clock_timestamp()
+		WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid
+			AND queued_at IS NOT NULL AND status IN ('pending', 'running')
+			AND available_at <= clock_timestamp() AND expires_at > clock_timestamp()
 		FOR UPDATE SKIP LOCKED`
 	return scanRecordImportSessionRow(tx.QueryRowContext(ctx, query, tenantID, projectID, importID))
 }
@@ -898,7 +893,7 @@ func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess
 	projectID, importID string, configRevision int64,
 	source recordImportSource, schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
 	selfHierarchyRel *Relation, item queuedImportRow,
-	dateRules createRecordDateRulePlan, targetsLocked, dateRuleProjectsLocked bool,
+	dateRules createRecordDateRulePlan, lockedProjects map[string]bool,
 ) (string, string, error) {
 	parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 	if len(parsed.errors) > 0 {
@@ -950,9 +945,18 @@ func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess
 	if err != nil {
 		return "", mapPrepareErrorColumn(err), err
 	}
-	if len(normalized.CrossSpaceFieldValues) > 0 && !targetsLocked {
-		return "", "", crossSpaceLinkUnavailable()
+	// Configuration may have changed since discovery. Check the projects
+	// actually named by this row rather than the preflight's target list.
+	for _, values := range normalized.CrossSpaceFieldValues {
+		for _, value := range values {
+			if !lockedProjects[value.ProjectID] {
+				return "", "", crossSpaceLinkUnavailable()
+			}
+		}
 	}
+	dateRuleProjectsLocked := !slices.ContainsFunc(dateRules.projects, func(peer string) bool {
+		return !lockedProjects[peer]
+	})
 
 	created, _, err := createRecordWithPipelineInTransaction(
 		ctx, tx, access, actor, projectID, configRevision,
@@ -1047,7 +1051,7 @@ func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, proj
 			completed := row.session
 			completed.Status = finalStatus
 			completed.SkippedRows += int(skipped)
-			if err := appendRecordImportCompletedEvent(ctx, tx, row.principalForTx(tenantID, tx), projectID, completed); err != nil {
+			if err := appendRecordImportCompletedEvent(ctx, tx, row.importActor(tenantID), projectID, completed); err != nil {
 				return err
 			}
 		}

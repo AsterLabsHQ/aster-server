@@ -31,6 +31,11 @@ func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal
 		}
 		return execution.projectAccess(ctx, tx, actor, projectID, scope)
 	}
+	if execution := recordImportApplicationExecutionFrom(ctx); execution != nil {
+		if err := execution.requireProject(tx, actor, projectID, write); err != nil {
+			return 0, err
+		}
+	}
 	found := true
 	if write {
 		// Match grant changes and other command paths by locking the project before the installation.

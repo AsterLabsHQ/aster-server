@@ -18,7 +18,6 @@ type Principal struct {
 	AppID           string
 	InstallationID  string
 	appTokenDigest  [32]byte
-	recordImportApp *recordImportAppAuthority
 	crossSpaceSync  *crossSpaceSyncAuthority
 	automationCause automationCause
 }

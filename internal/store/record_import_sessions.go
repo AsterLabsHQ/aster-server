@@ -102,16 +102,17 @@ type RecordImportPreviewResult struct {
 }
 
 type recordImportSessionRow struct {
-	session             RecordImportSession
-	actorMemberID       string
-	actorApplicationID  string
-	actorInstallationID string
-	actorScopes         []string
-	actorRequestID      string
-	applyConfigRevision *int64
-	applyIdempotencyKey string
-	applyRequestHash    []byte
-	attempts            int
+	session              RecordImportSession
+	actorMemberID        string
+	actorApplicationID   string
+	actorInstallationID  string
+	actorScopes          []string
+	actorAuthorizationID sql.NullInt64
+	actorRequestID       string
+	applyConfigRevision  *int64
+	applyIdempotencyKey  string
+	applyRequestHash     []byte
+	attempts             int
 }
 
 type stagedImportRow struct {
@@ -180,7 +181,7 @@ const recordImportSessionColumns = `id::text, project_id, type_id, source_format
 	queued_at, started_at, finished_at, canceled_at, COALESCE(error_code, ''),
 	created_at, updated_at, expires_at,
 	COALESCE(actor_member_id, ''), COALESCE(actor_application_id, ''), COALESCE(actor_installation_id, ''),
-	to_jsonb(actor_scopes), actor_request_id, apply_config_revision, COALESCE(apply_idempotency_key, ''), apply_request_hash, attempts`
+	to_jsonb(actor_scopes), actor_authorization_id, actor_request_id, apply_config_revision, COALESCE(apply_idempotency_key, ''), apply_request_hash, attempts`
 
 func scanRecordImportSessionRow(row scanner) (recordImportSessionRow, error) {
 	var out recordImportSessionRow
@@ -221,6 +222,7 @@ func scanRecordImportSessionRow(row scanner) (recordImportSessionRow, error) {
 		&out.actorApplicationID,
 		&out.actorInstallationID,
 		&actorScopesRaw,
+		&out.actorAuthorizationID,
 		&out.actorRequestID,
 		&applyConfigRev,
 		&out.applyIdempotencyKey,
