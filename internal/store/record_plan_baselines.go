@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	maxPlanBaselinesPerRecord    = 10
-	maxPlanBaselineBatchRecords  = 50
-	maxPlanBaselineNameRunes     = 60
-	maxPlanBaselineDescRunes     = 500
+	maxPlanBaselinesPerRecord   = 10
+	maxPlanBaselineBatchRecords = 50
+	maxPlanBaselineNameRunes    = 60
+	maxPlanBaselineDescRunes    = 500
 )
 
 type RecordPlanBaselineSummary struct {
@@ -443,7 +443,7 @@ func projectStoredPlanBaselineRows(ctx context.Context, access recordAccess, roo
 			var tr titleRow
 			err := r.Scan(&tr.id, &tr.title, &tr.visible)
 			return tr, err
-		}, `SELECT r.id::text, r.title, `+recordVisibilityAnyDeletionSQL("r", "$4", "$5")+`
+		}, `SELECT r.id::text, r.title, `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleHistorical)+`
 			FROM records r
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`,
 			access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin)

@@ -77,7 +77,7 @@ func (s *Store) ListRecordLinkCandidates(ctx context.Context, actor Principal, p
 	if err != nil {
 		return RecordLinkCandidatePage{}, err
 	}
-	if err := access.checkRecordVisibility(ctx, recordID, true); err != nil {
+	if err := access.checkRecordVisibility(ctx, recordID, recordLifecycleActive); err != nil {
 		return RecordLinkCandidatePage{}, err
 	}
 	configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, input.ViewID)

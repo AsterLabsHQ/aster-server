@@ -66,10 +66,10 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 				return err
 			}
 			if definition.Hierarchy && !access.admin {
-				if err := access.checkRecordVisibility(ctx, link.SourceID, true); err != nil {
+				if err := access.checkRecordVisibility(ctx, link.SourceID, recordLifecycleActive); err != nil {
 					return err
 				}
-				return access.checkRecordVisibility(ctx, link.TargetID, true)
+				return access.checkRecordVisibility(ctx, link.TargetID, recordLifecycleActive)
 			}
 			return nil
 		})

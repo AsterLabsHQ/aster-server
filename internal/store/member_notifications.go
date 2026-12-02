@@ -132,7 +132,7 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
 				AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `)
 			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
-				AND ` + recordVisibilityForDeletionSQL("r", "recipient.member_id", "recipient.role='admin'", true) + `))))`
+				AND ` + recordVisibilityInLifecycleSQL("r", "recipient.member_id", "recipient.role='admin'", recordLifecycleDeleted) + `))))`
 
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification

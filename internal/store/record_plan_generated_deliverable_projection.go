@@ -95,7 +95,7 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 	}, `SELECT source.id, g.source_node_id, g.binding_id, g.source_config_revision,
 			r.id, r.type_id, r.title, r.status, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), g.requires_completion,
 			g.element_key, g.require_conclusion, g.conclusion_node_id, g.binding_state='trimmed',
-			CASE WHEN g.binding_state='trimmed' THEN r.deleted_at IS NOT NULL
+			CASE WHEN g.binding_state='trimmed' THEN `+recordLifecycleSQL("r", recordLifecycleDeleted)+`
 				ELSE `+recordVisibilitySQL("r", "$5", "$6")+` END,
 			g.binding_state='attached' AND r.archived_at IS NOT NULL,
 		CASE WHEN element_node.definition->>'restricted'='true' THEN element_node.definition END,

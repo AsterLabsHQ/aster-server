@@ -477,10 +477,8 @@ func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID
 	if !ValidWorkItemID(recordID) {
 		return Record{}, invisibleRecord()
 	}
-	query := recordQuery + ` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.deleted_at IS NULL`
-	if !includeArchived {
-		query += ` AND r.archived_at IS NULL`
-	}
+	query := recordQuery + ` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND ` +
+		recordLifecycleSQL("r", recordReadLifecycle(!includeArchived))
 	result, err := scanRecord(tx.QueryRowContext(ctx, query, tenantID, projectID, recordID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, invisibleRecord()

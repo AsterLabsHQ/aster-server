@@ -308,7 +308,7 @@ func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID strin
 			SELECT r.id
 			FROM tasks t JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
 			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,parent.id)
-				AND r.archived_at IS NULL AND r.id <> $3 AND `+recordVisibilitySQL("r", "$4", "$5")+`
+				AND r.id <> $3 AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive)+`
 			ORDER BY t.id
 			LIMIT $6
 		) child

@@ -593,7 +593,7 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 			continue
 		}
 		if !scope.access.admin {
-			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, true); err != nil {
+			if err := scope.access.checkRecordVisibility(ctx, entry.after.ID, recordLifecycleActive); err != nil {
 				var domain *Error
 				if errors.As(err, &domain) && domain.Code == "record_not_found" {
 					continue

@@ -74,16 +74,16 @@ func (access recordAccess) loadRecordRecycleTarget(ctx context.Context, recordID
 	if !access.admin {
 		var err error
 		if access.writing {
-			err = access.requireWritableRecordVisibility(ctx, recordID, false, true)
+			err = access.requireWritableRecordVisibility(ctx, recordID, recordLifecycleDeleted)
 		} else {
-			err = access.checkRecordVisibilityForDeletion(ctx, recordID, false, true)
+			err = access.checkRecordVisibility(ctx, recordID, recordLifecycleDeleted)
 		}
 		if err != nil {
 			return Record{}, err
 		}
 	}
 	record, err := scanRecord(access.tx.QueryRowContext(ctx, recordQuery+`
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.deleted_at IS NOT NULL`, access.actor.TenantID, access.projectID, recordID))
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+recordLifecycleSQL("r", recordLifecycleDeleted), access.actor.TenantID, access.projectID, recordID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, invisibleRecord()
 	}

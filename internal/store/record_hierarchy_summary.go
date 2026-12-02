@@ -56,13 +56,13 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor Princip
 			FROM record_links link
 			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.source_id)
 			WHERE (link.tenant_id, link.project_id, link.target_id) = ($1, requested.project_id, requested.id)
-				AND link.hierarchy AND r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "requested.admin")+`
+				AND link.hierarchy AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
 		) parent ON true
 		CROSS JOIN LATERAL (
 			SELECT count(*) FROM record_links link
 			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE (link.tenant_id, link.project_id, link.source_id) = ($1, requested.project_id, requested.id)
-				AND link.hierarchy AND r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "requested.admin")+`
+				AND link.hierarchy AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
 		) children
 		ORDER BY requested.position`, actor.TenantID, projects, ids, admins, memberID)
 }

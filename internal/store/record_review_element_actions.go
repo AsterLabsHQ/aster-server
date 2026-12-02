@@ -229,7 +229,11 @@ func (scope recordReviewNodeScope) add(ctx context.Context, elementKey string) (
 		WHERE (g.tenant_id,g.project_id,g.source_id,g.source_workflow_epoch,g.source_node_id,g.element_key)=($1,$2,$3,$4,$5,$6)`,
 		tenantID, projectID, scope.source.ID, scope.workflowEpoch, scope.node.ID, elementKey).Scan(&existingID, &deleted)
 	if err == nil {
-		if err := scope.checkRecordVisibilityForDeletion(ctx, existingID, false, deleted); err != nil {
+		lifecycle := recordLifecycleNotDeleted
+		if deleted {
+			lifecycle = recordLifecycleDeleted
+		}
+		if err := scope.checkRecordVisibility(ctx, existingID, lifecycle); err != nil {
 			var problem *Error
 			if errors.As(err, &problem) && problem.Code == "record_not_found" {
 				return "", missingReviewElementKey()

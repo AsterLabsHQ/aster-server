@@ -87,7 +87,7 @@ func canReadReviewHistoryRecord(ctx context.Context, access recordAccess, record
 	if deleted {
 		return followerRecycleLinkVisible(ctx, access, recordID)
 	}
-	err := access.checkRecordVisibility(ctx, recordID, false)
+	err := access.checkRecordVisibility(ctx, recordID, recordLifecycleNotDeleted)
 	var problem *Error
 	if errors.As(err, &problem) && problem.Code == "record_not_found" {
 		return false, nil

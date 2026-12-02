@@ -86,9 +86,9 @@ func (s *Store) DownloadWorkItemAttachment(ctx context.Context, actor Principal,
 		JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id, field.id)
 			= (r.tenant_id, r.project_id, r.type_id, attachment.field_id)
 		WHERE (attachment.tenant_id, attachment.project_id, attachment.id) = ($1, $2, $5)
-			AND r.id = $6 AND r.archived_at IS NULL AND field.kind = 'attachment'
+			AND r.id = $6 AND field.kind = 'attachment'
 			AND jsonb_typeof(r.attributes->field.id) = 'array' AND (r.attributes->field.id) ? attachment.id
-			AND `+recordVisibilitySQL("r", "$3", "$4")+` AND `+recordQueryFieldReadableSQL("field"),
+			AND `+recordVisibilityInLifecycleSQL("r", "$3", "$4", recordLifecycleActive)+` AND `+recordQueryFieldReadableSQL("field"),
 		actor.TenantID, projectID, access.memberID(), access.admin, attachmentID, recordID).
 		Scan(&result.ID, &result.FileName, &result.SizeBytes, &digest, &result.ExpiresAt, &content)
 	if errors.Is(err, sql.ErrNoRows) {

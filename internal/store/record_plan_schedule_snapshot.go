@@ -180,7 +180,7 @@ func loadRecordPlanScheduleOtherMilestones(ctx context.Context, access recordAcc
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 			(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
-		AND task.archived_at IS NULL AND `+recordVisibilitySQL("task", "$5", "$6")+`
+		AND `+recordVisibilityInLifecycleSQL("task", "$5", "$6", recordLifecycleActive)+`
 		ORDER BY binding.owner_node_id COLLATE "C",task.id`, access.actor.TenantID, access.projectID,
 		snapshot.root.ID, nodeIDs, access.memberID(), access.admin)
 	if err != nil {

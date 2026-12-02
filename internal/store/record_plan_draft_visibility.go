@@ -173,7 +173,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 	if len(recordIDs) != 0 {
 		items, err := queryRows(ctx, access.tx, scanRecord, recordQuery+`
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
-			AND r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$4", "$5"),
+			AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive),
 			access.actor.TenantID, access.projectID, slices.Collect(maps.Keys(recordIDs)), access.memberID(), access.admin)
 		if err != nil {
 			return visibleDraftValues{}, err
@@ -323,8 +323,8 @@ func (draft recordPlanDraftAccess) visibleDraftLinks(ctx context.Context, candid
 		JOIN relation_defs definition ON (definition.tenant_id,definition.project_id,definition.id)=($1,$2,requested.relation_id)
 		JOIN records src ON (src.tenant_id,src.project_id,src.id,src.type_id)=($1,$2,requested.source_id,definition.source_type_id)
 		JOIN records dst ON (dst.tenant_id,dst.project_id,dst.id,dst.type_id)=($1,$2,requested.target_id,definition.target_type_id)
-		WHERE src.archived_at IS NULL AND dst.archived_at IS NULL
-		AND `+recordVisibilitySQL("src", "$6", "$7")+` AND `+recordVisibilitySQL("dst", "$6", "$7")+`
+		WHERE `+recordVisibilityInLifecycleSQL("src", "$6", "$7", recordLifecycleActive)+`
+		AND `+recordVisibilityInLifecycleSQL("dst", "$6", "$7", recordLifecycleActive)+`
 		AND (definition.target_field_id IS NULL OR $7::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector
 			WHERE (selector.tenant_id,selector.project_id,selector.type_id,selector.id)=(dst.tenant_id,dst.project_id,dst.type_id,definition.target_field_id)

@@ -110,7 +110,7 @@ var followerNotificationRecipientsQuery = `SELECT followed.member_id FROM record
 			WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
 				(followed.tenant_id,followed.project_id,followed.record_id,NULLIF($6::text,'')::uuid,followed.member_id)
 				AND mention.removed_at IS NULL)
-		AND CASE WHEN $5::boolean THEN ` + recordVisibilityForDeletionSQL("item", "recipient.member_id", "recipient.role='admin'", true) +
+		AND CASE WHEN $5::boolean THEN ` + recordVisibilityInLifecycleSQL("item", "recipient.member_id", "recipient.role='admin'", recordLifecycleDeleted) +
 	` ELSE ` + recordVisibilitySQL("item", "recipient.member_id", "recipient.role='admin'") + ` END
 	ORDER BY followed.member_id COLLATE "C"`
 

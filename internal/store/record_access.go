@@ -9,9 +9,42 @@ import (
 	"slices"
 )
 
+type recordRowLifecycle uint8
+
+const (
+	recordLifecycleActive recordRowLifecycle = iota + 1
+	recordLifecycleNotDeleted
+	recordLifecycleDeleted
+	recordLifecycleHistorical // Retained rows still require the current audience decision.
+)
+
 // These SQL expressions come from static queries; caller input is supplied as separate parameters.
+func recordLifecycleSQL(recordAlias string, lifecycle recordRowLifecycle) string {
+	switch lifecycle {
+	case recordLifecycleActive:
+		return recordAlias + ".deleted_at IS NULL AND " + recordAlias + ".archived_at IS NULL"
+	case recordLifecycleNotDeleted:
+		return recordAlias + ".deleted_at IS NULL"
+	case recordLifecycleDeleted:
+		return recordAlias + ".deleted_at IS NOT NULL"
+	case recordLifecycleHistorical:
+		return "true"
+	default:
+		return "false"
+	}
+}
+
+func recordVisibilityInLifecycleSQL(recordAlias, memberExpression, adminExpression string, lifecycle recordRowLifecycle) string {
+	audience := recordRowAudienceSQL(recordAlias, memberExpression, adminExpression)
+	if lifecycle == recordLifecycleHistorical {
+		return audience
+	}
+	return "(" + recordLifecycleSQL(recordAlias, lifecycle) + " AND " + audience + ")"
+}
+
+// Ordinary read visibility includes archived work items when the caller does not require activity.
 func recordVisibilitySQL(recordAlias, memberExpression, adminExpression string) string {
-	return recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression, false)
+	return recordVisibilityInLifecycleSQL(recordAlias, memberExpression, adminExpression, recordLifecycleNotDeleted)
 }
 
 // entityTypeUnrestricted reports whether a live entity type loaded in the same
@@ -21,9 +54,8 @@ func entityTypeUnrestricted(kind Type) bool {
 	return (kind.Visibility == "" || kind.Visibility == "project") && len(kind.ReadGroupIDs) == 0 && len(kind.VisibilityRules) == 0
 }
 
-// recordVisibilityAnyDeletionSQL applies the live read rules without a deletion
-// predicate, so callers can judge recycle-bin rows by the same access rules.
-func recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression string) string {
+// recordRowAudienceSQL applies the current record and type policy to a row.
+func recordRowAudienceSQL(recordAlias, memberExpression, adminExpression string) string {
 	return fmt.Sprintf(`(COALESCE((%[2]s), false) OR EXISTS (
 		SELECT 1 FROM entity_types visibility_type
 		WHERE (visibility_type.tenant_id, visibility_type.project_id, visibility_type.id)
@@ -39,14 +71,6 @@ func recordTypeVisibilitySQL(recordAlias, typeAlias, memberExpression string) st
 			%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id, (%[3]s)::text))
 		AND %[5]s)`, recordAlias, typeAlias, memberExpression, groupGrant,
 		recordAudienceSQL(recordAlias, typeAlias, memberExpression))
-}
-
-func recordVisibilityForDeletionSQL(recordAlias, memberExpression, adminExpression string, deleted bool) string {
-	deletionPredicate := recordAlias + ".deleted_at IS NULL"
-	if deleted {
-		deletionPredicate = recordAlias + ".deleted_at IS NOT NULL"
-	}
-	return "(" + deletionPredicate + " AND " + recordVisibilityAnyDeletionSQL(recordAlias, memberExpression, adminExpression) + ")"
 }
 
 func recordAudienceSQL(recordAlias, typeAlias, memberExpression string) string {
@@ -160,41 +184,45 @@ func (access recordAccess) requireVisible(ctx context.Context, recordID string) 
 	return access.requireRecordVisibility(ctx, recordID, false)
 }
 
-func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
-	if access.writing && !access.admin && !access.actor.IsApplication() {
-		return access.requireWritableRecordVisibility(ctx, recordID, activeOnly, false)
+func recordReadLifecycle(activeOnly bool) recordRowLifecycle {
+	if activeOnly {
+		return recordLifecycleActive
 	}
-	return access.checkRecordVisibility(ctx, recordID, activeOnly)
+	return recordLifecycleNotDeleted
 }
 
-func (access recordAccess) checkRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
-	return access.checkRecordVisibilityForDeletion(ctx, recordID, activeOnly, false)
+func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
+	lifecycle := recordReadLifecycle(activeOnly)
+	if access.writing && !access.admin && !access.actor.IsApplication() {
+		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
+	}
+	return access.checkRecordVisibility(ctx, recordID, lifecycle)
 }
 
-func (access recordAccess) checkRecordVisibilityForDeletion(ctx context.Context, recordID string, activeOnly, deleted bool) error {
+func (access recordAccess) checkRecordVisibility(ctx context.Context, recordID string, lifecycle recordRowLifecycle) error {
 	if !ValidWorkItemID(recordID) {
 		return invisibleRecord()
 	}
 	var visible bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
-		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND (NOT $6 OR r.archived_at IS NULL) AND `+
-		recordVisibilityForDeletionSQL("r", "$4", "$5", deleted)+`)`, access.actor.TenantID, access.projectID, recordID, access.memberID(), access.admin, activeOnly).Scan(&visible)
+		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
+		recordVisibilityInLifecycleSQL("r", "$4", "$5", lifecycle)+`)`, access.actor.TenantID, access.projectID, recordID, access.memberID(), access.admin).Scan(&visible)
 	if err == nil && !visible {
 		return invisibleRecord()
 	}
 	return err
 }
 
-func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, recordID string, activeOnly, deleted bool) error {
+func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, recordID string, lifecycle recordRowLifecycle) error {
 	if !ValidWorkItemID(recordID) {
 		return invisibleRecord()
 	}
 	var raw []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT to_jsonb(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`) FROM records r
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND (NOT $5 OR r.archived_at IS NULL)
-		AND `+recordVisibilityForDeletionSQL("r", "$4", "false", deleted), access.actor.TenantID, access.projectID,
-		recordID, access.memberID(), activeOnly).Scan(&raw)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)
+		AND `+recordVisibilityInLifecycleSQL("r", "$4", "false", lifecycle), access.actor.TenantID, access.projectID,
+		recordID, access.memberID()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return invisibleRecord()
 	}
@@ -211,7 +239,7 @@ func (access recordAccess) requireWritableRecordVisibility(ctx context.Context, 
 	if err := access.lockRecordVisibilityGroups(ctx, groups); err != nil {
 		return err
 	}
-	return access.checkRecordVisibilityForDeletion(ctx, recordID, activeOnly, deleted)
+	return access.checkRecordVisibility(ctx, recordID, lifecycle)
 }
 
 func invisibleRecord() error {

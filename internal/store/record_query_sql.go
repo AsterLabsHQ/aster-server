@@ -72,8 +72,8 @@ func newRecordQueryStatementWithVisibility(access recordAccess, offset int, unre
 	}
 	if access.admin || unrestrictedType {
 		query.predicates = []string{
-			"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, "r.archived_at IS NULL",
-			"r.deleted_at IS NULL",
+			"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam,
+			recordLifecycleSQL("r", recordLifecycleActive),
 		}
 		if access.admin {
 			query.boundMemberParam, query.adminParam = "NULL::text", "true"
@@ -84,8 +84,8 @@ func newRecordQueryStatementWithVisibility(access recordAccess, offset int, unre
 	}
 	query.boundMemberParam, query.adminParam = query.bind(access.memberID()), "false"
 	query.predicates = []string{
-		"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam, "r.archived_at IS NULL",
-		recordVisibilitySQL("r", query.boundMemberParam, query.adminParam),
+		"r.tenant_id = " + query.tenantParam, "r.project_id = " + query.projectParam,
+		recordVisibilityInLifecycleSQL("r", query.boundMemberParam, query.adminParam, recordLifecycleActive),
 	}
 	return query
 }

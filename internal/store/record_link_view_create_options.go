@@ -36,7 +36,7 @@ func (s *Store) LocalRelatedViewCreateOptions(ctx context.Context, actor Princip
 	if err != nil {
 		return RecordLinkViewCreateOptions{}, err
 	}
-	if err := access.checkRecordVisibility(ctx, recordID, true); err != nil {
+	if err := access.checkRecordVisibility(ctx, recordID, recordLifecycleActive); err != nil {
 		return RecordLinkViewCreateOptions{}, err
 	}
 	view, err := resolveRecordLinkView(ctx, access, recordID, revision, viewID, sourceID)
