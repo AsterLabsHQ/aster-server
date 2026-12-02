@@ -260,7 +260,7 @@ func validateAutomationNotificationTemplateJSON(templateJSON []byte) error {
 }
 
 func validateAutomationTriggerJSON(raw, conditions []byte) error {
-	if err := validateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "deadline", "dwell", "collection", "schedule"); err != nil {
+	if err := validateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "includeImported", "deadline", "dwell", "collection", "schedule"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -269,6 +269,15 @@ func validateAutomationTriggerJSON(raw, conditions []byte) error {
 	}
 	var eventType string
 	_ = json.Unmarshal(fields["eventType"], &eventType)
+	if fields["includeImported"] != nil {
+		var includeImported bool
+		if err := json.Unmarshal(fields["includeImported"], &includeImported); err != nil {
+			return errors.New("includeImported must be a boolean")
+		}
+		if eventType != "work_item.created" {
+			return errors.New("includeImported is only supported for work_item.created triggers")
+		}
+	}
 	if eventType == automationCollectionScheduled {
 		return validateAutomationCollectionTriggerJSON(raw, conditions, fields)
 	}

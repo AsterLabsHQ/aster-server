@@ -20,6 +20,7 @@ type MemberNotification struct {
 	Status       string                   `json:"status,omitempty"`
 	ProjectID    string                   `json:"projectId,omitempty"`
 	RecordID     string                   `json:"recordId,omitempty"`
+	ImportID     string                   `json:"importId,omitempty"`
 	EventType    string                   `json:"eventType,omitempty"`
 	Content      *NotificationContent     `json:"content,omitempty"`
 	TriggerActor *MemberNotificationActor `json:"triggerActor,omitempty"`
@@ -46,14 +47,21 @@ type MemberNotificationPage struct {
 }
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
-	COALESCE(access.request_id,''), COALESCE(request.status,''), COALESCE(notification_project.id,''),
+	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE
 		WHEN mention.notification_id IS NOT NULL THEN '` + recordCommentMentionedEvent + `'
-		WHEN review_issue.notification_id IS NOT NULL THEN '` + recordReviewIssueRaisedEvent + `' END,''),
+		WHEN review_issue.notification_id IS NOT NULL THEN '` + recordReviewIssueRaisedEvent + `'
+		WHEN record_import.notification_id IS NOT NULL THEN '` + recordImportCompletedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
 	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
-	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,'')`
+	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,''),
+	COALESCE(record_import.import_id::text,''),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.file_name END,''),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.total_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.created_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.failed_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.skipped_rows END,0)`
 
 const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_space_access_notifications access
@@ -68,6 +76,12 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_metric_digest_notifications digest
 		ON (digest.tenant_id,digest.notification_id,digest.recipient_member_id,digest.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+	LEFT JOIN member_record_import_notifications record_import
+		ON (record_import.tenant_id,record_import.notification_id,record_import.recipient_member_id,record_import.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+	LEFT JOIN record_import_sessions import_session
+		ON (import_session.tenant_id,import_session.project_id,import_session.id)=
+			(record_import.tenant_id,record_import.project_id,record_import.import_id)
 	LEFT JOIN automation_runs run
 		ON (run.tenant_id,run.project_id,run.id)=(notification.tenant_id,
 			COALESCE(automation.project_id,digest.project_id),COALESCE(automation.run_id,digest.run_id))
@@ -91,7 +105,7 @@ const memberNotificationFrom = ` FROM member_notifications notification
 		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id),
 			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id))
 	LEFT JOIN active_projects notification_project
-		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id))
+		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id,record_import.project_id))
 	LEFT JOIN project_members recipient
 		ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=(notification_project.tenant_id,notification_project.id,notification.recipient_member_id)`
 
@@ -111,6 +125,7 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 				(access.tenant_id,access.space_id,notification.recipient_member_id)))
 		OR (notification_project.id IS NOT NULL AND recipient.member_id IS NOT NULL AND (
 			(notification.kind='metric_digest' AND run.status='succeeded')
+			OR (notification.kind='record_import_completed' AND record_import.notification_id IS NOT NULL AND import_session.id IS NOT NULL)
 			OR (((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
 				OR notification.kind='followed_work_item'
 				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
@@ -122,11 +137,13 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification
 	var readAt sql.NullTime
-	var commentID, recordTitle, digestTitle string
+	var commentID, recordTitle, digestTitle, importFileName string
+	var importTotal, importCreated, importFailed, importSkipped int
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
-		&commentID, &recordTitle, &archived, &digestTitle)
+		&commentID, &recordTitle, &archived, &digestTitle,
+		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
 		item.LatestAt = item.LatestAt.UTC()
@@ -142,6 +159,10 @@ func scanMemberNotification(row scanner) (MemberNotification, error) {
 		}
 		if item.Kind == metricDigestNotificationKind {
 			item.Content = &NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
+		}
+		if item.Kind == recordImportNotificationKind {
+			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, item.Status, importFileName,
+				importTotal, importCreated, importFailed, importSkipped)
 		}
 	}
 	return item, err

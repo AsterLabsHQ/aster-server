@@ -11198,7 +11198,7 @@ components:
       description: Scope notifications to one kind.
       schema:
         type: string
-        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest]
+        enum: [space_access_review, space_access_result, automation_work_item, followed_work_item, comment_mention, metric_digest, review_issue, record_import_completed]
   headers:
     RequestId:
       description: Server-issued identifier for request correlation.
@@ -12041,6 +12041,7 @@ components:
         - $ref: '#/components/schemas/MemberFollowedWorkItemNotification'
         - $ref: '#/components/schemas/MemberCommentMentionNotification'
         - $ref: '#/components/schemas/MemberMetricDigestNotification'
+        - $ref: '#/components/schemas/MemberRecordImportNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -12050,6 +12051,7 @@ components:
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
+          record_import_completed: '#/components/schemas/MemberRecordImportNotification'
     MemberSpaceAccessNotification:
       type: object
       additionalProperties: false
@@ -12173,6 +12175,23 @@ components:
         latestAt: { type: string, format: date-time }
         mergeCount: { type: integer, const: 1 }
         readAt: { type: string, format: date-time }
+    MemberRecordImportNotification:
+      type: object
+      additionalProperties: false
+      required: [id, kind, projectId, importId, status, eventType, content, actionable, createdAt, latestAt, mergeCount]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, const: record_import_completed }
+        projectId: { $ref: '#/components/schemas/Id' }
+        importId: { $ref: '#/components/schemas/WorkItemId' }
+        status: { type: string, enum: [succeeded, partially_succeeded, failed, canceled] }
+        eventType: { type: string, const: work_item.import_completed }
+        content: { $ref: '#/components/schemas/NotificationContent' }
+        actionable: { type: boolean, const: false }
+        createdAt: { type: string, format: date-time }
+        latestAt: { type: string, format: date-time }
+        mergeCount: { type: integer, const: 1 }
+        readAt: { type: string, format: date-time }
     MemberNotificationActor:
       type: object
       additionalProperties: false
@@ -12226,6 +12245,10 @@ components:
           type: string
           format: uri-reference
           description: API URL for reading a metric digest's chart sections.
+        errorReportUrl:
+          type: string
+          format: uri-reference
+          description: API URL for downloading the error report of a finished bulk import when any rows failed or were skipped.
         metricDigest: { $ref: '#/components/schemas/NotificationMetricDigest' }
         actions:
           type: array
@@ -13255,6 +13278,13 @@ components:
                   ownerId:
                     $ref: '#/components/schemas/WorkItemId'
                     description: Present when the work item has a visible parent.
+                  origin:
+                    type: string
+                    const: import
+                    description: Present when the work item was created by a bulk record import.
+                  importId:
+                    $ref: '#/components/schemas/WorkItemId'
+                    description: Present when the work item was created by a bulk record import.
         - if:
             required: [type]
             properties:
@@ -13385,6 +13415,31 @@ components:
                   workflowId: { $ref: '#/components/schemas/Id' }
                   nodeId: { $ref: '#/components/schemas/Id' }
                   issueRecordId: { $ref: '#/components/schemas/WorkItemId' }
+        - if:
+            required: [type]
+            properties:
+              type: { const: work_item.import_completed }
+          then:
+            properties:
+              schema_version: { const: 1 }
+              resource:
+                not: { required: [revision] }
+                properties:
+                  type: { const: record_import }
+                  id: { $ref: '#/components/schemas/WorkItemId' }
+              data:
+                type: object
+                required: [importId, typeId, status, totalRows, createdRows, failedRows, skippedRows]
+                additionalProperties: false
+                description: Summary signal emitted when a queued bulk record import terminates. Requires project-wide visibility of the imported work item type.
+                properties:
+                  importId: { $ref: '#/components/schemas/WorkItemId' }
+                  typeId: { $ref: '#/components/schemas/Id' }
+                  status: { type: string, enum: [succeeded, partially_succeeded, failed, canceled] }
+                  totalRows: { type: integer, minimum: 0 }
+                  createdRows: { type: integer, minimum: 0 }
+                  failedRows: { type: integer, minimum: 0 }
+                  skippedRows: { type: integer, minimum: 0 }
       properties:
         event_id: { $ref: '#/components/schemas/Id' }
         type: { type: string }
@@ -13403,7 +13458,7 @@ components:
           type: object
           required: [type, id]
           properties:
-            type: { type: string, enum: [work_item, project_config, record_link, cross_space_link] }
+            type: { type: string, enum: [work_item, project_config, record_link, cross_space_link, record_import] }
             id: { $ref: '#/components/schemas/Id' }
             revision: { $ref: '#/components/schemas/Revision' }
         data:
@@ -13909,6 +13964,9 @@ components:
         workflowId:
           $ref: '#/components/schemas/Id'
           description: Optional workflow selector for work_item.node_activated, work_item.node_completed or a status dwell trigger. Required for node-date and node-dwell triggers and identifies a node workflow bound to the trigger work item type.
+        includeImported:
+          type: boolean
+          description: Optional flag for work_item.created triggers. Defaults to false so bulk-imported work items do not trigger the rule unless explicitly opted in.
         deadline:
           $ref: '#/components/schemas/AutomationDeadline'
           description: Scheduler settings for work_item.date_reached.

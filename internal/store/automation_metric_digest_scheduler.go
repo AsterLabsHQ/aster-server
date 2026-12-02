@@ -15,7 +15,7 @@ const (
 func validateMetricDigestAutomation(trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
 	if trigger.EventType != automationRecurringScheduledEvent || action.Kind != automationSendMetricDigest || trigger.Schedule == nil ||
 		trigger.TypeID != "" || trigger.FieldID != "" || trigger.StatusID != "" || trigger.WorkflowID != "" ||
-		trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.Deadline != nil || trigger.Dwell != nil || trigger.Collection != nil || len(conditions) != 0 {
+		trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.IncludeImported || trigger.Deadline != nil || trigger.Dwell != nil || trigger.Collection != nil || len(conditions) != 0 {
 		return invalidAutomationDefinition("度量摘要仅支持定时循环，不能选择工作项或设置触发筛选")
 	}
 	if err := validateAutomationSchedule(*trigger.Schedule); err != nil {

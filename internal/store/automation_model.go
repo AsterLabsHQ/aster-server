@@ -29,17 +29,18 @@ const (
 )
 
 type AutomationTrigger struct {
-	EventType  string                        `json:"eventType"`
-	TypeID     string                        `json:"typeId,omitempty"`
-	FieldID    string                        `json:"fieldId,omitempty"`
-	StatusID   string                        `json:"statusId,omitempty"`
-	NodeID     string                        `json:"nodeId,omitempty"`
-	NodeIDs    []string                      `json:"nodeIds,omitempty"`
-	WorkflowID string                        `json:"workflowId,omitempty"`
-	Deadline   *AutomationDeadline           `json:"deadline,omitempty"`
-	Dwell      *AutomationDwell              `json:"dwell,omitempty"`
-	Collection *AutomationCollectionSchedule `json:"collection,omitempty"`
-	Schedule   *AutomationSchedule           `json:"schedule,omitempty"`
+	EventType       string                        `json:"eventType"`
+	TypeID          string                        `json:"typeId,omitempty"`
+	FieldID         string                        `json:"fieldId,omitempty"`
+	StatusID        string                        `json:"statusId,omitempty"`
+	NodeID          string                        `json:"nodeId,omitempty"`
+	NodeIDs         []string                      `json:"nodeIds,omitempty"`
+	WorkflowID      string                        `json:"workflowId,omitempty"`
+	IncludeImported bool                          `json:"includeImported,omitempty"`
+	Deadline        *AutomationDeadline           `json:"deadline,omitempty"`
+	Dwell           *AutomationDwell              `json:"dwell,omitempty"`
+	Collection      *AutomationCollectionSchedule `json:"collection,omitempty"`
+	Schedule        *AutomationSchedule           `json:"schedule,omitempty"`
 }
 
 type AutomationDeadline struct {
@@ -236,6 +237,9 @@ func validateAutomationTriggerShape(trigger AutomationTrigger, conditions []Auto
 	}
 	if trigger.Collection != nil && trigger.EventType != automationCollectionEventType {
 		return invalidAutomationDefinition("只有定时集合触发器可以配置集合时间表")
+	}
+	if trigger.IncludeImported && trigger.EventType != "work_item.created" {
+		return invalidAutomationDefinition("只有工作项创建触发器可以配置包含批量导入")
 	}
 	if trigger.NodeIDs != nil {
 		if err := validateAutomationNodeIDs(trigger); err != nil {

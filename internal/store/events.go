@@ -171,6 +171,9 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if err := appendReviewIssueNotificationsForEvent(ctx, tx, event); err != nil {
 		return err
 	}
+	if err := appendRecordImportCompletedNotification(ctx, tx, event); err != nil {
+		return err
+	}
 	if err := enqueueCrossSpaceFlowOnReviewIssueClosure(ctx, tx, event); err != nil {
 		return err
 	}

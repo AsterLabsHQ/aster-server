@@ -57,6 +57,7 @@ const (
 	recordReviewElementTrimmedEvent  = "work_item.review_element_trimmed"
 	recordReviewElementAddedEvent    = "work_item.review_element_added"
 	recordReviewIssueRaisedEvent     = "work_item.review_issue_raised"
+	recordImportCompletedEvent       = "work_item.import_completed"
 )
 
 type recordReviewIssueEventData struct {
@@ -70,7 +71,8 @@ var subscriptionEventTypes = map[string]struct {
 	fields      []string
 }{
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
-	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode"}},
+	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"}},
+	recordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}},
 	recordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
 	recordAssigneesChangedEvent:            {"工作项的负责人名单已调整。", []string{}},
 	recordFollowedEvent:                    {"有成员关注了这个工作项。", []string{}},
@@ -111,6 +113,7 @@ const (
 	eventWorkItemID         eventFieldKind = "work-item-id"
 	eventNullableIdentifier eventFieldKind = "nullable-identifier"
 	eventInteger            eventFieldKind = "positive-integer"
+	eventNonNegativeInteger eventFieldKind = "non-negative-integer"
 	eventBoolean            eventFieldKind = "boolean"
 	eventTimestamp          eventFieldKind = "timestamp"
 	eventDisplayCode        eventFieldKind = "display-code"
@@ -166,6 +169,12 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"conclusionRevised":      {eventBoolean, `true`},
 	"conclusionBlocked":      {eventBoolean, `true`},
 	"baselineId":             {eventIdentifier, `"019b76da-a801-7a87-858d-5ed207400010"`},
+	"origin":                 {eventIdentifier, `"import"`},
+	"importId":               {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34e"`},
+	"totalRows":              {eventNonNegativeInteger, `100`},
+	"createdRows":            {eventNonNegativeInteger, `98`},
+	"failedRows":             {eventNonNegativeInteger, `2`},
+	"skippedRows":            {eventNonNegativeInteger, `0`},
 }
 
 func EventCatalog() []EventType {
@@ -187,7 +196,8 @@ func EventCatalog() []EventType {
 			eventType == recordReviewIssueRaisedEvent ||
 			eventType == recordBusinessLineChangedEvent || eventType == recordRolesChangedEvent ||
 			eventType == recordRoleAppearanceChangedEvent || eventType == recordNodeAssigneesChangedEvent ||
-			eventType == recordPlanBaselineCreatedEvent || eventType == recordPlanBaselineDeletedEvent {
+			eventType == recordPlanBaselineCreatedEvent || eventType == recordPlanBaselineDeletedEvent ||
+			eventType == recordImportCompletedEvent {
 			dataSchema["required"] = slices.Clone(fields)
 		}
 		if eventType == recordRolesChangedEvent {
@@ -245,6 +255,8 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 		return map[string]any{"type": []string{"string", "null"}, "pattern": configIdentifier.String()}
 	case eventInteger:
 		return map[string]any{"type": "integer", "minimum": 1}
+	case eventNonNegativeInteger:
+		return map[string]any{"type": "integer", "minimum": 0}
 	case eventBoolean:
 		return map[string]any{"type": "boolean"}
 	case eventTimestamp:
@@ -291,6 +303,8 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		resourceType = "record_link"
 	} else if isCrossSpaceLinkEvent(event.Type) {
 		resourceType = "cross_space_link"
+	} else if event.Type == recordImportCompletedEvent {
+		resourceType = "record_import"
 	}
 	if !supported || event.SchemaVersion != 1 || event.Resource.Type != resourceType ||
 		!configIdentifier.MatchString(event.ID) || !configIdentifier.MatchString(event.Resource.ID) ||
@@ -376,6 +390,17 @@ func projectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 			return SubscriptionEvent{}, errors.New("invalid review issue event data")
 		}
 	}
+	if event.Type == recordImportCompletedEvent {
+		var importID, status string
+		if event.Resource.Revision != 0 || !ValidRecordImportID(event.Resource.ID) ||
+			len(public) != len(definition.fields) ||
+			json.Unmarshal(public["importId"], &importID) != nil || importID != event.Resource.ID ||
+			json.Unmarshal(public["status"], &status) != nil ||
+			(status != RecordImportStatusSucceeded && status != RecordImportStatusPartiallySucceeded &&
+				status != RecordImportStatusFailed && status != RecordImportStatusCanceled) {
+			return SubscriptionEvent{}, errors.New("invalid record import event data")
+		}
+	}
 	if isRecordRecycleEvent(event.Type) {
 		if event.Resource.Revision < 1 || len(public) != len(definition.fields) {
 			return SubscriptionEvent{}, errors.New("invalid work item recycle event data")
@@ -434,6 +459,9 @@ func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (js
 	case eventInteger:
 		var value int64
 		return raw, json.Unmarshal(raw, &value) == nil && value > 0
+	case eventNonNegativeInteger:
+		var value int64
+		return raw, json.Unmarshal(raw, &value) == nil && value >= 0
 	case eventBoolean:
 		var value *bool
 		return raw, json.Unmarshal(raw, &value) == nil && value != nil

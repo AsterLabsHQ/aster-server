@@ -319,6 +319,7 @@ type recordCreation struct {
 	businessLineSpaceID      string
 	nodeAssignees            map[string][]string
 	ownerNodeID              string
+	importID                 string
 }
 
 func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, configRevision int64, input CreateRecordInput, write bool) (recordCreation, error) {
@@ -326,7 +327,7 @@ func prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess,
 	if err != nil {
 		return recordCreation{}, err
 	}
-	creation := recordCreation{isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID, crossSpaceViewAttachment: input.crossSpaceViewAttachment}
+	creation := recordCreation{isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID, crossSpaceViewAttachment: input.crossSpaceViewAttachment, importID: input.importID}
 	if input.OwnerNodeID != "" && (input.OwnerID == "" || !configIdentifier.MatchString(input.OwnerNodeID)) {
 		return recordCreation{}, invalid("invalid_task_owner_node", "请为节点任务提供所属工作项和有效节点")
 	}
@@ -681,6 +682,10 @@ func finishRecordCreation(ctx context.Context, access recordAccess, creation rec
 	}
 	if result.WorkflowID != "" {
 		data["workflowId"] = result.WorkflowID
+	}
+	if creation.importID != "" {
+		data["origin"] = "import"
+		data["importId"] = creation.importID
 	}
 	changes := recordContentChanges(Record{}, result, slices.Sorted(maps.Keys(result.Values)))
 	if err := appendEventWithChanges(ctx, tx, principal, projectID, "work_item.created", recordResource(result), data, changes); err != nil {

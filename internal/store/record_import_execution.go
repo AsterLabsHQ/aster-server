@@ -279,6 +279,11 @@ func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, project
 		result.CanceledAt = &canceledAt
 		result.FinishedAt = &finishedAt
 		result.UpdatedAt = updatedAt
+		if row.session.QueuedAt != nil {
+			if err := appendRecordImportCompletedEvent(ctx, tx, actor, projectID, result); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -684,7 +689,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 				return err
 			}
 			recordID, rowErrCol, rowErr := executeSingleImportRow(
-				ctx, tx, access, actor, projectID, configRevision,
+				ctx, tx, access, actor, projectID, importID, configRevision,
 				schema, columns, members, selfHierarchyRel,
 				item, dateRulePlans[item.rowNumber], targetsLocked, dateRuleProjectsLocked,
 			)
@@ -778,6 +783,14 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 				tenantID, projectID, importID, finalStatus, newCreated, newFailed, newSkipped); err != nil {
 				return err
 			}
+			completed := lockedRow.session
+			completed.Status = finalStatus
+			completed.CreatedRows = newCreated
+			completed.FailedRows = newFailed
+			completed.SkippedRows = newSkipped
+			if err := appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed); err != nil {
+				return err
+			}
 		} else {
 			if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
 				SET created_rows = $4,
@@ -862,7 +875,7 @@ func lockRecordImportSessionSkipLocked(ctx context.Context, tx *sql.Tx, tenantID
 }
 
 func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal,
-	projectID string, configRevision int64,
+	projectID, importID string, configRevision int64,
 	schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
 	selfHierarchyRel *Relation, item queuedImportRow,
 	dateRules createRecordDateRulePlan, targetsLocked, dateRuleProjectsLocked bool,
@@ -872,6 +885,7 @@ func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess
 		first := parsed.errors[0]
 		return "", first.Column, &Error{Code: first.Code, Message: first.Message, Status: 400}
 	}
+	parsed.input.importID = importID
 
 	// Resolve parent reference (either #rowNumber from an earlier batch or an existing record ID).
 	if item.parentRowNumber.Valid && item.parentRecordID != "" {
@@ -937,6 +951,22 @@ func firstPreviewRowError(errs []RecordImportRowError) (code, col, msg string) {
 	return errs[0].Code, errs[0].Column, errs[0].Message
 }
 
+func appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, session RecordImportSession) error {
+	data := recordImportCompletedEventData{
+		ImportID:    session.ID,
+		TypeID:      session.TypeID,
+		Status:      session.Status,
+		TotalRows:   session.TotalRows,
+		CreatedRows: session.CreatedRows,
+		FailedRows:  session.FailedRows,
+		SkippedRows: session.SkippedRows,
+	}
+	return appendEvent(ctx, tx, actor, projectID, recordImportCompletedEvent, eventResource{
+		Type: "record_import",
+		ID:   session.ID,
+	}, data)
+}
+
 func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, projectID, importID string, batchErr error) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -944,8 +974,29 @@ func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, proj
 	}
 	defer tx.Rollback()
 
-	var domain *Error
-	if errors.As(batchErr, &domain) && domain.Status >= 400 && domain.Status < 500 {
+	var scopeActive bool
+	err = tx.QueryRowContext(ctx, `SELECT project_scope_is_active(tenant_id, id) FROM projects
+		WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenantID, projectID).Scan(&scopeActive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, batchErr
+	}
+	if err != nil {
+		return true, errors.Join(batchErr, err)
+	}
+
+	row, loadErr := loadRecordImportSessionRow(ctx, tx, tenantID, projectID, importID, true)
+	if loadErr != nil {
+		var domain *Error
+		if errors.As(loadErr, &domain) && domain.Status == 404 {
+			return true, batchErr
+		}
+		return true, errors.Join(batchErr, loadErr)
+	}
+	if row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning {
+		return true, tx.Commit()
+	}
+
+	finishFailed := func(errCode, errMsg string) error {
 		res, execErr := tx.ExecContext(ctx, `UPDATE record_import_rows
 			SET execution_status = 'skipped',
 				error_code = $4,
@@ -953,20 +1004,40 @@ func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, proj
 				error_message = $5,
 				processed_at = clock_timestamp()
 			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND execution_status = 'pending'`,
-			tenantID, projectID, importID, domain.Code, domain.Message)
+			tenantID, projectID, importID, errCode, errMsg)
 		if execErr != nil {
-			return true, errors.Join(batchErr, execErr)
+			return execErr
 		}
 		skipped, _ := res.RowsAffected()
+		finalStatus := RecordImportStatusFailed
+		if row.session.CreatedRows > 0 {
+			finalStatus = RecordImportStatusPartiallySucceeded
+		}
 		if _, execErr := tx.ExecContext(ctx, `UPDATE record_import_sessions
-			SET status = CASE WHEN created_rows > 0 THEN $4 ELSE $5 END,
-				skipped_rows = skipped_rows + $6,
-				error_code = $7,
+			SET status = $4,
+				skipped_rows = skipped_rows + $5,
+				error_code = $6,
 				finished_at = clock_timestamp(),
 				updated_at = GREATEST(updated_at, clock_timestamp())
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid AND status IN ('pending', 'running')`,
-			tenantID, projectID, importID, RecordImportStatusPartiallySucceeded, RecordImportStatusFailed, skipped, domain.Code); execErr != nil {
-			return true, errors.Join(batchErr, execErr)
+			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
+			tenantID, projectID, importID, finalStatus, skipped, errCode); execErr != nil {
+			return execErr
+		}
+		if scopeActive {
+			completed := row.session
+			completed.Status = finalStatus
+			completed.SkippedRows += int(skipped)
+			if err := appendRecordImportCompletedEvent(ctx, tx, row.principalForTx(tenantID, tx), projectID, completed); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	var domain *Error
+	if errors.As(batchErr, &domain) && domain.Status >= 400 && domain.Status < 500 {
+		if err := finishFailed(domain.Code, domain.Message); err != nil {
+			return true, errors.Join(batchErr, err)
 		}
 		return true, tx.Commit()
 	}
@@ -987,27 +1058,8 @@ func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, proj
 		return true, errors.Join(batchErr, err)
 	}
 	if exhausted {
-		res, execErr := tx.ExecContext(ctx, `UPDATE record_import_rows
-			SET execution_status = 'skipped',
-				error_code = 'import_retry_exhausted',
-				error_column = NULL,
-				error_message = '导入任务多次重试失败，已中止',
-				processed_at = clock_timestamp()
-			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND execution_status = 'pending'`,
-			tenantID, projectID, importID)
-		if execErr != nil {
-			return true, errors.Join(batchErr, execErr)
-		}
-		skipped, _ := res.RowsAffected()
-		if _, execErr := tx.ExecContext(ctx, `UPDATE record_import_sessions
-			SET status = CASE WHEN created_rows > 0 THEN $4 ELSE $5 END,
-				skipped_rows = skipped_rows + $6,
-				error_code = 'import_retry_exhausted',
-				finished_at = clock_timestamp(),
-				updated_at = GREATEST(updated_at, clock_timestamp())
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
-			tenantID, projectID, importID, RecordImportStatusPartiallySucceeded, RecordImportStatusFailed, skipped); execErr != nil {
-			return true, errors.Join(batchErr, execErr)
+		if err := finishFailed("import_retry_exhausted", "导入任务多次重试失败，已中止"); err != nil {
+			return true, errors.Join(batchErr, err)
 		}
 	}
 	return true, errors.Join(batchErr, tx.Commit())

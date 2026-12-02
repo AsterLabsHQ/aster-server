@@ -640,6 +640,8 @@ CREATE FUNCTION project_customer_event(scope_tenant text, scope_project text, so
         THEN project_customer_review_element_event(scope_tenant, scope_project, source_type, event_payload)
         WHEN source_type = 'work_item.review_issue_raised'
         THEN project_customer_review_issue_event(scope_tenant, scope_project, event_payload)
+        WHEN source_type = 'work_item.import_completed'
+        THEN project_customer_record_import_event(scope_tenant, scope_project, event_payload)
         WHEN source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
         THEN project_cross_space_customer_event(scope_tenant, scope_project, source_type, event_payload)
         ELSE project_customer_single_project_event(scope_tenant, scope_project, source_type, event_payload) END
@@ -779,6 +781,29 @@ CREATE FUNCTION project_customer_review_issue_event(scope_tenant text, scope_pro
       AND current_flow.flow_key = binding.source_workflow_id
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
         WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
+$$;
+
+CREATE FUNCTION project_customer_record_import_event(scope_tenant text, scope_project text, event_payload jsonb) RETURNS jsonb
+    LANGUAGE sql STABLE STRICT
+    AS $$
+    SELECT event_payload
+    FROM record_import_sessions s
+    JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (s.tenant_id, s.project_id, s.type_id)
+    WHERE (s.tenant_id, s.project_id, s.id) = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
+      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
+      AND event_payload->'project_id' = to_jsonb(scope_project)
+      AND event_payload->'type' = '"work_item.import_completed"'::jsonb
+      AND event_payload->'schema_version' = '1'::jsonb
+      AND event_payload #> '{resource,type}' = '"record_import"'::jsonb
+      AND event_payload->'data' = jsonb_build_object(
+          'importId', s.id::text,
+          'typeId', s.type_id,
+          'status', s.status,
+          'totalRows', s.total_rows,
+          'createdRows', s.created_rows,
+          'failedRows', s.failed_rows,
+          'skippedRows', s.skipped_rows)
+      AND kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0
 $$;
 
 CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -6614,3 +6639,24 @@ CREATE INDEX record_import_rows_pending ON record_import_rows
 CREATE INDEX record_import_rows_errors ON record_import_rows
     (tenant_id, project_id, import_id, row_index)
     WHERE execution_status IN ('failed', 'skipped') OR preview_valid = false;
+
+CREATE TABLE member_record_import_notifications (
+    tenant_id text NOT NULL,
+    notification_id text NOT NULL,
+    recipient_member_id text NOT NULL,
+    kind text NOT NULL CHECK (kind = 'record_import_completed'),
+    project_id text NOT NULL,
+    import_id uuid NOT NULL,
+    event_id text NOT NULL,
+    PRIMARY KEY (tenant_id, notification_id),
+    UNIQUE (tenant_id, project_id, import_id, recipient_member_id),
+    FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind)
+        REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, import_id)
+        REFERENCES record_import_sessions(tenant_id, project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, project_id, event_id)
+        REFERENCES audit_events(tenant_id, project_id, id)
+);
+
+CREATE INDEX member_record_import_notifications_import ON member_record_import_notifications
+    (tenant_id, project_id, import_id);

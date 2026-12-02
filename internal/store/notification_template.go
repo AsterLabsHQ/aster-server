@@ -34,8 +34,9 @@ type NotificationContent struct {
 	Fields       []NotificationContentField `json:"fields,omitempty"`
 	Link         *NotificationLink          `json:"link,omitempty"`
 	Actions      []NotificationAction       `json:"actions,omitempty"`
-	MetricDigest *MetricDigestContent       `json:"metricDigest,omitempty"`
-	DigestURL    string                     `json:"digestUrl,omitempty"`
+	MetricDigest   *MetricDigestContent       `json:"metricDigest,omitempty"`
+	DigestURL      string                     `json:"digestUrl,omitempty"`
+	ErrorReportURL string                     `json:"errorReportUrl,omitempty"`
 }
 
 type NotificationContentField struct {

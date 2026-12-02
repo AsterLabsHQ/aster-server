@@ -440,3 +440,78 @@ func (s *recordImportTestStore) RecordImportErrors(_ context.Context, _ store.Pr
 		Filename:    "import-errors-" + importID + ".xlsx",
 	}, nil
 }
+
+type recordImportStep4APIStore struct {
+	Store
+	savedRule store.AutomationRuleInput
+	notiQuery store.MemberNotificationQuery
+}
+
+func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ store.Principal, projectID, ruleID string, input store.AutomationRuleInput) (store.AutomationRule, error) {
+	s.savedRule = input
+	return store.AutomationRule{
+		ID:        ruleID,
+		ProjectID: projectID,
+		Revision:  1,
+		Name:      input.Name,
+		Enabled:   input.Enabled,
+		Trigger:   input.Trigger,
+		Action:    input.Action,
+	}, nil
+}
+
+func (s *recordImportStep4APIStore) MemberNotifications(_ context.Context, _ store.Principal, query store.MemberNotificationQuery) (store.MemberNotificationPage, error) {
+	s.notiQuery = query
+	return store.MemberNotificationPage{
+		Items: []store.MemberNotification{
+			{
+				ID:        httpTestRecordID,
+				Kind:      "record_import_completed",
+				ProjectID: "proj",
+				ImportID:  httpTestRecordID,
+				Status:    store.RecordImportStatusPartiallySucceeded,
+				EventType: "work_item.import_completed",
+				Content: &store.NotificationContent{
+					Title:          "工作项批量导入部分成功",
+					ErrorReportURL: "/open/v1/projects/proj/record-imports/" + httpTestRecordID + "/errors",
+				},
+			},
+		},
+		UnreadCount: 1,
+	}, nil
+}
+
+func TestRecordImportAutomationAndNotificationAPI(t *testing.T) {
+	data := &recordImportStep4APIStore{}
+	server := signedInTestServer(t, data)
+
+	// 1. Automation rule with trigger.includeImported=true allowed on work_item.created.
+	goodRule := `{"name":"包含导入","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.created","typeId":"req","includeImported":true},"action":{"kind":"set_fields","values":{"summary":"ok"}}}`
+	req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/automation-rules/r1", strings.NewReader(goodRule))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !data.savedRule.Trigger.IncludeImported {
+		t.Fatalf("PUT work_item.created with includeImported=true got %d %s", res.Code, res.Body)
+	}
+
+	// 2. Automation rule with trigger.includeImported=true rejected on work_item.updated.
+	badRule := `{"name":"非法配置","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.updated","typeId":"req","includeImported":true},"action":{"kind":"set_fields","values":{"summary":"ok"}}}`
+	req = httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/automation-rules/r2", strings.NewReader(badRule))
+	req.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("PUT work_item.updated with includeImported=true got %d, want 400: %s", res.Code, res.Body)
+	}
+
+	// 3. Member notifications accept kind=record_import_completed and serialize importId + errorReportUrl.
+	req = httptest.NewRequest(http.MethodGet, "/open/v1/me/notifications?kind=record_import_completed", nil)
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || data.notiQuery.Kind != "record_import_completed" ||
+		!strings.Contains(res.Body.String(), `"importId":"`+httpTestRecordID+`"`) ||
+		!strings.Contains(res.Body.String(), `"errorReportUrl":"/open/v1/projects/proj/record-imports/`+httpTestRecordID+`/errors"`) {
+		t.Fatalf("GET notifications?kind=record_import_completed got %d %s", res.Code, res.Body)
+	}
+}

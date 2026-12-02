@@ -201,6 +201,7 @@ type CreateRecordInput struct {
 	taskTemplateBaseDuration *int
 	taskTemplateNewParent    bool
 	crossSpaceViewAttachment *resolvedCrossSpaceViewAttachment
+	importID                 string
 }
 
 type CreateRecordInitialLink struct {

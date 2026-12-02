@@ -30,6 +30,9 @@ const automationQueue = `FROM automation_rules rule
 		WHERE (event.tenant_id, event.project_id, event.event_type) = (r.tenant_id, r.project_id, r.trigger_event_type)
 		AND event.position > progress.last_position AND event.customer_visible
 		AND ` + automationEventOriginSQL + `
+		AND (r.trigger_event_type <> 'work_item.created'
+			OR COALESCE((r.trigger->>'includeImported')::boolean, false)
+			OR COALESCE(audit.details->>'origin', '') <> 'import')
 		ORDER BY event.position LIMIT 1
 	) next ON true`
 
@@ -243,6 +246,12 @@ func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule
 func automationTriggerMatches(trigger AutomationTrigger, event SubscriptionEvent) bool {
 	if event.Type != trigger.EventType {
 		return false
+	}
+	if trigger.EventType == "work_item.created" && !trigger.IncludeImported {
+		var origin string
+		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "import" {
+			return false
+		}
 	}
 	for _, selector := range []struct{ key, value string }{
 		{"status", trigger.StatusID}, {"nodeId", trigger.NodeID}, {"workflowId", trigger.WorkflowID},
