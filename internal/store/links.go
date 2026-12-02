@@ -41,24 +41,68 @@ func createPlanDeliverableLinkInTransaction(ctx context.Context, access recordAc
 }
 
 func insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input Link, definition Relation) error {
-	created, err := insertRecordLink(ctx, access, input, definition)
+	created, err := insertRecordLink(ctx, access, input, definition, recordLinkCapacity{exactReplay: true})
 	if err != nil || !created {
 		return err
 	}
 	return appendLinkEvent(ctx, access.tx, access.actor, access.projectID, "work_item.linked", input)
 }
 
-func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation) (bool, error) {
+type recordLinkCapacity struct {
+	sourceKnown bool
+	targetKnown bool
+	exactReplay bool
+}
+
+func (capacity recordLinkCapacity) covers(definition Relation) bool {
+	return definition.Hierarchy ||
+		((definition.SourceMax == nil || capacity.sourceKnown) && (definition.TargetMax == nil || capacity.targetKnown))
+}
+
+func recordLinkCapacityForbidden() error {
+	return &Error{Status: 403, Code: "record_link_capacity_forbidden", Message: "现有端点的有上限关联需要项目管理员权限"}
+}
+
+func requireLinkReplayRead(ctx context.Context, access recordAccess) error {
+	if access.actor.IsApplication() {
+		return appInstallationAccess(ctx, access.tx, access.actor, ApplicationScopeWorkItemsRead, false)
+	}
+	return nil
+}
+
+// The caller has already authorized both ends and the relation selector. An
+// exact repeat only checks this edge and cannot observe other occupants.
+func replayBoundedRecordLink(ctx context.Context, access recordAccess, input Link) error {
+	if err := requireLinkReplayRead(ctx, access); err != nil {
+		return err
+	}
+	var linked bool
+	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_links
+		WHERE (tenant_id,project_id,relation_id,source_id,target_id)=($1,$2,$3,$4,$5))`,
+		access.actor.TenantID, access.projectID, input.RelationID, input.SourceID, input.TargetID).Scan(&linked)
+	if err != nil || linked {
+		return err
+	}
+	return recordLinkCapacityForbidden()
+}
+
+func insertRecordLink(ctx context.Context, access recordAccess, input Link, definition Relation, capacity recordLinkCapacity) (bool, error) {
+	if !access.admin && !capacity.covers(definition) {
+		if capacity.exactReplay {
+			return false, replayBoundedRecordLink(ctx, access, input)
+		}
+		return false, recordLinkCapacityForbidden()
+	}
 	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
 	var alreadyLinked bool
 	var sourceCount, targetCount int
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5
-		), (
+		), CASE WHEN $6::boolean THEN (
 			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4
-		), (
+		) ELSE 0 END, CASE WHEN $7::boolean THEN (
 			SELECT COUNT(*) FROM record_links WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND target_id = $5
-		)`, tenantID, projectID, input.RelationID, input.SourceID, input.TargetID).
+		) ELSE 0 END`, tenantID, projectID, input.RelationID, input.SourceID, input.TargetID, definition.SourceMax != nil, definition.TargetMax != nil).
 		Scan(&alreadyLinked, &sourceCount, &targetCount); err != nil {
 		return false, err
 	}

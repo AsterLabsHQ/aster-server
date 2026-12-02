@@ -73,7 +73,7 @@ func createInitialRecordLinks(ctx context.Context, access recordAccess, revision
 		}
 		guarded = append(guarded, guardedLink{scope: viewScope{anchorID: item.RecordID, viewID: item.ViewID}, view: view})
 	}
-	inserted, err := insertInitialRecordLinks(ctx, access, links, map[string]struct{}{recordID: {}}, revision)
+	inserted, err := insertInitialRecordLinks(ctx, access, links, map[string]struct{}{recordID: {}}, "", revision)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func directedInitialLink(relationID, direction, recordID, peerID string) Link {
 	return Link{RelationID: relationID, SourceID: recordID, TargetID: peerID}
 }
 
-func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []Link, newRecords map[string]struct{}, publicationRevision int64) ([]Link, error) {
+func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]Link, error) {
 	type validatedLink struct {
 		link       Link
 		definition Relation
@@ -134,7 +134,13 @@ func insertInitialRecordLinks(ctx context.Context, access recordAccess, links []
 	}
 	inserted := make([]Link, 0, len(pending))
 	for _, item := range pending {
-		created, err := insertRecordLink(ctx, access, item.link, item.definition)
+		_, sourceNew := newRecords[item.link.SourceID]
+		_, targetNew := newRecords[item.link.TargetID]
+		capacity := recordLinkCapacity{
+			sourceKnown: sourceNew || item.link.SourceID == newParentID,
+			targetKnown: targetNew || item.link.TargetID == newParentID,
+		}
+		created, err := insertRecordLink(ctx, access, item.link, item.definition, capacity)
 		if err != nil {
 			return nil, err
 		}

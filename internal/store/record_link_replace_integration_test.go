@@ -17,7 +17,7 @@ import (
 const replacementSelectorRelation = "issue_requirement"
 const replacementInboundRelation = "one_inbound"
 
-func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.Principal, name string) (store.Project, int64) {
+func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.Principal, name string, limitOpposite bool) (store.Project, int64) {
 	t.Helper()
 	ctx := t.Context()
 	space, err := repo.CreateSpace(ctx, admin, name)
@@ -25,7 +25,10 @@ func createReplacementTestProject(t *testing.T, repo *store.Store, admin store.P
 	draft := sampleProjectDefinition()
 	draft.Revision = 1
 	limit := 1
-	draft.Relations[0].SourceMax, draft.Relations[0].TargetMax = &limit, &limit
+	draft.Relations[0].SourceMax = &limit
+	if limitOpposite {
+		draft.Relations[0].TargetMax = &limit
+	}
 	draft.Relations = append(draft.Relations,
 		store.Relation{ID: replacementInboundRelation, Name: "负责缺陷", ReverseName: "负责缺陷的事项",
 			SourceTypeID: "bug", TargetTypeID: "bug", SourceMax: &limit, TargetMax: &limit},
@@ -74,7 +77,7 @@ func assertReplacementLinks(t *testing.T, repo *store.Store, admin store.Princip
 func exerciseCasLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, revision := createReplacementTestProject(t, repo, admin, "单值关联并发替换")
+	project, revision := createReplacementTestProject(t, repo, admin, "单值关联并发替换", true)
 	makeRecord := func(typeID, title, priority string) store.Record {
 		t.Helper()
 		return createReplacementRecord(t, repo, admin, project.ID, typeID, title, priority, "")
@@ -202,13 +205,14 @@ func assertReplacementAudit(t *testing.T, db *sql.DB, admin store.Principal, pro
 func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, revision := createReplacementTestProject(t, repo, admin, "应用替换关联和授权检查")
+	project, revision := createReplacementTestProject(t, repo, admin, "应用替换关联和授权检查", false)
 	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "editor")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "替换单值关联应用", "viewer",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	app := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
+	app := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
+	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
 	viewer := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
 	const key = "same-key-different-operations-and-actors"
 	seed := func(creator store.Principal, title, createKey string) (store.Record, store.Record, store.Record) {
@@ -232,6 +236,8 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	must(t, err)
 	_, err = command(viewer, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = command(writeOnly, input, key)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	createdByApp := createReplacementRecord(t, repo, app, project.ID, "bug", "应用用相同键创建其他工作项", "", key)
 	setSelectorRestricted := func(restricted bool) {
 		t.Helper()
@@ -248,6 +254,8 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 	assertReplacementLinks(t, repo, admin, project.ID, anchor.ID, "outbound", oldLink)
 	appResult, err := command(app, input, key)
 	must(t, err)
+	_, err = command(writeOnly, input, key)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	if appResult != (store.Link{RelationID: replacementSelectorRelation, SourceID: anchor.ID, TargetID: replacement.ID}) || createdByApp.ID == "" {
 		t.Fatalf("create and replace collided in the application's receipt scope: %+v %+v", appResult, createdByApp)
 	}
@@ -330,7 +338,7 @@ func exerciseApplicationLinkReplacement(t *testing.T, db *sql.DB, repo *store.St
 func exerciseLinkReplacementRollback(t *testing.T, db *sql.DB, repo *store.Store, admin store.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	project, revision := createReplacementTestProject(t, repo, admin, "关联替换事务回滚")
+	project, revision := createReplacementTestProject(t, repo, admin, "关联替换事务回滚", true)
 	anchor := createReplacementRecord(t, repo, admin, project.ID, "bug", "原边应保存", "", "")
 	old := createReplacementRecord(t, repo, admin, project.ID, "requirement", "保留的需求", "urgent", "")
 	replacement := createReplacementRecord(t, repo, admin, project.ID, "requirement", "重试后的需求", "urgent", "")

@@ -536,7 +536,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 		items = append(items, record)
 	}
 	if staged != nil {
-		if err := finishLinkedTaskTemplate(ctx, access, parent.ID, template.Items, ids, staged); err != nil {
+		if err := finishLinkedTaskTemplate(ctx, access, parent.ID, newParent, template.Items, ids, staged); err != nil {
 			return nil, err
 		}
 	}
@@ -557,7 +557,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 	return items, nil
 }
 
-func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID string, items []TaskTemplateItem, ids map[string]string, staged []recordCreation) error {
+func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID string, newParent bool, items []TaskTemplateItem, ids map[string]string, staged []recordCreation) error {
 	newRecords := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		newRecords[id] = struct{}{}
@@ -576,7 +576,13 @@ func finishLinkedTaskTemplate(ctx context.Context, access recordAccess, parentID
 			links = append(links, directedInitialLink(link.RelationID, link.Direction, ids[item.ID], peer))
 		}
 	}
-	inserted, err := insertInitialRecordLinks(ctx, access, links, newRecords, 0)
+	// A parent created in this same request has no existing edges outside
+	// the transaction. Its ordinary endpoint read check still applies.
+	var newParentID string
+	if newParent {
+		newParentID = parentID
+	}
+	inserted, err := insertInitialRecordLinks(ctx, access, links, newRecords, newParentID, 0)
 	if err != nil {
 		return err
 	}

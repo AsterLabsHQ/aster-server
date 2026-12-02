@@ -19,6 +19,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "批量关联视图")
 	must(t, err)
 	const formID, viewID, sourceID, relationID = "request-detail", "issues", "primary", "followup"
+	const limitedSourceID, limitedRelationID = "limited", "limited-followup"
 	sourceLimit := 2
 	filter := &store.RecordQueryFilter{FieldID: "review", Operator: "eq", Value: json.RawMessage(`"include"`)}
 	definitions := store.ProjectDefinition{Revision: 1,
@@ -29,12 +30,17 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		},
 		Roles:  []store.ProjectRoleDefinition{{ID: "reviewer", Key: "reviewer", Name: "评审者"}},
 		Fields: []store.ProjectField{{ID: "review", Key: "review", Name: "评审", Kind: "text"}},
-		Relations: []store.Relation{{ID: relationID, Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue",
-			SourceMax: &sourceLimit}},
+		Relations: []store.Relation{
+			{ID: relationID, Name: "待跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue"},
+			{ID: limitedRelationID, Name: "限额跟踪", ReverseName: "需求", SourceTypeID: "request", TargetTypeID: "issue", SourceMax: &sourceLimit},
+		},
 		Forms: []store.ProjectForm{{ID: formID, Key: formID, Name: "需求详情", Context: "detail", TypeID: "request",
 			DetailLayout: &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{ID: "related", Name: "关联", RelatedViews: []store.ProjectDetailRelatedView{{
 				ID: viewID, Name: "待跟踪", Columns: []store.ProjectRelatedViewColumn{{Kind: "title"}},
-				Sources: []store.ProjectDetailRelatedViewSource{{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: filter}},
+				Sources: []store.ProjectDetailRelatedViewSource{
+					{ID: sourceID, Name: "本项目缺陷", RelationID: relationID, Direction: "outbound", Filter: filter},
+					{ID: limitedSourceID, Name: "限额缺陷", RelationID: limitedRelationID, Direction: "outbound", Filter: filter},
+				},
 			}}}}},
 		}},
 	}
@@ -99,7 +105,6 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		{"unreadable record", "record_not_found", editor, []string{first, hidden}, http.StatusNotFound},
 		{"unreadable field", "record_link_view_filter_mismatch", editor, []string{first, unreadable}, http.StatusConflict},
 		{"mismatched filter", "record_link_view_filter_mismatch", editor, []string{first, filtered}, http.StatusConflict},
-		{"capacity overflow", "relation_limit", editor, []string{first, second, third}, http.StatusConflict},
 	} {
 		t.Run(failure.name, func(t *testing.T) {
 			links, err := writes(failure.actor, guard, failure.ids...)
@@ -110,6 +115,14 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 			assertCounts(0)
 		})
 	}
+	limitedGuard := guard
+	limitedGuard.SourceID = limitedSourceID
+	_, err = writes(editor, limitedGuard, first)
+	requireDomainError(t, err, http.StatusForbidden, "record_link_capacity_forbidden")
+	_, err = writes(admin, limitedGuard, first, second, third)
+	requireDomainError(t, err, http.StatusConflict, "relation_limit")
+	assertCounts(0)
+
 	stale := guard
 	stale.ExpectedAnchorRevision++
 	_, err = writes(editor, stale, first, second)
@@ -171,7 +184,10 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 		_, err = previewSelection([]string{filtered, unreadable})
 		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-		_, err = previewSelection([]string{filtered, third, second})
+		limitedGuard.ExpectedAnchorRevision = adjustedAnchor.Revision
+		_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, limitedGuard, selection)
+		requireDomainError(t, err, http.StatusForbidden, "record_link_capacity_forbidden")
+		_, err = repo.PreviewLocalRelatedViewAttach(ctx, admin, project.ID, adjustedAnchor.ID, limitedGuard, []string{filtered, third, second})
 		requireDomainError(t, err, http.StatusConflict, "relation_limit")
 		assertUnchanged(before)
 		updatedEvents(0)

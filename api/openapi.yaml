@@ -6813,6 +6813,7 @@ paths:
         Optional workday scheduling uses the tenant calendar and the template's task durations and dependencies.
         A changed calendar revision returns 409 stale_work_calendar_revision during the first application.
         Task creation, configured business links, dependencies, and events are atomic. Per-item assignments and declared field inputs are supplied at application time.
+        A configured ordinary link whose maximum applies to the existing parent requires a direct project administrator. A maximum on a newly generated endpoint can be enforced from the same transaction.
         A first application returns 409 work_item_type_disabled if it would create a task of a disabled type.
         A workflow-scoped task template must match the parent's actual workflow ID. Mixed dependencies require the referenced nodes to be present in the parent's pinned workflow, and attaching a dependency to an existing parent node requires update access to the parent. A mismatched workflow, a cycle or an unmet dependency whose target has already crossed its gate rejects the application.
         An explicit item assignee list replaces the other assignment sources, including when the list is empty.
@@ -8177,6 +8178,9 @@ paths:
         When creating through a related view, the new item must match the anchor's current shared view
         filter after its links are staged. A mismatch returns 409 related_view_saved_filter_mismatch
         and rolls back the item and its links. Applications need work_items:read to evaluate that filter.
+        Initial ordinary links can enforce a maximum on an endpoint created in this transaction.
+        If a maximum instead applies to an existing endpoint, the caller must be a direct project
+        administrator. Otherwise the whole creation returns 403 record_link_capacity_forbidden.
         A configured business line policy is evaluated against the effective fields before workflow selection and role defaults. Creation returns 400 business_line_required for a missing required line, 403 business_line_create_field_hidden for an explicit choice on a hidden field, or 409 business_line_default_unavailable or business_line_default_ambiguous when a configured default cannot be resolved to one active local line.
         Suppressing the default requires a visible business line field with a default. A request to suppress a nonexistent default returns 400 invalid_business_line_default_choice.
         When workflowId is omitted, the first rule that matches the effective field values and any required business line routing key selects the workflow. If no rule matches, creation uses the default workflow. Supply expectedWorkflowId to guard the automatic selection.
@@ -10593,7 +10597,11 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read', 'work_items:write']
       summary: Link an existing candidate from an ordinary related view
-      description: Requires the project configuration, effective detail form and anchor revision from candidate discovery. Checks permissions, the selected source conditions and the current shared filter in one transaction. Failure of the shared filter returns 409 related_view_saved_filter_mismatch.
+      description: |
+        Requires the project configuration, effective detail form and anchor revision from candidate discovery.
+        Checks permissions, the selected source conditions and the current shared filter in one transaction.
+        Failure of the shared filter returns 409 related_view_saved_filter_mismatch.
+        Adding a new ordinary link under a source or target maximum requires a direct project administrator.
       requestBody:
         required: true
         content:
@@ -10825,6 +10833,7 @@ paths:
         conditions and relation constraints. The transaction also verifies each staged target against
         the effective shared filter using the merged view and current field permissions. A mismatch
         returns 409 related_view_saved_filter_mismatch. A rejected batch commits no links or events.
+        Adding a new ordinary link under a source or target maximum requires a direct project administrator.
         A link-only retry can include already attached authorized targets without duplicate links or events.
         Submit a current previewHash to confirm the previewed field adjustments and attachments in the same
         transaction. A confirmation whose changes were already applied requires a new preview after the target
@@ -10870,7 +10879,8 @@ paths:
         Plans changes from deterministic conjunctions of source predicates. Rules can assign equality
         values, clear values required to be empty, or append a missing choice or tag for a contains
         condition. Current field read and write access, final source matches and relation constraints
-        are checked in a transaction that rolls back. The current shared view filter is also evaluated
+        are checked in a transaction that rolls back. Adding a new ordinary link under a source or target
+        maximum requires a direct project administrator. The current shared view filter is also evaluated
         on the staged results. This filter does not generate field changes. A confirmation is bound to the caller, scope,
         exact target order, revisions and field changes. Use the returned hash with the original batch
         to confirm. Unsupported conditions can be handled by editing the target separately.
@@ -10957,7 +10967,12 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:write']
       summary: Connect two records under a configured relation
-      description: Applications need an editor grant. Both endpoints must be visible and active, and the target selector field must be readable. Existing scoped links are returned on repeat requests.
+      description: |
+        Applications need an editor grant. Both endpoints must be visible and active,
+        and the target selector field must be readable.
+        Direct creation of a new ordinary link with a source or target maximum requires a direct
+        project administrator. Repeating an exact authorized ordinary link under a maximum is allowed.
+        An installation also needs work_items:read for that repeat.
       requestBody:
         required: true
         content:
@@ -10997,6 +11012,9 @@ paths:
       description: |
         Requires an editor grant for applications. A new execution requires access to both links,
         the current configuration revision and the expected existing endpoint.
+        A scoped caller may replace the verified edge on an ordinary singleton position when the
+        opposite position has no maximum. A maximum on that opposite position requires a direct project
+        administrator. Applications also need work_items:read for an ordinary replacement or its replay.
         To move a child to a parent in another hierarchy relation, use the inbound direction,
         set previousRelationId to the old relation, and use the new relation ID in the path.
         The old link, new link and their events commit together. Stale configuration, a changed link,

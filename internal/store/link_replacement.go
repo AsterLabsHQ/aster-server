@@ -58,8 +58,11 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 			return err
 		}
 		replay, found, err := loadLinkReplacementReceipt(ctx, tx, actor, projectID, key, digest, func(link Link) error {
-			_, err := validateLink(ctx, access, link, false)
-			return err
+			definition, err := validateLink(ctx, access, link, false)
+			if err != nil || definition.Hierarchy {
+				return err
+			}
+			return requireLinkReplayRead(ctx, access)
 		})
 		if err != nil {
 			return err
@@ -94,7 +97,19 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 				return err
 			}
 		}
-		if err := removeExpectedLink(ctx, access, previous, outbound); err != nil {
+		var capacity recordLinkCapacity
+		if !previousDefinition.Hierarchy {
+			// A valid singleton position contains only this known old edge.
+			// The new opposite position has no such proof.
+			capacity = recordLinkCapacity{sourceKnown: outbound, targetKnown: !outbound}
+			if !access.admin && !capacity.covers(replacementDefinition) {
+				return recordLinkCapacityForbidden()
+			}
+			if err := requireLinkReplayRead(ctx, access); err != nil {
+				return err
+			}
+		}
+		if err := removeExpectedLink(ctx, access, previous, outbound, previousDefinition.Hierarchy); err != nil {
 			return err
 		}
 		// Both endpoints were authorized before the old edge was removed. The
@@ -103,7 +118,7 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 		if err != nil {
 			return err
 		}
-		created, err := insertRecordLink(ctx, access, replacement, replacementDefinition)
+		created, err := insertRecordLink(ctx, access, replacement, replacementDefinition, capacity)
 		if err != nil {
 			return err
 		}
@@ -124,18 +139,22 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 	return result, nil
 }
 
-func removeExpectedLink(ctx context.Context, access recordAccess, previous Link, outbound bool) error {
-	// The project write lock serializes domain commands. Confirm the entire single-value
-	// position as well as the old edge before making either mutation.
-	otherEdge := "other.target_id = $5 AND other.source_id <> $4"
-	if outbound {
-		otherEdge = "other.source_id = $4 AND other.target_id <> $5"
+func removeExpectedLink(ctx context.Context, access recordAccess, previous Link, outbound, hierarchy bool) error {
+	// The project write lock and published singleton invariant make the exact
+	// edge sufficient for an ordinary relation. Hierarchy keeps its own guard.
+	var hierarchyGuard string
+	if hierarchy {
+		otherEdge := "other.target_id = $5 AND other.source_id <> $4"
+		if outbound {
+			otherEdge = "other.source_id = $4 AND other.target_id <> $5"
+		}
+		hierarchyGuard = `
+		AND NOT EXISTS (SELECT 1 FROM record_links other
+			WHERE (other.tenant_id, other.project_id, other.relation_id) = ($1, $2, $3) AND ` + otherEdge + `)`
 	}
 	tenantID, projectID := access.actor.TenantID, access.projectID
 	deleted, err := access.tx.ExecContext(ctx, `DELETE FROM record_links
-		WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)
-		AND NOT EXISTS (SELECT 1 FROM record_links other
-			WHERE (other.tenant_id, other.project_id, other.relation_id) = ($1, $2, $3) AND `+otherEdge+`)`,
+		WHERE (tenant_id, project_id, relation_id, source_id, target_id) = ($1, $2, $3, $4, $5)`+hierarchyGuard,
 		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID)
 	if err != nil {
 		return err
