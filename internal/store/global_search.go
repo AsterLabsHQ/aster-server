@@ -74,10 +74,7 @@ func (s *Store) search(ctx context.Context, actor Principal, input GlobalSearchI
 		return GlobalSearchResult{}, err
 	}
 	defer tx.Rollback()
-	// Parameterized pg_trgm LIKE patterns lose trigram selectivity estimates when
-	// PostgreSQL switches a pgx-cached prepared statement to a generic plan on
-	// its 6th execution. Force custom plans for this read-only transaction.
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('statement_timeout', '2500ms', true), set_config('plan_cache_mode', 'force_custom_plan', true)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = '2500ms'`); err != nil {
 		return GlobalSearchResult{}, err
 	}
 	access, err := loadGlobalSearchAccess(ctx, tx, actor)
@@ -184,11 +181,8 @@ func (q *globalSearchSQL) matchedFragments(category string) string {
 	}
 	if length < 3 {
 		literal := q.bind(parts)
-		matches := `sd.fragment_kind='title' AND left(sd.content,2)=` + literal
-		if length == 1 {
-			prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
-			matches = `sd.fragment_kind='title' AND left(sd.content,2) LIKE ` + prefix + ` ESCAPE '!'`
-		}
+		prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
+		matches := `sd.fragment_kind='title' AND left(sd.content,200) LIKE ` + prefix + ` ESCAPE '!'`
 		join, projectScope := "JOIN", ""
 		if category == SearchCharts || category == SearchViews {
 			join, projectScope = "LEFT JOIN", "(sd.project_id IS NULL OR p.id IS NOT NULL) AND "
@@ -261,8 +255,10 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	if (category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3) && !slices.Contains(input.MatchScopes, "title") {
 		return group, nil
 	}
-	titleOnly := category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3 ||
-		(len(input.MatchScopes) == 1 && input.MatchScopes[0] == "title")
+	if category == SearchWorkItems {
+		return searchWorkItemsGroup(ctx, tx, actor, access, input, scope, position, suggest)
+	}
+	titleOnly := true
 	query := globalSearchSQL{input: input, application: access.application, titleOnly: titleOnly}
 	query.tenant = query.bind(actor.TenantID)
 	query.member = "''::text"
@@ -271,12 +267,7 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	}
 	scopes := query.projectScopes(access)
 	fragments := query.matchedFragments(category)
-	var visible string
-	if category == SearchWorkItems {
-		visible = query.workItemRows()
-	} else {
-		visible = query.catalogRows(category)
-	}
+	visible := query.catalogRows(category)
 	statement := query.pageStatement(scopes, fragments, visible, position, suggest)
 	var total int
 	var raw []byte
@@ -287,11 +278,18 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return group, err
 	}
+	return finalizeSearchGroup(group, rows, total, scope, access.application, input, suggest)
+}
+
+func finalizeSearchGroup(
+	group SearchGroup, rows []searchPageRow, total int, scope string, application bool, input GlobalSearchInput, suggest bool,
+) (SearchGroup, error) {
 	if !suggest {
 		*group.Total = min(total, searchTotalCap)
 		group.TotalIsLowerBound = total > searchTotalCap
 		if len(rows) > input.Limit {
 			last := rows[input.Limit-1]
+			var err error
 			group.NextCursor, err = encodeSearchPosition(searchPosition{
 				Scope: scope, Score: last.Score, UpdatedAt: last.UpdatedAt, Kind: last.Kind, ProjectID: last.ProjectID, ID: last.ID,
 			})
@@ -313,7 +311,7 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 			item.MatchedScopes = append(item.MatchedScopes, "comment")
 		}
 		item.Snippet = renderSearchSnippet(row.Content, input.Query, row.Direct)
-		item.APIPath = item.resourceAPIPath(access.application)
+		item.APIPath = item.resourceAPIPath(application)
 		group.Items = append(group.Items, item)
 	}
 	return group, nil

@@ -250,13 +250,19 @@ type roughSearchScenario struct {
 
 type roughSearchPlanTrace struct {
 	capture bool
-	query   string
-	args    []any
+	queries []roughSearchCapturedQuery
+}
+
+type roughSearchCapturedQuery struct {
+	query string
+	args  []any
 }
 
 func (trace *roughSearchPlanTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if trace.capture && strings.HasPrefix(data.SQL, "WITH search_authorized_projects") {
-		trace.query, trace.args = data.SQL, slices.Clone(data.Args)
+	if trace.capture && (strings.HasPrefix(data.SQL, "WITH search_authorized_projects") || strings.HasPrefix(data.SQL, "WITH search_scope(")) {
+		trace.queries = append(trace.queries, roughSearchCapturedQuery{
+			query: data.SQL, args: slices.Clone(data.Args),
+		})
 	}
 	return ctx
 }
@@ -275,6 +281,7 @@ type roughSearchPlanNode struct {
 
 func explainRoughSearch(t *testing.T, ctx context.Context, db *sql.DB, repo *store.Store, reader store.Principal, trace *roughSearchPlanTrace) {
 	t.Helper()
+	trace.queries = nil
 	trace.capture = true
 	_, err := repo.GlobalSearch(ctx, reader, store.GlobalSearchInput{Query: "容量密集", Categories: []string{store.SearchWorkItems}})
 	trace.capture = false
@@ -284,15 +291,18 @@ func explainRoughSearch(t *testing.T, ctx context.Context, db *sql.DB, repo *sto
 			must(t, err)
 		}
 	}
-	if trace.query == "" {
+	if len(trace.queries) == 0 {
 		t.Fatal("benchmark could not capture the work item search statement")
 	}
-	logRoughSearchProfile(t, ctx, db, trace, "default", "")
-	logRoughSearchProfile(t, ctx, db, trace, "jit_off", "SET LOCAL jit=off")
-	logRoughSearchProfile(t, ctx, db, trace, "work_mem_16mb", "SET LOCAL work_mem='16MB'")
+	for idx, captured := range trace.queries {
+		prefix := fmt.Sprintf("stmt%d_", idx)
+		logRoughSearchProfile(t, ctx, db, captured, prefix+"default", "")
+		logRoughSearchProfile(t, ctx, db, captured, prefix+"jit_off", "SET LOCAL jit=off")
+		logRoughSearchProfile(t, ctx, db, captured, prefix+"work_mem_16mb", "SET LOCAL work_mem='16MB'")
+	}
 }
 
-func logRoughSearchProfile(t *testing.T, ctx context.Context, db *sql.DB, trace *roughSearchPlanTrace, label, setting string) {
+func logRoughSearchProfile(t *testing.T, ctx context.Context, db *sql.DB, captured roughSearchCapturedQuery, label, setting string) {
 	t.Helper()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	must(t, err)
@@ -302,7 +312,7 @@ func logRoughSearchProfile(t *testing.T, ctx context.Context, db *sql.DB, trace 
 		must(t, err)
 	}
 	var raw []byte
-	must(t, tx.QueryRowContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+trace.query, trace.args...).Scan(&raw))
+	must(t, tx.QueryRowContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+captured.query, captured.args...).Scan(&raw))
 	var reports []struct {
 		Plan          roughSearchPlanNode
 		ExecutionTime float64 `json:"Execution Time"`
@@ -313,7 +323,7 @@ func logRoughSearchProfile(t *testing.T, ctx context.Context, db *sql.DB, trace 
 	must(t, json.Unmarshal(raw, &reports))
 	for _, report := range reports {
 		t.Logf("search_benchmark_plan %s execution_ms=%.3f jit_ms=%.3f", label, report.ExecutionTime, report.JIT.Timing.Total)
-		if label == "default" {
+		if strings.HasSuffix(label, "default") {
 			logRoughSearchPlan(t, report.Plan, "")
 		}
 	}
