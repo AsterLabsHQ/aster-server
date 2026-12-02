@@ -133,8 +133,8 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 		return AutomationCollectionPreview{}, err
 	}
 	result.Samples, err = queryRows(ctx, tx, scanAutomationCollectionSample, `SELECT item.id,item.title FROM records item
-		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3) AND item.archived_at IS NULL
-		AND `+recordVisibilitySQL("item", "''", "false")+`
+		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
+		AND `+publicRecordVisibilitySQL("item", recordLifecycleActive)+`
 		AND `+recordVisibilitySQL("item", "$5", "$6")+`
 		AND `+automationConditionsMatchSQL("item", "$4::jsonb")+`
 		AND `+automationCollectionFiltersMatchSQL("$7::jsonb", "$8::date", "$9::text")+`

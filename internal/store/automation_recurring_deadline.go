@@ -31,7 +31,7 @@ const automationRecurringPublicStopFieldsSQL = `NOT EXISTS (
 	SELECT 1 FROM jsonb_array_elements(COALESCE(r.trigger #> '{deadline,recurrence,stopWhen}', '[]'::jsonb)) predicate
 	LEFT JOIN field_defs stop_field ON (stop_field.tenant_id, stop_field.project_id, stop_field.type_id, stop_field.id) =
 		(kind.tenant_id, kind.project_id, kind.id, predicate->>'fieldId')
-	WHERE stop_field.id IS NULL OR cardinality(stop_field.read_role_ids) > 0 OR cardinality(stop_field.read_group_ids) > 0
+	WHERE NOT project_public_field_allows(stop_field.read_role_ids, stop_field.read_group_ids)
 )`
 
 // The due-index arm and preview share current source resolution. The expressions

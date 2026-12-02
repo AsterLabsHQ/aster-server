@@ -38,13 +38,13 @@ var notificationChannelContentSQL = `SELECT r.title, ` + recordDisplayCodeSQL + 
 		FROM field_defs field
 		WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 		AND field.id = ANY($5::text[])
-		AND cardinality(field.read_role_ids) = 0 AND cardinality(field.read_group_ids) = 0
+		AND project_public_field_allows(field.read_role_ids, field.read_group_ids)
 		AND field.kind IN ('text', 'number', 'boolean', 'date', 'date_range', 'percentage', 'select', 'multi_select', 'tags')
 	) fields ON true
 	WHERE (run.tenant_id, run.project_id, run.source_record_id, run.id) = ($1, $2, $3, $4)
-	AND run.status = 'succeeded' AND r.deleted_at IS NULL AND r.archived_at IS NULL
+	AND run.status = 'succeeded' AND ` + recordLifecycleSQL("r", recordLifecycleActive) + `
 	AND project_scope_is_active(r.tenant_id, r.project_id)
-	AND ` + automationDeadlinePublicTypeSQL + ` AND ` + recordAudienceSQL("r", "kind", "NULL")
+	AND ` + publicRecordAudienceSQL("r", "kind")
 
 // There is no recipient principal for an external group. Withhold restricted
 // work items entirely and expand only unrestricted, directly stored fields.

@@ -204,7 +204,7 @@ func validateMetricSnapshotFields(ctx context.Context, tx *sql.Tx, tenantID stri
 		FROM unnest($2::text[],$3::text[],$4::text[]) picked(project_id,type_id,field_id)
 		JOIN active_projects p ON (p.tenant_id,p.id)=($1,picked.project_id)
 		JOIN field_defs f ON (f.tenant_id,f.project_id,f.type_id,f.id)=(p.tenant_id,p.id,picked.type_id,picked.field_id)
-		WHERE cardinality(f.read_role_ids)=0 AND cardinality(f.read_group_ids)=0`, tenantID, projects, types, ids).Scan(&allowed)
+		WHERE project_public_field_allows(f.read_role_ids, f.read_group_ids)`, tenantID, projects, types, ids).Scan(&allowed)
 	return allowed, err
 }
 

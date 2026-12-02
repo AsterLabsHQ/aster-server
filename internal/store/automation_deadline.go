@@ -13,11 +13,10 @@ const automationDeadlineSettingsSQL = `
 		(r.trigger #>> '{deadline,localTime}')::time AS local_time,
 		r.trigger #>> '{deadline,timeZone}' AS time_zone) settings`
 
-const automationDeadlinePublicTypeSQL = `kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0`
-const automationDeadlinePublicDateFieldSQL = `field.kind = 'date' AND cardinality(field.read_role_ids) = 0
-	AND cardinality(field.read_group_ids) = 0`
+const automationDeadlinePublicTypeSQL = `project_public_record_type_allows(kind.visibility, kind.read_group_ids)`
+const automationDeadlinePublicDateFieldSQL = `field.kind = 'date' AND project_public_field_allows(field.read_role_ids, field.read_group_ids)`
 
-var automationScheduledAudienceSQL = recordAudienceSQL("item", "kind", "''")
+var automationScheduledAudienceSQL = publicRecordAudienceSQL("item", "kind")
 
 // Both worker and preview use the same PostgreSQL civil-time conversion,
 // including the database's handling of DST gaps and repeated times.

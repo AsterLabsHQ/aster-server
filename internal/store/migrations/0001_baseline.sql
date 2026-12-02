@@ -207,7 +207,7 @@ CREATE FUNCTION cross_space_candidate_field_condition_result(condition jsonb, re
     WHERE (def.tenant_id, def.project_id, def.type_id, def.id) =
         (record_tenant, record_project, record_type, condition->>'fieldId')
       AND def.kind = (condition->>'kind')
-      AND cardinality(def.read_role_ids) = 0 AND cardinality(def.read_group_ids) = 0
+      AND project_public_field_allows(def.read_role_ids, def.read_group_ids)
       AND (
           (def.kind = 'text' AND condition->>'operator' IN ('eq', 'contains')
               AND NULLIF(btrim(condition->>'value'), '') IS NOT NULL)
@@ -579,6 +579,29 @@ CREATE FUNCTION project_configuration_audit_allows(event_type text, resource_typ
     )
 $$;
 
+-- Project-public authorization evaluates the row's current audience rules.
+-- Lifecycle and endpoint constraints belong to the operation using the row.
+-- A system or installation can create a record without a member creator.
+CREATE FUNCTION project_public_record_type_allows(type_visibility text, type_read_group_ids text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    SELECT COALESCE(type_visibility = 'project' AND cardinality(type_read_group_ids) = 0, false)
+$$;
+
+CREATE FUNCTION project_public_record_allows(scope_tenant text, scope_project text, scope_record_id uuid, creator text, attributes jsonb, type_visibility text, type_read_group_ids text[], audience_rules jsonb) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT COALESCE(project_public_record_type_allows(type_visibility, type_read_group_ids)
+        AND project_record_audience_allows(scope_tenant, scope_project, scope_record_id, creator, attributes, audience_rules, NULL),
+        false)
+$$;
+
+CREATE FUNCTION project_public_field_allows(read_role_ids text[], read_group_ids text[]) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+    SELECT COALESCE(cardinality(read_role_ids) = 0 AND cardinality(read_group_ids) = 0, false)
+$$;
+
 CREATE FUNCTION project_cross_space_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
     LANGUAGE sql STABLE STRICT
     AS $_$
@@ -623,12 +646,10 @@ CREATE FUNCTION project_cross_space_customer_event(scope_tenant text, scope_proj
       AND source.deleted_at IS NULL AND target.deleted_at IS NULL
       AND (cardinality(definition.source_workflow_ids) = 0 OR source.flow_key = ANY(definition.source_workflow_ids))
       AND (cardinality(definition.target_workflow_ids) = 0 OR target.flow_key = ANY(definition.target_workflow_ids))
-      AND source_kind.visibility = 'project' AND target_kind.visibility = 'project'
-      AND cardinality(source_kind.read_group_ids) = 0 AND cardinality(target_kind.read_group_ids) = 0
-      AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-          source.attributes, source_kind.visibility_rules, NULL)
-      AND project_record_audience_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
-          target.attributes, target_kind.visibility_rules, NULL)
+      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+          source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
+      AND project_public_record_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
+          target.attributes, target_kind.visibility, target_kind.read_group_ids, target_kind.visibility_rules)
 $_$;
 
 CREATE FUNCTION project_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -690,9 +711,8 @@ CREATE FUNCTION project_customer_record_recycle_event(scope_tenant text, scope_p
             WHEN 'work_item.recovered' THEN r.recovered_revision = r.revision
             ELSE false
         END))
-      AND kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0
-      AND project_record_audience_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
-          r.attributes, kind.visibility_rules, NULL)
+      AND project_public_record_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
+          r.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)
 $$;
 
 CREATE FUNCTION project_customer_review_element_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -727,12 +747,10 @@ CREATE FUNCTION project_customer_review_element_event(scope_tenant text, scope_p
       AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
       AND event_payload->'data' = jsonb_build_object(
             'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'deliverableId', child.id)
-      AND source_kind.visibility = 'project' AND cardinality(source_kind.read_group_ids) = 0
-      AND child_kind.visibility = 'project' AND cardinality(child_kind.read_group_ids) = 0
-      AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-            source.attributes, source_kind.visibility_rules, NULL)
-      AND project_record_audience_allows(child.tenant_id, child.project_id, child.id, child.created_by_member_id,
-            child.attributes, child_kind.visibility_rules, NULL)
+      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+            source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
+      AND project_public_record_allows(child.tenant_id, child.project_id, child.id, child.created_by_member_id,
+            child.attributes, child_kind.visibility, child_kind.read_group_ids, child_kind.visibility_rules)
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
             WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
       AND current_flow.flow_key = binding.source_workflow_id
@@ -770,12 +788,10 @@ CREATE FUNCTION project_customer_review_issue_event(scope_tenant text, scope_pro
       AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
       AND event_payload->'data' = jsonb_build_object(
         'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'issueRecordId', issue.id)
-      AND source_kind.visibility = 'project' AND cardinality(source_kind.read_group_ids) = 0
-      AND issue_kind.visibility = 'project' AND cardinality(issue_kind.read_group_ids) = 0
-      AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-        source.attributes, source_kind.visibility_rules, NULL)
-      AND project_record_audience_allows(issue.tenant_id, issue.project_id, issue.id, issue.created_by_member_id,
-        issue.attributes, issue_kind.visibility_rules, NULL)
+      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+        source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
+      AND project_public_record_allows(issue.tenant_id, issue.project_id, issue.id, issue.created_by_member_id,
+        issue.attributes, issue_kind.visibility, issue_kind.read_group_ids, issue_kind.visibility_rules)
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
         WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
       AND current_flow.flow_key = binding.source_workflow_id
@@ -803,7 +819,7 @@ CREATE FUNCTION project_customer_record_import_event(scope_tenant text, scope_pr
           'createdRows', s.created_rows,
           'failedRows', s.failed_rows,
           'skippedRows', s.skipped_rows)
-      AND kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0
+      AND project_public_record_type_allows(kind.visibility, kind.read_group_ids)
 $$;
 
 CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
@@ -833,16 +849,14 @@ CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_p
             AND event_payload #> '{data,targetId}' = to_jsonb(target.id)
             AND source.id <> target.id AND source.archived_at IS NULL AND target.archived_at IS NULL
             AND source.deleted_at IS NULL AND target.deleted_at IS NULL
-            AND source_kind.visibility = 'project' AND target_kind.visibility = 'project'
-            AND cardinality(source_kind.read_group_ids) = 0 AND cardinality(target_kind.read_group_ids) = 0
-            AND project_record_audience_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-                source.attributes, source_kind.visibility_rules, NULL)
-            AND project_record_audience_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
-                target.attributes, target_kind.visibility_rules, NULL)
+            AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
+                source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
+            AND project_public_record_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
+                target.attributes, target_kind.visibility, target_kind.read_group_ids, target_kind.visibility_rules)
             AND (definition.target_field_id IS NULL OR EXISTS (SELECT 1 FROM field_defs field
                     WHERE (field.tenant_id, field.project_id, field.type_id, field.id) =
                         (target.tenant_id, target.project_id, target.type_id, definition.target_field_id)
-                        AND cardinality(field.read_role_ids) = 0 AND cardinality(field.read_group_ids) = 0))
+                        AND project_public_field_allows(field.read_role_ids, field.read_group_ids)))
     ) ELSE project_customer_non_link_event(scope_tenant, scope_project, source_type, event_payload) END
 $$;
 
@@ -857,9 +871,8 @@ CREATE FUNCTION project_customer_work_item_event(scope_tenant text, scope_projec
             WHERE (owner.tenant_id, owner.project_id, owner.id)
                 = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{data,ownerId}'))
                 AND owner.deleted_at IS NULL
-                AND owner_type.visibility = 'project' AND cardinality(owner_type.read_group_ids) = 0
-                AND project_record_audience_allows(owner.tenant_id, owner.project_id, owner.id,
-                    owner.created_by_member_id, owner.attributes, owner_type.visibility_rules, NULL)
+                AND project_public_record_allows(owner.tenant_id, owner.project_id, owner.id, owner.created_by_member_id,
+                    owner.attributes, owner_type.visibility, owner_type.read_group_ids, owner_type.visibility_rules)
         ) THEN event_payload #- '{data,ownerId}' ELSE event_payload END
         WHEN 'work_item.updated' THEN CASE
             WHEN event_payload #> '{data,titleChanged}' = 'true'::jsonb OR visible_fields.ids <> '[]'::jsonb
@@ -875,12 +888,14 @@ CREATE FUNCTION project_customer_work_item_event(scope_tenant text, scope_projec
             THEN event_payload #> '{data,fieldIds}' ELSE '[]'::jsonb END) WITH ORDINALITY AS item(field_id, position)
         JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id, field.id)
             = (r.tenant_id, r.project_id, r.type_id, item.field_id #>> '{}')
-        WHERE source_type = 'work_item.updated' AND jsonb_typeof(item.field_id) = 'string' AND cardinality(field.read_role_ids) = 0 AND cardinality(field.read_group_ids) = 0
+        WHERE source_type = 'work_item.updated' AND jsonb_typeof(item.field_id) = 'string'
+            AND project_public_field_allows(field.read_role_ids, field.read_group_ids)
     ) visible_fields ON source_type = 'work_item.updated'
     WHERE (r.tenant_id, r.project_id, r.id) = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
         AND r.deleted_at IS NULL
-        AND kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0 AND event_payload #>> '{resource,type}' = 'work_item'
-        AND project_record_audience_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id, r.attributes, kind.visibility_rules, NULL)
+        AND event_payload #>> '{resource,type}' = 'work_item'
+        AND project_public_record_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
+            r.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)
 $$;
 
 CREATE FUNCTION project_record_audience_allows(scope_tenant text, scope_project text, record_id uuid, creator text, attributes jsonb, audience_rules jsonb, viewer text) RETURNS boolean

@@ -63,17 +63,13 @@ func metricSnapshotProofLimit() error {
 
 // New public aggregates select active work items.
 func metricPublicRecordVisibilitySQL(record string) string {
-	return `(` + record + `.archived_at IS NULL AND ` + metricSnapshotRecordVisibilitySQL(record) + `)`
+	return publicRecordVisibilitySQL(record, recordLifecycleActive)
 }
 
 // A historical result can still use an archived item while its public read
 // access holds. Removing an item from ordinary reads invalidates that proof.
 func metricSnapshotRecordVisibilitySQL(record string) string {
-	return `(` + record + `.deleted_at IS NULL
-		AND EXISTS (SELECT 1 FROM entity_types snapshot_kind
-			WHERE (snapshot_kind.tenant_id,snapshot_kind.project_id,snapshot_kind.id)=(` + record + `.tenant_id,` + record + `.project_id,` + record + `.type_id)
-			AND snapshot_kind.visibility='project' AND cardinality(snapshot_kind.read_group_ids)=0
-			AND ` + recordAudienceSQL(record, "snapshot_kind", "NULL::text") + `))`
+	return publicRecordVisibilitySQL(record, recordLifecycleNotDeleted)
 }
 
 func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoramaMetricPlan) (panoramaMetricPlan, error) {
