@@ -178,40 +178,51 @@ func editableRecordSchedulePlanRoot(ctx context.Context, access recordAccess, re
 	return rootID, nil
 }
 
+type recordFormAccess struct {
+	revision int64
+	role     string
+	canEdit  bool
+}
+
 func authorizeRecordForm(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, create bool) (int64, bool, error) {
+	scope := ApplicationScopeWorkItemsRead
+	if create {
+		scope = ApplicationScopeWorkItemsWrite
+	}
+	access, err := authorizeRecordFormAccess(ctx, tx, actor, projectID, scope, create)
+	return access.revision, access.canEdit, err
+}
+
+func authorizeRecordFormAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string, create bool) (recordFormAccess, error) {
 	if !actor.IsApplication() {
 		_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, false)
 		if err == nil && create && role == "viewer" {
 			err = &Error{Code: "project_read_only", Message: "当前成员没有项目写权限", Status: 403}
 		}
-		return revision, role != "viewer", err
-	}
-	scope := ApplicationScopeWorkItemsRead
-	if create {
-		scope = ApplicationScopeWorkItemsWrite
+		return recordFormAccess{revision: revision, role: role, canEdit: role != "viewer"}, err
 	}
 	revision, err := applicationProjectRevision(ctx, tx, actor, projectID, scope, false)
 	if err != nil {
-		return 0, false, err
+		return recordFormAccess{}, err
 	}
 	var canEdit bool
 	if err := tx.QueryRowContext(ctx, `SELECT role = 'editor' FROM application_project_grants
 		WHERE tenant_id = $1 AND project_id = $2 AND installation_id = $3`, actor.TenantID, projectID, actor.InstallationID).Scan(&canEdit); err != nil {
-		return 0, false, err
+		return recordFormAccess{}, err
 	}
 	if create && !canEdit {
-		return 0, false, &Error{Code: "project_read_only", Message: "当前应用没有项目写权限", Status: 403}
+		return recordFormAccess{}, &Error{Code: "project_read_only", Message: "当前应用没有项目写权限", Status: 403}
 	}
 	if !create && canEdit {
 		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsWrite, false); err != nil {
 			var domain *Error
 			if errors.As(err, &domain) && domain.Code == "insufficient_scope" {
-				return revision, false, nil
+				return recordFormAccess{revision: revision}, nil
 			}
-			return 0, false, err
+			return recordFormAccess{}, err
 		}
 	}
-	return revision, canEdit, nil
+	return recordFormAccess{revision: revision, canEdit: canEdit}, nil
 }
 
 func selectedDetailFormID(kind ProjectWorkItemType, memberID string, assignments map[string][]string, businessLineKey string) string {

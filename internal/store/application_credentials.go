@@ -143,11 +143,11 @@ func (s *Store) ResolveApplicationToken(ctx context.Context, raw string) (Princi
 	if err != nil {
 		return Principal{}, err
 	}
-	return Principal{TenantID: identity.TenantID, AppID: identity.ApplicationID, InstallationID: identity.InstallationID, AppTokenDigest: digest}, nil
+	return Principal{TenantID: identity.TenantID, AppID: identity.ApplicationID, InstallationID: identity.InstallationID, appTokenDigest: digest}, nil
 }
 
 func validApplicationPrincipal(actor Principal) bool {
-	return actor.MemberID == "" && actor.TenantID != "" && actor.AppID != "" && actor.InstallationID != "" && actor.AppTokenDigest != [32]byte{}
+	return actor.MemberID == "" && actor.TenantID != "" && actor.AppID != "" && actor.InstallationID != "" && actor.appTokenDigest != [32]byte{}
 }
 
 const liveApplicationActorCondition = ` AND i.tenant_id = $2 AND i.id = $3 AND i.application_id = $4`
@@ -163,7 +163,7 @@ func liveApplicationIdentityForActor(ctx context.Context, queries interface {
 		return ApplicationIdentity{}, invalidApplicationToken()
 	}
 	return scanLiveApplicationIdentity(queries.QueryRowContext(ctx, liveApplicationIdentityQuery+liveApplicationActorCondition,
-		actor.AppTokenDigest[:], actor.TenantID, actor.InstallationID, actor.AppID))
+		actor.appTokenDigest[:], actor.TenantID, actor.InstallationID, actor.AppID))
 }
 
 // Mutating callers must lock the project before asking for the installation lock.

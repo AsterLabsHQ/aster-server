@@ -65,7 +65,7 @@ func readAutomationGrant(ctx context.Context, tx *sql.Tx, tenantID, projectID, i
 func automationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string) (int64, error) {
 	identity := actor.automation
 	if identity == nil || identity.tx != tx || identity.projectID != projectID || identity.authorizationID < 1 ||
-		actor.MemberID != "" || actor.AppTokenDigest != [32]byte{} ||
+		actor.MemberID != "" || actor.appTokenDigest != [32]byte{} ||
 		(scope != "" && scope != ApplicationScopeWorkItemsRead && scope != ApplicationScopeWorkItemsWrite) {
 		return 0, automationAuthorityUnavailable()
 	}

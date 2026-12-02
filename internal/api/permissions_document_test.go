@@ -36,8 +36,35 @@ func TestPermissionCatalogHasUnambiguousDecisionPoints(t *testing.T) {
 		default:
 			t.Errorf("unclassified denial for %s", id)
 		}
-		if point.Subjects&authz.Installation == 0 && point.InstallationScope != "" {
+		if point.Subjects&authz.Installation == 0 && point.InstallationScopeLabel() != "" {
 			t.Errorf("installation scope on %s without an installation subject", id)
+		}
+	}
+}
+
+func TestPermissionCatalogDraftAndSearchScopeForms(t *testing.T) {
+	edit, ok := authz.PermissionByID("record_plan_draft.edit")
+	if !ok || edit.InstallationScope != "work_items:write" || edit.AdditionalInstallationScope != "work_items:read" ||
+		edit.InstallationScopeLabel() != "work_items:read + work_items:write" {
+		t.Fatalf("draft edit must check write before read: %+v", edit)
+	}
+	for _, id := range []string{"global_search.query", "global_search.suggest"} {
+		search, ok := authz.PermissionByID(id)
+		if !ok || search.InstallationScope != "" || search.AdditionalInstallationScope != "" ||
+			search.InstallationScopeLabel() != "projects:read or work_items:read" {
+			t.Fatalf("%s must authorize categories individually: %+v", id, search)
+		}
+	}
+}
+
+func TestPermissionCatalogImportUsesOnlyWriteScope(t *testing.T) {
+	for _, action := range []string{"template", "create", "read", "mapping", "preview", "apply", "cancel", "errors", "execute"} {
+		id := "record_import." + action
+		point, ok := authz.PermissionByID(id)
+		if !ok || point.Subjects&authz.Installation == 0 ||
+			point.InstallationScope != "work_items:write" || point.AdditionalInstallationScope != "" ||
+			point.InstallationScopeLabel() != "work_items:write" {
+			t.Errorf("%s must use only the installation write scope: %+v", id, point)
 		}
 	}
 }

@@ -239,10 +239,7 @@ func (s *Store) Record(ctx context.Context, principal Principal, projectID, reco
 		return Record{}, err
 	}
 	defer tx.Rollback()
-	if _, err := projectRevisionForScope(ctx, tx, principal, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
-		return Record{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, principal, projectID)
+	access, err := authorizeRecordRead(ctx, tx, principal, projectID)
 	if err != nil {
 		return Record{}, err
 	}

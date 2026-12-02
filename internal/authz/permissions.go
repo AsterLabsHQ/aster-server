@@ -2,7 +2,10 @@
 // transport contracts and domain authorization.
 package authz
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 type SubjectKinds uint8
 
@@ -40,31 +43,54 @@ const (
 )
 
 type Permission struct {
-	Resource          string
-	Action            string
-	Parent            string
-	Subjects          SubjectKinds
-	InstallationScope string
-	Policy            string
-	Lifecycle         string
-	Denial            Denial
-	Execution         string
+	Resource                    string
+	Action                      string
+	Parent                      string
+	Subjects                    SubjectKinds
+	InstallationScope           string // Primary atomic scope.
+	AdditionalInstallationScope string // Atomic scope required in addition to the primary scope.
+	Policy                      string
+	Lifecycle                   string
+	Denial                      Denial
+	Execution                   string
+	// Each category checks its own scope. Only the document renderer uses this pair.
+	categoryInstallationScopes [2]string
 }
 
 func (p Permission) ID() string { return p.Resource + "." + p.Action }
+
+func (p Permission) InstallationScopeLabel() string {
+	if p.categoryInstallationScopes[0] != "" {
+		return strings.Join(p.categoryInstallationScopes[:], " or ")
+	}
+	if p.AdditionalInstallationScope == "" {
+		return p.InstallationScope
+	}
+	scopes := [2]string{p.InstallationScope, p.AdditionalInstallationScope}
+	slices.Sort(scopes[:])
+	return strings.Join(scopes[:], " + ")
+}
+
+func PermissionByID(id string) (Permission, bool) {
+	for _, permission := range permissions {
+		if permission.ID() == id {
+			return permission, true
+		}
+	}
+	return Permission{}, false
+}
 
 func Permissions() []Permission {
 	return slices.Clone(permissions)
 }
 
 const (
-	workItemsRead      = "work_items:read"
-	workItemsWrite     = "work_items:write"
-	workItemsReadWrite = "work_items:read + work_items:write"
-	projectsRead       = "projects:read"
-	eventsRead         = "events:read"
-	eventsManage       = "events:manage"
-	humanOrApp         = Member | Installation
+	workItemsRead  = "work_items:read"
+	workItemsWrite = "work_items:write"
+	projectsRead   = "projects:read"
+	eventsRead     = "events:read"
+	eventsManage   = "events:manage"
+	humanOrApp     = Member | Installation
 )
 
 var permissions = []Permission{
@@ -103,7 +129,7 @@ var permissions = []Permission{
 	{Resource: "node_attempt", Action: "assign", Parent: "work_item", Subjects: Member, Policy: "Node assignment or explicit delegation granted by current rules", Lifecycle: "current active attempt", Denial: Forbid},
 	{Resource: "record_plan", Action: "read", Parent: "work_item", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Current visibility at each returned record and node", Lifecycle: "current plan or retained baseline", Denial: Omit},
 	{Resource: "record_plan_draft", Action: "read", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsRead, Policy: "Parent read and projection of authorized rows", Lifecycle: "draft", Denial: Omit},
-	{Resource: "record_plan_draft", Action: "edit", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsReadWrite, Policy: "Project and record edit permission plus draft policy", Lifecycle: "draft", Denial: Forbid, Execution: "Compare the authorized draft revision and merge permitted changes under the write guard"},
+	{Resource: "record_plan_draft", Action: "edit", Parent: "record_plan", Subjects: humanOrApp, InstallationScope: workItemsWrite, AdditionalInstallationScope: workItemsRead, Policy: "Project and record edit permission plus draft policy", Lifecycle: "draft", Denial: Forbid, Execution: "Compare the authorized draft revision and merge permitted changes under the write guard"},
 	{Resource: "record_plan_draft", Action: "reset", Parent: "record_plan", Subjects: Member, Policy: "Direct project administrator with complete draft authority", Lifecycle: "draft", Denial: Forbid, Execution: "Check complete authority before reading the current draft"},
 	{Resource: "record_plan_draft", Action: "preview", Parent: "record_plan", Subjects: Member, Policy: "Direct project administrator with complete draft authority", Lifecycle: "draft", Denial: Forbid, Execution: "Evaluate the complete proposal without mutation"},
 	{Resource: "record_plan_draft", Action: "publish", Parent: "record_plan", Subjects: Member, Policy: "Direct project administrator with complete draft authority and access to affected endpoints", Lifecycle: "draft", Denial: Forbid, Execution: "Recheck complete operation authority and the preview proof under the write guard"},
@@ -131,8 +157,8 @@ var permissions = []Permission{
 	{Resource: "event_feed", Action: "read", Parent: "event_subscription", Subjects: humanOrApp, InstallationScope: eventsRead, Policy: "Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints", Lifecycle: "retention and grant generation", Denial: Omit},
 	{Resource: "webhook_delivery", Action: "send", Parent: "event_subscription", Subjects: Process, Policy: "Current subscription, audience, project grant and projected body", Lifecycle: "leased", Denial: Omit, Execution: "Reauthorize with the live projection before network send"},
 	{Resource: "webhook_delivery", Action: "replay", Parent: "event_subscription", Subjects: humanOrApp, InstallationScope: eventsManage, Policy: "Same administrator or current installation authority as subscription management and an eligible event", Lifecycle: "eligible recent failure", Denial: Conceal, Execution: "Refresh route and compare captured and current body"},
-	{Resource: "global_search", Action: "query", Parent: "project", Subjects: humanOrApp, InstallationScope: "projects:read or work_items:read", Policy: "Per-category scope and current row, field and container visibility before scoring, count and projection", Lifecycle: "active or eligible archived", Denial: Omit},
-	{Resource: "global_search", Action: "suggest", Parent: "project", Subjects: humanOrApp, InstallationScope: "projects:read or work_items:read", Policy: "Title-only projection under the same current visibility rules", Lifecycle: "active", Denial: Omit},
+	{Resource: "global_search", Action: "query", Parent: "project", Subjects: humanOrApp, categoryInstallationScopes: [2]string{projectsRead, workItemsRead}, Policy: "Per-category scope and current row, field and container visibility before scoring, count and projection", Lifecycle: "active or eligible archived", Denial: Omit},
+	{Resource: "global_search", Action: "suggest", Parent: "project", Subjects: humanOrApp, categoryInstallationScopes: [2]string{projectsRead, workItemsRead}, Policy: "Title-only projection under the same current visibility rules", Lifecycle: "active", Denial: Omit},
 	{Resource: "recent_item", Action: "read", Parent: "tenant", Subjects: Member, Policy: "Current user's recent items with live target access", Lifecycle: "retained and visible now", Denial: Omit},
 	{Resource: "recent_item", Action: "mark", Parent: "tenant", Subjects: Member, Policy: "Current member and current target access", Lifecycle: "active", Denial: Conceal, Execution: "Explicit member command records access"},
 	{Resource: "record_import", Action: "apply", Parent: "project", Subjects: humanOrApp, InstallationScope: workItemsWrite, Policy: "Project write access and the session initiator", Lifecycle: "pending, or previously queued for exact replay", Denial: Conceal, Execution: "Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution"},

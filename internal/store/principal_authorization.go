@@ -1,0 +1,64 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"ones.local/backend/internal/authz"
+)
+
+// AuthorizationSubject exposes identity coordinates from the authentication
+// boundary. Store operations still verify live credentials and resource grants.
+func (p Principal) AuthorizationSubject() (authz.Subject, error) {
+	if !p.IsApplication() {
+		return authz.NewMemberSubject(p.TenantID, p.MemberID)
+	}
+	if p.MemberID != "" {
+		return authz.Subject{}, authz.ErrInvalidSubject
+	}
+	return authz.NewInstallationSubject(p.TenantID, p.AppID, p.InstallationID)
+}
+
+func recordAuthorizationSubject(actor Principal) (authz.Subject, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err == nil {
+		return subject, nil
+	}
+	if actor.IsApplication() {
+		return authz.Subject{}, invalidApplicationToken()
+	}
+	return authz.Subject{}, missing("project_not_found", "项目不存在或无法访问")
+}
+
+func recordAuthorizationContext(tx *sql.Tx, actor Principal, projectID, permissionID string) (authz.Context, error) {
+	subject, err := recordAuthorizationSubject(actor)
+	if err != nil {
+		return authz.Context{}, err
+	}
+	if projectID == "" || strings.TrimSpace(projectID) != projectID {
+		return authz.Context{}, missing("project_not_found", "项目不存在或无法访问")
+	}
+	scope, err := authz.NewContext(tx, subject, actor.TenantID, projectID, permissionID)
+	if errors.Is(err, authz.ErrSubjectNotAllowed) {
+		return authz.Context{}, applicationOperationForbidden()
+	}
+	return scope, err
+}
+
+func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "work_item.read")
+	if err != nil {
+		return recordAccess{}, err
+	}
+	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
+	if scope.Subject().Kind() == authz.Installation {
+		_, err := applicationProjectRevision(ctx, tx, actor, projectID, scope.Permission().InstallationScope, false)
+		return access, err
+	}
+	_, _, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
+	access.admin = role == "admin"
+	access.projectEditor = role == "editor"
+	return access, err
+}

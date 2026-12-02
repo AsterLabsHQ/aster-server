@@ -17,7 +17,7 @@ type Principal struct {
 	RequestID                  string
 	AppID                      string
 	InstallationID             string
-	AppTokenDigest             [32]byte `json:"-"`
+	appTokenDigest             [32]byte
 	automation                 *automationPrincipal
 	metricDigest               *metricDigestAuthority
 	recordImportApp            *recordImportAppAuthority
@@ -30,7 +30,7 @@ type Principal struct {
 }
 
 func (p Principal) IsApplication() bool {
-	return p.AppID != "" || p.InstallationID != "" || p.AppTokenDigest != [32]byte{}
+	return p.AppID != "" || p.InstallationID != "" || p.appTokenDigest != [32]byte{}
 }
 
 type Error struct {

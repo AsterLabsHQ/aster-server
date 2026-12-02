@@ -9,6 +9,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 	"ones.local/backend/internal/webhook"
 )
@@ -443,33 +444,21 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 	return nil
 }
 
-func (s service) authorized(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
-	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, _ string) error { return handle(ctx, actor) }, false)
-}
-
-func (s service) authorizedForMemberOrApplication(handle func(kratoshttp.Context, store.Principal) error) kratoshttp.HandlerFunc {
-	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, _ string) error { return handle(ctx, actor) }, true)
-}
-
-// authorizedForSession admits only a signed-in person. Operations that mint or change credentials
-// must stay out of reach of an access token, which is itself a minted credential.
-func (s service) authorizedForSession(handle func(kratoshttp.Context, store.Principal, string) error) kratoshttp.HandlerFunc {
-	return s.authorize(func(ctx kratoshttp.Context, actor store.Principal, sessionToken string) error {
-		if sessionToken == "" {
-			return writeError(ctx, http.StatusForbidden, "session_required", "sign in with a browser session to manage credentials")
-		}
-		return handle(ctx, actor, sessionToken)
-	}, false)
-}
-
-func (s service) authorize(handle func(kratoshttp.Context, store.Principal, string) error, allowApplication bool) kratoshttp.HandlerFunc {
+func (s service) authorize(entry authz.HTTPEntry, handle authorizationHTTPHandler) kratoshttp.HandlerFunc {
 	return func(ctx kratoshttp.Context) error {
 		requestID, err := ensureRequestID(ctx)
 		if err != nil {
 			return s.storeError(ctx, "", err)
 		}
 		ctx.Response().Header().Set("Cache-Control", "no-store")
-		actor, sessionToken, err := s.authenticate(ctx, ctx.Request())
+		authenticated, err := s.authenticate(ctx, ctx.Request())
+		var subject authz.Subject
+		if err == nil {
+			subject, err = authenticated.actor.AuthorizationSubject()
+			if err != nil || !subject.MatchesCredential(authenticated.credential) {
+				err = errUnauthenticated
+			}
+		}
 		if errors.Is(err, errUnauthenticated) {
 			ctx.Response().Header().Set("WWW-Authenticate", "Bearer")
 			return writeError(ctx, http.StatusUnauthorized, "unauthenticated", "a valid session or bearer credential is required")
@@ -477,11 +466,14 @@ func (s service) authorize(handle func(kratoshttp.Context, store.Principal, stri
 		if err != nil {
 			return s.storeError(ctx, requestID, err)
 		}
+		actor := authenticated.actor
 		captureAccessLogActor(ctx, actor)
-		if actor.IsApplication() && !allowApplication {
+		allowed := entry.AllowsSubject(subject, authenticated.credential)
+		if !allowed && authenticated.credential == authz.CredentialInstallationToken {
 			return writeError(ctx, http.StatusForbidden, "application_operation_forbidden", "this operation requires a member identity")
 		}
-		if !isReadMethod(ctx.Request().Method) && sessionToken != "" && !validSessionCSRF(ctx.Request(), sessionToken) {
+		if !isReadMethod(ctx.Request().Method) && authenticated.credential == authz.CredentialMemberSession &&
+			!validSessionCSRF(ctx.Request(), authenticated.sessionToken) {
 			return writeError(ctx, http.StatusForbidden, "csrf_token_required", "supply the current session CSRF token")
 		}
 		for name, values := range ctx.Vars() {
@@ -491,47 +483,62 @@ func (s service) authorize(handle func(kratoshttp.Context, store.Principal, stri
 		}
 		captureAccessLogResources(ctx)
 		actor.RequestID = requestID
-		return handle(ctx, actor, sessionToken)
+		if !allowed {
+			return writeError(ctx, http.StatusForbidden, "session_required", "sign in with a browser session to manage credentials")
+		}
+		return handle(ctx, actor, authenticated.sessionToken)
 	}
 }
 
 var errUnauthenticated = errors.New("invalid or missing authentication credential")
 
-func (s service) authenticate(ctx context.Context, request *http.Request) (store.Principal, string, error) {
+type authenticatedHTTPRequest struct {
+	actor        store.Principal
+	credential   authz.CredentialSet
+	sessionToken string
+}
+
+func (s service) authenticate(ctx context.Context, request *http.Request) (authenticatedHTTPRequest, error) {
 	values := request.Header.Values("Authorization")
 	if len(values) == 0 {
 		cookies := request.CookiesNamed(s.sessionCookieName())
 		if len(cookies) != 1 {
-			return store.Principal{}, "", errUnauthenticated
+			return authenticatedHTTPRequest{}, errUnauthenticated
 		}
 		session, err := s.readMemberSession(ctx, cookies[0].Value)
 		if err != nil {
-			return store.Principal{}, "", err
+			return authenticatedHTTPRequest{}, err
 		}
-		return store.Principal{TenantID: session.TenantID, MemberID: session.MemberID}, cookies[0].Value, nil
+		return authenticatedHTTPRequest{
+			actor:        store.Principal{TenantID: session.TenantID, MemberID: session.MemberID},
+			credential:   authz.CredentialMemberSession,
+			sessionToken: cookies[0].Value,
+		}, nil
 	}
 	if len(values) != 1 {
-		return store.Principal{}, "", errUnauthenticated
+		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
 	scheme, token, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return store.Principal{}, "", errUnauthenticated
+		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
-	var actor store.Principal
+	var authenticated authenticatedHTTPRequest
 	var err error
 	switch {
 	case strings.HasPrefix(token, store.MemberAccessTokenPrefix):
-		actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
+		authenticated.credential = authz.CredentialMemberToken
+		authenticated.actor, err = s.storage.ResolveMemberAccessToken(ctx, token)
 	case strings.HasPrefix(token, store.ApplicationTokenPrefix):
-		actor, err = s.storage.ResolveApplicationToken(ctx, token)
+		authenticated.credential = authz.CredentialInstallationToken
+		authenticated.actor, err = s.storage.ResolveApplicationToken(ctx, token)
 	default:
-		return store.Principal{}, "", errUnauthenticated
+		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
 	var domain *store.Error
 	if errors.As(err, &domain) && domain.Status == http.StatusUnauthorized {
-		return store.Principal{}, "", errUnauthenticated
+		return authenticatedHTTPRequest{}, errUnauthenticated
 	}
-	return actor, "", err
+	return authenticated, err
 }
 
 func (s service) health(ctx kratoshttp.Context) error {

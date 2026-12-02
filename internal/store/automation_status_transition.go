@@ -63,7 +63,7 @@ func requireAutomationStatusTransition(access recordAccess, before Record, input
 	actor := access.actor
 	identity := actor.automation
 	if identity == nil || identity.transition == nil || identity.tx != access.tx || identity.projectID != access.projectID ||
-		actor.AppID == "" || actor.InstallationID == "" || actor.MemberID != "" || actor.AppTokenDigest != [32]byte{} ||
+		actor.AppID == "" || actor.InstallationID == "" || actor.MemberID != "" || actor.appTokenDigest != [32]byte{} ||
 		actor.crossSpaceSync != nil || access.admin || access.projectEditor ||
 		(!dryRun && (!identity.installationLocked || identity.runID == "" || !access.writing)) {
 		return applicationOperationForbidden()

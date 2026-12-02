@@ -14,6 +14,8 @@ type authorizationHTTPBinding struct {
 	handler kratoshttp.HandlerFunc
 }
 
+type authorizationHTTPHandler func(kratoshttp.Context, store.Principal, string) error
+
 // AuthorizationHTTPEntries returns the same declarations used by Register, in router order.
 func AuthorizationHTTPEntries() []authz.HTTPEntry {
 	bindings := authorizationHTTPBindings(service{})
@@ -39,16 +41,23 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 			handler: handler,
 		}
 	}
-	member := func(method, path string, handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPBinding {
-		return raw(method, path, authz.MemberCredentials, svc.authorized(handler))
+	gated := func(method, path string, credentials authz.CredentialSet, handler authorizationHTTPHandler, scopes ...[]string) authorizationHTTPBinding {
+		entry := authz.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
+		return authorizationHTTPBinding{entry: entry, handler: svc.authorize(entry, handler)}
 	}
-	session := func(method, path string, handler func(kratoshttp.Context, store.Principal, string) error) authorizationHTTPBinding {
-		return raw(method, path, authz.CredentialMemberSession, svc.authorizedForSession(handler))
+	ignoreSessionToken := func(handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPHandler {
+		return func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
+			return handler(ctx, actor)
+		}
+	}
+	member := func(method, path string, handler func(kratoshttp.Context, store.Principal) error) authorizationHTTPBinding {
+		return gated(method, path, authz.MemberCredentials, ignoreSessionToken(handler))
+	}
+	session := func(method, path string, handler authorizationHTTPHandler) authorizationHTTPBinding {
+		return gated(method, path, authz.CredentialMemberSession, handler)
 	}
 	memberOrInstallation := func(method, path string, handler func(kratoshttp.Context, store.Principal) error, applicationScopes ...[]string) authorizationHTTPBinding {
-		binding := raw(method, path, authz.MemberOrInstallationCredentials, svc.authorizedForMemberOrApplication(handler))
-		binding.entry.ApplicationScopes = applicationScopes
-		return binding
+		return gated(method, path, authz.MemberOrInstallationCredentials, ignoreSessionToken(handler), applicationScopes...)
 	}
 
 	projectsRead := []string{store.ApplicationScopeProjectsRead}

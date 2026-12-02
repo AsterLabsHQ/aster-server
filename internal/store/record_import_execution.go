@@ -44,7 +44,7 @@ type recordImportAppAuthority struct {
 func recordImportAppInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, requiredScope string, lock bool) error {
 	auth := actor.recordImportApp
 	if auth == nil || auth.tx != tx || actor.MemberID != "" || actor.TenantID == "" ||
-		actor.AppID == "" || actor.InstallationID == "" || actor.AppTokenDigest != [32]byte{} {
+		actor.AppID == "" || actor.InstallationID == "" || actor.appTokenDigest != [32]byte{} {
 		return invalidApplicationToken()
 	}
 	if err := requireApplicationScope(auth.scopes, requiredScope); err != nil {

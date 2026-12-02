@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+
+	"ones.local/backend/internal/authz"
 )
 
 func (s *Store) readRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, run func(recordPlanDraftAccess) error) error {
@@ -14,15 +17,18 @@ func (s *Store) readRecordPlanDraft(ctx context.Context, actor Principal, projec
 		return err
 	}
 	defer tx.Rollback()
-	configRevision, canWrite, err := authorizeRecordForm(ctx, tx, actor, projectID, false)
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "record_plan_draft.read")
 	if err != nil {
 		return err
 	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	form, err := authorizeRecordFormAccess(ctx, scope.Transaction(), actor, scope.ProjectID(), scope.Permission().InstallationScope, false)
 	if err != nil {
 		return err
 	}
-	authority, err := loadRecordPlanDraftAccess(ctx, access, configRevision, recordID, canWrite)
+	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
+	access.admin = form.role == "admin"
+	access.projectEditor = form.role == "editor"
+	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, form.revision, recordID, form.canEdit)
 	if err != nil {
 		return err
 	}
@@ -77,32 +83,56 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 	if !revision.valid() {
 		return invalidRecordPlanDraft()
 	}
-	return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, configRevision int64) error {
-		if actor.IsApplication() {
-			// The write guard already locked the project and installation. Check
-			// read scope before inspecting the root, revision or stored draft.
-			if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-				return err
-			}
-		}
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	subject, err := recordAuthorizationSubject(actor)
+	if err != nil {
+		return err
+	}
+	const permissionID = "record_plan_draft.edit"
+	edit, ok := authz.PermissionByID(permissionID)
+	if !ok || edit.InstallationScope == "" || edit.AdditionalInstallationScope == "" {
+		return authz.ErrInvalidContext
+	}
+	return s.writeProjectWithTenantGuard(ctx, actor, projectID, edit.InstallationScope, true, func(tx *sql.Tx, configRevision int64) error {
+		scope, err := authz.NewContext(tx, subject, actor.TenantID, projectID, permissionID)
 		if err != nil {
 			return err
+		}
+		access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
+		access.writing = true
+		if scope.Subject().Kind() == authz.Installation {
+			// The project and installation locks already protect the write grant.
+			// Recheck read scope before touching the root or draft.
+			if err := appInstallationAccess(ctx, tx, actor, scope.Permission().AdditionalInstallationScope, false); err != nil {
+				return err
+			}
+		} else {
+			access, err = loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
+			if err != nil {
+				return err
+			}
 		}
 		if command == savePlanDraft {
 			if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
 				return err
 			}
 		}
-		authority, err := loadRecordPlanDraftAccess(ctx, access, configRevision, recordID, true)
+		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
 		if err != nil {
 			return err
 		}
-		if command == publishPlanDraft && !authority.canPublish {
-			return recordPlanDraftPublishForbidden()
-		}
-		if !authority.canEdit || command == resetPlanDraft && !authority.canPublish {
-			return recordPlanDraftEditForbidden()
+		switch command {
+		case publishPlanDraft:
+			if err := authority.requireCompleteAuthority("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
+				return err
+			}
+		case resetPlanDraft:
+			if err := authority.requireCompleteAuthority("record_plan_draft.reset", recordPlanDraftEditForbidden()); err != nil {
+				return err
+			}
+		default:
+			if !authority.canEdit {
+				return recordPlanDraftEditForbidden()
+			}
 		}
 		state, err := authority.loadDraftState(ctx, command != savePlanDraft)
 		if err != nil {
@@ -115,8 +145,8 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 	})
 }
 
-func loadRecordPlanDraftAccess(ctx context.Context, access recordAccess, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {
-	result := recordPlanDraftAccess{access: access, configRevision: configRevision}
+func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context, access recordAccess, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {
+	result := recordPlanDraftAccess{authorization: scope, access: access, configRevision: configRevision}
 	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
 		return result, err
 	}
@@ -145,6 +175,24 @@ func loadRecordPlanDraftAccess(ctx context.Context, access recordAccess, configR
 	// entitlement must not depend on the contents of the current draft.
 	result.canPublish = result.canEdit && access.admin
 	return result, err
+}
+
+func (draft recordPlanDraftAccess) requireCompleteAuthority(permissionID string, forbidden error) error {
+	if !draft.canEdit {
+		return forbidden
+	}
+	scope := draft.authorization
+	_, err := authz.NewContext(scope.Transaction(), scope.Subject(), scope.Subject().TenantID(), scope.ProjectID(), permissionID)
+	if errors.Is(err, authz.ErrSubjectNotAllowed) {
+		return forbidden
+	}
+	if err != nil {
+		return err
+	}
+	if !draft.canPublish {
+		return forbidden
+	}
+	return nil
 }
 
 func (draft recordPlanDraftAccess) snapshot(ctx context.Context, head recordPlanDraftHead, direction string) (recordPlanScheduleSnapshot, error) {

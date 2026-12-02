@@ -24,7 +24,7 @@ func AuthorizationDocument() string {
 	slices.SortFunc(points, func(a, b authz.Permission) int { return cmp.Compare(a.ID(), b.ID()) })
 	for _, point := range points {
 		writePermissionRow(&result, point.Resource, point.Action, point.Parent,
-			strings.Join(point.Subjects.Names(), ", "), point.InstallationScope, point.Policy,
+			strings.Join(point.Subjects.Names(), ", "), point.InstallationScopeLabel(), point.Policy,
 			point.Lifecycle, string(point.Denial), point.Execution)
 	}
 

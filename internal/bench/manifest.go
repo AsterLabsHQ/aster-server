@@ -26,26 +26,26 @@ var (
 
 // Manifest holds the discovered identities and target IDs inside a seeded benchmark database.
 type Manifest struct {
-	ScaleName             string
-	Seed                  int64
-	TenantID              string
-	TenantSlug            string
-	Admin                 store.Principal
-	RestrictedMember      store.Principal
-	App                   store.Principal
-	SpaceIDs              []string
-	ProjectIDs            []string
-	LargestProjectID      string
-	PlanRootRecordID      string
-	DetailRecordID        string
-	PanoramaViewID        string
-	PanoramaChartIDs      []string
-	ProjectViewID         string
-	ProjectViewChartIDs   []string
-	MetricBoardID         string
-	MetricBoardChartIDs   []string
-	AutomationProjectIDs  []string
-	MemberIDs             []string
+	ScaleName            string
+	Seed                 int64
+	TenantID             string
+	TenantSlug           string
+	Admin                store.Principal
+	RestrictedMember     store.Principal
+	App                  store.Principal
+	SpaceIDs             []string
+	ProjectIDs           []string
+	LargestProjectID     string
+	PlanRootRecordID     string
+	DetailRecordID       string
+	PanoramaViewID       string
+	PanoramaChartIDs     []string
+	ProjectViewID        string
+	ProjectViewChartIDs  []string
+	MetricBoardID        string
+	MetricBoardChartIDs  []string
+	AutomationProjectIDs []string
+	MemberIDs            []string
 }
 
 // LoadManifest inspects a seeded benchmark database and returns the deterministic benchmark targets.
@@ -85,18 +85,12 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	m.Admin = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[0]}
 	m.RestrictedMember = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[1]}
 
-	// Application principal
-	var appID, instID string
-	if err := db.QueryRowContext(ctx, `SELECT application_id, id
-		FROM application_installations WHERE tenant_id = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1`,
-		m.TenantID).Scan(&appID, &instID); err != nil {
-		return Manifest{}, fmt.Errorf("load bench app installation: %w", err)
+	m.App, err = store.New(db).ResolveApplicationToken(ctx, BenchAppAccessToken)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("resolve bench application token: %w", err)
 	}
-	m.App = store.Principal{
-		TenantID:       m.TenantID,
-		AppID:          appID,
-		InstallationID: instID,
-		AppTokenDigest: sha256.Sum256([]byte(BenchAppAccessToken)),
+	if m.App.TenantID != m.TenantID {
+		return Manifest{}, fmt.Errorf("bench application token belongs to another tenant")
 	}
 
 	// Spaces

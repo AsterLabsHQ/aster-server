@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+
+	"ones.local/backend/internal/authz"
 )
 
 type RecordPlanDraft struct {
@@ -58,6 +60,7 @@ type recordPlanDraftHead struct {
 }
 
 type recordPlanDraftAccess struct {
+	authorization  authz.Context
 	access         recordAccess
 	root           Record
 	flow           *recordFlowSnapshot
@@ -153,8 +156,8 @@ func (s *Store) PreviewRecordPlanDraft(ctx context.Context, actor Principal, pro
 	}
 	var result RecordPlanDraftPreview
 	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
-		if !draft.canPublish {
-			return recordPlanDraftEditForbidden()
+		if err := draft.requireCompleteAuthority("record_plan_draft.preview", recordPlanDraftEditForbidden()); err != nil {
+			return err
 		}
 		state, err := draft.loadDraftState(ctx, true)
 		if err != nil {
