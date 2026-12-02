@@ -43,7 +43,7 @@ func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principa
 	if err != nil || id.String() != applicationID {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_application", "须提供有效的联合排期应用标识")
 	}
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanScheduleApplyResult{}, applicationOperationForbidden()
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

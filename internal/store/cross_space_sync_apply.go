@@ -62,7 +62,7 @@ func (authority *crossSpaceSyncAuthority) permitsAssigneeRefill(resource eventRe
 func (authority *crossSpaceSyncAuthority) matchesWrite(access recordAccess, recordID string) bool {
 	return authority != nil && authority.tx != nil && authority.tx == access.tx && access.actor.crossSpaceSync == authority &&
 		authority.projectID == access.projectID && authority.recordID == recordID && authority.jobID != "" &&
-		access.actor.MemberID == "" && !access.actor.IsApplication() && access.actor.automation == nil &&
+		access.actor.MemberID == "" && !access.actor.IsApplication() &&
 		!access.admin && !access.projectEditor && access.writing
 }
 

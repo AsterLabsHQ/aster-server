@@ -160,7 +160,7 @@ func staleCrossSpaceViewRelation() error {
 
 func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string,
 	input CrossSpaceCandidateQueryInput, limit int) (CrossSpaceCandidatePage, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossSpaceCandidatePage{}, applicationOperationForbidden()
 	}
 	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true); err != nil {

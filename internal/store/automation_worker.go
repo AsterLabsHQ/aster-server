@@ -148,7 +148,7 @@ func processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automation
 	if err != nil || !automationTriggerMatches(rule.Trigger, event) {
 		return nil
 	}
-	actor, err := automationRuleActor(ctx, tx, rule, true)
+	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
 	if err != nil {
 		if automationDomainCode(err) != "" {
 			return nil
@@ -213,12 +213,10 @@ func processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx, actor Princ
 
 func executeAutomationRun(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
 	source Record, runID string, notificationOrigin automationNotificationNodeOrigin) (string, error) {
-	actor.automation.runID = runID
-	actor.RequestID = runID
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	result, err := applyAutomationRecordAction(ctx, tx, actor, rule.ProjectID, configRevision, source, rule.Action, notificationOrigin, false, nil)
+	result, err := applyAutomationRecordAction(ctx, tx, actor, rule, configRevision, source, runID, notificationOrigin, false, nil)
 	status, reason := "succeeded", ""
 	if err != nil {
 		reason = automationDomainCode(err)

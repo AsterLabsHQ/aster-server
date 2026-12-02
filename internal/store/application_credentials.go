@@ -169,7 +169,7 @@ func liveApplicationIdentityForActor(ctx context.Context, queries interface {
 // Mutating callers must lock the project before asking for the installation lock.
 func appInstallationAccess(ctx context.Context, tx *sql.Tx, actor Principal, requiredScope string, lock bool) error {
 	if actor.metricDigest != nil {
-		return metricDigestApplicationAccess(tx, actor, requiredScope, lock)
+		return metricDigestApplicationAccess(ctx, tx, actor, requiredScope, lock)
 	}
 	if actor.recordImportApp != nil {
 		return recordImportAppInstallationAccess(ctx, tx, actor, requiredScope, lock)

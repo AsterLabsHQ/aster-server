@@ -55,8 +55,8 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 	if actor.canInheritAutomationCause() {
 		system.automationCause = actor.automationCause
 	}
-	if origin := actor.automation; origin != nil && origin.tx == tx && origin.projectID == projectID {
-		system.automationCause = automationCause{ProjectID: projectID, RunID: origin.runID}
+	if command := automationActionFrom(ctx, actor); command != nil && command.matchesProject(tx, actor, projectID) {
+		system.automationCause = automationCause{ProjectID: projectID, RunID: command.runID}
 	}
 	collectCause := actor.canInheritAutomationCause() || evidence.collectPrerequisiteCauses
 	// The project lock covers the published workflow and the current attempts.

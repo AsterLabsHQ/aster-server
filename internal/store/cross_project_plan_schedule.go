@@ -86,7 +86,7 @@ func (s *Store) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Princ
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
 	}
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanSchedulePreview{}, applicationOperationForbidden()
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -145,7 +145,7 @@ func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Princip
 	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != input.PreviewHash {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_preview", "须提供有效的跨项目排期预览标识")
 	}
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanScheduleApplyResult{}, applicationOperationForbidden()
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

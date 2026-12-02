@@ -8,6 +8,10 @@ import (
 func writeAutomationNotifications(ctx context.Context, access recordAccess, source Record, recipients []string,
 	template *NotificationTemplate, origin automationNotificationNodeOrigin,
 ) error {
+	command, err := requireAutomationAction(ctx, access, source, automationSendNotification, false)
+	if err != nil {
+		return err
+	}
 	encoded, err := json.Marshal(template)
 	if err != nil {
 		return err
@@ -44,6 +48,6 @@ func writeAutomationNotifications(ctx context.Context, access recordAccess, sour
 		$7::jsonb,candidate.source_node_id,candidate.source_node_attempt,candidate.source_flow_key,candidate.source_flow_config_revision
 	FROM delivered_headers delivered JOIN candidates candidate
 		ON (delivered.tenant_id,delivered.recipient_member_id)=(candidate.tenant_id,candidate.member_id)`, access.actor.TenantID,
-		access.projectID, access.actor.automation.runID, source.ID, recipients, notificationIDs, string(encoded), nodeID, attempt, actionSeeds)
+		access.projectID, command.runID, source.ID, recipients, notificationIDs, string(encoded), nodeID, attempt, actionSeeds)
 	return err
 }

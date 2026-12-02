@@ -32,11 +32,7 @@ func principalEventActor(principal Principal) eventActor {
 		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
 	}
 	if principal.IsApplication() {
-		actor := eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}
-		if principal.automation != nil {
-			actor.AutomationRunID = principal.automation.runID
-		}
-		return actor
+		return eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}
 	}
 	return eventActor{Kind: "member", MemberID: principal.MemberID}
 }
@@ -102,14 +98,6 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 		}
 		requestID = identity.jobID
 	}
-	if identity := principal.automation; identity != nil {
-		if identity.tx != tx || identity.projectID != projectID || identity.runID == "" {
-			return automationAuthorityUnavailable()
-		}
-		if requestID == "" {
-			requestID = identity.runID
-		}
-	}
 	actor, requestID, err := projectEventAttribution(ctx, tx, principal, projectID, eventType, resource, requestID)
 	if err != nil {
 		return err
@@ -121,6 +109,17 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	actor, requestID, err = deliverableNodeEventAttribution(ctx, tx, principal, projectID, eventType, resource, data, actor, requestID)
 	if err != nil {
 		return err
+	}
+	if execution := automationExecutionForActor(ctx, principal); execution != nil {
+		command := automationActionFrom(ctx, principal)
+		if command == nil || !command.matchesProject(tx, principal, projectID) || command.dryRun || command.runID == "" ||
+			actor.Kind != "application" {
+			return automationAuthorityUnavailable()
+		}
+		actor.AutomationRunID = command.runID
+		if requestID == "" {
+			requestID = command.runID
+		}
 	}
 	event := eventEnvelope{
 		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
@@ -209,7 +208,7 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if eventType == "work_item.workflow_migrated" {
 		return enqueueCrossSpaceFlowTargetWake(ctx, tx, principal.TenantID, projectID, resource.ID, event.EventID, "", crossSpaceFlowEvent{})
 	}
-	if publicPayload != nil && eventType == "work_item.updated" && principal.crossSpaceSync == nil && principal.automation == nil {
+	if publicPayload != nil && eventType == "work_item.updated" && principal.crossSpaceSync == nil && actor.AutomationRunID == "" {
 		var audience struct {
 			Data struct {
 				FieldIDs []string `json:"fieldIds"`

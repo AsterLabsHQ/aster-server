@@ -19,12 +19,12 @@ func projectRevisionForScope(ctx context.Context, tx *sql.Tx, actor Principal, p
 }
 
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string, write bool) (int64, error) {
-	if actor.automation != nil {
-		// Automation mutations run through the worker's project-locked transaction and receipt.
+	if execution := automationExecutionForActor(ctx, actor); execution != nil {
+		// Only the worker's action command can perform a mutation.
 		if write {
 			return 0, automationAuthorityUnavailable()
 		}
-		return automationProjectRevision(ctx, tx, actor, projectID, scope)
+		return execution.projectAccess(ctx, tx, actor, projectID, scope)
 	}
 	found := true
 	if write {

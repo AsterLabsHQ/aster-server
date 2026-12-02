@@ -95,7 +95,7 @@ func readCrossSpaceLinkAnchor(ctx context.Context, tx *sql.Tx, actor Principal, 
 }
 
 func readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string) (crossSpaceLinkReadAnchor, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return crossSpaceLinkReadAnchor{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) {

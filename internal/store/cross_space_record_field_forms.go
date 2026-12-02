@@ -53,7 +53,7 @@ func (s *Store) CrossSpaceFieldCandidates(ctx context.Context, actor Principal, 
 	if err != nil {
 		return CrossSpaceCandidatePage{}, err
 	}
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossSpaceCandidatePage{}, applicationOperationForbidden()
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})

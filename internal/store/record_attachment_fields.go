@@ -80,7 +80,7 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return err
 	}
-	if len(fields) > 0 && actor.automation != nil {
+	if len(fields) > 0 && automationExecutionForActor(ctx, actor) != nil {
 		return invalidAttachmentReference()
 	}
 	memberID, installationID := actor.MemberID, ""

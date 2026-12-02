@@ -102,7 +102,7 @@ func scanCrossSpaceSyncEnqueueCandidate(row scanner) (crossSpaceSyncEnqueueCandi
 // enqueueCrossSpaceSync runs under the source project write lock, after the
 // source audit row has been appended. fieldIDs already reflects event-time ACL.
 func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, principal Principal, projectID, recordID, eventID string, revision int64, fieldIDs []string) error {
-	if len(fieldIDs) == 0 || principal.crossSpaceSync != nil || principal.automation != nil {
+	if len(fieldIDs) == 0 || principal.crossSpaceSync != nil || automationExecutionForActor(ctx, principal) != nil {
 		return nil
 	}
 	candidates, err := queryRows(ctx, tx, scanCrossSpaceSyncEnqueueCandidate, crossSpaceSyncEdgesSQL+`

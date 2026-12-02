@@ -51,7 +51,7 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, pro
 	kind := crossSpaceFlowEventKind(eventType)
 	// Internal progress can wake prerequisite checks for an active node. It must
 	// not replay event-driven actions or create another node attempt.
-	internalOrigin := systemOrigin || actor.automation != nil
+	internalOrigin := systemOrigin || automationExecutionForActor(ctx, actor) != nil
 	if kind == "" || resource.Type != "work_item" || resource.Revision < 1 ||
 		(!internalOrigin && actor.MemberID == "" && !actor.IsApplication()) {
 		return nil

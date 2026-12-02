@@ -336,7 +336,7 @@ func updateRecordImportRowPreviewBatch(ctx context.Context, tx *sql.Tx, tenantID
 }
 
 func (s *Store) CreateRecordImport(ctx context.Context, actor Principal, projectID string, input CreateRecordImportInput) (RecordImportSession, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {
@@ -482,7 +482,7 @@ func (s *Store) CreateRecordImport(ctx context.Context, actor Principal, project
 }
 
 func (s *Store) RecordImport(ctx context.Context, actor Principal, projectID, importID string) (RecordImportSession, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {
@@ -512,7 +512,7 @@ func (s *Store) RecordImport(ctx context.Context, actor Principal, projectID, im
 }
 
 func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, projectID, importID string, input UpdateRecordImportMappingInput) (RecordImportSession, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {
@@ -987,7 +987,7 @@ func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor 
 }
 
 func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projectID, importID string) (RecordImportPreviewResult, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportPreviewResult{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {

@@ -71,7 +71,7 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	if rule.Trigger.EventType != automationCollectionEventType {
 		return AutomationCollectionPreview{}, invalid("invalid_automation_preview_selector", "仅定时集合规则支持集合试算")
 	}
-	if _, err := automationRuleActor(ctx, tx, rule, false); err != nil {
+	if _, err := readAutomationRuleGrant(ctx, tx, rule, false); err != nil {
 		return AutomationCollectionPreview{}, err
 	}
 	callerAccess, err := loadRecordAccess(ctx, tx, actor, projectID)

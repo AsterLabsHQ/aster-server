@@ -21,7 +21,7 @@ type RecordPlanScheduleScopePlan struct {
 }
 
 func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanScheduleScope, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordPlanScheduleScope{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) {

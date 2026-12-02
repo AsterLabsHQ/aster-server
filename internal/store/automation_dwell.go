@@ -154,7 +154,7 @@ func (s *Store) RunNextDwellAutomation(ctx context.Context, now time.Time) (bool
 
 func processAutomationDwellCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationDwellCandidate) error {
-	actor, err := automationRuleActor(ctx, tx, rule, true)
+	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
 		return nil
 	}

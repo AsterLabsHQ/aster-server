@@ -30,6 +30,10 @@ type NotificationChannelSender interface {
 }
 
 func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess, source Record, action AutomationAction, dryRun bool) error {
+	command, err := requireAutomationAction(ctx, access, source, automationSendChannelMessage, dryRun)
+	if err != nil || command.action.ChannelID != action.ChannelID {
+		return automationAuthorityUnavailable()
+	}
 	reference, err := requireProjectNotificationChannel(ctx, access.tx, access.actor.TenantID, access.projectID, action.ChannelID, !dryRun)
 	if err != nil {
 		return err
@@ -48,7 +52,7 @@ func enqueueNotificationChannelDelivery(ctx context.Context, access recordAccess
 	_, err = access.tx.ExecContext(ctx, `INSERT INTO notification_channel_deliveries
 		(tenant_id,project_id,run_id,record_id,space_id,channel_id,channel_kind,channel_generation,id,notification_template)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) ON CONFLICT (tenant_id,project_id,run_id) DO NOTHING`,
-		access.actor.TenantID, access.projectID, access.actor.automation.runID, source.ID, reference.spaceID, action.ChannelID,
+		access.actor.TenantID, access.projectID, command.runID, source.ID, reference.spaceID, action.ChannelID,
 		reference.kind, reference.generation, id, string(metadata))
 	return err
 }

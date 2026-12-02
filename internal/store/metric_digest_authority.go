@@ -74,10 +74,10 @@ func lockMetricDigestPublisherMemberships(ctx context.Context, tx *sql.Tx, publi
 	return nil
 }
 
-func metricDigestApplicationAccess(tx *sql.Tx, actor Principal, scope string, lock bool) error {
+func metricDigestApplicationAccess(ctx context.Context, tx *sql.Tx, actor Principal, scope string, lock bool) error {
 	authority := actor.metricDigest
 	if lock || scope != ApplicationScopeWorkItemsRead || authority.tx != tx || actor.TenantID != authority.tenantID ||
-		actor.AppID != authority.appID || actor.InstallationID != authority.installationID || actor.MemberID != "" || actor.automation != nil {
+		actor.AppID != authority.appID || actor.InstallationID != authority.installationID || actor.MemberID != "" || automationExecutionForActor(ctx, actor) != nil {
 		return automationAuthorityUnavailable()
 	}
 	return nil

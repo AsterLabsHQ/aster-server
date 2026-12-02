@@ -5,20 +5,17 @@ import (
 	"database/sql"
 )
 
-func applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, configRevision int64,
-	source Record, action AutomationAction, notificationOrigin automationNotificationNodeOrigin, dryRun bool,
+func applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor Principal, rule automationRuleRevision, configRevision int64,
+	source Record, runID string, notificationOrigin automationNotificationNodeOrigin, dryRun bool,
 	recipientPreview *[]AutomationNotificationRecipientResolution) (Record, error) {
-	identity := actor.automation
-	if identity == nil || identity.tx != tx || identity.projectID != projectID ||
-		(!dryRun && (!identity.installationLocked || identity.runID == "")) {
-		return Record{}, automationAuthorityUnavailable()
+	ctx, command, err := bindAutomationAction(ctx, tx, actor, rule, configRevision, source, runID, dryRun)
+	if err != nil {
+		return Record{}, err
 	}
-	if configRevision < 1 {
-		return Record{}, conflict("project_unpublished", "项目配置尚未发布")
+	if runID != "" {
+		actor.RequestID = runID
 	}
-	if identity.projectRevision != configRevision {
-		return Record{}, conflict("stale_config_revision", "自动化执行时项目配置已更新")
-	}
+	projectID, action := rule.ProjectID, command.action
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return Record{}, err

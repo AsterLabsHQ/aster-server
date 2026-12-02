@@ -29,8 +29,8 @@ func authorizeCrossProjectRecordSources(ctx context.Context, tx *sql.Tx, actor P
 	application := actor.IsApplication()
 	canWriteScope := false
 	if application {
-		// An automation principal is bound to its originating write transaction.
-		if actor.automation != nil {
+		// An automation installation can only access the project of its rule.
+		if automationExecutionForActor(ctx, actor) != nil {
 			return nil, automationAuthorityUnavailable()
 		}
 		identity, err := liveApplicationIdentityForActor(ctx, tx, actor)

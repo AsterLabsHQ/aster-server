@@ -99,7 +99,7 @@ func (s *Store) RunNextAutomationCollection(ctx context.Context, now time.Time) 
 
 func openAutomationCollection(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate) (bool, error) {
-	if _, err := automationRuleActor(ctx, tx, rule, true); err != nil {
+	if _, err := readAutomationRuleGrant(ctx, tx, rule, true); err != nil {
 		if automationDomainCode(err) == "automation_authority_unavailable" {
 			return false, nil
 		}
@@ -176,7 +176,7 @@ func advanceAutomationCollection(ctx context.Context, tx *sql.Tx, current automa
 		current.InstallationID != pinned.InstallationID || current.AuthorizationID != pinned.AuthorizationID {
 		return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 	}
-	actor, err := automationRuleActor(ctx, tx, current, true)
+	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, pinned, true)
 	if err != nil {
 		if automationDomainCode(err) == "automation_authority_unavailable" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)

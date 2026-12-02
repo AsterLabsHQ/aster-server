@@ -130,7 +130,7 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		if binding.Rule.InstallationID != input.InstallationID {
 			return AutomationRule{}, conflict("automation_template_already_activated", "此模板已有项目规则，请在规则配置中管理执行应用")
 		}
-		if _, err := automationRuleActor(ctx, tx, binding.Rule, true); err != nil {
+		if _, err := readAutomationRuleGrant(ctx, tx, binding.Rule, true); err != nil {
 			return AutomationRule{}, err
 		}
 		return binding.Rule.AutomationRule, tx.Commit()

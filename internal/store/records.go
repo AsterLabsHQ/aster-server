@@ -450,6 +450,11 @@ func staleWorkflowSelection() error {
 }
 
 func createRecordInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, configRevision int64, input CreateRecordInput) (Record, error) {
+	if automationExecutionForActor(ctx, principal) != nil {
+		if err := requireAutomationRecordCreation(ctx, access, tx, principal, projectID, configRevision, input); err != nil {
+			return Record{}, err
+		}
+	}
 	creation, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, principal, projectID, configRevision, input)
 	if err != nil {
 		return Record{}, err
@@ -468,6 +473,9 @@ func createRecordInTransaction(ctx context.Context, tx *sql.Tx, access recordAcc
 func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal,
 	projectID string, configRevision int64, input CreateRecordInput, dateRules createRecordDateRulePlan, dateRuleProjectsLocked bool,
 ) (Record, string, error) {
+	if automationExecutionForActor(ctx, principal) != nil {
+		return Record{}, "", automationAuthorityUnavailable()
+	}
 	creation, initialLinks, err := stageRecordWithInitialLinks(ctx, tx, access, principal, projectID, configRevision, input)
 	if err != nil {
 		return Record{}, "", err
@@ -816,9 +824,14 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 	if before.Revision != input.Revision {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
+	command := automationActionFrom(ctx, principal)
 	if (principal.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
-		(principal.automation != nil && principal.automation.transition != nil) {
-		if err := requireAutomationStatusTransition(access, before, input, dryRun); err != nil {
+		(command != nil && command.action.Kind == automationTransitionStatus) {
+		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
+			return Record{}, err
+		}
+	} else if automationExecutionForActor(ctx, principal) != nil {
+		if err := requireAutomationFieldUpdate(ctx, access, before, input, dryRun); err != nil {
 			return Record{}, err
 		}
 	}
@@ -1029,7 +1042,7 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 				return result, err
 			}
 		}
-	} else if dryRun && principal.automation != nil {
+	} else if dryRun && automationExecutionForActor(ctx, principal) != nil {
 		if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
 			return Record{}, err
 		}

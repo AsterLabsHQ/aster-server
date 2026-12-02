@@ -65,10 +65,6 @@ func missingAutomationRule() error {
 	return missing("automation_rule_not_found", "自动化规则不存在或无法访问")
 }
 
-func automationRuleActor(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (Principal, error) {
-	return loadAutomationPrincipal(ctx, tx, rule.TenantID, rule.ProjectID, rule.InstallationID, rule.AuthorizationID, "", lock)
-}
-
 func (s *Store) ListAutomationRules(ctx context.Context, actor Principal, projectID string) ([]AutomationRule, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -182,7 +178,7 @@ func appendAutomationRuleConfigurationEvent(ctx context.Context, tx *sql.Tx, act
 
 func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, configRevision int64,
 	ruleID string, previous int64, input AutomationRuleInput) (AutomationRule, error) {
-	app, err := loadAutomationPrincipal(ctx, tx, actor.TenantID, projectID, input.InstallationID, 0, "", true)
+	grant, err := readAutomationGrant(ctx, tx, actor.TenantID, projectID, input.InstallationID, 0, true)
 	if err != nil {
 		return AutomationRule{}, err
 	}
@@ -224,7 +220,7 @@ func saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	if input.Conditions == nil {
 		input.Conditions = []AutomationCondition{}
 	}
-	rule := automationRuleRevision{TenantID: actor.TenantID, AuthorizationID: app.automation.authorizationID,
+	rule := automationRuleRevision{TenantID: actor.TenantID, AuthorizationID: grant.authorizationID,
 		AutomationRule: AutomationRule{ID: ruleID, ProjectID: projectID, Revision: previous + 1, Name: input.Name,
 			InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger, Conditions: input.Conditions, Action: input.Action}}
 	if err := assignAutomationRecurrence(ctx, tx, &rule, previous); err != nil {

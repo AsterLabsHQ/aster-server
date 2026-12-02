@@ -130,7 +130,7 @@ func (s *Store) writeRecordWithLockedPeerProjects(ctx context.Context, actor Pri
 			return fn(tx, revision, true, true)
 		})
 	}
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return applicationOperationForbidden()
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

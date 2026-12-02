@@ -23,7 +23,7 @@ type crossProjectPlanDateRuleCandidate struct {
 }
 
 func (s *Store) ListCrossProjectPlanDateRules(ctx context.Context, actor Principal, projectID, rootID string, input CrossProjectPlanDateRuleQuery) (CrossProjectPlanDateRulePage, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return CrossProjectPlanDateRulePage{}, applicationOperationForbidden()
 	}
 	if !ValidWorkItemID(rootID) {

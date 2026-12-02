@@ -170,7 +170,7 @@ func (s *Store) RunNextDeadlineAutomation(ctx context.Context, now time.Time) (b
 
 func processAutomationDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationDeadlineCandidate) error {
-	actor, err := automationRuleActor(ctx, tx, rule, true)
+	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
 		return nil
 	}

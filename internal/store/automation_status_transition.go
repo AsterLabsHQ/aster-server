@@ -8,15 +8,6 @@ import (
 
 const automationTransitionSourceMismatchCode = "transition_source_mismatch"
 
-// The installation grant authorizes the rule. This private authority narrows
-// the transition it can request to one record revision and one pinned edge.
-type automationTransitionAuthority struct {
-	recordID, workflowID string
-	fromStatus, toStatus string
-	recordRevision       int64
-	dryRun               bool
-}
-
 func automationTransitionSourceMatches(action AutomationAction, source Record) bool {
 	return action.Kind != automationTransitionStatus ||
 		(!source.HasNodeFlow && source.WorkflowID == action.WorkflowID && source.Status == action.FromStatusID)
@@ -47,39 +38,28 @@ func applyAutomationStatusTransition(ctx context.Context, access recordAccess, c
 	if !automationTransitionSourceMatches(action, source) {
 		return Record{}, automationTransitionSourceMismatch()
 	}
-	identity := *access.actor.automation
-	identity.transition = &automationTransitionAuthority{
-		recordID: source.ID, workflowID: source.WorkflowID, recordRevision: source.Revision,
-		fromStatus: action.FromStatusID, toStatus: action.ToStatusID, dryRun: dryRun,
-	}
-	access.actor.automation = &identity
 	access.writing = !dryRun
 	update := recordUpdate{UpdateRecordInput: UpdateRecordInput{Revision: source.Revision,
 		ExpectedConfigRevision: &configRevision, Status: &action.ToStatusID}}
 	return updateRecordInTransaction(ctx, access, configRevision, source.ID, update, dryRun)
 }
 
-func requireAutomationStatusTransition(access recordAccess, before Record, input recordUpdate, dryRun bool) error {
-	actor := access.actor
-	identity := actor.automation
-	if identity == nil || identity.transition == nil || identity.tx != access.tx || identity.projectID != access.projectID ||
-		actor.AppID == "" || actor.InstallationID == "" || actor.MemberID != "" || actor.appTokenDigest != [32]byte{} ||
-		actor.crossSpaceSync != nil || access.admin || access.projectEditor ||
-		(!dryRun && (!identity.installationLocked || identity.runID == "" || !access.writing)) {
+func requireAutomationStatusTransition(ctx context.Context, access recordAccess, before Record, input recordUpdate, dryRun bool) error {
+	command, err := requireAutomationAction(ctx, access, before, automationTransitionStatus, dryRun)
+	if err != nil || (!dryRun && !access.writing) {
 		return applicationOperationForbidden()
 	}
-	transition := identity.transition
-	if transition.dryRun != dryRun || transition.recordID != before.ID || transition.recordRevision != before.Revision ||
-		input.Status == nil || *input.Status != transition.toStatus || transition.fromStatus == "" ||
-		transition.toStatus == "" || transition.fromStatus == transition.toStatus ||
-		input.ExpectedConfigRevision == nil || *input.ExpectedConfigRevision != identity.projectRevision ||
+	action := command.action
+	if input.Status == nil || *input.Status != action.ToStatusID || action.FromStatusID == "" ||
+		action.ToStatusID == "" || action.FromStatusID == action.ToStatusID ||
+		input.ExpectedConfigRevision == nil || *input.ExpectedConfigRevision != command.execution.projectRevision ||
 		input.Title != nil || input.Values != nil || input.TransitionValues != nil || input.AssigneeIDs != nil ||
 		input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.BusinessLineID != nil ||
 		input.Schedule != nil || input.scheduleProvided || input.roleAssignmentPatchID != "" || input.batch ||
 		len(input.removedDeliverableLinks) != 0 || input.deferRecordAudienceCheck {
 		return applicationOperationForbidden()
 	}
-	if before.HasNodeFlow || before.WorkflowID != transition.workflowID || before.Status != transition.fromStatus {
+	if before.HasNodeFlow || before.WorkflowID != action.WorkflowID || before.Status != action.FromStatusID {
 		return automationTransitionSourceMismatch()
 	}
 	return nil

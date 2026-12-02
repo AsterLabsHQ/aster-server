@@ -318,7 +318,7 @@ func (s *Store) deleteCrossSpaceRecordLink(ctx context.Context, actor Principal,
 		return err
 	}
 	defer tx.Rollback()
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return applicationOperationForbidden()
 	}
 	if _, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsWrite, false); err != nil {
@@ -403,7 +403,7 @@ func lockCrossSpaceLinkWriteProjects(ctx context.Context, tx *sql.Tx, actor Prin
 }
 
 func lockCrossProjectWriteProjects(ctx context.Context, tx *sql.Tx, actor Principal, projects []string) (map[string]int64, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return nil, applicationOperationForbidden()
 	}
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {

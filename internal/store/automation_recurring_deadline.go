@@ -176,7 +176,7 @@ func (s *Store) RunNextRecurringDeadlineAutomation(ctx context.Context, now time
 
 func processAutomationRecurringDeadlineCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
 	candidate automationRecurringDeadlineCandidate) (bool, error) {
-	actor, err := automationRuleActor(ctx, tx, rule, true)
+	ctx, actor, err := loadAutomationRuleExecution(ctx, tx, rule, true)
 	if automationDomainCode(err) == "automation_authority_unavailable" {
 		return false, nil
 	}

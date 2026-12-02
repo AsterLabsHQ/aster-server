@@ -121,7 +121,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 	if input.NodeID != "" && !nodeDeadline && !nodeDwell {
 		return AutomationPreview{}, invalid("invalid_automation_preview_selector", "仅节点定时规则支持指定节点")
 	}
-	origin, err := automationRuleActor(ctx, tx, rule, false)
+	ctx, origin, err := loadAutomationRuleExecution(ctx, tx, rule, false)
 	if err != nil {
 		return AutomationPreview{}, err
 	}
@@ -225,7 +225,7 @@ func (s *Store) PreviewAutomationRule(ctx context.Context, actor Principal, proj
 		return result, tx.Commit()
 	}
 	if err == nil {
-		_, err = applyAutomationRecordAction(ctx, tx, origin, projectID, configRevision, source, rule.Action, notificationOrigin, true,
+		_, err = applyAutomationRecordAction(ctx, tx, origin, rule, configRevision, source, "", notificationOrigin, true,
 			&result.RecipientResolution)
 	}
 	if err != nil {

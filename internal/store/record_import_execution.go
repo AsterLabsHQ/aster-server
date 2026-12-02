@@ -79,7 +79,7 @@ func validRecordImportPreviewHash(hash string) bool {
 }
 
 func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectID, importID string, input ApplyRecordImportInput) (RecordImportSession, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {
@@ -217,7 +217,7 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 }
 
 func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, projectID, importID string) (RecordImportSession, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportSession{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {
@@ -1089,7 +1089,7 @@ func (s *Store) handleRecordImportBatchError(ctx context.Context, tenantID, proj
 // with the original cells plus an annotation column (__import_error / 错误说明) so the
 // downloaded file can be fixed and re-imported directly.
 func (s *Store) RecordImportErrors(ctx context.Context, actor Principal, projectID, importID, format string) (RecordImportTemplateResult, error) {
-	if actor.automation != nil {
+	if automationExecutionForActor(ctx, actor) != nil {
 		return RecordImportTemplateResult{}, applicationOperationForbidden()
 	}
 	if !configIdentifier.MatchString(projectID) {

@@ -153,7 +153,7 @@ func (s *Store) RunNextMetricDigestAutomation(ctx context.Context, now time.Time
 	if err != nil {
 		return false, err
 	}
-	if _, err := automationRuleActor(ctx, tx, rule, true); err != nil {
+	if _, err := readAutomationRuleGrant(ctx, tx, rule, true); err != nil {
 		if automationDomainCode(err) == "automation_authority_unavailable" {
 			return false, nil
 		}
@@ -229,7 +229,7 @@ func previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx, rule automat
 		result.ReasonCode = "automation_rule_paused"
 		return result, nil
 	}
-	if _, err := automationRuleActor(ctx, tx, rule, false); err != nil {
+	if _, err := readAutomationRuleGrant(ctx, tx, rule, false); err != nil {
 		return AutomationPreview{}, err
 	}
 	var when time.Time
