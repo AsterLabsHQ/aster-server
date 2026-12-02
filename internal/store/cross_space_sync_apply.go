@@ -9,12 +9,10 @@ import (
 	"time"
 )
 
-// The worker mints this authority after checking the job under the project and
-// relation locks. It scopes the operation to one mapped patch, status edge, or node attempt.
+// The worker mints this authority for one checked status edge or node operation.
 type crossSpaceSyncAuthority struct {
 	tx                           *sql.Tx
 	projectID, recordID, jobID   string
-	fieldIDs                     map[string]bool
 	transitionFrom, transitionTo string
 	transitionArchive            *crossSpaceTransitionArchive
 	nodeID, nodeWorkflowID       string
@@ -44,10 +42,12 @@ type crossSpaceAssigneeRefill struct {
 }
 
 func (authority *crossSpaceSyncAuthority) permitsAssigneeRefill(resource eventResource, data any, changes []RecordHistoryChange) bool {
-	refill := authority.assigneeRefill
-	if refill == nil || (len(authority.fieldIDs) == 0 && (authority.assignment == nil || authority.assignment.roleID == "")) ||
-		authority.nodeID != "" || authority.transitionTo != "" ||
-		resource.Revision != refill.revision || len(changes) != 0 {
+	return authority.assignment != nil && authority.assignment.roleID != "" &&
+		authority.nodeID == "" && authority.transitionTo == "" && authority.assigneeRefill.matches(resource, data, changes)
+}
+
+func (refill *crossSpaceAssigneeRefill) matches(resource eventResource, data any, changes []RecordHistoryChange) bool {
+	if refill == nil || resource.Revision != refill.revision || len(changes) != 0 {
 		return false
 	}
 	details, ok := data.(map[string]any)
@@ -74,20 +74,9 @@ func (authority *crossSpaceSyncAuthority) requireUpdate(access recordAccess, rec
 		input.RoleAppearanceOverrides != nil || input.TransitionValues != nil {
 		return denied
 	}
-	if authority.transitionFrom != "" || authority.transitionTo != "" {
-		if authority.transitionFrom == "" || authority.transitionTo == "" || authority.transitionFrom == authority.transitionTo ||
-			len(authority.fieldIDs) > 0 || input.Values != nil || input.Status == nil || *input.Status != authority.transitionTo {
-			return denied
-		}
-		return nil
-	}
-	if input.Status != nil || len(input.Values) == 0 || len(input.Values) != len(authority.fieldIDs) {
+	if authority.transitionFrom == "" || authority.transitionTo == "" || authority.transitionFrom == authority.transitionTo ||
+		input.Values != nil || input.Status == nil || *input.Status != authority.transitionTo {
 		return denied
-	}
-	for id := range input.Values {
-		if !authority.fieldIDs[id] {
-			return denied
-		}
 	}
 	return nil
 }
@@ -320,18 +309,11 @@ func updateCrossSpaceSyncFields(ctx context.Context, tx *sql.Tx, job crossSpaceS
 			return crossSpaceSyncSkipped, "unchanged", nil
 		}
 	}
-	allowed := make(map[string]bool, len(patch))
-	for id := range patch {
-		allowed[id] = true
-	}
-	targetAccess.actor.crossSpaceSync = &crossSpaceSyncAuthority{tx: tx, projectID: job.TargetProjectID,
-		recordID: job.TargetRecordID, jobID: job.ID, fieldIDs: allowed}
-	update, err := normalizeRecordUpdate(targetAccess.actor, UpdateRecordInput{Revision: target.link.Revision,
-		ExpectedConfigRevision: &target.projectRevision, Values: patch})
+	write, err := newCrossSpaceFieldWrite(tx, job, source, target, mappings, patch)
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := updateRecordInTransaction(ctx, targetAccess, target.projectRevision, target.link.ID, update, false); err != nil {
+	if err := write.apply(ctx, targetAccess); err != nil {
 		switch status := crossSpaceSyncDomainStatus(err); {
 		case status == 403:
 			return crossSpaceSyncSkipped, "target_action_denied", nil

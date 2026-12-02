@@ -364,7 +364,7 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	identity := actor.crossSpaceSync
 	if !identity.matchesWrite(access, recordID) || identity.nodeID == "" || identity.nodeAttempt < 1 || identity.nodeWorkflowID == "" ||
-		len(identity.fieldIDs) != 0 || identity.transitionFrom != "" || identity.transitionTo != "" {
+		identity.transitionFrom != "" || identity.transitionTo != "" {
 		return false, &Error{Code: "cross_space_sync_update_forbidden", Message: "跨空间联动操作超出本次任务授权范围", Status: 403}
 	}
 	if err := access.requireVisible(ctx, recordID); err != nil {

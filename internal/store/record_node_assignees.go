@@ -477,9 +477,14 @@ func insertRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, pro
 }
 
 func appendRecordNodeAssigneesChanged(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, nodeID string, before, members []string) error {
-	return appendEvent(ctx, tx, actor, projectID, recordNodeAssigneesChangedEvent, recordResource(record), map[string]any{
-		"nodeId": nodeID, "workflowId": record.WorkflowID, "previousMemberIds": sliceOrEmpty(before), "memberIds": members,
-	})
+	return appendEvent(ctx, tx, actor, projectID, recordNodeAssigneesChangedEvent, recordResource(record),
+		recordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members))
+}
+
+func recordNodeAssigneesChangedData(workflowID, nodeID string, before, members []string) map[string]any {
+	return map[string]any{
+		"nodeId": nodeID, "workflowId": workflowID, "previousMemberIds": sliceOrEmpty(before), "memberIds": members,
+	}
 }
 
 func appendRecordNodeAssigneeRefillEvents(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, refills map[string][]string) error {
@@ -487,7 +492,7 @@ func appendRecordNodeAssigneeRefillEvents(ctx context.Context, tx *sql.Tx, actor
 		members := refills[nodeID]
 		eventActor := actor
 		if authority := actor.crossSpaceSync; authority != nil {
-			// Scope this derived audit to the roster just persisted by the configured field update.
+			// Scope the node job's derived audit to the roster just persisted.
 			refillAuthority := *authority
 			refillAuthority.assigneeRefill = &crossSpaceAssigneeRefill{
 				nodeID: nodeID, workflowID: record.WorkflowID, revision: record.Revision, memberIDs: members,

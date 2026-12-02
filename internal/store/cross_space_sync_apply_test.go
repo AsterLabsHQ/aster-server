@@ -40,32 +40,66 @@ func TestCrossSpaceSyncMapValue(t *testing.T) {
 	}
 }
 
-func TestCrossSpaceSyncAuthority(t *testing.T) {
+func TestCrossSpaceFieldWriteIsBoundToCheckedScopeAndValues(t *testing.T) {
 	tx := &sql.Tx{}
-	authority := &crossSpaceSyncAuthority{tx: tx, projectID: "project", recordID: "record", jobID: "job",
-		fieldIDs: map[string]bool{"allowed": true}}
-	access := recordAccess{tx: tx, actor: Principal{crossSpaceSync: authority}, projectID: "project", writing: true}
-	input := recordUpdate{UpdateRecordInput: UpdateRecordInput{Values: map[string]json.RawMessage{"allowed": json.RawMessage(`"public"`)}}}
-	if err := authority.requireUpdate(access, "record", input); err != nil {
+	job := crossSpaceSyncJob{
+		ID: "job", TenantID: "tenant", RelationID: "relation", EdgeID: "edge",
+		Direction: CrossSpaceSyncSourceToTarget, GrantRevision: 1, RuleRevision: 2, SourceEventID: "event",
+		SourceProjectID: "source", SourceRecordID: "sender", SourceRevision: 3,
+		TargetProjectID: "target", TargetRecordID: "receiver", TargetRevision: 4, FieldIDs: []string{"origin"},
+	}
+	source := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: CrossSpaceRecordEndpoint{
+		ProjectID: "source", RecordLinkEndpoint: RecordLinkEndpoint{ID: "sender", Revision: 5},
+	}}}
+	target := crossSpaceSyncRecord{link: crossSpaceLinkRecord{CrossSpaceRecordEndpoint: CrossSpaceRecordEndpoint{
+		ProjectID: "target", RecordLinkEndpoint: RecordLinkEndpoint{ID: "receiver", Revision: 6},
+	}}, projectRevision: 7, fields: map[string]Field{"allowed": {Kind: "text"}, "unmapped": {Kind: "text"}}}
+	mappings := []CrossSpaceSyncFieldMapping{{SourceFieldID: "origin", TargetFieldID: "allowed"}}
+	values := map[string]json.RawMessage{"allowed": json.RawMessage(`"public"`)}
+	write, err := newCrossSpaceFieldWrite(tx, job, source, target, mappings, values)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := authority.requireUpdate(access, "other-record", input); err == nil {
-		t.Fatal("authority accepted another record")
+	values["allowed"][1] = 'X'
+	if string(write.values["allowed"]) != `"public"` || write.recordRevision != 6 || write.configRevision != 7 {
+		t.Fatalf("command did not own the checked value and revisions: %+v", write)
 	}
-	withTitle := input
-	title := "changed title"
-	withTitle.Title = &title
-	if err := authority.requireUpdate(access, "record", withTitle); err == nil {
-		t.Fatal("authority accepted a title update")
+	access := recordAccess{tx: tx, actor: Principal{TenantID: "tenant"}, projectID: "target", writing: true}
+	if !write.matches(access) {
+		t.Fatal("field command rejected the checked transaction and target")
 	}
-	wrongField := input
-	wrongField.Values = map[string]json.RawMessage{"other-field": json.RawMessage(`"public"`)}
-	if err := authority.requireUpdate(access, "record", wrongField); err == nil {
-		t.Fatal("authority accepted an unmapped field")
+	for _, change := range []func(*recordAccess){
+		func(other *recordAccess) { other.tx = &sql.Tx{} },
+		func(other *recordAccess) { other.projectID = "source" },
+		func(other *recordAccess) { other.actor.TenantID = "other" },
+		func(other *recordAccess) { other.actor.MemberID = "member" },
+		func(other *recordAccess) { other.actor.InstallationID = "installation" },
+		func(other *recordAccess) { other.admin = true },
+		func(other *recordAccess) { other.projectEditor = true },
+		func(other *recordAccess) { other.writing = false },
+	} {
+		other := access
+		change(&other)
+		if err := write.apply(t.Context(), other); crossSpaceSyncDomainStatus(err) != 403 {
+			t.Fatalf("field command accepted another access: %v", err)
+		}
 	}
-	access.tx = &sql.Tx{}
-	if err := authority.requireUpdate(access, "record", input); err == nil {
-		t.Fatal("authority carried into another transaction")
+	for _, change := range []func(*crossSpaceSyncJob){
+		func(other *crossSpaceSyncJob) { other.EdgeID = "" },
+		func(other *crossSpaceSyncJob) { other.SourceRecordID = "other-source" },
+		func(other *crossSpaceSyncJob) { other.TargetRecordID = "other-target" },
+		func(other *crossSpaceSyncJob) { other.WorkflowRuleID = "transition" },
+		func(other *crossSpaceSyncJob) { other.NodeSync = &crossSpaceNodeSyncJobData{} },
+	} {
+		other := job
+		change(&other)
+		if _, err := newCrossSpaceFieldWrite(tx, other, source, target, mappings, values); crossSpaceSyncDomainStatus(err) != 403 {
+			t.Fatalf("field command accepted another job: %v", err)
+		}
+	}
+	values["unmapped"] = json.RawMessage(`"wrong"`)
+	if _, err := newCrossSpaceFieldWrite(tx, job, source, target, mappings, values); crossSpaceSyncDomainStatus(err) != 403 {
+		t.Fatalf("field command accepted an unmapped field: %v", err)
 	}
 }
 
@@ -96,7 +130,7 @@ func TestCrossSpaceFlowAuthority(t *testing.T) {
 }
 
 func TestCrossSpaceAssigneeRefillAuditAuthority(t *testing.T) {
-	authority := crossSpaceSyncAuthority{fieldIDs: map[string]bool{"extended": true}}
+	authority := crossSpaceSyncAuthority{assignment: &crossSpaceNodeSyncWriteAuthority{roleID: "owner"}}
 	resource := eventResource{Revision: 7}
 	details := map[string]any{"nodeId": "build", "workflowId": "delivery", "previousMemberIds": []string{}, "memberIds": []string{"owner"}}
 	if authority.permitsAssigneeRefill(resource, details, nil) {

@@ -58,6 +58,15 @@ func appendEvent(ctx context.Context, tx *sql.Tx, principal Principal, projectID
 }
 
 func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string, resource eventResource, data any, changes []RecordHistoryChange) error {
+	return appendProjectEventWithChanges(ctx, tx, principal, projectID, eventType, resource, data, changes, nil)
+}
+
+func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string,
+	resource eventResource, data any, changes []RecordHistoryChange, fieldAudit *crossSpaceFieldAudit,
+) error {
+	if fieldAudit != nil && !fieldAudit.matches(tx, principal, projectID, eventType, resource, data, changes) {
+		return errors.New("cross-space field audit outside applied job scope")
+	}
 	requestID := principal.RequestID
 	if identity := principal.crossSpaceSync; identity != nil {
 		if identity.tx != tx || identity.projectID != projectID || identity.recordID != resource.ID ||
@@ -68,10 +77,6 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 		case identity.assignment != nil:
 			if !validCrossSpaceNodeSyncAudit(identity, eventType, resource, data, changes) {
 				return errors.New("cross-space sync audit contains an event outside node assignment job scope")
-			}
-		case eventType == recordNodeAssigneesChangedEvent:
-			if !identity.permitsAssigneeRefill(resource, data, changes) {
-				return errors.New("cross-space sync audit contains an assignee refill outside job scope")
 			}
 		case identity.nodeID != "":
 			if !validCrossSpaceNodeAudit(identity, eventType, data, changes) {
@@ -87,14 +92,7 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 				return errors.New("cross-space sync audit contains a transition outside job scope")
 			}
 		default:
-			if eventType != "work_item.updated" || len(changes) == 0 {
-				return errors.New("cross-space sync audit outside field job scope")
-			}
-			for _, change := range changes {
-				if change.Field != "value" || !identity.fieldIDs[change.FieldID] {
-					return errors.New("cross-space sync audit contains a field outside job scope")
-				}
-			}
+			return errors.New("cross-space sync audit has no status or node operation")
 		}
 		requestID = identity.jobID
 	}
@@ -124,6 +122,10 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	event := eventEnvelope{
 		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
 		TenantID: principal.TenantID, ProjectID: projectID, Actor: actor, Resource: resource, Data: data,
+	}
+	if fieldAudit != nil {
+		event.Actor = eventActor{Kind: "system", CrossSpaceSyncJobID: fieldAudit.jobID}
+		requestID = fieldAudit.jobID
 	}
 	details, err := json.Marshal(data)
 	if err != nil {
@@ -184,8 +186,10 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	}
 	switch eventType {
 	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
-		if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {
-			return err
+		if event.Actor.CrossSpaceSyncJobID == "" {
+			if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {
+				return err
+			}
 		}
 	}
 	if publicPayload != nil && isCrossSpaceLinkEvent(eventType) {
@@ -208,7 +212,7 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	if eventType == "work_item.workflow_migrated" {
 		return enqueueCrossSpaceFlowTargetWake(ctx, tx, principal.TenantID, projectID, resource.ID, event.EventID, "", crossSpaceFlowEvent{})
 	}
-	if publicPayload != nil && eventType == "work_item.updated" && principal.crossSpaceSync == nil && actor.AutomationRunID == "" {
+	if publicPayload != nil && eventType == "work_item.updated" && event.Actor.CrossSpaceSyncJobID == "" && event.Actor.AutomationRunID == "" {
 		var audience struct {
 			Data struct {
 				FieldIDs []string `json:"fieldIds"`
@@ -238,7 +242,7 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 
 func validCrossSpaceNodeAudit(identity *crossSpaceSyncAuthority, eventType string, data any, changes []RecordHistoryChange) bool {
 	event, ok := data.(map[string]any)
-	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 || identity.transitionTo != "" || len(identity.fieldIDs) != 0 {
+	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 || identity.transitionTo != "" {
 		return false
 	}
 	switch eventType {
