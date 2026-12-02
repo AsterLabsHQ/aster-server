@@ -505,7 +505,11 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 	if err != nil {
 		return row, nil, nil, err
 	}
-	columns := evaluateRecordImportColumnMappings(schema, row.session.Columns)
+	source, err := resolveRecordImportSource(row.session.SourceFormat)
+	if err != nil {
+		return row, nil, nil, err
+	}
+	columns := source.EvaluateMappings(schema, row.session.Columns)
 	peerTargets := make(map[string]bool)
 	for _, col := range columns {
 		if col.Ignored || col.Status != "matched" || col.Target == "" {
@@ -548,7 +552,7 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 		if item.parentRowNumber.Valid && item.parentExecStatus != "created" {
 			continue
 		}
-		parsed := parseImportRow(schema, columns, members, item.rowNumber, item.rawCells)
+		parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 		if len(parsed.errors) > 0 {
 			continue
 		}
@@ -641,7 +645,11 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 		if err != nil {
 			return err
 		}
-		columns := evaluateRecordImportColumnMappings(schema, lockedRow.session.Columns)
+		source, err := resolveRecordImportSource(lockedRow.session.SourceFormat)
+		if err != nil {
+			return err
+		}
+		columns := source.EvaluateMappings(schema, lockedRow.session.Columns)
 		members, err := loadRecordImportMemberDirectory(ctx, tx, tenantID, projectID)
 		if err != nil {
 			return err
@@ -690,7 +698,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 			}
 			recordID, rowErrCol, rowErr := executeSingleImportRow(
 				ctx, tx, access, actor, projectID, importID, configRevision,
-				schema, columns, members, selfHierarchyRel,
+				source, schema, columns, members, selfHierarchyRel,
 				item, dateRulePlans[item.rowNumber], targetsLocked, dateRuleProjectsLocked,
 			)
 			if rowErr != nil {
@@ -876,11 +884,11 @@ func lockRecordImportSessionSkipLocked(ctx context.Context, tx *sql.Tx, tenantID
 
 func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal,
 	projectID, importID string, configRevision int64,
-	schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
+	source recordImportSource, schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
 	selfHierarchyRel *Relation, item queuedImportRow,
 	dateRules createRecordDateRulePlan, targetsLocked, dateRuleProjectsLocked bool,
 ) (string, string, error) {
-	parsed := parseImportRow(schema, columns, members, item.rowNumber, item.rawCells)
+	parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 	if len(parsed.errors) > 0 {
 		first := parsed.errors[0]
 		return "", first.Column, &Error{Code: first.Code, Message: first.Message, Status: 400}

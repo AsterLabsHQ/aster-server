@@ -18,7 +18,8 @@
 
 | type | 提交条件 | data |
 |---|---|---|
-| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId` |
+| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
+| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows`。资源类型为 `record_import`、资源 ID 为导入会话 UUIDv7；当目标工作项类型为项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
 | `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |

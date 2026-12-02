@@ -135,17 +135,6 @@ func recordImportNotEditable() error {
 	return conflict("record_import_not_editable", "当前导入任务已提交或结束，无法修改映射或重新预览")
 }
 
-func normalizeRecordImportSourceFormat(raw string) (string, error) {
-	source := strings.ToLower(strings.TrimSpace(raw))
-	if source == "" {
-		return RecordImportSourceOnes, nil
-	}
-	if source != RecordImportSourceOnes {
-		return "", invalid("unsupported_import_source", "暂不支持该导入来源格式，当前仅支持 ones")
-	}
-	return source, nil
-}
-
 func resolveRecordImportFileFormat(explicitFormat, fileName string) (string, error) {
 	if strings.TrimSpace(explicitFormat) != "" {
 		return normalizeRecordImportFormat(explicitFormat, "")
@@ -356,10 +345,11 @@ func (s *Store) CreateRecordImport(ctx context.Context, actor Principal, project
 	if !configIdentifier.MatchString(input.TypeID) {
 		return RecordImportSession{}, invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
-	sourceFormat, err := normalizeRecordImportSourceFormat(input.SourceFormat)
+	source, err := resolveRecordImportSource(input.SourceFormat)
 	if err != nil {
 		return RecordImportSession{}, err
 	}
+	sourceFormat := source.Name()
 	fileFormat, err := resolveRecordImportFileFormat(input.FileFormat, input.FileName)
 	if err != nil {
 		return RecordImportSession{}, err
@@ -431,7 +421,7 @@ func (s *Store) CreateRecordImport(ctx context.Context, actor Principal, project
 
 	batch := make([]stagedImportRow, 0, recordImportInsertBatchSize)
 	rowIndex := 0
-	headerMode, headerRows, columns, totalRows, err := parseRecordImportStream(schema, fileFormat, input.Content, func(rowNumber int, cells []string) error {
+	headerMode, headerRows, columns, totalRows, err := parseRecordImportStreamWithSource(source, schema, fileFormat, input.Content, func(rowNumber int, cells []string) error {
 		rowIndex++
 		rowCells := cells
 		if rowCells == nil {
@@ -610,7 +600,11 @@ func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, 
 			col.Target = strings.TrimSpace(item.Target)
 		}
 	}
-	evaluated := evaluateRecordImportColumnMappings(schema, updatedCols)
+	source, err := resolveRecordImportSource(row.session.SourceFormat)
+	if err != nil {
+		return RecordImportSession{}, err
+	}
+	evaluated := source.EvaluateMappings(schema, updatedCols)
 	columnsJSON, err := json.Marshal(evaluated)
 	if err != nil {
 		return RecordImportSession{}, err
@@ -1053,7 +1047,11 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 		return RecordImportPreviewResult{}, err
 	}
 
-	columns := evaluateRecordImportColumnMappings(schema, row.session.Columns)
+	source, err := resolveRecordImportSource(row.session.SourceFormat)
+	if err != nil {
+		return RecordImportPreviewResult{}, err
+	}
+	columns := source.EvaluateMappings(schema, row.session.Columns)
 	columnErrors := make([]RecordImportColumn, 0)
 	for _, col := range columns {
 		if col.Status == "error" {
@@ -1109,7 +1107,7 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 			lastRowIndex = item.rowIndex
 			rowNumbers = append(rowNumbers, item.rowNumber)
 
-			parsed := parseImportRow(schema, columns, members, item.rowNumber, item.rawCells)
+			parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 			if parsed.parentRowRef != 0 {
 				parentRowRefs[item.rowNumber] = parsed.parentRowRef
 			}

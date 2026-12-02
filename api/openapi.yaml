@@ -8647,6 +8647,7 @@ paths:
                   type: string
                   enum: [ones]
                   default: ones
+                  description: Source format adapter used to match headers and parse cell values. Phase 6 provides only the native ONES template format (`ones`).
                 file:
                   type: string
                   format: binary
@@ -24464,6 +24465,7 @@ components:
         sourceFormat:
           type: string
           enum: [ones]
+          description: Source format adapter used by this import session (`ones` only in Phase 6).
         fileFormat:
           type: string
           enum: [csv, xlsx]

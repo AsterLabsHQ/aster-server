@@ -206,10 +206,19 @@ func trimTrailingEmptyCells(cells []string, minLen int) []string {
 	return cells[:end]
 }
 
-// parseRecordImportStream streams a CSV or XLSX file, matches headers against
-// the work item type schema, enforces the 5000 data row and 200 column limits
-// without truncation, and invokes onDataRow for each non-empty data row.
+// parseRecordImportStream streams a CSV or XLSX file using the default ONES
+// source adapter.
 func parseRecordImportStream(schema recordImportSchemaContext, format string, reader io.Reader,
+	onDataRow func(rowNumber int, cells []string) error,
+) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
+	return parseRecordImportStreamWithSource(onesRecordImportSource{}, schema, format, reader, onDataRow)
+}
+
+// parseRecordImportStreamWithSource streams a CSV or XLSX file, matches headers
+// via the selected source adapter against the work item type schema, enforces
+// the 5000 data row and 200 column limits without truncation, and invokes
+// onDataRow for each non-empty data row.
+func parseRecordImportStreamWithSource(source recordImportSource, schema recordImportSchemaContext, format string, reader io.Reader,
 	onDataRow func(rowNumber int, cells []string) error,
 ) (headerMode string, headerRows int, columns []RecordImportColumn, totalRows int, err error) {
 	var row1, row2 []string
@@ -248,7 +257,7 @@ func parseRecordImportStream(schema recordImportSchemaContext, format string, re
 			row2Checked = true
 			row2 = trimTrailingEmptyCells(cells, len(row1))
 			row2Num = rowNum
-			headerMode, headerRows, columns = matchRecordImportHeaders(schema, row1, row2)
+			headerMode, headerRows, columns = source.MatchHeaders(schema, row1, row2)
 			if headerRows == 1 {
 				return emitDataRow(row2Num, row2)
 			}
@@ -263,7 +272,7 @@ func parseRecordImportStream(schema recordImportSchemaContext, format string, re
 		return "", 0, nil, 0, invalid("empty_import_file", "导入文件为空或缺少表头")
 	}
 	if !row2Checked {
-		headerMode, headerRows, columns = matchRecordImportHeaders(schema, row1, nil)
+		headerMode, headerRows, columns = source.MatchHeaders(schema, row1, nil)
 	}
 	return headerMode, headerRows, columns, totalRows, nil
 }
