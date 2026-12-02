@@ -60,7 +60,6 @@ type RecordPlanRow struct {
 	ElementsTotal               *int                             `json:"elementsTotal,omitempty"`
 	ElementsSatisfied           *int                             `json:"elementsSatisfied,omitempty"`
 	ElementsBlocking            *int                             `json:"elementsBlocking,omitempty"`
-	ElementsHidden              bool                             `json:"elementsHidden,omitempty"`
 }
 
 const maxRecordPlanDescendants = 500

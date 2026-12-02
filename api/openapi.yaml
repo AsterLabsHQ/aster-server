@@ -6948,7 +6948,9 @@ paths:
       description: >-
         Combines the root work item, its pinned workflow nodes, milestones, and active visible descendant tasks. Returns dependencies with both endpoints present in the response.
         Each activity includes its readable active generated deliverables. A trimmed element is visible only to callers who can view it in the recycle bin.
-        Node rows expose review element counts when all elements and their bound conclusions are readable. Otherwise they report elementsHidden without counts.
+        Readable review nodes with element generation configured expose counts over the caller-visible elements, including zero counts.
+        Gate counts include elements with a visible gate state. For a restricted conclusion, the public archive or trim state can still determine the gate.
+        The node status follows the published workflow.
         Review element details and indicators are omitted for source nodes the caller cannot access. Read a descendant's own plan to view its workflow nodes.
         Pass criticalPath=true to compute CPM total float and critical paths over visible scheduled rows.
       parameters:
@@ -23185,12 +23187,6 @@ components:
               elementsSatisfied: [elementsTotal, elementsBlocking]
               elementsBlocking: [elementsTotal, elementsSatisfied]
             allOf:
-              - if: { required: [elementsHidden] }
-                then:
-                  properties:
-                    kind: { const: node }
-                  not:
-                    anyOf: [{ required: [elementsTotal] }, { required: [elementsSatisfied] }, { required: [elementsBlocking] }]
               - if: { required: [elementsTotal] }
                 then:
                   properties:
@@ -23240,18 +23236,15 @@ components:
               elementsTotal:
                 type: integer
                 minimum: 0
-                description: Number of generated elements for this node, including readable trimmed elements.
+                description: Number of readable generated elements for this node, including readable trimmed elements.
               elementsSatisfied:
                 type: integer
                 minimum: 0
-                description: Number of completed elements with satisfied requirements. Trimmed elements are excluded.
+                description: Number of readable elements with a visible satisfied gate state. Trimmed elements are excluded.
               elementsBlocking:
                 type: integer
                 minimum: 0
-                description: Number of required elements that are pending or have an unmet conclusion requirement.
-              elementsHidden:
-                const: true
-                description: One or more elements or their bound conclusions are unavailable to the caller. All element counts are omitted.
+                description: Number of readable required elements with a visible pending or unmet gate state.
               activityDependencies:
                 type: array
                 description: Configured dependencies involving pinned workflow nodes, projected only when both endpoints are in this response.

@@ -157,14 +157,13 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 			}
 		}
 		if !item.visible {
-			row.ElementsHidden = row.Kind == "node"
 			continue
 		}
 		// Check the pinned node definition even when there is no current decision.
 		// Otherwise the redaction itself would reveal that a decision was recorded.
 		canReadConclusion := true
 		if len(item.restrictedNode) > 0 && !access.admin {
-			if item.trimmed {
+			if item.trimmed || item.Archived {
 				canReadConclusion = false
 			} else {
 				var node ProjectWorkflowNode
@@ -178,22 +177,23 @@ func projectGeneratedPlanDeliverables(ctx context.Context, access recordAccess, 
 				}
 			}
 		}
-		if canReadConclusion || item.trimmed || item.RequireConclusion == "" {
+		// The public lifecycle states determine these gates without the pinned
+		// conclusion. Active elements cannot disclose its protected requirement.
+		if canReadConclusion || item.trimmed || item.Archived {
 			item.GateState = generatedPlanDeliverableGateState(item.RecordPlanGeneratedDeliverable, item.trimmed, item.conclusionCompleted)
 		}
 		if !canReadConclusion {
 			item.Conclusion, item.RequireConclusion, item.ConclusionNodeID = nil, "", ""
-			row.ElementsHidden = row.Kind == "node"
 		}
 		row.GeneratedDeliverables = append(row.GeneratedDeliverables, item.RecordPlanGeneratedDeliverable)
 	}
 	for entry, index := range rowIndexes {
 		row := &rows[index]
-		// Partial visibility reports only its presence, without a numeric aggregate.
-		if row.Kind != "node" || row.ElementsHidden {
+		if row.Kind != "node" {
 			continue
 		}
 		node := definitions[entry.nodeID]
+		// A configured readable node has counts even with no visible elements.
 		if len(row.GeneratedDeliverables) > 0 || planDeliverableGenerationCount(node.PlanDeliverables) > 0 {
 			summarizeGeneratedPlanDeliverables(row)
 		}

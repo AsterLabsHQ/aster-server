@@ -25,7 +25,8 @@ func (*recordPlanReviewElementsHTTPStore) RecordPlan(_ context.Context, _ store.
 				ConclusionNodeID: "result", RequireConclusion: "passed", GateState: "trimmed",
 			}}},
 		{ID: "hidden-evidence", RecordID: recordID, NodeID: "hidden-evidence", Kind: "node", Title: "Evidence",
-			ElementsHidden: true, GeneratedDeliverables: []store.RecordPlanGeneratedDeliverable{{
+			ElementsTotal: &one, ElementsSatisfied: &zero, ElementsBlocking: &zero,
+			GeneratedDeliverables: []store.RecordPlanGeneratedDeliverable{{
 				BindingID: "private-result", SourceConfigRevision: 1, RecordID: httpTestPeerRecordID, TypeID: "evidence",
 				Title: "Readable element", Status: "done", RequireCompletion: true,
 			}}},
@@ -48,11 +49,11 @@ func TestRecordPlanReviewElementGateTransport(t *testing.T) {
 	}
 	visible, hidden, restricted := result.Rows[0], result.Rows[1], result.Rows[2]
 	for key, expected := range map[string]string{"elementsTotal": "1", "elementsSatisfied": "0", "elementsBlocking": "0"} {
-		if string(visible[key]) != expected || hidden[key] != nil || restricted[key] != nil {
+		if string(visible[key]) != expected || string(hidden[key]) != expected || restricted[key] != nil {
 			t.Fatalf("%s disagrees with review element visibility: %s", key, response.Body)
 		}
 	}
-	if string(hidden["elementsHidden"]) != "true" || visible["elementsHidden"] != nil || restricted["elementsHidden"] != nil ||
+	if hidden["elementsHidden"] != nil || visible["elementsHidden"] != nil || restricted["elementsHidden"] != nil ||
 		restricted["generatedDeliverables"] != nil {
 		t.Fatalf("read restrictions or indicators were lost: %s", response.Body)
 	}

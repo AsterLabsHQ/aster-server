@@ -1,14 +1,13 @@
 package store_test
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
 	"ones.local/backend/internal/store"
 )
 
-func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
+func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
@@ -93,19 +92,13 @@ func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
 		}
 		return row.GeneratedDeliverables[index]
 	}
-	assertHiddenCounts := func(row store.RecordPlanRow) {
+	assertCounts := func(row store.RecordPlanRow, total, satisfied, blocking int) {
 		t.Helper()
-		if !row.ElementsHidden || row.ElementsTotal != nil || row.ElementsSatisfied != nil || row.ElementsBlocking != nil {
-			t.Fatalf("hidden elements exposed numeric counts: %+v", row)
-		}
-		raw, err := json.Marshal(row)
-		must(t, err)
-		var document map[string]json.RawMessage
-		must(t, json.Unmarshal(raw, &document))
-		for _, key := range []string{"elementsTotal", "elementsSatisfied", "elementsBlocking"} {
-			if _, exposed := document[key]; exposed {
-				t.Fatalf("hidden elements serialized %s: %s", key, raw)
-			}
+		if row.ElementsTotal == nil || *row.ElementsTotal != total ||
+			row.ElementsSatisfied == nil || *row.ElementsSatisfied != satisfied ||
+			row.ElementsBlocking == nil || *row.ElementsBlocking != blocking {
+			t.Fatalf("review node counts differ from visible rows: want %d/%d/%d, record %s: %+v",
+				total, satisfied, blocking, row.RecordID, row.GeneratedDeliverables)
 		}
 	}
 
@@ -117,11 +110,7 @@ func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	full := readNode(admin, source.ID)
-	if full.ElementsHidden || full.ElementsTotal == nil || *full.ElementsTotal != 5 ||
-		full.ElementsSatisfied == nil || *full.ElementsSatisfied != 1 ||
-		full.ElementsBlocking == nil || *full.ElementsBlocking != 2 {
-		t.Fatalf("unexpected complete review node totals: %+v", full)
-	}
+	assertCounts(full, 5, 1, 2)
 	for key, want := range map[string]string{"accepted": "satisfied", "failed": "unmet", "pending": "pending", "trimmed": "trimmed"} {
 		if item := details(full, key); item.GateState != want {
 			t.Fatalf("element %s gate = %q, want %q", key, item.GateState, want)
@@ -132,19 +121,17 @@ func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
 		t.Fatalf("missing fixed conclusion requirements: %+v", passed)
 	}
 	limited := readNode(viewer, source.ID)
-	assertHiddenCounts(limited)
+	assertCounts(limited, 3, 1, 2)
 
 	// An archived element that still gates the node stays visible to a reader who can
-	// read it, as an unmet requirement, instead of turning into a hidden count.
+	// read it, as an unmet requirement.
 	lifecycle := createReview("归档要素")
 	archived, err := repo.Record(ctx, admin, project.ID, bindingID(lifecycle.ID, "pending"))
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
 	must(t, err)
 	lifecycleRow := readNode(admin, lifecycle.ID)
-	if lifecycleRow.ElementsHidden || lifecycleRow.ElementsTotal == nil || *lifecycleRow.ElementsTotal != 5 {
-		t.Fatalf("archived element was reported as hidden to an administrator: %+v", lifecycleRow)
-	}
+	assertCounts(lifecycleRow, 5, 0, 4)
 	if item := details(lifecycleRow, "pending"); item.GateState != "unmet" || !item.Archived {
 		t.Fatalf("archived element gate = %+v, want an archived unmet requirement", item)
 	}
@@ -164,7 +151,7 @@ func TestRecordReviewPlanGateStatesAndPrivateCountsOnPostgres(t *testing.T) {
 			decide(restricted.ID, "accepted", "go")
 		}
 		limited = readNode(viewer, restricted.ID)
-		assertHiddenCounts(limited)
+		assertCounts(limited, 4, 0, 2)
 		item := details(limited, "accepted")
 		if item.GateState != "" || item.Conclusion != nil || item.ConclusionNodeID != "" {
 			t.Fatalf("restricted child conclusion leaked with decided=%t: %+v", hasOutcome, item)
