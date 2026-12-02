@@ -1,0 +1,179 @@
+package api_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	h := world.http
+	definition := workItemDeliveryDefinition("draft-scopes", "排期工作项", "填写排期状态")
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+		ID: "draft-scope-task", Key: "draft-scope-task", Name: "可读排期任务", IsTask: true,
+	})
+	project := authzWorldResult(createDefinedProject(world.ctx, world.repo, world.admin, store.CreateProjectInput{
+		Name: "计划草稿 scope 检查", SpaceID: world.project.SpaceID,
+	}, definition)).require(t)
+	root := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+		TypeID: "ticket-draft-scopes", Title: "共享排期",
+		Values: map[string]json.RawMessage{"state-draft-scopes": json.RawMessage(`"done-draft-scopes"`)},
+	}, "")).require(t)
+	task := authzWorldResult(world.repo.CreateRecord(world.ctx, world.admin, project.ID, store.CreateRecordInput{
+		TypeID: "draft-scope-task", Title: "可读计划行", OwnerID: root.ID,
+	}, "")).require(t)
+
+	approvedScopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
+	app := configurationHTTPDecode[store.Application](h, http.MethodPost, "/open/v1/applications", world.owner,
+		store.CreateApplicationInput{Name: "计划草稿授权矩阵", Visibility: "private", Scopes: approvedScopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
+		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: approvedScopes}, http.StatusCreated)
+	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + project.ID
+	h.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "editor"}, http.StatusOK)
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
+	issueToken := func(scopes ...string) string {
+		t.Helper()
+		requested := strings.Join(scopes, " ")
+		token := configurationHTTPDecode[store.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,
+			url.Values{"grant_type": {"client_credentials"}, "scope": {requested}}, http.StatusOK)
+		if token.AccessToken == "" || len(strings.Fields(token.Scope)) != len(scopes) {
+			t.Fatal("OAuth token did not retain the requested scope subset")
+		}
+		for _, scope := range scopes {
+			if !strings.Contains(" "+token.Scope+" ", " "+scope+" ") {
+				t.Fatalf("issued token omitted %s", scope)
+			}
+		}
+		return "Bearer " + token.AccessToken
+	}
+	readOnly := issueToken(store.ApplicationScopeWorkItemsRead)
+	writeOnly := issueToken(store.ApplicationScopeWorkItemsWrite)
+	readWrite := issueToken(approvedScopes...)
+
+	planPath := "/open/v1/projects/" + project.ID + "/records/" + root.ID + "/plan"
+	draftPath := planPath + "/draft"
+	missingDraftPath := "/open/v1/projects/" + project.ID + "/records/019d2711-2d00-7000-8000-0000000000ff/plan/draft"
+	const firstDay, secondDay = "2027-01-12", "2027-01-15"
+	changes := func(day string) []store.RecordPlanDraftEdit {
+		return []store.RecordPlanDraftEdit{{
+			RowID: "record:" + task.ID,
+			Dates: &store.RecordPlanDraftDates{StartDate: day, DueDate: day},
+		}}
+	}
+	readDraft := func(auth string) store.RecordPlanDraft {
+		t.Helper()
+		return configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodGet, draftPath, auth, nil, http.StatusOK)
+	}
+	saveDraft := func(revision int64, day string) store.RecordPlanDraft {
+		t.Helper()
+		return configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPatch, draftPath, readWrite,
+			store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(day)}, http.StatusOK)
+	}
+	placeholderHash := strings.Repeat("0", 64)
+	assertDeniedMutations := func(h configurationHTTP, path, auth string, revision int64) {
+		h.t.Helper()
+		h.expectProblem(http.MethodPatch, path, auth,
+			store.SaveRecordPlanDraftInput{Revision: revision, Changes: changes(firstDay)}, http.StatusForbidden, "insufficient_scope")
+		h.expectProblem(http.MethodPost, path+":reset", auth,
+			store.ResetRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
+		h.expectProblem(http.MethodPost, path+":publish", auth,
+			store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: store.PreviewRecordPlanDraftInput{Revision: revision},
+				PreviewHash: placeholderHash}, http.StatusForbidden, "insufficient_scope")
+	}
+	assertScopeDenials := func(h configurationHTTP, current, mismatch int64) {
+		h.t.Helper()
+		h.expectProblem(http.MethodGet, draftPath, writeOnly, nil, http.StatusForbidden, "insufficient_scope")
+		for _, revision := range []int64{current, mismatch} {
+			assertDeniedMutations(h, draftPath, readOnly, revision)
+			assertDeniedMutations(h, draftPath, writeOnly, revision)
+			h.expectProblem(http.MethodPost, draftPath+":preview", readOnly,
+				store.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+			h.expectProblem(http.MethodPost, draftPath+":preview", writeOnly,
+				store.PreviewRecordPlanDraftInput{Revision: revision}, http.StatusForbidden, "insufficient_scope")
+		}
+	}
+
+	empty := readDraft(readWrite)
+	emptyForReader := readDraft(readOnly)
+	if empty.Revision != 0 || !empty.CanEdit || !empty.CanPublish || !empty.CanReset || len(empty.Changes) != 0 {
+		t.Fatalf("unexpected initial draft for the installation editor: %+v", empty)
+	}
+	if emptyForReader.Revision != 0 || emptyForReader.CanEdit || emptyForReader.CanPublish ||
+		emptyForReader.CanReset || len(emptyForReader.Changes) != 0 {
+		t.Fatalf("read-only token has draft mutation capabilities: %+v", emptyForReader)
+	}
+	t.Run("absent head", func(t *testing.T) {
+		h := h
+		h.t = t
+		assertScopeDenials(h, empty.Revision, empty.Revision+1)
+		reset := configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", readWrite,
+			store.ResetRecordPlanDraftInput{Revision: empty.Revision}, http.StatusOK)
+		if !reflect.DeepEqual(reset, empty) {
+			t.Fatalf("reset should keep an empty draft unchanged: %+v", reset)
+		}
+		review := store.PreviewRecordPlanDraftInput{Revision: empty.Revision}
+		h.expectProblem(http.MethodPost, draftPath+":preview", readWrite, review, http.StatusBadRequest, "invalid_record_plan_draft")
+		h.expectProblem(http.MethodPost, draftPath+":publish", readWrite,
+			store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: placeholderHash},
+			http.StatusBadRequest, "invalid_record_plan_draft")
+	})
+	t.Run("absent root", func(t *testing.T) {
+		h := h
+		h.t = t
+		assertDeniedMutations(h, missingDraftPath, readOnly, empty.Revision)
+		assertDeniedMutations(h, missingDraftPath, writeOnly, empty.Revision)
+		h.expectProblem(http.MethodGet, missingDraftPath, writeOnly, nil, http.StatusForbidden, "insufficient_scope")
+	})
+	populated := saveDraft(empty.Revision, firstDay)
+	if populated.Revision == empty.Revision || len(populated.Changes) != 1 {
+		t.Fatalf("both-scope save did not stage the visible task: %+v", populated)
+	}
+	t.Run("populated head", func(t *testing.T) {
+		h := h
+		h.t = t
+		assertScopeDenials(h, populated.Revision, empty.Revision)
+		h.expectProblem(http.MethodPatch, draftPath, readWrite,
+			store.SaveRecordPlanDraftInput{Revision: empty.Revision, Changes: changes(secondDay)}, http.StatusConflict, "stale_record_plan_draft_revision")
+		h.expectProblem(http.MethodPost, draftPath+":reset", readWrite,
+			store.ResetRecordPlanDraftInput{Revision: empty.Revision}, http.StatusConflict, "stale_record_plan_draft_revision")
+	})
+	if read := readDraft(readOnly); !reflect.DeepEqual(read, emptyForReader) {
+		t.Fatalf("read-only token observed a staged draft: %+v", read)
+	}
+	if read := readDraft(readWrite); !reflect.DeepEqual(read, populated) {
+		t.Fatalf("rejected commands disturbed the current draft: %+v", read)
+	}
+	review := store.PreviewRecordPlanDraftInput{Revision: populated.Revision}
+	preview := configurationHTTPDecode[store.RecordPlanDraftPreview](h, http.MethodPost, draftPath+":preview", readWrite, review, http.StatusOK)
+	if preview.PreviewHash == "" || preview.Revision != populated.Revision {
+		t.Fatalf("both-scope preview did not return a current publication proof: %+v", preview)
+	}
+	publication := store.PublishRecordPlanDraftInput{PreviewRecordPlanDraftInput: review, PreviewHash: preview.PreviewHash}
+	h.expectProblem(http.MethodPost, draftPath+":publish", writeOnly, publication, http.StatusForbidden, "insufficient_scope")
+	published := configurationHTTPDecode[store.RecordPlanDraftPublishResult](h, http.MethodPost, draftPath+":publish", readWrite,
+		publication, http.StatusOK)
+	if published.ChangedCount != 1 || published.Revision == populated.Revision {
+		t.Fatalf("same-token publication failed to advance the draft: %+v", published)
+	}
+	populatedAgain := saveDraft(published.Revision, secondDay)
+	reset := configurationHTTPDecode[store.RecordPlanDraft](h, http.MethodPost, draftPath+":reset", readWrite,
+		store.ResetRecordPlanDraftInput{Revision: populatedAgain.Revision}, http.StatusOK)
+	if reset.Revision == populatedAgain.Revision || len(reset.Changes) != 0 {
+		t.Fatalf("both-scope reset did not clear only the draft: %+v", reset)
+	}
+	plan := configurationHTTPDecode[store.RecordPlan](h, http.MethodGet, planPath, readWrite, nil, http.StatusOK)
+	for _, row := range plan.Rows {
+		if row.RecordID == task.ID && row.Kind == "task" && row.Schedule != nil &&
+			row.Schedule.StartDate == firstDay && row.Schedule.DueDate == firstDay {
+			return
+		}
+	}
+	t.Fatal("published schedule was not retained after the draft reset")
+}

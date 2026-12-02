@@ -7549,6 +7549,7 @@ paths:
       operationId: saveRecordPlanDraft
       tags: [Records]
       summary: Merge changed cells into a plan's shared draft
+      description: An installation's read and write scopes are verified before evaluating the current draft or its revision.
       security: &recordPlanDraftWriteSecurity
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7571,6 +7572,7 @@ paths:
       operationId: resetRecordPlanDraft
       tags: [Records]
       summary: Clear all staged cells for the expected shared draft revision
+      description: An installation's read and write scopes apply even when the draft has no staged cells.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7617,6 +7619,7 @@ paths:
       operationId: publishRecordPlanDraft
       tags: [Records]
       summary: Publish a reviewed shared plan draft atomically
+      description: An installation's read and write scopes are verified before evaluating the draft revision and publication proposal.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true

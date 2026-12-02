@@ -38,6 +38,13 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 		return invalidRecordPlanDraft()
 	}
 	return s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, configRevision int64) error {
+		if actor.IsApplication() {
+			// The write guard already locked the project and installation. Check
+			// read scope before inspecting the root, revision or stored draft.
+			if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+				return err
+			}
+		}
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
