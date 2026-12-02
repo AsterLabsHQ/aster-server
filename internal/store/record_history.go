@@ -265,7 +265,7 @@ func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, rec
 	}
 	for _, form := range flow.Forms {
 		for _, field := range form.Fields {
-			allowed, err := access.allowsField(ctx, record, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+			allowed, err := access.allowsField(ctx, record, fieldDefinitionAccess(field).read, false)
 			if err != nil {
 				return nil, err
 			}

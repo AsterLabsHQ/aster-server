@@ -250,12 +250,9 @@ func recordQueryFieldReadableSQL(fieldAlias string) string {
 
 func recordFieldReadableSQL(recordAlias, fieldAlias, memberExpression, adminExpression string) string {
 	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", memberExpression, fieldAlias+".read_group_ids")
-	return fmt.Sprintf(`((%[4]s)::boolean OR (cardinality(%[2]s.read_role_ids) = 0 AND cardinality(%[2]s.read_group_ids) = 0)
-		OR %[5]s OR (NULLIF((%[3]s)::text, '') IS NOT NULL AND EXISTS (
-		SELECT 1 FROM record_role_assignments field_grant
-		WHERE (field_grant.tenant_id, field_grant.project_id, field_grant.record_id, field_grant.member_id)
-			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, (%[3]s)::text)
-			AND field_grant.role_id = ANY(%[2]s.read_role_ids))))`, recordAlias, fieldAlias, memberExpression, adminExpression, groupGrant)
+	roleGrant := recordRoleGrantSQL(recordAlias, memberExpression, "role_grant.role_id = ANY("+fieldAlias+".read_role_ids)")
+	return fmt.Sprintf(`((%[3]s)::boolean OR (cardinality(%[1]s.read_role_ids) = 0 AND cardinality(%[1]s.read_group_ids) = 0)
+		OR %[4]s OR (NULLIF((%[2]s)::text, '') IS NOT NULL AND %[5]s))`, fieldAlias, memberExpression, adminExpression, groupGrant, roleGrant)
 }
 
 func recordQueryFields(input RecordQueryInput, view SavedView) *[]string {

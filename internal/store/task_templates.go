@@ -133,7 +133,7 @@ func (s *Store) TaskTemplateCatalog(ctx context.Context, principal Principal, pr
 					if !exists {
 						continue
 					}
-					allowed, err := access.allowsFieldWrite(ctx, draft, field.read, field.write, false)
+					allowed, err := access.allowsFieldWrite(ctx, draft, field, false)
 					if err != nil {
 						return TaskTemplateCatalog{}, err
 					}

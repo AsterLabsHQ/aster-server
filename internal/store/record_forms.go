@@ -401,7 +401,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record Record, 
 		field.Required = field.Required || configured.Required
 		writable := false
 		if canEdit && field.Kind != formulaFieldKind {
-			writable, err = access.allowsField(ctx, record, recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}, false)
+			writable, err = access.allowsField(ctx, record, fieldDefinitionAccess(field).write, false)
 			if err != nil {
 				return RecordForm{}, err
 			}

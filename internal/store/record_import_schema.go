@@ -212,9 +212,8 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 	probe := Record{TypeID: typeID}
 	for _, fieldID := range orderedIDs {
 		field := fields[fieldID]
-		readGrant := recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}
-		writeGrant := recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}
-		canRead, err := access.allowsField(ctx, probe, readGrant, access.writing)
+		grants := fieldDefinitionAccess(field)
+		canRead, err := access.allowsField(ctx, probe, grants.read, access.writing)
 		if err != nil {
 			return recordImportSchemaContext{}, err
 		}
@@ -237,7 +236,7 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 		case attachmentFieldKind:
 			target.ReadOnlyReason = "附件字段暂不支持通过批量导入写入"
 		default:
-			canWrite, err := access.allowsField(ctx, probe, writeGrant, access.writing)
+			canWrite, err := access.allowsField(ctx, probe, grants.write, access.writing)
 			if err != nil {
 				return recordImportSchemaContext{}, err
 			}

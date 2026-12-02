@@ -93,6 +93,16 @@ func activePermissionGroupSQL(tenantExpression, projectExpression, memberExpress
 				%[2]s, NULL, access_group_member.member_id)))`, tenantExpression, projectExpression, memberExpression, groupIDsExpression)
 }
 
+// recordRoleGrantSQL matches an actual assignment on this record. The
+// predicate uses role_grant.role_id and can match either SQL or JSON role sets.
+func recordRoleGrantSQL(recordAlias, memberExpression, rolePredicate string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM record_role_assignments role_grant
+		WHERE (role_grant.tenant_id, role_grant.project_id, role_grant.record_id, role_grant.member_id)
+			= (%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, (%[2]s)::text)
+			AND (%[3]s))`, recordAlias, memberExpression, rolePredicate)
+}
+
 type permissionGroupScope struct {
 	projectID string
 	spaceID   string
@@ -264,6 +274,14 @@ type recordFieldGrant struct {
 	groups []string
 }
 
+func fieldDefinitionAccess(field Field) recordFieldAccess {
+	return recordFieldAccess{
+		id:    field.ID,
+		read:  recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs},
+		write: recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs},
+	}
+}
+
 // Current policies take precedence. If a field is unbound, its last published policy
 // continues to protect retained record data and historical form submissions.
 const effectiveRecordFieldAccessQuery = `WITH active AS MATERIALIZED (
@@ -347,12 +365,12 @@ func (access recordAccess) allowsField(ctx context.Context, record Record, grant
 	return access.matchesGroups(ctx, grant.groups, lock)
 }
 
-func (access recordAccess) allowsFieldWrite(ctx context.Context, record Record, read, write recordFieldGrant, lock bool) (bool, error) {
-	allowed, err := access.allowsField(ctx, record, read, lock)
+func (access recordAccess) allowsFieldWrite(ctx context.Context, record Record, field recordFieldAccess, lock bool) (bool, error) {
+	allowed, err := access.allowsField(ctx, record, field.read, lock)
 	if err != nil || !allowed {
 		return allowed, err
 	}
-	return access.allowsField(ctx, record, write, lock)
+	return access.allowsField(ctx, record, field.write, lock)
 }
 
 func (access recordAccess) readableFieldIDs(ctx context.Context, record Record) (map[string]bool, error) {
@@ -411,7 +429,7 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record Record, 
 		if !exists {
 			continue
 		}
-		allowed, err := access.allowsFieldWrite(ctx, record, field.read, field.write, access.writing)
+		allowed, err := access.allowsFieldWrite(ctx, record, field, access.writing)
 		if err != nil {
 			return err
 		}
@@ -433,9 +451,7 @@ func (access recordAccess) checkPinnedFieldWrites(ctx context.Context, record Re
 		if _, submitted := values[field.ID]; !submitted {
 			continue
 		}
-		read := recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}
-		write := recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}
-		allowed, err := access.allowsFieldWrite(ctx, record, read, write, access.writing)
+		allowed, err := access.allowsFieldWrite(ctx, record, fieldDefinitionAccess(field), access.writing)
 		if err != nil {
 			return err
 		}
@@ -460,7 +476,7 @@ func (access recordAccess) projectFieldForm(ctx context.Context, record Record, 
 		if !readable[field.ID] {
 			continue
 		}
-		allowed, err := access.allowsField(ctx, record, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+		allowed, err := access.allowsField(ctx, record, fieldDefinitionAccess(field).read, false)
 		if err != nil {
 			return nil, err
 		}

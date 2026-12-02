@@ -227,9 +227,7 @@ func (draft recordPlanDraftAccess) loadVisibleDraftValues(ctx context.Context, s
 				}
 				field, configured := anchor.field(id)
 				if configured {
-					read := recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}
-					write := recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}
-					allowed, err := access.allowsFieldWrite(ctx, anchor.record, read, write, false)
+					allowed, err := access.allowsFieldWrite(ctx, anchor.record, fieldDefinitionAccess(field), false)
 					if err != nil {
 						return visibleDraftValues{}, err
 					}

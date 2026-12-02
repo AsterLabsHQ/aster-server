@@ -283,7 +283,7 @@ func metricBoardCrossProjectKinds(ctx context.Context, columns []PanoramaViewCol
 				return nil, metricBoardSourceUnavailable()
 			}
 			field := entry.kind.Fields[index]
-			allowed, err := entry.access.allowsField(ctx, Record{}, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+			allowed, err := entry.access.allowsField(ctx, Record{}, fieldDefinitionAccess(field).read, false)
 			if err != nil {
 				return nil, err
 			}

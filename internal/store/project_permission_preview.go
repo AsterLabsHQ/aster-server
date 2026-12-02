@@ -251,6 +251,7 @@ func previewRecordPermissions(ctx context.Context, access recordAccess, kind Typ
 			func(id string) bool { return fieldReadableByID(readable, id) })
 	}
 	for i, field := range kind.Fields {
+		grants := fieldDefinitionAccess(field)
 		item := ProjectPermissionField{ID: field.ID, Name: field.Name}
 		if !read.Allowed {
 			item.ReadReason = read.Reason
@@ -260,7 +261,7 @@ func previewRecordPermissions(ctx context.Context, access recordAccess, kind Typ
 				item.ReadReason = "field_read_forbidden"
 			}
 		} else {
-			item.Readable, err = access.allowsField(ctx, record, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+			item.Readable, err = access.allowsField(ctx, record, grants.read, false)
 			if err != nil {
 				return nil, err
 			}
@@ -276,7 +277,7 @@ func previewRecordPermissions(ctx context.Context, access recordAccess, kind Typ
 		case !result.Update.Allowed:
 			item.WriteReason = result.Update.Reason
 		default:
-			item.Writable, err = access.allowsField(ctx, record, recordFieldGrant{roles: field.WriteRoleIDs, groups: field.WriteGroupIDs}, false)
+			item.Writable, err = access.allowsField(ctx, record, grants.write, false)
 			if err != nil {
 				return nil, err
 			}

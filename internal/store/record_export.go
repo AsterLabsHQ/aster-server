@@ -216,7 +216,7 @@ func (export *recordCSVExport) loadSchemaMetadata(ctx context.Context, access re
 			if _, ok := readableFieldNames[id]; ok {
 				continue
 			}
-			allowed, err := access.allowsField(ctx, probe, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+			allowed, err := access.allowsField(ctx, probe, fieldDefinitionAccess(field).read, false)
 			if err != nil {
 				return err
 			}

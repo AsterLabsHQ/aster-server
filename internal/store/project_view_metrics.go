@@ -236,7 +236,7 @@ func loadProjectMetricSources(ctx context.Context, access recordAccess, project 
 				if !slices.Contains(requested, field.ID) {
 					continue
 				}
-				allowed, err := access.allowsField(ctx, Record{}, recordFieldGrant{roles: field.ReadRoleIDs, groups: field.ReadGroupIDs}, false)
+				allowed, err := access.allowsField(ctx, Record{}, fieldDefinitionAccess(field).read, false)
 				if err != nil {
 					return nil, nil, err
 				}

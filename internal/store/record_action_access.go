@@ -166,6 +166,7 @@ func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string
 		CASE WHEN jsonb_typeof(` + rule + `->'groupIds')='array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END
 	) requested(value) WHERE jsonb_typeof(requested.value)='string')`
 	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", member, groupIDs)
+	roleGrant := recordRoleGrantSQL(recordAlias, member, `(`+rule+`->'roleIds') ? role_grant.role_id`)
 	return fmt.Sprintf(`(NULLIF((%[3]s)::text,'') IS NOT NULL AND (
 		(%[2]s->'projectEditors'='true'::jsonb AND (%[4]s)::boolean)
 		OR (%[2]s->'creator'='true'::jsonb AND %[1]s.created_by_member_id=%[3]s)
@@ -173,12 +174,9 @@ func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string
 			SELECT 1 FROM record_assignees action_assignee
 			WHERE (action_assignee.tenant_id,action_assignee.project_id,action_assignee.record_id,action_assignee.member_id)
 			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s)))
-		OR (jsonb_typeof(%[2]s->'roleIds')='array' AND EXISTS (
-			SELECT 1 FROM record_role_assignments action_role
-			WHERE (action_role.tenant_id,action_role.project_id,action_role.record_id,action_role.member_id)
-			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s) AND (%[2]s->'roleIds') ? action_role.role_id))
+		OR (jsonb_typeof(%[2]s->'roleIds')='array' AND %[6]s)
 		OR %[5]s
-	))`, recordAlias, rule, member, editor, groupGrant)
+	))`, recordAlias, rule, member, editor, groupGrant, roleGrant)
 }
 
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Principal, scope permissionGroupScope, ids []string, lock bool) (bool, error) {
