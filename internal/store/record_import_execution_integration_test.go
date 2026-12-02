@@ -324,7 +324,8 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 		t.Fatalf("expected failed status when all rows fail, got %+v", failDone)
 	}
 
-	// Resumable batching test: 105 rows -> batch 1 creates 100 (status=running), batch 2 creates 5 (status=succeeded), no duplicates.
+	// Resumable batching test: 105 rows -> batch 1 respects the 100-row / 200ms dual cap (status=running),
+	// subsequent batches finish all 105 rows (status=succeeded) with zero duplicates.
 	var sb strings.Builder
 	sb.WriteString("__title\n名称\n")
 	for i := 1; i <= 105; i++ {
@@ -353,23 +354,22 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	}
 	mid, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
 	must(t, err)
-	if mid.Status != store.RecordImportStatusRunning || mid.CreatedRows != 100 || mid.FailedRows != 0 || mid.SkippedRows != 0 {
-		t.Fatalf("expected 100 created and running after batch 1, got %+v", mid)
+	if mid.Status != store.RecordImportStatusRunning || mid.CreatedRows < 1 || mid.CreatedRows > 100 || mid.FailedRows != 0 || mid.SkippedRows != 0 {
+		t.Fatalf("expected 1..100 created and running after batch 1, got %+v", mid)
 	}
 
-	worked2, err := repo.RunNextRecordImport(ctx)
-	must(t, err)
-	if !worked2 {
-		t.Fatal("expected second batch to run")
+	remainingSteps := drainRecordImports(t, ctx, repo, 200)
+	if remainingSteps < 1 {
+		t.Fatal("expected at least one remaining batch to complete 105 rows")
 	}
 	finished, err := repo.RecordImport(ctx, admin, project.ID, batchSess.ID)
 	must(t, err)
 	if finished.Status != store.RecordImportStatusSucceeded || finished.CreatedRows != 105 {
-		t.Fatalf("expected 105 created and succeeded after batch 2, got %+v", finished)
+		t.Fatalf("expected 105 created and succeeded after draining remaining batches, got %+v", finished)
 	}
-	worked3, err := repo.RunNextRecordImport(ctx)
+	workedAfter, err := repo.RunNextRecordImport(ctx)
 	must(t, err)
-	if worked3 {
+	if workedAfter {
 		t.Fatal("expected no remaining work after completion")
 	}
 	var distinctCreated int
@@ -494,16 +494,24 @@ func TestRecordImportExecutionStalePreviewCancelIdempotencyAndConcurrencyOnPostg
 	})
 	assertImportErrorCode(t, err, http.StatusConflict, "record_import_concurrency_limit")
 
-	// Run 1 batch (100 rows created), then cancel -> remaining 5 skipped, 100 preserved.
+	// Run 1 batch (bounded by 100-row / 200ms dual cap), then cancel -> created rows preserved, remainder skipped.
 	worked, err := repo.RunNextRecordImport(ctx)
 	must(t, err)
 	if !worked {
 		t.Fatal("expected batch 1 to execute")
 	}
+	midCancel, err := repo.RecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
+	must(t, err)
+	if midCancel.Status != store.RecordImportStatusRunning || midCancel.CreatedRows < 1 || midCancel.CreatedRows > 100 {
+		t.Fatalf("expected 1..100 created and running before cancel, got %+v", midCancel)
+	}
 	canceled, err := repo.CancelRecordImport(ctx, admin, projects[0].ID, cancelSess.ID)
 	must(t, err)
-	if canceled.Status != store.RecordImportStatusCanceled || canceled.CreatedRows != 100 || canceled.SkippedRows != 5 || canceled.CanceledAt == nil {
-		t.Fatalf("unexpected canceled session: %+v", canceled)
+	if canceled.Status != store.RecordImportStatusCanceled ||
+		canceled.CreatedRows != midCancel.CreatedRows ||
+		canceled.SkippedRows != 105-midCancel.CreatedRows ||
+		canceled.CanceledAt == nil {
+		t.Fatalf("unexpected canceled session: %+v (before cancel created=%d)", canceled, midCancel.CreatedRows)
 	}
 	// Further worker ticks must not process canceled session.
 	workedAfterCancel, err := repo.RunNextRecordImport(ctx)
@@ -717,5 +725,127 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 	must(t, err)
 	if appDone2.Status != store.RecordImportStatusFailed || appDone2.CreatedRows != 0 {
 		t.Fatalf("expected revoked app import to fail with 0 created, got %+v", appDone2)
+	}
+}
+
+// TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres verifies
+// the batch lock-hold time budget deterministically without relying on real
+// wall-clock durations or sleep: injecting a zero time budget must process
+// exactly one row per batch while preserving forward #rowNumber parent-before-
+// child ordering, failure/skip handling, exact intermediate counts, and zero
+// duplicate creations.
+func TestRecordImportExecutionTimeBudgetResumesOneRowPerBatchOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.CreateSpace(ctx, admin, "导入时间预算空间")
+	must(t, err)
+	draft := sampleProjectDefinition()
+	draft.Revision = 1
+	draft.Relations = append(draft.Relations, store.Relation{
+		ID:           "bug_hierarchy_budget",
+		Name:         "子缺陷",
+		ReverseName:  "父缺陷",
+		SourceTypeID: "bug",
+		TargetTypeID: "bug",
+		Hierarchy:    true,
+	})
+	draft, err = saveDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft)
+	must(t, err)
+	release, err := publishDefinitionFixtureDraft(ctx, repo, admin, space.ID, draft.Revision)
+	must(t, err)
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
+		Name:    "导入时间预算项目",
+		SpaceID: space.ID,
+	}, release.Revision)
+	must(t, err)
+
+	// 5 data rows:
+	//   row 3: child referencing forward parent #5
+	//   row 4: grandchild referencing #3
+	//   row 5: root parent (must be created first)
+	//   row 6: invalid row (missing title with non-empty priority -> failed)
+	//   row 7: independent valid row
+	csvBody := strings.Join([]string{
+		"__title,__parent,priority",
+		"名称,父工作项,优先级",
+		"一级子项,#5,normal",
+		"二级孙项,#3,normal",
+		"顶层父项,,urgent",
+		",,urgent",
+		"独立工作项,,normal",
+	}, "\n") + "\n"
+
+	sess, err := repo.CreateRecordImport(ctx, admin, project.ID, store.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "budget-zero.csv",
+		Content:  strings.NewReader(csvBody),
+	})
+	must(t, err)
+	prev, err := repo.PreviewRecordImport(ctx, admin, project.ID, sess.ID)
+	must(t, err)
+	if prev.TotalRows != 5 || prev.CreatableRows != 4 || prev.ErrorRows != 1 {
+		t.Fatalf("unexpected preview counts: %+v", prev)
+	}
+	_, err = repo.ApplyRecordImport(ctx, admin, project.ID, sess.ID, store.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "apply-budget-zero",
+	})
+	must(t, err)
+
+	// With timeBudget = 0 and batchSize = 100, each call must process EXACTLY 1 row.
+	for step := 1; step <= 5; step++ {
+		worked, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
+		must(t, err)
+		if !worked {
+			t.Fatalf("step %d: expected worker to process 1 row", step)
+		}
+		cur, err := repo.RecordImport(ctx, admin, project.ID, sess.ID)
+		must(t, err)
+		processed := cur.CreatedRows + cur.FailedRows + cur.SkippedRows
+		if processed != step {
+			t.Fatalf("step %d: expected exactly %d processed row(s), got %d (created=%d failed=%d skipped=%d status=%s)",
+				step, step, processed, cur.CreatedRows, cur.FailedRows, cur.SkippedRows, cur.Status)
+		}
+		if step < 5 {
+			if cur.Status != store.RecordImportStatusRunning || cur.FinishedAt != nil {
+				t.Fatalf("step %d: expected running before final row, got status=%s finishedAt=%v", step, cur.Status, cur.FinishedAt)
+			}
+		} else {
+			if cur.Status != store.RecordImportStatusPartiallySucceeded ||
+				cur.CreatedRows != 4 || cur.FailedRows != 1 || cur.SkippedRows != 0 || cur.FinishedAt == nil {
+				t.Fatalf("step %d: unexpected final session: %+v", step, cur)
+			}
+		}
+	}
+
+	// No more work remains.
+	workedAfter, err := repo.RunNextRecordImportWithBudgetForTest(ctx, 100, 0)
+	must(t, err)
+	if workedAfter {
+		t.Fatal("expected no remaining work after 5 one-row batches")
+	}
+
+	// Verify parent-before-child ordering and zero duplicate created records.
+	var distinctCreated int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT created_record_id) FROM record_import_rows
+		WHERE import_id = $1::uuid AND execution_status = 'created'`, sess.ID).Scan(&distinctCreated))
+	if distinctCreated != 4 {
+		t.Fatalf("expected 4 distinct created records, got %d", distinctCreated)
+	}
+	var rootID, childID, grandID string
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id=$1::uuid AND row_number=5`, sess.ID).Scan(&rootID))
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id=$1::uuid AND row_number=3`, sess.ID).Scan(&childID))
+	must(t, db.QueryRowContext(ctx, `SELECT created_record_id::text FROM record_import_rows WHERE import_id=$1::uuid AND row_number=4`, sess.ID).Scan(&grandID))
+	var linkCount int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM record_links
+		WHERE tenant_id=$1 AND project_id=$2 AND relation_id='bug_hierarchy_budget'
+			AND ((source_id=$3::uuid AND target_id=$4::uuid) OR (source_id=$4::uuid AND target_id=$5::uuid))`,
+		admin.TenantID, project.ID, rootID, childID, grandID).Scan(&linkCount))
+	if linkCount != 2 {
+		t.Fatalf("expected 2 hierarchy links (root->child->grandchild), got %d", linkCount)
 	}
 }

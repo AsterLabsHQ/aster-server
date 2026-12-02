@@ -20,6 +20,7 @@ import (
 
 const (
 	recordImportExecuteBatchSize   = 100
+	recordImportBatchTimeBudget    = 200 * time.Millisecond
 	maxRecordImportAttempts        = 10
 	maxConcurrentImportsPerProject = 1
 	maxConcurrentImportsPerTenant  = 3
@@ -401,10 +402,10 @@ func applyImportRowOutcomes(ctx context.Context, tx *sql.Tx, tenantID, projectID
 }
 
 func (s *Store) RunNextRecordImport(ctx context.Context) (bool, error) {
-	return s.runNextRecordImportWithBatchSize(ctx, recordImportExecuteBatchSize)
+	return s.runNextRecordImportWithLimits(ctx, recordImportExecuteBatchSize, recordImportBatchTimeBudget)
 }
 
-func (s *Store) runNextRecordImportWithBatchSize(ctx context.Context, batchSize int) (bool, error) {
+func (s *Store) runNextRecordImportWithLimits(ctx context.Context, batchSize int, timeBudget time.Duration) (bool, error) {
 	if batchSize <= 0 {
 		batchSize = recordImportExecuteBatchSize
 	}
@@ -460,8 +461,8 @@ func (s *Store) runNextRecordImportWithBatchSize(ctx context.Context, batchSize 
 	}
 	dateRuleProjects := slices.Sorted(maps.Keys(dateRuleProjectSet))
 
-	// Step 3: Execute one atomic batch transaction (up to batchSize rows).
-	worked, batchErr := s.executeRecordImportBatch(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, dateRulePlans, batchSize)
+	// Step 3: Execute one atomic batch transaction (up to batchSize rows or timeBudget).
+	worked, batchErr := s.executeRecordImportBatch(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, dateRulePlans, batchSize, timeBudget)
 	if batchErr != nil {
 		return s.handleRecordImportBatchError(ctx, tenantID, projectID, importID, batchErr)
 	}
@@ -590,7 +591,8 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 }
 
 func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, sessionRow recordImportSessionRow,
-	peerTargets map[string]bool, dateRuleProjects []string, dateRulePlans map[int]createRecordDateRulePlan, batchSize int,
+	peerTargets map[string]bool, dateRuleProjects []string, dateRulePlans map[int]createRecordDateRulePlan,
+	batchSize int, timeBudget time.Duration,
 ) (bool, error) {
 	projectID := sessionRow.session.ProjectID
 	importID := sessionRow.session.ID
@@ -598,7 +600,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 
 	// Build a temporary actor for project locking; inside the transaction we
 	// re-bind recordImportApp.tx to the active write tx before any app scope check.
-	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
+	err := s.writeRecordImportBatchProjects(ctx, tenantID, sessionRow, peerTargets, dateRuleProjects, func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool, lockAcquiredAt time.Time) error {
 		lockedRow, err := lockRecordImportSessionSkipLocked(ctx, tx, tenantID, projectID, importID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -664,7 +666,12 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 		outcomes := make([]importRowOutcome, 0, len(batch))
 		var createdDelta, failedDelta, skippedDelta int
 
-		for _, item := range batch {
+		for i, item := range batch {
+			// Enforce the lock-hold time budget while always processing at least
+			// one row per batch to guarantee forward progress.
+			if i > 0 && time.Since(lockAcquiredAt) >= timeBudget {
+				break
+			}
 			// Case 1: #rowNumber parent failed or was skipped -> skip child with reason.
 			if item.parentRowNumber.Valid && item.parentExecStatus != "created" {
 				outcomes = append(outcomes, importRowOutcome{
@@ -817,7 +824,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 
 func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID string, row recordImportSessionRow,
 	targets map[string]bool, dateRuleProjects []string,
-	fn func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error,
+	fn func(tx *sql.Tx, actor Principal, configRevision int64, targetsLocked, dateRuleProjectsLocked bool, lockAcquiredAt time.Time) error,
 ) error {
 	projectID := row.session.ProjectID
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -831,6 +838,7 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 		return err
 	}
 
+	var lockAcquiredAt time.Time
 	targetsLocked, dateRulesLocked := true, true
 	if len(targets) > 0 || len(dateRuleProjects) > 0 {
 		projects, identity, member := crossSpaceAccessibleProjects(actor)
@@ -853,6 +861,7 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 		if err != nil {
 			return err
 		}
+		lockAcquiredAt = time.Now()
 		for peer := range targets {
 			targetsLocked = targetsLocked && slices.Contains(locked, peer)
 		}
@@ -865,10 +874,13 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 	if err != nil {
 		return err
 	}
+	if lockAcquiredAt.IsZero() {
+		lockAcquiredAt = time.Now()
+	}
 	if revision == 0 {
 		return conflict("project_unpublished", "项目配置尚未发布")
 	}
-	if err := fn(tx, actor, revision, targetsLocked, dateRulesLocked); err != nil {
+	if err := fn(tx, actor, revision, targetsLocked, dateRulesLocked, lockAcquiredAt); err != nil {
 		return err
 	}
 	return tx.Commit()
