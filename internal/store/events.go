@@ -31,9 +31,6 @@ func principalEventActor(principal Principal) eventActor {
 	if principal.crossSpaceSync != nil {
 		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
 	}
-	if principal.workItemTypeReuseID != "" {
-		return eventActor{Kind: "system", WorkItemTypeReuseID: principal.workItemTypeReuseID}
-	}
 	if principal.crossProjectNodeStart || principal.deliverableAutomaticNode {
 		return eventActor{Kind: "system"}
 	}
@@ -116,9 +113,13 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 			requestID = identity.runID
 		}
 	}
+	actor, requestID, err := projectEventAttribution(ctx, tx, principal, projectID, eventType, resource, requestID)
+	if err != nil {
+		return err
+	}
 	event := eventEnvelope{
 		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
-		TenantID: principal.TenantID, ProjectID: projectID, Actor: principalEventActor(principal), Resource: resource, Data: data,
+		TenantID: principal.TenantID, ProjectID: projectID, Actor: actor, Resource: resource, Data: data,
 	}
 	details, err := json.Marshal(data)
 	if err != nil {

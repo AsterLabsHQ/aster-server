@@ -58,7 +58,8 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_type_reuse`); err != nil {
 		return false, err
 	}
-	actor := Principal{TenantID: tenant, MemberID: item.creator, RequestID: "work-item-type-reuse:" + id, workItemTypeReuseID: id}
+	actor := Principal{TenantID: tenant, MemberID: item.creator}
+	ctx = withWorkItemTypeReuseAudit(ctx, tx, actor, project, id)
 	current, _, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
 	next := item
 	if authorityErr == nil {
