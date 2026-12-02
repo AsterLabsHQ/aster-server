@@ -20296,7 +20296,7 @@ components:
           description: Present when running a saved metric chart.
         permissionFiltered:
           type: boolean
-          description: Present when the reader's permissions may narrow the result. Reports the applied access scope.
+          description: True for public snapshots. Live responses report limited row access in the caller-visible source set or an application querying a panorama.
         buckets:
           type: array
           maxItems: 200
@@ -20370,7 +20370,7 @@ components:
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
-          description: Present when the reader's permissions may narrow the drilldown. Reports the applied access scope.
+          description: Present and true for an application querying a panorama or when the reader has limited row access to a visible source.
         nextCursor: { type: string, maxLength: 4096 }
         items:
           type: array
@@ -20824,7 +20824,7 @@ components:
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
-          description: Present when reader permissions can narrow the set of related work items.
+          description: True for public snapshots and live reads by callers without project administrator access. Counts include only readable related work items.
         buckets: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/PanoramaMetricBucket' } }
         pivot: { $ref: '#/components/schemas/MetricChartPivotResult' }
         snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
@@ -20854,7 +20854,7 @@ components:
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
-          description: Present when reader permissions can narrow the drilldown.
+          description: Present and true when the reader lacks project administrator access. Items include only readable related work items.
         items:
           type: array
           maxItems: 100

@@ -409,7 +409,7 @@ func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	if err := validateMetricPlanApplicationAccess(plan, actor); err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	plan.permissionFiltered = actor.IsApplication() || len(sources) != len(view.Sources) || slices.ContainsFunc(sources, func(source panoramaQuerySource) bool {
+	plan.permissionFiltered = actor.IsApplication() || slices.ContainsFunc(sources, func(source panoramaQuerySource) bool {
 		return !source.access.admin
 	})
 	return plan, nil

@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -101,7 +102,6 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	for _, link := range []store.Link{
 		{RelationID: "children-open", SourceID: anchor.ID, TargetID: childOne.ID},
 		{RelationID: "children-open", SourceID: anchor.ID, TargetID: childTwo.ID},
-		{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID},
 		{RelationID: "deeper-child", SourceID: childOne.ID, TargetID: grandchild.ID},
 		{RelationID: "points-to", SourceID: anchor.ID, TargetID: linked.ID},
 		{RelationID: "points-back", SourceID: reversed.ID, TargetID: anchor.ID},
@@ -190,6 +190,18 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		return continuation
 	}
 	childrenPage := verify(reader, "children", childOne.ID, childTwo.ID)
+	beforeHiddenChild, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
+	must(t, err)
+	_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "children-sealed", SourceID: anchor.ID, TargetID: hiddenChild.ID})
+	must(t, err)
+	afterHiddenChild, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, anchor.ID, adminCharts["children"].ID)
+	must(t, err)
+	if !reflect.DeepEqual(beforeHiddenChild, afterHiddenChild) {
+		t.Fatalf("an unreadable child changed the detail metric: before %+v, after %+v", beforeHiddenChild, afterHiddenChild)
+	}
+	if after := verify(reader, "children", childOne.ID, childTwo.ID); !reflect.DeepEqual(childrenPage, after) {
+		t.Fatal("an unreadable child changed the detail metric continuation")
+	}
 	verify(admin, "children", childOne.ID, childTwo.ID, hiddenChild.ID)
 	verify(app, "children", childOne.ID, childTwo.ID)
 	verify(app, "linked", linked.ID)

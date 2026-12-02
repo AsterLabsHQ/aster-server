@@ -274,7 +274,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 		return panoramaMetricPlan{}, MetricChartDisplay{}, err
 	}
 	plan.detailMetricScope, plan.sourceState = &scope, recordQueryChecksum(encoded)
-	plan.permissionFiltered = !detail.access.admin || len(sources) != len(allowedTypes)
+	plan.permissionFiltered = !detail.access.admin
 	return plan, display, nil
 }
 
