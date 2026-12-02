@@ -46,6 +46,13 @@ func loadPanoramaSourceCatalogForPrincipal(ctx context.Context, tx *sql.Tx, acto
 		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
 			return nil, err
 		}
+		if read := metricDigestChartReadFrom(ctx); read != nil {
+			for _, projectID := range projectIDs {
+				if err := read.requireProject(tx, actor, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
+					return nil, err
+				}
+			}
+		}
 		role, grant, visibility = `'application'::text`, `
 			JOIN application_project_grants grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.installation_id)=
 			(p.tenant_id,p.id,$6)`, `cardinality(t.read_group_ids)=0`

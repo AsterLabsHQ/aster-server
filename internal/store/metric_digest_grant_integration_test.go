@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"ones.local/backend/internal/authz"
 )
 
 func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.T) {
@@ -73,9 +75,55 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 			t.Fatal("expected the due metric digest")
 		}
 	}
-	loadPrincipal := func(tx *sql.Tx) (Principal, error) {
-		return loadMetricDigestChannelPrincipal(ctx, tx, admin.TenantID, DemoProjectID, homeSpaceID, installationID, admin.MemberID, authorizationID)
+	loadAuthority := func(tx *sql.Tx) (metricDigestChannelAuthority, error) {
+		return loadMetricDigestChannelAuthority(ctx, tx, admin.TenantID, DemoProjectID, homeSpaceID,
+			installationID, admin.MemberID, authorizationID, refs)
 	}
+	t.Run("proof cannot move to another transaction, project, board, or chart", func(t *testing.T) {
+		tx, err := db.BeginTx(ctx, nil)
+		ok(err)
+		defer tx.Rollback()
+		other, err := db.BeginTx(ctx, nil)
+		ok(err)
+		defer other.Rollback()
+		authority, err := loadMetricDigestChannelAuthority(ctx, tx, admin.TenantID, DemoProjectID, homeSpaceID,
+			installationID, admin.MemberID, authorizationID, refs[:1])
+		ok(err)
+		read := &metricDigestChartRead{installation: authority.installation, spaceID: homeSpaceID, ref: refs[0], projects: []string{DemoProjectID}}
+		readContext := context.WithValue(ctx, metricDigestChartReadKey{}, read)
+		actor := authority.installation.principal()
+		ok(appInstallationAccess(readContext, tx, actor, ApplicationScopeWorkItemsRead, false))
+		_, err = applicationProjectRevision(readContext, tx, actor, DemoProjectID, ApplicationScopeWorkItemsRead, false)
+		ok(err)
+		assertCode := func(err error, want string) {
+			t.Helper()
+			if got := automationDomainCode(err); got != want {
+				t.Fatalf("authority error = %q (%v), want %q", got, err, want)
+			}
+		}
+		assertCode(appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false), "invalid_token")
+		assertCode(appInstallationAccess(readContext, other, actor, ApplicationScopeWorkItemsRead, false), "automation_authority_unavailable")
+		assertCode(appInstallationAccess(readContext, tx, actor, ApplicationScopeWorkItemsRead, true), "automation_authority_unavailable")
+		assertCode(appInstallationAccess(readContext, tx, actor, ApplicationScopeWorkItemsWrite, false), "automation_authority_unavailable")
+		assertCode(appInstallationAccess(readContext, tx, admin, ApplicationScopeWorkItemsRead, false), "automation_authority_unavailable")
+		withToken := actor
+		withToken.appTokenDigest[0] = 1
+		assertCode(appInstallationAccess(readContext, tx, withToken, ApplicationScopeWorkItemsRead, false), "automation_authority_unavailable")
+		_, err = applicationProjectRevision(readContext, tx, actor, source.ID, ApplicationScopeWorkItemsRead, false)
+		assertCode(err, "project_not_found")
+		_, err = read.findSpaceBoard(readContext, tx, actor, refs[0].ViewID, homeSpaceID)
+		assertCode(err, "metric_board_not_found")
+		_, err = authority.publisher.resolveChart(ctx, other, refs[0])
+		assertCode(err, "automation_authority_unavailable")
+		_, err = authority.readChart(ctx, tx, refs[1])
+		assertCode(err, "automation_authority_unavailable")
+		chart, err := authority.publisher.resolveChart(ctx, tx, refs[0])
+		ok(err)
+		audience, err := authz.NewProjectPublicAudience(admin.TenantID, []string{source.ID})
+		ok(err)
+		_, err = readPublicMetricDigestChart(ctx, tx, admin.TenantID, chart, audience)
+		assertCode(err, "metric_snapshot_requires_public_query")
+	})
 	beginBeforeRevocation := func(projectID string) *sql.Tx {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
@@ -108,18 +156,18 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(publisherStale.QueryRowContext(ctx, `SELECT role FROM project_members
 		WHERE (tenant_id,project_id,member_id)=($1,$2,$3)`, publisher.TenantID, source.ID, publisher.MemberID).Scan(&priorRole))
 	ok(repo.RemoveProjectMember(ctx, admin, source.ID, publisher.MemberID))
-	stalePublisherActor, err := loadMetricDigestChannelPrincipal(ctx, publisherStale, admin.TenantID, DemoProjectID, homeSpaceID,
-		installationID, publisher.MemberID, authorizationID)
+	stalePublisherAuthority, err := loadMetricDigestChannelAuthority(ctx, publisherStale, admin.TenantID, DemoProjectID, homeSpaceID,
+		installationID, publisher.MemberID, authorizationID, refs[1:])
 	ok(err)
-	_, err = renderMetricDigest(ctx, publisherStale, stalePublisherActor, "摘要", refs[1:], firstSlot, "")
+	_, err = stalePublisherAuthority.readChart(ctx, publisherStale, refs[1])
 	assertSerializationRetry(err)
 	ok(publisherStale.Rollback())
 
 	queue(firstSlot)
 	sourceStale := beginBeforeRevocation(source.ID)
-	actor, err := loadPrincipal(sourceStale)
+	authority, err := loadAuthority(sourceStale)
 	ok(err)
-	_, err = renderMetricDigest(ctx, sourceStale, actor, "摘要", refs, firstSlot, "")
+	_, err = authority.readChart(ctx, sourceStale, refs[1])
 	assertSerializationRetry(err)
 	ok(sourceStale.Rollback())
 
@@ -143,7 +191,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		t.Fatal("the second occurrence did not get its own delivery lease")
 	}
 	homeStale := beginBeforeRevocation(DemoProjectID)
-	_, err = loadPrincipal(homeStale)
+	_, err = loadAuthority(homeStale)
 	assertSerializationRetry(err)
 	ok(homeStale.Rollback())
 	dispatch, err = repo.prepareNotificationChannelDelivery(ctx, homeJob)

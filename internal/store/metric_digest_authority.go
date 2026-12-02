@@ -4,39 +4,98 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+
+	"ones.local/backend/internal/authz"
 )
 
-type metricDigestAuthority struct {
-	tx             *sql.Tx
-	tenantID       string
-	spaceID        string
-	appID          string
-	installationID string
-	publisherID    string
+type metricDigestInstallationProof struct {
+	tx      *sql.Tx
+	subject authz.Subject
 }
 
-// The channel's automation rule has a live editor grant in its owning project.
-// Chart reads additionally resolve all source projects with ordinary installation grants.
-func loadMetricDigestChannelPrincipal(ctx context.Context, tx *sql.Tx, tenantID, projectID, spaceID, installationID, publisherID string,
-	authorizationID int64,
-) (Principal, error) {
+type metricDigestPublisherProof struct {
+	tx      *sql.Tx
+	subject authz.Subject
+}
+
+type metricDigestChannelAuthority struct {
+	installation metricDigestInstallationProof
+	publisher    metricDigestPublisherProof
+	projectID    string
+	spaceID      string
+	charts       []MetricChartRef
+}
+
+type metricDigestChartRead struct {
+	installation metricDigestInstallationProof
+	spaceID      string
+	ref          MetricChartRef
+	projects     []string
+}
+
+type metricDigestChartReadKey struct{}
+
+func metricDigestChartReadFrom(ctx context.Context) *metricDigestChartRead {
+	read, _ := ctx.Value(metricDigestChartReadKey{}).(*metricDigestChartRead)
+	return read
+}
+
+// The worker mints both proofs from a leased delivery and its saved rule revision.
+// The installation and source grants are independently checked for every chart.
+func loadMetricDigestChannelAuthority(ctx context.Context, tx *sql.Tx, tenantID, projectID, spaceID, installationID, publisherID string,
+	authorizationID int64, charts []MetricChartRef,
+) (metricDigestChannelAuthority, error) {
+	if tx == nil || projectID == "" || spaceID == "" || authorizationID <= 0 {
+		return metricDigestChannelAuthority{}, automationAuthorityUnavailable()
+	}
 	grant, err := readAutomationGrant(ctx, tx, tenantID, projectID, installationID, authorizationID, true)
 	if err != nil {
-		return Principal{}, err
+		return metricDigestChannelAuthority{}, err
 	}
-	actor := Principal{TenantID: tenantID, AppID: grant.appID, InstallationID: installationID, metricDigest: &metricDigestAuthority{
-		tx: tx, tenantID: tenantID, spaceID: spaceID, appID: grant.appID, installationID: installationID, publisherID: publisherID,
-	}}
-	if err := lockMetricDigestProjectGrants(ctx, tx, actor, []string{projectID}); err != nil {
-		return Principal{}, err
+	installation, err := authz.NewInstallationSubject(tenantID, grant.appID, installationID)
+	if err != nil {
+		return metricDigestChannelAuthority{}, automationAuthorityUnavailable()
 	}
-	return actor, nil
+	publisher, err := authz.NewMemberSubject(tenantID, publisherID)
+	if err != nil {
+		return metricDigestChannelAuthority{}, automationAuthorityUnavailable()
+	}
+	if err := lockMetricDigestProjectGrants(ctx, tx, installation, []string{projectID}); err != nil {
+		return metricDigestChannelAuthority{}, err
+	}
+	return metricDigestChannelAuthority{
+		installation: metricDigestInstallationProof{tx: tx, subject: installation},
+		publisher:    metricDigestPublisherProof{tx: tx, subject: publisher},
+		projectID:    projectID, spaceID: spaceID, charts: slices.Clone(charts),
+	}, nil
+}
+
+func (authority metricDigestChannelAuthority) matches(tx *sql.Tx, tenantID, projectID, spaceID string) bool {
+	return tx != nil && authority.installation.tx == tx && authority.publisher.tx == tx &&
+		authority.installation.subject.Kind() == authz.Installation && authority.publisher.subject.Kind() == authz.Member &&
+		authority.installation.subject.TenantID() == tenantID && authority.publisher.subject.TenantID() == tenantID &&
+		authority.projectID == projectID && authority.spaceID == spaceID
+}
+
+func (proof metricDigestPublisherProof) resolveChart(ctx context.Context, tx *sql.Tx, ref MetricChartRef) (metricSnapshotChart, error) {
+	if tx == nil || proof.tx != tx || proof.subject.Kind() != authz.Member {
+		return metricSnapshotChart{}, automationAuthorityUnavailable()
+	}
+	member := Principal{TenantID: proof.subject.TenantID(), MemberID: proof.subject.MemberID()}
+	return resolveMetricDigestPublisherChart(ctx, tx, member, ref)
+}
+
+func (proof metricDigestInstallationProof) principal() Principal {
+	return Principal{
+		TenantID: proof.subject.TenantID(), AppID: proof.subject.ApplicationID(), InstallationID: proof.subject.InstallationID(),
+	}
 }
 
 // The installation lock serializes grant writers. Lock the actual grant rows
 // as well so repeatable read detects a revoke that committed while we waited
 // for the installation, even when the installation row itself did not change.
-func lockMetricDigestProjectGrants(ctx context.Context, tx *sql.Tx, actor Principal, projects []string) error {
+func lockMetricDigestProjectGrants(ctx context.Context, tx *sql.Tx, subject authz.Subject, projects []string) error {
 	if len(projects) == 0 {
 		return nil
 	}
@@ -45,7 +104,7 @@ func lockMetricDigestProjectGrants(ctx context.Context, tx *sql.Tx, actor Princi
 		SELECT g.project_id FROM application_project_grants g
 		WHERE (g.tenant_id,g.installation_id)=($1,$2) AND g.project_id=ANY($3::text[])
 		ORDER BY g.project_id COLLATE "C" FOR SHARE OF g
-	) locked_grants`, actor.TenantID, actor.InstallationID, projects).Scan(&count)
+	) locked_grants`, subject.TenantID(), subject.InstallationID(), projects).Scan(&count)
 	if err != nil {
 		return err
 	}
@@ -55,7 +114,7 @@ func lockMetricDigestProjectGrants(ctx context.Context, tx *sql.Tx, actor Princi
 	return nil
 }
 
-func lockMetricDigestPublisherMemberships(ctx context.Context, tx *sql.Tx, publisher Principal, projects []string) error {
+func lockMetricDigestPublisherMemberships(ctx context.Context, tx *sql.Tx, publisher authz.Subject, projects []string) error {
 	if len(projects) == 0 {
 		return nil
 	}
@@ -64,7 +123,7 @@ func lockMetricDigestPublisherMemberships(ctx context.Context, tx *sql.Tx, publi
 		SELECT m.project_id FROM project_members m
 		WHERE (m.tenant_id,m.member_id)=($1,$2) AND m.project_id=ANY($3::text[])
 		ORDER BY m.project_id COLLATE "C" FOR SHARE OF m
-	) locked_memberships`, publisher.TenantID, publisher.MemberID, projects).Scan(&count)
+	) locked_memberships`, publisher.TenantID(), publisher.MemberID(), projects).Scan(&count)
 	if err != nil {
 		return err
 	}
@@ -74,17 +133,31 @@ func lockMetricDigestPublisherMemberships(ctx context.Context, tx *sql.Tx, publi
 	return nil
 }
 
-func metricDigestApplicationAccess(ctx context.Context, tx *sql.Tx, actor Principal, scope string, lock bool) error {
-	authority := actor.metricDigest
-	if lock || scope != ApplicationScopeWorkItemsRead || authority.tx != tx || actor.TenantID != authority.tenantID ||
-		actor.AppID != authority.appID || actor.InstallationID != authority.installationID || actor.MemberID != "" || automationExecutionForActor(ctx, actor) != nil {
+func (read *metricDigestChartRead) requireInstallation(tx *sql.Tx, actor Principal, scope string, lock bool) error {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil || tx == nil || read.installation.tx != tx || subject.Kind() != authz.Installation ||
+		subject != read.installation.subject || actor.appTokenDigest != [32]byte{} ||
+		lock || scope != ApplicationScopeWorkItemsRead {
 		return automationAuthorityUnavailable()
 	}
 	return nil
 }
 
-func findMetricDigestSpaceBoard(ctx context.Context, tx *sql.Tx, actor Principal, boardID, spaceID string) (MetricBoard, error) {
-	if actor.metricDigest.spaceID != spaceID {
+func (read *metricDigestChartRead) requireProject(tx *sql.Tx, actor Principal, projectID, scope string, write bool) error {
+	if err := read.requireInstallation(tx, actor, scope, write); err != nil {
+		return err
+	}
+	if !slices.Contains(read.projects, projectID) {
+		return missing("project_not_found", "项目不存在或无法访问")
+	}
+	return nil
+}
+
+func (read *metricDigestChartRead) findSpaceBoard(ctx context.Context, tx *sql.Tx, actor Principal, boardID, spaceID string) (MetricBoard, error) {
+	if err := read.requireInstallation(tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+		return MetricBoard{}, err
+	}
+	if read.ref.Kind != metricChartBoardOwner || read.ref.BoardID != boardID || read.spaceID != spaceID {
 		return MetricBoard{}, metricBoardMissing()
 	}
 	board, err := scanMetricBoard(tx.QueryRowContext(ctx, `SELECT b.id,b.space_id,''::text,b.name,b.filters,b.revision,b.access_mode,
@@ -124,12 +197,17 @@ func requireMetricDigestChartOwnerRead(ctx context.Context, tx *sql.Tx, actor Pr
 // Publishing to a channel requires the author to be able to read the entire
 // declared scope, as well as an installation that can read the public subset.
 func requireMetricDigestPublisherChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) error {
+	_, err := resolveMetricDigestPublisherChart(ctx, tx, actor, ref)
+	return err
+}
+
+func resolveMetricDigestPublisherChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (metricSnapshotChart, error) {
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return err
+		return metricSnapshotChart{}, err
 	}
 	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, ref, false)
 	if err != nil {
-		return err
+		return metricSnapshotChart{}, err
 	}
-	return chart.sourceError
+	return chart, chart.sourceError
 }

@@ -19,6 +19,11 @@ func projectRevisionForScope(ctx context.Context, tx *sql.Tx, actor Principal, p
 }
 
 func applicationProjectRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID, scope string, write bool) (int64, error) {
+	if read := metricDigestChartReadFrom(ctx); read != nil {
+		if err := read.requireProject(tx, actor, projectID, scope, write); err != nil {
+			return 0, err
+		}
+	}
 	if execution := automationExecutionForActor(ctx, actor); execution != nil {
 		// Only the worker's action command can perform a mutation.
 		if write {

@@ -283,7 +283,7 @@ type notificationChannelDeliveryData struct {
 	raw          []byte
 	title        string
 	scheduledFor sql.NullTime
-	principal    Principal
+	digest       metricDigestChannelAuthority
 }
 
 func loadNotificationDeliveryAuthority(ctx context.Context, tx *sql.Tx, job notificationChannelDeliveryLease) (notificationChannelDeliveryData, bool, error) {
@@ -303,7 +303,12 @@ func loadNotificationDeliveryAuthority(ctx context.Context, tx *sql.Tx, job noti
 		return data, false, err
 	}
 	if job.originKind == metricDigestNotificationKind {
-		data.principal, err = loadMetricDigestChannelPrincipal(ctx, tx, job.tenantID, job.projectID, job.spaceID, installationID, publisherID, authorizationID)
+		var action AutomationAction
+		if err := json.Unmarshal(data.raw, &action); err != nil {
+			return data, false, err
+		}
+		data.digest, err = loadMetricDigestChannelAuthority(ctx, tx, job.tenantID, job.projectID, job.spaceID,
+			installationID, publisherID, authorizationID, action.Charts)
 	} else {
 		_, err = readAutomationGrant(ctx, tx, job.tenantID, job.projectID, installationID, authorizationID, true)
 	}
@@ -317,12 +322,13 @@ func (s *Store) renderNotificationChannelDelivery(ctx context.Context, tx *sql.T
 	data notificationChannelDeliveryData,
 ) (NotificationContent, error) {
 	if job.originKind == metricDigestNotificationKind {
-		var action AutomationAction
-		if err := json.Unmarshal(data.raw, &action); err != nil {
-			return NotificationContent{}, err
+		if !data.digest.matches(tx, job.tenantID, job.projectID, job.spaceID) {
+			return NotificationContent{}, automationAuthorityUnavailable()
 		}
-		return renderMetricDigest(ctx, tx, data.principal, data.title, action.Charts, data.scheduledFor.Time,
-			notificationMetricDigestBaseURL(s.channels.workItemURL))
+		return renderMetricDigest(data.title, data.digest.charts, data.scheduledFor.Time,
+			notificationMetricDigestBaseURL(s.channels.workItemURL), func(ref MetricChartRef) (savedMetricChartData, error) {
+				return data.digest.readChart(ctx, tx, ref)
+			})
 	}
 	var template NotificationTemplate
 	if err := json.Unmarshal(data.raw, &template); err != nil {

@@ -30,16 +30,20 @@ type MetricDigestChart struct {
 	Snapshot  *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
 }
 
-func renderMetricDigest(ctx context.Context, tx *sql.Tx, actor Principal, title string, refs []MetricChartRef,
+func renderMemberMetricDigest(ctx context.Context, tx *sql.Tx, actor Principal, title string, refs []MetricChartRef,
 	scheduledFor time.Time, baseURL string,
 ) (NotificationContent, error) {
-	read := readSavedMetricChartData
-	if actor.metricDigest != nil {
-		read = readPublicSavedMetricChartData
-	}
+	return renderMetricDigest(title, refs, scheduledFor, baseURL, func(ref MetricChartRef) (savedMetricChartData, error) {
+		return readSavedMetricChartData(ctx, tx, actor, ref)
+	})
+}
+
+func renderMetricDigest(title string, refs []MetricChartRef, scheduledFor time.Time, baseURL string,
+	read func(MetricChartRef) (savedMetricChartData, error),
+) (NotificationContent, error) {
 	digest := &MetricDigestContent{ScheduledFor: scheduledFor.UTC(), Charts: make([]MetricDigestChart, 0, len(refs))}
 	for _, ref := range refs {
-		values, err := read(ctx, tx, actor, ref)
+		values, err := read(ref)
 		if err != nil {
 			var domain *Error
 			if !errors.As(err, &domain) {

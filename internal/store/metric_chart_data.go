@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+
+	"ones.local/backend/internal/authz"
 )
 
 type savedMetricChartData struct {
@@ -58,31 +60,67 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, actor Principal, 
 	}
 }
 
-func readPublicSavedMetricChartData(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (savedMetricChartData, error) {
-	publisher := Principal{TenantID: actor.TenantID, MemberID: actor.metricDigest.publisherID}
-	if err := requireMetricDigestPublisherChart(ctx, tx, publisher, ref); err != nil {
+func (authority metricDigestChannelAuthority) readChart(ctx context.Context, tx *sql.Tx, ref MetricChartRef) (savedMetricChartData, error) {
+	actor := authority.installation.principal()
+	if !authority.matches(tx, actor.TenantID, authority.projectID, authority.spaceID) || !slices.Contains(authority.charts, ref) {
+		return savedMetricChartData{}, automationAuthorityUnavailable()
+	}
+	publisherChart, err := authority.publisher.resolveChart(ctx, tx, ref)
+	if err != nil {
 		return savedMetricChartData{}, err
 	}
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, ref, false)
+	read := &metricDigestChartRead{
+		installation: authority.installation, spaceID: authority.spaceID,
+		ref: ref, projects: metricDigestChartProjects(publisherChart),
+	}
+	chart, err := resolveMetricSnapshotChart(context.WithValue(ctx, metricDigestChartReadKey{}, read), tx, actor, ref, false)
 	if err != nil {
 		return savedMetricChartData{}, err
 	}
 	if chart.sourceError != nil {
 		return savedMetricChartData{}, chart.sourceError
 	}
+	projects := metricDigestChartProjects(chart)
+	for _, projectID := range projects {
+		if !slices.Contains(read.projects, projectID) {
+			return savedMetricChartData{}, automationAuthorityUnavailable()
+		}
+	}
+	if err := lockMetricDigestProjectGrants(ctx, tx, authority.installation.subject, projects); err != nil {
+		return savedMetricChartData{}, err
+	}
+	if err := lockMetricDigestPublisherMemberships(ctx, tx, authority.publisher.subject, projects); err != nil {
+		return savedMetricChartData{}, err
+	}
+	audience, err := authz.NewProjectPublicAudience(actor.TenantID, projects)
+	if err != nil {
+		return savedMetricChartData{}, metricSnapshotRequiresPublicQuery()
+	}
+	return readPublicMetricDigestChart(ctx, tx, actor.TenantID, chart, audience)
+}
+
+func metricDigestChartProjects(chart metricSnapshotChart) []string {
 	projects := chart.plan.publicMetricScope.proof.ProjectIDs
 	if projectID := chart.scope.ProjectID; projectID != "" && !slices.Contains(projects, projectID) {
 		projects = append(slices.Clone(projects), projectID)
 	}
-	if err := lockMetricDigestProjectGrants(ctx, tx, actor, projects); err != nil {
-		return savedMetricChartData{}, err
+	return projects
+}
+
+func readPublicMetricDigestChart(ctx context.Context, tx *sql.Tx, tenantID string, chart metricSnapshotChart,
+	audience authz.ProjectPublicAudience,
+) (savedMetricChartData, error) {
+	if chart.plan.publicMetricScope == nil || chart.plan.publicMetricScope.tenantID != tenantID {
+		return savedMetricChartData{}, metricSnapshotRequiresPublicQuery()
 	}
-	if err := lockMetricDigestPublisherMemberships(ctx, tx, publisher, projects); err != nil {
-		return savedMetricChartData{}, err
+	for _, projectID := range metricDigestChartProjects(chart) {
+		if !audience.Allows(tenantID, projectID) {
+			return savedMetricChartData{}, metricSnapshotRequiresPublicQuery()
+		}
 	}
 	data := savedMetricChartData{name: chart.chart.Name, query: chart.plan.input}
 	if chart.chart.UpdateMode == metricChartSnapshotMode {
-		snapshot, err := readLatestMetricSnapshot(ctx, tx, actor.TenantID, chart)
+		snapshot, err := readLatestMetricSnapshot(ctx, tx, tenantID, chart)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
@@ -93,7 +131,7 @@ func readPublicSavedMetricChartData(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return savedMetricChartData{}, err
 	}
-	result, err := queryPreparedPanoramaMetrics(ctx, tx, Principal{TenantID: actor.TenantID}, chart.chart.Revision, plan)
+	result, err := queryPreparedPanoramaMetrics(ctx, tx, Principal{TenantID: tenantID}, chart.chart.Revision, plan)
 	data.buckets = result.Buckets
 	return data, err
 }
