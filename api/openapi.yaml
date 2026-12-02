@@ -22374,7 +22374,7 @@ components:
         links:
           type: array
           maxItems: 40
-          description: Replace the work items in each included relation and direction. Send an empty targetIds array to clear that slot.
+          description: Stage changes to the readable active targets of each included relation and direction. An empty targetIds array clears the readable targets. Existing unreadable targets are preserved.
           items:
             allOf:
               - $ref: '#/components/schemas/ProjectPlanDeliverableRelation'
@@ -22408,6 +22408,8 @@ components:
                   targetTypeId: { $ref: '#/components/schemas/Id' }
                   targets:
                     type: array
+                    maxItems: 100
+                    description: Active linked work items readable by the caller, including any read permission required by the relation selector.
                     items:
                       type: object
                       required: [id, typeId, title, status, revision]
@@ -22417,7 +22419,9 @@ components:
                         title: { type: string }
                         status: { type: string }
                         revision: { $ref: '#/components/schemas/Revision' }
-                  canEdit: { type: boolean }
+                  canEdit:
+                    type: boolean
+                    description: The caller can stage link changes in the plan draft. Publish authority is evaluated separately.
     RecordPlanGeneratedDeliverable:
       type: object
       required: [bindingId, sourceConfigRevision, recordId, typeId, title, status]

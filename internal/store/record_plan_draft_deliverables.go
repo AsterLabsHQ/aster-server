@@ -369,11 +369,7 @@ func loadDraftDeliverableTargets(ctx context.Context, access recordAccess, ancho
 	if port.Direction == recordLinkInbound {
 		anchor, counterpart = counterpart, anchor
 	}
-	targets, err := queryRows(ctx, access.tx, func(row scanner) (RecordLinkEndpoint, error) {
-		var target RecordLinkEndpoint
-		err := row.Scan(&target.ID, &target.TypeID, &target.Title, &target.Status, &target.Revision)
-		return target, err
-	}, `SELECT peer.id,peer.type_id,peer.title,peer.status,peer.revision
+	targets, err := queryRows(ctx, access.tx, scanPlanDeliverableTarget, `SELECT peer.id,peer.type_id,peer.title,peer.status,peer.revision
 		FROM record_links l JOIN records peer ON (peer.tenant_id,peer.project_id,peer.id) = (l.tenant_id,l.project_id,l.`+counterpart+`)
 		WHERE (l.tenant_id,l.project_id,l.relation_id,l.`+anchor+`) = ($1,$2,$3,$4)
 		ORDER BY peer.id LIMIT $5`, access.actor.TenantID, access.projectID, port.RelationID, anchorID, maxPlanDeliverableTargets+1)
@@ -395,6 +391,24 @@ func loadDraftDeliverableTargets(ctx context.Context, access recordAccess, ancho
 		targets = []RecordLinkEndpoint{}
 	}
 	return targets, nil
+}
+
+func scanPlanDeliverableTarget(row scanner) (RecordLinkEndpoint, error) {
+	var target RecordLinkEndpoint
+	err := row.Scan(&target.ID, &target.TypeID, &target.Title, &target.Status, &target.Revision)
+	return target, err
+}
+
+// Project the same active, readable edges as the record links API before
+// applying the plan port's display limit.
+func loadVisiblePlanDeliverableTargets(ctx context.Context, access recordAccess, anchorID string, port ProjectPlanDeliverableRelation) ([]RecordLinkEndpoint, error) {
+	sourceAlias, targetAlias, anchorColumn := "anchor", "r", "source_id"
+	if port.Direction == recordLinkInbound {
+		sourceAlias, targetAlias, anchorColumn = "r", "anchor", "target_id"
+	}
+	return queryRows(ctx, access.tx, scanPlanDeliverableTarget, `SELECT r.id,r.type_id,r.title,r.status,r.revision`+
+		recordLinkReadFrom(sourceAlias, targetAlias, anchorColumn)+` AND l.relation_id=$6 ORDER BY r.id LIMIT $7`,
+		access.actor.TenantID, access.projectID, access.memberID(), access.admin, anchorID, port.RelationID, maxPlanDeliverableTargets+1)
 }
 
 func requireDistinctDraftDeliverableSlots(rows map[string]RecordPlanRow, edits []RecordPlanDraftEdit) error {
@@ -747,12 +761,12 @@ func (anchor planDeliverableAnchor) options(ctx context.Context, access recordAc
 		if !configured {
 			continue
 		}
-		targets, err := loadDraftDeliverableTargets(ctx, access, anchor.record.ID, port)
-		if isUnavailablePlanDeliverable(err) || isIncompletePlanDeliverableScope(err) {
-			continue
-		}
+		targets, err := loadVisiblePlanDeliverableTargets(ctx, access, anchor.record.ID, port)
 		if err != nil {
 			return nil, err
+		}
+		if len(targets) > maxPlanDeliverableTargets {
+			continue
 		}
 		name, typeID := relation.Name, relation.TargetTypeID
 		if port.Direction == recordLinkInbound {
@@ -766,9 +780,4 @@ func (anchor planDeliverableAnchor) options(ctx context.Context, access recordAc
 		return nil, nil
 	}
 	return result, nil
-}
-
-func isIncompletePlanDeliverableScope(err error) bool {
-	var domain *Error
-	return errors.As(err, &domain) && domain.Code == "record_plan_schedule_incomplete_scope"
 }
