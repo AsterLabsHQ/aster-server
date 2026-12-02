@@ -2,20 +2,88 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"maps"
 	"slices"
 )
 
+// The candidate window has already applied each source's row visibility and
+// parent limit. Keep its order and filter only by the current team action.
+func filterPanoramaNodeTeamWorkloadParents(ctx context.Context, tx *sql.Tx, sources []panoramaQuerySource,
+	parentsBySource [][]panoramaMetricObjectRow,
+) error {
+	type scope struct {
+		tenantID, projectID, memberID string
+		admin, editor                 bool
+	}
+	type batch struct {
+		scope
+		sourceIndexes []int
+		recordIDs     []string
+	}
+	byScope := make(map[scope]*batch)
+	var batches []*batch
+	for index, parents := range parentsBySource {
+		if len(parents) == 0 {
+			continue
+		}
+		access := sources[index].access
+		if access.actor.IsApplication() {
+			parentsBySource[index] = nil
+			continue
+		}
+		key := scope{access.actor.TenantID, access.projectID, access.memberID(), access.admin, access.projectEditor}
+		group := byScope[key]
+		if group == nil {
+			group = &batch{scope: key}
+			batches = append(batches, group)
+			byScope[key] = group
+		}
+		group.sourceIndexes = append(group.sourceIndexes, index)
+		for _, parent := range parents {
+			group.recordIDs = append(group.recordIDs, parent.RecordID)
+		}
+	}
+
+	for _, group := range batches {
+		allowed, err := queryRows(ctx, tx, func(row scanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		}, `SELECT r.id FROM records r
+		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
+		AND `+recordLifecycleSQL("r", recordLifecycleActive)+` AND `+panoramaTeamWorkloadAllowedSQL("$4", "$5", "$6"),
+			group.tenantID, group.projectID, group.recordIDs, group.memberID, group.admin, group.editor)
+		if err != nil {
+			return err
+		}
+		allowedIDs := make(map[string]bool, len(allowed))
+		for _, id := range allowed {
+			allowedIDs[id] = true
+		}
+		for _, index := range group.sourceIndexes {
+			parentsBySource[index] = slices.DeleteFunc(parentsBySource[index], func(row panoramaMetricObjectRow) bool {
+				return !allowedIDs[row.RecordID]
+			})
+		}
+	}
+	return nil
+}
+
+func panoramaTeamWorkloadAllowedSQL(memberParam, adminParam, editorParam string) string {
+	const rule = `kind.action_policy->'teamWorkload'`
+	return panoramaTeamWorkloadEnabledSQL + ` AND (` + adminParam + `::boolean OR ` +
+		recordMemberActionGrantSQL("r", rule, memberParam, editorParam) + `)`
+}
+
+// The caller has authorized the parent for team workload in this transaction.
 func projectPanoramaMetricTeamWorkload(ctx context.Context, access recordAccess, parent panoramaMetricObjectRow,
 	teamMembers panoramaWorkloadMembers, remaining int, includeBlank bool, nodeIDs []string,
 ) ([]panoramaMetricObjectRow, error) {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
 	record, err := findRecord(ctx, tx, tenantID, projectID, parent.RecordID)
 	if err != nil {
-		return nil, err
-	}
-	allowed, err := access.allowsTeamWorkload(ctx, record)
-	if err != nil || !allowed {
 		return nil, err
 	}
 	flow, err := recordNodeFlow(ctx, tx, tenantID, projectID, record.ID)

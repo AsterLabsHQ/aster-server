@@ -18,21 +18,12 @@ func isRecordRecycleAction(action string) bool {
 // The recycle-bin query has already resolved the project editor and their
 // effective groups in the same transaction. Apply the same selectors as the
 // write check before applying the page limit.
-const recordRecoveryGrantSQL = `EXISTS (
+var recordRecoveryGrantSQL = `EXISTS (
 	SELECT 1 FROM entity_types kind
 	CROSS JOIN LATERAL (SELECT kind.action_policy->'recover' AS rule) policy
 	WHERE (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 	AND jsonb_typeof(policy.rule)='object'
-	AND (policy.rule->'projectEditors'='true'::jsonb
-		OR (policy.rule->'creator'='true'::jsonb AND r.created_by_member_id=$6)
-		OR (policy.rule->'assignees'='true'::jsonb AND EXISTS (
-			SELECT 1 FROM record_assignees assignment
-			WHERE (assignment.tenant_id,assignment.project_id,assignment.record_id,assignment.member_id)
-				=(r.tenant_id,r.project_id,r.id,$6)))
-		OR EXISTS (SELECT 1 FROM record_role_assignments assignment
-			WHERE (assignment.tenant_id,assignment.project_id,assignment.record_id,assignment.member_id)
-				=(r.tenant_id,r.project_id,r.id,$6) AND policy.rule->'roleIds' ? assignment.role_id)
-		OR policy.rule->'groupIds' ?| $8::text[]))`
+	AND ` + recordMemberActionGrantWithGroupsSQL("r", "policy.rule", "$6", "true", `(policy.rule->'groupIds') ?| $8::text[]`) + `)`
 
 func loadRecordRecycleAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID, action string, write bool) (recordAccess, int64, error) {
 	_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, write)

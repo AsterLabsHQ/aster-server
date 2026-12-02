@@ -90,7 +90,7 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 	query := &recordQueryStatement{args: []any{access.actor.TenantID, access.projectID, parentIDs, access.memberID(), access.admin, after, maxPanoramaMetricObjectParents}}
 	var permission, rosterMember string
 	if team {
-		permission = ` AND ` + panoramaExpandedTeamWorkloadAllowedSQL(query.bind(access.projectEditor))
+		permission = ` AND ` + panoramaTeamWorkloadAllowedSQL("$4", "$5", query.bind(access.projectEditor))
 		if selectedIDs != nil {
 			rosterMember = ` AND assigned.member_id=ANY(` + query.bind(selectedIDs) + `::text[])`
 		}
@@ -132,12 +132,4 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 		item.RecordID, item.RecordCreatedAt = candidate.schedule.id, item.RecordCreatedAt.UTC()
 		return candidate, err
 	}, statement, query.args...)
-}
-
-// Keep the candidate window scoped to the same explicit member rule rechecked
-// in Go. Only the task's own current type policy participates in this check.
-func panoramaExpandedTeamWorkloadAllowedSQL(editorParam string) string {
-	const rule = `kind.action_policy->'teamWorkload'`
-	return panoramaTeamWorkloadEnabledSQL + ` AND ($5::boolean OR ` +
-		recordMemberActionGrantSQL("r", rule, "$4", editorParam) + `)`
 }

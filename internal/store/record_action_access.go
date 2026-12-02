@@ -124,10 +124,18 @@ func (access recordAccess) allowsTeamWorkload(ctx context.Context, record Record
 func (action recordActionAccess) allowsExplicitMemberRead(ctx context.Context, access recordAccess, record Record,
 	rule *WorkItemActionRule,
 ) (bool, error) {
+	return action.allowsExplicitMemberReadWithGroups(access, record, rule, func(groups []string) (bool, error) {
+		return matchesPermissionGroup(ctx, access.tx, access.actor, permissionGroupScope{projectID: access.projectID}, groups, false)
+	})
+}
+
+func (action recordActionAccess) allowsExplicitMemberReadWithGroups(access recordAccess, record Record,
+	rule *WorkItemActionRule, matchGroups func([]string) (bool, error),
+) (bool, error) {
 	if rule == nil || access.actor.IsApplication() {
 		return false, nil
 	}
-	return action.allowsAction(ctx, access, record, rule, false, true)
+	return action.allowsActionWithGroups(access, record, rule, true, matchGroups)
 }
 
 func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record Record, rule *WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
@@ -166,8 +174,12 @@ func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string
 		CASE WHEN jsonb_typeof(` + rule + `->'groupIds')='array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END
 	) requested(value) WHERE jsonb_typeof(requested.value)='string')`
 	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", member, groupIDs)
+	return recordMemberActionGrantWithGroupsSQL(recordAlias, rule, member, editor, groupGrant)
+}
+
+func recordMemberActionGrantWithGroupsSQL(recordAlias, rule, member, editor, groupGrant string) string {
 	roleGrant := recordRoleGrantSQL(recordAlias, member, `(`+rule+`->'roleIds') ? role_grant.role_id`)
-	return fmt.Sprintf(`(NULLIF((%[3]s)::text,'') IS NOT NULL AND (
+	return fmt.Sprintf(`(NULLIF((%[3]s)::text,'') IS NOT NULL AND COALESCE((
 		(%[2]s->'projectEditors'='true'::jsonb AND (%[4]s)::boolean)
 		OR (%[2]s->'creator'='true'::jsonb AND %[1]s.created_by_member_id=%[3]s)
 		OR (%[2]s->'assignees'='true'::jsonb AND EXISTS (
@@ -176,7 +188,7 @@ func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string
 			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s)))
 		OR (jsonb_typeof(%[2]s->'roleIds')='array' AND %[6]s)
 		OR %[5]s
-	))`, recordAlias, rule, member, editor, groupGrant, roleGrant)
+	), false))`, recordAlias, rule, member, editor, groupGrant, roleGrant)
 }
 
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Principal, scope permissionGroupScope, ids []string, lock bool) (bool, error) {

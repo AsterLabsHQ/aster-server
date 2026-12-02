@@ -181,9 +181,6 @@ func scanPanoramaRecordWorkloadSchedule(row scanner, prefix ...any) (panoramaRec
 }
 
 func (item panoramaRecordWorkloadSchedule) allowsTeamWorkload(ctx context.Context, access recordAccess) (bool, error) {
-	if item.teamRule == nil {
-		return false, nil
-	}
 	memberID := access.memberID()
 	record := Record{RoleAssignments: make(map[string][]string, len(item.callerRoleIDs))}
 	for _, roleID := range item.callerRoleIDs {
@@ -192,7 +189,7 @@ func (item panoramaRecordWorkloadSchedule) allowsTeamWorkload(ctx context.Contex
 	if item.callerAssignee {
 		record.AssigneeIDs = []string{memberID}
 	}
-	return item.teamAction.allowsActionWithGroups(access, record, item.teamRule, true, func(groups []string) (bool, error) {
+	return item.teamAction.allowsExplicitMemberReadWithGroups(access, record, item.teamRule, func(groups []string) (bool, error) {
 		return access.matchesGroups(ctx, groups, false)
 	})
 }

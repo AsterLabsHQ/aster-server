@@ -118,10 +118,6 @@ func (project panoramaMetricActualTimeProject) allowedRows(ctx context.Context) 
 	var allowed []int
 	memberID := access.memberID()
 	for _, item := range rules {
-		rule := item.action.policy.TeamWorkTime
-		if rule == nil {
-			continue
-		}
 		record := Record{RoleAssignments: make(map[string][]string, len(item.roleIDs))}
 		for _, roleID := range item.roleIDs {
 			record.RoleAssignments[roleID] = []string{memberID}
@@ -129,7 +125,7 @@ func (project panoramaMetricActualTimeProject) allowedRows(ctx context.Context) 
 		if item.assignee {
 			record.AssigneeIDs = []string{memberID}
 		}
-		permitted, err := item.action.allowsActionWithGroups(access, record, rule, true, matchGroups)
+		permitted, err := item.action.allowsExplicitMemberReadWithGroups(access, record, item.action.policy.TeamWorkTime, matchGroups)
 		if err != nil {
 			return nil, err
 		}

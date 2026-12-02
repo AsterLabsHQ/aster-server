@@ -105,6 +105,9 @@ func loadPanoramaMetricObjects(ctx context.Context, tx *sql.Tx, actor Principal,
 			return projectPanoramaMetricPersonalWorkload(ctx, access, parent, remaining, includeBlank, sources[parent.SourceIndex].workloadNodeIDs)
 		}
 	case panoramaMetricObjectNodeTeamWorkload:
+		if err := filterPanoramaNodeTeamWorkloadParents(ctx, tx, sources, parentsBySource); err != nil {
+			return nil, err
+		}
 		projectNodes = func(ctx context.Context, access recordAccess, parent panoramaMetricObjectRow, remaining int) ([]panoramaMetricObjectRow, error) {
 			return projectPanoramaMetricTeamWorkload(ctx, access, parent, teamMembers.forProject(access.projectID), remaining, includeBlank,
 				sources[parent.SourceIndex].workloadNodeIDs)
