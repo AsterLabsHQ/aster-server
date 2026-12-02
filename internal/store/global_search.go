@@ -74,7 +74,10 @@ func (s *Store) search(ctx context.Context, actor Principal, input GlobalSearchI
 		return GlobalSearchResult{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = '2500ms'`); err != nil {
+	// Parameterized pg_trgm LIKE patterns lose trigram selectivity estimates when
+	// PostgreSQL switches a pgx-cached prepared statement to a generic plan on
+	// its 6th execution. Force custom plans for this read-only transaction.
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('statement_timeout', '2500ms', true), set_config('plan_cache_mode', 'force_custom_plan', true)`); err != nil {
 		return GlobalSearchResult{}, err
 	}
 	access, err := loadGlobalSearchAccess(ctx, tx, actor)

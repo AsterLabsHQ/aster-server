@@ -404,3 +404,29 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	exact.CreatorIDs, exact.TypeIDs, exact.ParticipantIDs = nil, []string{"requirement"}, []string{member.MemberID}
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, otherType.ID)
 }
+
+func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	db.SetMaxOpenConns(1)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project := newSearchAcceptanceProject(t, repo, admin, "自定义计划模式验证", sampleProjectDefinition())
+	rec := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "接口评审自定义计划验证",
+	})
+
+	// Execute more than 5 times on the same pooled connection to pass PostgreSQL's
+	// prepared-statement generic-plan threshold (6th execution) and verify stable results.
+	for range 8 {
+		assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+			Query: "接口评审自定义", ProjectIDs: []string{project.ID},
+		}), 1, rec.ID)
+	}
+	// Verify session-level plan_cache_mode was NOT leaked outside the read-only search transaction.
+	var mode string
+	must(t, db.QueryRowContext(ctx, `SHOW plan_cache_mode`).Scan(&mode))
+	if mode != "auto" {
+		t.Fatalf("search leaked plan_cache_mode=%q onto session", mode)
+	}
+}
