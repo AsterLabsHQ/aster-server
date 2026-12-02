@@ -430,3 +430,30 @@ func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
 		t.Fatalf("search leaked plan_cache_mode=%q onto session", mode)
 	}
 }
+
+func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project := newSearchAcceptanceProject(t, repo, admin, "拼音短查询边界验证", sampleProjectDefinition())
+	han := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "接口评审",
+	})
+	literal := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "标题 j k 字面匹配",
+	})
+
+	// Spaced 2-char ASCII ("j k") compresses to < 3 chars, so it skips the pg_trgm
+	// pinyin branch (consistent with "jk") and only matches literal content.
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k", ProjectIDs: []string{project.ID},
+	}), 1, literal.ID)
+	// Spaced queries with >= 3 compressed ASCII chars still use trigram pinyin matching.
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k p", ProjectIDs: []string{project.ID},
+	}), 1, han.ID)
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k p s", ProjectIDs: []string{project.ID},
+	}), 1, han.ID)
+}

@@ -221,7 +221,14 @@ func searchPinyinQuery(query string) string {
 	}) {
 		return ""
 	}
-	return strings.ReplaceAll(query, " ", "")
+	compressed := strings.ReplaceAll(query, " ", "")
+	// pg_trgm requires at least 3 characters to form an indexable trigram; spaced
+	// 1-2 character queries (e.g. "j k", "r c") must not bypass the < 3 guard and
+	// trigger full-table pinyin/initials scans.
+	if len(compressed) < 3 {
+		return ""
+	}
+	return compressed
 }
 
 type searchPageRow struct {
