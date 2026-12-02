@@ -547,10 +547,6 @@ func attachRecordPlanCriticalPath(
 	truncated bool,
 	rows []RecordPlanRow,
 ) (*RecordPlanCriticalPath, error) {
-	// Follow the metrics permissionFiltered convention: mark partial whenever
-	// the caller's read scope is permission-filtered or the plan is truncated,
-	// without counting hidden rows and exposing their existence.
-	partial := truncated || !access.admin || access.actor.IsApplication()
 	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
 	if err != nil {
 		return nil, err
@@ -564,21 +560,16 @@ func attachRecordPlanCriticalPath(
 	for _, edge := range edges {
 		_, fromOK := byID[edge.From]
 		_, toOK := byID[edge.To]
-		if !fromOK || !toOK {
-			if access.admin && !access.actor.IsApplication() {
-				partial = true
-			}
-			continue
+		if fromOK && toOK {
+			visibleEdges = append(visibleEdges, edge)
 		}
-		visibleEdges = append(visibleEdges, edge)
 	}
-	externals, restrictedCross, err := loadCrossProjectCriticalConstraints(ctx, access, root.ID, byID)
+	externals, limitedVisiblePeer, err := loadCrossProjectCriticalConstraints(ctx, access, root.ID, byID)
 	if err != nil {
 		return nil, err
 	}
-	if restrictedCross {
-		partial = true
-	}
+	// Completeness describes the visible plan and the read scope used to compute it.
+	partial := truncated || !access.admin || access.actor.IsApplication() || limitedVisiblePeer
 	result, err := computeRecordPlanCriticalPath(ctx, newWorkCalendarEvaluator(calendar), rows, visibleEdges, externals, partial)
 	if err != nil {
 		return nil, err
@@ -593,89 +584,54 @@ func loadCrossProjectCriticalConstraints(
 	visibleRows map[string]RecordPlanRow,
 ) ([]planCriticalExternalConstraint, bool, error) {
 	projects, identity, _ := crossSpaceAccessibleProjects(access.actor)
-	type rawEdge struct {
-		kind             string
-		targetProject    string
-		targetRoot       string
-		targetRecord     string
-		targetNode       string
-		predProject      string
-		predRoot         string
-		predRecord       string
-		predNode         string
-		targetAccessible bool
-		targetAdmin      bool
-		predAccessible   bool
-		predAdmin        bool
+	type incidentEdge struct {
+		kind              string
+		local, peer       planActivityEndpoint
+		peerRef           CrossProjectPlanEndpoint
+		peerIsPredecessor bool
+		peerAdmin         bool
 	}
-	rawEdges, err := queryRows(ctx, access.tx, func(row scanner) (rawEdge, error) {
-		var e rawEdge
-		err := row.Scan(&e.kind,
-			&e.targetProject, &e.targetRoot, &e.targetRecord, &e.targetNode,
-			&e.predProject, &e.predRoot, &e.predRecord, &e.predNode,
-			&e.targetAccessible, &e.targetAdmin, &e.predAccessible, &e.predAdmin)
-		return e, err
-	}, `WITH `+projects+`, incident AS (
-		SELECT * FROM cross_project_plan_dependencies
-		WHERE (tenant_id,target_project_id,target_root_record_id)=($1,$3,$4) AND schedule_linked
-		UNION ALL
-		SELECT * FROM cross_project_plan_dependencies
-		WHERE (tenant_id,predecessor_project_id,predecessor_root_record_id)=($1,$3,$4) AND schedule_linked
-	)
-	SELECT d.kind,
-		d.target_project_id, d.target_root_record_id, d.target_record_id, d.target_node_id,
+	candidates, err := queryRows(ctx, access.tx, func(row scanner) (incidentEdge, error) {
+		var edge incidentEdge
+		err := row.Scan(&edge.kind, &edge.local.recordID, &edge.local.nodeID, &edge.peerRef.ProjectID,
+			&edge.peerRef.RootRecordID, &edge.peer.recordID, &edge.peer.nodeID, &edge.peerIsPredecessor, &edge.peerAdmin)
+		edge.peerRef.ActivityID = edge.peer.id()
+		return edge, err
+	}, `WITH `+projects+`
+	SELECT d.kind, d.target_record_id, d.target_node_id,
 		d.predecessor_project_id, d.predecessor_root_record_id, d.predecessor_record_id, d.predecessor_node_id,
-		target.id IS NOT NULL, COALESCE(target.admin, false),
-		pred.id IS NOT NULL, COALESCE(pred.admin, false)
-	FROM incident d
-	LEFT JOIN accessible_projects target ON target.id = d.target_project_id
-	LEFT JOIN accessible_projects pred ON pred.id = d.predecessor_project_id`,
+		true, peer.admin
+	FROM cross_project_plan_dependencies d
+	JOIN accessible_projects peer ON peer.id=d.predecessor_project_id
+	WHERE (d.tenant_id,d.target_project_id,d.target_root_record_id)=($1,$3,$4) AND d.schedule_linked
+	UNION ALL
+	SELECT d.kind, d.predecessor_record_id, d.predecessor_node_id,
+		d.target_project_id, d.target_root_record_id, d.target_record_id, d.target_node_id,
+		false, peer.admin
+	FROM cross_project_plan_dependencies d
+	JOIN accessible_projects peer ON peer.id=d.target_project_id
+	WHERE (d.tenant_id,d.predecessor_project_id,d.predecessor_root_record_id)=($1,$3,$4) AND d.schedule_linked`,
 		access.actor.TenantID, identity, access.projectID, rootID)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(rawEdges) == 0 {
-		return nil, false, nil
-	}
 	reader := crossProjectPlanEndpointReader{tx: access.tx, actor: access.actor, visibility: make(map[CrossProjectPlanEndpoint]bool)}
 	var constraints []planCriticalExternalConstraint
-	restricted := false
-	for _, edge := range rawEdges {
-		targetEP := planActivityEndpoint{recordID: edge.targetRecord, nodeID: edge.targetNode}
-		predEP := planActivityEndpoint{recordID: edge.predRecord, nodeID: edge.predNode}
-		localIsTarget := edge.targetProject == access.projectID && edge.targetRoot == rootID
-		var localEP, peerEP planActivityEndpoint
-		var peerRef CrossProjectPlanEndpoint
-		var peerAccessible, peerAdmin bool
-		if localIsTarget {
-			localEP = targetEP
-			peerEP = predEP
-			peerRef = CrossProjectPlanEndpoint{ProjectID: edge.predProject, RootRecordID: edge.predRoot, ActivityID: predEP.id()}
-			peerAccessible, peerAdmin = edge.predAccessible, edge.predAdmin
-		} else {
-			localEP = predEP
-			peerEP = targetEP
-			peerRef = CrossProjectPlanEndpoint{ProjectID: edge.targetProject, RootRecordID: edge.targetRoot, ActivityID: targetEP.id()}
-			peerAccessible, peerAdmin = edge.targetAccessible, edge.targetAdmin
-		}
-		if _, localVisible := visibleRows[localEP.id()]; !localVisible {
+	limitedVisiblePeer := false
+	for _, edge := range candidates {
+		localRowID := edge.local.id()
+		if _, localVisible := visibleRows[localRowID]; !localVisible {
 			continue
 		}
-		if !peerAccessible || !peerAdmin {
-			restricted = true
-		}
-		if !peerAccessible {
-			continue
-		}
-		peerVisible, err := reader.visible(ctx, peerRef, peerEP, peerAdmin)
+		visible, err := reader.visible(ctx, edge.peerRef, edge.peer, edge.peerAdmin)
 		if err != nil {
 			return nil, false, err
 		}
-		if !peerVisible {
-			restricted = true
+		if !visible {
 			continue
 		}
-		start, finish, ok, err := loadVisiblePeerActivityDates(ctx, access.tx, access.actor.TenantID, peerRef.ProjectID, peerEP)
+		limitedVisiblePeer = limitedVisiblePeer || !edge.peerAdmin
+		start, finish, ok, err := loadVisiblePeerActivityDates(ctx, access.tx, access.actor.TenantID, edge.peerRef.ProjectID, edge.peer)
 		if err != nil {
 			return nil, false, err
 		}
@@ -683,14 +639,14 @@ func loadCrossProjectCriticalConstraints(
 			continue
 		}
 		constraints = append(constraints, planCriticalExternalConstraint{
-			localRowID: localEP.id(),
-			isPred:     localIsTarget,
+			localRowID: localRowID,
+			isPred:     edge.peerIsPredecessor,
 			kind:       edge.kind,
 			peerStart:  start,
 			peerFinish: finish,
 		})
 	}
-	return constraints, restricted, nil
+	return constraints, limitedVisiblePeer, nil
 }
 
 func loadVisiblePeerActivityDates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ep planActivityEndpoint) (time.Time, time.Time, bool, error) {

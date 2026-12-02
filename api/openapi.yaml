@@ -23314,7 +23314,7 @@ components:
           items: { $ref: '#/components/schemas/RecordPlanCriticalEdge' }
         partial:
           type: boolean
-          description: True when the caller's read scope is permission-filtered, the plan is truncated, or a cross-project peer lies outside full admin scope.
+          description: True when visible plan rows are truncated, the caller reads the local plan without project administrator access, or a visible cross-project peer is read without project administrator access.
     Schedule:
       type: object
       additionalProperties: false
