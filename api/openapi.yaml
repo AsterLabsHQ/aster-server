@@ -8553,8 +8553,8 @@ paths:
     post:
       operationId: exportRecords
       tags: [Records]
-      summary: Download authorized work items as CSV
-      description: Uses one read snapshot of the project. Work item visibility, export grants and field read permissions apply. A missing or unauthorized explicitly selected item aborts the export unless omitUnavailable is true. A query export is limited to 500 matching visible work items and emits only exportable records. The export query uses the same saved view defaults, explicit overrides, formula filters and computation budget as the record query. The resulting CSV is limited to 10 MiB.
+      summary: Download authorized work items as CSV or XLSX
+      description: Uses one read snapshot of the project. Work item visibility, export grants and field read permissions apply. A missing or unauthorized explicitly selected item aborts the export unless omitUnavailable is true. A query export is limited to 500 matching visible work items and emits only exportable records. Supports format=csv (default) or format=xlsx, and importable=true to emit field ID and display-name header rows with directly re-importable cell formatting. The resulting file is limited to 10 MiB.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8566,7 +8566,7 @@ paths:
             schema: { $ref: '#/components/schemas/RecordExportInput' }
       responses:
         '200':
-          description: UTF-8 CSV attachment. Authorized formula cells use the same on-read calculation as work item responses. Unreadable and unavailable field values are omitted.
+          description: UTF-8 CSV or XLSX attachment. Authorized formula cells use the same on-read calculation as work item responses. Unreadable and unavailable field values are omitted.
           headers:
             Content-Disposition:
               schema: { type: string }
@@ -8575,6 +8575,49 @@ paths:
           content:
             text/csv:
               schema: { type: string }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-import-template:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: downloadRecordImportTemplate
+      tags: [Records]
+      summary: Download a work item batch import template
+      description: Generates an XLSX (default) or CSV template for the specified creatable work item type. Row 1 contains field IDs, row 2 contains field display names, and data starts at row 3. Includes only fields writable by the current caller. XLSX templates lock header rows with protection guidance and store select/multi-select dropdown options in a hidden _options sheet.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:write']
+      parameters:
+        - name: typeId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [xlsx, csv]
+            default: xlsx
+      responses:
+        '200':
+          description: Import template attachment.
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/workflow-migrations:preview:
     parameters:
@@ -21093,7 +21136,16 @@ components:
           maxItems: 84
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
-          description: Columns in export order. Built-in columns include __id, __title, __type, __status, __assignees and __schedule. Other columns are custom field IDs. Omit columns for __title only.
+          description: Columns in export order. Built-in columns include __id, __title, __type, __status, __parent, __assignees and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>. Other columns are custom field IDs. Omit columns for __title only.
+        format:
+          type: string
+          enum: [csv, xlsx]
+          default: csv
+          description: Export file format.
+        importable:
+          type: boolean
+          default: false
+          description: When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules and date ranges so the exported file can be re-imported directly as new work items.
     BusinessLineFilter:
       type: object
       additionalProperties: false

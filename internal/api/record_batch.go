@@ -90,16 +90,46 @@ func (s service) exportRecords(ctx kratoshttp.Context, actor store.Principal) er
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return writeCSVAttachment(ctx, result, "work-items.csv", "X-Exported-Records")
+	filename := result.Filename
+	if filename == "" {
+		if input.Format == store.RecordImportFormatXLSX {
+			filename = "work-items.xlsx"
+		} else {
+			filename = "work-items.csv"
+		}
+	}
+	contentType := result.ContentType
+	if contentType == "" {
+		if input.Format == store.RecordImportFormatXLSX {
+			contentType = store.RecordImportContentTypeXLSX
+		} else {
+			contentType = store.RecordImportContentTypeCSV
+		}
+	}
+	payload := result.Content
+	if payload == nil {
+		payload = result.CSV
+	}
+	return writeExportAttachment(ctx, payload, contentType, filename, "X-Exported-Records", result.Count)
 }
 
 func writeCSVAttachment(ctx kratoshttp.Context, result store.RecordExportResult, filename, countHeader string) error {
+	payload := result.CSV
+	if payload == nil {
+		payload = result.Content
+	}
+	return writeExportAttachment(ctx, payload, store.RecordImportContentTypeCSV, filename, countHeader, result.Count)
+}
+
+func writeExportAttachment(ctx kratoshttp.Context, content []byte, contentType, filename, countHeader string, count int) error {
 	headers := ctx.Response().Header()
 	headers.Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
-	headers.Set(countHeader, strconv.Itoa(result.Count))
-	return ctx.Blob(http.StatusOK, "text/csv; charset=utf-8", result.CSV)
+	if countHeader != "" {
+		headers.Set(countHeader, strconv.Itoa(count))
+	}
+	return ctx.Blob(http.StatusOK, contentType, content)
 }
 
 func validateRecordExportJSON(raw []byte) error {
@@ -107,6 +137,18 @@ func validateRecordExportJSON(raw []byte) error {
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "columns":
+			return nil
+		case "format":
+			var format string
+			if json.Unmarshal(value, &format) != nil || (format != store.RecordImportFormatCSV && format != store.RecordImportFormatXLSX) {
+				return errors.New("format must be csv or xlsx")
+			}
+			return nil
+		case "importable":
+			var enabled bool
+			if json.Unmarshal(value, &enabled) != nil {
+				return errors.New("importable must be a boolean")
+			}
 			return nil
 		case "omitUnavailable":
 			omitUnavailable = true
