@@ -333,14 +333,11 @@ func transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSp
 	if !unchanged {
 		return crossSpaceSyncSkipped, "target_status_changed", nil
 	}
-	access.actor.crossSpaceSync = &crossSpaceSyncAuthority{tx: tx, projectID: job.TargetProjectID, recordID: job.TargetRecordID,
-		jobID: job.ID, transitionFrom: transition.FromStatusID, transitionTo: transition.ToStatusID}
-	update, err := normalizeRecordUpdate(access.actor, UpdateRecordInput{Revision: target.link.Revision,
-		ExpectedConfigRevision: &target.projectRevision, Status: &transition.ToStatusID})
+	write, err := newCrossSpaceStatusWrite(tx, job, transition, target, access.actor.automationCause)
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := updateRecordInTransaction(ctx, access, target.projectRevision, target.link.ID, update, false); err != nil {
+	if err := write.apply(ctx, access); err != nil {
 		var domain *Error
 		if errors.As(err, &domain) && domain.Code == crossSpaceFlowPrerequisiteUnmetCode {
 			return crossSpaceSyncSkipped, "prerequisite_unmet", nil

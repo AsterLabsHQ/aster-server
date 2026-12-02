@@ -46,17 +46,17 @@ func (event crossSpaceFlowEvent) validFor(kind string) bool {
 // The event caller holds the source project lock and has stored an audit and
 // a public outbox projection. Capture rules and receiver baselines together;
 // the receiver project is deliberately left unlocked in the source command.
-func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, projectID, eventType string,
-	resource eventResource, eventID string, data any, systemOrigin bool) error {
-	kind := crossSpaceFlowEventKind(eventType)
+func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, envelope eventEnvelope) error {
+	kind := crossSpaceFlowEventKind(envelope.Type)
+	actor, tenantID, projectID, resource := envelope.Actor, envelope.TenantID, envelope.ProjectID, envelope.Resource
 	// Internal progress can wake prerequisite checks for an active node. It must
 	// not replay event-driven actions or create another node attempt.
-	internalOrigin := systemOrigin || automationExecutionForActor(ctx, actor) != nil
+	internalOrigin := actor.Kind == "system" || actor.AutomationRunID != ""
 	if kind == "" || resource.Type != "work_item" || resource.Revision < 1 ||
-		(!internalOrigin && actor.MemberID == "" && !actor.IsApplication()) {
+		(!internalOrigin && actor.MemberID == "" && actor.InstallationID == "") {
 		return nil
 	}
-	raw, err := json.Marshal(data)
+	raw, err := json.Marshal(envelope.Data)
 	if err != nil {
 		return err
 	}
@@ -92,12 +92,12 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, pro
 			AND origin.status=$8 AND origin.status_entered_revision=$4)
 			OR ($5<>$6 AND origin.flow_key=$9 AND configured.item#>>'{source,nodeId}'=$10))
 		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
-		AND `+recordVisibilitySQL("receiver", "NULL::text", "false"), actor.TenantID, projectID, resource.ID,
+		AND `+recordVisibilitySQL("receiver", "NULL::text", "false"), tenantID, projectID, resource.ID,
 		resource.Revision, kind, CrossSpaceFlowStatusTransition, event.PreviousStatus, event.Status, event.WorkflowID, event.NodeID, internalOrigin)
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
-	_, pinned, err := recordWorkflowMigrationOrigin(ctx, tx, actor.TenantID, projectID, resource.ID)
+	_, pinned, err := recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, resource.ID)
 	if err != nil || pinned == nil {
 		return err
 	}
@@ -108,7 +108,7 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, pro
 		key := ruleKey{candidate.RelationID, candidate.Direction, candidate.WorkflowRuleID}
 		allowed, found := eligible[key]
 		if !found {
-			job := crossSpaceSyncJob{TenantID: actor.TenantID, RelationID: candidate.RelationID, Direction: candidate.Direction,
+			job := crossSpaceSyncJob{TenantID: tenantID, RelationID: candidate.RelationID, Direction: candidate.Direction,
 				WorkflowRuleID: candidate.WorkflowRuleID, GrantRevision: candidate.GrantRevision, RuleRevision: candidate.RuleRevision,
 				SourceDefinitionRevision: candidate.SourceDefinitionRevision, TargetDefinitionRevision: candidate.TargetDefinitionRevision}
 			work, code, err := loadAuthorizedCrossSpaceFlow(ctx, tx, job)
@@ -126,5 +126,5 @@ func enqueueCrossSpaceFlow(ctx context.Context, tx *sql.Tx, actor Principal, pro
 			ready = append(ready, candidate)
 		}
 	}
-	return insertCrossSpaceSyncCandidates(ctx, tx, actor.TenantID, eventID, projectID, resource.ID, resource.Revision, ready)
+	return insertCrossSpaceSyncCandidates(ctx, tx, tenantID, envelope.EventID, projectID, resource.ID, resource.Revision, ready)
 }

@@ -805,11 +805,16 @@ func (s *Store) UpdateRecord(ctx context.Context, principal Principal, projectID
 }
 
 func updateRecordInTransaction(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) (Record, error) {
+	return applyRecordUpdate(ctx, access, configRevision, recordID, input, dryRun, nil)
+}
+
+func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate,
+	dryRun bool, crossSpaceStatus *crossSpaceStatusWrite,
+) (Record, error) {
 	tx, principal, projectID := access.tx, access.actor, access.projectID
-	if identity := principal.crossSpaceSync; identity != nil {
-		if err := identity.requireUpdate(access, recordID, input); err != nil {
-			return Record{}, err
-		}
+	if principal.crossSpaceSync != nil ||
+		(crossSpaceStatus != nil && !crossSpaceStatus.matches(access, configRevision, recordID, input, dryRun)) {
+		return Record{}, crossSpaceSyncWriteDenied()
 	}
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return Record{}, err
@@ -835,7 +840,7 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 			return Record{}, err
 		}
 	}
-	if identity := principal.crossSpaceSync; identity != nil && identity.transitionFrom != "" && before.Status != identity.transitionFrom {
+	if crossSpaceStatus != nil && (before.Status != crossSpaceStatus.from || before.WorkflowID != crossSpaceStatus.workflowID) {
 		return Record{}, conflict("stale_cross_space_flow_status", "目标工作项当前状态已变化")
 	}
 	action, err := access.loadRecordActionAccess(ctx, before.ID)
@@ -966,7 +971,7 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		if err := access.checkPinnedFieldWrites(ctx, before, form, input.TransitionValues); err != nil {
 			return Record{}, err
 		}
-		cause, err := checkRecordTransitionPredecessors(ctx, tx, principal.TenantID, projectID, before, result.Status, principal.crossSpaceSync != nil)
+		cause, err := checkRecordTransitionPredecessors(ctx, tx, principal.TenantID, projectID, before, result.Status, crossSpaceStatus != nil)
 		if err != nil {
 			return Record{}, err
 		}
@@ -980,7 +985,7 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		return Record{}, err
 	}
 	if statusChanged {
-		collectCause := principal.crossSpaceSync != nil
+		collectCause := crossSpaceStatus != nil
 		if enteredRecordDone(before, result) {
 			cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, principal.TenantID, projectID, before, nil, collectCause)
 			if err != nil {
@@ -1181,19 +1186,17 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 		}
 	}
 	if statusChanged {
-		if err := appendEventWithChanges(ctx, tx, principal, projectID, "work_item.status_changed", recordResource(result),
-			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission); err != nil {
+		var audit crossSpaceEventAudit
+		if crossSpaceStatus != nil {
+			audit = crossSpaceStatus.audit(result.ArchivedAt, archiveOnEnter, principal.automationCause)
+		}
+		if err := appendProjectEventWithChanges(ctx, tx, principal, projectID, "work_item.status_changed", recordResource(result),
+			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission, audit); err != nil {
 			return Record{}, err
 		}
 		if archiveOnEnter {
-			archiveActor := principal
-			if identity := principal.crossSpaceSync; identity != nil {
-				withArchive := *identity
-				withArchive.transitionArchive = &crossSpaceTransitionArchive{revision: result.Revision, archivedAt: *result.ArchivedAt}
-				archiveActor.crossSpaceSync = &withArchive
-			}
-			if err := appendEvent(ctx, tx, archiveActor, projectID, "work_item.archived", recordResource(result),
-				map[string]time.Time{"archivedAt": *result.ArchivedAt}); err != nil {
+			if err := appendProjectEventWithChanges(ctx, tx, principal, projectID, "work_item.archived", recordResource(result),
+				map[string]time.Time{"archivedAt": *result.ArchivedAt}, nil, audit); err != nil {
 				return Record{}, err
 			}
 		}
@@ -1215,16 +1218,19 @@ func updateRecordInTransaction(ctx context.Context, access recordAccess, configR
 	}
 	if statusChanged {
 		wakeActor := principal
-		var evidence nodeStartEvidence
-		if principal.crossSpaceSync != nil {
+		var startEvidence nodeStartEvidence
+		var deliverableEvidence deliverableCauseEvidence
+		if crossSpaceStatus != nil {
+			// These rechecks have their own system origin and carry the validated transition's cause.
 			wakeActor = Principal{TenantID: principal.TenantID, automationCause: principal.automationCause}
-			evidence = nodeStartEvidence{collectCause: true, internal: true}
+			startEvidence = nodeStartEvidence{collectCause: true, internal: true}
+			deliverableEvidence = deliverableCauseEvidence{collectPrerequisiteCauses: true}
 		}
-		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, evidence); err != nil {
+		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, startEvidence); err != nil {
 			return Record{}, err
 		}
 		if enteredRecordDone(before, result) {
-			changed, err := reconcileDeliverableAutomaticNodes(ctx, tx, principal, projectID, result.ID)
+			changed, err := reconcileDeliverableNodesWithCauseEvidence(ctx, tx, wakeActor, projectID, deliverableEvidence, result.ID)
 			if err != nil {
 				return Record{}, err
 			}

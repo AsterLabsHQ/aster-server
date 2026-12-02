@@ -6,33 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"time"
 )
 
-// The worker mints this authority for one checked status edge or node operation.
+// The worker mints this authority for one checked node operation.
 type crossSpaceSyncAuthority struct {
 	tx                           *sql.Tx
 	projectID, recordID, jobID   string
-	transitionFrom, transitionTo string
-	transitionArchive            *crossSpaceTransitionArchive
 	nodeID, nodeWorkflowID       string
 	nodeAttempt                  int
 	nodeActivations              map[string]int
 	nodeStatusFrom, nodeStatusTo string
 	assigneeRefill               *crossSpaceAssigneeRefill
 	assignment                   *crossSpaceNodeSyncWriteAuthority
-}
-
-type crossSpaceTransitionArchive struct {
-	revision   int64
-	archivedAt time.Time
-}
-
-func (authority *crossSpaceSyncAuthority) permitsTransitionArchive(resource eventResource, data any, changes []RecordHistoryChange) bool {
-	archive := authority.transitionArchive
-	details, ok := data.(map[string]time.Time)
-	return archive != nil && archive.revision > 0 && resource.Revision == archive.revision &&
-		!archive.archivedAt.IsZero() && len(changes) == 0 && ok && len(details) == 1 && details["archivedAt"].Equal(archive.archivedAt)
 }
 
 type crossSpaceAssigneeRefill struct {
@@ -43,7 +28,7 @@ type crossSpaceAssigneeRefill struct {
 
 func (authority *crossSpaceSyncAuthority) permitsAssigneeRefill(resource eventResource, data any, changes []RecordHistoryChange) bool {
 	return authority.assignment != nil && authority.assignment.roleID != "" &&
-		authority.nodeID == "" && authority.transitionTo == "" && authority.assigneeRefill.matches(resource, data, changes)
+		authority.nodeID == "" && authority.assigneeRefill.matches(resource, data, changes)
 }
 
 func (refill *crossSpaceAssigneeRefill) matches(resource eventResource, data any, changes []RecordHistoryChange) bool {
@@ -64,21 +49,6 @@ func (authority *crossSpaceSyncAuthority) matchesWrite(access recordAccess, reco
 		authority.projectID == access.projectID && authority.recordID == recordID && authority.jobID != "" &&
 		access.actor.MemberID == "" && !access.actor.IsApplication() &&
 		!access.admin && !access.projectEditor && access.writing
-}
-
-func (authority *crossSpaceSyncAuthority) requireUpdate(access recordAccess, recordID string, input recordUpdate) error {
-	denied := &Error{Code: "cross_space_sync_update_forbidden", Message: "跨空间联动操作超出本次任务授权范围", Status: 403}
-	if !authority.matchesWrite(access, recordID) || authority.assignment != nil || authority.nodeID != "" || authority.nodeAttempt != 0 ||
-		input.batch || input.Title != nil || input.BusinessLineID != nil ||
-		input.Schedule != nil || input.scheduleProvided || input.AssigneeIDs != nil || input.RoleAssignments != nil ||
-		input.RoleAppearanceOverrides != nil || input.TransitionValues != nil {
-		return denied
-	}
-	if authority.transitionFrom == "" || authority.transitionTo == "" || authority.transitionFrom == authority.transitionTo ||
-		input.Values != nil || input.Status == nil || *input.Status != authority.transitionTo {
-		return denied
-	}
-	return nil
 }
 
 type crossSpaceSyncRecord struct {

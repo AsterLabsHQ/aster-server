@@ -103,32 +103,6 @@ func TestCrossSpaceFieldWriteIsBoundToCheckedScopeAndValues(t *testing.T) {
 	}
 }
 
-func TestCrossSpaceFlowAuthority(t *testing.T) {
-	tx := &sql.Tx{}
-	identity := &crossSpaceSyncAuthority{tx: tx, projectID: "project", recordID: "record", jobID: "job",
-		transitionFrom: "open", transitionTo: "closed"}
-	access := recordAccess{tx: tx, actor: Principal{crossSpaceSync: identity}, projectID: "project", writing: true}
-	input := recordUpdate{UpdateRecordInput: UpdateRecordInput{Status: &identity.transitionTo}}
-	if err := identity.requireUpdate(access, "record", input); err != nil {
-		t.Fatal(err)
-	}
-	withValues := input
-	withValues.Values = map[string]json.RawMessage{"unapproved": json.RawMessage(`"value"`)}
-	if err := identity.requireUpdate(access, "record", withValues); err == nil {
-		t.Fatal("transition authority accepted field changes")
-	}
-	withForm := input
-	withForm.TransitionValues = map[string]json.RawMessage{}
-	if err := identity.requireUpdate(access, "record", withForm); err == nil {
-		t.Fatal("transition authority accepted form submission")
-	}
-	wrongStatus := input
-	wrongStatus.Status = &identity.transitionFrom
-	if err := identity.requireUpdate(access, "record", wrongStatus); err == nil {
-		t.Fatal("transition authority accepted another status")
-	}
-}
-
 func TestCrossSpaceAssigneeRefillAuditAuthority(t *testing.T) {
 	authority := crossSpaceSyncAuthority{assignment: &crossSpaceNodeSyncWriteAuthority{roleID: "owner"}}
 	resource := eventResource{Revision: 7}
@@ -156,8 +130,8 @@ func TestCrossSpaceAssigneeRefillAuditAuthority(t *testing.T) {
 	if authority.permitsAssigneeRefill(resource, details, []RecordHistoryChange{{Field: "value", FieldID: "extended"}}) {
 		t.Error("refill authority accepted attached private field changes")
 	}
-	authority.transitionTo = "done"
+	authority.assignment = nil
 	if authority.permitsAssigneeRefill(resource, details, nil) {
-		t.Error("a status job could authorize a derived roster audit")
+		t.Error("an unscoped node job could authorize a derived roster audit")
 	}
 }

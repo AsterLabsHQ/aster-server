@@ -32,7 +32,7 @@ func newCrossSpaceFieldWrite(tx *sql.Tx, job crossSpaceSyncJob, source, target c
 		(target.link.ProjectID != job.TargetProjectID || target.link.ID != job.TargetRecordID) ||
 		job.SourceRevision < 1 || source.link.Revision < job.SourceRevision ||
 		job.TargetRevision < 1 || target.link.Revision < job.TargetRevision || target.projectRevision < 1 || len(values) == 0 {
-		return crossSpaceFieldWrite{}, crossSpaceFieldWriteDenied()
+		return crossSpaceFieldWrite{}, crossSpaceSyncWriteDenied()
 	}
 	owned := make(map[string]json.RawMessage, len(values))
 	for fieldID, value := range values {
@@ -40,7 +40,7 @@ func newCrossSpaceFieldWrite(tx *sql.Tx, job crossSpaceSyncJob, source, target c
 			!slices.ContainsFunc(mappings, func(mapping CrossSpaceSyncFieldMapping) bool {
 				return mapping.TargetFieldID == fieldID && slices.Contains(job.FieldIDs, mapping.SourceFieldID)
 			}) {
-			return crossSpaceFieldWrite{}, crossSpaceFieldWriteDenied()
+			return crossSpaceFieldWrite{}, crossSpaceSyncWriteDenied()
 		}
 		owned[fieldID] = bytes.Clone(value)
 	}
@@ -50,7 +50,7 @@ func newCrossSpaceFieldWrite(tx *sql.Tx, job crossSpaceSyncJob, source, target c
 	}, nil
 }
 
-func crossSpaceFieldWriteDenied() error {
+func crossSpaceSyncWriteDenied() error {
 	return &Error{Code: "cross_space_sync_update_forbidden", Message: "跨空间联动操作超出本次任务授权范围", Status: 403}
 }
 
@@ -62,7 +62,7 @@ func (write crossSpaceFieldWrite) matches(access recordAccess) bool {
 
 func (write crossSpaceFieldWrite) apply(ctx context.Context, access recordAccess) error {
 	if !write.matches(access) {
-		return crossSpaceFieldWriteDenied()
+		return crossSpaceSyncWriteDenied()
 	}
 	tx, actor, projectID, recordID := write.tx, access.actor, access.projectID, write.job.TargetRecordID
 	if err := access.requireVisible(ctx, recordID); err != nil {
@@ -97,7 +97,7 @@ func (write crossSpaceFieldWrite) apply(ctx context.Context, access recordAccess
 	}
 	for _, id := range changed {
 		if _, ok := write.values[id]; !ok {
-			return crossSpaceFieldWriteDenied()
+			return crossSpaceSyncWriteDenied()
 		}
 	}
 	if err := requireDeliverableFieldPublication(ctx, access, write.configRevision, before, changed); err != nil {
@@ -162,6 +162,8 @@ type crossSpaceFieldAudit struct {
 	changes                    []RecordHistoryChange
 	refill                     *crossSpaceAssigneeRefill
 }
+
+func (audit crossSpaceFieldAudit) syncJobID() string { return audit.jobID }
 
 func (audit crossSpaceFieldAudit) append(ctx context.Context, eventType string, data any, changes []RecordHistoryChange) error {
 	return appendProjectEventWithChanges(ctx, audit.tx, Principal{TenantID: audit.tenantID},

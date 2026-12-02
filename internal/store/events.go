@@ -61,11 +61,17 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 	return appendProjectEventWithChanges(ctx, tx, principal, projectID, eventType, resource, data, changes, nil)
 }
 
+// A cross-space event receipt describes an already applied change. It grants no write access.
+type crossSpaceEventAudit interface {
+	syncJobID() string
+	matches(*sql.Tx, Principal, string, string, eventResource, any, []RecordHistoryChange) bool
+}
+
 func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string,
-	resource eventResource, data any, changes []RecordHistoryChange, fieldAudit *crossSpaceFieldAudit,
+	resource eventResource, data any, changes []RecordHistoryChange, syncAudit crossSpaceEventAudit,
 ) error {
-	if fieldAudit != nil && !fieldAudit.matches(tx, principal, projectID, eventType, resource, data, changes) {
-		return errors.New("cross-space field audit outside applied job scope")
+	if syncAudit != nil && !syncAudit.matches(tx, principal, projectID, eventType, resource, data, changes) {
+		return errors.New("cross-space audit outside applied job scope")
 	}
 	requestID := principal.RequestID
 	if identity := principal.crossSpaceSync; identity != nil {
@@ -82,17 +88,8 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 			if !validCrossSpaceNodeAudit(identity, eventType, data, changes) {
 				return errors.New("cross-space sync audit contains an event outside node job scope")
 			}
-		case identity.transitionTo != "":
-			if eventType == "work_item.archived" && identity.permitsTransitionArchive(resource, data, changes) {
-				break
-			}
-			transition, ok := data.(map[string]any)
-			if !ok || eventType != "work_item.status_changed" || len(changes) != 0 ||
-				transition["previousStatus"] != identity.transitionFrom || transition["status"] != identity.transitionTo {
-				return errors.New("cross-space sync audit contains a transition outside job scope")
-			}
 		default:
-			return errors.New("cross-space sync audit has no status or node operation")
+			return errors.New("cross-space sync audit has no node operation")
 		}
 		requestID = identity.jobID
 	}
@@ -123,9 +120,9 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		EventID: uuid.NewString(), Type: eventType, SchemaVersion: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond),
 		TenantID: principal.TenantID, ProjectID: projectID, Actor: actor, Resource: resource, Data: data,
 	}
-	if fieldAudit != nil {
-		event.Actor = eventActor{Kind: "system", CrossSpaceSyncJobID: fieldAudit.jobID}
-		requestID = fieldAudit.jobID
+	if syncAudit != nil {
+		requestID = syncAudit.syncJobID()
+		event.Actor = eventActor{Kind: "system", CrossSpaceSyncJobID: requestID}
 	}
 	details, err := json.Marshal(data)
 	if err != nil {
@@ -234,7 +231,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	if publicPayload != nil {
 		switch eventType {
 		case "work_item.status_changed", "work_item.node_activated", "work_item.node_completed":
-			return enqueueCrossSpaceFlow(ctx, tx, principal, projectID, eventType, resource, event.EventID, data, event.Actor.Kind == "system")
+			return enqueueCrossSpaceFlow(ctx, tx, event)
 		}
 	}
 	return nil
@@ -242,7 +239,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 
 func validCrossSpaceNodeAudit(identity *crossSpaceSyncAuthority, eventType string, data any, changes []RecordHistoryChange) bool {
 	event, ok := data.(map[string]any)
-	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 || identity.transitionTo != "" {
+	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 {
 		return false
 	}
 	switch eventType {
