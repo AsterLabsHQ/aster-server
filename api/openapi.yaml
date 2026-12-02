@@ -8565,7 +8565,14 @@ paths:
       operationId: exportRecords
       tags: [Records]
       summary: Download authorized work items as CSV or XLSX
-      description: Uses one read snapshot of the project. Work item visibility, export grants and field read permissions apply. A missing or unauthorized explicitly selected item aborts the export unless omitUnavailable is true. A query export is limited to 500 matching visible work items and emits only exportable records. Supports format=csv (default) or format=xlsx, and importable=true to emit field ID and display-name header rows with directly re-importable cell formatting. The resulting file is limited to 10 MiB.
+      description: |
+        Uses one read snapshot of the project. Work item visibility, export grants and field read permissions apply.
+        A missing or unauthorized explicitly selected item aborts the export unless omitUnavailable is true.
+        Query exports allow up to 500 matching exportable work items and use the same saved view defaults,
+        explicit overrides and formula filters as the work item query. Only exportable work items count toward
+        the formula candidate budget. Supports format=csv (default) or format=xlsx. Use importable=true to
+        emit field ID and display-name header rows with directly re-importable cell formatting.
+        The resulting file is limited to 10 MiB.
       security:
         - bearerAuth: []
         - memberSessionCookie: []

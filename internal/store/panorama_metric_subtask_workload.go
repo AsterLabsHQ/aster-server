@@ -138,21 +138,6 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 // in Go. Only the task's own current type policy participates in this check.
 func panoramaExpandedTeamWorkloadAllowedSQL(editorParam string) string {
 	const rule = `kind.action_policy->'teamWorkload'`
-	const groupIDs = `ARRAY(SELECT requested.value #>> '{}' FROM jsonb_array_elements(
-		CASE WHEN jsonb_typeof(` + rule + `->'groupIds')='array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END
-	) requested(value) WHERE jsonb_typeof(requested.value)='string')`
-	groupGrant := activePermissionGroupSQL("r.tenant_id", "r.project_id", "$4", groupIDs)
-	return panoramaTeamWorkloadEnabledSQL + ` AND ($5::boolean OR (NULLIF($4::text,'') IS NOT NULL AND (
-		(` + rule + `->'projectEditors'='true'::jsonb AND ` + editorParam + `::boolean)
-		OR (` + rule + `->'creator'='true'::jsonb AND r.created_by_member_id=$4)
-		OR (` + rule + `->'assignees'='true'::jsonb AND EXISTS (
-			SELECT 1 FROM record_assignees action_assignee
-			WHERE (action_assignee.tenant_id,action_assignee.project_id,action_assignee.record_id,action_assignee.member_id)
-			=(r.tenant_id,r.project_id,r.id,$4)))
-		OR (jsonb_typeof(` + rule + `->'roleIds')='array' AND EXISTS (
-			SELECT 1 FROM record_role_assignments action_role
-			WHERE (action_role.tenant_id,action_role.project_id,action_role.record_id,action_role.member_id)
-			=(r.tenant_id,r.project_id,r.id,$4) AND (` + rule + `->'roleIds') ? action_role.role_id))
-		OR ` + groupGrant + `
-	)))`
+	return panoramaTeamWorkloadEnabledSQL + ` AND ($5::boolean OR ` +
+		recordMemberActionGrantSQL("r", rule, "$4", editorParam) + `)`
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -155,6 +156,29 @@ func (action recordActionAccess) allowsActionWithGroups(access recordAccess, rec
 		return false, nil
 	}
 	return matchGroups(rule.GroupIDs)
+}
+
+// recordMemberActionGrantSQL projects a member rule after the caller checks
+// record visibility, the rule's default and any administrator or app grant.
+// Like member read actions in Go, the group selector also accepts viewers.
+func recordMemberActionGrantSQL(recordAlias, rule, member, editor string) string {
+	groupIDs := `ARRAY(SELECT requested.value #>> '{}' FROM jsonb_array_elements(
+		CASE WHEN jsonb_typeof(` + rule + `->'groupIds')='array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END
+	) requested(value) WHERE jsonb_typeof(requested.value)='string')`
+	groupGrant := activePermissionGroupSQL(recordAlias+".tenant_id", recordAlias+".project_id", member, groupIDs)
+	return fmt.Sprintf(`(NULLIF((%[3]s)::text,'') IS NOT NULL AND (
+		(%[2]s->'projectEditors'='true'::jsonb AND (%[4]s)::boolean)
+		OR (%[2]s->'creator'='true'::jsonb AND %[1]s.created_by_member_id=%[3]s)
+		OR (%[2]s->'assignees'='true'::jsonb AND EXISTS (
+			SELECT 1 FROM record_assignees action_assignee
+			WHERE (action_assignee.tenant_id,action_assignee.project_id,action_assignee.record_id,action_assignee.member_id)
+			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s)))
+		OR (jsonb_typeof(%[2]s->'roleIds')='array' AND EXISTS (
+			SELECT 1 FROM record_role_assignments action_role
+			WHERE (action_role.tenant_id,action_role.project_id,action_role.record_id,action_role.member_id)
+			=(%[1]s.tenant_id,%[1]s.project_id,%[1]s.id,%[3]s) AND (%[2]s->'roleIds') ? action_role.role_id))
+		OR %[5]s
+	))`, recordAlias, rule, member, editor, groupGrant)
 }
 
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor Principal, scope permissionGroupScope, ids []string, lock bool) (bool, error) {

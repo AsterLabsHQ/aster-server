@@ -449,14 +449,14 @@ func (export *recordCSVExport) run(ctx context.Context, access recordAccess, inp
 			if len(ordered) != len(ids) && !request.OmitUnavailable {
 				return recordExportUnavailable()
 			}
-			if err := export.writePage(ctx, access, ordered, !request.OmitUnavailable); err != nil {
+			if err := export.writePage(ctx, access, ordered); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	if input.Filter != nil || view.Filter != nil || effectiveRecordFormulaSort(input, view) != nil {
-		query := newRecordQueryStatement(access)
+		query := newRecordExportQuery(access)
 		query.allowFormulaCriteria = true
 		if err := query.addCriteria(ctx, access, input, view); err != nil {
 			return err
@@ -467,7 +467,7 @@ func (export *recordCSVExport) run(ctx context.Context, access recordAccess, inp
 				return err
 			}
 			if len(ids) > maxRecordExportRows {
-				return invalid("record_export_limit", "查询命中的可见工作项超过 500 条，请缩小范围后重试")
+				return recordExportRowLimit()
 			}
 			requested := recordQueryFields(input, view)
 			for batch := range slices.Chunk(ids, input.Limit) {
@@ -475,7 +475,7 @@ func (export *recordCSVExport) run(ctx context.Context, access recordAccess, inp
 				if err != nil {
 					return err
 				}
-				if err := export.writePage(ctx, access, rows, false); err != nil {
+				if err := export.writePage(ctx, access, rows); err != nil {
 					return err
 				}
 			}
@@ -483,17 +483,16 @@ func (export *recordCSVExport) run(ctx context.Context, access recordAccess, inp
 		}
 	}
 	var position recordQueryPosition
-	var visited int
 	for {
 		rows, err := readRecordExportPage(ctx, access, input, view, order, position, nil)
 		if err != nil {
 			return err
 		}
-		if visited+len(rows) > maxRecordExportRows {
-			return invalid("record_export_limit", "查询命中的可见工作项超过 500 条，请缩小范围后重试")
+		if export.count+len(rows) > maxRecordExportRows {
+			return recordExportRowLimit()
 		}
 		page := rows[:min(len(rows), input.Limit)]
-		if err := export.writePage(ctx, access, page, false); err != nil {
+		if err := export.writePage(ctx, access, page); err != nil {
 			return err
 		}
 		if len(rows) <= input.Limit {
@@ -501,12 +500,34 @@ func (export *recordCSVExport) run(ctx context.Context, access recordAccess, inp
 		}
 		last := page[len(page)-1]
 		position = recordQueryPosition{ID: last.ID, At: &last.CreatedAt, Title: &last.titleKey}
-		visited += len(page)
 	}
 }
 
-func readRecordExportPage(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView, order recordQueryOrder, position recordQueryPosition, ids []string) ([]recordQueryRow, error) {
+func recordExportRowLimit() error {
+	return invalid("record_export_limit", "查询命中的可导出工作项超过 500 条，请缩小范围后重试")
+}
+
+// Authorization is a candidate predicate for both SQL and formula queries, so
+// denied rows never consume either the formula budget or an export row slot.
+func newRecordExportQuery(access recordAccess) *recordQueryStatement {
 	query := newRecordQueryStatement(access)
+	if access.admin {
+		return query
+	}
+	const rule = `(export_type.action_policy->'export')`
+	grant := rule + `->'applications'='true'::jsonb`
+	if !access.actor.IsApplication() {
+		grant = recordMemberActionGrantSQL("r", rule, query.memberExpr(), query.bind(access.projectEditor))
+	}
+	query.predicates = append(query.predicates, `EXISTS (
+		SELECT 1 FROM entity_types export_type
+		WHERE (export_type.tenant_id,export_type.project_id,export_type.id)=(r.tenant_id,r.project_id,r.type_id)
+		AND (NULLIF(`+rule+`,'null'::jsonb) IS NULL OR `+grant+`))`)
+	return query
+}
+
+func readRecordExportPage(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView, order recordQueryOrder, position recordQueryPosition, ids []string) ([]recordQueryRow, error) {
+	query := newRecordExportQuery(access)
 	if err := query.addCriteria(ctx, access, input, view); err != nil {
 		return nil, err
 	}
@@ -531,8 +552,6 @@ func readRecordExportPage(ctx context.Context, access recordAccess, input Record
 
 type recordExportMetadata struct {
 	id             string
-	action         recordActionAccess
-	roles          []string
 	schedule       string
 	scheduleStruct *Schedule
 	parentID       string
@@ -540,7 +559,7 @@ type recordExportMetadata struct {
 }
 
 func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []recordQueryRow, includeSchedule, includeParent bool, relationColumns []recordExportRelationColumn) (map[string]recordExportMetadata, error) {
-	if len(rows) == 0 || (access.admin && !includeSchedule && !includeParent && len(relationColumns) == 0) {
+	if len(rows) == 0 || (!includeSchedule && !includeParent && len(relationColumns) == 0) {
 		return nil, nil
 	}
 	ids := make([]string, 0, len(rows))
@@ -548,35 +567,22 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 		ids = append(ids, row.ID)
 	}
 	byID := make(map[string]recordExportMetadata, len(rows))
-	if !access.admin || includeSchedule {
+	if includeSchedule {
 		items, err := queryRows(ctx, access.tx, func(row scanner) (recordExportMetadata, error) {
 			var item recordExportMetadata
-			var policy, roles []byte
-			if err := row.Scan(&item.id, &item.action.creatorMemberID, &policy, &roles, &item.schedule); err != nil {
+			if err := row.Scan(&item.id, &item.schedule); err != nil {
 				return item, err
 			}
-			if len(policy) != 0 {
-				if err := json.Unmarshal(policy, &item.action.policy); err != nil {
-					return item, err
-				}
-			}
-			if err := json.Unmarshal(roles, &item.roles); err != nil {
-				return item, err
-			}
-			if item.schedule != "" {
-				var sched Schedule
-				if err := json.Unmarshal([]byte(item.schedule), &sched); err == nil {
-					item.scheduleStruct = &sched
-				}
+			var schedule Schedule
+			if err := json.Unmarshal([]byte(item.schedule), &schedule); err == nil {
+				item.scheduleStruct = &schedule
 			}
 			return item, nil
-		}, `SELECT r.id, COALESCE(r.created_by_member_id, ''), kind.action_policy, `+actorRecordActionRolesSQL+`,
-			CASE WHEN $5::boolean AND (r.planned_start_date IS NOT NULL OR r.planned_due_date IS NOT NULL OR r.estimate_minutes IS NOT NULL)
-			THEN jsonb_strip_nulls(jsonb_build_object('startDate', r.planned_start_date, 'dueDate', r.planned_due_date, 'estimateMinutes', r.estimate_minutes))::text
-			ELSE '' END
-			FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-			WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[])`,
-			access.actor.TenantID, access.projectID, ids, access.memberID(), includeSchedule)
+		}, `SELECT id,jsonb_strip_nulls(jsonb_build_object(
+			'startDate',planned_start_date,'dueDate',planned_due_date,'estimateMinutes',estimate_minutes))::text
+			FROM records WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($3::uuid[])
+			AND (planned_start_date IS NOT NULL OR planned_due_date IS NOT NULL OR estimate_minutes IS NOT NULL)`,
+			access.actor.TenantID, access.projectID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -612,7 +618,6 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 				continue
 			}
 			meta := byID[pair.id]
-			meta.id = pair.id
 			meta.parentID = pair.parentID
 			byID[pair.id] = meta
 		}
@@ -650,7 +655,6 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 		}
 		for _, e := range edges {
 			meta := byID[e.anchorID]
-			meta.id = e.anchorID
 			if meta.relations == nil {
 				meta.relations = make(map[string][]string)
 			}
@@ -661,33 +665,14 @@ func loadRecordExportMetadata(ctx context.Context, access recordAccess, rows []r
 	return byID, nil
 }
 
-func (export *recordCSVExport) writePage(ctx context.Context, access recordAccess, rows []recordQueryRow, requireAll bool) error {
+func (export *recordCSVExport) writePage(ctx context.Context, access recordAccess, rows []recordQueryRow) error {
 	metadata, err := loadRecordExportMetadata(ctx, access, rows, export.includeSchedule, export.includeParent, export.relationColumns)
 	if err != nil {
 		return err
 	}
 	forCSV := export.format == RecordImportFormatCSV
 	for _, row := range rows {
-		meta, hasMetadata := metadata[row.ID]
-		if !access.admin {
-			if !hasMetadata {
-				return recordExportUnavailable()
-			}
-			record := Record{AssigneeIDs: row.AssigneeIDs, RoleAssignments: make(map[string][]string, len(meta.roles))}
-			for _, role := range meta.roles {
-				record.RoleAssignments[role] = []string{access.memberID()}
-			}
-			allowed, err := meta.action.allowsExport(ctx, access, record)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				if requireAll {
-					return recordExportUnavailable()
-				}
-				continue
-			}
-		}
+		meta := metadata[row.ID]
 		typeFields := export.fieldsByType[row.TypeID]
 		cells := make([]string, len(export.columns))
 		for index, column := range export.columns {
