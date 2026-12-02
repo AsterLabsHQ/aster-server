@@ -1224,7 +1224,10 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 			// These rechecks have their own system origin and carry the validated transition's cause.
 			wakeActor = Principal{TenantID: principal.TenantID, automationCause: principal.automationCause}
 			startEvidence = nodeStartEvidence{collectCause: true, internal: true}
-			deliverableEvidence = deliverableCauseEvidence{collectPrerequisiteCauses: true}
+			deliverableEvidence = deliverableCauseEvidence{
+				collectPrerequisiteCauses: true,
+				inherited:                 completedRecordCause{tx: tx, tenantID: principal.TenantID, projectID: projectID, recordID: result.ID, cause: principal.automationCause},
+			}
 		}
 		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, startEvidence); err != nil {
 			return Record{}, err

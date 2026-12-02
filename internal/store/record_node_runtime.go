@@ -360,12 +360,11 @@ func checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, be
 
 // The worker already holds the project lock and has revalidated the bilateral rule.
 // The exact automatic attempt still passes the normal record and dependency gates.
-func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, recordID string) (bool, error) {
-	tx, actor, projectID := access.tx, access.actor, access.projectID
-	identity := actor.crossSpaceSync
-	if !identity.matchesWrite(access, recordID) || identity.nodeID == "" || identity.nodeAttempt < 1 || identity.nodeWorkflowID == "" {
-		return false, &Error{Code: "cross_space_sync_update_forbidden", Message: "跨空间联动操作超出本次任务授权范围", Status: 403}
+func (command crossSpaceNodeCompletion) complete(ctx context.Context, access recordAccess) (bool, error) {
+	if !command.matches(access) {
+		return false, crossSpaceSyncWriteDenied()
 	}
+	tx, actor, projectID, recordID := access.tx, access.actor, access.projectID, command.job.TargetRecordID
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return false, err
 	}
@@ -373,7 +372,7 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return false, err
 	}
-	if before.WorkflowID != identity.nodeWorkflowID {
+	if before.WorkflowID != command.workflowID || before.Revision != command.recordRevision {
 		return false, conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
 	}
 	action, err := access.loadRecordActionAccess(ctx, before.ID)
@@ -387,13 +386,13 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return false, err
 	}
-	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == identity.nodeID })
+	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == command.node.NodeID })
 	if nodeIndex < 0 || flow.NodeFlow.Nodes[nodeIndex].AutoCompleteOnDeliverables || !crossSpaceFlowAutomaticNode(flow.NodeFlow.Nodes[nodeIndex]) {
 		return false, conflict("node_attempt_conflict", "此节点未配置为可联动的自动节点")
 	}
 	current := state.currentAttempts()
-	index, exists := current[identity.nodeID]
-	if !exists || state.Attempts[index].Attempt != identity.nodeAttempt || state.Attempts[index].ArchivedByWorkflowMigration {
+	index, exists := current[command.node.NodeID]
+	if !exists || state.Attempts[index].Attempt != command.node.Attempt || state.Attempts[index].ArchivedByWorkflowMigration {
 		return false, conflict("node_attempt_conflict", "节点已进入别的流程版本或处理轮次")
 	}
 	attempt := &state.Attempts[index]
@@ -407,16 +406,16 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return false, err
 	}
-	finishCause, err := checkPlanActivityPredecessors(ctx, tx, actor.TenantID, projectID, before.ID, identity.nodeID, false, true, true)
+	finishCause, err := checkPlanActivityPredecessors(ctx, tx, actor.TenantID, projectID, before.ID, command.node.NodeID, false, true, true)
 	if err != nil {
 		return false, err
 	}
-	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, CrossSpaceFlowTarget{NodeID: identity.nodeID}, true)
+	spaceCause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID, CrossSpaceFlowTarget{NodeID: command.node.NodeID}, true)
 	if err != nil {
 		return false, err
 	}
 	proofCause, err := checkPlanDeliverablesCompleted(ctx, tx, actor.TenantID, projectID, before,
-		identity.nodeID, flow.NodeFlow.Nodes[nodeIndex].PlanDeliverables, nil, true)
+		command.node.NodeID, flow.NodeFlow.Nodes[nodeIndex].PlanDeliverables, nil, true)
 	if err != nil {
 		return false, err
 	}
@@ -432,9 +431,11 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	}
 	access.actor = actor
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
-	mutation := recordNodeMutation{record: before, openedFrom: len(state.Attempts), collectAutomationCause: true}
+	mutation := recordNodeMutation{
+		record: before, openedFrom: len(state.Attempts), collectAutomationCause: true, crossSpaceCompletion: &command,
+	}
 	now := nodeActionTime()
-	attempt.finish(graph.outgoing[identity.nodeID], before.Values, now)
+	attempt.finish(graph.outgoing[command.node.NodeID], before.Values, now)
 	mutation.captureCompletion(attempt, false)
 	if err := advanceRecordNodeStartsWithCauses(ctx, tx, actor.TenantID, projectID, before.ID, graph, &state, current, now, true); err != nil {
 		return false, err
@@ -442,8 +443,12 @@ func completeCrossSpaceRecordNode(ctx context.Context, access recordAccess, reco
 	if err := commitRecordNodeMutation(ctx, access, before, flow, state, current, &mutation, true); err != nil {
 		return false, err
 	}
-	actor.automationCause = mutation.automationCause
-	_, err = reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+	actor = Principal{TenantID: actor.TenantID, automationCause: mutation.automationCause}
+	evidence := deliverableCauseEvidence{
+		collectPrerequisiteCauses: true,
+		inherited:                 completedRecordCause{tx: tx, tenantID: actor.TenantID, projectID: projectID, recordID: recordID, cause: mutation.automationCause},
+	}
+	_, err = reconcileDeliverableNodesWithCauseEvidence(ctx, tx, actor, projectID, evidence, recordID)
 	return err == nil, err
 }
 
@@ -459,15 +464,8 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 	access.actor = actor
 	wakeActor := actor
 	evidence := nodeStartEvidence{collectCause: mutation.collectAutomationCause}
-	if identity := actor.crossSpaceSync; identity != nil {
-		identity.nodeStatusFrom, identity.nodeStatusTo = before.Status, mutation.record.Status
-		identity.nodeActivations = make(map[string]int)
-		for _, attempt := range state.Attempts[mutation.openedFrom:] {
-			if attempt.State == nodeActive {
-				identity.nodeActivations[attempt.NodeID] = attempt.Attempt
-			}
-		}
-		wakeActor = Principal{TenantID: actor.TenantID, automationCause: mutation.automationCause}
+	if mutation.crossSpaceCompletion != nil {
+		wakeActor = Principal{TenantID: actor.TenantID}
 		evidence.internal = true
 	}
 	if err := persistRecordNodeMutation(ctx, access, before, state, mutation); err != nil {
@@ -548,6 +546,7 @@ type recordNodeMutation struct {
 	openedFrom             int
 	collectAutomationCause bool
 	automationCause        automationCause
+	crossSpaceCompletion   *crossSpaceNodeCompletion
 }
 
 func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt, overriding bool) {
@@ -782,6 +781,16 @@ func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, 
 		actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
 	}
 	mutation.automationCause = actor.automationCause
+	if command := mutation.crossSpaceCompletion; command != nil {
+		if mutation.event != "" || len(fieldIDs) != 0 || len(mutation.completionChanges) != 0 {
+			return crossSpaceSyncWriteDenied()
+		}
+		receipt, err := command.completionAudit(before, *record, state, *mutation)
+		if err != nil {
+			return err
+		}
+		return receipt.appendEvents(ctx, actor, state.Attempts[mutation.openedFrom:], mutation.completionData)
+	}
 	resource := recordResource(*record)
 	if mutation.event != "" {
 		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges); err != nil {

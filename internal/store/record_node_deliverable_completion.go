@@ -24,6 +24,21 @@ type deliverableReconciliation struct {
 // This setting selects the causal evidence collected from current prerequisites.
 type deliverableCauseEvidence struct {
 	collectPrerequisiteCauses bool
+	inherited                 completedRecordCause
+}
+
+// Inherited cause is attached by a checked completion command that has
+// already persisted the triggering work item in this same transaction.
+type completedRecordCause struct {
+	tx                            *sql.Tx
+	tenantID, projectID, recordID string
+	cause                         automationCause
+}
+
+func (origin completedRecordCause) matches(tx *sql.Tx, actor Principal, projectID string, records []string) bool {
+	return tx != nil && origin.tx == tx && origin.tenantID != "" && origin.tenantID == actor.TenantID &&
+		origin.projectID == projectID && origin.recordID != "" && len(records) == 1 && records[0] == origin.recordID &&
+		crossSpaceStatusSystemActor(actor, origin.tenantID) && actor.automationCause == origin.cause
 }
 
 // The caller holds this project's write lock. Use this after the triggering
@@ -36,6 +51,9 @@ func reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor P
 
 func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	evidence deliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
+	if evidence.inherited != (completedRecordCause{}) && !evidence.inherited.matches(tx, actor, projectID, recordIDs) {
+		return nil, crossSpaceSyncWriteDenied()
+	}
 	if len(recordIDs) == 0 {
 		return nil, nil
 	}
@@ -51,7 +69,7 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		queue.pending[id] = true
 	}
 	ctx = context.WithValue(ctx, deliverableReconciliationKey{}, queue)
-	system := Principal{TenantID: actor.TenantID}
+	system := Principal{TenantID: actor.TenantID, automationCause: evidence.inherited.cause}
 	if actor.canInheritAutomationCause() {
 		system.automationCause = actor.automationCause
 	}

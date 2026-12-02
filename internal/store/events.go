@@ -84,10 +84,6 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 			if !validCrossSpaceNodeSyncAudit(identity, eventType, resource, data, changes) {
 				return errors.New("cross-space sync audit contains an event outside node assignment job scope")
 			}
-		case identity.nodeID != "":
-			if !validCrossSpaceNodeAudit(identity, eventType, data, changes) {
-				return errors.New("cross-space sync audit contains an event outside node job scope")
-			}
 		default:
 			return errors.New("cross-space sync audit has no node operation")
 		}
@@ -235,27 +231,6 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		}
 	}
 	return nil
-}
-
-func validCrossSpaceNodeAudit(identity *crossSpaceSyncAuthority, eventType string, data any, changes []RecordHistoryChange) bool {
-	event, ok := data.(map[string]any)
-	if !ok || len(changes) != 0 || identity.nodeAttempt < 1 {
-		return false
-	}
-	switch eventType {
-	case "work_item.node_completed":
-		return event["nodeId"] == identity.nodeID && event["attempt"] == identity.nodeAttempt && event["workflowId"] == identity.nodeWorkflowID
-	case "work_item.node_activated":
-		nodeID, _ := event["nodeId"].(string)
-		attempt, _ := event["attempt"].(int)
-		return attempt > 0 && identity.nodeActivations[nodeID] == attempt && event["workflowId"] == identity.nodeWorkflowID
-	case "work_item.status_changed":
-		from, _ := event["previousStatus"].(string)
-		to, _ := event["status"].(string)
-		return from != to && from == identity.nodeStatusFrom && to == identity.nodeStatusTo
-	default:
-		return false
-	}
 }
 
 func eventActorID(id string) *string {

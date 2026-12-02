@@ -10,14 +10,10 @@ import (
 
 // The worker mints this authority for one checked node operation.
 type crossSpaceSyncAuthority struct {
-	tx                           *sql.Tx
-	projectID, recordID, jobID   string
-	nodeID, nodeWorkflowID       string
-	nodeAttempt                  int
-	nodeActivations              map[string]int
-	nodeStatusFrom, nodeStatusTo string
-	assigneeRefill               *crossSpaceAssigneeRefill
-	assignment                   *crossSpaceNodeSyncWriteAuthority
+	tx                         *sql.Tx
+	projectID, recordID, jobID string
+	assigneeRefill             *crossSpaceAssigneeRefill
+	assignment                 *crossSpaceNodeSyncWriteAuthority
 }
 
 type crossSpaceAssigneeRefill struct {
@@ -28,7 +24,7 @@ type crossSpaceAssigneeRefill struct {
 
 func (authority *crossSpaceSyncAuthority) permitsAssigneeRefill(resource eventResource, data any, changes []RecordHistoryChange) bool {
 	return authority.assignment != nil && authority.assignment.roleID != "" &&
-		authority.nodeID == "" && authority.assigneeRefill.matches(resource, data, changes)
+		authority.assigneeRefill.matches(resource, data, changes)
 }
 
 func (refill *crossSpaceAssigneeRefill) matches(resource eventResource, data any, changes []RecordHistoryChange) bool {
@@ -42,13 +38,6 @@ func (refill *crossSpaceAssigneeRefill) matches(resource eventResource, data any
 	before, beforeOK := details["previousMemberIds"].([]string)
 	members, membersOK := details["memberIds"].([]string)
 	return beforeOK && len(before) == 0 && membersOK && len(members) > 0 && slices.Equal(members, refill.memberIDs)
-}
-
-func (authority *crossSpaceSyncAuthority) matchesWrite(access recordAccess, recordID string) bool {
-	return authority != nil && authority.tx != nil && authority.tx == access.tx && access.actor.crossSpaceSync == authority &&
-		authority.projectID == access.projectID && authority.recordID == recordID && authority.jobID != "" &&
-		access.actor.MemberID == "" && !access.actor.IsApplication() &&
-		!access.admin && !access.projectEditor && access.writing
 }
 
 type crossSpaceSyncRecord struct {

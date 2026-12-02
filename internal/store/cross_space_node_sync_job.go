@@ -32,7 +32,7 @@ type crossSpaceNodeSyncWriteAuthority struct {
 
 func validCrossSpaceNodeSyncAudit(identity *crossSpaceSyncAuthority, eventType string, resource eventResource, data any, changes []RecordHistoryChange) bool {
 	scope := identity.assignment
-	if scope == nil || len(changes) != 0 || identity.nodeID != "" {
+	if scope == nil || len(changes) != 0 {
 		return false
 	}
 	if eventType == "work_item.plan_updated" {

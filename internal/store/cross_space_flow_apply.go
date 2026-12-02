@@ -167,7 +167,7 @@ func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 		if deliverableWake {
 			return wakeCrossSpaceDeliverableAutomaticNode(ctx, tx, job, actor)
 		}
-		return completeCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, targetAccess)
+		return completeCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess)
 	}
 	return transitionCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess)
 }
@@ -211,7 +211,7 @@ func wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx *sql.Tx, job
 }
 
 func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget,
-	access recordAccess) (status, code string, err error) {
+	record crossSpaceSyncRecord, access recordAccess) (status, code string, err error) {
 	var migrated bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
 		WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND resource_type='work_item'
@@ -223,9 +223,11 @@ func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpac
 	if migrated {
 		return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
 	}
-	access.actor.crossSpaceSync = &crossSpaceSyncAuthority{tx: tx, projectID: job.TargetProjectID, recordID: job.TargetRecordID,
-		jobID: job.ID, nodeID: job.TargetNodeID, nodeAttempt: job.TargetNodeAttempt, nodeWorkflowID: target.WorkflowID}
-	completed, err := completeCrossSpaceRecordNode(ctx, access, job.TargetRecordID)
+	command, err := newCrossSpaceNodeCompletion(tx, job, target, record, access.actor.automationCause)
+	if err != nil {
+		return "", "", err
+	}
+	completed, err := command.complete(ctx, access)
 	if err == nil {
 		if !completed {
 			return crossSpaceSyncSkipped, "unchanged", nil
