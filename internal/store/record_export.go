@@ -199,7 +199,16 @@ func (export *recordCSVExport) loadSchemaMetadata(ctx context.Context, access re
 	export.fieldsByType = make(map[string]map[string]Field, len(definition.Types))
 	export.columnLabels = make(map[string]string, len(export.columns))
 	readableFieldNames := make(map[string]string)
+	readableTypes := make(map[string]bool, len(definition.Types))
 	for _, kind := range definition.Types {
+		readable, err := canReadImportPeerType(ctx, access, kind)
+		if err != nil {
+			return err
+		}
+		if !readable {
+			continue
+		}
+		readableTypes[kind.ID] = true
 		typeFields := projectTypeFields(definition, kind)
 		export.fieldsByType[kind.ID] = typeFields
 		probe := Record{TypeID: kind.ID}
@@ -217,23 +226,18 @@ func (export *recordCSVExport) loadSchemaMetadata(ctx context.Context, access re
 		}
 	}
 	relationsByID := indexBy(definition.Relations, func(rel Relation) string { return rel.ID })
-	typesByID := indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 	for _, col := range export.columns {
 		if title, builtin := recordExportColumnTitles[col]; builtin {
 			export.columnLabels[col] = title
 			continue
 		}
 		if relID, ok := strings.CutPrefix(col, importRelationPrefix); ok {
-			if rel, exists := relationsByID[relID]; exists && !rel.Hierarchy {
+			if rel, exists := relationsByID[relID]; exists && !rel.Hierarchy && readableTypes[rel.SourceTypeID] && readableTypes[rel.TargetTypeID] {
 				canFilter, err := canReadRelationFilterField(ctx, access, rel)
 				if err != nil {
 					return err
 				}
-				peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.TargetTypeID])
-				if err != nil {
-					return err
-				}
-				if canFilter && peerReadable {
+				if canFilter {
 					export.relationColumns = append(export.relationColumns, recordExportRelationColumn{
 						column: col, relation: rel, direction: "forward",
 					})
@@ -245,16 +249,12 @@ func (export *recordCSVExport) loadSchemaMetadata(ctx context.Context, access re
 			continue
 		}
 		if relID, ok := strings.CutPrefix(col, importRelationReversePrefix); ok {
-			if rel, exists := relationsByID[relID]; exists && !rel.Hierarchy {
+			if rel, exists := relationsByID[relID]; exists && !rel.Hierarchy && readableTypes[rel.SourceTypeID] && readableTypes[rel.TargetTypeID] {
 				canFilter, err := canReadRelationFilterField(ctx, access, rel)
 				if err != nil {
 					return err
 				}
-				peerReadable, err := canReadImportPeerType(ctx, access, typesByID[rel.SourceTypeID])
-				if err != nil {
-					return err
-				}
-				if canFilter && peerReadable {
+				if canFilter {
 					export.relationColumns = append(export.relationColumns, recordExportRelationColumn{
 						column: col, relation: rel, direction: "reverse",
 					})
