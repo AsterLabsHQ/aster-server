@@ -154,7 +154,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 		t.Fatalf("personal scope exposed other people: %+v", mine)
 	}
 	assertBucket(mine, project.ID, first.MemberID, 5, "582", "558")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: chart.Revision,
+	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window", Limit: 1}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)
@@ -177,7 +177,7 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	search := input
 	search.Search = parent.Title
 	details, err := repo.DrilldownPanoramaMetrics(ctx, analyst, view.ID, store.PanoramaMetricDrilldownInput{
-		ViewRevision: view.Revision, Query: &search, Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window",
+		ViewRevision: readPanoramaQueryRevision(t, repo, analyst, view.ID, search), Query: &search, Keys: []*string{&project.ID, &first.MemberID}, MeasureID: "window",
 	})
 	must(t, err)
 	if len(details.Items) != 2 {

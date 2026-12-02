@@ -164,7 +164,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	check(bucket(result, first.ID), map[string]string{"actual": "70", "planned": "36", "difference": "34", "with-access": "2"})
 	check(bucket(result, second.ID), map[string]string{"actual": "", "planned": "16", "difference": "", "with-access": "0"})
 	drill := store.PanoramaMetricDrilldownInput{Keys: []*string{&first.ID}, MeasureID: "actual", Limit: 1,
-		ViewRevision: view.Revision, ChartRevision: chart.Revision}
+		ViewRevision: result.ViewRevision, ChartRevision: chart.Revision}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, drill)
 	must(t, err)
 	if page.NextCursor == "" || len(page.Items) != 1 {
@@ -192,7 +192,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	plannedOnly.ActualDateRange = nil
 	plannedOnly.Measures = []store.PanoramaMetricMeasure{{ID: "planned", Operation: "sum", ColumnID: "allocatedMinutes"}}
 	plannedPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &plannedOnly, Keys: []*string{&first.ID}, ViewRevision: view.Revision, MeasureID: "planned",
+		Query: &plannedOnly, Keys: []*string{&first.ID}, ViewRevision: query(plannedOnly).ViewRevision, MeasureID: "planned",
 	})
 	must(t, err)
 	if len(plannedPage.Items) != 2 || plannedPage.Items[0].Object.ActualMinutes != nil || plannedPage.Items[1].Object.ActualMinutes != nil {
@@ -261,7 +261,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	memberDrillQuery := byMember
 	memberDrillQuery.Search = "工时统计 A"
 	memberDrillQuery.Dimensions = nil
-	memberDrill := store.PanoramaMetricDrilldownInput{Query: &memberDrillQuery, Keys: []*string{}, ViewRevision: view.Revision, MeasureID: "actual", Limit: 1}
+	memberDrill := store.PanoramaMetricDrilldownInput{Query: &memberDrillQuery, Keys: []*string{}, ViewRevision: query(memberDrillQuery).ViewRevision, MeasureID: "actual", Limit: 1}
 	memberPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, memberDrill)
 	must(t, err)
 	if len(memberPage.Items) != 1 || memberPage.NextCursor == "" {

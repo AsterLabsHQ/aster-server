@@ -38,41 +38,41 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 			return path + "/metrics:query", metric
 		})
 	}
-	drilldownQuery := func(auth string) testworld.Query {
+	drilldownQuery := func(auth string, revision store.PanoramaReadRevision) testworld.Query {
 		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
 			return path + "/metrics:drilldown", store.PanoramaMetricDrilldownInput{
-				Query: &metric, Keys: []*string{}, MeasureID: "count", ViewRevision: view.Revision,
+				Query: &metric, Keys: []*string{}, MeasureID: "count", ViewRevision: revision,
 				Limit: 1, Cursor: cursor,
 			}
 		})
 	}
-	checkAggregate := func(label, auth string, want int64) []testworld.Response {
+	checkAggregate := func(label, auth string, want int64) ([]testworld.Response, store.PanoramaReadRevision) {
 		t.Helper()
 		pages := captureAuthzWorld(t, label, aggregateQuery(auth), http.StatusOK, 1)
 		var result store.PanoramaMetricResult
 		if err := json.Unmarshal(pages[0].Body, &result); err != nil {
 			t.Fatalf("%s: decode metric result: %v", label, err)
 		}
-		if result.ViewRevision != view.Revision || len(result.Buckets) != 1 || result.Buckets[0].RowCount != want {
-			t.Fatalf("%s: want revision %d and one bucket of %d rows, got %s", label, view.Revision, want, pages[0].Body)
+		if !store.ValidPanoramaReadRevision(result.ViewRevision) || len(result.Buckets) != 1 || result.Buckets[0].RowCount != want {
+			t.Fatalf("%s: want a read revision and one bucket of %d rows, got %s", label, want, pages[0].Body)
 		}
 		count := result.Buckets[0].Values["count"]
 		if count == nil || *count != strconv.FormatInt(want, 10) {
 			t.Fatalf("%s: want count %d, got %s", label, want, pages[0].Body)
 		}
-		return pages
+		return pages, result.ViewRevision
 	}
-	checkDrilldown := func(label, auth string, want ...string) ([]testworld.Response, string) {
+	checkDrilldown := func(label, auth string, revision store.PanoramaReadRevision, want ...string) ([]testworld.Response, string) {
 		t.Helper()
-		pages := captureAuthzWorld(t, label, drilldownQuery(auth), http.StatusOK, len(want))
+		pages := captureAuthzWorld(t, label, drilldownQuery(auth, revision), http.StatusOK, len(want))
 		var firstCursor string
 		for i, page := range pages {
 			var result store.PanoramaMetricDrilldownPage
 			if err := json.Unmarshal(page.Body, &result); err != nil {
 				t.Fatalf("%s page %d: decode drilldown: %v", label, i+1, err)
 			}
-			if result.ViewRevision != view.Revision || len(result.Items) != 1 || result.Items[0].Record.ID != want[i] {
-				t.Fatalf("%s page %d: want revision %d and record %s, got %s", label, i+1, view.Revision, want[i], page.Body)
+			if result.ViewRevision != revision || len(result.Items) != 1 || result.Items[0].Record.ID != want[i] {
+				t.Fatalf("%s page %d: want revision %q and record %s, got %s", label, i+1, revision, want[i], page.Body)
 			}
 			if (result.NextCursor != "") != (i+1 < len(want)) {
 				t.Fatalf("%s page %d: invalid continuation: %s", label, i+1, page.Body)
@@ -84,27 +84,31 @@ func TestAuthorizationPanoramaMetricsHiddenDonorNoninterferenceOnPostgres(t *tes
 		return pages, firstCursor
 	}
 
-	before := checkAggregate("project admin before hidden donor", world.reader, 2)
-	beforePages, priorCursor := checkDrilldown("project admin drilldown before hidden donor", world.reader, first.ID, last.ID)
-	checkAggregate("owner before hidden donor", world.owner, 2)
-	checkDrilldown("owner drilldown before hidden donor", world.owner, first.ID, last.ID)
+	before, readerRevision := checkAggregate("project admin before hidden donor", world.reader, 2)
+	beforePages, priorCursor := checkDrilldown("project admin drilldown before hidden donor", world.reader, readerRevision, first.ID, last.ID)
+	_, ownerRevision := checkAggregate("owner before hidden donor", world.owner, 2)
+	checkDrilldown("owner drilldown before hidden donor", world.owner, ownerRevision, first.ID, last.ID)
 
-	// Only the unreadable donor list entry differs between worlds. Publishing
-	// via the API would also change the stored revision and invalidate cursors.
+	// Change the hidden donor list and its stored revision without changing any visible input.
 	sources := authzWorldResult(json.Marshal([]store.PanoramaViewSource{visibleDonor, hiddenDonor})).require(t)
 	updated := authzWorldResult(world.db.ExecContext(world.ctx, `UPDATE panorama_views
-		SET settings=jsonb_set(settings, '{sources}', $5::jsonb)
-		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4)`,
-		world.admin.TenantID, view.SpaceID, view.ID, view.Revision, string(sources))).require(t)
+		SET settings=jsonb_set(settings, '{sources}', $4::jsonb), revision=revision+1
+		WHERE (tenant_id,space_id,id)=($1,$2,$3)`,
+		world.admin.TenantID, view.SpaceID, view.ID, string(sources))).require(t)
 	if count := authzWorldResult(updated.RowsAffected()).require(t); count != 1 {
 		t.Fatalf("expected to change exactly one panorama donor list, updated %d rows", count)
 	}
 
-	checkAggregate("owner sees added donor", world.owner, 3)
-	checkDrilldown("owner drilldown includes added donor", world.owner, first.ID, hidden.ID, last.ID)
-	after := checkAggregate("project admin after hidden donor", world.reader, 2)
-	afterPages, _ := checkDrilldown("project admin drilldown after hidden donor", world.reader, first.ID, last.ID)
-	resumed := drilldownQuery(world.reader)
+	_, ownerAfter := checkAggregate("owner sees added donor", world.owner, 3)
+	if ownerRevision == ownerAfter {
+		t.Fatal("the owner's visible settings changed without changing the read revision")
+	}
+	oldOwnerSettings := drilldownQuery(world.owner, ownerRevision)
+	captureAuthzWorld(t, "owner must reload changed donor settings", oldOwnerSettings, http.StatusConflict, 1)
+	checkDrilldown("owner drilldown includes added donor", world.owner, ownerAfter, first.ID, hidden.ID, last.ID)
+	after, _ := checkAggregate("project admin after hidden donor", world.reader, 2)
+	afterPages, _ := checkDrilldown("project admin drilldown after hidden donor", world.reader, readerRevision, first.ID, last.ID)
+	resumed := drilldownQuery(world.reader, readerRevision)
 	resumed.InitialCursor = priorCursor
 	continued := captureAuthzWorld(t, "project admin reuses prior cursor after hidden donor", resumed, http.StatusOK, 1)
 

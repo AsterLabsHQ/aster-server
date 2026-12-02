@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -124,7 +125,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	}
 	editable, err := repo.PanoramaView(ctx, collaborator, view.ID)
 	must(t, err)
-	if !editable.CanEdit || editable.CanDelete || editable.CanManageAccess || editable.UnavailableSources != 1 || len(editable.Sources) != 1 ||
+	if !editable.CanEdit || editable.CanDelete || editable.CanManageAccess || len(editable.Sources) != 1 ||
 		editable.Sources[0].ProjectID != first.ID || len(editable.Columns) != 1 || len(editable.Columns[0].Mappings) != 1 ||
 		editable.Columns[0].Mappings[0].ProjectID != first.ID {
 		t.Fatalf("collaborator access escaped the caller's independent source permissions: %+v", editable)
@@ -134,13 +135,14 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if strings.Contains(string(encoded), readGroup.ID) || strings.Contains(string(encoded), homeGroup.ID) {
 		t.Fatalf("view metadata exposed its grant roster: %s", encoded)
 	}
+	beforeACL, err := repo.PanoramaViewAccess(ctx, admin, view.ID)
+	must(t, err)
 	_, err = repo.PanoramaViewAccess(ctx, collaborator, view.ID)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdatePanoramaViewAccess(ctx, collaborator, view.ID, store.ViewAccessInput{Revision: view.Revision, ViewAccessSettings: access})
+	_, err = repo.UpdatePanoramaViewAccess(ctx, collaborator, view.ID, store.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: access})
 	requireStatus(t, err, http.StatusForbidden)
 	requireStatus(t, repo.DeletePanoramaView(ctx, collaborator, view.ID, view.Revision), http.StatusForbidden)
-	readOnlyEdit := settings
-	readOnlyEdit.Access, readOnlyEdit.Revision = nil, view.Revision
+	readOnlyEdit := store.PanoramaViewEditInput{Revision: editable.Revision, Sources: &settings.Sources}
 	_, err = repo.UpdatePanoramaView(ctx, reader, view.ID, readOnlyEdit)
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.UpdatePanoramaView(ctx, collaborator, view.ID, readOnlyEdit)
@@ -188,30 +190,38 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		t.Fatal("expected a resumable panorama view query")
 	}
 	editable.Name = "全景协作者编排"
-	_, err = repo.UpdatePanoramaView(ctx, collaborator, editable.ID, editable.PanoramaViewInput)
-	requireDomainError(t, err, http.StatusConflict, "panorama_view_sources_unavailable")
-	editable.RemoveUnavailableSources = true
-	updated, err := repo.UpdatePanoramaView(ctx, collaborator, editable.ID, editable.PanoramaViewInput)
+	updated, err := repo.UpdatePanoramaView(ctx, collaborator, editable.ID, store.PanoramaViewEditInput{Revision: editable.Revision, Name: &editable.Name})
 	must(t, err)
-	if !updated.CanEdit || updated.CanDelete || updated.CanManageAccess || updated.Name != editable.Name || updated.Revision != view.Revision+1 {
-		t.Fatalf("group role could not edit the view with explicit source removal: %+v", updated)
+	if !updated.CanEdit || updated.CanDelete || updated.CanManageAccess || updated.Name != editable.Name || updated.Revision == editable.Revision {
+		t.Fatalf("group role could not rename the view: %+v", updated)
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
-	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	ownerSettings, err := repo.PanoramaView(ctx, admin, view.ID)
+	must(t, err)
+	if len(ownerSettings.Sources) != len(settings.Sources) {
+		t.Fatalf("collaborator edit removed a concealed source: %+v", ownerSettings.Sources)
+	}
+	continued, err := repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
+	must(t, err)
+	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
+		t.Fatalf("a rename changed the reader's query state: %+v", continued)
+	}
 	firstPage, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1})
 	must(t, err)
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a resumable query before the access-only change")
 	}
-	changedPolicy := store.ViewAccessInput{Revision: updated.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}}}
+	changedPolicy := store.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{}}}
 	policy, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, changedPolicy)
 	must(t, err)
-	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision != updated.Revision+1 {
+	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision == beforeACL.Revision {
 		t.Fatalf("omitting groupGrants in an old client lost group policy: %+v", policy)
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
-	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	policyNoOp, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, store.ViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
+	continued, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
+	must(t, err)
+	if continued.ViewRevision != firstPage.ViewRevision || len(continued.Items) != 1 {
+		t.Fatalf("an unrelated ACL edit changed the reader's query state: %+v", continued)
+	}
+	policyNoOp, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, store.PanoramaViewAccessInput{Revision: policy.Revision, ViewAccessSettings: policy.ViewAccessSettings})
 	must(t, err)
 	if policyNoOp.Revision != policy.Revision {
 		t.Fatalf("identical policy advanced the view revision: %+v", policyNoOp)
@@ -239,7 +249,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		current.Name = "并发撤权后拒绝更新"
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdatePanoramaView(ctx, collaborator, view.ID, current.PanoramaViewInput)
+			_, err := repo.UpdatePanoramaView(ctx, collaborator, view.ID, store.PanoramaViewEditInput{Revision: current.Revision, Name: &current.Name})
 			done <- err
 		}()
 		poll := time.NewTicker(20 * time.Millisecond)
@@ -268,7 +278,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 		}
 		stored, err := repo.PanoramaView(ctx, admin, view.ID)
 		must(t, err)
-		if stored.Name != editable.Name || stored.Revision != policy.Revision {
+		if stored.Name != editable.Name || stored.Revision != ownerSettings.Revision {
 			t.Fatalf("revoked update changed the persisted view: %+v", stored)
 		}
 	})
@@ -278,7 +288,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	assertHidden(reader)
-	clear := store.ViewAccessInput{
+	clear := store.PanoramaViewAccessInput{
 		Revision: policy.Revision, ViewAccessSettings: store.ViewAccessSettings{Mode: "space", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{}},
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_acl_rollback
@@ -297,7 +307,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	cleared, err := repo.UpdatePanoramaViewAccess(ctx, admin, view.ID, clear)
 	must(t, err)
-	if cleared.Mode != "space" || len(cleared.GroupGrants) != 0 || cleared.Revision != policy.Revision+1 {
+	if cleared.Mode != "space" || len(cleared.GroupGrants) != 0 || cleared.Revision == policy.Revision {
 		t.Fatalf("explicit empty group policy did not clear existing grants: %+v", cleared)
 	}
 	visible, err = repo.PanoramaView(ctx, outsider, view.ID)
@@ -305,14 +315,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if visible.CanEdit || visible.CanManageAccess || visible.AccessMode != "space" {
 		t.Fatalf("space-wide mode did not restore ordinary reader access: %+v", visible)
 	}
-	var eventCount, unexpectedPayloads int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE payload->'data' IS DISTINCT FROM jsonb_build_object(
-		'viewId', $3::text, 'revision', (payload->'resource'->>'revision')::bigint))
-		FROM space_event_outbox WHERE (tenant_id,space_id)=($1,$2) AND payload->'resource'->>'id'=$3`,
-		admin.TenantID, home.ID, view.ID).Scan(&eventCount, &unexpectedPayloads))
-	if eventCount != 4 || unexpectedPayloads != 0 {
-		t.Fatalf("unexpected event count or roster leakage: events=%d unexpected=%d", eventCount, unexpectedPayloads)
-	}
+	assertMinimalPanoramaViewEvents(t, db, admin.TenantID, home.ID, view.ID, 4)
 	direct, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
 		Name: "仅人员直接授权", SpaceID: home.ID, Visibility: "shared", Sources: settings.Sources[:1],
 		Access: &store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: collaborator.MemberID, Role: "collaborator"}}},
@@ -321,7 +324,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	direct, err = repo.PanoramaView(ctx, collaborator, direct.ID)
 	must(t, err)
 	direct.Name = "直接授权成员保存配置"
-	_, err = repo.UpdatePanoramaView(ctx, collaborator, direct.ID, direct.PanoramaViewInput)
+	_, err = repo.UpdatePanoramaView(ctx, collaborator, direct.ID, store.PanoramaViewEditInput{Revision: direct.Revision, Name: &direct.Name})
 	must(t, err)
 	must(t, repo.RemoveSpaceMember(ctx, admin, home.ID, collaborator.MemberID))
 	_, err = repo.PanoramaView(ctx, collaborator, direct.ID)
@@ -332,5 +335,31 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	if !reactivated.CanEdit || reactivated.CanDelete || reactivated.CanManageAccess {
 		t.Fatalf("retained direct grant did not resume with home space access: %+v", reactivated)
+	}
+}
+
+func assertMinimalPanoramaViewEvents(t *testing.T, db *sql.DB, tenantID, spaceID, viewID string, want int) {
+	t.Helper()
+	var published, audited, unexpected int
+	must(t, db.QueryRowContext(t.Context(), `SELECT count(*), count(a.id), count(*) FILTER (WHERE
+		o.payload->'resource' IS DISTINCT FROM jsonb_build_object('type', 'panorama_view', 'id', $3::text)
+		OR o.payload->'data' IS DISTINCT FROM jsonb_build_object('viewId', $3::text)
+		OR o.payload->>'event_id' IS DISTINCT FROM o.event_id
+		OR o.payload->>'type' IS DISTINCT FROM o.event_type
+		OR a.event_type IS DISTINCT FROM o.event_type
+		OR a.actor_member_id IS DISTINCT FROM o.payload #>> '{actor,memberId}'
+		OR a.occurred_at IS DISTINCT FROM o.occurred_at
+		OR a.resource_type IS DISTINCT FROM 'panorama_view'
+		OR a.resource_id IS DISTINCT FROM $3::text
+		OR a.resource_revision IS NOT NULL
+		OR a.details IS DISTINCT FROM o.payload->'data')
+		FROM space_event_outbox o
+		LEFT JOIN space_audit_events a
+			ON (a.tenant_id, a.space_id, a.id) = (o.tenant_id, o.space_id, o.event_id)
+		WHERE (o.tenant_id, o.space_id) = ($1, $2) AND o.payload #>> '{resource,id}' = $3`,
+		tenantID, spaceID, viewID).Scan(&published, &audited, &unexpected))
+	if published != want || audited != want || unexpected != 0 {
+		t.Fatalf("want %d correlated minimal panorama events, got published=%d audited=%d unexpected=%d",
+			want, published, audited, unexpected)
 	}
 }

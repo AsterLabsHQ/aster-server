@@ -67,7 +67,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 
 	view, err := repo.CreatePanoramaView(ctx, owner, input)
 	must(t, err)
-	if view.Name != "全部待交付项" || view.Sort != "created_desc" || view.Revision != 1 || !view.CanEdit {
+	if view.Name != "全部待交付项" || view.Sort != "created_desc" || !store.ValidPanoramaSettingsRevision(view.Revision) || !view.CanEdit {
 		t.Fatalf("unexpected created view: %+v", view)
 	}
 	var canonical string
@@ -76,7 +76,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	if canonical != "select" {
 		t.Fatalf("column shape was not pinned: %q", canonical)
 	}
-	unchanged, err := repo.UpdatePanoramaView(ctx, owner, view.ID, view.PanoramaViewInput)
+	unchanged, err := repo.UpdatePanoramaView(ctx, owner, view.ID, store.PanoramaViewEditInput{Revision: view.Revision})
 	must(t, err)
 	if unchanged.Revision != view.Revision {
 		t.Fatalf("no-op update advanced the revision: %+v", unchanged)
@@ -90,7 +90,7 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 	}
 	visible, err := repo.PanoramaView(ctx, viewer, view.ID)
 	must(t, err)
-	if visible.CanEdit || len(visible.Sources) != 0 || visible.UnavailableSources != 0 || len(visible.Columns[0].Mappings) != 0 {
+	if visible.CanEdit || len(visible.Sources) != 0 || len(visible.Columns) != 1 || len(visible.Columns[0].Mappings) != 0 {
 		t.Fatalf("shared detail disclosed authoring configuration: %+v", visible)
 	}
 	_, err = repo.PanoramaView(ctx, store.Principal{TenantID: "elsewhere", MemberID: viewer.MemberID}, view.ID)
@@ -100,22 +100,27 @@ func TestPanoramaViewSettingsOnPostgres(t *testing.T) {
 
 	editable, err := repo.PanoramaView(ctx, editor, view.ID)
 	must(t, err)
-	if !editable.CanEdit || editable.UnavailableSources != 2 || len(editable.Sources) != 1 ||
+	if !editable.CanEdit || len(editable.Sources) != 1 ||
 		editable.Sources[0].ProjectID != first.ID || len(editable.Columns[0].Mappings) != 1 ||
 		editable.Columns[0].Mappings[0].ProjectID != first.ID {
 		t.Fatalf("shared editor saw an inaccessible source: %+v", editable)
 	}
-	editable.Name = "只保留可读来源"
-	_, err = repo.UpdatePanoramaView(ctx, editor, editable.ID, editable.PanoramaViewInput)
-	requireDomainError(t, err, http.StatusConflict, "panorama_view_sources_unavailable")
-	editable.RemoveUnavailableSources = true
-	saved, err := repo.UpdatePanoramaView(ctx, editor, editable.ID, editable.PanoramaViewInput)
+	newName := "更新可读配置"
+	edit := store.PanoramaViewEditInput{Revision: editable.Revision, Name: &newName, Sources: &editable.Sources, Columns: &editable.Columns}
+	saved, err := repo.UpdatePanoramaView(ctx, editor, editable.ID, edit)
 	must(t, err)
-	if saved.Revision != 2 || len(saved.Sources) != 1 || saved.RemoveUnavailableSources {
-		t.Fatalf("explicit stale source removal did not produce a clean definition: %+v", saved)
+	if saved.Revision == editable.Revision || saved.Name != newName || len(saved.Sources) != 1 {
+		t.Fatalf("scoped edit returned unexpected authoring settings: %+v", saved)
 	}
-	requireDomainError(t, repo.DeletePanoramaView(ctx, editor, view.ID, view.Revision), http.StatusConflict, "stale_panorama_view_revision")
-	requireDomainError(t, repo.DeletePanoramaView(ctx, viewer, view.ID, saved.Revision), http.StatusForbidden, "space_admin_required")
+	full, err := repo.PanoramaView(ctx, owner, view.ID)
+	must(t, err)
+	if full.Name != newName || len(full.Sources) != 3 || len(full.Columns) != 1 || len(full.Columns[0].Mappings) != 2 {
+		t.Fatalf("scoped edit failed to preserve the owner's settings: %+v", full)
+	}
+	requireDomainError(t, repo.DeletePanoramaView(ctx, editor, view.ID, editable.Revision), http.StatusConflict, "stale_panorama_view_revision")
+	viewerCurrent, err := repo.PanoramaView(ctx, viewer, view.ID)
+	must(t, err)
+	requireDomainError(t, repo.DeletePanoramaView(ctx, viewer, view.ID, viewerCurrent.Revision), http.StatusForbidden, "space_admin_required")
 	must(t, repo.DeletePanoramaView(ctx, editor, view.ID, saved.Revision))
 	private, err := repo.CreatePanoramaView(ctx, viewer, store.PanoramaViewInput{
 		Name: "我的来源", SpaceID: home.ID, Visibility: "private", Sources: []store.PanoramaViewSource{{ProjectID: first.ID, TypeID: "requirement"}},
@@ -183,12 +188,11 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 			must(t, err)
 			visible, err := repo.PanoramaView(ctx, editor, view.ID)
 			must(t, err)
-			if visible.UnavailableSources != 0 || len(visible.Sources) != 2 {
+			if len(visible.Sources) != 2 {
 				t.Fatalf("editor could not access both sources before revocation: %+v", visible)
 			}
-			input := visible.PanoramaViewInput
-			input.Name = "仅保留第一个来源"
-			input.Sources = input.Sources[:1]
+			name, sources := "仅保留第一个来源", visible.Sources[:1]
+			input := store.PanoramaViewEditInput{Revision: visible.Revision, Name: &name, Sources: &sources}
 
 			revocation, err := db.BeginTx(ctx, nil)
 			must(t, err)
@@ -223,7 +227,7 @@ func TestPanoramaViewOmittedSourcesSerializeRevocationOnPostgres(t *testing.T) {
 			must(t, revocation.Commit())
 			select {
 			case err := <-result:
-				requireDomainError(t, err, http.StatusConflict, "panorama_view_sources_unavailable")
+				requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 			case <-ctx.Done():
 				t.Fatalf("update did not finish after source revocation: %v", ctx.Err())
 			}

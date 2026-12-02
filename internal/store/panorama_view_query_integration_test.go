@@ -160,8 +160,7 @@ func TestPanoramaViewQueryOnPostgres(t *testing.T) {
 	}
 	checkOrder("title_asc")
 	for _, sort := range []string{"title_desc", "created_asc", "created_desc"} {
-		settings.Sort, settings.Revision = sort, view.Revision
-		view, err = repo.UpdatePanoramaView(ctx, owner, view.ID, settings)
+		view, err = repo.UpdatePanoramaView(ctx, owner, view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sort: &sort})
 		must(t, err)
 		checkOrder(sort)
 	}

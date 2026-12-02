@@ -166,7 +166,7 @@ func validMetricChartPivotAxes(pivot *MetricChartPivot, dimensionCount int) bool
 	return true
 }
 
-func applyMetricChartDisplay(display MetricChartDisplay, result *PanoramaMetricResult) error {
+func applyMetricChartDisplay[V metricViewRevision](display MetricChartDisplay, result *metricResult[V]) error {
 	if display.Type != "pivot" {
 		result.Pivot = nil
 		return nil

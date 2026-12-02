@@ -79,7 +79,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	}
 	view, err := repo.CreatePanoramaView(ctx, owner, settings)
 	must(t, err)
-	if view.Scope != "fixed" || view.Revision != 1 || view.Records != nil {
+	if view.Scope != "fixed" || !store.ValidPanoramaSettingsRevision(view.Revision) || view.Records != nil {
 		t.Fatalf("fixed view stored or returned an invalid scope: %+v", view)
 	}
 	list, err = repo.PanoramaViews(ctx, reader)
@@ -122,17 +122,30 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		t.Fatal("operation query counted items outside the fixed data set")
 	}
 
-	beforeUpdate := view.PanoramaViewInput
-	beforeUpdate.Scope = ""
-	retained, err := repo.UpdatePanoramaView(ctx, owner, view.ID, beforeUpdate)
+	retained, err := repo.UpdatePanoramaView(ctx, owner, view.ID, store.PanoramaViewEditInput{Revision: view.Revision})
 	must(t, err)
 	if retained.Scope != "fixed" || retained.Revision != view.Revision {
-		t.Fatalf("an old settings client widened the fixed view: %+v", retained)
+		t.Fatalf("editing settings without changes lost the fixed scope: %+v", retained)
 	}
-	beforeUpdate.Scope = "condition"
-	_, err = repo.UpdatePanoramaView(ctx, owner, view.ID, beforeUpdate)
-	requireStatus(t, err, http.StatusConflict)
-	change := store.PanoramaViewMembershipInput{Revision: view.Revision, AddRecords: []store.PanoramaViewRecordRef{replacement},
+	collaboratorView, err := repo.PanoramaView(ctx, collaborator, view.ID)
+	must(t, err)
+	withoutPrivatePin, err := repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+		Revision: view.Revision, RemoveRecords: []store.PanoramaViewRecordRef{privateRef},
+	})
+	must(t, err)
+	if withoutPrivatePin.Revision == view.Revision {
+		t.Fatal("owner's visible private pin did not change")
+	}
+	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
+		Revision: withoutPrivatePin.Revision, AddRecords: []store.PanoramaViewRecordRef{privateRef},
+	})
+	must(t, err)
+	secondCollaboratorView, err := repo.PanoramaView(ctx, collaborator, view.ID)
+	must(t, err)
+	if secondCollaboratorView.Revision != collaboratorView.Revision {
+		t.Fatal("private pin updates changed the collaborator's membership revision")
+	}
+	change := store.PanoramaViewMembershipInput{Revision: collaboratorView.Revision, AddRecords: []store.PanoramaViewRecordRef{replacement},
 		RemoveRecords: []store.PanoramaViewRecordRef{firstItem}}
 	_, err = repo.UpdatePanoramaViewMembership(ctx, reader, view.ID, change)
 	requireStatus(t, err, http.StatusForbidden)
@@ -156,7 +169,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	must(t, err)
 	updated, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, view.ID, change)
 	must(t, err)
-	if updated.Revision != view.Revision+1 || updated.Records != nil || !updated.CanEdit || updated.CanDelete {
+	if updated.Revision == collaboratorView.Revision || updated.Records != nil || !updated.CanEdit || updated.CanDelete {
 		t.Fatalf("incorrect membership update response: %+v", updated)
 	}
 	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, operation)
@@ -177,8 +190,10 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	archived, err := repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, item.Revision, true)
 	must(t, err)
 	assertQuery(reader, base, replacement)
+	ownerAfterArchive, err := repo.PanoramaView(ctx, owner, view.ID)
+	must(t, err)
 	_, err = repo.UpdatePanoramaViewMembership(ctx, owner, view.ID, store.PanoramaViewMembershipInput{
-		Revision: updated.Revision, AddRecords: []store.PanoramaViewRecordRef{secondItem},
+		Revision: ownerAfterArchive.Revision, AddRecords: []store.PanoramaViewRecordRef{secondItem},
 	})
 	requireStatus(t, err, http.StatusBadRequest)
 	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, archived.Revision, false)
@@ -192,26 +207,25 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 
 	current, err := repo.PanoramaView(ctx, owner, view.ID)
 	must(t, err)
-	replacementSettings := current.PanoramaViewInput
-	replacementSettings.Sources = []store.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
-	replacementSettings.Columns = []store.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
+	reducedSources := []store.PanoramaViewSource{settings.Sources[0], settings.Sources[2]}
+	reducedColumns := []store.PanoramaViewColumn{{ID: "severity", Name: "紧急程度", Mappings: settings.Columns[0].Mappings[:1]}}
+	replacementSettings := store.PanoramaViewEditInput{Revision: current.Revision, Sources: &reducedSources, Columns: &reducedColumns}
 	pruned, err := repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
 	must(t, err)
 	assertQuery(owner, base, privateRef)
 	replacementSettings.Revision = pruned.Revision
-	replacementSettings.Sources, replacementSettings.Columns = settings.Sources, settings.Columns
+	replacementSettings.Sources, replacementSettings.Columns = &settings.Sources, &settings.Columns
 	_, err = repo.UpdatePanoramaView(ctx, owner, view.ID, replacementSettings)
 	must(t, err)
 	assertQuery(owner, base, privateRef)
 	assertQuery(reader, base)
-	var membershipRows, leakedEvents int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM panorama_view_records WHERE (tenant_id,view_id)=($1,$2)`, owner.TenantID, view.ID).Scan(&membershipRows))
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox WHERE tenant_id=$1 AND payload->'resource'->>'id'=$2
-		AND payload->'data' IS DISTINCT FROM jsonb_build_object('viewId',$2::text,'revision',(payload->'resource'->>'revision')::bigint)`,
-		owner.TenantID, view.ID).Scan(&leakedEvents))
-	if membershipRows != 1 || leakedEvents != 0 {
-		t.Fatalf("removed sources retained stale membership or events exposed a roster: rows=%d leaks=%d", membershipRows, leakedEvents)
+	var membershipRows int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM panorama_view_records WHERE (tenant_id,view_id)=($1,$2)`,
+		owner.TenantID, view.ID).Scan(&membershipRows))
+	if membershipRows != 1 {
+		t.Fatalf("removed sources retained stale fixed membership: rows=%d", membershipRows)
 	}
+	assertMinimalPanoramaViewEvents(t, db, owner.TenantID, home.ID, view.ID, 6)
 	emptySettings := settings
 	emptySettings.Name, emptySettings.Visibility = "个人空白固定清单", "private"
 	emptySettings.Access, emptySettings.Records = nil, nil
@@ -238,12 +252,14 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	guarded, err := repo.CreatePanoramaView(ctx, owner, guardedSettings)
 	must(t, err)
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, collaborator.MemberID))
+	collaboratorGuarded, err := repo.PanoramaView(ctx, collaborator, guarded.ID)
+	must(t, err)
 	projected, err := repo.UpdatePanoramaViewMembership(ctx, collaborator, guarded.ID, store.PanoramaViewMembershipInput{
-		Revision: guarded.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
+		Revision: collaboratorGuarded.Revision, AddRecords: []store.PanoramaViewRecordRef{firstItem},
 	})
 	must(t, err)
-	if projected.Revision != guarded.Revision+1 || projected.UnavailableSources != 1 || len(projected.Sources) != 1 ||
-		projected.Sources[0].ProjectID != first.ID || len(projected.Columns) != 0 || projected.DefaultOperations != nil || !projected.DefaultOperationsUnavailable {
+	if projected.Revision == collaboratorGuarded.Revision || len(projected.Sources) != 1 ||
+		projected.Sources[0].ProjectID != first.ID || len(projected.Columns) != 0 || projected.DefaultOperations != nil {
 		t.Fatalf("membership response exposed unavailable source configuration: %+v", projected)
 	}
 	_, err = repo.SetProjectMember(ctx, owner, second.ID, collaborator.MemberID, "viewer")
@@ -254,6 +270,13 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		defer cancel()
 		current, err := repo.PanoramaView(ctx, collaborator, view.ID)
 		must(t, err)
+		storedRevision := func() int64 {
+			t.Helper()
+			var revision int64
+			must(t, db.QueryRowContext(ctx, `SELECT revision FROM panorama_views WHERE (tenant_id, id)=($1,$2)`, owner.TenantID, view.ID).Scan(&revision))
+			return revision
+		}
+		beforeRevision := storedRevision()
 		revoke, err := db.BeginTx(ctx, nil)
 		must(t, err)
 		defer revoke.Rollback()
@@ -295,8 +318,11 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		}
 		after, err := repo.PanoramaView(ctx, collaborator, view.ID)
 		must(t, err)
-		if after.CanEdit || after.Revision != current.Revision {
-			t.Fatalf("revoked collaborator changed the saved view: %+v", after)
+		if after.CanEdit || after.Revision == current.Revision {
+			t.Fatalf("revocation did not invalidate the collaborator's editing projection: %+v", after)
+		}
+		if afterRevision := storedRevision(); afterRevision != beforeRevision {
+			t.Fatalf("revoked collaborator updated the view revision from %d to %d", beforeRevision, afterRevision)
 		}
 	})
 	assertQuery(owner, base, privateRef)

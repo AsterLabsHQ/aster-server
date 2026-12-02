@@ -187,7 +187,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.QueryPanoramaMetricChart(ctx, analyst, view.ID, privateChart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "planning_team_unavailable")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: chart.Revision,
+	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&local.ID, &first.MemberID}, MeasureID: "planned", Limit: 1}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)

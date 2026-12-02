@@ -17,9 +17,12 @@ type viewRecycleBinHTTPStore struct {
 	kind, targetID, viewID string
 	query                  store.RecordPageQuery
 	revision               int64
+	panoramaRevision       store.PanoramaRecycleRevision
 	calls                  int
 	page                   store.ViewRecycleBinPage
 	entry                  store.ViewRecycleBinEntry
+	panoramaPage           store.PanoramaViewRecycleBinPage
+	panoramaEntry          store.PanoramaView
 	err                    error
 }
 
@@ -42,10 +45,10 @@ func (s *viewRecycleBinHTTPStore) ViewRecycleBin(_ context.Context, actor store.
 
 func (s *viewRecycleBinHTTPStore) PanoramaViewRecycleBin(_ context.Context, actor store.Principal, spaceID string,
 	query store.RecordPageQuery,
-) (store.ViewRecycleBinPage, error) {
+) (store.PanoramaViewRecycleBinPage, error) {
 	s.capture(actor, "panorama", spaceID)
 	s.query = query
-	return s.page, s.err
+	return s.panoramaPage, s.err
 }
 
 func (s *viewRecycleBinHTTPStore) RestoreViewFromRecycleBin(_ context.Context, actor store.Principal, projectID, viewID string,
@@ -57,11 +60,11 @@ func (s *viewRecycleBinHTTPStore) RestoreViewFromRecycleBin(_ context.Context, a
 }
 
 func (s *viewRecycleBinHTTPStore) RestorePanoramaViewFromRecycleBin(_ context.Context, actor store.Principal, spaceID, viewID string,
-	revision int64,
-) (store.ViewRecycleBinEntry, error) {
+	revision store.PanoramaRecycleRevision,
+) (store.PanoramaView, error) {
 	s.capture(actor, "panorama", spaceID)
-	s.viewID, s.revision = viewID, revision
-	return s.entry, s.err
+	s.viewID, s.panoramaRevision = viewID, revision
+	return s.panoramaEntry, s.err
 }
 
 func TestViewRecycleBinTransport(t *testing.T) {
@@ -73,7 +76,21 @@ func TestViewRecycleBinTransport(t *testing.T) {
 		{"/open/v1/spaces/production/panorama-view-recycle-bin", "panorama", "production", "panorama_view_not_found", "stale_panorama_view_revision"},
 	} {
 		t.Run(scope.kind, func(t *testing.T) {
-			const body = `{"revision":7}`
+			const tombstoneRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+			panorama := scope.kind == "panorama"
+			body, invalidRevision := `{"revision":7}`, `{"revision":0}`
+			invalidShapes := []string{
+				`{}`, `{"revision":null}`, `{"revision":"7"}`, `{"revision":7.1}`,
+				`{"revision":7,"revision":8}`, `{"revision":7,"visibility":"shared"}`,
+			}
+			if panorama {
+				body, invalidRevision = `{"revision":"`+tombstoneRevision+`"}`, `{"revision":"invalid"}`
+				invalidShapes = []string{
+					`{}`, `{"revision":null}`, `{"revision":7}`,
+					`{"revision":"` + tombstoneRevision + `","revision":"` + tombstoneRevision + `"}`,
+					`{"revision":"` + tombstoneRevision + `","visibility":"shared"}`,
+				}
+			}
 			restore := scope.list + "/saved-view:restore"
 			data := &viewRecycleBinHTTPStore{}
 			server := testServer(t, data)
@@ -85,16 +102,13 @@ func TestViewRecycleBinTransport(t *testing.T) {
 				"cursor=" + strings.Repeat("x", 513)} {
 				sendPanoramaMetricRequest(t, server, http.MethodGet, scope.list+"?"+query, "", testToken, http.StatusBadRequest)
 			}
-			for _, invalid := range []string{
-				`{}`, `{"revision":null}`, `{"revision":"7"}`, `{"revision":7.1}`,
-				`{"revision":7,"revision":8}`, `{"revision":7,"visibility":"shared"}`,
-			} {
+			for _, invalid := range invalidShapes {
 				response := sendPanoramaMetricRequest(t, server, http.MethodPost, restore, invalid, testToken, http.StatusBadRequest)
 				if !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 					t.Fatalf("invalid restore shape used the wrong code: %s", response.Body)
 				}
 			}
-			response := sendPanoramaMetricRequest(t, server, http.MethodPost, restore, `{"revision":0}`, testToken, http.StatusBadRequest)
+			response := sendPanoramaMetricRequest(t, server, http.MethodPost, restore, invalidRevision, testToken, http.StatusBadRequest)
 			if data.calls != 0 || !strings.Contains(response.Body.String(), `"code":"invalid_revision"`) {
 				t.Fatalf("unauthorized or invalid request reached storage: %s", response.Body)
 			}
@@ -106,12 +120,26 @@ func TestViewRecycleBinTransport(t *testing.T) {
 			}
 			deleted := store.ViewRecycleBinEntry{ID: "saved-view", Name: "Release", Visibility: "shared", Revision: 7,
 				DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC), DeletedByMemberID: "member"}
+			tombstone := store.PanoramaViewRecycleBinEntry{ID: deleted.ID, Name: deleted.Name, Visibility: deleted.Visibility,
+				Revision: tombstoneRevision, DeletedAt: deleted.DeletedAt, DeletedByMemberID: deleted.DeletedByMemberID}
 			data.page = store.ViewRecycleBinPage{Items: []store.ViewRecycleBinEntry{deleted}, NextCursor: "next-page"}
+			data.panoramaPage = store.PanoramaViewRecycleBinPage{Items: []store.PanoramaViewRecycleBinEntry{tombstone}, NextCursor: "next-page"}
 			response = sendPanoramaMetricRequest(t, server, http.MethodGet, scope.list+"?limit=14&cursor=first-page", "", testToken, http.StatusOK)
-			var page store.ViewRecycleBinPage
-			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || data.query.Limit != 14 || data.query.Cursor != "first-page" ||
-				len(page.Items) != 1 || page.Items[0] != deleted || page.NextCursor != "next-page" {
-				t.Fatalf("recycle bin paging or deletion metadata was lost: %v %s", err, response.Body)
+			if data.query.Limit != 14 || data.query.Cursor != "first-page" {
+				t.Fatalf("recycle bin request lost paging: %+v", data.query)
+			}
+			if panorama {
+				var page store.PanoramaViewRecycleBinPage
+				if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 ||
+					page.Items[0] != tombstone || page.NextCursor != "next-page" {
+					t.Fatalf("panorama recycle bin lost tombstone metadata or continuation: %v %s", err, response.Body)
+				}
+			} else {
+				var page store.ViewRecycleBinPage
+				if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Items) != 1 ||
+					page.Items[0] != deleted || page.NextCursor != "next-page" {
+					t.Fatalf("project recycle bin lost deletion metadata or continuation: %v %s", err, response.Body)
+				}
 			}
 			data.err = &store.Error{Status: http.StatusBadRequest, Code: "invalid_cursor"}
 			response = sendPanoramaMetricRequest(t, server, http.MethodGet, scope.list+"?cursor=other-scope", "", testToken, http.StatusBadRequest)
@@ -122,11 +150,24 @@ func TestViewRecycleBinTransport(t *testing.T) {
 			data.err = nil
 			data.entry = deleted
 			data.entry.Revision++
+			data.panoramaEntry = store.PanoramaView{ID: tombstone.ID, Revision: testPanoramaSettingsToken, CanEdit: true,
+				PanoramaViewInput: store.PanoramaViewInput{Name: tombstone.Name, Visibility: tombstone.Visibility, SpaceID: scope.targetID}}
 			response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, testToken, http.StatusOK)
-			var entry store.ViewRecycleBinEntry
-			if err := json.Unmarshal(response.Body.Bytes(), &entry); err != nil || entry != data.entry || data.viewID != deleted.ID ||
-				data.targetID != scope.targetID || data.kind != scope.kind || data.revision != deleted.Revision {
-				t.Fatalf("restoration lost its path, revision or prior deletion metadata: %v %s", err, response.Body)
+			if data.viewID != deleted.ID || data.targetID != scope.targetID || data.kind != scope.kind {
+				t.Fatalf("restore request lost its scoped identity: %+v", data)
+			}
+			if panorama {
+				var view store.PanoramaView
+				if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || view.ID != data.panoramaEntry.ID ||
+					view.Name != data.panoramaEntry.Name || view.Revision != data.panoramaEntry.Revision || !view.CanEdit ||
+					data.panoramaRevision != tombstone.Revision || strings.Contains(response.Body.String(), `"deletedAt"`) {
+					t.Fatalf("panorama restore lost the tombstone precondition or live view: %v %s", err, response.Body)
+				}
+			} else {
+				var entry store.ViewRecycleBinEntry
+				if err := json.Unmarshal(response.Body.Bytes(), &entry); err != nil || entry != data.entry || data.revision != deleted.Revision {
+					t.Fatalf("project restore lost prior deletion metadata or revision: %v %s", err, response.Body)
+				}
 			}
 			for _, issue := range []store.Error{
 				{Status: http.StatusNotFound, Code: scope.notFound}, {Status: http.StatusConflict, Code: scope.stale},

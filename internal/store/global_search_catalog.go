@@ -14,7 +14,7 @@ func (q *globalSearchSQL) catalogRows(category string) string {
 		WHERE hit.object_kind='project' AND hit.object_id=p.id`)
 	case SearchViews:
 		rows := q.projectViewCatalogRows(false)
-		if len(q.input.ProjectIDs) == 0 {
+		if !q.application && len(q.input.ProjectIDs) == 0 {
 			rows += " UNION ALL " + q.panoramaCatalogRows(false)
 		}
 		return rows
@@ -91,12 +91,15 @@ func (q *globalSearchSQL) panoramaCatalogRows(chart bool) string {
 	var visible string
 	if q.application {
 		joins += ` JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)`
-		// Match the directly addressed chart read's all-sources rule. Query
-		// filters must not narrow the installation's authorization set.
-		visible = applicationPanoramaMetricVisibilitySQL + ` AND NOT EXISTS (
-			SELECT 1 FROM jsonb_array_elements(COALESCE(v.settings->'sources','[]'::jsonb)) source(item)
+		// Resolve the saved chart's published dependencies in the unfiltered
+		// grant scope. Editing the host cannot change the chart's discovery.
+		const published = `chart.query_definition->'panoramaPublication'`
+		visible = applicationPanoramaMetricVisibilitySQL + ` AND jsonb_typeof(` + published + `)='object' AND NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(` + published + `->'sources','null'::jsonb),'[]'::jsonb)) source(item)
 			WHERE NOT EXISTS (SELECT 1 FROM search_authorized_projects granted
-				WHERE (granted.tenant_id,granted.id)=(v.tenant_id,source.item->>'projectId'))
+				JOIN entity_types kind ON (kind.tenant_id,kind.project_id)=(granted.tenant_id,granted.id)
+				WHERE (granted.tenant_id,granted.id,kind.id)=(v.tenant_id,source.item->>'projectId',source.item->>'typeId')
+					AND cardinality(kind.read_group_ids)=0)
 		)`
 	} else {
 		joins += panoramaViewMemberJoinsSQL(q.member)

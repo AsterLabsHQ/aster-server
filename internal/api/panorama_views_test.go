@@ -10,6 +10,8 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const testPanoramaSettingsToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 func TestPanoramaViewHTTPValidation(t *testing.T) {
 	server := signedInTestServer(t, &testStore{})
 	const views = "/open/v1/panorama-views"
@@ -37,7 +39,12 @@ func TestPanoramaViewHTTPValidation(t *testing.T) {
 		{http.MethodPost, views, `{"workloadTimelineDefaults":{"onlyScheduledMembers":null}}`, "invalid_json"},
 		{http.MethodPost, views, `{"workloadTimelineDefaults":{"nodeFilters":[{"projectId":"p","typeId":"t","nodeIds":["review"],"label":"Extra"}]}}`, "invalid_json"},
 		{http.MethodPost, views, `{"workloadTimelineDefaults":{"memberSort":"name_asc"}}`, "invalid_json"},
-		{http.MethodPut, views + "/panorama", `{"revision":2,"workloadTimelineDefaults":{"includeUnscheduled":"false"}}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","workloadTimelineDefaults":{"includeUnscheduled":"false"}}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","spaceId":"space"}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","visibility":"shared"}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","scope":"condition"}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","removeUnavailableSources":true}`, "invalid_json"},
+		{http.MethodPut, views + "/panorama", `{"revision":2,"name":"Team"}`, "invalid_json"},
 		{http.MethodPost, query, `{"limit":0}`, "invalid_json"},
 		{http.MethodPost, query, `{"search":"alpha","unknown":"value"}`, "invalid_json"},
 		{http.MethodPost, query, `{"sortColumnId":null}`, "invalid_json"},
@@ -66,16 +73,17 @@ type panoramaQueryTestStore struct {
 	testStore
 	store.PanoramaViewQueryInput
 	viewInput store.PanoramaViewInput
+	editInput store.PanoramaViewEditInput
 }
 
 func (s *panoramaQueryTestStore) QueryPanoramaView(_ context.Context, _ store.Principal, _ string, input store.PanoramaViewQueryInput) (store.PanoramaViewPage, error) {
 	s.PanoramaViewQueryInput = input
-	return store.PanoramaViewPage{Items: []store.PanoramaViewItem{}, ViewRevision: 1}, nil
+	return store.PanoramaViewPage{Items: []store.PanoramaViewItem{}, ViewRevision: testPanoramaSettingsToken}, nil
 }
 
-func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ store.Principal, id string, input store.PanoramaViewInput) (store.PanoramaView, error) {
-	s.viewInput = input
-	return store.PanoramaView{ID: id, PanoramaViewInput: input}, nil
+func (s *panoramaQueryTestStore) UpdatePanoramaView(_ context.Context, _ store.Principal, id string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
+	s.editInput = input
+	return store.PanoramaView{ID: id, Revision: input.Revision}, nil
 }
 
 func (s *panoramaQueryTestStore) CreatePanoramaView(_ context.Context, _ store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
@@ -104,13 +112,13 @@ func TestPanoramaQueryPassesExactOperandsToStore(t *testing.T) {
 func TestPanoramaViewDefaultOperationsInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
-		check      func(store.PanoramaViewInput) bool
+		check      func(store.PanoramaViewEditInput) bool
 	}{
-		{"omit", `{"revision":2}`, func(input store.PanoramaViewInput) bool { return input.DefaultOperations == nil }},
-		{"clear", `{"revision":2,"defaultOperations":{}}`, func(input store.PanoramaViewInput) bool {
+		{"omit", `{"revision":"` + testPanoramaSettingsToken + `"}`, func(input store.PanoramaViewEditInput) bool { return input.DefaultOperations == nil }},
+		{"clear", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{}}`, func(input store.PanoramaViewEditInput) bool {
 			return input.DefaultOperations != nil && input.DefaultOperations.Filter == nil && input.DefaultOperations.GroupColumnID == ""
 		}},
-		{"change", `{"revision":2,"defaultOperations":{"filter":{"fieldId":"estimate","operator":"gt","value":9007199254740993.01},"groupColumnId":"stage"}}`, func(input store.PanoramaViewInput) bool {
+		{"change", `{"revision":"` + testPanoramaSettingsToken + `","defaultOperations":{"filter":{"fieldId":"estimate","operator":"gt","value":9007199254740993.01},"groupColumnId":"stage"}}`, func(input store.PanoramaViewEditInput) bool {
 			defaults := input.DefaultOperations
 			return defaults != nil && defaults.GroupColumnID == "stage" && defaults.Filter != nil && string(defaults.Filter.Value) == "9007199254740993.01"
 		}},
@@ -122,8 +130,8 @@ func TestPanoramaViewDefaultOperationsInput(t *testing.T) {
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
 			server.ServeHTTP(response, request)
-			if response.Code != http.StatusOK || !tc.check(data.viewInput) {
-				t.Errorf("request returned %d: %s, captured %+v", response.Code, response.Body, data.viewInput)
+			if response.Code != http.StatusOK || data.editInput.Revision != testPanoramaSettingsToken || !tc.check(data.editInput) {
+				t.Errorf("request returned %d: %s, captured %+v", response.Code, response.Body, data.editInput)
 			}
 		})
 	}
@@ -135,29 +143,32 @@ func TestPanoramaViewWorkloadTimelineDefaultsInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
-		check                    func(store.PanoramaViewInput) bool
+		check                    func(*store.PanoramaWorkloadTimelineDefaults) bool
 	}{
-		{"create", http.MethodPost, views, `{"workloadTimelineDefaults":` + defaults + `}`, http.StatusCreated, func(input store.PanoramaViewInput) bool {
-			options := input.WorkloadTimelineDefaults
+		{"create", http.MethodPost, views, `{"workloadTimelineDefaults":` + defaults + `}`, http.StatusCreated, func(options *store.PanoramaWorkloadTimelineDefaults) bool {
 			return options != nil && options.Scope == "team" && len(options.TeamIDs) == 1 && options.TeamIDs[0] == testPlanningTeamID &&
 				len(options.MemberIDs) == 1 && options.MemberIDs[0] == "member-a" && options.IncludeDirectSubtasks && options.IncludeUnscheduled &&
 				options.IncludeNodeTasks && options.OnlyScheduledMembers && options.MemberSort == "allocated_minutes_asc" &&
 				len(options.NodeFilters) == 1 && options.NodeFilters[0].ProjectID == "p" && options.NodeFilters[0].TypeID == "t" &&
 				len(options.NodeFilters[0].NodeIDs) == 1 && options.NodeFilters[0].NodeIDs[0] == "verify"
 		}},
-		{"omit", http.MethodPut, views + "/panorama", `{"revision":2}`, http.StatusOK, func(input store.PanoramaViewInput) bool {
-			return input.WorkloadTimelineDefaults == nil
+		{"omit", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `"}`, http.StatusOK, func(options *store.PanoramaWorkloadTimelineDefaults) bool {
+			return options == nil
 		}},
-		{"clear", http.MethodPut, views + "/panorama", `{"revision":2,"workloadTimelineDefaults":{}}`, http.StatusOK, func(input store.PanoramaViewInput) bool {
-			return input.WorkloadTimelineDefaults != nil && input.WorkloadTimelineDefaults.Scope == "" && !input.WorkloadTimelineDefaults.OnlyScheduledMembers
+		{"clear", http.MethodPut, views + "/panorama", `{"revision":"` + testPanoramaSettingsToken + `","workloadTimelineDefaults":{}}`, http.StatusOK, func(options *store.PanoramaWorkloadTimelineDefaults) bool {
+			return options != nil && options.Scope == "" && !options.OnlyScheduledMembers
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &panoramaQueryTestStore{}
 			server := testServer(t, data)
 			response := sendPanoramaMetricRequest(t, server, tc.method, tc.path, tc.body, testToken, tc.status)
-			if !tc.check(data.viewInput) {
-				t.Fatalf("request returned %d: %s, captured %+v", response.Code, response.Body, data.viewInput)
+			options := data.viewInput.WorkloadTimelineDefaults
+			if tc.method == http.MethodPut {
+				options = data.editInput.WorkloadTimelineDefaults
+			}
+			if !tc.check(options) {
+				t.Fatalf("request returned %d: %s, captured %+v", response.Code, response.Body, options)
 			}
 		})
 	}

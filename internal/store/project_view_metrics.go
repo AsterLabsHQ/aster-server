@@ -28,61 +28,61 @@ func validateProjectViewMetricQuery(ctx context.Context, tx *sql.Tx, actor Princ
 
 func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, chart MetricChart,
-) (PanoramaMetricResult, error) {
+) (ProjectViewMetricResult, error) {
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID})
 		if err != nil {
-			return PanoramaMetricResult{}, err
+			return ProjectViewMetricResult{}, err
 		}
 		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), nil
 	}
 	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
 	if err != nil {
-		return PanoramaMetricResult{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
 	display, err := normalizeMetricChartDisplay(*chart.Display, plan.input)
 	if err != nil {
-		return PanoramaMetricResult{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
 	result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, view.Revision, plan)
 	if err != nil {
-		return PanoramaMetricResult{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
 	if err := applyMetricChartDisplay(display, &result); err != nil {
-		return PanoramaMetricResult{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
 	result.ChartRevision = chart.Revision
 	return result, nil
 }
 
 func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
-	view SavedView, chart MetricChart, input PanoramaMetricDrilldownInput,
-) (PanoramaMetricDrilldownPage, error) {
-	if err := normalizePanoramaMetricDrilldown(&input, view.ID, true); err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+	view SavedView, chart MetricChart, input ProjectViewMetricDrilldownInput,
+) (ProjectViewMetricDrilldownPage, error) {
+	if err := normalizeProjectViewMetricDrilldown(&input, view.ID, true); err != nil {
+		return ProjectViewMetricDrilldownPage{}, err
 	}
 	if input.ViewRevision != view.Revision {
-		return PanoramaMetricDrilldownPage{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
+		return ProjectViewMetricDrilldownPage{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
 	}
 	if input.ChartRevision != chart.Revision {
-		return PanoramaMetricDrilldownPage{}, staleMetricChartRevision()
+		return ProjectViewMetricDrilldownPage{}, staleMetricChartRevision()
 	}
 	if chart.UpdateMode == metricChartSnapshotMode {
-		return PanoramaMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
+		return ProjectViewMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
 	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
 	}
 	if _, err := normalizeMetricChartDisplay(*chart.Display, plan.input); err != nil {
-		return PanoramaMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
+		return ProjectViewMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
 	}
 	order := recordQueryTitleAsc
 	if view.Descending {
 		order = recordQueryTitleDesc
 	}
-	page, err := queryPanoramaMetricDrilldown(ctx, tx, actor,
-		PanoramaView{ID: view.ID, PanoramaViewInput: PanoramaViewInput{Revision: view.Revision, Sort: order}}, chart.ID, plan, input)
+	page, err := queryNumericMetricDrilldown(ctx, tx, actor,
+		numericMetricDrilldownHost{ID: view.ID, Revision: view.Revision, Sort: order}, chart.ID, plan, input)
 	return page, projectViewMetricChartQueryError(err)
 }
 
@@ -229,7 +229,7 @@ func loadProjectMetricSources(ctx context.Context, access recordAccess, project 
 			source: PanoramaViewSource{ProjectID: project.ID, TypeID: kind.ID}, access: access,
 			project: project, spaceName: spaceName, typeName: kind.Name, configRevision: revision, isTask: kind.IsTask,
 			typeUnrestricted: entityTypeUnrestricted(kind),
-			overallSchedule: kind.OverallSchedule, teamWorkloadEnabled: kind.ActionPolicy != nil && kind.ActionPolicy.TeamWorkload != nil,
+			overallSchedule:  kind.OverallSchedule, teamWorkloadEnabled: kind.ActionPolicy != nil && kind.ActionPolicy.TeamWorkload != nil,
 		}
 		if input.Object == "" {
 			for _, field := range kind.Fields {

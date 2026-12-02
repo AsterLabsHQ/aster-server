@@ -144,9 +144,9 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	if !ValidMetricChartID(chartID) || input.RecordRevision < 1 {
 		return RecordDetailMetricChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请选择有效的图表和工作项修订号")
 	}
-	query := PanoramaMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.DefinitionRevision,
+	query := ProjectViewMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.DefinitionRevision,
 		ChartRevision: input.ChartRevision, Limit: input.Limit, Cursor: input.Cursor}
-	if err := normalizePanoramaMetricDrilldown(&query, recordID, true); err != nil {
+	if err := normalizeProjectViewMetricDrilldown(&query, recordID, true); err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -178,8 +178,8 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
-	owner := PanoramaView{ID: detail.record.ID, PanoramaViewInput: PanoramaViewInput{Revision: detail.definitionRevision, Sort: recordQueryCreatedDesc}}
-	page, err := queryPanoramaMetricDrilldown(ctx, tx, actor, owner, chartID, plan, query)
+	owner := numericMetricDrilldownHost{ID: detail.record.ID, Revision: detail.definitionRevision, Sort: recordQueryCreatedDesc}
+	page, err := queryNumericMetricDrilldown(ctx, tx, actor, owner, chartID, plan, query)
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, recordDetailMetricChartQueryError(err)
 	}

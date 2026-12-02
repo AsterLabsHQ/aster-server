@@ -83,22 +83,24 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	if page := bin(editor, view.ID, store.RecordPageQuery{}); page.Items == nil || len(page.Items) != 0 {
 		t.Fatalf("live charts appeared in recycle bin: %+v", page)
 	}
-	assertQuery := func(chartRevision, viewRevision int64) {
+	var lastReadRevision store.PanoramaReadRevision
+	assertQuery := func(chartRevision int64) {
 		t.Helper()
 		metrics, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, first.ID)
 		must(t, err)
-		if metrics.ViewRevision != viewRevision || metrics.ChartRevision != chartRevision || len(metrics.Buckets) != 1 || metrics.Buckets[0].RowCount != 1 {
+		lastReadRevision = metrics.ViewRevision
+		if !store.ValidPanoramaReadRevision(metrics.ViewRevision) || metrics.ChartRevision != chartRevision || len(metrics.Buckets) != 1 || metrics.Buckets[0].RowCount != 1 {
 			t.Fatalf("stored chart lost its effect or revision: %+v", metrics)
 		}
 		page, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, first.ID, store.PanoramaMetricDrilldownInput{
-			ViewRevision: viewRevision, ChartRevision: chartRevision, MeasureID: "count", Keys: []*string{},
+			ViewRevision: metrics.ViewRevision, ChartRevision: chartRevision, MeasureID: "count", Keys: []*string{},
 		})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].Record.ID != match.ID || page.Items[0].Contribution != "1" {
 			t.Fatalf("stored chart drilldown lost its original record: %+v", page)
 		}
 	}
-	assertQuery(first.Revision, view.Revision)
+	assertQuery(first.Revision)
 	if first.Owner != (store.MetricChartOwner{Kind: "panorama_view", ID: view.ID}) || !store.ValidMetricChartID(first.ID) {
 		t.Fatalf("chart lost its scoped owner or UUIDv7 identity: %+v", first)
 	}
@@ -143,7 +145,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	assertRollback("space.metric_chart_deleted", func() error {
 		return repo.DeletePanoramaMetricChart(ctx, editor, view.ID, first.ID, first.Revision)
 	})
-	assertQuery(first.Revision, view.Revision)
+	assertQuery(first.Revision)
 	must(t, repo.DeletePanoramaMetricChart(ctx, editor, view.ID, first.ID, first.Revision))
 	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, second.ID, second.Revision))
 	page := bin(editor, view.ID, store.RecordPageQuery{Limit: 1})
@@ -169,7 +171,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	_, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, first.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, first.ID, store.PanoramaMetricDrilldownInput{
-		ViewRevision: view.Revision, ChartRevision: first.Revision, MeasureID: "count", Keys: []*string{},
+		ViewRevision: lastReadRevision, ChartRevision: first.Revision, MeasureID: "count", Keys: []*string{},
 	})
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
 	update := chartInput
@@ -183,14 +185,21 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		t.Fatalf("a tombstone appeared in the ordinary chart list: %+v", charts)
 	}
 
-	must(t, repo.DeletePanoramaView(ctx, owner, view.ID, view.Revision))
+	currentView, err := repo.PanoramaView(ctx, owner, view.ID)
+	must(t, err)
+	must(t, repo.DeletePanoramaView(ctx, owner, view.ID, currentView.Revision))
 	_, err = repo.PanoramaMetricChartRecycleBin(ctx, editor, view.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.RestorePanoramaMetricChartFromRecycleBin(ctx, owner, view.ID, first.ID, first.Revision+1)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	_, err = repo.PanoramaMetricChart(ctx, owner, view.ID, live.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	restoredView, err := repo.RestorePanoramaViewFromRecycleBin(ctx, owner, space.ID, view.ID, view.Revision+1)
+	deletedViews, err := repo.PanoramaViewRecycleBin(ctx, owner, space.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(deletedViews.Items) != 1 || deletedViews.Items[0].ID != view.ID {
+		t.Fatalf("panorama tombstone is missing from the space recycle bin: %+v", deletedViews)
+	}
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, owner, space.ID, view.ID, deletedViews.Items[0].Revision)
 	must(t, err)
 	if surviving, err := repo.PanoramaMetricChart(ctx, reader, view.ID, live.ID); err != nil || surviving.Revision != live.Revision {
 		t.Fatalf("view recovery lost the original live chart: %+v / %v", surviving, err)
@@ -216,7 +225,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(chart.Query, first.Query) || !reflect.DeepEqual(chart.Display, first.Display) {
 		t.Fatalf("chart definition changed after restoration: %+v", chart)
 	}
-	assertQuery(recovered.Revision, restoredView.Revision)
+	assertQuery(recovered.Revision)
 	_, err = repo.UpdatePanoramaMetricChart(ctx, editor, view.ID, first.ID, update)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_chart_revision")
 

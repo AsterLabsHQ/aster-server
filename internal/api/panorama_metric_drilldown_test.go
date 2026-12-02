@@ -178,20 +178,20 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 	const adHoc = testPanoramaMetricView + "/metrics:drilldown"
 	const saved = testPanoramaMetricView + "/charts/" + testMetricChartID + ":drilldown"
 	const query = `{"dimensions":[{"kind":"column","columnId":"stage"},{"kind":"project"}],"measures":[{"id":"effort","operation":"sum","columnId":"effort"}]}`
-	const common = `{"keys":[null,"project-a"],"measureId":"effort","viewRevision":7`
+	const common = `{"keys":[null,"project-a"],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`
 	const adHocInput = common + `,"query":` + query + `}`
 	const savedInput = common + `,"chartRevision":5,"limit":50,"cursor":"anchor"}`
 	for _, item := range []struct{ path, input string }{
 		{adHoc, common + `}`},
 		{adHoc, common + `,"query":` + query + `,"chartRevision":5}`},
-		{adHoc, `{"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":null,"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[null,1],"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[null,""],"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[null,"` + string([]byte{0xff}) + `"],"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[null,null,null,null,null],"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[null,"` + strings.Repeat("件", 1366) + `"],"measureId":"effort","viewRevision":7,"query":` + query + `}`},
-		{adHoc, `{"keys":[],"measureId":"bad id","viewRevision":7,"query":` + query + `}`},
+		{adHoc, `{"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":null,"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[null,1],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[null,""],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[null,"` + string([]byte{0xff}) + `"],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[null,null,null,null,null],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[null,"` + strings.Repeat("件", 1366) + `"],"measureId":"effort","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
+		{adHoc, `{"keys":[],"measureId":"bad id","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + query + `}`},
 		{adHoc, `{"keys":[],"measureId":"effort","viewRevision":0,"query":` + query + `}`},
 		{adHoc, common + `,"query":` + query + `,"limit":0}`},
 		{adHoc, common + `,"query":` + query + `,"limit":101}`},
@@ -213,18 +213,18 @@ func TestPanoramaMetricDrilldownTransport(t *testing.T) {
 	if data.input != nil {
 		t.Fatal("malformed or unauthorized drilldown reached the store")
 	}
-	const grandTotal = `{"keys":[],"measureId":"count","viewRevision":7,"query":` + testPanoramaCountQuery + `}`
+	const grandTotal = `{"keys":[],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":` + testPanoramaCountQuery + `}`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, adHoc, grandTotal, testToken, http.StatusOK)
 	if data.input.Keys == nil || len(data.input.Keys) != 0 || data.input.Query == nil {
 		t.Fatalf("grand total lost its explicit empty keys: %+v", data.input)
 	}
 	result := sendPanoramaMetricRequest(t, server, http.MethodPost, adHoc, adHocInput, testToken, http.StatusOK)
 	if data.input.Query == nil || len(data.input.Query.Dimensions) != 2 || len(data.input.Keys) != 2 || data.input.Keys[0] != nil || *data.input.Keys[1] != "project-a" ||
-		data.input.ChartRevision != 0 || data.input.ViewRevision != 7 || data.input.MeasureID != "effort" || data.viewID != "portfolio" || data.actor.MemberID != "member" {
+		data.input.ChartRevision != 0 || data.input.ViewRevision != testPanoramaMetricReadRevision || data.input.MeasureID != "effort" || data.viewID != "portfolio" || data.actor.MemberID != "member" {
 		t.Fatalf("ad hoc drilldown input changed: %+v", data.input)
 	}
 	if !strings.Contains(result.Body.String(), `"contribution":"9007199254740993.01"`) || !strings.Contains(result.Body.String(), `"nextCursor":"continue"`) ||
-		!strings.Contains(result.Body.String(), `"viewRevision":7`) || strings.Contains(result.Body.String(), `"chartRevision"`) ||
+		!strings.Contains(result.Body.String(), `"viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`) || strings.Contains(result.Body.String(), `"chartRevision"`) ||
 		strings.Contains(result.Body.String(), `"contributions"`) {
 		t.Fatalf("ad hoc drilldown response changed: %s", result.Body)
 	}

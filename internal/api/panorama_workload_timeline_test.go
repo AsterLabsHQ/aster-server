@@ -33,20 +33,21 @@ func (s *panoramaWorkloadTimelineHTTPStore) QueryPanoramaWorkloadTimeline(_ cont
 }
 
 func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
+	const readRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const monday, tuesday, wednesday = "2026-11-30", "2026-12-01", "2026-12-02"
 	estimate, memberEstimate, allocated, taskAllocation := 60, 30, "40", "20"
 	data := &panoramaWorkloadTimelineHTTPStore{page: store.PanoramaWorkloadTimelinePage{
-		ViewRevision: 9, CalendarRevision: 3, NextCursor: "continue",
-		DateRange: store.PanoramaMetricDateRange{StartDate: monday, EndDate: wednesday},
-		Days:      []store.WorkCalendarDay{{Date: monday, Working: true}, {Date: tuesday, Working: false}, {Date: wednesday, Working: true}},
-		Members:   []store.PanoramaWorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated}},
-		Items: []store.PanoramaWorkloadTimelineItem{{
-			MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "child", ParentRecordID: "parent",
-			RecordTitle: "Release task", RecordTypeID: "task", Kind: "subtask", Name: "Release task", Status: "todo", ScheduleStatus: "scheduled",
-			PlannedStartDate: monday, PlannedDueDate: "2026-12-03", EstimatedMinutes: &estimate, AllocatedMinutes: &allocated,
-			Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
-		}},
-	}}
+		ViewRevision: readRevision, WorkloadTimelinePage: store.WorkloadTimelinePage{CalendarRevision: 3, NextCursor: "continue",
+			DateRange: store.PanoramaMetricDateRange{StartDate: monday, EndDate: wednesday},
+			Days:      []store.WorkCalendarDay{{Date: monday, Working: true}, {Date: tuesday, Working: false}, {Date: wednesday, Working: true}},
+			Members:   []store.PanoramaWorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated}},
+			Items: []store.PanoramaWorkloadTimelineItem{{
+				MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "child", ParentRecordID: "parent",
+				RecordTitle: "Release task", RecordTypeID: "task", Kind: "subtask", Name: "Release task", Status: "todo", ScheduleStatus: "scheduled",
+				PlannedStartDate: monday, PlannedDueDate: "2026-12-03", EstimatedMinutes: &estimate, AllocatedMinutes: &allocated,
+				Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
+			}},
+		}}}
 	server := testServer(t, data)
 	const path = testPanoramaMetricView + "/workload-timeline:query"
 	const dates = `"dateRange":{"startDate":"2026-11-30","endDate":"2026-12-02"}`
@@ -130,7 +131,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 		t.Fatalf("timeline criteria changed at the transport boundary: %+v", input)
 	}
 	var page store.PanoramaWorkloadTimelinePage
-	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || page.ViewRevision != 9 || page.CalendarRevision != 3 ||
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || page.ViewRevision != readRevision || page.CalendarRevision != 3 ||
 		page.NextCursor != "continue" || len(page.Days) != 3 || page.Days[1].Working || len(page.Members) != 1 || len(page.Items) != 3 {
 		t.Fatalf("timeline page lost calendar or revisions: %v %s", err, response.Body)
 	}
@@ -286,9 +287,9 @@ func TestPanoramaWorkloadRequestAcceptsMaximumNodeFilters(t *testing.T) {
 	viewInput := store.PanoramaViewInput{Name: "Full timeline", SpaceID: "space", Visibility: "private", Sources: sources,
 		WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{NodeFilters: filters}}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, "/open/v1/panorama-views", body(viewInput), testToken, http.StatusCreated)
-	viewInput.Revision = 1
-	sendPanoramaMetricRequest(t, server, http.MethodPut, testPanoramaMetricView, body(viewInput), testToken, http.StatusOK)
-	if saved := view.viewInput.WorkloadTimelineDefaults; saved == nil || len(saved.NodeFilters) != 20 || len(saved.NodeFilters[19].NodeIDs) != 100 {
+	viewEdit := store.PanoramaViewEditInput{Revision: testPanoramaSettingsToken, WorkloadTimelineDefaults: viewInput.WorkloadTimelineDefaults}
+	sendPanoramaMetricRequest(t, server, http.MethodPut, testPanoramaMetricView, body(viewEdit), testToken, http.StatusOK)
+	if saved := view.editInput.WorkloadTimelineDefaults; saved == nil || len(saved.NodeFilters) != 20 || len(saved.NodeFilters[19].NodeIDs) != 100 {
 		t.Fatal("view save lost max-sized node filters")
 	}
 }

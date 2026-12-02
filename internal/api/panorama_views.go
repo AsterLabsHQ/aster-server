@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/store"
@@ -47,13 +46,13 @@ func (s service) createPanoramaView(ctx kratoshttp.Context, actor store.Principa
 }
 
 func (s service) updatePanoramaView(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.PanoramaViewInput](ctx, maxPanoramaViewJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.PanoramaViewEditInput](ctx, maxPanoramaViewJSONBody, func(raw []byte) error {
 		return validatePanoramaViewJSON(raw, false)
 	})
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
+	if !store.ValidPanoramaSettingsRevision(input.Revision) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	item, err := s.storage.UpdatePanoramaView(ctx, actor, ctx.Vars().Get("viewId"), input)
@@ -72,14 +71,14 @@ func (s service) panoramaViewAccess(ctx kratoshttp.Context, actor store.Principa
 }
 
 func (s service) updatePanoramaViewAccess(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.ViewAccessInput](ctx, maxJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.PanoramaViewAccessInput](ctx, maxJSONBody, func(raw []byte) error {
 		return validateViewAccessJSON(raw, "space", true)
 	})
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
+	if !store.ValidPanoramaViewAccessRevision(input.Revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view access revision")
 	}
 	access, err := s.storage.UpdatePanoramaViewAccess(ctx, actor, ctx.Vars().Get("viewId"), input)
 	if err != nil {
@@ -93,9 +92,9 @@ func (s service) deletePanoramaView(ctx kratoshttp.Context, actor store.Principa
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}
-	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive view revision")
+	revision := store.PanoramaSettingsRevision(query.Get("revision"))
+	if !store.ValidPanoramaSettingsRevision(revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if err := s.storage.DeletePanoramaView(ctx, actor, ctx.Vars().Get("viewId"), revision); err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
@@ -117,9 +116,11 @@ func (s service) queryPanoramaView(ctx kratoshttp.Context, actor store.Principal
 }
 
 func validatePanoramaViewJSON(raw []byte, create bool) error {
-	properties := []string{"name", "spaceId", "visibility", "sort", "sources", "columns", "revision", "removeUnavailableSources", "defaultOperations", "scope", "workloadTimelineDefaults"}
+	properties := []string{"name", "sort", "sources", "columns", "defaultOperations", "workloadTimelineDefaults"}
 	if create {
-		properties = append(properties, "access", "records")
+		properties = append(properties, "spaceId", "visibility", "scope", "access", "records")
+	} else {
+		properties = append(properties, "revision")
 	}
 	if err := validateObjectProperties(raw, properties...); err != nil {
 		return err
@@ -129,6 +130,9 @@ func validatePanoramaViewJSON(raw []byte, create bool) error {
 	hasAccess := false
 	hasRecords := false
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		if string(value) == "null" {
+			return errors.New("panorama settings cannot be null")
+		}
 		switch name {
 		case "visibility":
 			visibility = value

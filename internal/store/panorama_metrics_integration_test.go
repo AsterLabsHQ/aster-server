@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,7 +123,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Helper()
 		result, err := repo.QueryPanoramaMetrics(ctx, actor, view.ID, in)
 		must(t, err)
-		if result.ViewRevision != view.Revision || result.ChartRevision != 0 {
+		if !store.ValidPanoramaReadRevision(result.ViewRevision) || result.ChartRevision != 0 {
 			t.Fatalf("metric used a different view revision: %+v", result)
 		}
 		return result
@@ -210,13 +211,14 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	}
 	list, err := repo.PanoramaMetricCharts(ctx, reader, view.ID)
 	must(t, err)
-	if len(list) != 1 || list[0].ID != chart.ID || list[0].Owner != chart.Owner || !list[0].Available || list[0].Query != nil ||
-		list[0].Display == nil || list[0].Display.Type != "table" {
+	position := slices.IndexFunc(list, func(candidate store.MetricChart) bool { return candidate.ID == chart.ID })
+	if position < 0 || list[position].Owner != chart.Owner || !list[position].Available || list[position].Query != nil ||
+		list[position].Display == nil || list[position].Display.Type != "table" {
 		t.Fatalf("authorized viewer could not list saved metrics: %+v", list)
 	}
 	saved, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
-	if saved.ChartRevision != chart.Revision || saved.ViewRevision != view.Revision {
+	if saved.ChartRevision != chart.Revision || !store.ValidPanoramaReadRevision(saved.ViewRevision) {
 		t.Fatalf("saved metric response lost either source revision: %+v", saved)
 	}
 	value(key(saved, "待处理"), "sum", "9007199254740993.25")
@@ -261,7 +263,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusConflict)
 	saved, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
-	if saved.ChartRevision != updated.Revision || saved.ViewRevision != view.Revision {
+	if saved.ChartRevision != updated.Revision || !store.ValidPanoramaReadRevision(saved.ViewRevision) {
 		t.Fatalf("metric calculations used the wrong definition revision: %+v", saved)
 	}
 	pending = key(saved, "待处理")

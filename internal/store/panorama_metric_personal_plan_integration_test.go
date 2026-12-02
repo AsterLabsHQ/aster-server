@@ -149,7 +149,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	if queries := tracer.visibleTaskProjections.Load(); queries != 0 {
 		t.Fatalf("ran %d dynamic task projections for a member with no candidate plans", queries)
 	}
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: chart.Revision,
+	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&first.MemberID}, MeasureID: "window", Limit: 1}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
 	must(t, err)
@@ -175,7 +175,9 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	if byProject[manual.ID] != "120" || byProject[dynamic.ID] != "36" {
 		t.Fatalf("wrong plan contributions: %+v", byProject)
 	}
-	_, err = repo.DrilldownPanoramaMetricChart(ctx, second, view.ID, chart.ID, drill)
+	otherDrill := drill
+	otherDrill.ViewRevision = readPanoramaChartRevision(t, repo, second, view.ID, chart.ID)
+	_, err = repo.DrilldownPanoramaMetricChart(ctx, second, view.ID, chart.ID, otherDrill)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	writeManual(second, manualItem, 205, "2026-12-07", "2026-12-11")
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
@@ -191,7 +193,7 @@ func TestPanoramaPersonalPlanMetricsOnPostgres(t *testing.T) {
 	must(t, repo.RemoveProjectMember(ctx, admin, dynamic.ID, first.MemberID))
 	assertChart(first, 0, "", "")
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
-	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	_, err = repo.UpdateRecord(ctx, admin, dynamic.ID, participantTask.ID, store.UpdateRecordInput{
 		Revision: participantTask.Revision, Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-08"},
 	})

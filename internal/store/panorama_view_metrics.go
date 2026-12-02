@@ -55,9 +55,16 @@ type PanoramaMetricMeasure struct {
 	Formula   *PanoramaMetricFormula `json:"formula,omitempty"`
 }
 
-type PanoramaMetricResult struct {
+type metricViewRevision interface {
+	int64 | PanoramaReadRevision
+}
+
+type PanoramaMetricResult = metricResult[PanoramaReadRevision]
+type ProjectViewMetricResult = metricResult[int64]
+
+type metricResult[V metricViewRevision] struct {
 	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
-	ViewRevision       int64                       `json:"viewRevision"`
+	ViewRevision       V                           `json:"viewRevision"`
 	ChartRevision      int64                       `json:"chartRevision,omitempty"`
 	Buckets            []PanoramaMetricBucket      `json:"buckets"`
 	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
@@ -87,7 +94,7 @@ func (s *Store) QueryPanoramaMetrics(ctx context.Context, actor Principal, viewI
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
-	result, err := queryPanoramaMetrics(ctx, tx, actor, view, input)
+	result, err := queryPanoramaMetrics(ctx, tx, actor, view, "", 0, input)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
@@ -348,19 +355,22 @@ func panoramaMetricFilter(filter *RecordQueryFilter, columns map[string]panorama
 }
 
 type panoramaMetricPlan struct {
-	input                 PanoramaMetricQueryInput
-	sources               []panoramaQuerySource
-	columnIDs             []string
-	columns               map[string]panoramaOperationColumn
-	baseMeasures          []PanoramaMetricMeasure
-	formulas              []panoramaMetricFormulaStep
-	teamMembers           panoramaWorkloadTeamScope
-	teamRosterFingerprint string
-	permissionFiltered    bool
-	sourceState           string
-	boardScope            *metricBoardDrilldownScope
-	detailMetricScope     *recordDetailMetricScope
-	publicMetricScope     *metricSnapshotPlanScope
+	input                  PanoramaMetricQueryInput
+	sources                []panoramaQuerySource
+	columnIDs              []string
+	columns                map[string]panoramaOperationColumn
+	baseMeasures           []PanoramaMetricMeasure
+	formulas               []panoramaMetricFormulaStep
+	teamMembers            panoramaWorkloadTeamScope
+	teamRosterFingerprint  string
+	panoramaReadSources    []panoramaRecordReadSource
+	panoramaDisplaySources []panoramaQuerySource
+	permissionFiltered     bool
+	sourceState            string
+	boardScope             *metricBoardDrilldownScope
+	boardPanoramaSource    bool
+	detailMetricScope      *recordDetailMetricScope
+	publicMetricScope      *metricSnapshotPlanScope
 }
 
 type panoramaMetricViewFilter struct {
@@ -403,7 +413,16 @@ func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	if actor.IsApplication() && panoramaMetricUsesMemberSchedule(plan.input.Object) {
 		return panoramaMetricPlan{}, applicationOperationForbidden()
 	}
-	if err := plan.resolveSources(ctx, tx, actor, view.SpaceID, sources, panoramaMetricKinds(view, sources, plan.input)); err != nil {
+	stamps, operationSources, operationKinds, err := panoramaRecordReadProjection(ctx, tx, actor, view, sources)
+	if err != nil {
+		return panoramaMetricPlan{}, err
+	}
+	plan.panoramaReadSources, plan.panoramaDisplaySources = stamps, sources
+	kinds := operationKinds
+	if plan.input.Object != "" {
+		kinds = panoramaMetricKinds(view, sources, plan.input)
+	}
+	if err := plan.resolveSources(ctx, tx, actor, view.SpaceID, operationSources, kinds); err != nil {
 		return panoramaMetricPlan{}, err
 	}
 	if err := validateMetricPlanApplicationAccess(plan, actor); err != nil {
@@ -424,6 +443,9 @@ func loadPanoramaMetricReadSources(ctx context.Context, tx *sql.Tx, actor Princi
 	catalog, err := loadPanoramaSourceCatalogForPrincipal(ctx, tx, actor, view.Sources, includeProject)
 	if err != nil {
 		return nil, err
+	}
+	if !panoramaPublicationSourcesComplete(view.Sources, catalog) {
+		return nil, missing("panorama_view_not_found", "全景视图不存在或无法访问")
 	}
 	return panoramaQuerySourcesFromCatalog(view, catalog, includeProject), nil
 }
@@ -504,20 +526,26 @@ func (plan panoramaMetricPlan) loadAuthorizedObjects(ctx context.Context, tx *sq
 	return rows, nil
 }
 
-func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput) (PanoramaMetricResult, error) {
+func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chartID string, chartRevision int64,
+	input PanoramaMetricQueryInput,
+) (PanoramaMetricResult, error) {
 	plan, err := preparePanoramaMetrics(ctx, tx, actor, view, input, false)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
-	return queryPreparedPanoramaMetrics(ctx, tx, actor, view.Revision, plan)
-}
-
-func queryPreparedPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal,
-	viewRevision int64, plan panoramaMetricPlan,
-) (PanoramaMetricResult, error) {
-	objects, err := plan.loadMetricCandidateObjects(ctx, tx, actor)
+	revision, _, err := panoramaMetricReadRevision(ctx, tx, actor, view, chartID, chartRevision, plan)
 	if err != nil {
 		return PanoramaMetricResult{}, err
+	}
+	return queryPreparedPanoramaMetrics(ctx, tx, actor, revision, plan)
+}
+
+func queryPreparedPanoramaMetrics[V metricViewRevision](ctx context.Context, tx *sql.Tx, actor Principal,
+	viewRevision V, plan panoramaMetricPlan,
+) (metricResult[V], error) {
+	objects, err := plan.loadMetricCandidateObjects(ctx, tx, actor)
+	if err != nil {
+		return metricResult[V]{}, err
 	}
 	return queryMetricCandidateBuckets(ctx, tx, viewRevision, plan, objects)
 }
@@ -537,10 +565,10 @@ func (plan panoramaMetricPlan) loadMetricCandidateObjects(ctx context.Context, t
 	return plan.loadAuthorizedObjects(ctx, tx, actor, calendar)
 }
 
-func queryMetricCandidateBuckets(ctx context.Context, tx *sql.Tx, viewRevision int64, plan panoramaMetricPlan,
+func queryMetricCandidateBuckets[V metricViewRevision](ctx context.Context, tx *sql.Tx, viewRevision V, plan panoramaMetricPlan,
 	objectRows []panoramaMetricObjectRow,
-) (PanoramaMetricResult, error) {
-	result := PanoramaMetricResult{ViewRevision: viewRevision, Buckets: []PanoramaMetricBucket{}, PermissionFiltered: plan.permissionFiltered}
+) (metricResult[V], error) {
+	result := metricResult[V]{ViewRevision: viewRevision, Buckets: []PanoramaMetricBucket{}, PermissionFiltered: plan.permissionFiltered}
 	if plan.input.Object == "" && len(plan.sources) == 0 {
 		if len(metricDimensions(plan.input)) == 0 {
 			// Without a readable column mapping only counts and formulas are valid.
@@ -550,7 +578,7 @@ func queryMetricCandidateBuckets(ctx context.Context, tx *sql.Tx, viewRevision i
 				bucket.Values[measure.ID] = &zero
 			}
 			if err := evaluatePanoramaMetricFormulas(bucket.Values, plan.formulas); err != nil {
-				return PanoramaMetricResult{}, err
+				return metricResult[V]{}, err
 			}
 			result.Buckets = append(result.Buckets, bucket)
 		}
@@ -558,17 +586,17 @@ func queryMetricCandidateBuckets(ctx context.Context, tx *sql.Tx, viewRevision i
 	}
 	statement, args, err := plan.statement(ctx, objectRows)
 	if err != nil {
-		return PanoramaMetricResult{}, err
+		return metricResult[V]{}, err
 	}
 	if err := disableWideUnionParallelism(ctx, tx, len(plan.sources)); err != nil {
-		return PanoramaMetricResult{}, err
+		return metricResult[V]{}, err
 	}
 	result.Buckets, err = queryRows(ctx, tx, plan.scanBucket, statement, args...)
 	if err != nil {
-		return PanoramaMetricResult{}, err
+		return metricResult[V]{}, err
 	}
 	if len(result.Buckets) > maxPanoramaMetricBuckets {
-		return PanoramaMetricResult{}, invalid("panorama_metric_bucket_limit", "全景指标的分组超过 200 项，请缩小查询范围")
+		return metricResult[V]{}, invalid("panorama_metric_bucket_limit", "全景指标的分组超过 200 项，请缩小查询范围")
 	}
 	return result, nil
 }

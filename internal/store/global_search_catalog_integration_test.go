@@ -273,6 +273,14 @@ func TestGlobalSearchCatalogChartsFollowOwnerAndApplicationAccessOnPostgres(t *t
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, source.ID, "viewer")
 	must(t, err)
 	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
+	hidden := newSearchAcceptanceProject(t, repo, admin, "未发布到图表的隐藏来源", sampleProjectDefinition())
+	sources := []store.PanoramaViewSource{
+		{ProjectID: project.ID, TypeID: "bug"}, {ProjectID: source.ID, TypeID: "bug"}, {ProjectID: hidden.ID, TypeID: "bug"},
+	}
+	_, err = repo.UpdatePanoramaView(ctx, admin, panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Sources: &sources})
+	must(t, err)
+	assertSearchItemIDs(t, charts(app, panoramaChart.Name), 1, panoramaChart.ID)
+
 	wrongProject, err := repo.GlobalSearch(ctx, app, store.GlobalSearchInput{
 		Query: boardChart.Name, Categories: []string{store.SearchCharts}, ProjectIDs: []string{source.ID},
 	})

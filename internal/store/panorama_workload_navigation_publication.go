@@ -8,8 +8,8 @@ import (
 )
 
 type PanoramaWorkloadNavigationPublication struct {
-	Revision  int64 `json:"revision"`
-	Published bool  `json:"published"`
+	Revision  PanoramaSettingsRevision `json:"revision"`
+	Published bool                     `json:"published"`
 }
 
 func panoramaWorkloadNavigationAccessEligible(settings ViewAccessSettings) bool {
@@ -24,7 +24,7 @@ func (s *Store) SetPanoramaWorkloadNavigation(ctx context.Context, actor Princip
 	if actor.IsApplication() {
 		return PanoramaWorkloadNavigationPublication{}, applicationOperationForbidden()
 	}
-	if !configIdentifier.MatchString(viewID) || input.Revision < 1 {
+	if !configIdentifier.MatchString(viewID) || !ValidPanoramaSettingsRevision(input.Revision) {
 		return PanoramaWorkloadNavigationPublication{}, invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -39,31 +39,30 @@ func (s *Store) SetPanoramaWorkloadNavigation(ctx context.Context, actor Princip
 	if err != nil {
 		return PanoramaWorkloadNavigationPublication{}, err
 	}
-	if view.Revision != input.Revision {
+	current, err := projectPanoramaViewDetail(ctx, tx, actor, view)
+	if err != nil {
+		return PanoramaWorkloadNavigationPublication{}, err
+	}
+	if current.Revision != input.Revision {
 		return PanoramaWorkloadNavigationPublication{}, stalePanoramaViewRevision()
 	}
 	if input.Published {
-		access, err := readPanoramaViewAccess(ctx, tx, actor.TenantID, view)
+		access, err := loadPanoramaViewAccessSettings(ctx, tx, actor.TenantID, view)
 		if err != nil {
 			return PanoramaWorkloadNavigationPublication{}, err
 		}
-		if !view.HasWorkloadTimelineDefaults || !panoramaWorkloadNavigationAccessEligible(access.ViewAccessSettings) {
+		if !current.HasWorkloadTimelineDefaults || !panoramaWorkloadNavigationAccessEligible(access) {
 			return PanoramaWorkloadNavigationPublication{}, conflict("panorama_workload_navigation_ineligible", "空间导航须使用已保存排期设置且全空间可见、仅空间管理员可编辑的共享视图")
 		}
 	}
-	if view.WorkloadNavigationPublished == input.Published {
+	if current.WorkloadNavigationPublished == input.Published {
 		return input, tx.Commit()
-	}
-	if input.Published {
-		if _, err := panoramaViewSettings(view.PanoramaViewInput, view.columnKinds, true); err != nil {
-			return PanoramaWorkloadNavigationPublication{}, err
-		}
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET revision=revision+1,
 		settings=CASE WHEN $5::boolean THEN jsonb_set(settings,'{workloadNavigationPublished}','true'::jsonb)
 			ELSE settings-'workloadNavigationPublished' END
 		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) RETURNING revision`,
-		actor.TenantID, view.SpaceID, view.ID, view.Revision, input.Published).Scan(&view.Revision)
+		actor.TenantID, view.SpaceID, view.ID, view.rowRevision, input.Published).Scan(&view.rowRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PanoramaWorkloadNavigationPublication{}, stalePanoramaViewRevision()
 	}
@@ -73,5 +72,10 @@ func (s *Store) SetPanoramaWorkloadNavigation(ctx context.Context, actor Princip
 	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
 		return PanoramaWorkloadNavigationPublication{}, err
 	}
-	return PanoramaWorkloadNavigationPublication{Revision: view.Revision, Published: input.Published}, tx.Commit()
+	view.WorkloadNavigationPublished = input.Published
+	projected, err := projectPanoramaViewDetail(ctx, tx, actor, view)
+	if err != nil {
+		return PanoramaWorkloadNavigationPublication{}, err
+	}
+	return PanoramaWorkloadNavigationPublication{Revision: projected.Revision, Published: projected.WorkloadNavigationPublished}, tx.Commit()
 }

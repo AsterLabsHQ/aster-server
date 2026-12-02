@@ -85,12 +85,23 @@ func panoramaWorkloadTimelineDefaultsAvailable(ctx context.Context, tx *sql.Tx, 
 	return available == len(defaults.MemberIDs), err
 }
 
-func projectPanoramaWorkloadTimelineDefaults(view PanoramaView, defaults *PanoramaWorkloadTimelineDefaults, available bool) PanoramaView {
-	view.HasWorkloadTimelineDefaults = defaults != nil
-	view.WorkloadTimelineDefaultsUnavailable = defaults != nil && !available
-	view.WorkloadTimelineDefaults = nil
-	if available {
-		view.WorkloadTimelineDefaults = defaults
+// panoramaReadableWorkloadDefaults is shared by discovery and pinning. A
+// concealed or unusable saved preset has the same projection as no preset.
+func panoramaReadableWorkloadDefaults(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (bool, error) {
+	defaults := view.WorkloadTimelineDefaults
+	if defaults == nil {
+		return false, nil
 	}
-	return view
+	var projectIDs []string
+	if len(defaults.MemberIDs) != 0 || len(defaults.NodeFilters) != 0 {
+		sources, err := loadPanoramaQuerySources(ctx, tx, actor, view, false)
+		if err != nil {
+			return false, err
+		}
+		if err := validatePanoramaWorkloadQuerySources(defaults.NodeFilters, sources, true); err != nil {
+			return false, nil
+		}
+		projectIDs = panoramaWorkloadTimelineProjectIDs(sources)
+	}
+	return panoramaWorkloadTimelineDefaultsAvailable(ctx, tx, actor, view.SpaceID, projectIDs, *defaults)
 }

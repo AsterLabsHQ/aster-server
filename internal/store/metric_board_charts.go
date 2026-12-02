@@ -155,9 +155,9 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(input.SourceRevision); err != nil || len(decoded) != 32 {
 		return MetricBoardChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供图表查询返回的数据源版本")
 	}
-	drilldown := PanoramaMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.BoardRevision,
+	drilldown := ProjectViewMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.BoardRevision,
 		ChartRevision: input.ChartRevision, Limit: input.Limit, Cursor: input.Cursor}
-	if err := normalizePanoramaMetricDrilldown(&drilldown, boardID, true); err != nil {
+	if err := normalizeProjectViewMetricDrilldown(&drilldown, boardID, true); err != nil {
 		return MetricBoardChartDrilldownPage{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -190,7 +190,7 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 		return MetricBoardChartDrilldownPage{}, conflict("stale_metric_board_source", "图表数据源已变更，请重新查询图表")
 	}
 	scope := metricBoardChartDrilldownView(board)
-	page, err := queryPanoramaMetricDrilldown(ctx, tx, actor, scope, chart.ID, plan, drilldown)
+	page, err := queryNumericMetricDrilldown(ctx, tx, actor, scope, chart.ID, plan, drilldown)
 	if err != nil {
 		return MetricBoardChartDrilldownPage{}, metricBoardChartQueryError(err)
 	}
@@ -198,8 +198,8 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 		SourceRevision: sourceRevision, NextCursor: page.NextCursor, PermissionFiltered: page.PermissionFiltered}, tx.Commit()
 }
 
-func metricBoardChartDrilldownView(board MetricBoard) PanoramaView {
-	return PanoramaView{ID: board.ID, PanoramaViewInput: PanoramaViewInput{Revision: board.Revision, Sort: recordQueryCreatedDesc}}
+func metricBoardChartDrilldownView(board MetricBoard) numericMetricDrilldownHost {
+	return numericMetricDrilldownHost{ID: board.ID, Revision: board.Revision, Sort: recordQueryCreatedDesc}
 }
 
 func metricBoardChartSourceRevision(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart,
@@ -228,7 +228,8 @@ func findMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, boar
 
 func prepareSavedMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart, execute bool,
 ) (panoramaMetricPlan, MetricChartDisplay, error) {
-	plan, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, chart.board.Source, *chart.Query, execute)
+	published := actor.IsApplication() || chart.UpdateMode == metricChartSnapshotMode
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, chart.board.Source, chart.panoramaPublication, published, *chart.Query, execute)
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, metricBoardChartQueryError(err)
 	}
@@ -303,7 +304,8 @@ func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, board
 	if !board.CanEdit {
 		return MetricBoardChart{}, metricBoardChartEditForbidden()
 	}
-	if err := lockMetricBoardChartSourceProjects(ctx, tx, actor, board, source); err != nil {
+	chart.panoramaPublication, err = lockMetricBoardChartSourceProjects(ctx, tx, actor, board, source)
+	if err != nil {
 		return MetricBoardChart{}, err
 	}
 	board, err = findMetricBoard(ctx, tx, actor, boardID, true)
@@ -317,7 +319,7 @@ func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, board
 	chart.ID, chart.Owner = chartID, metricBoardChartOwner(board.ID)
 	chart.board = &metricBoardChartSettings{Source: source, Layout: layout}
 	action, err := persistMetricChart(ctx, tx, actor.TenantID, &chart, input.Revision, func() error {
-		_, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, source, *chart.Query, false)
+		_, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
 		return err
 	})
 	if err != nil {

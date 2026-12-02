@@ -185,7 +185,7 @@ func TestPanoramaTeamWorkloadMetricsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("the current team workload rule is missing from permission group usage: %+v", usage)
 	}
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: chart.Revision,
+	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&allowed.ID, &first.MemberID}, MeasureID: "window", Limit: 1}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, drill)
 	must(t, err)

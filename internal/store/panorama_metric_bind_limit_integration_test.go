@@ -87,7 +87,7 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 	}
 	assertBound("conditional aggregate", trace.metric.Load())
 
-	drill := store.PanoramaMetricDrilldownInput{Query: &query, ViewRevision: view.Revision, MeasureID: query.Measures[0].ID, Keys: []*string{}, Limit: 1}
+	drill := store.PanoramaMetricDrilldownInput{Query: &query, ViewRevision: metric.ViewRevision, MeasureID: query.Measures[0].ID, Keys: []*string{}, Limit: 1}
 	for i := len(matching) - 1; i >= 0; i-- {
 		started := time.Now()
 		page, err := repo.DrilldownPanoramaMetrics(ctx, owner, view.ID, drill)

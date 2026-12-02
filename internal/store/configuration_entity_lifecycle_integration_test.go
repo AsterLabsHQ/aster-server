@@ -94,12 +94,20 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM panorama_views WHERE (tenant_id,id)=($1,$2)`,
 			[]any{actor.TenantID, panorama.ID},
 			func() error {
-				_, err := repo.UpdatePanoramaView(ctx, actor, panorama.ID, panorama.PanoramaViewInput)
+				_, err := repo.UpdatePanoramaView(ctx, actor, panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision})
 				return err
 			},
 			func() error { return repo.DeletePanoramaView(ctx, actor, panorama.ID, panorama.Revision) },
 			func() error {
-				_, err := repo.RestorePanoramaViewFromRecycleBin(ctx, actor, space.ID, panorama.ID, panorama.Revision+1)
+				recycle, err := repo.PanoramaViewRecycleBin(ctx, actor, space.ID, store.RecordPageQuery{})
+				if err != nil {
+					return err
+				}
+				if len(recycle.Items) != 1 || recycle.Items[0].ID != panorama.ID ||
+					!store.ValidPanoramaRecycleRevision(recycle.Items[0].Revision) {
+					t.Fatalf("deleted panorama is missing from recycle bin: %+v", recycle)
+				}
+				_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, actor, space.ID, panorama.ID, recycle.Items[0].Revision)
 				return err
 			})
 	})

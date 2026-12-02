@@ -161,7 +161,8 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 	const charts = testPanoramaMetricView + "/charts"
 	const chart = charts + "/" + testMetricChartID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
-	const drillInput = `{"keys":[],"measureId":"count","viewRevision":7`
+	const readRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const drillInput = `{"keys":[],"measureId":"count","viewRevision":"` + readRevision + `"`
 	const selectedIDs = `["` + testPlanningTeamID + `","` + testOtherPlanningTeamID + `"]`
 	const query = `{"object":"work_item_team_workload","teamIds":` + selectedIDs + `,"measures":[` + testPanoramaCountMeasure + `]}`
 	for _, bad := range []string{`[]`, `null`, `"` + testPlanningTeamID + `"`, `[null]`, `["invalid"]`,

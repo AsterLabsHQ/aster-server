@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -37,21 +36,39 @@ type panoramaMetricObjectMatch struct {
 	contributions *string
 }
 
-func (plan panoramaMetricPlan) drilldownObjects(ctx context.Context, tx *sql.Tx, actor Principal, calendar TenantWorkCalendar, page PanoramaMetricDrilldownPage,
+func drilldownMetricObjects[V metricViewRevision](plan panoramaMetricPlan, ctx context.Context, tx *sql.Tx, actor Principal, calendar TenantWorkCalendar, page metricDrilldownPage[V],
 	keys []*string, measures []PanoramaMetricMeasure, formula bool, position panoramaViewCursor, limit int, scope, state string,
-) (PanoramaMetricDrilldownPage, error) {
+) (metricDrilldownPage[V], error) {
 	objects, err := plan.loadAuthorizedObjects(ctx, tx, actor, calendar)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
 	byKey := make(map[panoramaMetricObjectKey]panoramaMetricObjectRow, len(objects))
 	for _, object := range objects {
 		key := panoramaMetricObjectKey{ProjectID: object.ProjectID, RecordID: object.RecordID, NodeID: object.NodeID, MemberID: object.MemberID}
 		byKey[key] = object
 	}
+	visibleRosterObjects := ""
+	if plan.teamMembers != nil {
+		// Only objects surviving the current read and team predicates can
+		// invalidate a page. The team roster can contain non-readable members.
+		keys := make([]string, 0, len(byKey))
+		for key := range byKey {
+			keys = append(keys, strings.Join([]string{key.ProjectID, key.RecordID, key.NodeID, key.MemberID}, "\x00"))
+		}
+		slices.Sort(keys)
+		encoded, err := json.Marshal(keys)
+		if err != nil {
+			return metricDrilldownPage[V]{}, err
+		}
+		visibleRosterObjects = recordQueryChecksum(encoded)
+	}
+	anchor := func(match panoramaMetricObjectMatch) string {
+		return recordQueryChecksum([]byte(visibleRosterObjects + ":" + match.anchor(byKey[match.key], plan.input)))
+	}
 	matches, err := plan.selectDrilldownObjects(ctx, tx, objects, keys, measures, formula)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
 	stale := func() error {
 		return conflict("stale_query_cursor", "分页位置已变更，请从首屏重新加载")
@@ -62,36 +79,35 @@ func (plan panoramaMetricPlan) drilldownObjects(ctx context.Context, tx *sql.Tx,
 			if match.key.ProjectID != position.ProjectID || match.id() != position.ID {
 				continue
 			}
-			if match.anchor(byKey[match.key], plan.input) != position.Anchor {
-				return PanoramaMetricDrilldownPage{}, stale()
+			if anchor(match) != position.Anchor {
+				return metricDrilldownPage[V]{}, stale()
 			}
 			matches, found = matches[i+1:], true
 			break
 		}
 		if !found {
-			return PanoramaMetricDrilldownPage{}, stale()
+			return metricDrilldownPage[V]{}, stale()
 		}
 	}
 	if len(matches) > limit {
 		matches = matches[:limit]
 		last := matches[len(matches)-1]
-		cursor := panoramaViewCursor{recordQueryPosition: recordQueryPosition{
-			Version: 2, Scope: scope, ViewRevision: page.ViewRevision, ID: last.id(),
-		}, ProjectID: last.key.ProjectID, State: state, Anchor: last.anchor(byKey[last.key], plan.input)}
-		encoded, err := json.Marshal(cursor)
+		page.NextCursor, err = encodePanoramaCursor(panoramaViewCursor{
+			Version: panoramaAnchorCursorVersion, Scope: scope, State: state, ProjectID: last.key.ProjectID,
+			ID: last.id(), Anchor: anchor(last),
+		})
 		if err != nil {
-			return PanoramaMetricDrilldownPage{}, err
+			return metricDrilldownPage[V]{}, err
 		}
-		page.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
 	}
 	for _, match := range matches {
 		object, exists := byKey[match.key]
 		if !exists {
-			return PanoramaMetricDrilldownPage{}, errors.New("unknown authorized panorama metric object")
+			return metricDrilldownPage[V]{}, errors.New("unknown authorized panorama metric object")
 		}
 		item := plan.projectDrilldownObject(object)
 		if err := item.setContribution(match.contributions, formula); err != nil {
-			return PanoramaMetricDrilldownPage{}, err
+			return metricDrilldownPage[V]{}, err
 		}
 		page.Items = append(page.Items, item)
 	}

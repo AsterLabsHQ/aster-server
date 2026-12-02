@@ -170,7 +170,8 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	detail, err := repo.PanoramaView(ctx, viewer, view.ID)
 	must(t, err)
-	if detail.WorkloadTimelineDefaultsUnavailable || !reflect.DeepEqual(detail.WorkloadTimelineDefaults, defaults) {
+	if !detail.HasWorkloadTimelineDefaults ||
+		(detail.CanEdit && !reflect.DeepEqual(detail.WorkloadTimelineDefaults, defaults)) {
 		t.Fatalf("saved node selectors and member order were not reopened: %+v", detail)
 	}
 	saved := store.PanoramaWorkloadTimelineInput{DateRange: timeline.DateRange, UseViewDefaults: true}
@@ -221,12 +222,12 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	must(t, err)
 	detail, err = repo.PanoramaView(ctx, viewer, otherView.ID)
 	must(t, err)
-	if !detail.HasWorkloadTimelineDefaults || !detail.WorkloadTimelineDefaultsUnavailable || detail.WorkloadTimelineDefaults != nil {
+	if detail.HasWorkloadTimelineDefaults || detail.WorkloadTimelineDefaults != nil {
 		t.Fatalf("unreadable saved source escaped the generic availability projection: %+v", detail)
 	}
 	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, otherView.ID, saved)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_defaults_unavailable")
-	if explicit := query(otherView.ID, timeline); !reflect.DeepEqual(explicit, page) {
+	if explicit := query(otherView.ID, timeline); !reflect.DeepEqual(explicit.WorkloadTimelinePage, page.WorkloadTimelinePage) {
 		t.Fatalf("unavailable defaults changed explicit readable node selection: %+v", explicit)
 	}
 	saved.Limit = 1
@@ -236,8 +237,9 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 	}
 	modified := *defaults
 	modified.NodeFilters = wrongFilter.NodeFilters
-	input := view.PanoramaViewInput
-	input.WorkloadTimelineDefaults = &modified
+	current, err := repo.PanoramaView(ctx, admin, view.ID)
+	must(t, err)
+	input := store.PanoramaViewEditInput{Revision: current.Revision, WorkloadTimelineDefaults: &modified}
 	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, input)
 	must(t, err)
 	_, err = repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, saved)

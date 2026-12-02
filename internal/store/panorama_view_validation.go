@@ -101,6 +101,13 @@ func validPanoramaFilter(filter *RecordQueryFilter, fields []Field) bool {
 	if filter == nil {
 		return true
 	}
+
+	// Reuse the regular query compiler to validate operators and operands.
+	_, err := recordFilterPredicate(*filter, panoramaPublicFilterFields(filter, fields), func(any) string { return "$1" })
+	return err == nil
+}
+
+func panoramaPublicFilterFields(filter *RecordQueryFilter, fields []Field) map[string]recordFilterField {
 	names := collectRecordFilterFields(*filter, nil)
 	filterFields := make(map[string]recordFilterField, len(names))
 	for _, field := range fields {
@@ -113,9 +120,7 @@ func validPanoramaFilter(filter *RecordQueryFilter, fields []Field) bool {
 		}
 		filterFields[field.ID] = recordFilterField{kind: field.Kind, options: options}
 	}
-	// Reuse the regular query compiler to validate operators and operands.
-	_, err := recordFilterPredicate(*filter, filterFields, func(any) string { return "$1" })
-	return err == nil
+	return filterFields
 }
 
 func panoramaFieldKind(field Field) string {
@@ -252,9 +257,7 @@ func validatePanoramaSourcesForWrite(ctx context.Context, tx *sql.Tx, actor Prin
 func summarizePanoramaView(view PanoramaView) PanoramaView {
 	view.Sources = nil
 	view.DefaultOperations = nil
-	view.DefaultOperationsUnavailable = false
 	view.WorkloadTimelineDefaults = nil
-	view.WorkloadTimelineDefaultsUnavailable = false
 	view.columnKinds = nil
 	view.Columns = slices.Clone(view.Columns)
 	for i := range view.Columns {
@@ -265,46 +268,26 @@ func summarizePanoramaView(view PanoramaView) PanoramaView {
 }
 
 func projectPanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (PanoramaView, error) {
-	if !view.CanEdit {
-		return summarizePanoramaView(view), nil
-	}
-	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor, view.Sources, false)
+	visibility, err := loadPanoramaSettingsVisibility(ctx, tx, actor, view.Sources)
 	if err != nil {
 		return PanoramaView{}, err
 	}
-	fieldsBySource := make(map[[2]string]map[string]Field, len(view.Sources))
+	return visibility.viewProjection(view), nil
+}
+
+func loadPanoramaSettingsVisibility(ctx context.Context, tx *sql.Tx, actor Principal, sources []PanoramaViewSource) (panoramaSettingsVisibility, error) {
+	catalog, err := loadPanoramaSourceCatalog(ctx, tx, actor, sources, false)
+	if err != nil {
+		return nil, err
+	}
+	visibility := make(panoramaSettingsVisibility, len(catalog))
 	for _, entry := range catalog {
 		fields, err := panoramaAuthorFields(ctx, entry.access, entry.kind)
 		if err == nil {
-			fieldsBySource[[2]string{entry.source.ProjectID, entry.source.TypeID}] = fields
-		}
-		if err != nil && !panoramaSourceUnavailable(err) {
-			return PanoramaView{}, err
-		}
-	}
-	for _, column := range view.Columns {
-		for _, mapping := range column.Mappings {
-			key := [2]string{mapping.ProjectID, mapping.TypeID}
-			field := fieldsBySource[key][mapping.FieldID]
-			if field.ID == "" || (view.columnKinds[column.ID] != "" && view.columnKinds[column.ID] != panoramaFieldKind(field)) {
-				delete(fieldsBySource, key)
-			}
+			visibility[panoramaSettingsSourceID(entry.source)] = fields
+		} else if !panoramaSourceUnavailable(err) {
+			return nil, err
 		}
 	}
-	if len(fieldsBySource) == len(view.Sources) {
-		return view, nil
-	}
-	view.UnavailableSources = len(view.Sources) - len(fieldsBySource)
-	view.Sources = slices.DeleteFunc(slices.Clone(view.Sources), func(source PanoramaViewSource) bool {
-		return fieldsBySource[[2]string{source.ProjectID, source.TypeID}] == nil
-	})
-	view.Columns = slices.Clone(view.Columns)
-	for i := range view.Columns {
-		column := &view.Columns[i]
-		column.Mappings = slices.DeleteFunc(slices.Clone(column.Mappings), func(mapping PanoramaViewColumnMapping) bool {
-			return fieldsBySource[[2]string{mapping.ProjectID, mapping.TypeID}] == nil
-		})
-	}
-	view.Columns = slices.DeleteFunc(view.Columns, func(column PanoramaViewColumn) bool { return len(column.Mappings) == 0 })
-	return view, nil
+	return visibility, nil
 }

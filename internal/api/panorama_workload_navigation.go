@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -28,7 +29,7 @@ func (s service) setPanoramaWorkloadNavigation(ctx kratoshttp.Context, actor sto
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
+	if !store.ValidPanoramaSettingsRevision(input.Revision) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	result, err := s.storage.SetPanoramaWorkloadNavigation(ctx, actor, ctx.Vars().Get("viewId"), input)
@@ -46,7 +47,8 @@ func validatePanoramaWorkloadNavigationPublicationJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if len(fields) != 2 {
+	if len(fields) != 2 || bytes.Equal(fields["revision"], []byte("null")) ||
+		!bytes.Equal(fields["published"], []byte("true")) && !bytes.Equal(fields["published"], []byte("false")) {
 		return errors.New("revision and published are required")
 	}
 	return nil

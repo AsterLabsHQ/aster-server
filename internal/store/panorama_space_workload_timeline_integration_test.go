@@ -99,19 +99,19 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	base := store.PanoramaWorkloadTimelineInput{Scope: "team", IncludeNodeTasks: true, MemberIDs: []string{selected},
 		DateRange: store.PanoramaMetricDateRange{StartDate: day, EndDate: day},
 	}
-	query := func(input store.PanoramaWorkloadTimelineInput) store.PanoramaWorkloadTimelinePage {
+	query := func(input store.PanoramaWorkloadTimelineInput) store.WorkloadTimelinePage {
 		t.Helper()
 		page, err := repo.QuerySpaceWorkloadTimeline(ctx, viewer, home.ID, input)
 		must(t, err)
 		return page
 	}
-	assertRecords := func(page store.PanoramaWorkloadTimelinePage, expected ...string) {
+	assertRecords := func(page store.WorkloadTimelinePage, expected ...string) {
 		t.Helper()
 		ids := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
 			ids = append(ids, item.RecordID)
 		}
-		if page.ViewRevision != 0 || !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(expected))) {
+		if !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(expected))) {
 			t.Fatalf("unexpected scope results: %+v", page)
 		}
 	}

@@ -113,7 +113,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 		}
 		expectCount(snapshot.Result.Buckets, 1)
 		_, err = repo.DrilldownProjectViewMetricChart(ctx, candidate, project.ID, projectView.ID, projectChart.ID,
-			store.PanoramaMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+			store.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 		requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
 	}
 	panoramaResult, err := repo.QueryPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID)
@@ -125,6 +125,33 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, panorama.ID, panoramaChart.ID,
 		store.PanoramaMetricDrilldownInput{ViewRevision: panoramaResult.ViewRevision, ChartRevision: panoramaResult.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_drilldown_unsupported")
+	fixedRecords := []store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: first.ID}}
+	fixedView, err := repo.CreatePanoramaView(ctx, admin, store.PanoramaViewInput{
+		Name: "固定成员快照", SpaceID: project.SpaceID, Visibility: "shared", Scope: "fixed",
+		Sources: []store.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}}, Records: &fixedRecords,
+	})
+	must(t, err)
+	fixedChart, err := repo.CreatePanoramaMetricChart(ctx, admin, fixedView.ID, input)
+	must(t, err)
+	fixedRef := store.MetricChartRef{Kind: "panorama_view", ChartID: fixedChart.ID, ViewID: fixedView.ID}
+	fixedSnapshot := refresh(fixedRef, fixedChart.Revision)
+	fixedCapture, err := repo.MetricChartSnapshot(ctx, app, fixedSnapshot.ID)
+	must(t, err)
+	if !fixedCapture.Available || fixedCapture.Result == nil {
+		t.Fatalf("ordinary fixed member did not authorize snapshot proof: %+v", fixedCapture)
+	}
+	_, err = repo.UpdatePanoramaViewMembership(ctx, admin, fixedView.ID, store.PanoramaViewMembershipInput{
+		Revision: fixedView.Revision, RemoveRecords: fixedRecords,
+	})
+	must(t, err)
+	fixedCapture, err = repo.MetricChartSnapshot(ctx, app, fixedSnapshot.ID)
+	must(t, err)
+	if fixedCapture.Available || fixedCapture.Result != nil {
+		t.Fatalf("removed fixed member still authorized snapshot proof: %+v", fixedCapture)
+	}
+	_, err = repo.QueryPanoramaMetricChart(ctx, app, fixedView.ID, fixedChart.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_snapshot_unavailable")
+
 	boardResult, err := repo.QueryMetricBoardChart(ctx, app, board.ID, boardChart.ID)
 	must(t, err)
 	expectCount(boardResult.Buckets, 1)
@@ -203,7 +230,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	_, err = repo.MetricChartSnapshot(ctx, app, replacement.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_snapshot_not_found")
 	page, err := repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, projectView.ID, projectChart.ID,
-		store.PanoramaMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
+		store.ProjectViewMetricDrilldownInput{ViewRevision: live.ViewRevision, ChartRevision: live.ChartRevision, Keys: []*string{}, MeasureID: "count"})
 	must(t, err)
 	if len(page.Items) != 3 {
 		t.Fatalf("switching to live did not restore drilldown: %+v", page)

@@ -137,13 +137,13 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 	t.Logf("saved Panorama creation across %d sources: %v", sourceCount, time.Since(start))
 	viewPath := viewsPath + "/" + view.ID
 	queryPath := viewPath + "/records:query"
-	checkDefinition := func(action string, definition store.PanoramaView, count, unavailable int, direction string) {
+	checkDefinition := func(action string, definition store.PanoramaView, count int, direction string) {
 		t.Helper()
-		if definition.ID != view.ID || !definition.CanEdit || len(definition.Sources) != count || definition.UnavailableSources != unavailable ||
+		if definition.ID != view.ID || !definition.CanEdit || len(definition.Sources) != count ||
 			len(definition.Columns) != 1 || len(definition.Columns[0].Mappings) != count ||
 			definition.DefaultOperations == nil || definition.DefaultOperations.SortDirection != direction {
-			t.Fatalf("%s returned the wrong saved definition scope: sources=%d unavailable=%d columns=%d defaults=%+v",
-				action, len(definition.Sources), definition.UnavailableSources, len(definition.Columns), definition.DefaultOperations)
+			t.Fatalf("%s returned the wrong saved definition scope: sources=%d columns=%d defaults=%+v",
+				action, len(definition.Sources), len(definition.Columns), definition.DefaultOperations)
 		}
 		seen := make(map[string]bool, count)
 		for _, source := range definition.Sources {
@@ -160,28 +160,32 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 			mapped[mapping.ProjectID] = true
 		}
 	}
-	checkDefinition("create", view, sourceCount, 0, "asc")
+	checkDefinition("create", view, sourceCount, "asc")
 	start = time.Now()
 	reloaded := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
 	t.Logf("saved Panorama detail across %d sources: %v", sourceCount, time.Since(start))
-	checkDefinition("reload", reloaded, sourceCount, 0, "asc")
-	if view.Revision != 1 || reloaded.Revision != view.Revision || reloaded.Columns[0].OperationsKind != "number" {
-		t.Fatalf("unexpected initial saved view revisions %d and %d or column kind %q",
+	checkDefinition("reload", reloaded, sourceCount, "asc")
+	if !store.ValidPanoramaSettingsRevision(view.Revision) || !store.ValidPanoramaSettingsRevision(reloaded.Revision) || reloaded.Columns[0].OperationsKind != "number" {
+		t.Fatalf("unexpected initial saved view revisions %q and %q or column kind %q",
 			view.Revision, reloaded.Revision, reloaded.Columns[0].OperationsKind)
 	}
 
 	baseQuery := store.PanoramaViewQueryInput{Search: "容量发布", Limit: 100}
-	read := func(step string, revision int64, ordered []expectedRecord, pages int) store.PanoramaViewQueryInput {
+	read := func(step string, ordered []expectedRecord, pages int) (store.PanoramaViewQueryInput, store.PanoramaReadRevision) {
 		t.Helper()
 		query, continuation := baseQuery, baseQuery
+		var revision store.PanoramaReadRevision
 		for pageIndex := range pages {
 			begin := pageIndex * baseQuery.Limit
 			end := min(begin+baseQuery.Limit, len(ordered))
 			start := time.Now()
 			page := configurationHTTPDecode[store.PanoramaViewPage](h, http.MethodPost, queryPath, editorAuth, query, http.StatusOK)
 			t.Logf("saved Panorama %s page %d (%d rows): %v", step, pageIndex+1, len(page.Items), time.Since(start))
-			if page.ViewRevision != revision || len(page.Items) != end-begin || (page.NextCursor != "") != (end < len(ordered)) {
-				t.Fatalf("%s page %d has wrong revision, count or continuation: viewRevision=%d items=%d continuation=%t",
+			if pageIndex == 0 {
+				revision = page.ViewRevision
+			}
+			if revision == "" || page.ViewRevision != revision || len(page.Items) != end-begin || (page.NextCursor != "") != (end < len(ordered)) {
+				t.Fatalf("%s page %d has wrong revision, count or continuation: viewRevision=%q items=%d continuation=%t",
 					step, pageIndex+1, page.ViewRevision, len(page.Items), page.NextCursor != "")
 			}
 			for offset, want := range ordered[begin:end] {
@@ -196,33 +200,44 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 				continuation.Cursor = page.NextCursor
 			}
 		}
-		return continuation
+		return continuation, revision
 	}
-	originalCursor := read("ascending", view.Revision, expected, 4)
-	input.Name, input.Revision = "发布全景降序", view.Revision
-	input.DefaultOperations = &store.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "desc"}
+	originalCursor, originalReadRevision := read("ascending", expected, 4)
+	name := "发布全景降序"
+	edit := store.PanoramaViewEditInput{Revision: view.Revision, Name: &name,
+		DefaultOperations: &store.PanoramaViewOperations{SortColumnID: rankColumn, SortDirection: "desc"}}
+	initialEditorRevision := reloaded.Revision
 	start = time.Now()
-	updated := configurationHTTPDecode[store.PanoramaView](h, http.MethodPut, viewPath, adminAuth, input, http.StatusOK)
+	updated := configurationHTTPDecode[store.PanoramaView](h, http.MethodPut, viewPath, adminAuth, edit, http.StatusOK)
 	t.Logf("saved Panorama update across %d sources: %v", sourceCount, time.Since(start))
 	reloaded = configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
-	checkDefinition("updated reload", reloaded, sourceCount, 0, "desc")
-	if updated.Revision != view.Revision+1 || reloaded.Revision != updated.Revision || reloaded.Name != input.Name {
-		t.Fatalf("saved update was not durably reloaded at its new revision: update=%d reload=%d name=%q", updated.Revision, reloaded.Revision, reloaded.Name)
+	checkDefinition("updated reload", reloaded, sourceCount, "desc")
+	if updated.Revision == view.Revision || reloaded.Revision == initialEditorRevision || reloaded.Name != name {
+		t.Fatalf("saved update was not durably reloaded at its new revision: update=%q reload=%q name=%q", updated.Revision, reloaded.Revision, reloaded.Name)
 	}
 	h.expectProblem(http.MethodPost, queryPath, editorAuth, originalCursor, http.StatusConflict, "stale_query_cursor")
 	slices.Reverse(expected)
-	preRevoke := read("descending", updated.Revision, expected, 1)
+	preRevoke, updatedReadRevision := read("descending", expected, 1)
+	if updatedReadRevision == originalReadRevision {
+		t.Fatal("changing visible settings did not change the records query version")
+	}
 	revoked := sources[sourceCount-1].ProjectID
 	h.request(http.MethodDelete, "/open/v1/projects/"+revoked+"/members/"+member.ID, adminAuth, nil, http.StatusNoContent)
 	h.expectProblem(http.MethodPost, queryPath, editorAuth, preRevoke, http.StatusConflict, "stale_query_cursor")
 	lost := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, editorAuth, nil, http.StatusOK)
-	checkDefinition("after source authorization loss", lost, sourceCount-1, 1, "desc")
-	if lost.Revision != updated.Revision || slices.ContainsFunc(lost.Sources, func(source store.PanoramaViewSource) bool {
+	checkDefinition("after source authorization loss", lost, sourceCount-1, "desc")
+	if lost.Revision == reloaded.Revision || slices.ContainsFunc(lost.Sources, func(source store.PanoramaViewSource) bool {
 		return source.ProjectID == revoked
 	}) {
-		t.Fatalf("source authorization loss leaked the project or mutated the saved view: revision=%d", lost.Revision)
+		t.Fatalf("source authorization loss did not project the reduced settings: revision=%q", lost.Revision)
 	}
 	full := configurationHTTPDecode[store.PanoramaView](h, http.MethodGet, viewPath, adminAuth, nil, http.StatusOK)
-	checkDefinition("owner after reader authorization loss", full, sourceCount, 0, "desc")
-	read("after revocation", updated.Revision, expected[2:], 4)
+	checkDefinition("owner after reader authorization loss", full, sourceCount, "desc")
+	if full.Revision != updated.Revision {
+		t.Fatal("changing another actor's source grant changed the owner's settings")
+	}
+	_, afterRevokeReadRevision := read("after revocation", expected[2:], 4)
+	if afterRevokeReadRevision == updatedReadRevision {
+		t.Fatal("visible source revocation did not change the records query version")
+	}
 }

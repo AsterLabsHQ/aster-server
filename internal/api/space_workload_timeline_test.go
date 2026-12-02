@@ -16,7 +16,7 @@ type spaceWorkloadTimelineHTTPStore struct {
 	actor   store.Principal
 	spaceID string
 	input   *store.PanoramaWorkloadTimelineInput
-	page    store.PanoramaWorkloadTimelinePage
+	page    store.WorkloadTimelinePage
 	err     error
 }
 
@@ -26,7 +26,7 @@ func (s *spaceWorkloadTimelineHTTPStore) ResolveApplicationToken(ctx context.Con
 
 func (s *spaceWorkloadTimelineHTTPStore) QuerySpaceWorkloadTimeline(_ context.Context, actor store.Principal, spaceID string,
 	input store.PanoramaWorkloadTimelineInput,
-) (store.PanoramaWorkloadTimelinePage, error) {
+) (store.WorkloadTimelinePage, error) {
 	s.actor, s.spaceID, s.input = actor, spaceID, &input
 	return s.page, s.err
 }
@@ -37,7 +37,7 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 	const scope = `"scope":"team",`
 	const roster = `"teamIds":["` + testPlanningTeamID + `"],"memberIds":["member-a"],`
 	const valid = `{` + scope + roster + dates + `,"useViewDefaults":false,"includeDirectSubtasks":false,"includeNodeTasks":true,"includeUnscheduled":true,"onlyScheduledMembers":true,"memberSort":"allocated_minutes_desc","nodeFilters":[{"projectId":"project","typeId":"t","nodeIds":["review"]}],"search":"Release","limit":45,"cursor":"continue"}`
-	data := &spaceWorkloadTimelineHTTPStore{page: store.PanoramaWorkloadTimelinePage{
+	data := &spaceWorkloadTimelineHTTPStore{page: store.WorkloadTimelinePage{
 		CalendarRevision: 2,
 		DateRange:        store.PanoramaMetricDateRange{StartDate: "2026-11-30", EndDate: "2026-11-30"},
 		Days:             []store.WorkCalendarDay{{Date: "2026-11-30", Working: true}},
@@ -99,9 +99,9 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 		!slices.Equal(input.NodeFilters[0].NodeIDs, []string{"review"}) {
 		t.Fatalf("valid space timeline lost roster, filters or options: %+v", input)
 	}
-	var page store.PanoramaWorkloadTimelinePage
-	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || page.ViewRevision != 0 || page.CalendarRevision != 2 ||
-		len(page.Days) != 1 || page.NextCursor != "next-page" || !strings.Contains(response.Body.String(), `"viewRevision":0`) {
+	var page store.WorkloadTimelinePage
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || strings.Contains(response.Body.String(), `"viewRevision"`) || page.CalendarRevision != 2 ||
+		len(page.Days) != 1 || page.NextCursor != "next-page" {
 		t.Fatalf("ad hoc query lost the shared timeline shape or zero view revision: %v %s", err, response.Body)
 	}
 }

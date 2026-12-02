@@ -7,10 +7,9 @@ import (
 )
 
 type PanoramaWorkloadNavigationView struct {
-	ViewID   string `json:"viewId"`
-	SpaceID  string `json:"spaceId"`
-	Name     string `json:"name"`
-	Revision int64  `json:"revision"`
+	ViewID  string `json:"viewId"`
+	SpaceID string `json:"spaceId"`
+	Name    string `json:"name"`
 }
 
 type PanoramaWorkloadNavigation struct {
@@ -33,11 +32,7 @@ func (s *Store) PanoramaWorkloadNavigation(ctx context.Context, actor Principal,
 	if _, err := spaceAccess(ctx, tx, actor, spaceID, false); err != nil {
 		return PanoramaWorkloadNavigation{}, err
 	}
-	system, err := queryRows(ctx, tx, func(row scanner) (PanoramaWorkloadNavigationView, error) {
-		var entry PanoramaWorkloadNavigationView
-		err := row.Scan(&entry.ViewID, &entry.SpaceID, &entry.Name, &entry.Revision)
-		return entry, err
-	}, `WITH visible AS (`+panoramaViewSelect+`
+	candidates, err := queryRows(ctx, tx, scanPanoramaView, panoramaViewSelect+`
 		AND v.space_id=$3 AND v.visibility='shared' AND v.access_mode='space'
 		AND v.settings->'workloadNavigationPublished'='true'::jsonb
 		AND jsonb_typeof(v.settings->'workloadTimelineDefaults')='object'
@@ -45,10 +40,19 @@ func (s *Store) PanoramaWorkloadNavigation(ctx context.Context, actor Principal,
 			WHERE (grant_row.tenant_id,grant_row.view_id,grant_row.role)=(v.tenant_id,v.id,'collaborator'))
 		AND NOT EXISTS (SELECT 1 FROM panorama_view_group_grants grant_row
 			WHERE (grant_row.tenant_id,grant_row.view_id,grant_row.role)=(v.tenant_id,v.id,'collaborator'))
-	) SELECT id,space_id,settings->>'name',revision FROM visible
-	ORDER BY (settings->>'name') COLLATE "C",id COLLATE "C"`, actor.TenantID, actor.MemberID, spaceID)
+		ORDER BY (v.settings->>'name') COLLATE "C",v.id COLLATE "C"`, actor.TenantID, actor.MemberID, spaceID)
 	if err != nil {
 		return PanoramaWorkloadNavigation{}, err
+	}
+	system := make([]PanoramaWorkloadNavigationView, 0, len(candidates))
+	for _, view := range candidates {
+		available, err := panoramaReadableWorkloadDefaults(ctx, tx, actor, view)
+		if err != nil {
+			return PanoramaWorkloadNavigation{}, err
+		}
+		if available {
+			system = append(system, PanoramaWorkloadNavigationView{ViewID: view.ID, SpaceID: view.SpaceID, Name: view.Name})
+		}
 	}
 	personal, err := loadPanoramaWorkloadViewPins(ctx, tx, actor, spaceID)
 	if err != nil {

@@ -131,7 +131,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 			result.Buckets[0].Values["total"] == nil || *result.Buckets[0].Values["total"] != total {
 			t.Fatalf("metrics query did not match visible intersection: %+v, expected %v total=%s", result, ids, total)
 		}
-		drill := store.PanoramaMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision,
+		drill := store.ProjectViewMetricDrilldownInput{ViewRevision: result.ViewRevision, ChartRevision: result.ChartRevision,
 			Keys: []*string{}, MeasureID: "count", Limit: 1}
 		var found []string
 		for range len(ids) + 1 {
@@ -211,7 +211,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		}
 		_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-		_, err = repo.DrilldownProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID, store.PanoramaMetricDrilldownInput{
+		_, err = repo.DrilldownProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID, store.ProjectViewMetricDrilldownInput{
 			ViewRevision: view.Revision, ChartRevision: saved.Revision, Keys: []*string{}, MeasureID: test.measure.ID,
 		})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")

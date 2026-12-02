@@ -76,37 +76,38 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 		t.Fatal("expected initial continuation without saved defaults")
 	}
 
-	input := view.PanoramaViewInput
-	input.DefaultOperations = &store.PanoramaViewOperations{
+	detail, err := repo.PanoramaView(ctx, reader, view.ID)
+	must(t, err)
+	input := store.PanoramaViewEditInput{Revision: detail.Revision, DefaultOperations: &store.PanoramaViewOperations{
 		Filter: &store.RecordQueryFilter{All: []store.RecordQueryFilter{
 			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"紧急"`)},
 		}},
 		GroupColumnID: "priority", SortColumnID: "priority",
-	}
+	}}
 	_, err = repo.UpdatePanoramaView(ctx, reader, view.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
+	input.Revision = view.Revision
 	saved, err := repo.UpdatePanoramaView(ctx, admin, view.ID, input)
 	must(t, err)
-	if saved.DefaultOperations == nil || saved.DefaultOperations.SortDirection != "asc" || saved.Revision != view.Revision+1 {
+	if saved.DefaultOperations == nil || saved.DefaultOperations.SortDirection != "asc" || saved.Revision == view.Revision {
 		t.Fatalf("default save did not normalize or advance revision: %+v", saved)
 	}
 	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: initial.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	legacy := saved.PanoramaViewInput
-	legacy.DefaultOperations = nil
-	unchanged, err := repo.UpdatePanoramaView(ctx, admin, view.ID, legacy)
+	unchanged, err := repo.UpdatePanoramaView(ctx, admin, view.ID, store.PanoramaViewEditInput{Revision: saved.Revision})
 	must(t, err)
 	if unchanged.Revision != saved.Revision || unchanged.DefaultOperations == nil {
 		t.Fatalf("an omitted default should preserve settings without changing revision: %+v", unchanged)
 	}
-	detail, err := repo.PanoramaView(ctx, reader, view.ID)
+	detail, err = repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
-	if detail.DefaultOperations == nil || detail.DefaultOperationsUnavailable || len(detail.Sources) != 0 || len(detail.Columns[0].Mappings) != 0 {
-		t.Fatalf("reader detail did not isolate authoring data from applicable defaults: %+v", detail)
+	if detail.DefaultOperations != nil || len(detail.Sources) != 0 ||
+		len(detail.Columns) != 2 || len(detail.Columns[0].Mappings) != 0 {
+		t.Fatalf("reader detail exposed authoring settings: %+v", detail)
 	}
 	catalog, err := repo.PanoramaViews(ctx, reader)
 	must(t, err)
-	if len(catalog) != 1 || catalog[0].DefaultOperations != nil || catalog[0].DefaultOperationsUnavailable {
+	if len(catalog) != 1 || catalog[0].DefaultOperations != nil {
 		t.Fatalf("catalog exposed defaults or availability: %+v", catalog)
 	}
 	inherited := query(store.PanoramaViewQueryInput{Limit: 1})
@@ -125,24 +126,24 @@ func TestPanoramaViewDefaultsOnPostgres(t *testing.T) {
 	assertRows(query(store.PanoramaViewQueryInput{}), urgent)
 	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{Cursor: inherited.NextCursor})
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
-	input = saved.PanoramaViewInput
-	input.DefaultOperations = &store.PanoramaViewOperations{Filter: &store.RecordQueryFilter{
+	input = store.PanoramaViewEditInput{Revision: saved.Revision, DefaultOperations: &store.PanoramaViewOperations{Filter: &store.RecordQueryFilter{
 		FieldID: "remote-evidence", Operator: "contains", Value: json.RawMessage(`"回归"`),
-	}}
+	}}}
 	saved, err = repo.UpdatePanoramaView(ctx, admin, view.ID, input)
 	must(t, err)
 	detail, err = repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
-	if detail.DefaultOperations != nil || !detail.DefaultOperationsUnavailable {
-		t.Fatalf("unavailable default was exposed or not marked: %+v", detail)
+	if detail.DefaultOperations != nil || len(detail.Columns) != 1 {
+		t.Fatalf("unavailable default or its column appeared in the response: %+v", detail)
 	}
-	_, err = repo.QueryPanoramaView(ctx, reader, view.ID, store.PanoramaViewQueryInput{})
-	requireDomainError(t, err, http.StatusConflict, "panorama_view_defaults_unavailable")
+	assertRows(query(store.PanoramaViewQueryInput{}), normal, urgent)
 	assertRows(query(store.PanoramaViewQueryInput{SkipViewDefaults: true}), normal, urgent)
+	ownerQuery, err := repo.QueryPanoramaView(ctx, admin, view.ID, store.PanoramaViewQueryInput{})
+	must(t, err)
+	assertRows(ownerQuery, remote)
 
-	input = saved.PanoramaViewInput
-	input.Columns = input.Columns[:1]
-	input.DefaultOperations = nil
+	columns := saved.Columns[:1]
+	input = store.PanoramaViewEditInput{Revision: saved.Revision, Columns: &columns, DefaultOperations: saved.DefaultOperations}
 	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_defaults")
 	input.DefaultOperations = &store.PanoramaViewOperations{}

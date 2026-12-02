@@ -44,38 +44,38 @@ func (s *Store) ProjectViewMetricChart(ctx context.Context, actor Principal, pro
 	return chart, tx.Commit()
 }
 
-func (s *Store) QueryProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string) (PanoramaMetricResult, error) {
+func (s *Store) QueryProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string) (ProjectViewMetricResult, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return PanoramaMetricResult{}, err
+		return ProjectViewMetricResult{}, err
 	}
 	defer tx.Rollback()
 	view, chart, err := findProjectViewMetricChart(ctx, tx, actor, projectID, viewID, chartID)
 	if err != nil {
-		return PanoramaMetricResult{}, err
+		return ProjectViewMetricResult{}, err
 	}
 	result, err := evaluateProjectViewMetricChart(ctx, tx, actor, projectID, view, chart)
 	if err != nil {
-		return PanoramaMetricResult{}, err
+		return ProjectViewMetricResult{}, err
 	}
 	return result, tx.Commit()
 }
 
 func (s *Store) DrilldownProjectViewMetricChart(ctx context.Context, actor Principal, projectID, viewID, chartID string,
-	input PanoramaMetricDrilldownInput,
-) (PanoramaMetricDrilldownPage, error) {
+	input ProjectViewMetricDrilldownInput,
+) (ProjectViewMetricDrilldownPage, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return ProjectViewMetricDrilldownPage{}, err
 	}
 	defer tx.Rollback()
 	view, chart, err := findProjectViewMetricChart(ctx, tx, actor, projectID, viewID, chartID)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return ProjectViewMetricDrilldownPage{}, err
 	}
 	page, err := drilldownProjectViewMetricChart(ctx, tx, actor, projectID, view, chart, input)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return ProjectViewMetricDrilldownPage{}, err
 	}
 	return page, tx.Commit()
 }

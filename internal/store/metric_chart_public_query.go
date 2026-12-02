@@ -11,10 +11,11 @@ import (
 const maxMetricSnapshotRecords = 10000
 
 type metricSnapshotProof struct {
-	ProjectIDs []string               `json:"projectIds"`
-	Fields     []metricSnapshotField  `json:"fields"`
-	Records    []metricSnapshotRecord `json:"records"`
-	Nodes      []metricSnapshotNode   `json:"nodes"`
+	ProjectIDs   []string                `json:"projectIds"`
+	Fields       []metricSnapshotField   `json:"fields"`
+	Records      []metricSnapshotRecord  `json:"records"`
+	Nodes        []metricSnapshotNode    `json:"nodes"`
+	FixedMembers []PanoramaViewRecordRef `json:"fixedMembers"`
 }
 
 type metricSnapshotField struct {

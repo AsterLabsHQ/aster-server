@@ -12,6 +12,10 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const panoramaPinsFirst = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const panoramaPinsSecond = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const panoramaPinsThird = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
 type panoramaMembershipHTTPStore struct {
 	panoramaQueryTestStore
 	view       store.PanoramaView
@@ -25,19 +29,16 @@ func (s *panoramaMembershipHTTPStore) ResolveApplicationToken(ctx context.Contex
 
 func (s *panoramaMembershipHTTPStore) CreatePanoramaView(_ context.Context, actor store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
 	s.actor, s.viewInput = actor, input
-	input.Records, input.Revision = nil, 1
-	s.view = store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", CanEdit: true, CanDelete: true}
+	input.Records = nil
+	s.view = store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaPinsFirst, CanEdit: true, CanDelete: true}
 	return s.view, nil
 }
 
-func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewInput) (store.PanoramaView, error) {
-	s.actor, s.viewInput = actor, input
-	if input.Scope != "" && input.Scope != s.view.Scope {
-		return store.PanoramaView{}, &store.Error{Code: "immutable_panorama_view_scope", Status: http.StatusConflict}
+func (s *panoramaMembershipHTTPStore) UpdatePanoramaView(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewEditInput) (store.PanoramaView, error) {
+	s.actor = actor
+	if viewID != s.view.ID || input.Revision != s.view.Revision {
+		return store.PanoramaView{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
-	input.Scope = s.view.Scope
-	input.Revision++
-	s.view.ID, s.view.PanoramaViewInput = viewID, input
 	return s.view, nil
 }
 
@@ -52,7 +53,11 @@ func (s *panoramaMembershipHTTPStore) UpdatePanoramaViewMembership(_ context.Con
 	if input.Revision != s.view.Revision {
 		return store.PanoramaView{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
-	s.view.Revision++
+	if s.view.Revision == panoramaPinsFirst {
+		s.view.Revision = panoramaPinsSecond
+	} else {
+		s.view.Revision = panoramaPinsThird
+	}
 	return s.view, nil
 }
 
@@ -100,7 +105,7 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 	if data.viewInput.Scope != "" || data.viewInput.Records != nil || strings.Contains(legacy.Body.String(), `"scope"`) {
 		t.Fatalf("existing create did not retain condition scope: %+v %s", data.viewInput, legacy.Body)
 	}
-	const edit = `{"revision":1,"addRecords":[` + refOne + `],"removeRecords":[` + refTwo + `]}`
+	const edit = `{"revision":"` + panoramaPinsFirst + `","addRecords":[` + refOne + `],"removeRecords":[` + refTwo + `]}`
 	notFixed := send(http.MethodPatch, membership, edit, testToken, http.StatusConflict)
 	if !strings.Contains(notFixed.Body.String(), `"panorama_view_not_fixed"`) {
 		t.Fatalf("condition-view conflict was not preserved: %s", notFixed.Body)
@@ -123,15 +128,15 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 	for _, input := range []string{
 		`{"addRecords":[` + refOne + `]}`,
 		`{"revision":0,"addRecords":[` + refOne + `]}`,
-		`{"revision":1,"addRecords":[],"removeRecords":[]}`,
-		`{"revision":1,"addRecords":null,"removeRecords":[` + refOne + `]}`,
-		`{"revision":1,"addRecords":[null]}`,
-		`{"revision":1,"addRecords":[{"projectId":"one","recordId":"with/slash"}]}`,
-		`{"revision":1,"addRecords":[{"projectId":"one","recordId":"legacy-record"}]}`,
-		`{"revision":1,"addRecords":[{"projectId":"one","recordId":"` + httpTestRecordID + `","title":"Unknown"}]}`,
-		`{"revision":1,"addRecords":[` + refOne + `,` + refOne + `]}`,
-		`{"revision":1,"addRecords":[` + refOne + `],"removeRecords":[` + refOne + `]}`,
-		`{"revision":1,"addRecords":` + string(fullBatch) + `,"removeRecords":[` + refTwo + `]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[],"removeRecords":[]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":null,"removeRecords":[` + refOne + `]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[null]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[{"projectId":"one","recordId":"with/slash"}]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[{"projectId":"one","recordId":"legacy-record"}]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[{"projectId":"one","recordId":"` + httpTestRecordID + `","title":"Unknown"}]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[` + refOne + `,` + refOne + `]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":[` + refOne + `],"removeRecords":[` + refOne + `]}`,
+		`{"revision":"` + panoramaPinsFirst + `","addRecords":` + string(fullBatch) + `,"removeRecords":[` + refTwo + `]}`,
 	} {
 		send(http.MethodPatch, membership, input, testToken, http.StatusBadRequest)
 	}
@@ -141,22 +146,19 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 		t.Fatal("invalid or unauthorized panorama membership command reached storage")
 	}
 	updated := send(http.MethodPatch, membership, edit, testToken, http.StatusOK)
-	if data.membership == nil || data.membership.Revision != 1 || len(data.membership.AddRecords) != 1 || len(data.membership.RemoveRecords) != 1 ||
+	if data.membership == nil || data.membership.Revision != panoramaPinsFirst || len(data.membership.AddRecords) != 1 || len(data.membership.RemoveRecords) != 1 ||
 		data.membership.AddRecords[0].ProjectID != "one" || data.membership.RemoveRecords[0].ProjectID != "two" || data.actor.MemberID != "member" ||
-		!strings.Contains(updated.Body.String(), `"revision":2`) || strings.Contains(updated.Body.String(), `"records"`) {
+		!strings.Contains(updated.Body.String(), `"revision":"`+panoramaPinsSecond+`"`) || strings.Contains(updated.Body.String(), `"records"`) {
 		t.Fatalf("cross-project membership edit did not roundtrip: %+v %s", data.membership, updated.Body)
 	}
 	stale := send(http.MethodPatch, membership, edit, testToken, http.StatusConflict)
 	if !strings.Contains(stale.Body.String(), `"stale_panorama_view_revision"`) {
 		t.Fatalf("membership revision conflict was not preserved: %s", stale.Body)
 	}
-	send(http.MethodPatch, membership, `{"revision":2,"addRecords":`+string(fullBatch)+`}`, testToken, http.StatusOK)
-	updated = send(http.MethodPut, view, base+`,"revision":3}`, testToken, http.StatusOK)
-	if data.viewInput.Scope != "" || !strings.Contains(updated.Body.String(), `"scope":"fixed"`) {
-		t.Fatalf("settings update did not preserve omitted scope: %+v %s", data.viewInput, updated.Body)
+	send(http.MethodPatch, membership, `{"revision":"`+panoramaPinsSecond+`","addRecords":`+string(fullBatch)+`}`, testToken, http.StatusOK)
+	updated = send(http.MethodPut, view, `{"revision":"`+panoramaPinsThird+`"}`, testToken, http.StatusOK)
+	if !strings.Contains(updated.Body.String(), `"scope":"fixed"`) {
+		t.Fatalf("partial settings update did not preserve fixed scope: %s", updated.Body)
 	}
-	immutable := send(http.MethodPut, view, base+`,"revision":4,"scope":"condition"}`, testToken, http.StatusConflict)
-	if !strings.Contains(immutable.Body.String(), `"immutable_panorama_view_scope"`) {
-		t.Fatalf("fixed scope conflict was not preserved: %s", immutable.Body)
-	}
+	send(http.MethodPut, view, `{"revision":"`+panoramaPinsThird+`","scope":"condition"}`, testToken, http.StatusBadRequest)
 }

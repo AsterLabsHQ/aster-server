@@ -116,7 +116,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 		DateRange: store.PanoramaMetricDateRange{StartDate: tuesday, EndDate: wednesday}, Limit: 2}
 	page, err := repo.QueryPanoramaWorkloadTimeline(ctx, viewer, view.ID, input)
 	must(t, err)
-	if page.ViewRevision != view.Revision || page.DateRange != input.DateRange || len(page.Items) != 2 || page.NextCursor == "" || len(page.Days) != 2 {
+	if len(page.ViewRevision) != 64 || page.DateRange != input.DateRange || len(page.Items) != 2 || page.NextCursor == "" || len(page.Days) != 2 {
 		t.Fatalf("timeline did not preserve range or pagination: %+v", page)
 	}
 	if page.Days[0].Date != tuesday || !page.Days[0].Working || page.Days[1].Date != wednesday || !page.Days[1].Working {

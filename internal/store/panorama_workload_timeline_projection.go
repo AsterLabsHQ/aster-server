@@ -36,7 +36,11 @@ type PanoramaWorkloadTimelineInput struct {
 }
 
 type PanoramaWorkloadTimelinePage struct {
-	ViewRevision     int64                            `json:"viewRevision"`
+	WorkloadTimelinePage
+	ViewRevision PanoramaReadRevision `json:"viewRevision"`
+}
+
+type WorkloadTimelinePage struct {
 	CalendarRevision int64                            `json:"calendarRevision"`
 	DateRange        PanoramaMetricDateRange          `json:"dateRange"`
 	Days             []WorkCalendarDay                `json:"days"`
@@ -110,19 +114,19 @@ type panoramaWorkloadTimelineItem struct {
 	firstDisplayDate string
 }
 
-func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadTimelineInput, view PanoramaView,
+func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadTimelineInput, revision PanoramaReadRevision,
 	sources []panoramaQuerySource, rows []panoramaWorkloadTimelineRow, memberLabels map[string]string,
-	calendar TenantWorkCalendar, scope, state string,
-) (PanoramaWorkloadTimelinePage, error) {
+	calendar TenantWorkCalendar, scope string,
+) (WorkloadTimelinePage, error) {
 	position, err := decodePanoramaWorkloadTimelineCursor(input.Cursor, scope)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, err
 	}
 	items := make([]panoramaWorkloadTimelineItem, 0, len(rows))
 	remaining := maxPanoramaWorkloadTimelineSegments
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
-			return PanoramaWorkloadTimelinePage{}, err
+			return WorkloadTimelinePage{}, err
 		}
 		var segments []PanoramaWorkloadTimelineSegment
 		var scheduled bool
@@ -134,14 +138,14 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadT
 		} else {
 			segments, scheduled, err = panoramaWorkloadTimelineSegments(ctx, input, row, remaining)
 			if err != nil {
-				return PanoramaWorkloadTimelinePage{}, err
+				return WorkloadTimelinePage{}, err
 			}
 			if len(segments) == 0 {
 				continue
 			}
 		}
 		if row.SourceIndex < 0 || row.SourceIndex >= len(sources) {
-			return PanoramaWorkloadTimelinePage{}, errors.New("unknown source for authorized workload timeline row")
+			return WorkloadTimelinePage{}, errors.New("unknown source for authorized workload timeline row")
 		}
 		remaining -= len(segments)
 		item := PanoramaWorkloadTimelineItem{
@@ -179,7 +183,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadT
 	}
 	summaries, err := summarizePanoramaWorkloadTimelineMembers(items, memberLabels)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, err
 	}
 	slices.SortFunc(items, func(a, b panoramaWorkloadTimelineItem) int {
 		if input.MemberSort != "" && a.MemberID != b.MemberID {
@@ -191,7 +195,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadT
 	})
 	if input.IncludeNodeTasks {
 		if err := loadPanoramaWorkloadTimelineNodeTasks(ctx, sources, items, input, calendar); err != nil {
-			return PanoramaWorkloadTimelinePage{}, err
+			return WorkloadTimelinePage{}, err
 		}
 	}
 	visibleLabels := make(map[string]string)
@@ -200,25 +204,25 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadT
 	}
 
 	stateJSON, err := json.Marshal(struct {
-		ViewRevision, CalendarRevision int64
-		Authorization                  string
-		Items                          []panoramaWorkloadTimelineItem
-		MemberLabels                   map[string]string
-	}{view.Revision, calendar.Revision, state, items, visibleLabels})
+		ViewRevision     PanoramaReadRevision
+		CalendarRevision int64
+		Items            []panoramaWorkloadTimelineItem
+		MemberLabels     map[string]string
+	}{revision, calendar.Revision, items, visibleLabels})
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, err
 	}
 	fingerprint := recordQueryChecksum(stateJSON)
 	if input.Cursor != "" {
 		if position.State != fingerprint {
-			return PanoramaWorkloadTimelinePage{}, stalePanoramaWorkloadTimelineCursor()
+			return WorkloadTimelinePage{}, stalePanoramaWorkloadTimelineCursor()
 		}
 		if position.Offset >= len(items) {
-			return PanoramaWorkloadTimelinePage{}, invalidPanoramaWorkloadTimelineCursor()
+			return WorkloadTimelinePage{}, invalidPanoramaWorkloadTimelineCursor()
 		}
 	}
 	end := min(position.Offset+input.Limit, len(items))
-	page := PanoramaWorkloadTimelinePage{ViewRevision: view.Revision, CalendarRevision: calendar.Revision, DateRange: input.DateRange,
+	page := WorkloadTimelinePage{CalendarRevision: calendar.Revision, DateRange: input.DateRange,
 		Days: panoramaWorkloadTimelineDays(input.DateRange, calendar), Items: make([]PanoramaWorkloadTimelineItem, 0, end-position.Offset),
 		Members: []PanoramaWorkloadTimelineMember{}}
 	lastMemberID := ""
@@ -232,7 +236,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input PanoramaWorkloadT
 	if end < len(items) {
 		page.NextCursor, err = encodePanoramaWorkloadTimelineCursor(scope, fingerprint, end)
 		if err != nil {
-			return PanoramaWorkloadTimelinePage{}, err
+			return WorkloadTimelinePage{}, err
 		}
 	}
 	return page, nil

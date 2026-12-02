@@ -70,13 +70,19 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	panorama, err := repo.CreatePanoramaView(ctx, admin, panoramaInput)
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
-	panoramaInput.Name, panoramaInput.Revision = "全景速查", panorama.Revision
-	panorama, err = repo.UpdatePanoramaView(ctx, admin, panorama.ID, panoramaInput)
+	panoramaName := "全景速查"
+	panorama, err = repo.UpdatePanoramaView(ctx, admin, panorama.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Name: &panoramaName})
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
 	must(t, repo.DeletePanoramaView(ctx, admin, panorama.ID, panorama.Revision))
 	assertTitle("", "view", panorama.ID, "")
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, project.SpaceID, panorama.ID, panorama.Revision+1)
+	panoramaRecycle, err := repo.PanoramaViewRecycleBin(ctx, admin, project.SpaceID, store.RecordPageQuery{})
+	must(t, err)
+	if len(panoramaRecycle.Items) != 1 || panoramaRecycle.Items[0].ID != panorama.ID ||
+		!store.ValidPanoramaRecycleRevision(panoramaRecycle.Items[0].Revision) {
+		t.Fatalf("deleted panorama is missing from recycle bin: %+v", panoramaRecycle)
+	}
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, project.SpaceID, panorama.ID, panoramaRecycle.Items[0].Revision)
 	must(t, err)
 	assertTitle("", "view", panorama.ID, panorama.Name)
 

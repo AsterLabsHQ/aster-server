@@ -46,8 +46,11 @@ func (s *panoramaWorkloadNavigationHTTPStore) SetPanoramaWorkloadNavigation(_ co
 func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 	const navigationPath = "/open/v1/spaces/production/workload-navigation"
 	const publicationPath = testPanoramaMetricView + "/workload-navigation"
-	const publish = `{"revision":7,"published":true}`
-	const withdraw = `{"revision":8,"published":false}`
+	const revisionBefore = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const revisionPublished = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const revisionWithdrawn = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	const publish = `{"revision":"` + revisionBefore + `","published":true}`
+	const withdraw = `{"revision":"` + revisionPublished + `","published":false}`
 
 	data := &panoramaWorkloadNavigationHTTPStore{}
 	server := testServer(t, data)
@@ -64,7 +67,7 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 		data.actor.MemberID != "member" || data.spaceID != "production" {
 		t.Fatalf("navigation lost empty arrays or caller scope: %s", response.Body)
 	}
-	system := store.PanoramaWorkloadNavigationView{ViewID: "portfolio", SpaceID: "production", Name: "Shared workload", Revision: 8}
+	system := store.PanoramaWorkloadNavigationView{ViewID: "portfolio", SpaceID: "production", Name: "Shared workload"}
 	personal := store.PanoramaWorkloadViewPin{ViewID: "mine", SpaceID: "production", Name: "My workload",
 		PinnedAt: time.Date(2026, time.November, 28, 9, 0, 0, 0, time.UTC)}
 	data.navigation = store.PanoramaWorkloadNavigation{
@@ -73,13 +76,13 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, navigationPath, "", testToken, http.StatusOK)
 	var navigation store.PanoramaWorkloadNavigation
 	if err := json.Unmarshal(response.Body.Bytes(), &navigation); err != nil || len(navigation.System) != 1 || navigation.System[0] != system ||
-		len(navigation.Personal) != 1 || navigation.Personal[0] != personal {
+		len(navigation.Personal) != 1 || navigation.Personal[0] != personal || strings.Contains(response.Body.String(), `"revision"`) {
 		t.Fatalf("navigation lost separate system and personal entries: %v %s", err, response.Body)
 	}
 
 	for _, body := range []string{
 		`{}`, `{"revision":7}`, `{"published":true}`, `{"revision":null,"published":false}`, `{"revision":7,"published":null}`,
-		`{"revision":7,"published":"false"}`, `{"revision":"7","published":false}`, `{"revision":7.1,"published":false}`,
+		`{"revision":7,"published":"false"}`, `{"revision":7.1,"published":false}`,
 		`{"revision":7,"published":true,"published":false}`, `{"revision":7,"published":true,"name":"unexpected"}`,
 	} {
 		response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, body, testToken, http.StatusBadRequest)
@@ -87,20 +90,20 @@ func TestPanoramaWorkloadNavigationTransport(t *testing.T) {
 			t.Fatalf("invalid publication shape returned the wrong error: %s", response.Body)
 		}
 	}
-	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, `{"revision":0,"published":false}`, testToken, http.StatusBadRequest)
+	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, `{"revision":"invalid","published":false}`, testToken, http.StatusBadRequest)
 	if !strings.Contains(response.Body.String(), `"code":"invalid_revision"`) || data.input != nil {
-		t.Fatalf("nonpositive revision was accepted: %s", response.Body)
+		t.Fatalf("malformed settings revision was accepted: %s", response.Body)
 	}
 
-	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: 8, Published: true}
+	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: revisionPublished, Published: true}
 	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, publish, testToken, http.StatusOK)
-	if !strings.Contains(response.Body.String(), `"published":true`) || !strings.Contains(response.Body.String(), `"revision":8`) ||
-		data.input == nil || !data.input.Published || data.input.Revision != 7 || data.viewID != "portfolio" {
+	if !strings.Contains(response.Body.String(), `"published":true`) || !strings.Contains(response.Body.String(), `"revision":"`+revisionPublished+`"`) ||
+		data.input == nil || !data.input.Published || data.input.Revision != revisionBefore || data.viewID != "portfolio" {
 		t.Fatalf("publication lost desired state or revision: %s", response.Body)
 	}
-	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: 9, Published: false}
+	data.publication = store.PanoramaWorkloadNavigationPublication{Revision: revisionWithdrawn, Published: false}
 	response = sendPanoramaMetricRequest(t, server, http.MethodPut, publicationPath, withdraw, testToken, http.StatusOK)
-	if !strings.Contains(response.Body.String(), `"published":false`) || data.input == nil || data.input.Published || data.input.Revision != 8 {
+	if !strings.Contains(response.Body.String(), `"published":false`) || data.input == nil || data.input.Published || data.input.Revision != revisionPublished {
 		t.Fatalf("explicit false was dropped: %s", response.Body)
 	}
 	for _, issue := range []store.Error{

@@ -194,7 +194,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertBucket(fixedResult, second.MemberID, 3, "114", "68.4")
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, analyst, view.ID, chart.ID, store.PanoramaMetricDrilldownInput{
-		ViewRevision: view.Revision, ChartRevision: chart.Revision, Keys: []*string{&second.MemberID}, MeasureID: "window",
+		ViewRevision: readPanoramaChartRevision(t, repo, analyst, view.ID, chart.ID), ChartRevision: chart.Revision, Keys: []*string{&second.MemberID}, MeasureID: "window",
 	})
 	must(t, err)
 	if len(page.Items) != 2 {

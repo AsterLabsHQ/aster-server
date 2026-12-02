@@ -132,7 +132,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	result, err = repo.QueryPanoramaMetrics(ctx, first, view.ID, legacy)
 	must(t, err)
 	assertBucket(result, first.MemberID, 2, "380", "152")
-	drill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: chart.Revision,
+	drill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, first, view.ID, chart.ID), ChartRevision: chart.Revision,
 		Keys: []*string{&first.MemberID}, MeasureID: "window", Limit: 1}
 	page, err := repo.DrilldownPanoramaMetricChart(ctx, first, view.ID, chart.ID, drill)
 	must(t, err)

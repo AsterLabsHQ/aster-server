@@ -155,7 +155,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	aggregate, err := repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
 	name := "受理"
-	nodeDrill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: aggregate.ChartRevision,
+	nodeDrill := store.PanoramaMetricDrilldownInput{ViewRevision: aggregate.ViewRevision, ChartRevision: aggregate.ChartRevision,
 		Keys: []*string{&name}, MeasureID: "minutes", Limit: 1}
 	firstPage, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, nodeDrill)
 	must(t, err)
@@ -181,7 +181,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	}
 	must(t, repo.RemoveProjectMember(ctx, admin, second.ID, reader.MemberID))
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, nodeDrill)
-	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	assertTotal(query(reader, nodes), 4, "120", "1")
 	_, err = repo.SetProjectMember(ctx, admin, second.ID, reader.MemberID, "viewer")
 	must(t, err)
@@ -195,7 +195,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	completed.Filter = &store.RecordQueryFilter{FieldID: "status", Operator: "eq", Value: json.RawMessage(`"completed"`)}
 	assertTotal(query(reader, completed), 1, "120", "1")
 	completedPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &completed, Keys: []*string{}, MeasureID: "minutes", ViewRevision: view.Revision,
+		Query: &completed, Keys: []*string{}, MeasureID: "minutes", ViewRevision: query(reader, completed).ViewRevision,
 	})
 	must(t, err)
 	if len(completedPage.Items) != 1 || completedPage.Items[0].Object == nil || completedPage.Items[0].Object.Status != "completed" ||
@@ -207,7 +207,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	assertTotal(query(reader, tasks), 4, "85", "3")
 	assertTotal(query(admin, tasks), 5, "985", "4")
 	page, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &tasks, Keys: []*string{}, MeasureID: "count", ViewRevision: view.Revision,
+		Query: &tasks, Keys: []*string{}, MeasureID: "count", ViewRevision: query(reader, tasks).ViewRevision,
 	})
 	must(t, err)
 	wantedParents := map[string]string{ordinary.ID: firstParent.ID, noEstimate.ID: firstParent.ID, linked.ID: firstParent.ID, secondTask.ID: secondParent.ID}
@@ -233,7 +233,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		t.Fatalf("object formula did not use authorized task totals: %+v", combined)
 	}
 	page, err = repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &tasks, Keys: []*string{}, MeasureID: "mean-per-task", ViewRevision: view.Revision,
+		Query: &tasks, Keys: []*string{}, MeasureID: "mean-per-task", ViewRevision: query(reader, tasks).ViewRevision,
 	})
 	must(t, err)
 	if len(page.Items) != 4 {
@@ -267,7 +267,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	allocationChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, store.MetricChartInput{Display: store.MetricChartDisplay{Type: "table"}, Name: "节点区间计划投入", Query: window})
 	must(t, err)
 	assertAllocated(query(reader, window), "117", "8", "2")
-	allocationDrill := store.PanoramaMetricDrilldownInput{ViewRevision: view.Revision, ChartRevision: allocationChart.Revision,
+	allocationDrill := store.PanoramaMetricDrilldownInput{ViewRevision: readPanoramaChartRevision(t, repo, reader, view.ID, allocationChart.ID), ChartRevision: allocationChart.Revision,
 		Keys: []*string{}, MeasureID: "allocated", Limit: 1}
 	baselinePage, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, allocationChart.ID, allocationDrill)
 	must(t, err)
@@ -281,7 +281,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	assertAllocated(query(reader, window), "117", "8", "2")
 	allocationDrill.Cursor = baselinePage.NextCursor
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, allocationChart.ID, allocationDrill)
-	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
 	calendar.Rules = append(calendar.Rules, store.WorkCalendarRule{Date: "2026-12-09", Working: false})
 	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, calendar)
 	must(t, err)
@@ -289,6 +289,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertAllocated(allocatedChart, "105", "8", "2")
 	assertAllocated(query(admin, window), "105", "10", "2")
+	allocationDrill.ViewRevision = allocatedChart.ViewRevision
 	allocationDrill.Cursor = ""
 	allocationDrill.Limit = 5
 	allocatedPage, err := repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, allocationChart.ID, allocationDrill)
@@ -315,7 +316,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	subtaskWindow.DateRange = &store.PanoramaMetricDateRange{StartDate: "2026-12-12", EndDate: "2026-12-12"}
 	assertAllocated(query(reader, subtaskWindow), "15", "4", "2")
 	weekendPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &subtaskWindow, Keys: []*string{}, MeasureID: "count", ViewRevision: view.Revision,
+		Query: &subtaskWindow, Keys: []*string{}, MeasureID: "count", ViewRevision: query(reader, subtaskWindow).ViewRevision,
 	})
 	must(t, err)
 	allocations = map[string]string{ordinary.ID: "15", linked.ID: "0", noEstimate.ID: "", secondTask.ID: ""}

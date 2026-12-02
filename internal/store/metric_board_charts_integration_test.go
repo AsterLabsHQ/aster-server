@@ -3,6 +3,8 @@ package store_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -178,9 +180,93 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 			t.Fatalf("unexpected application drilldown item: %+v", item)
 		}
 	}
+	viewer := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	_, err = repo.SetSpaceMember(ctx, admin, projectA.SpaceID, viewer.MemberID, "member")
+	must(t, err)
+	for _, project := range []store.Project{projectA, projectB} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, viewer.MemberID, "viewer")
+		must(t, err)
+	}
+	viewerBoard, err := repo.QueryMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID)
+	must(t, err)
+	viewerRequest := store.MetricBoardChartDrilldownInput{
+		Keys: []*string{}, MeasureID: "count", Limit: 1, BoardRevision: viewerBoard.BoardRevision,
+		ChartRevision: viewerBoard.ChartRevision, SourceRevision: viewerBoard.SourceRevision,
+	}
+	viewerFirst, err := repo.DrilldownMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
+	must(t, err)
+	if len(viewerFirst.Items) != 1 || viewerFirst.NextCursor == "" {
+		t.Fatalf("member could not paginate the authorized sources: %+v", viewerFirst)
+	}
+
+	snapshotInput := input
+	snapshotInput.Name, snapshotInput.UpdateMode = "发布来源的快照", "snapshot"
+	snapshotChart, err := repo.CreatePanoramaMetricChart(ctx, admin, view.ID, snapshotInput)
+	must(t, err)
+	snapshotRef := store.MetricChartRef{Kind: "panorama_view", ViewID: view.ID, ChartID: snapshotChart.ID}
+	captured, err := repo.RefreshMetricChartSnapshot(ctx, admin, store.MetricChartSnapshotRefreshInput{
+		Chart: snapshotRef, ChartRevision: snapshotChart.Revision,
+	})
+	must(t, err)
+	beforeCapture, err := repo.MetricChartSnapshot(ctx, app, captured.ID)
+	must(t, err)
+	if !beforeCapture.Available || beforeCapture.Result == nil {
+		t.Fatalf("app could not read the authorized public snapshot: %+v", beforeCapture)
+	}
+
+	donor, err := createProjectInOwnSpace(repo, ctx, admin, store.CreateProjectInput{Name: "后来加入的隐藏来源"})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, admin, donor.ID, definition)
+	must(t, err)
+	_, err = repo.CreateRecord(ctx, admin, donor.ID, store.CreateRecordInput{TypeID: "bug", Title: "应用无权查看"}, "")
+	must(t, err)
+	nextSources := append(slices.Clone(view.Sources), store.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
+	_, err = repo.UpdatePanoramaView(ctx, admin, view.ID, store.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})
+	must(t, err)
+
+	liveMember, err := repo.QueryPanoramaMetricChart(ctx, admin, view.ID, chart.ID)
+	must(t, err)
+	if len(liveMember.Buckets) != 1 || liveMember.Buckets[0].RowCount != 4 {
+		t.Fatalf("member chart did not use the visible donor: %+v", liveMember)
+	}
+	viewerAfter, err := repo.QueryMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID)
+	must(t, err)
+	if !reflect.DeepEqual(viewerBoard, viewerAfter) {
+		t.Fatalf("hidden donor changed the member's board chart: before=%+v after=%+v", viewerBoard, viewerAfter)
+	}
+	viewerRequest.Cursor = viewerFirst.NextCursor
+	viewerNext, err := repo.DrilldownMetricBoardChart(ctx, viewer, projectBoard.ID, boardChart.ID, viewerRequest)
+	must(t, err)
+	if len(viewerNext.Items) != 1 || viewerNext.Items[0].Record.ID == viewerFirst.Items[0].Record.ID {
+		t.Fatalf("hidden donor invalidated the member's board cursor: %+v", viewerNext)
+	}
+
+	appResult, err := repo.QueryPanoramaMetricChart(ctx, app, view.ID, chart.ID)
+	must(t, err)
+	if !reflect.DeepEqual(result, appResult) {
+		t.Fatalf("hidden donor changed the published chart: before=%+v after=%+v", result, appResult)
+	}
+	appBoard, err := repo.QueryMetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)
+	must(t, err)
+	if !reflect.DeepEqual(boardResult, appBoard) {
+		t.Fatalf("hidden donor changed the published board chart: before=%+v after=%+v", boardResult, appBoard)
+	}
+	appCapture, err := repo.MetricChartSnapshot(ctx, app, captured.ID)
+	must(t, err)
+	if !reflect.DeepEqual(beforeCapture, appCapture) {
+		t.Fatalf("hidden donor changed the public snapshot proof: before=%+v after=%+v", beforeCapture, appCapture)
+	}
+	appDrilldown, err := repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
+	must(t, err)
+	if !reflect.DeepEqual(page, appDrilldown) {
+		t.Fatalf("hidden donor invalidated published chart drilldown: before=%+v after=%+v", page, appDrilldown)
+	}
+
 	_, err = repo.QueryPanoramaMetrics(ctx, app, view.ID, input.Query)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, projectB.ID))
+	_, err = repo.MetricChartSnapshot(ctx, app, captured.ID)
+	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.DrilldownPanoramaMetricChart(ctx, app, view.ID, chart.ID, drill)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
 	blocked, err := repo.MetricBoardChart(ctx, app, projectBoard.ID, boardChart.ID)

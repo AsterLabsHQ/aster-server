@@ -122,6 +122,7 @@ func (filters MetricBoardFilters) addRecordCriteria(source PanoramaViewSource, q
 type metricBoardResolvedSource struct {
 	spaceID            string
 	viewRevision       int64
+	panoramaState      PanoramaReadRevision
 	sources            []panoramaQuerySource
 	kinds              map[string]string
 	permissionFiltered bool
@@ -133,13 +134,13 @@ type metricBoardDrilldownScope struct {
 }
 
 func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard,
-	source MetricBoardChartSource, input PanoramaMetricQueryInput, execute bool,
+	source MetricBoardChartSource, publication *panoramaMetricSourcePublication, published bool, input PanoramaMetricQueryInput, execute bool,
 ) (panoramaMetricPlan, error) {
 	plan, err := newPanoramaMetricPlan(input)
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
-	resolved, err := resolveMetricBoardSource(ctx, tx, actor, board, source, plan.input)
+	resolved, err := resolveMetricBoardSource(ctx, tx, actor, board, source, publication, published, plan.input)
 	if err != nil {
 		return panoramaMetricPlan{}, metricBoardSourceError(err)
 	}
@@ -158,7 +159,8 @@ func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, actor Principa
 	}
 	plan.boardScope = &metricBoardDrilldownScope{SpaceID: board.SpaceID, ProjectID: board.ProjectID, Filters: filters}
 	plan.permissionFiltered = resolved.permissionFiltered || actor.IsApplication()
-	state := []any{source.Kind, source.ProjectID, source.ViewID, resolved.viewRevision}
+	state := []any{source.Kind, source.ProjectID, source.ViewID, resolved.viewRevision, resolved.panoramaState}
+	plan.boardPanoramaSource = resolved.panoramaState != ""
 	for i := range plan.sources {
 		item := &plan.sources[i]
 		plan.permissionFiltered = plan.permissionFiltered || !item.access.admin
@@ -181,7 +183,7 @@ func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, actor Principa
 }
 
 func resolveMetricBoardSource(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard,
-	source MetricBoardChartSource, input PanoramaMetricQueryInput,
+	source MetricBoardChartSource, publication *panoramaMetricSourcePublication, published bool, input PanoramaMetricQueryInput,
 ) (metricBoardResolvedSource, error) {
 	switch source.Kind {
 	case metricBoardSourceProject, metricBoardSourceProjectView:
@@ -189,7 +191,7 @@ func resolveMetricBoardSource(ctx context.Context, tx *sql.Tx, actor Principal, 
 	case metricBoardSourceCrossProject:
 		return resolveMetricBoardCrossProjectSource(ctx, tx, actor, board, source, input)
 	case metricBoardSourcePanoramaView:
-		return resolveMetricBoardPanoramaSource(ctx, tx, actor, board, source.ViewID, input)
+		return resolveMetricBoardPanoramaSource(ctx, tx, actor, board, source.ViewID, publication, published, input)
 	default:
 		return metricBoardResolvedSource{}, metricBoardSourceUnavailable()
 	}
@@ -301,37 +303,72 @@ func metricBoardCrossProjectKinds(ctx context.Context, columns []PanoramaViewCol
 }
 
 func resolveMetricBoardPanoramaSource(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, viewID string,
-	input PanoramaMetricQueryInput,
+	publication *panoramaMetricSourcePublication, published bool, input PanoramaMetricQueryInput,
 ) (metricBoardResolvedSource, error) {
 	view, err := findPanoramaMetricReadView(ctx, tx, actor, viewID)
 	if err != nil {
 		return metricBoardResolvedSource{}, err
 	}
+	if published {
+		view, err = publication.apply(ctx, tx, actor, view)
+		if err != nil {
+			return metricBoardResolvedSource{}, err
+		}
+	}
 	catalog, err := loadPanoramaSourceCatalogForPrincipal(ctx, tx, actor, view.Sources, true)
 	if err != nil {
 		return metricBoardResolvedSource{}, err
 	}
-	if err := requireMetricBoardConfiguredSources(board, len(view.Sources), catalog); err != nil {
-		return metricBoardResolvedSource{}, err
+	if board.ProjectID == "" {
+		catalog = slices.DeleteFunc(catalog, func(entry panoramaSourceCatalogEntry) bool {
+			return entry.project.SpaceID != board.SpaceID
+		})
+	}
+	if published && !panoramaPublicationSourcesComplete(view.Sources, catalog) {
+		return metricBoardResolvedSource{}, metricBoardSourceUnavailable()
 	}
 	sources := panoramaQuerySourcesFromCatalog(view, catalog, true)
+	stamps, projectedSources, operationKinds, err := panoramaRecordReadProjection(ctx, tx, actor, view, sources)
+	if err != nil {
+		return metricBoardResolvedSource{}, err
+	}
+	var effective PanoramaViewOperations
 	if view.DefaultOperations != nil && view.DefaultOperations.Filter != nil {
-		filter := view.DefaultOperations.Filter
-		ids := collectRecordFilterFields(*filter, nil)
-		columns, err := panoramaOperationColumns(ids, panoramaOperationKinds(view, sources))
-		if err != nil {
-			return metricBoardResolvedSource{}, err
-		}
-		if _, err := panoramaMetricFilter(filter, columns, func(any) string { return "$1" }); err != nil {
-			return metricBoardResolvedSource{}, err
-		}
-		criteria := panoramaMetricViewFilter{filter: filter, ids: ids, columns: columns}
-		for i := range sources {
-			sources[i].mappedViewFilter = &criteria
+		wanted := PanoramaViewOperations{Filter: view.DefaultOperations.Filter}
+		if validPanoramaDefaultOperations(wanted, operationKinds) {
+			effective = wanted
+			filter := wanted.Filter
+			ids := collectRecordFilterFields(*filter, nil)
+			columns, err := panoramaOperationColumns(ids, operationKinds)
+			if err != nil {
+				return metricBoardResolvedSource{}, err
+			}
+			criteria := panoramaMetricViewFilter{filter: filter, ids: ids, columns: columns}
+			for i := range projectedSources {
+				projectedSources[i].mappedViewFilter = &criteria
+			}
+		} else if published {
+			return metricBoardResolvedSource{}, metricBoardSourceUnavailable()
 		}
 	}
-	return metricBoardResolvedSource{spaceID: view.SpaceID, viewRevision: view.Revision, sources: sources,
-		kinds: panoramaMetricKinds(view, sources, input)}, nil
+	members, err := panoramaVisibleFixedMembers(ctx, tx, projectedSources)
+	if err != nil {
+		return metricBoardResolvedSource{}, err
+	}
+	scopeJSON, err := json.Marshal([]string{"metric_board_panorama_source_v1", actor.TenantID, actor.MemberID,
+		actor.AppID, actor.InstallationID, board.ID, view.ID})
+	if err != nil {
+		return metricBoardResolvedSource{}, err
+	}
+	revision, err := panoramaRecordReadRevision(recordQueryChecksum(scopeJSON), view, stamps, effective, operationKinds, members)
+	if err != nil {
+		return metricBoardResolvedSource{}, err
+	}
+	kinds := operationKinds
+	if input.Object != "" {
+		kinds = panoramaMetricKinds(view, projectedSources, input)
+	}
+	return metricBoardResolvedSource{spaceID: view.SpaceID, sources: projectedSources, kinds: kinds, panoramaState: revision}, nil
 }
 
 func metricBoardSourceUnavailable() error {
@@ -359,7 +396,7 @@ func metricBoardChartQueryError(err error) error {
 	return err
 }
 
-func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, source MetricBoardChartSource) error {
+func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, source MetricBoardChartSource) (*panoramaMetricSourcePublication, error) {
 	projects := make([]string, 0, len(source.Sources)+2)
 	var panoramaRevision int64
 	if board.ProjectID != "" {
@@ -371,10 +408,10 @@ func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor P
 	if source.Kind == metricBoardSourcePanoramaView {
 		view, err := findPanoramaView(ctx, tx, actor, source.ViewID)
 		if err != nil {
-			return metricBoardSourceError(err)
+			return nil, metricBoardSourceError(err)
 		}
 		source.Sources = view.Sources
-		panoramaRevision = view.Revision
+		panoramaRevision = view.rowRevision
 	}
 	for _, item := range source.Sources {
 		projects = append(projects, item.ProjectID)
@@ -383,23 +420,23 @@ func lockMetricBoardChartSourceProjects(ctx context.Context, tx *sql.Tx, actor P
 	for _, projectID := range slices.Compact(projects) {
 		project, _, _, err := projectRoleAccess(ctx, tx, actor, projectID, true)
 		if err != nil {
-			return metricBoardSourceError(err)
+			return nil, metricBoardSourceError(err)
 		}
 		if board.ProjectID == "" && project.SpaceID != board.SpaceID {
-			return metricBoardSourceUnavailable()
+			return nil, metricBoardSourceUnavailable()
 		}
 	}
 	if panoramaRevision == 0 {
-		return nil
+		return nil, nil
 	}
 	// Panorama updates lock their previous and next project sets. Rechecking
 	// the revision after our locks ensures the source project set is stable.
 	view, err := findPanoramaView(ctx, tx, actor, source.ViewID)
 	if err != nil {
-		return metricBoardSourceError(err)
+		return nil, metricBoardSourceError(err)
 	}
-	if view.Revision != panoramaRevision {
-		return conflict("stale_view_revision", "全景视图已更改，请刷新后重试")
+	if view.rowRevision != panoramaRevision {
+		return nil, conflict("stale_view_revision", "全景视图已更改，请刷新后重试")
 	}
-	return nil
+	return capturePanoramaMetricPublication(ctx, tx, actor, view)
 }

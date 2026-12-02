@@ -15,9 +15,9 @@ type PanoramaViewRecordRef struct {
 }
 
 type PanoramaViewMembershipInput struct {
-	Revision      int64                   `json:"revision"`
-	AddRecords    []PanoramaViewRecordRef `json:"addRecords"`
-	RemoveRecords []PanoramaViewRecordRef `json:"removeRecords"`
+	Revision      PanoramaSettingsRevision `json:"revision"`
+	AddRecords    []PanoramaViewRecordRef  `json:"addRecords,omitempty"`
+	RemoveRecords []PanoramaViewRecordRef  `json:"removeRecords,omitempty"`
 }
 
 func normalizePanoramaViewScope(input *PanoramaViewInput) error {
@@ -83,7 +83,7 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if actor.IsApplication() {
 		return PanoramaView{}, applicationOperationForbidden()
 	}
-	if !configIdentifier.MatchString(viewID) || input.Revision < 1 {
+	if !configIdentifier.MatchString(viewID) || !ValidPanoramaSettingsRevision(input.Revision) {
 		return PanoramaView{}, invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
 	}
 	input, err := normalizePanoramaViewMembership(input)
@@ -98,7 +98,7 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
 		return PanoramaView{}, err
 	}
-	view, err := panoramaViewForMembership(ctx, tx, actor, viewID, input.Revision)
+	view, err := panoramaViewForMembership(ctx, tx, actor, viewID)
 	if err != nil {
 		return PanoramaView{}, err
 	}
@@ -111,7 +111,7 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if _, err := spaceAccess(ctx, tx, actor, view.SpaceID, true); err != nil {
 		return PanoramaView{}, err
 	}
-	view, err = panoramaViewForMembership(ctx, tx, actor, viewID, input.Revision)
+	view, err = panoramaViewForMembership(ctx, tx, actor, viewID)
 	if err != nil {
 		return PanoramaView{}, err
 	}
@@ -124,17 +124,44 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if err := checkPanoramaViewRecords(ctx, tx, actor, view.Sources, roles, input.RemoveRecords, false); err != nil {
 		return PanoramaView{}, err
 	}
-	if err := applyPanoramaViewMembership(ctx, tx, actor, &view, input); err != nil {
+	current, err := projectPanoramaViewDetail(ctx, tx, actor, view)
+	if err != nil {
 		return PanoramaView{}, err
+	}
+	if current.Revision != input.Revision {
+		return PanoramaView{}, stalePanoramaViewRevision()
+	}
+	added, removed, err := applyPanoramaViewMembership(ctx, tx, actor, view, input)
+	if err != nil {
+		return PanoramaView{}, err
+	}
+	if added+removed == 0 {
+		return current, tx.Commit()
 	}
 	visible, err := projectPanoramaViewDetail(ctx, tx, actor, view)
 	if err != nil {
 		return PanoramaView{}, err
 	}
+	if visible.visibleMembershipCount > current.visibleMembershipCount && visible.visibleMembershipCount > maxFixedViewMembership {
+		return PanoramaView{}, conflict("panorama_view_membership_limit", "固定范围全景视图最多包含 5000 项可见工作项")
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET revision=revision+1
+		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
+		actor.TenantID, view.SpaceID, view.ID, view.rowRevision).Scan(&view.rowRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PanoramaView{}, stalePanoramaViewRevision()
+	}
+	if err != nil {
+		return PanoramaView{}, err
+	}
+	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
+		return PanoramaView{}, err
+	}
+	visible.rowRevision = view.rowRevision
 	return visible, tx.Commit()
 }
 
-func panoramaViewForMembership(ctx context.Context, tx *sql.Tx, actor Principal, viewID string, revision int64) (PanoramaView, error) {
+func panoramaViewForMembership(ctx context.Context, tx *sql.Tx, actor Principal, viewID string) (PanoramaView, error) {
 	view, err := findPanoramaView(ctx, tx, actor, viewID)
 	if err != nil {
 		return PanoramaView{}, err
@@ -144,9 +171,6 @@ func panoramaViewForMembership(ctx context.Context, tx *sql.Tx, actor Principal,
 	}
 	if view.Scope != viewScopeFixed {
 		return PanoramaView{}, conflict("panorama_view_not_fixed", "仅固定范围全景视图可以增删指定工作项")
-	}
-	if view.Revision != revision {
-		return PanoramaView{}, stalePanoramaViewRevision()
 	}
 	return view, nil
 }
@@ -269,8 +293,7 @@ func insertPanoramaViewRecords(ctx context.Context, tx *sql.Tx, tenantID, viewID
 	return result.RowsAffected()
 }
 
-func applyPanoramaViewMembership(ctx context.Context, tx *sql.Tx, actor Principal, view *PanoramaView, input PanoramaViewMembershipInput) error {
-	var removed int64
+func applyPanoramaViewMembership(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaViewMembershipInput) (added, removed int64, err error) {
 	if len(input.RemoveRecords) != 0 {
 		projects, records := panoramaRecordRefIDs(input.RemoveRecords)
 		result, err := tx.ExecContext(ctx, `DELETE FROM panorama_view_records roster
@@ -278,37 +301,15 @@ func applyPanoramaViewMembership(ctx context.Context, tx *sql.Tx, actor Principa
 			WHERE (roster.tenant_id,roster.view_id)=($1,$2)
 			AND (roster.project_id,roster.record_id)=(selection.project_id,selection.record_id)`, actor.TenantID, view.ID, projects, records)
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 		removed, err = result.RowsAffected()
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
 	}
-	added, err := insertPanoramaViewRecords(ctx, tx, actor.TenantID, view.ID, input.AddRecords)
-	if err != nil || added+removed == 0 {
-		return err
-	}
-	if added != 0 {
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM panorama_view_records WHERE (tenant_id,view_id)=($1,$2)`,
-			actor.TenantID, view.ID).Scan(&count); err != nil {
-			return err
-		}
-		if count > maxFixedViewMembership {
-			return conflict("panorama_view_membership_limit", "固定范围全景视图最多包含 5000 项工作项")
-		}
-	}
-	err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET revision=revision+1
-		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) RETURNING revision`,
-		actor.TenantID, view.SpaceID, view.ID, view.Revision).Scan(&view.Revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return stalePanoramaViewRevision()
-	}
-	if err != nil {
-		return err
-	}
-	return appendPanoramaViewEvent(ctx, tx, actor, *view, "space.panorama_view_updated")
+	added, err = insertPanoramaViewRecords(ctx, tx, actor.TenantID, view.ID, input.AddRecords)
+	return added, removed, err
 }
 
 func prunePanoramaViewRecords(ctx context.Context, tx *sql.Tx, tenantID string, view PanoramaView, next []PanoramaViewSource) error {

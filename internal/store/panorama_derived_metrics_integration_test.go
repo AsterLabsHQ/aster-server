@@ -82,7 +82,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	constant := read(blank)
 	assertValues(constant.Buckets[0], map[string]string{"literal": "0.875", "zero-denominator": ""})
 	constPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, store.PanoramaMetricDrilldownInput{
-		Query: &blank, Keys: []*string{}, MeasureID: "literal", ViewRevision: view.Revision,
+		Query: &blank, Keys: []*string{}, MeasureID: "literal", ViewRevision: constant.ViewRevision,
 	})
 	must(t, err)
 	if len(constPage.Items) != 0 || constPage.NextCursor != "" {
@@ -165,7 +165,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	}
 	anchorQuery := input
 	anchorQuery.Filter = pending
-	anchorRequest := store.PanoramaMetricDrilldownInput{Query: &anchorQuery, Keys: []*string{}, MeasureID: "precise-total", ViewRevision: view.Revision, Limit: 1}
+	anchorRequest := store.PanoramaMetricDrilldownInput{Query: &anchorQuery, Keys: []*string{}, MeasureID: "precise-total", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, anchorQuery), Limit: 1}
 	anchorPage, err := repo.DrilldownPanoramaMetrics(ctx, reader, view.ID, anchorRequest)
 	must(t, err)
 	if len(anchorPage.Items) != 1 || anchorPage.NextCursor == "" {
@@ -187,10 +187,16 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	must(t, err)
 
 	must(t, repo.RemoveProjectMember(ctx, owner, secondProject, reader.MemberID))
+	defer func() {
+		_, err := repo.SetProjectMember(ctx, owner, secondProject, reader.MemberID, "viewer")
+		if err != nil {
+			t.Errorf("restore reader's project membership: %v", err)
+		}
+	}()
 	saved, err = repo.QueryPanoramaMetricChart(ctx, reader, view.ID, chart.ID)
 	must(t, err)
 	assertValues(saved.Buckets[0], map[string]string{"percent": "33.333333333333", "effort": "9007199254740993"})
-	request.MeasureID = "percent"
+	request.ViewRevision, request.MeasureID = saved.ViewRevision, "percent"
 	page, err = repo.DrilldownPanoramaMetricChart(ctx, reader, view.ID, chart.ID, request)
 	must(t, err)
 	if len(page.Items) != 3 || slices.ContainsFunc(page.Items, func(item store.PanoramaMetricDrilldownItem) bool { return item.Project.ID == secondProject }) {
@@ -210,7 +216,5 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *store.Store, owner, read
 	}
 	assertValues(withoutSources.Buckets[0], map[string]string{"literal": "0.875", "zero-denominator": ""})
 	must(t, repo.DeletePanoramaView(ctx, owner, spaceView.ID, spaceView.Revision))
-	_, err = repo.SetProjectMember(ctx, owner, secondProject, reader.MemberID, "viewer")
-	must(t, err)
 	must(t, repo.DeletePanoramaMetricChart(ctx, owner, view.ID, chart.ID, chart.Revision))
 }

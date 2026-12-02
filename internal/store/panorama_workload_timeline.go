@@ -1,8 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -56,7 +59,7 @@ func (s *Store) QueryPanoramaWorkloadTimeline(ctx context.Context, actor Princip
 	if err := validatePanoramaWorkloadQuerySources(input.NodeFilters, sources, requested.UseViewDefaults); err != nil {
 		return PanoramaWorkloadTimelinePage{}, err
 	}
-	teams, rosterFingerprint, err := loadPanoramaWorkloadTimelineMemberScope(ctx, tx, actor, view.SpaceID, projectIDs, input)
+	teams, err := loadPanoramaWorkloadTimelineMemberScope(ctx, tx, actor, view.SpaceID, projectIDs, input)
 	if err != nil {
 		var unavailable *Error
 		if requested.UseViewDefaults && errors.As(err, &unavailable) && unavailable.Code == "planning_team_unavailable" {
@@ -64,11 +67,11 @@ func (s *Store) QueryPanoramaWorkloadTimeline(ctx context.Context, actor Princip
 		}
 		return PanoramaWorkloadTimelinePage{}, err
 	}
-	page, err := queryPanoramaWorkloadTimeline(ctx, tx, actor, view, sources, requested, input, teams, rosterFingerprint)
+	page, revision, err := queryPanoramaWorkloadTimeline(ctx, tx, actor, view.ID, sources, requested, input, teams)
 	if err != nil {
 		return PanoramaWorkloadTimelinePage{}, err
 	}
-	return page, tx.Commit()
+	return PanoramaWorkloadTimelinePage{WorkloadTimelinePage: page, ViewRevision: revision}, tx.Commit()
 }
 
 func validatePanoramaWorkloadQuerySources(filters []PanoramaWorkloadTimelineNodeFilter, sources []panoramaQuerySource, saved bool) error {
@@ -88,29 +91,30 @@ func validatePanoramaWorkloadQuerySources(filters []PanoramaWorkloadTimelineNode
 	return invalid("invalid_panorama_workload_node_filters", "节点筛选须使用本次查询中可访问的来源")
 }
 
-func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, sources []panoramaQuerySource,
-	requested, input PanoramaWorkloadTimelineInput, teams panoramaWorkloadTeamScope, rosterFingerprint string,
-) (PanoramaWorkloadTimelinePage, error) {
-	scope, state, err := panoramaWorkloadTimelineFingerprints(actor, view.ID, sources, requested, rosterFingerprint)
+func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, actor Principal, scopeID string, sources []panoramaQuerySource,
+	requested, input PanoramaWorkloadTimelineInput, teams panoramaWorkloadTeamScope,
+) (WorkloadTimelinePage, PanoramaReadRevision, error) {
+	scope, revision, err := panoramaWorkloadTimelineFingerprints(actor, scopeID, sources, requested, input)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, "", err
 	}
 	if _, err := decodePanoramaWorkloadTimelineCursor(input.Cursor, scope); err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, "", err
 	}
 	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, "", err
 	}
 	rows, err := loadPanoramaWorkloadTimelineRows(ctx, tx, actor, sources, input, teams, calendar)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, "", err
 	}
 	labels, err := loadPanoramaWorkloadTimelineMemberLabels(ctx, tx, actor.TenantID, rows)
 	if err != nil {
-		return PanoramaWorkloadTimelinePage{}, err
+		return WorkloadTimelinePage{}, "", err
 	}
-	return renderPanoramaWorkloadTimeline(ctx, input, view, sources, rows, labels, calendar, scope, state)
+	page, err := renderPanoramaWorkloadTimeline(ctx, input, revision, sources, rows, labels, calendar, scope)
+	return page, revision, err
 }
 
 func normalizePanoramaWorkloadTimelineInput(input *PanoramaWorkloadTimelineInput) error {
@@ -204,16 +208,16 @@ func panoramaWorkloadTimelineProjectIDs(sources []panoramaQuerySource) []string 
 
 func loadPanoramaWorkloadTimelineMemberScope(ctx context.Context, tx *sql.Tx, actor Principal, homeSpaceID string,
 	projectIDs []string, input PanoramaWorkloadTimelineInput,
-) (panoramaWorkloadTeamScope, string, error) {
+) (panoramaWorkloadTeamScope, error) {
 	if len(input.TeamIDs) == 0 && len(input.MemberIDs) == 0 {
-		return nil, "", nil
+		return nil, nil
 	}
-	roster, fingerprint, err := resolvePanoramaPlanningTeamMembers(ctx, tx, actor, homeSpaceID, projectIDs, input.TeamIDs)
+	roster, _, err := resolvePanoramaPlanningTeamMembers(ctx, tx, actor, homeSpaceID, projectIDs, input.TeamIDs)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if len(input.MemberIDs) == 0 {
-		return panoramaWorkloadTeamScope(roster), fingerprint, nil
+		return panoramaWorkloadTeamScope(roster), nil
 	}
 	members := make(panoramaWorkloadTeamScope, len(projectIDs))
 	for _, projectID := range projectIDs {
@@ -225,50 +229,45 @@ func loadPanoramaWorkloadTimelineMemberScope(ctx context.Context, tx *sql.Tx, ac
 		}
 		members[projectID] = selected
 	}
-	return members, fingerprint, nil
+	return members, nil
 }
 
-func panoramaWorkloadTimelineFingerprints(actor Principal, viewID string, sources []panoramaQuerySource,
-	input PanoramaWorkloadTimelineInput, rosterFingerprint string,
-) (string, string, error) {
-	// Limit is deliberately absent so clients may change page size while
-	// reading the same authorized query.
-	query := []any{"panorama_workload_timeline", actor.TenantID, actor.MemberID, viewID, input.Scope,
-		input.DateRange, input.TeamIDs, input.MemberIDs, input.Search, input.IncludeDirectSubtasks, input.IncludeUnscheduled}
-	if input.IncludeNodeTasks {
-		query = append(query, true)
-	}
-	if input.OnlyScheduledMembers {
-		query = append(query, "onlyScheduledMembers")
-	}
-	if input.UseViewDefaults {
-		query = append(query, "useViewDefaults")
-	}
-	if len(input.NodeFilters) != 0 {
-		query = append(query, input.NodeFilters)
-	}
-	if input.MemberSort != "" {
-		query = append(query, input.MemberSort)
-	}
-	scope, err := json.Marshal(query)
+func panoramaWorkloadTimelineFingerprints(actor Principal, hostID string, sources []panoramaQuerySource,
+	requested, effective PanoramaWorkloadTimelineInput,
+) (string, PanoramaReadRevision, error) {
+	// Limit and the continuation itself do not affect the query scope.
+	requested.Limit, requested.Cursor = 0, ""
+	effective.Limit, effective.Cursor, effective.UseViewDefaults = 0, "", false
+	scopeJSON, err := json.Marshal([]any{"panorama_workload_scope_v2", actor.TenantID, actor.MemberID, hostID, requested})
 	if err != nil {
 		return "", "", err
 	}
+	scope := recordQueryChecksum(scopeJSON)
 	type sourceAccess struct {
-		ProjectID, TypeID, SpaceName string
-		Revision                     int64
-		Admin, Editor                bool
+		Source        PanoramaViewSource
+		TypeName      string
+		SpaceName     string
+		Fixed         bool
+		Admin, Editor bool
 	}
 	authorized := make([]sourceAccess, 0, len(sources))
 	for _, source := range sources {
-		authorized = append(authorized, sourceAccess{ProjectID: source.access.projectID, TypeID: source.source.TypeID,
-			SpaceName: source.spaceName, Revision: source.configRevision, Admin: source.access.admin, Editor: source.access.projectEditor})
+		authorized = append(authorized, sourceAccess{Source: source.source, TypeName: source.typeName,
+			SpaceName: source.spaceName, Fixed: source.fixedViewID != "",
+			Admin: source.access.admin, Editor: source.access.projectEditor})
 	}
-	state, err := json.Marshal([]any{authorized, rosterFingerprint})
+	slices.SortFunc(authorized, func(a, b sourceAccess) int {
+		if project := cmp.Compare(a.Source.ProjectID, b.Source.ProjectID); project != 0 {
+			return project
+		}
+		return cmp.Compare(a.Source.TypeID, b.Source.TypeID)
+	})
+	state, err := json.Marshal([]any{"panorama_workload_read_v2", actor.TenantID, actor.MemberID, hostID, effective, authorized})
 	if err != nil {
 		return "", "", err
 	}
-	return recordQueryChecksum(scope), recordQueryChecksum(state), nil
+	sum := sha256.Sum256(state)
+	return scope, PanoramaReadRevision(hex.EncodeToString(sum[:])), nil
 }
 
 func loadPanoramaWorkloadTimelineRows(ctx context.Context, tx *sql.Tx, actor Principal, sources []panoramaQuerySource,

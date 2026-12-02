@@ -22,7 +22,7 @@ type projectViewChartsHTTPStore struct {
 	entry     store.MetricChartRecycleBinEntry
 	revision  int64
 	pageQuery store.RecordPageQuery
-	drilldown store.PanoramaMetricDrilldownInput
+	drilldown store.ProjectViewMetricDrilldownInput
 	readError error
 }
 
@@ -77,19 +77,19 @@ func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin
 	return s.entry, nil
 }
 
-func (s *projectViewChartsHTTPStore) QueryProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string) (store.PanoramaMetricResult, error) {
+func (s *projectViewChartsHTTPStore) QueryProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string) (store.ProjectViewMetricResult, error) {
 	s.captureProjectChart(actor, projectID, viewID, chartID)
 	result, err := s.QueryPanoramaMetricChart(ctx, actor, viewID, chartID)
-	result.PermissionFiltered = true
-	return result, err
+	return store.ProjectViewMetricResult{ViewRevision: 7, ChartRevision: result.ChartRevision,
+		Snapshot: result.Snapshot, Buckets: result.Buckets, Pivot: result.Pivot, PermissionFiltered: true}, err
 }
 
 func (s *projectViewChartsHTTPStore) DrilldownProjectViewMetricChart(_ context.Context, actor store.Principal, projectID, viewID, chartID string,
-	input store.PanoramaMetricDrilldownInput,
-) (store.PanoramaMetricDrilldownPage, error) {
+	input store.ProjectViewMetricDrilldownInput,
+) (store.ProjectViewMetricDrilldownPage, error) {
 	s.captureProjectChart(actor, projectID, viewID, chartID)
 	s.drilldown = input
-	return store.PanoramaMetricDrilldownPage{Items: []store.PanoramaMetricDrilldownItem{}, ViewRevision: input.ViewRevision,
+	return store.ProjectViewMetricDrilldownPage{Items: []store.PanoramaMetricDrilldownItem{}, ViewRevision: input.ViewRevision,
 		ChartRevision: input.ChartRevision, PermissionFiltered: true}, nil
 }
 

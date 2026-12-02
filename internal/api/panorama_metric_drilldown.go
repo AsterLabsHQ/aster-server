@@ -38,16 +38,39 @@ func (s service) drilldownPanoramaMetricChart(ctx kratoshttp.Context, actor stor
 }
 
 func readPanoramaMetricDrilldown(ctx kratoshttp.Context, saved bool) (store.PanoramaMetricDrilldownInput, bool) {
-	if ctx.Request().URL.RawQuery != "" {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "send drilldown parameters in the JSON body")
-		return store.PanoramaMetricDrilldownInput{}, false
-	}
-	return readJSONWithValidator[store.PanoramaMetricDrilldownInput](ctx, maxRecordValueJSONBody, func(raw []byte) error {
-		return validateMetricDrilldownJSON(raw, "viewRevision", saved)
+	return readMetricDrilldown[store.PanoramaMetricDrilldownInput](ctx, func(raw []byte) error {
+		return validateMetricDrilldownPayload(raw, "viewRevision", saved, func(value json.RawMessage) bool {
+			var revision store.PanoramaReadRevision
+			return json.Unmarshal(value, &revision) == nil && store.ValidPanoramaReadRevision(revision)
+		})
 	})
 }
 
+func readProjectViewMetricDrilldown(ctx kratoshttp.Context) (store.ProjectViewMetricDrilldownInput, bool) {
+	return readMetricDrilldown[store.ProjectViewMetricDrilldownInput](ctx, func(raw []byte) error {
+		return validateMetricDrilldownJSON(raw, "viewRevision", true)
+	})
+}
+
+func readMetricDrilldown[T any](ctx kratoshttp.Context, validate func([]byte) error) (T, bool) {
+	if ctx.Request().URL.RawQuery != "" {
+		var empty T
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "send drilldown parameters in the JSON body")
+		return empty, false
+	}
+	return readJSONWithValidator[T](ctx, maxRecordValueJSONBody, validate)
+}
+
 func validateMetricDrilldownJSON(raw []byte, ownerRevision string, saved bool, extraProperties ...string) error {
+	return validateMetricDrilldownPayload(raw, ownerRevision, saved, func(value json.RawMessage) bool {
+		var revision int64
+		return json.Unmarshal(value, &revision) == nil && revision > 0
+	}, extraProperties...)
+}
+
+func validateMetricDrilldownPayload(raw []byte, ownerRevision string, saved bool,
+	validOwnerRevision func(json.RawMessage) bool, extraProperties ...string,
+) error {
 	if !utf8.Valid(raw) {
 		return errors.New("metric drilldown must use valid UTF-8")
 	}
@@ -58,13 +81,13 @@ func validateMetricDrilldownJSON(raw []byte, ownerRevision string, saved bool, e
 		properties = append(properties, "query")
 	}
 	properties = append(properties, extraProperties...)
-	var revision int64
+	var revisionValid bool
 	if err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		if !slices.Contains(properties, name) {
 			return errors.New("unknown drilldown property")
 		}
 		if name == ownerRevision {
-			return json.Unmarshal(value, &revision)
+			revisionValid = validOwnerRevision(value)
 		}
 		return nil
 	}); err != nil {
@@ -81,7 +104,7 @@ func validateMetricDrilldownJSON(raw []byte, ownerRevision string, saved bool, e
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return err
 	}
-	if !validIdentifier(request.MeasureID) || revision < 1 || (saved && request.ChartRevision < 1) {
+	if !validIdentifier(request.MeasureID) || !revisionValid || (saved && request.ChartRevision < 1) {
 		return errors.New("supply the metric measure identifier and current revision")
 	}
 	if request.Keys == nil || len(request.Keys) > maxPanoramaMetricDimensions {

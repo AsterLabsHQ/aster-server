@@ -174,8 +174,8 @@ func readLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, tenantID string, 
 	return metricSnapshotProjection(snapshot, true, true), nil
 }
 
-func snapshotMetricResult(snapshot MetricChartSnapshot, viewRevision, chartRevision int64) PanoramaMetricResult {
-	return PanoramaMetricResult{ViewRevision: viewRevision, ChartRevision: chartRevision, Buckets: snapshot.Result.Buckets,
+func snapshotMetricResult[V metricViewRevision](snapshot MetricChartSnapshot, viewRevision V, chartRevision int64) metricResult[V] {
+	return metricResult[V]{ViewRevision: viewRevision, ChartRevision: chartRevision, Buckets: snapshot.Result.Buckets,
 		Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}
 }
 
@@ -187,6 +187,12 @@ func (chart metricSnapshotChart) verifyPublicSnapshot(ctx context.Context, tx *s
 	if proof.ProjectIDs == nil || proof.Fields == nil || proof.Records == nil || proof.Nodes == nil ||
 		!slices.Equal(chart.plan.publicMetricScope.proof.ProjectIDs, proof.ProjectIDs) {
 		return false, nil
+	}
+	if viewID := metricSnapshotFixedViewID(chart.plan); viewID != "" {
+		current, err := validateMetricSnapshotFixedMembers(ctx, tx, tenantID, viewID, proof.FixedMembers)
+		if !current || err != nil {
+			return false, err
+		}
 	}
 	return validateMetricSnapshotPublicProof(ctx, tx, tenantID, proof)
 }

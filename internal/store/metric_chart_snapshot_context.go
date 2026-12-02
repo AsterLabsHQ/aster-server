@@ -35,7 +35,7 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref
 	var view PanoramaView
 	var err error
 	if write {
-		view, err = lockPanoramaMetricChartView(ctx, tx, actor, ref.ViewID, true)
+		view, err = lockPanoramaMetricChartView(ctx, tx, actor, ref.ViewID, false)
 	} else {
 		view, err = findPanoramaMetricReadView(ctx, tx, actor, ref.ViewID)
 	}
@@ -46,12 +46,16 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
+	view, err = chart.panoramaPublication.apply(ctx, tx, actor, view)
+	if err != nil {
+		return metricSnapshotChart{}, err
+	}
 	plan, prepareErr := preparePanoramaMetrics(ctx, tx, actor, view, *chart.Query, true)
-	if prepareErr == nil && len(plan.sources) != len(view.Sources) {
+	if prepareErr == nil && !panoramaPublicationPlanComplete(view.Sources, plan.sources) {
 		prepareErr = metricBoardSourceUnavailable()
 	}
 	return newMetricSnapshotChart(actor, metricSnapshotScope{Ref: ref, SpaceID: view.SpaceID}, chart, plan,
-		panoramaSnapshotSourceProjects(view.Sources), panoramaSnapshotSourcePairs(view.Sources), view.Revision,
+		panoramaSnapshotSourceProjects(view.Sources), panoramaSnapshotSourcePairs(view.Sources), chart.panoramaPublication,
 		panoramaMetricChartQueryError(prepareErr))
 }
 
@@ -80,22 +84,30 @@ func boardSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref Me
 	}
 	scope := metricSnapshotScope{Ref: ref, ProjectID: board.ProjectID, SpaceID: board.SpaceID}
 	source := chart.board.Source
-	plan, _, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, false)
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
+	err = metricBoardChartQueryError(err)
 	if err != nil {
 		return newMetricSnapshotChart(actor, scope, chart, plan, nil, nil, nil, err)
 	}
-	projects, sourceScope, viewRevision, err := snapshotBoardSources(ctx, tx, actor, source)
+	projects, sourceScope, viewCriteria, err := snapshotBoardSources(ctx, tx, actor, source, chart.panoramaPublication)
 	return newMetricSnapshotChart(actor, scope, chart, plan, projects, sourceScope,
-		[]any{board.Filters, source, viewRevision}, metricBoardSourceError(err))
+		[]any{board.Filters, source, viewCriteria}, metricBoardSourceError(err))
 }
 
-func snapshotBoardSources(ctx context.Context, tx *sql.Tx, actor Principal, source MetricBoardChartSource) ([]string, any, int64, error) {
+func snapshotBoardSources(ctx context.Context, tx *sql.Tx, actor Principal, source MetricBoardChartSource, publication *panoramaMetricSourcePublication) ([]string, any, any, error) {
 	switch source.Kind {
 	case metricBoardSourceCrossProject:
 		return panoramaSnapshotSourceProjects(source.Sources), panoramaSnapshotSourcePairs(source.Sources), 0, nil
 	case metricBoardSourcePanoramaView:
 		view, err := findPanoramaMetricReadView(ctx, tx, actor, source.ViewID)
-		return panoramaSnapshotSourceProjects(view.Sources), []any{source.ViewID, panoramaSnapshotSourcePairs(view.Sources)}, view.Revision, err
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		view, err = publication.apply(ctx, tx, actor, view)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return panoramaSnapshotSourceProjects(view.Sources), []any{source.ViewID, panoramaSnapshotSourcePairs(view.Sources)}, publication, nil
 	case metricBoardSourceProjectView:
 		view, err := findProjectViewMetricOwner(ctx, tx, actor, source.ProjectID, source.ViewID, false)
 		return []string{source.ProjectID}, []string{source.ProjectID, source.ViewID, view.TypeID}, view.Revision, err

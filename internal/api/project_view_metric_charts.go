@@ -112,7 +112,7 @@ func (s service) queryProjectViewMetricChart(ctx kratoshttp.Context, actor store
 }
 
 func (s service) drilldownProjectViewMetricChart(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readPanoramaMetricDrilldown(ctx, true)
+	input, ok := readProjectViewMetricDrilldown(ctx)
 	if !ok {
 		return nil
 	}

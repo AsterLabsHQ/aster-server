@@ -94,8 +94,14 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	must(t, err)
 	detail, err := repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
-	for i, expected := range []string{"number", "select", "text", "", "", "number"} {
-		if column := detail.Columns[i]; column.OperationsKind != expected || len(column.Mappings) != 0 {
+	wantColumns := []struct{ id, kind string }{
+		{"effort", "number"}, {"phase", "select"}, {"description", "text"}, {"second-only", "number"},
+	}
+	if len(detail.Columns) != len(wantColumns) {
+		t.Fatalf("unexpected reader columns: %+v", detail.Columns)
+	}
+	for i, expected := range wantColumns {
+		if column := detail.Columns[i]; column.ID != expected.id || column.OperationsKind != expected.kind || len(column.Mappings) != 0 {
 			t.Fatalf("unexpected reader column metadata: %+v", column)
 		}
 	}
@@ -164,7 +170,9 @@ func TestPanoramaColumnOperationsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	detail, err = repo.PanoramaView(ctx, reader, view.ID)
 	must(t, err)
-	if detail.Columns[5].OperationsKind != "" {
-		t.Fatalf("last mapping revoked but column operation still displayed: %+v", detail.Columns[5])
+	if len(detail.Columns) != len(wantColumns)-1 || slices.ContainsFunc(detail.Columns, func(column store.PanoramaViewColumn) bool {
+		return column.ID == "second-only"
+	}) {
+		t.Fatalf("last mapping revoked but column still displayed: %+v", detail.Columns)
 	}
 }

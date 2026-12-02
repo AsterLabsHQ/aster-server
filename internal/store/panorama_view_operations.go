@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -439,17 +438,15 @@ func panoramaAnchorChecksum(row panoramaQueryRow) string {
 	return recordQueryChecksum(raw)
 }
 
-func encodePanoramaOperationCursor(scope, state string, revision int64, row panoramaQueryRow, projectID string) (string, error) {
-	cursor := panoramaViewCursor{
-		recordQueryPosition: recordQueryPosition{Version: 2, Scope: scope, ViewRevision: revision, ID: row.ID},
-		ProjectID:           projectID, State: state, Anchor: panoramaAnchorChecksum(row),
-	}
-	raw, err := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw), err
+func encodePanoramaOperationCursor(scope, state string, row panoramaQueryRow, projectID string) (string, error) {
+	return encodePanoramaCursor(panoramaViewCursor{
+		Version: panoramaAnchorCursorVersion, Scope: scope, State: state, ProjectID: projectID, ID: row.ID,
+		Anchor: panoramaAnchorChecksum(row),
+	})
 }
 
-func decodePanoramaOperationCursor(raw, scope, state string, revision int64, recordAnchor bool) (panoramaViewCursor, error) {
-	cursor, err := readPanoramaViewCursor(raw, scope, state, revision, 2)
+func decodePanoramaOperationCursor(raw, scope, state string, recordAnchor bool) (panoramaViewCursor, error) {
+	cursor, err := readPanoramaViewCursor(raw, scope, state, panoramaAnchorCursorVersion)
 	if err != nil || raw == "" {
 		return cursor, err
 	}

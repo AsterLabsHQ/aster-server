@@ -31,15 +31,16 @@ type MetricChartInput struct {
 }
 
 type MetricChart struct {
-	ID         string                    `json:"id"`
-	Name       string                    `json:"name"`
-	Owner      MetricChartOwner          `json:"owner"`
-	Revision   int64                     `json:"revision"`
-	Query      *PanoramaMetricQueryInput `json:"query,omitempty"`
-	Display    *MetricChartDisplay       `json:"display,omitempty"`
-	Available  bool                      `json:"available"`
-	UpdateMode string                    `json:"updateMode"`
-	board      *metricBoardChartSettings
+	ID                  string                    `json:"id"`
+	Name                string                    `json:"name"`
+	Owner               MetricChartOwner          `json:"owner"`
+	Revision            int64                     `json:"revision"`
+	Query               *PanoramaMetricQueryInput `json:"query,omitempty"`
+	Display             *MetricChartDisplay       `json:"display,omitempty"`
+	Available           bool                      `json:"available"`
+	UpdateMode          string                    `json:"updateMode"`
+	board               *metricBoardChartSettings
+	panoramaPublication *panoramaMetricSourcePublication
 }
 
 // ValidMetricChartID reports whether id is a canonical UUIDv7 chart identifier.
@@ -102,7 +103,7 @@ func scanMetricChart(row scanner) (MetricChart, error) {
 		&chart.Revision, &definition, &presentation, &boardSettings, &chart.UpdateMode); err != nil {
 		return MetricChart{}, err
 	}
-	var query PanoramaMetricQueryInput
+	var query metricChartQueryData
 	if err := json.Unmarshal(definition, &query); err != nil {
 		return MetricChart{}, err
 	}
@@ -115,7 +116,8 @@ func scanMetricChart(row scanner) (MetricChart, error) {
 			return MetricChart{}, err
 		}
 	}
-	chart.Query, chart.Display = &query, &display
+	chart.Query, chart.Display = &query.PanoramaMetricQueryInput, &display
+	chart.panoramaPublication = query.PanoramaPublication
 	return chart, nil
 }
 
@@ -147,8 +149,13 @@ func normalizeMetricChart(input MetricChartInput) (MetricChart, error) {
 	return MetricChart{Name: name, Query: &query, Display: &display, Available: true, UpdateMode: mode}, nil
 }
 
-func encodeMetricChartQuery(query PanoramaMetricQueryInput) ([]byte, error) {
-	definition, err := json.Marshal(query)
+type metricChartQueryData struct {
+	PanoramaMetricQueryInput
+	PanoramaPublication *panoramaMetricSourcePublication `json:"panoramaPublication,omitempty"`
+}
+
+func encodeMetricChartQuery(query PanoramaMetricQueryInput, publication *panoramaMetricSourcePublication) ([]byte, error) {
+	definition, err := json.Marshal(metricChartQueryData{PanoramaMetricQueryInput: query, PanoramaPublication: publication})
 	if err == nil && len(definition) > maxProjectDefinitionBytes {
 		return nil, invalid("invalid_metric_chart", "单个指标图表配置最多 1 MiB")
 	}
@@ -171,7 +178,7 @@ func checkMetricChartCapacity(ctx context.Context, tx *sql.Tx, tenantID string, 
 func persistMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, chart *MetricChart, expectedRevision int64,
 	validate func() error,
 ) (string, error) {
-	definition, err := encodeMetricChartQuery(*chart.Query)
+	definition, err := encodeMetricChartQuery(*chart.Query, chart.panoramaPublication)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +240,7 @@ func updateMetricChart(ctx context.Context, tx *sql.Tx, tenantID string, before 
 	chart.Revision = before.Revision
 	if before.Name == chart.Name && before.UpdateMode == chart.UpdateMode {
 		if previous, err := normalizePanoramaMetricQuery(*before.Query); err == nil {
-			encoded, err := encodeMetricChartQuery(previous)
+			encoded, err := encodeMetricChartQuery(previous, before.panoramaPublication)
 			if err != nil {
 				return false, err
 			}

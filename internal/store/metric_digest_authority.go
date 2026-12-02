@@ -104,7 +104,11 @@ func requireMetricDigestChartOwnerRead(ctx context.Context, tx *sql.Tx, actor Pr
 		if err != nil {
 			return err
 		}
-		_, err = findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), ref.ChartID)
+		chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), ref.ChartID)
+		if err != nil {
+			return err
+		}
+		_, err = panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
 		return err
 	case metricChartProjectViewOwner:
 		_, _, err := findProjectViewMetricChart(ctx, tx, actor, ref.ProjectID, ref.ViewID, ref.ChartID)

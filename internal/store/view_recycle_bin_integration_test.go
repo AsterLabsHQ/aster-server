@@ -117,6 +117,8 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 		Records: &[]store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: record.ID}},
 	})
 	must(t, err)
+	panorama, err = repo.PanoramaView(ctx, admin, panorama.ID)
+	must(t, err)
 	must(t, repo.DeletePanoramaView(ctx, admin, panorama.ID, panorama.Revision))
 	_, err = repo.PanoramaView(ctx, reader, panorama.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
@@ -127,20 +129,49 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	if len(spacePage.Items) != 1 {
 		t.Fatalf("missing recycled panorama view: %+v", spacePage)
 	}
-	assertEntry(spacePage.Items[0], panorama.ID, panorama.Name, "shared", admin.MemberID, panorama.Revision+1)
+	tombstone := spacePage.Items[0]
+	if tombstone.ID != panorama.ID || tombstone.Name != panorama.Name || tombstone.Visibility != "shared" ||
+		tombstone.DeletedAt.IsZero() || tombstone.DeletedByMemberID != admin.MemberID ||
+		!store.ValidPanoramaRecycleRevision(tombstone.Revision) {
+		t.Fatalf("wrong panorama recycle entry: %+v", tombstone)
+	}
 	spacePage, err = repo.PanoramaViewRecycleBin(ctx, reader, space.ID, store.RecordPageQuery{})
 	must(t, err)
-	assertEmpty(spacePage)
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, separate.ID, panorama.ID, panorama.Revision+1)
+	if len(spacePage.Items) != 0 || spacePage.NextCursor != "" {
+		t.Fatalf("shared tombstone appeared for a space member: %+v", spacePage)
+	}
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, reader, space.ID, panorama.ID, tombstone.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, panorama.Revision)
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, separate.ID, panorama.ID, tombstone.Revision)
+	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, store.PanoramaRecycleRevision(panorama.Revision))
 	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
-	back, err := repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, panorama.Revision+1)
+	back, err := repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, panorama.ID, tombstone.Revision)
 	must(t, err)
-	assertEntry(back, panorama.ID, panorama.Name, "shared", admin.MemberID, panorama.Revision+2)
+	reloaded, err := repo.PanoramaView(ctx, admin, panorama.ID)
+	must(t, err)
+	if back.ID != panorama.ID || back.Name != panorama.Name || back.Visibility != "shared" || back.Scope != "fixed" ||
+		!store.ValidPanoramaSettingsRevision(back.Revision) || back.Revision != reloaded.Revision || back.Revision == panorama.Revision {
+		t.Fatalf("restore did not return the live view settings: %+v", back)
+	}
+	staleName := "来自回收前版本的修改"
+	_, err = repo.UpdatePanoramaView(ctx, admin, back.ID, store.PanoramaViewEditInput{Revision: panorama.Revision, Name: &staleName})
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
+	requireDomainError(t, repo.DeletePanoramaView(ctx, admin, back.ID, panorama.Revision),
+		http.StatusConflict, "stale_panorama_view_revision")
 	panoramic, err := repo.QueryPanoramaView(ctx, reader, panorama.ID, store.PanoramaViewQueryInput{})
 	must(t, err)
 	if len(panoramic.Items) != 1 || panoramic.Items[0].Record.ID != record.ID {
 		t.Fatalf("restoring panorama view lost its fixed membership: %+v", panoramic)
 	}
+	must(t, repo.DeletePanoramaView(ctx, admin, back.ID, back.Revision))
+	spacePage, err = repo.PanoramaViewRecycleBin(ctx, admin, space.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(spacePage.Items) != 1 || spacePage.Items[0].ID != back.ID || spacePage.Items[0].Revision == tombstone.Revision {
+		t.Fatalf("second deletion did not produce a fresh tombstone: %+v", spacePage)
+	}
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, back.ID, tombstone.Revision)
+	requireDomainError(t, err, http.StatusConflict, "stale_panorama_view_revision")
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, admin, space.ID, back.ID, spacePage.Items[0].Revision)
+	must(t, err)
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -44,17 +45,43 @@ func (s *Store) PanoramaWorkloadViewPins(ctx context.Context, actor Principal, s
 }
 
 func loadPanoramaWorkloadViewPins(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string) ([]PanoramaWorkloadViewPin, error) {
-	return queryRows(ctx, tx, func(row scanner) (PanoramaWorkloadViewPin, error) {
-		var pin PanoramaWorkloadViewPin
-		err := row.Scan(&pin.ViewID, &pin.SpaceID, &pin.Name, &pin.PinnedAt)
-		pin.PinnedAt = pin.PinnedAt.UTC()
-		return pin, err
+	type candidate struct {
+		pin      PanoramaWorkloadViewPin
+		settings panoramaViewSettingsData
+	}
+	candidates, err := queryRows(ctx, tx, func(row scanner) (candidate, error) {
+		var entry candidate
+		var settings []byte
+		if err := row.Scan(&entry.pin.ViewID, &entry.pin.SpaceID, &entry.pin.Name, &entry.pin.PinnedAt, &settings); err != nil {
+			return candidate{}, err
+		}
+		entry.pin.PinnedAt = entry.pin.PinnedAt.UTC()
+		if err := json.Unmarshal(settings, &entry.settings); err != nil {
+			return candidate{}, err
+		}
+		return entry, nil
 	}, `WITH visible AS (`+panoramaViewSelect+`
 		AND v.space_id=$3 AND jsonb_typeof(v.settings->'workloadTimelineDefaults')='object'
-	) SELECT visible.id,visible.space_id,visible.settings->>'name',pin.pinned_at
+	) SELECT visible.id,visible.space_id,visible.settings->>'name',pin.pinned_at,visible.settings
 	FROM panorama_workload_view_pins pin JOIN visible ON visible.id=pin.view_id
 	WHERE (pin.tenant_id,pin.member_id)=($1,$2)
 	ORDER BY pin.pinned_at DESC,pin.view_id COLLATE "C"`, actor.TenantID, actor.MemberID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	pins := make([]PanoramaWorkloadViewPin, 0, len(candidates))
+	for _, entry := range candidates {
+		view := PanoramaView{PanoramaViewInput: entry.settings.PanoramaViewInput, ID: entry.pin.ViewID}
+		view.SpaceID = entry.pin.SpaceID
+		available, err := panoramaReadableWorkloadDefaults(ctx, tx, actor, view)
+		if err != nil {
+			return nil, err
+		}
+		if available {
+			pins = append(pins, entry.pin)
+		}
+	}
+	return pins, nil
 }
 
 func (s *Store) PinPanoramaWorkloadView(ctx context.Context, actor Principal, viewID string) (PanoramaWorkloadViewPin, error) {
@@ -84,7 +111,11 @@ func (s *Store) PinPanoramaWorkloadView(ctx context.Context, actor Principal, vi
 	if err != nil {
 		return PanoramaWorkloadViewPin{}, err
 	}
-	if !view.HasWorkloadTimelineDefaults {
+	available, err := panoramaReadableWorkloadDefaults(ctx, tx, actor, view)
+	if err != nil {
+		return PanoramaWorkloadViewPin{}, err
+	}
+	if !available {
 		return PanoramaWorkloadViewPin{}, panoramaWorkloadDefaultsUnavailable()
 	}
 	pin := PanoramaWorkloadViewPin{ViewID: view.ID, SpaceID: view.SpaceID, Name: view.Name}

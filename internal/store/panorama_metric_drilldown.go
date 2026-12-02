@@ -11,11 +11,14 @@ import (
 	"unicode/utf8"
 )
 
-type PanoramaMetricDrilldownInput struct {
+type PanoramaMetricDrilldownInput = metricDrilldownInput[PanoramaReadRevision]
+type ProjectViewMetricDrilldownInput = metricDrilldownInput[int64]
+
+type metricDrilldownInput[V metricViewRevision] struct {
 	Query         *PanoramaMetricQueryInput `json:"query,omitempty"`
 	Keys          []*string                 `json:"keys"`
 	MeasureID     string                    `json:"measureId"`
-	ViewRevision  int64                     `json:"viewRevision"`
+	ViewRevision  V                         `json:"viewRevision"`
 	ChartRevision int64                     `json:"chartRevision,omitempty"`
 	Limit         int                       `json:"limit,omitempty"`
 	Cursor        string                    `json:"cursor,omitempty"`
@@ -28,9 +31,12 @@ type PanoramaMetricDrilldownItem struct {
 	Object        *PanoramaMetricObjectItem `json:"object,omitempty"`
 }
 
-type PanoramaMetricDrilldownPage struct {
+type PanoramaMetricDrilldownPage = metricDrilldownPage[PanoramaReadRevision]
+type ProjectViewMetricDrilldownPage = metricDrilldownPage[int64]
+
+type metricDrilldownPage[V metricViewRevision] struct {
 	Items              []PanoramaMetricDrilldownItem `json:"items"`
-	ViewRevision       int64                         `json:"viewRevision"`
+	ViewRevision       V                             `json:"viewRevision"`
 	ChartRevision      int64                         `json:"chartRevision,omitempty"`
 	NextCursor         string                        `json:"nextCursor,omitempty"`
 	PermissionFiltered bool                          `json:"permissionFiltered,omitempty"`
@@ -69,11 +75,12 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaMetricDrilldownPage{}, err
 	}
-	if input.ViewRevision != view.Revision {
-		return PanoramaMetricDrilldownPage{}, stalePanoramaViewRevision()
-	}
 	if chartID != "" {
 		chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), chartID)
+		if err != nil {
+			return PanoramaMetricDrilldownPage{}, err
+		}
+		view, err = panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
 		if err != nil {
 			return PanoramaMetricDrilldownPage{}, err
 		}
@@ -92,7 +99,14 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 		}
 		return PanoramaMetricDrilldownPage{}, err
 	}
-	page, err := queryPanoramaMetricDrilldown(ctx, tx, actor, view, chartID, plan, input)
+	revision, calendar, err := panoramaMetricReadRevision(ctx, tx, actor, view, chartID, input.ChartRevision, plan)
+	if err != nil {
+		return PanoramaMetricDrilldownPage{}, err
+	}
+	if input.ViewRevision != revision {
+		return PanoramaMetricDrilldownPage{}, stalePanoramaViewRevision()
+	}
+	page, err := queryMetricDrilldown(ctx, tx, actor, view.ID, view.Sort, chartID, string(revision), calendar, plan, input)
 	if err != nil {
 		if chartID != "" {
 			err = panoramaMetricChartQueryError(err)
@@ -103,7 +117,15 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 }
 
 func normalizePanoramaMetricDrilldown(input *PanoramaMetricDrilldownInput, viewID string, saved bool) error {
-	if !configIdentifier.MatchString(viewID) || input.ViewRevision < 1 || !configIdentifier.MatchString(input.MeasureID) {
+	return normalizeMetricDrilldown(input, viewID, saved, ValidPanoramaReadRevision(input.ViewRevision))
+}
+
+func normalizeProjectViewMetricDrilldown(input *ProjectViewMetricDrilldownInput, viewID string, saved bool) error {
+	return normalizeMetricDrilldown(input, viewID, saved, input.ViewRevision > 0)
+}
+
+func normalizeMetricDrilldown[V metricViewRevision](input *metricDrilldownInput[V], viewID string, saved, validRevision bool) error {
+	if !configIdentifier.MatchString(viewID) || !validRevision || !configIdentifier.MatchString(input.MeasureID) {
 		return invalidPanoramaMetricDrilldown("请选择有效的全景视图、视图版本和指标")
 	}
 	if saved && (input.Query != nil || input.ChartRevision < 1) || !saved && (input.Query == nil || input.ChartRevision != 0) {
@@ -172,12 +194,34 @@ func normalizePanoramaMetricNumericKey(value string) (string, bool) {
 	return string(normalized), err == nil
 }
 
-func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, plan panoramaMetricPlan,
+type numericMetricDrilldownHost struct {
+	ID, Sort string
+	Revision int64
+}
+
+func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal, view numericMetricDrilldownHost, plan panoramaMetricPlan,
 ) (string, TenantWorkCalendar, error) {
-	_, state, err := panoramaQueryFingerprints(actor, view, "", plan.sources, PanoramaViewOperations{}, false)
+	type sourceRevision struct {
+		ProjectID, TypeID string
+		Revision          int64
+	}
+	revisions := make([]sourceRevision, 0, len(plan.sources))
+	for _, source := range plan.sources {
+		if !plan.boardPanoramaSource {
+			revisions = append(revisions, sourceRevision{source.source.ProjectID, source.source.TypeID, source.configRevision})
+		}
+	}
+	slices.SortFunc(revisions, func(a, b sourceRevision) int {
+		if compared := strings.Compare(a.ProjectID, b.ProjectID); compared != 0 {
+			return compared
+		}
+		return strings.Compare(a.TypeID, b.TypeID)
+	})
+	raw, err := json.Marshal([]any{view.Revision, view.Sort, revisions})
 	if err != nil {
 		return "", TenantWorkCalendar{}, err
 	}
+	state := recordQueryChecksum(raw)
 	if plan.teamMembers != nil {
 		state = recordQueryChecksum([]byte(state + ":team_roster:" + plan.teamRosterFingerprint))
 	}
@@ -195,23 +239,29 @@ func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal
 	return state, calendar, nil
 }
 
-func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chartID string,
-	plan panoramaMetricPlan, input PanoramaMetricDrilldownInput,
-) (PanoramaMetricDrilldownPage, error) {
+func queryNumericMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Principal, view numericMetricDrilldownHost, chartID string,
+	plan panoramaMetricPlan, input ProjectViewMetricDrilldownInput,
+) (ProjectViewMetricDrilldownPage, error) {
+	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, view, plan)
+	if err != nil {
+		return ProjectViewMetricDrilldownPage{}, err
+	}
+	return queryMetricDrilldown(ctx, tx, actor, view.ID, view.Sort, chartID, state, calendar, plan, input)
+}
+
+func queryMetricDrilldown[V metricViewRevision](ctx context.Context, tx *sql.Tx, actor Principal, viewID, sort, chartID, state string,
+	calendar TenantWorkCalendar, plan panoramaMetricPlan, input metricDrilldownInput[V],
+) (metricDrilldownPage[V], error) {
 	measureIndex := slices.IndexFunc(plan.input.Measures, func(measure PanoramaMetricMeasure) bool { return measure.ID == input.MeasureID })
 	if measureIndex < 0 {
-		return PanoramaMetricDrilldownPage{}, invalidPanoramaMetricDrilldown("指标不存在于此查询")
+		return metricDrilldownPage[V]{}, invalidPanoramaMetricDrilldown("指标不存在于此查询")
 	}
 	keys, err := normalizePanoramaMetricBucketKeys(plan, input.Keys)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
-	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, view, plan)
-	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
-	}
-	scopeParts := []any{"panorama_metric_drilldown", actor.TenantID, actor.MemberID, view.ID,
-		view.Revision, chartID, input.ChartRevision, plan.input, keys, input.MeasureID}
+	scopeParts := []any{"metric_drilldown", actor.TenantID, actor.MemberID, actor.AppID, actor.InstallationID,
+		viewID, chartID, input.ChartRevision, plan.input, keys, input.MeasureID}
 	if plan.boardScope != nil {
 		scopeParts = append(scopeParts, "metric_board", actor.AppID, actor.InstallationID, plan.boardScope)
 	} else if plan.detailMetricScope != nil {
@@ -224,14 +274,14 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	}
 	scopeJSON, err := json.Marshal(scopeParts)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
 	scope := recordQueryChecksum(scopeJSON)
-	position, err := decodePanoramaOperationCursor(input.Cursor, scope, state, view.Revision, plan.input.Object == "")
+	position, err := decodePanoramaOperationCursor(input.Cursor, scope, state, plan.input.Object == "")
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
-	page := PanoramaMetricDrilldownPage{Items: []PanoramaMetricDrilldownItem{}, ViewRevision: view.Revision,
+	page := metricDrilldownPage[V]{Items: []PanoramaMetricDrilldownItem{}, ViewRevision: input.ViewRevision,
 		ChartRevision: input.ChartRevision, PermissionFiltered: plan.permissionFiltered}
 	measure := plan.input.Measures[measureIndex]
 	baseMeasures := panoramaMetricBaseMeasures(plan.input.Measures, measure)
@@ -240,32 +290,36 @@ func queryPanoramaMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Princip
 	}
 	formula := measure.Operation == panoramaMetricFormulaOperation
 	if plan.input.Object != "" {
-		return plan.drilldownObjects(ctx, tx, actor, calendar, page, keys, baseMeasures, formula, position, input.Limit, scope, state)
+		return drilldownMetricObjects(plan, ctx, tx, actor, calendar, page, keys, baseMeasures, formula, position, input.Limit, scope, state)
 	}
-	order := recordQueryOrderFor(view.Sort, SavedView{})
+	order := recordQueryOrderFor(sort, SavedView{})
 	candidates, err := plan.queryDrilldownRows(ctx, tx, order, keys, baseMeasures, formula, position, input.Limit)
 	if err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
 	if len(candidates) > input.Limit {
 		candidates = candidates[:input.Limit]
 		last := candidates[len(candidates)-1]
-		page.NextCursor, err = encodePanoramaOperationCursor(scope, state, view.Revision, last, plan.sources[last.source].source.ProjectID)
+		page.NextCursor, err = encodePanoramaOperationCursor(scope, state, last, plan.sources[last.source].source.ProjectID)
 		if err != nil {
-			return PanoramaMetricDrilldownPage{}, err
+			return metricDrilldownPage[V]{}, err
 		}
 	}
 	page.Items = make([]PanoramaMetricDrilldownItem, len(candidates))
 	for i, row := range candidates {
 		if err := page.Items[i].setContribution(row.sortValue, formula); err != nil {
-			return PanoramaMetricDrilldownPage{}, err
+			return metricDrilldownPage[V]{}, err
 		}
 	}
-	if err := populatePanoramaQueryCells(ctx, tx, plan.sources, candidates); err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+	displaySources := plan.sources
+	if plan.panoramaDisplaySources != nil {
+		displaySources = plan.panoramaDisplaySources
+	}
+	if err := populatePanoramaQueryCells(ctx, tx, displaySources, candidates); err != nil {
+		return metricDrilldownPage[V]{}, err
 	}
 	if err := populatePanoramaQueryStatuses(ctx, tx, actor.TenantID, plan.sources, candidates); err != nil {
-		return PanoramaMetricDrilldownPage{}, err
+		return metricDrilldownPage[V]{}, err
 	}
 	for i, row := range candidates {
 		source := plan.sources[row.source]

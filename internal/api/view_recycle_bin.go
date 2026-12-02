@@ -25,7 +25,13 @@ func (s service) panoramaViewRecycleBin(ctx kratoshttp.Context, actor store.Prin
 		return nil
 	}
 	page, err := s.storage.PanoramaViewRecycleBin(ctx, actor, ctx.Vars().Get("spaceId"), query)
-	return s.writeViewRecycleBinPage(ctx, actor, page, err)
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []store.PanoramaViewRecycleBinEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
 }
 
 func (s service) writeViewRecycleBinPage(ctx kratoshttp.Context, actor store.Principal, page store.ViewRecycleBinPage, err error) error {
@@ -67,12 +73,23 @@ func (s service) restoreViewFromRecycleBin(ctx kratoshttp.Context, actor store.P
 }
 
 func (s service) restorePanoramaViewFromRecycleBin(ctx kratoshttp.Context, actor store.Principal) error {
-	revision, ok := readRecycleBinRestoreRevision(ctx, "view")
+	input, ok := readJSONWithValidator[struct {
+		Revision *store.PanoramaRecycleRevision `json:"revision"`
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "revision")
+	})
 	if !ok {
 		return nil
 	}
+	if input.Revision == nil {
+		writeJSONError(ctx, errors.New("revision is required"))
+		return nil
+	}
+	if !store.ValidPanoramaRecycleRevision(*input.Revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted view revision")
+	}
 	vars := ctx.Vars()
-	entry, err := s.storage.RestorePanoramaViewFromRecycleBin(ctx, actor, vars.Get("spaceId"), vars.Get("viewId"), revision)
+	entry, err := s.storage.RestorePanoramaViewFromRecycleBin(ctx, actor, vars.Get("spaceId"), vars.Get("viewId"), *input.Revision)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

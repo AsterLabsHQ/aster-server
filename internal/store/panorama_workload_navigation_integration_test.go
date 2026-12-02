@@ -41,7 +41,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	other := create("B 部门排期", "shared", true)
 	table := create("普通列表", "shared", false)
 	private := create("私人排期", "private", true)
-	setPublished := func(actor store.Principal, id string, revision int64, published bool) (store.PanoramaWorkloadNavigationPublication, error) {
+	setPublished := func(actor store.Principal, id string, revision store.PanoramaSettingsRevision, published bool) (store.PanoramaWorkloadNavigationPublication, error) {
 		return repo.SetPanoramaWorkloadNavigation(ctx, actor, id, store.PanoramaWorkloadNavigationPublication{Revision: revision, Published: published})
 	}
 	nav := func(systemIDs, personalIDs []string) store.PanoramaWorkloadNavigation {
@@ -51,7 +51,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		system := make([]string, 0, len(page.System))
 		personal := make([]string, 0, len(page.Personal))
 		for _, view := range page.System {
-			if view.SpaceID != space.ID || view.Revision < 1 || view.Name == "" {
+			if view.SpaceID != space.ID || view.Name == "" {
 				t.Fatalf("invalid system navigation projection: %+v", view)
 			}
 			system = append(system, view.ViewID)
@@ -83,7 +83,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 
 	first, err := setPublished(admin, central.ID, central.Revision, true)
 	must(t, err)
-	if !first.Published || first.Revision != central.Revision+1 {
+	if !first.Published || first.Revision == central.Revision {
 		t.Fatalf("publication did not advance shared view revision: %+v", first)
 	}
 	repeat, err := setPublished(admin, central.ID, first.Revision, true)
@@ -108,12 +108,12 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	if !projected.WorkloadNavigationPublished || projected.CanEdit || len(projected.Sources) != 0 {
 		t.Fatalf("system navigation widened view administration or source disclosure: %+v", projected)
 	}
-	edit := central.PanoramaViewInput
-	edit.Name, edit.Revision = "Z 团队排期", first.Revision
+	newName := "Z 团队排期"
+	edit := store.PanoramaViewEditInput{Name: &newName, Revision: first.Revision}
 	renamed, err := repo.UpdatePanoramaView(ctx, admin, central.ID, edit)
 	must(t, err)
 	page := nav([]string{other.ID, central.ID}, nil)
-	if page.System[1].Name != edit.Name || page.System[1].Revision != renamed.Revision {
+	if page.System[1].Name != newName || renamed.Revision == first.Revision {
 		t.Fatalf("navigation did not reflect the live view: %+v", page.System[1])
 	}
 	var events int
@@ -123,17 +123,21 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 		t.Fatalf("view create, publish, and rename should each emit one event: %d", events)
 	}
 
-	setAccess := func(revision int64, settings store.ViewAccessSettings) int64 {
+	setAccess := func(settings store.ViewAccessSettings) store.PanoramaSettingsRevision {
 		t.Helper()
-		result, err := repo.UpdatePanoramaViewAccess(ctx, admin, central.ID, store.ViewAccessInput{Revision: revision, ViewAccessSettings: settings})
+		current, err := repo.PanoramaViewAccess(ctx, admin, central.ID)
 		must(t, err)
-		return result.Revision
+		_, err = repo.UpdatePanoramaViewAccess(ctx, admin, central.ID, store.PanoramaViewAccessInput{Revision: current.Revision, ViewAccessSettings: settings})
+		must(t, err)
+		view, err := repo.PanoramaView(ctx, admin, central.ID)
+		must(t, err)
+		return view.Revision
 	}
 	group, err := repo.CreateSpaceUserGroup(ctx, admin, space.ID, store.CreateTenantPermissionGroupInput{Name: "排期协作组", MemberIDs: []string{reader.MemberID}})
 	must(t, err)
-	revision := setAccess(renamed.Revision, store.ViewAccessSettings{Mode: "space", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}})
+	revision := setAccess(store.ViewAccessSettings{Mode: "space", GroupGrants: []store.ViewAccessGroupGrant{{GroupID: group.ID, Role: "collaborator"}}})
 	nav([]string{other.ID}, []string{central.ID})
-	assertWithdrawn := func(revision int64) {
+	assertWithdrawn := func(revision store.PanoramaSettingsRevision) {
 		t.Helper()
 		view, err := repo.PanoramaView(ctx, admin, central.ID)
 		must(t, err)
@@ -147,26 +151,26 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	_, err = setPublished(admin, central.ID, revision, true)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_navigation_ineligible")
 	// Saving the access change did not publish a subsequent restricted view.
-	revision = setAccess(revision, store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{}})
+	revision = setAccess(store.ViewAccessSettings{Mode: "restricted", GroupGrants: []store.ViewAccessGroupGrant{}})
 	nav([]string{other.ID}, nil)
 	_, err = setPublished(admin, central.ID, revision, true)
 	requireDomainError(t, err, http.StatusConflict, "panorama_workload_navigation_ineligible")
-	revision = setAccess(revision, store.ViewAccessSettings{Mode: "space"})
+	revision = setAccess(store.ViewAccessSettings{Mode: "space"})
 	nav([]string{other.ID}, []string{central.ID})
 	republished, err := setPublished(admin, central.ID, revision, true)
 	must(t, err)
 	restricted := store.ViewAccessSettings{Mode: "restricted", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "viewer"}}}
-	revision = setAccess(republished.Revision, restricted)
+	revision = setAccess(restricted)
 	assertWithdrawn(revision)
 	nav([]string{other.ID}, []string{central.ID})
-	revision = setAccess(revision, store.ViewAccessSettings{Mode: "space"})
+	revision = setAccess(store.ViewAccessSettings{Mode: "space"})
 	nav([]string{other.ID}, []string{central.ID})
 	republished, err = setPublished(admin, central.ID, revision, true)
 	must(t, err)
 	edit.Revision, edit.WorkloadTimelineDefaults = republished.Revision, &store.PanoramaWorkloadTimelineDefaults{}
 	cleared, err := repo.UpdatePanoramaView(ctx, admin, central.ID, edit)
 	must(t, err)
-	if cleared.WorkloadNavigationPublished || cleared.Revision != republished.Revision+1 {
+	if cleared.WorkloadNavigationPublished || cleared.Revision == republished.Revision {
 		t.Fatalf("clearing settings failed to withdraw navigation in the same revision: %+v", cleared)
 	}
 	nav([]string{other.ID}, nil)
@@ -179,7 +183,7 @@ func TestPanoramaWorkloadNavigationOnPostgres(t *testing.T) {
 	}
 	removed, err := setPublished(admin, other.ID, listedOther.Revision, false)
 	must(t, err)
-	if removed.Published || removed.Revision != listedOther.Revision+1 {
+	if removed.Published || removed.Revision == listedOther.Revision {
 		t.Fatalf("system navigation withdrawal did not advance revision: %+v", removed)
 	}
 	nav(nil, []string{central.ID})

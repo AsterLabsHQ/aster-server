@@ -187,7 +187,7 @@ Webhook 请求的 `webhook-id` 在同一投递重试及重投时保持一致。�
 
 申请提交和决定的事务同时写入站内通知。待审批通知按提交时的接收人生成，决定通知只发给申请人。成员使用个人收件箱读取当前可见的通知和已读状态。通知包含事件关联的申请标识和当前状态，仍从审批接口查询理由。 [成员站内通知](../../docs/technical-design.md#成员站内通知)
 
-共享全景视图新增、修改、移入回收站和恢复时，在所属空间写入内部 `space.panorama_view_created`、`space.panorama_view_updated`、`space.panorama_view_deleted` 和 `space.panorama_view_restored`。访问策略及固定清单变更使用 `space.panorama_view_updated`，并递增同一个视图修订。资源为 `panorama_view`，数据包含 `viewId` 和 `revision`。共享配置、访问策略、固定清单、审计和 outbox 同事务提交。客户订阅继续使用公开项目事件目录。
+共享全景视图新增、修改、移入回收站和恢复时，在所属空间写入内部 `space.panorama_view_created`、`space.panorama_view_updated`、`space.panorama_view_deleted` 和 `space.panorama_view_restored`。访问策略、固定清单和排期导航变更使用 `space.panorama_view_updated`。事件资源包含类型 `panorama_view` 和视图 ID，数据仅包含 `viewId`。空间审计和 outbox 使用同一个事件 ID，与视图变更在同一事务提交。调用方通过相应的授权接口获取当前配置及修订。客户订阅继续使用公开项目事件目录。
 
 共享全景图表新增、修改、移入回收站和恢复时写入内部 `space.metric_chart_created`、`space.metric_chart_updated`、`space.metric_chart_deleted` 和 `space.metric_chart_restored`。资源类型为 `metric_chart`，数据包含 `chartId`、`ownerKind`、`ownerId` 和本次变更后的图表 `revision`。当前图表的 `ownerKind` 为 `panorama_view`。图表变更与审计及 outbox 同事务提交。图表的查询配置、显示配置和结果通过各自的授权接口读取。
 

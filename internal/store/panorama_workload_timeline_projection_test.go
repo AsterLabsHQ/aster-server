@@ -73,7 +73,7 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 	calendar := defaultTenantWorkCalendar()
 	calendar.Revision = 2
 	calendar.Rules = []WorkCalendarRule{{Date: "2026-12-08", Working: false}}
-	view := PanoramaView{PanoramaViewInput: PanoramaViewInput{Revision: 1}}
+	revision := PanoramaReadRevision("fixture-read-revision")
 	sources := []panoramaQuerySource{{project: Project{ID: "project", Name: "Project"}}}
 	minutes := 60
 	item := func(member, id, start string, allocated *string) panoramaWorkloadTimelineRow {
@@ -94,9 +94,9 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 		item("a", "item-a-first", "2026-12-07", &first),
 	}
 	labels := map[string]string{"a": "A", "b": "B"}
-	render := func(query PanoramaWorkloadTimelineInput, scope, state string) (PanoramaWorkloadTimelinePage, error) {
+	render := func(query PanoramaWorkloadTimelineInput, scope, state string) (WorkloadTimelinePage, error) {
 		t.Helper()
-		return renderPanoramaWorkloadTimeline(t.Context(), query, view, sources, rows, labels, calendar, scope, state)
+		return renderPanoramaWorkloadTimeline(t.Context(), query, PanoramaReadRevision(string(revision)+state), sources, rows, labels, calendar, scope)
 	}
 	page, err := render(input, "scope", "authorization")
 	if err != nil || len(page.Items) != 1 || page.Items[0].RecordID != "item-a-first" || page.NextCursor == "" {
@@ -145,5 +145,33 @@ func assertPanoramaTimelineError(t *testing.T, err error, code string) {
 	var domain *Error
 	if !errors.As(err, &domain) || domain.Code != code {
 		t.Fatalf("expected %s, got %v", code, err)
+	}
+}
+
+func TestPanoramaWorkloadRevisionFollowsEffectiveSourcesAndPreferences(t *testing.T) {
+	actor := Principal{TenantID: "tenant", MemberID: "member"}
+	input := PanoramaWorkloadTimelineInput{Scope: "personal"}
+	sources := []panoramaQuerySource{{source: PanoramaViewSource{ProjectID: "project", TypeID: "task"}, configRevision: 4}}
+	read := func(requested, effective PanoramaWorkloadTimelineInput) (string, PanoramaReadRevision) {
+		t.Helper()
+		scope, revision, err := panoramaWorkloadTimelineFingerprints(actor, "view", sources, requested, effective)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scope, revision
+	}
+	originalScope, original := read(input, input)
+	sources[0].configRevision++
+	if _, revision := read(input, input); len(original) != 64 || revision != original {
+		t.Fatal("raw source revision changed the workload read version")
+	}
+	saved := input
+	saved.UseViewDefaults = true
+	if scope, revision := read(saved, saved); scope == originalScope || revision != original {
+		t.Fatal("equivalent defaults did not share a read revision or kept the same cursor scope")
+	}
+	saved.IncludeUnscheduled = true
+	if _, revision := read(input, saved); revision == original {
+		t.Fatal("effective preference change did not affect the workload revision")
 	}
 }

@@ -11,10 +11,14 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const panoramaACLFirst = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const panoramaACLSecond = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const panoramaACLThird = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
 type panoramaAccessHTTPStore struct {
 	panoramaQueryTestStore
-	policy store.ViewAccessInput
-	update *store.ViewAccessInput
+	policy store.PanoramaViewAccessInput
+	update *store.PanoramaViewAccessInput
 	actor  store.Principal
 	reads  int
 }
@@ -25,43 +29,45 @@ func (s *panoramaAccessHTTPStore) ResolveApplicationToken(ctx context.Context, t
 
 func (s *panoramaAccessHTTPStore) CreatePanoramaView(_ context.Context, actor store.Principal, input store.PanoramaViewInput) (store.PanoramaView, error) {
 	s.actor, s.viewInput = actor, input
-	s.policy = store.ViewAccessInput{ViewAccessSettings: store.ViewAccessSettings{
+	s.policy = store.PanoramaViewAccessInput{ViewAccessSettings: store.ViewAccessSettings{
 		Mode: "space", Grants: []store.ViewAccessGrant{}, GroupGrants: []store.ViewAccessGroupGrant{},
-	}, Revision: 1}
+	}, Revision: panoramaACLFirst}
 	if input.Access != nil {
 		s.policy.ViewAccessSettings = *input.Access
 	}
 	input.Access = nil
-	input.Revision = 1
-	view := store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", CanEdit: true, CanDelete: true}
+	view := store.PanoramaView{PanoramaViewInput: input, ID: "portfolio", Revision: panoramaACLFirst, CanEdit: true, CanDelete: true}
 	if input.Visibility == "shared" {
 		view.AccessMode, view.CanManageAccess = s.policy.Mode, true
 	}
 	return view, nil
 }
 
-func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor store.Principal, viewID string) (store.ViewAccessInput, error) {
+func (s *panoramaAccessHTTPStore) PanoramaViewAccess(_ context.Context, actor store.Principal, viewID string) (store.PanoramaViewAccessInput, error) {
 	s.actor = actor
 	s.reads++
 	if viewID != "portfolio" {
-		return store.ViewAccessInput{}, &store.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
+		return store.PanoramaViewAccessInput{}, &store.Error{Code: "panorama_view_not_found", Status: http.StatusNotFound}
 	}
 	return s.policy, nil
 }
 
-func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor store.Principal, viewID string, input store.ViewAccessInput) (store.ViewAccessInput, error) {
+func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, actor store.Principal, viewID string, input store.PanoramaViewAccessInput) (store.PanoramaViewAccessInput, error) {
 	s.actor, s.update = actor, &input
 	if viewID != "portfolio" {
-		return store.ViewAccessInput{}, &store.Error{Code: "space_admin_required", Status: http.StatusForbidden}
+		return store.PanoramaViewAccessInput{}, &store.Error{Code: "space_admin_required", Status: http.StatusForbidden}
 	}
 	if input.Revision != s.policy.Revision {
-		return store.ViewAccessInput{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
+		return store.PanoramaViewAccessInput{}, &store.Error{Code: "stale_panorama_view_revision", Status: http.StatusConflict}
 	}
 	current := input
 	if current.GroupGrants == nil {
 		current.GroupGrants = s.policy.GroupGrants
 	}
-	current.Revision++
+	current.Revision = panoramaACLSecond
+	if s.policy.Revision == panoramaACLSecond {
+		current.Revision = panoramaACLThird
+	}
 	s.policy = current
 	return current, nil
 }
@@ -120,44 +126,46 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 	if strings.Contains(created.Body.String(), `"access"`) || strings.Contains(created.Body.String(), `"groupGrants"`) {
 		t.Fatalf("panorama metadata exposed the access roster: %s", created.Body)
 	}
-	const legacy = `{"mode":"restricted","grants":[],"revision":1}`
+	const update = `{"mode":"restricted","grants":[],"revision":"` + panoramaACLFirst + `"}`
 	send(http.MethodGet, access, "", "", http.StatusUnauthorized)
 	send(http.MethodGet, access, "", oauthTestAccessToken, http.StatusForbidden)
-	send(http.MethodPut, access, legacy, oauthTestAccessToken, http.StatusForbidden)
+	send(http.MethodPut, access, update, oauthTestAccessToken, http.StatusForbidden)
 	if data.reads != 0 || data.update != nil {
 		t.Fatal("unauthorized panorama access request reached storage")
 	}
 	current := send(http.MethodGet, access, "", testToken, http.StatusOK)
-	var policy store.ViewAccessInput
-	if err := json.Unmarshal(current.Body.Bytes(), &policy); err != nil || policy.Mode != "space" || policy.Revision != 1 || len(policy.Grants) != 1 ||
+	var policy store.PanoramaViewAccessInput
+	if err := json.Unmarshal(current.Body.Bytes(), &policy); err != nil || policy.Mode != "space" || policy.Revision != panoramaACLFirst || len(policy.Grants) != 1 ||
 		len(policy.GroupGrants) != 1 || data.actor.MemberID != "member" || data.actor.TenantID != "tenant" {
 		t.Fatalf("unexpected panorama access response or actor: %s %+v", current.Body, data.actor)
 	}
 	for _, malformed := range []string{
-		`{"mode":"project","grants":[],"revision":1}`,
+		`{"mode":"restricted","grants":[],"revision":1}`,
+		`{"mode":"restricted","grants":[],"revision":"not-an-access-token"}`,
+		`{"mode":"project","grants":[],"revision":"` + panoramaACLFirst + `"}`,
 		`{"mode":"restricted","grants":[]}`,
-		`{"mode":"restricted","groupGrants":[],"revision":1}`,
-		`{"mode":"restricted","grants":[],"groupGrants":null,"revision":1}`,
-		`{"mode":"restricted","grants":[],"groupGrants":[{"groupId":"team","role":"viewer","Role":"collaborator"}],"revision":1}`,
+		`{"mode":"restricted","groupGrants":[],"revision":"` + panoramaACLFirst + `"}`,
+		`{"mode":"restricted","grants":[],"groupGrants":null,"revision":"` + panoramaACLFirst + `"}`,
+		`{"mode":"restricted","grants":[],"groupGrants":[{"groupId":"team","role":"viewer","Role":"collaborator"}],"revision":"` + panoramaACLFirst + `"}`,
 	} {
 		send(http.MethodPut, access, malformed, testToken, http.StatusBadRequest)
 	}
 	if data.update != nil {
 		t.Fatal("invalid panorama access update reached storage")
 	}
-	updated := send(http.MethodPut, access, legacy, testToken, http.StatusOK)
-	if data.update == nil || data.update.GroupGrants != nil || !strings.Contains(updated.Body.String(), `"revision":2`) ||
+	updated := send(http.MethodPut, access, update, testToken, http.StatusOK)
+	if data.update == nil || data.update.GroupGrants != nil || !strings.Contains(updated.Body.String(), `"revision":"`+panoramaACLSecond+`"`) ||
 		!strings.Contains(updated.Body.String(), `"groupId":"review-team"`) {
 		t.Fatalf("omitted group grants did not preserve the prior roster: %s", updated.Body)
 	}
-	stale := send(http.MethodPut, access, legacy, testToken, http.StatusConflict)
+	stale := send(http.MethodPut, access, update, testToken, http.StatusConflict)
 	if !strings.Contains(stale.Body.String(), `"stale_panorama_view_revision"`) {
 		t.Fatalf("store revision error was not returned: %s", stale.Body)
 	}
-	const clear = `{"mode":"restricted","grants":[],"groupGrants":[],"revision":2}`
+	const clear = `{"mode":"restricted","grants":[],"groupGrants":[],"revision":"` + panoramaACLSecond + `"}`
 	cleared := send(http.MethodPut, access, clear, testToken, http.StatusOK)
 	if data.update.GroupGrants == nil || len(data.update.GroupGrants) != 0 || !strings.Contains(cleared.Body.String(), `"grants":[]`) ||
-		!strings.Contains(cleared.Body.String(), `"groupGrants":[]`) || !strings.Contains(cleared.Body.String(), `"revision":3`) {
+		!strings.Contains(cleared.Body.String(), `"groupGrants":[]`) || !strings.Contains(cleared.Body.String(), `"revision":"`+panoramaACLThird+`"`) {
 		t.Fatalf("explicit clear did not roundtrip empty grant arrays: %s", cleared.Body)
 	}
 	send(http.MethodGet, collection+"/hidden/access", "", testToken, http.StatusNotFound)

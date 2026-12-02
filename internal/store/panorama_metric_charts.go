@@ -21,18 +21,31 @@ func (s *Store) PanoramaMetricCharts(ctx context.Context, actor Principal, viewI
 	if err != nil {
 		return nil, err
 	}
-	if len(charts) > 0 {
-		sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, false)
+	visible := make([]MetricChart, 0, len(charts))
+	for i := range charts {
+		effective, err := panoramaSavedMetricReadScope(ctx, tx, actor, view, charts[i])
 		if err != nil {
+			if actor.IsApplication() && panoramaSourceUnavailable(err) {
+				continue
+			}
 			return nil, err
 		}
-		for i := range charts {
-			if err := projectPanoramaMetricChart(ctx, tx, actor, view, sources, &charts[i]); err != nil {
-				return nil, err
+		sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, effective, false)
+		if err != nil {
+			if actor.IsApplication() && panoramaSourceUnavailable(err) {
+				continue
 			}
+			return nil, err
 		}
+		if err := projectPanoramaMetricChart(ctx, tx, actor, effective, sources, &charts[i]); err != nil {
+			return nil, err
+		}
+		visible = append(visible, charts[i])
 	}
-	return charts, tx.Commit()
+	if actor.IsApplication() && len(visible) == 0 {
+		return nil, missing("panorama_view_not_found", "全景视图不存在或无法访问")
+	}
+	return visible, tx.Commit()
 }
 
 func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID, chartID string) (MetricChart, error) {
@@ -46,6 +59,10 @@ func (s *Store) PanoramaMetricChart(ctx context.Context, actor Principal, viewID
 		return MetricChart{}, err
 	}
 	chart, err := findMetricChart(ctx, tx, actor.TenantID, panoramaMetricChartOwner(view.ID), chartID)
+	if err != nil {
+		return MetricChart{}, err
+	}
+	view, err = panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
 	if err != nil {
 		return MetricChart{}, err
 	}
@@ -81,18 +98,26 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 }
 
 func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart) (PanoramaMetricResult, error) {
+	view, err := panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
+	if err != nil {
+		return PanoramaMetricResult{}, err
+	}
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartPanoramaViewOwner, ViewID: view.ID, ChartID: chart.ID})
 		if err != nil {
 			return PanoramaMetricResult{}, err
 		}
-		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), nil
+		revision, err := panoramaSnapshotReadRevision(actor, view.ID, chart, snapshot)
+		if err != nil {
+			return PanoramaMetricResult{}, err
+		}
+		return snapshotMetricResult(snapshot, revision, chart.Revision), nil
 	}
 	display, err := normalizeMetricChartDisplay(*chart.Display, *chart.Query)
 	if err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}
-	result, err := queryPanoramaMetrics(ctx, tx, actor, view, *chart.Query)
+	result, err := queryPanoramaMetrics(ctx, tx, actor, view, chart.ID, chart.Revision, *chart.Query)
 	if err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}
@@ -105,8 +130,8 @@ func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principa
 
 const applicationPanoramaMetricVisibilitySQL = `v.deleted_at IS NULL AND v.visibility='shared' AND v.access_mode='space'`
 
-// A directly addressed shared view may expose saved charts to an application
-// only if its installation can read every configured source project.
+// The host gate is independent of any chart's published source configuration.
+// Callers must also authorize the chart publication before reading chart data.
 func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal, viewID string) (PanoramaView, error) {
 	if !actor.IsApplication() {
 		return findPanoramaView(ctx, tx, actor, viewID)
@@ -114,7 +139,7 @@ func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal
 	if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
 		return PanoramaView{}, err
 	}
-	view, err := scanPanoramaView(tx.QueryRowContext(ctx, `SELECT v.id,v.space_id,v.visibility,v.revision,v.settings,
+	view, err := scanPanoramaView(tx.QueryRowContext(ctx, `SELECT `+panoramaViewRowColumns+`,
 		v.access_mode,false,false,false,false FROM panorama_views v
 		JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
 		WHERE (v.tenant_id,v.id)=($1,$2) AND `+applicationPanoramaMetricVisibilitySQL,
@@ -126,20 +151,6 @@ func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal
 		return PanoramaView{}, err
 	}
 
-	verified := make(map[string]bool, len(view.Sources))
-	for _, source := range view.Sources {
-		if verified[source.ProjectID] {
-			continue
-		}
-		_, err := applicationProjectRevision(ctx, tx, actor, source.ProjectID, ApplicationScopeWorkItemsRead, false)
-		if panoramaSourceUnavailable(err) {
-			return PanoramaView{}, missing("panorama_view_not_found", "全景视图不存在或无法访问")
-		}
-		if err != nil {
-			return PanoramaView{}, err
-		}
-		verified[source.ProjectID] = true
-	}
 	return view, nil
 }
 
@@ -191,6 +202,10 @@ func (s *Store) savePanoramaMetricChart(ctx context.Context, actor Principal, vi
 		return MetricChart{}, err
 	}
 	chart.ID, chart.Owner = chartID, panoramaMetricChartOwner(view.ID)
+	chart.panoramaPublication, err = capturePanoramaMetricPublication(ctx, tx, actor, view)
+	if err != nil {
+		return MetricChart{}, panoramaMetricChartQueryError(err)
+	}
 	action, err := persistMetricChart(ctx, tx, actor.TenantID, &chart, input.Revision, func() error {
 		return validatePanoramaMetricQuery(ctx, tx, actor, view, *chart.Query)
 	})
@@ -259,7 +274,7 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 	if !view.CanEdit {
 		return PanoramaView{}, panoramaViewEditForbidden()
 	}
-	if lockSources && view.Revision != before.Revision {
+	if lockSources && view.rowRevision != before.rowRevision {
 		return PanoramaView{}, stalePanoramaViewRevision()
 	}
 	if err := lockPanoramaGroupCollaborator(ctx, tx, actor, view); err != nil {
@@ -282,8 +297,17 @@ func projectPanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal
 		display, err = normalizeMetricChartDisplay(*chart.Display, query)
 	}
 	if err == nil {
+		var kinds map[string]string
+		if query.Object == "" {
+			_, _, kinds, err = panoramaRecordReadProjection(ctx, tx, actor, view, sources)
+			if err != nil {
+				return err
+			}
+		} else {
+			kinds = panoramaMetricKinds(view, sources, query)
+		}
 		var columns map[string]panoramaOperationColumn
-		_, columns, err = resolvePanoramaMetricColumns(query, panoramaMetricKinds(view, sources, query))
+		_, columns, err = resolvePanoramaMetricColumns(query, kinds)
 		if err == nil {
 			err = validateMetricPlanApplicationAccess(panoramaMetricPlan{input: query, columns: columns}, actor)
 		}

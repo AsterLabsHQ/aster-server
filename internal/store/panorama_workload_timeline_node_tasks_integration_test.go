@@ -133,8 +133,11 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	for i := range withoutDetails.Items {
 		withoutDetails.Items[i].NodeTasks = nil
 	}
-	if !reflect.DeepEqual(withoutDetails, base) {
+	if !reflect.DeepEqual(withoutDetails.WorkloadTimelinePage, base.WorkloadTimelinePage) {
 		t.Fatalf("inline tasks changed existing workload rows or summaries: base=%+v detailed=%+v", base, withoutDetails)
+	}
+	if base.ViewRevision == "" || page.ViewRevision == "" || base.ViewRevision == page.ViewRevision {
+		t.Fatal("the two workload projections must have distinct read revisions")
 	}
 	intake := nodeItem(page, "intake")
 	if len(intake.NodeTasks) != 2 || slices.ContainsFunc(intake.NodeTasks, func(task store.PanoramaWorkloadTimelineNodeTask) bool {

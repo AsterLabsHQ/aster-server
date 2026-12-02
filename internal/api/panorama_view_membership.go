@@ -16,7 +16,7 @@ func (s service) updatePanoramaViewMembership(ctx kratoshttp.Context, actor stor
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
+	if !store.ValidPanoramaSettingsRevision(input.Revision) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
 	}
 	if len(input.AddRecords)+len(input.RemoveRecords) == 0 || !validPanoramaMembershipEdit(input.AddRecords, input.RemoveRecords) {

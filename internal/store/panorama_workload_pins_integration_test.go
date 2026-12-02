@@ -102,7 +102,7 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	updated, err := repo.PanoramaView(ctx, owner, view.ID)
 	must(t, err)
 	if updated.Revision != view.Revision {
-		t.Fatalf("personal pin changed shared view revision: %d", updated.Revision)
+		t.Fatalf("personal pin changed shared view revision: %q", updated.Revision)
 	}
 	var eventCount int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
@@ -111,11 +111,15 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 		t.Fatalf("personal pins emitted shared configuration events: %d", eventCount)
 	}
 
-	setAccess := func(revision int64, settings store.ViewAccessSettings) int64 {
+	setAccess := func(settings store.ViewAccessSettings) store.PanoramaSettingsRevision {
 		t.Helper()
-		changed, err := repo.UpdatePanoramaViewAccess(ctx, owner, view.ID, store.ViewAccessInput{Revision: revision, ViewAccessSettings: settings})
+		acl, err := repo.PanoramaViewAccess(ctx, owner, view.ID)
 		must(t, err)
-		return changed.Revision
+		_, err = repo.UpdatePanoramaViewAccess(ctx, owner, view.ID, store.PanoramaViewAccessInput{Revision: acl.Revision, ViewAccessSettings: settings})
+		must(t, err)
+		current, err := repo.PanoramaView(ctx, owner, view.ID)
+		must(t, err)
+		return current.Revision
 	}
 	withdrawn := store.ViewAccessSettings{Mode: "restricted"}
 	if ok := t.Run("waiting pin rechecks withdrawn view grant", func(t *testing.T) {
@@ -162,19 +166,17 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	}); !ok {
 		return
 	}
-	revision := view.Revision + 1
 	assertIDs(list(reader, home.ID), second.ID)
 	_, err = repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
 	requireDomainError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	revision = setAccess(revision, access)
+	revision := setAccess(access)
 	restored := list(reader, home.ID)
 	assertIDs(restored, second.ID, view.ID)
 	if !restored[1].PinnedAt.Equal(a.pin.PinnedAt) {
 		t.Fatalf("restored access lost the original pin timestamp: %+v", restored[1])
 	}
-	edit := view.PanoramaViewInput
-	edit.Revision, edit.Name = revision, "已改名的团队排期"
-	edit.WorkloadTimelineDefaults = &store.PanoramaWorkloadTimelineDefaults{}
+	name := "已改名的团队排期"
+	edit := store.PanoramaViewEditInput{Revision: revision, Name: &name, WorkloadTimelineDefaults: &store.PanoramaWorkloadTimelineDefaults{}}
 	cleared, err := repo.UpdatePanoramaView(ctx, owner, view.ID, edit)
 	must(t, err)
 	assertIDs(list(reader, home.ID), second.ID)
@@ -183,14 +185,14 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	must(t, err)
 	restored = list(reader, home.ID)
 	assertIDs(restored, second.ID, view.ID)
-	if restored[1].Name != edit.Name || !restored[1].PinnedAt.Equal(a.pin.PinnedAt) {
+	if restored[1].Name != renamed.Name || !restored[1].PinnedAt.Equal(a.pin.PinnedAt) {
 		t.Fatalf("pin did not show live renamed view: %+v", restored[1])
 	}
-	revision = setAccess(renamed.Revision, withdrawn)
+	setAccess(withdrawn)
 	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, view.ID))
 	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, view.ID))
 	must(t, repo.UnpinPanoramaWorkloadView(ctx, reader, "missing-workload-view"))
-	revision = setAccess(revision, access)
+	revision = setAccess(access)
 	assertIDs(list(reader, home.ID), second.ID)
 	newPin, err := repo.PinPanoramaWorkloadView(ctx, reader, view.ID)
 	must(t, err)
@@ -201,7 +203,12 @@ func TestPanoramaWorkloadViewPinsOnPostgres(t *testing.T) {
 	if remaining != 1 {
 		t.Fatalf("soft deletion lost the original pin: %d", remaining)
 	}
-	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, owner, home.ID, view.ID, revision+1)
+	bin, err := repo.PanoramaViewRecycleBin(ctx, owner, home.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(bin.Items) != 1 || bin.Items[0].ID != view.ID {
+		t.Fatalf("deleted view missing from recycle bin: %+v", bin)
+	}
+	_, err = repo.RestorePanoramaViewFromRecycleBin(ctx, owner, home.ID, view.ID, bin.Items[0].Revision)
 	must(t, err)
 	visible := list(reader, home.ID)
 	assertIDs(visible, view.ID, second.ID)

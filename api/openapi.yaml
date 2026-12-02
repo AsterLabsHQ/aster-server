@@ -80,7 +80,7 @@ paths:
         to its owning view or board. Deleted resources are excluded.
         Applications need a current installation and applicable project grants. The work_items:read
         scope covers active work items, readable charts and project-wide metric boards. A public
-        panorama chart requires the application to have a grant for every configured source project.
+        panorama chart requires the application to have a current grant for every source project in its published configuration.
         The projects:read scope covers project names. Applications with work_items:read receive
         an empty views group. The response includes category groups covered by the caller's scopes.
         Title matches rank by exact match, prefix, substring and pinyin, followed by description
@@ -1775,7 +1775,7 @@ paths:
             schema: { $ref: '#/components/schemas/PanoramaViewInput' }
       responses:
         '201':
-          description: Created view at revision 1.
+          description: Created view with the caller's settings revision.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PanoramaView' }
@@ -1800,25 +1800,18 @@ paths:
     put:
       operationId: updatePanoramaView
       tags: [Views]
-      summary: Replace the filters, data sources and layout of a panorama view
+      summary: Save changes to visible panorama view settings
       description: |
-        Supply the current revision. Home space, visibility and scope are fixed at creation. Omitting scope preserves the current scope.
-        An authorized collaborator can save settings within current source permissions. Omit defaultOperations to retain the saved defaults or send an empty object to clear them.
-        Omit workloadTimelineDefaults to preserve the saved workload preferences. Send an empty object to clear them. Querying without the saved preferences does not modify the view.
-        Removing a source from a fixed view also removes that source's work items from its membership. Adding the source again starts without those selections.
-        Use the access and fixed membership endpoints to update those settings. The 1 MiB request limit applies to the full payload. An oversized request returns body_too_large (413). Encoded view settings over 1 MiB return panorama_view_limit (400).
+        Supply the settings revision from this caller's view detail. The home space, visibility and scope remain fixed.
+        Omitted settings retain their current values. A supplied sources or columns array replaces the caller-visible entries in that section and preserves settings the caller cannot read.
+        Removing a source requires complete management authority for that source and prunes its work items from a fixed view. A new column omits its ID and receives a server-generated ID.
+        An empty defaults object clears that section where the caller has the required authority. Use the access and fixed membership endpoints to update those settings.
+        The 1 MiB limit applies to the request. A stale settings revision returns 409 when the caller's visible settings have changed.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              allOf:
-                - $ref: '#/components/schemas/PanoramaViewInput'
-                - required: [revision]
-                  not:
-                    anyOf:
-                      - required: [access]
-                      - required: [records]
+            schema: { $ref: '#/components/schemas/PanoramaViewEditInput' }
       responses:
         '200':
           description: Saved view configuration and revision.
@@ -1836,7 +1829,7 @@ paths:
         - name: revision
           in: query
           required: true
-          schema: { $ref: '#/components/schemas/Revision' }
+          schema: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
       responses:
         '204': { description: View moved to the space recycle bin. }
         '409': { $ref: '#/components/responses/Error' }
@@ -1851,7 +1844,7 @@ paths:
       operationId: getPanoramaViewAccess
       tags: [Views]
       summary: Read access settings of a shared panorama view
-      description: Requires a current administrator of the view's home space. Returns the access mode, member and permission group grant arrays, and the current view revision.
+      description: Requires a current administrator of the view's home space. Returns the access mode, member and permission group grant arrays, and an opaque revision for this administrator's access settings.
       responses:
         '200':
           description: Current access settings.
@@ -1868,7 +1861,7 @@ paths:
       tags: [Views]
       summary: Replace access settings of a shared panorama view
       description: |
-        Requires a current home-space administrator and the current view revision.
+        Requires a current home-space administrator and their latest access revision from GET on this resource.
         Member grants name effective home-space members. Permission group grants name tenant-wide groups or groups from the home space.
         Omitting groupGrants keeps the current group grants. Supply an empty array to clear them. The resulting policy permits at most 200 member and group grants combined.
         Restricted access with both rosters empty admits home-space administrators. A collaborator can save view settings subject to current source permissions. Access to each source and its records and fields is evaluated for the current caller.
@@ -1879,7 +1872,7 @@ paths:
             schema: { $ref: '#/components/schemas/PanoramaViewAccessInput' }
       responses:
         '200':
-          description: Resulting access settings and view revision.
+          description: Resulting access settings and opaque access revision.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PanoramaViewAccessResponse' }
@@ -1900,9 +1893,9 @@ paths:
       tags: [Views]
       summary: Add or remove work items in a fixed panorama view
       description: |
-        Requires permission to edit the fixed view and its current revision. Supply 1 to 500 distinct project and work item references across the two disjoint lists.
+        Requires permission to edit the fixed view and the caller's current panorama settings revision. Supply 1 to 500 distinct project and work item references across the two disjoint lists.
         Each reference must be readable to the caller and match a configured project and work item type source. Additions must be active. Readable archived work items may be removed.
-        The changes are atomic. A fixed panorama view can hold up to 5000 work items. Read selected work items through the view's records query.
+        The changes are atomic and preserve unsubmitted pins. Additions may leave at most 5000 pins visible through the caller's configured sources. Read selected work items through the view's records query.
       requestBody:
         required: true
         content:
@@ -1930,7 +1923,7 @@ paths:
       operationId: queryPanoramaViewRecords
       tags: [Views]
       summary: Read a merged page of currently accessible work items
-      description: Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership. The view applies the source filters, then the saved or explicitly requested mapped-column operations before paginating across sources. Column values are keyed by the panorama column ID.
+      description: Rechecks panorama access and project, type, record and field access in each data source. A fixed view restricts results to its current active work item membership. The view applies the source filters, then applicable saved defaults or explicitly requested mapped-column operations before paginating across sources. Saved defaults that cannot be applied in the current read scope are ignored. Column values are keyed by the panorama column ID.
       requestBody:
         required: true
         content:
@@ -1946,7 +1939,7 @@ paths:
                 cursor:
                   type: string
                   maxLength: 4096
-                  description: Continue the same view revision, search and mapped-column operations. View settings and fixed membership changes advance the revision. Changes to the revision, source access, source configuration, or the mapped pagination anchor can invalidate the cursor.
+                  description: Continue the same search and requested operations. Changes to effective settings, accessible sources, visible fixed membership, or the mapped pagination anchor can invalidate the cursor.
                 filter: { $ref: '#/components/schemas/PanoramaQueryFilter' }
                 sortColumnId:
                   $ref: '#/components/schemas/Id'
@@ -1974,7 +1967,7 @@ paths:
       operationId: pinPanoramaWorkloadView
       tags: [Views]
       summary: Pin a saved workload view for the current member
-      description: Pins a readable panorama view with saved workload timeline preferences. Repeating the operation retains the original pinnedAt. This command takes no request body. Invalid path identifiers return invalid_path. A readable view with no saved preferences returns panorama_workload_defaults_unavailable (409).
+      description: Pins a readable panorama view with saved workload timeline preferences the current member can apply. Repeating the operation retains the original pinnedAt. This command takes no request body. Invalid path identifiers return invalid_path. A readable view with missing or inaccessible saved preferences returns panorama_workload_defaults_unavailable (409).
       responses:
         '200':
           description: The current member's shortcut.
@@ -2007,8 +2000,8 @@ paths:
       tags: [Views]
       summary: Publish or withdraw a workload view in its space navigation
       description: |
-        Requires a current administrator of the view's home space. Supply the current view revision and the desired published value. An unchanged publication retains the current revision.
-        A caller's private view returns invalid_view_access (400). Publication of a shared panorama view requires space-wide readability, saved workload timeline preferences, and editing limited to space administrators. An ineligible shared view returns panorama_workload_navigation_ineligible (409). A stale view revision returns stale_panorama_view_revision (409).
+        Requires a current administrator of the view's home space. Supply the current Panorama settings revision from the administrator's view detail and the desired published value. An unchanged publication retains the current revision.
+        A caller's private view returns invalid_view_access (400). Publication of a shared panorama view requires space-wide readability, saved workload timeline preferences the publisher can apply, and editing limited to space administrators. An ineligible shared view returns panorama_workload_navigation_ineligible (409). A stale view revision returns stale_panorama_view_revision (409).
         A change to restricted access, a collaborator grant, or clearing the workload timeline preferences withdraws publication in the same view revision. Personal pins are retained.
       requestBody:
         required: true
@@ -2040,7 +2033,7 @@ paths:
         Node-bound tasks contribute through their outer node when it is in scope. Directly selected ordinary tasks with a pinned node workflow contribute through their internal nodes.
         With includeUnscheduled, eligible incomplete plans and actionable work with a blank plan are returned separately. Blank plans are included for open status-flow work with an overall schedule binding, open ordinary tasks with active assignees, and active tracked manual nodes with current owners.
         With includeNodeTasks, a node item can expand to the readable tasks scheduled for its member in the current workflow instance. Each entry identifies the actual task and its work item revision. Child estimates are split across all effective active assignees before team and member filters are applied. Details do not add items or change totals. The task's work item PATCH operation accepts its own recordId and revision with the full schedule, including the task estimate. Normal write permissions and concurrency checks still apply.
-        Set useViewDefaults to true to run the view's saved workload preferences, with the caller's current authorizations. Send the request's own dateRange and optional search, limit and cursor. The saved mode excludes explicit personnel or display preferences. Manual requests continue to use their own preferences. A missing or unavailable saved preset returns panorama_workload_defaults_unavailable (409).
+        Set useViewDefaults to true to run the view's saved workload preferences, with the caller's current authorizations. Send the request's own dateRange and optional search, limit and cursor. The saved mode excludes explicit personnel or display preferences. Manual requests continue to use their own preferences. A missing or concealed saved preset returns panorama_workload_defaults_unavailable (409).
         onlyScheduledMembers retains members with at least one scheduled item in the full requested window. Other eligible items for those members remain in the result.
         nodeFilters match pinned workflow node IDs separately for each named source, including nodes of a directly selected task with its own workflow. A filtered source contributes matching node rows. Sources without a node filter continue to contribute normally. An inaccessible or unconfigured source returns invalid_panorama_workload_node_filters (400) for manual queries and panorama_workload_defaults_unavailable (409) for saved preferences.
         memberSort orders members by the requested total over the full filtered window before item pagination. When sorting by allocation, missing totals are last. Ties use memberId. Without memberSort, members are ordered by memberId.
@@ -2155,10 +2148,10 @@ paths:
       summary: List saved metric charts in a visible panorama
       description: |
         Includes display settings for available charts. Saved queries are included only when the caller can edit the panorama and the configured query is available.
-        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Charts based on member-only calculations appear unavailable to applications.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every source in the chart's published configuration. Charts based on member-only calculations appear unavailable to applications.
       responses:
         '200':
-          description: Charts and their availability under the caller's current source access.
+          description: Charts and their availability under the caller's current source access. Applications receive only charts whose published projects they can access.
           content:
             application/json:
               schema:
@@ -2238,7 +2231,7 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       summary: Read one saved metric chart from a visible panorama
-      description: Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Charts based on member-only calculations appear unavailable to applications.
+      description: Applications require work_items:read, a space-wide shared panorama, and an active project grant for every source in the chart's published configuration. Charts based on member-only calculations appear unavailable to applications.
       responses:
         '200':
           description: Chart metadata and availability. Available charts include display settings. A panorama editor can also receive the saved query when its fields are currently accessible.
@@ -2344,7 +2337,7 @@ paths:
       summary: Run a saved metric chart under the caller's current permissions
       description: |
         Uses the saved query and accepts no overrides or query parameters. Send no body or an empty JSON object.
-        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Actual work time, contributors, personal plans and workload calculations require a member identity.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every source in the chart's published configuration. Actual work time, contributors, personal plans and workload calculations require a member identity.
         The same bucket, value, candidate parent, object, contributor pair and date range limits apply as for ad hoc metric queries.
         A pivot chart also returns sparse cells grouped by its configured row and column dimensions.
         A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current configuration and remains available.
@@ -2386,7 +2379,7 @@ paths:
       summary: Read the objects contributing to one saved chart bucket
       description: |
         Select the measure, full ordered bucket keys, view revision, and chart revision returned by the saved chart aggregate response. The server uses the saved query and selected measure's filter, and applies the caller's current permissions.
-        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every configured source. Actual work time, contributors, personal plans and workload calculations require a member identity. Application drilldown identifies each source using projectId.
+        Applications require work_items:read, a space-wide shared panorama, and an active project grant for every source in the chart's published configuration. Actual work time, contributors, personal plans and workload calculations require a member identity. Application drilldown identifies each source using projectId.
         Formula drilldown returns each authorized contributing object once, with values for its participating base measures. Contributor drilldown uses one row per qualifying object and member pair with aggregate time and entry count.
         Continue with nextCursor and the same bucket, measure and revisions. An unavailable chart, changed revision, or stale cursor returns HTTP 409. Invalid inputs, invalid cursors, contributions over 4096 bytes, or excessive object scope return HTTP 400.
         A cursor for date-range allocation also depends on the tenant work calendar revision.
@@ -2499,7 +2492,7 @@ paths:
             schema: { $ref: '#/components/schemas/SpaceWorkloadTimelineInput' }
       responses:
         '200':
-          description: Authorized workload timeline for this ad hoc query, with viewRevision set to zero.
+          description: Authorized workload timeline for this ad hoc query.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SpaceWorkloadTimelinePage' }
@@ -2553,7 +2546,7 @@ paths:
               schema: { type: string, const: no-store }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ViewRecycleBinPage' }
+              schema: { $ref: '#/components/schemas/PanoramaViewRecycleBinPage' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -2567,21 +2560,21 @@ paths:
       operationId: restorePanoramaViewFromRecycleBin
       tags: [Views]
       summary: Restore a panorama view from the space recycle bin
-      description: The private view owner or the current space administrator for a shared view can restore it using its current deleted revision. A revision mismatch returns stale_panorama_view_revision (409). The restored view retains its ID and follows current access rules.
+      description: The private view owner or the current space administrator for a shared view can restore it using the revision from their current recycle bin entry. A revision mismatch returns stale_panorama_view_revision (409). The restored view retains its ID and follows current access rules.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ViewRecycleBinRestoreInput' }
+            schema: { $ref: '#/components/schemas/PanoramaViewRecycleBinRestoreInput' }
       responses:
         '200':
-          description: Previous deletion metadata with the restored view revision.
+          description: Restored view projected under the caller's current access, with a settings revision.
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ViewRecycleBinEntry' }
+              schema: { $ref: '#/components/schemas/PanoramaView' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -6052,7 +6045,7 @@ paths:
             application/json:
               schema:
                 allOf:
-                  - $ref: '#/components/schemas/PanoramaMetricResult'
+                  - $ref: '#/components/schemas/ProjectViewMetricResult'
                   - required: [chartRevision]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -6093,7 +6086,7 @@ paths:
           application/json:
             schema:
               allOf:
-                - $ref: '#/components/schemas/PanoramaMetricDrilldownInput'
+                - $ref: '#/components/schemas/ProjectViewMetricDrilldownInput'
                 - required: [chartRevision]
                   not: { required: [query] }
       responses:
@@ -6103,7 +6096,7 @@ paths:
             application/json:
               schema:
                 allOf:
-                  - $ref: '#/components/schemas/PanoramaMetricDrilldownPage'
+                  - $ref: '#/components/schemas/ProjectViewMetricDrilldownPage'
                   - required: [chartRevision]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -6572,7 +6565,7 @@ paths:
       description: |
         Board filters, source conditions and the saved chart query are applied together. Send no body or an empty JSON object.
         Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
-        A chart with an unavailable source cannot be calculated. Available results only include data the caller can read.
+        Available results only include data the caller can read. Member live charts using a panorama apply its readable sources and applicable defaults. Application and snapshot charts use the configuration fixed when the chart was saved.
         A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current configuration and remains available. Otherwise it returns HTTP 409 with metric_chart_snapshot_missing or metric_chart_snapshot_unavailable.
       requestBody:
         required: false
@@ -6609,7 +6602,7 @@ paths:
         Reapplies the board, source, saved query, selected measure and current caller permissions.
         Applications require work_items:read and a current project grant. Only project-wide project boards can be read by applications. Applications must also hold a current grant to every source project. Member-only sources or calculations are unavailable to applications.
         Send the boardRevision, chartRevision and sourceRevision from the aggregate on the first request and again when continuing with nextCursor.
-        A change to the data source definition can return HTTP 409 with code stale_metric_board_source on the first page or any continuation. Run the chart query again to obtain a current sourceRevision.
+        A change to the effective data source can return HTTP 409 with code stale_metric_board_source on the first page or any continuation. Run the chart query again to obtain a current sourceRevision.
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       requestBody:
         required: true
@@ -6742,7 +6735,7 @@ paths:
       tags: [Views]
       summary: Read a retained metric chart snapshot
       description: |
-        The server checks current chart and source access before returning a retained result. When a capture can be listed but its contents cannot be read, the response sets available to false and omits result. Applications need work_items:read and must satisfy the chart owner's access rules. The server also checks their current source project grants before returning the result.
+        The server checks current chart and source access before returning a retained result. When a capture can be listed but its contents cannot be read, the response sets available to false and omits result. Applications need work_items:read and must satisfy the chart owner's access rules. The server also checks their current source project grants before returning the result. Panorama snapshots use the source configuration fixed when the chart was saved and require its captured fixed-view members to remain in the view.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -18381,6 +18374,38 @@ components:
       required: [revision]
       properties:
         revision: { $ref: '#/components/schemas/Revision' }
+    PanoramaRecycleRevision:
+      type: string
+      minLength: 64
+      maxLength: 64
+      pattern: '^[a-f0-9]{64}$'
+      description: Current deleted view revision from this caller's recycle bin.
+    PanoramaViewRecycleBinPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, visibility, revision, deletedAt]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              name: { type: string }
+              visibility: { type: string, enum: [private, shared] }
+              revision: { $ref: '#/components/schemas/PanoramaRecycleRevision' }
+              deletedAt: { type: string, format: date-time }
+              deletedByMemberId: { $ref: '#/components/schemas/Id' }
+        nextCursor: { type: string, maxLength: 512 }
+    PanoramaViewRecycleBinRestoreInput:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { $ref: '#/components/schemas/PanoramaRecycleRevision' }
     SavedView:
       type: object
       required: [id, name, visibility, mode, descending, revision, canEdit, canDelete, canManageAccess]
@@ -19487,7 +19512,7 @@ components:
         visibility: { type: string, enum: [private, shared] }
         scope:
           $ref: '#/components/schemas/PanoramaViewScope'
-          description: Omission on create means condition scope. Omission on update preserves the current scope.
+          description: Omission means condition scope.
         access:
           $ref: '#/components/schemas/PanoramaViewAccessSettings'
           description: Create-only access settings for a shared panorama view. Omission uses space access with empty grant rosters.
@@ -19512,16 +19537,60 @@ components:
               - $ref: '#/components/schemas/PanoramaViewColumn'
               - required: [mappings]
                 not: { required: [operationsKind] }
-        revision: { $ref: '#/components/schemas/Revision' }
-        removeUnavailableSources:
-          type: boolean
-          description: Authorize removal of saved sources and mappings that could not be loaded for editing. Required on an update with unavailable settings.
         defaultOperations:
           $ref: '#/components/schemas/PanoramaViewOperations'
-          description: Saved mapped-column operations for readers. Omission preserves existing defaults on update. An empty object clears them.
+          description: Saved mapped-column operations for readers.
         workloadTimelineDefaults:
           $ref: '#/components/schemas/PanoramaWorkloadTimelineDefaults'
-          description: Saved workload timeline personnel, node filtering and display preferences. Omission preserves existing settings on update. An empty object clears the settings. These preferences are used when a timeline query opts in. A node filter source must be configured and readable when saved, or the write returns invalid_panorama_workload_defaults (400).
+          description: Saved workload timeline personnel, node filtering and display preferences. These preferences are used when a timeline query opts in. A node filter source must be configured and readable when saved, or the write returns invalid_panorama_workload_defaults (400).
+    PanoramaSettingsRevision:
+      type: string
+      minLength: 64
+      maxLength: 64
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque revision of settings visible to this caller.
+    PanoramaViewEditInput:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        sort: { $ref: '#/components/schemas/RecordQuerySort' }
+        sources:
+          type: array
+          maxItems: 200
+          description: Desired visible sources. Omit to retain existing sources.
+          items: { $ref: '#/components/schemas/PanoramaViewSource' }
+        columns:
+          type: array
+          maxItems: 20
+          description: Desired visible columns. Omit to retain existing columns.
+          items:
+            type: object
+            additionalProperties: false
+            anyOf:
+              - required: [id]
+              - required: [name, mappings]
+            properties:
+              id:
+                $ref: '#/components/schemas/Id'
+                description: Existing visible column ID. Omit when adding a column.
+              name: { type: string, minLength: 1, maxLength: 120 }
+              mappings:
+                type: array
+                maxItems: 200
+                description: Visible mappings to retain or replace. Omit to preserve existing mappings.
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [projectId, typeId, fieldId]
+                  properties:
+                    projectId: { $ref: '#/components/schemas/Id' }
+                    typeId: { $ref: '#/components/schemas/Id' }
+                    fieldId: { $ref: '#/components/schemas/Id' }
+        defaultOperations: { $ref: '#/components/schemas/PanoramaViewOperations' }
+        workloadTimelineDefaults: { $ref: '#/components/schemas/PanoramaWorkloadTimelineDefaults' }
     PanoramaView:
       type: object
       required: [id, name, spaceId, visibility, revision, canEdit, canDelete, canManageAccess]
@@ -19545,37 +19614,24 @@ components:
         sort: { $ref: '#/components/schemas/RecordQuerySort' }
         sources:
           type: array
-          maxItems: 200
           items: { $ref: '#/components/schemas/PanoramaViewSource' }
         columns:
           type: array
           items: { $ref: '#/components/schemas/PanoramaViewColumn' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
         canEdit: { type: boolean, description: The caller can save view settings subject to current source permissions. }
         canDelete: { type: boolean, description: The caller can delete this view. }
         canManageAccess: { type: boolean, description: The caller can read and replace the shared view's access settings. }
-        unavailableSources:
-          type: integer
-          minimum: 1
-          description: Number of sources unavailable to the editor. Their settings are omitted.
         defaultOperations:
           $ref: '#/components/schemas/PanoramaViewOperations'
           description: Saved defaults when available under the caller's current access. List summaries omit these settings.
-        defaultOperationsUnavailable:
-          type: boolean
-          readOnly: true
-          description: Indicates unavailable defaults whose settings were omitted. An inherited query returns panorama_view_defaults_unavailable until the reader explicitly bypasses or replaces the defaults.
         workloadTimelineDefaults:
           $ref: '#/components/schemas/PanoramaWorkloadTimelineDefaults'
           description: Saved timeline preferences visible under the caller's current access. List summaries omit the settings.
         hasWorkloadTimelineDefaults:
           type: boolean
           readOnly: true
-          description: Indicates that workload preferences are saved on this view. This marker can be present when settings are omitted.
-        workloadTimelineDefaultsUnavailable:
-          type: boolean
-          readOnly: true
-          description: Indicates that saved workload preferences are currently unavailable to the caller. Unavailable selector identifiers are omitted.
+          description: Indicates that the caller can use the saved workload preferences.
         workloadNavigationPublished:
           type: boolean
           readOnly: true
@@ -19603,7 +19659,7 @@ components:
           properties:
             removeRecords: { minItems: 1 }
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { type: string, pattern: '^[0-9a-f]{64}$' }
         addRecords:
           type: array
           maxItems: 500
@@ -19638,16 +19694,20 @@ components:
         groupGrants:
           $ref: '#/components/schemas/ViewAccessGroupGrants'
           description: Omission preserves the current permission group grants. An empty array clears them.
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { type: string, pattern: '^[0-9a-f]{64}$' }
     PanoramaViewAccessResponse:
       allOf:
         - $ref: '#/components/schemas/PanoramaViewAccessInput'
         - required: [groupGrants]
+    PanoramaReadRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque revision of the effective settings and authorized sources for this read. It is stable across pages of the same query and cannot be used to update settings.
     PanoramaViewPage:
       type: object
       required: [items, viewRevision]
       properties:
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
         nextCursor: { type: string }
         items:
           type: array
@@ -19745,7 +19805,7 @@ components:
       additionalProperties: false
       required: [revision, published]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/PanoramaSettingsRevision' }
         published: { type: boolean }
     PanoramaWorkloadNavigation:
       type: object
@@ -19761,12 +19821,11 @@ components:
     PanoramaWorkloadNavigationView:
       type: object
       additionalProperties: false
-      required: [viewId, spaceId, name, revision]
+      required: [viewId, spaceId, name]
       properties:
         viewId: { $ref: '#/components/schemas/Id' }
         spaceId: { $ref: '#/components/schemas/Id' }
         name: { type: string }
-        revision: { $ref: '#/components/schemas/Revision' }
     PanoramaWorkloadViewPin:
       type: object
       additionalProperties: false
@@ -19937,21 +19996,18 @@ components:
     PanoramaWorkloadTimelinePage:
       allOf:
         - $ref: '#/components/schemas/WorkloadTimelinePage'
-        - properties:
-            viewRevision: { minimum: 1 }
+        - required: [viewRevision]
+          properties:
+            viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
+      unevaluatedProperties: false
     SpaceWorkloadTimelinePage:
       allOf:
         - $ref: '#/components/schemas/WorkloadTimelinePage'
-        - properties:
-            viewRevision:
-              const: 0
-              description: Zero for an ad hoc query without a saved view.
+      unevaluatedProperties: false
     WorkloadTimelinePage:
       type: object
-      additionalProperties: false
-      required: [viewRevision, calendarRevision, dateRange, days, members, items]
+      required: [calendarRevision, dateRange, days, members, items]
       properties:
-        viewRevision: { type: integer, format: int64, minimum: 0 }
         calendarRevision: { type: integer, format: int64, minimum: 0 }
         dateRange: { $ref: '#/components/schemas/PanoramaWorkloadTimelineDateRange' }
         days:
@@ -20290,13 +20346,34 @@ components:
       additionalProperties: false
       required: [viewRevision, buckets]
       properties:
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
         chartRevision:
           $ref: '#/components/schemas/Revision'
           description: Present when running a saved metric chart.
         permissionFiltered:
           type: boolean
           description: True for public snapshots. Live responses report limited row access in the caller-visible source set or an application querying a panorama.
+        buckets:
+          type: array
+          maxItems: 200
+          description: A query without a dimension returns one bucket with a null key.
+          items: { $ref: '#/components/schemas/PanoramaMetricBucket' }
+        pivot:
+          $ref: '#/components/schemas/MetricChartPivotResult'
+          description: Present for saved pivot charts alongside the original query buckets.
+        snapshot: { $ref: '#/components/schemas/MetricChartSnapshotSummary' }
+    ProjectViewMetricResult:
+      type: object
+      additionalProperties: false
+      required: [viewRevision, buckets]
+      properties:
+        viewRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision:
+          $ref: '#/components/schemas/Revision'
+          description: Present when running a saved metric chart.
+        permissionFiltered:
+          type: boolean
+          description: True for public snapshots. Live responses report limited row access in the caller-visible source set or an application querying a project view.
         buckets:
           type: array
           maxItems: 200
@@ -20348,6 +20425,25 @@ components:
           description: Full ordered bucket keys from the aggregate. Wrap a single key in an array, including a null key for an empty mapped value. Supply an empty array for an ungrouped grand total. Text keys are nonempty and at most 4096 bytes each.
           items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
         measureId: { $ref: '#/components/schemas/Id' }
+        viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor:
+          type: string
+          maxLength: 4096
+          description: Opaque continuation cursor from a previous matching drilldown response.
+    ProjectViewMetricDrilldownInput:
+      type: object
+      additionalProperties: false
+      required: [keys, measureId, viewRevision]
+      properties:
+        query: { $ref: '#/components/schemas/PanoramaMetricQueryInput' }
+        keys:
+          type: array
+          maxItems: 4
+          description: Full ordered bucket keys from the aggregate. Wrap a single key in an array, including a null key for an empty mapped value. Supply an empty array for an ungrouped grand total. Text keys are nonempty and at most 4096 bytes each.
+          items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
+        measureId: { $ref: '#/components/schemas/Id' }
         viewRevision: { $ref: '#/components/schemas/Revision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
@@ -20366,11 +20462,26 @@ components:
       additionalProperties: false
       required: [items, viewRevision]
       properties:
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/PanoramaReadRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
           description: Present and true for an application querying a panorama or when the reader has limited row access to a visible source.
+        nextCursor: { type: string, maxLength: 4096 }
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/MetricChartDrilldownItem' }
+    ProjectViewMetricDrilldownPage:
+      type: object
+      additionalProperties: false
+      required: [items, viewRevision]
+      properties:
+        viewRevision: { $ref: '#/components/schemas/Revision' }
+        chartRevision: { $ref: '#/components/schemas/Revision' }
+        permissionFiltered:
+          type: boolean
+          description: Present and true for an application querying a project view or when the reader has limited row access to a visible source.
         nextCursor: { type: string, maxLength: 4096 }
         items:
           type: array

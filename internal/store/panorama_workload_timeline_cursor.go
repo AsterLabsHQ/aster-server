@@ -15,7 +15,7 @@ type panoramaWorkloadTimelineCursor struct {
 }
 
 func encodePanoramaWorkloadTimelineCursor(scope, state string, offset int) (string, error) {
-	raw, err := json.Marshal(panoramaWorkloadTimelineCursor{Version: 1, Scope: scope, State: state, Offset: offset})
+	raw, err := json.Marshal(panoramaWorkloadTimelineCursor{Version: 2, Scope: scope, State: state, Offset: offset})
 	if err != nil {
 		return "", err
 	}
@@ -31,7 +31,7 @@ func decodePanoramaWorkloadTimelineCursor(cursor, scope string) (panoramaWorkloa
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
 	var position panoramaWorkloadTimelineCursor
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Version != 1 || position.Scope != scope ||
+	if err != nil || json.Unmarshal(raw, &position) != nil || position.Version != 2 || position.Scope != scope ||
 		position.Offset < 1 || position.Offset >= maxPanoramaMetricObjects {
 		return panoramaWorkloadTimelineCursor{}, invalidPanoramaWorkloadTimelineCursor()
 	}

@@ -2,13 +2,42 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 )
 
 const panoramaAccessSpace = "space"
+
+// PanoramaViewAccessRevision binds the editable ACL to its administrator and view.
+type PanoramaViewAccessRevision string
+
+func ValidPanoramaViewAccessRevision(revision PanoramaViewAccessRevision) bool {
+	return ValidPanoramaSettingsRevision(PanoramaSettingsRevision(revision))
+}
+
+type PanoramaViewAccessInput struct {
+	ViewAccessSettings
+	Revision PanoramaViewAccessRevision `json:"revision"`
+}
+
+func panoramaViewAccessRevisionFor(actor Principal, view PanoramaView, grants ViewAccessSettings) (PanoramaViewAccessRevision, error) {
+	state, err := json.Marshal(struct {
+		Tenant, Member, View string
+		Grants               ViewAccessSettings
+	}{
+		Tenant: actor.TenantID, Member: actor.MemberID, View: view.ID, Grants: grants,
+	})
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(append([]byte("panorama-access:v1\x00"), state...))
+	return PanoramaViewAccessRevision(hex.EncodeToString(digest[:])), nil
+}
 
 func panoramaViewGrantJoinSQL(memberExpression string) string {
 	return fmt.Sprintf(` LEFT JOIN LATERAL (
@@ -73,83 +102,83 @@ func panoramaViewEditForbidden() error {
 	return &Error{Code: "space_admin_required", Message: "需要空间管理员或全景视图协作者权限", Status: 403}
 }
 
-func (s *Store) PanoramaViewAccess(ctx context.Context, actor Principal, viewID string) (ViewAccessInput, error) {
+func (s *Store) PanoramaViewAccess(ctx context.Context, actor Principal, viewID string) (PanoramaViewAccessInput, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	defer tx.Rollback()
 	view, err := manageablePanoramaView(ctx, tx, actor, viewID, false)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
-	access, err := readPanoramaViewAccess(ctx, tx, actor.TenantID, view)
+	access, err := readPanoramaViewAccess(ctx, tx, actor, view)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	return access, tx.Commit()
 }
 
-func (s *Store) UpdatePanoramaViewAccess(ctx context.Context, actor Principal, viewID string, input ViewAccessInput) (ViewAccessInput, error) {
+func (s *Store) UpdatePanoramaViewAccess(ctx context.Context, actor Principal, viewID string, input PanoramaViewAccessInput) (PanoramaViewAccessInput, error) {
 	if actor.IsApplication() {
-		return ViewAccessInput{}, applicationOperationForbidden()
+		return PanoramaViewAccessInput{}, applicationOperationForbidden()
 	}
-	if !configIdentifier.MatchString(viewID) || input.Revision < 1 {
-		return ViewAccessInput{}, invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
+	if !configIdentifier.MatchString(viewID) || !ValidPanoramaViewAccessRevision(input.Revision) {
+		return PanoramaViewAccessInput{}, invalid("invalid_panorama_view_revision", "请选择有效的全景视图和当前修订号")
 	}
 	settings, err := normalizePanoramaViewAccess(input.ViewAccessSettings)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	defer tx.Rollback()
 	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	view, err := manageablePanoramaView(ctx, tx, actor, viewID, true)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
-	if view.Revision != input.Revision {
-		return ViewAccessInput{}, stalePanoramaViewRevision()
-	}
-	current, err := readPanoramaViewAccess(ctx, tx, actor.TenantID, view)
+	current, err := readPanoramaViewAccess(ctx, tx, actor, view)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
+	}
+	if current.Revision != input.Revision {
+		return PanoramaViewAccessInput{}, stalePanoramaViewRevision()
 	}
 	if settings.GroupGrants == nil {
 		settings.GroupGrants = current.GroupGrants
 	}
 	if err := validateViewAccessLimit(settings); err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	if current.Mode == settings.Mode && slices.Equal(current.Grants, settings.Grants) && slices.Equal(current.GroupGrants, settings.GroupGrants) {
 		return current, tx.Commit()
 	}
 	if err := replacePanoramaViewGrants(ctx, tx, actor.TenantID, view, current.ViewAccessSettings, settings); err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	withdrawNavigation := view.WorkloadNavigationPublished && !panoramaWorkloadNavigationAccessEligible(settings)
 	err = tx.QueryRowContext(ctx, `UPDATE panorama_views SET access_mode=$5,revision=revision+1,
 		settings=CASE WHEN $6::boolean THEN settings-'workloadNavigationPublished' ELSE settings END
-		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) RETURNING revision`,
-		actor.TenantID, view.SpaceID, view.ID, view.Revision, settings.Mode, withdrawNavigation).Scan(&view.Revision)
+		WHERE (tenant_id,space_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NULL RETURNING revision`,
+		actor.TenantID, view.SpaceID, view.ID, view.rowRevision, settings.Mode, withdrawNavigation).Scan(&view.rowRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ViewAccessInput{}, stalePanoramaViewRevision()
+		return PanoramaViewAccessInput{}, stalePanoramaViewRevision()
 	}
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	if err := appendPanoramaViewEvent(ctx, tx, actor, view, "space.panorama_view_updated"); err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	view.AccessMode = settings.Mode
-	access, err := readPanoramaViewAccess(ctx, tx, actor.TenantID, view)
+	access, err := readPanoramaViewAccess(ctx, tx, actor, view)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return PanoramaViewAccessInput{}, err
 	}
 	return access, tx.Commit()
 }
@@ -174,7 +203,16 @@ func manageablePanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	return findPanoramaView(ctx, tx, actor, viewID)
 }
 
-func readPanoramaViewAccess(ctx context.Context, tx *sql.Tx, tenantID string, view PanoramaView) (ViewAccessInput, error) {
+func readPanoramaViewAccess(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView) (PanoramaViewAccessInput, error) {
+	settings, err := loadPanoramaViewAccessSettings(ctx, tx, actor.TenantID, view)
+	if err != nil {
+		return PanoramaViewAccessInput{}, err
+	}
+	revision, err := panoramaViewAccessRevisionFor(actor, view, settings)
+	return PanoramaViewAccessInput{Revision: revision, ViewAccessSettings: settings}, err
+}
+
+func loadPanoramaViewAccessSettings(ctx context.Context, tx *sql.Tx, tenantID string, view PanoramaView) (ViewAccessSettings, error) {
 	members, err := queryRows(ctx, tx, func(row scanner) (ViewAccessGrant, error) {
 		var grant ViewAccessGrant
 		err := row.Scan(&grant.MemberID, &grant.Role)
@@ -182,7 +220,7 @@ func readPanoramaViewAccess(ctx context.Context, tx *sql.Tx, tenantID string, vi
 	}, `SELECT member_id,role FROM panorama_view_member_grants
 		WHERE (tenant_id,view_id)=($1,$2) ORDER BY member_id COLLATE "C"`, tenantID, view.ID)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return ViewAccessSettings{}, err
 	}
 	groups, err := queryRows(ctx, tx, func(row scanner) (ViewAccessGroupGrant, error) {
 		var grant ViewAccessGroupGrant
@@ -191,11 +229,9 @@ func readPanoramaViewAccess(ctx context.Context, tx *sql.Tx, tenantID string, vi
 	}, `SELECT group_id,role FROM panorama_view_group_grants
 		WHERE (tenant_id,view_id)=($1,$2) ORDER BY group_id COLLATE "C"`, tenantID, view.ID)
 	if err != nil {
-		return ViewAccessInput{}, err
+		return ViewAccessSettings{}, err
 	}
-	return ViewAccessInput{Revision: view.Revision, ViewAccessSettings: ViewAccessSettings{
-		Mode: view.AccessMode, Grants: members, GroupGrants: groups,
-	}}, nil
+	return ViewAccessSettings{Mode: view.AccessMode, Grants: members, GroupGrants: groups}, nil
 }
 
 func replacePanoramaViewGrants(ctx context.Context, tx *sql.Tx, tenantID string, view PanoramaView, current, settings ViewAccessSettings) error {
