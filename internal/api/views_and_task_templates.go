@@ -145,6 +145,11 @@ func validateSavedViewJSON(raw []byte, operation savedViewJSONOperation) error {
 			}
 			requiresType = true
 			return validateProjectTreeViewSettingsJSON(value)
+		case strings.EqualFold(name, "schedule"):
+			if name != "schedule" {
+				return errors.New("use the schedule saved view property")
+			}
+			return validateProjectViewScheduleSettingsJSON(value, operation == savedViewTemplate)
 		case strings.EqualFold(name, "recordIds"):
 			if name != "recordIds" || operation != savedViewCreate {
 				return errors.New("recordIds can only seed a new fixed view")

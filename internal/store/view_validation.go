@@ -60,7 +60,7 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 	var lineIDs []string
 	var unresolved []string
 	for _, view := range views {
-		withAssignee = withAssignee || view.AssigneeID != ""
+		withAssignee = withAssignee || view.AssigneeID != "" || len(view.Schedule.assignees()) != 0
 		if view.BusinessLineFilter != nil {
 			lineIDs = append(lineIDs, view.BusinessLineFilter.LineIDs...)
 		}
@@ -208,8 +208,11 @@ func (catalog viewCatalog) validateView(input ViewInput, treeBinding *string) er
 	if err := validateViewFieldCriteria(input, fields); err != nil {
 		return err
 	}
-	if err := catalog.validateCriteriaAudience(input); err != nil || input.Mode != projectViewModeTree {
+	if err := catalog.validateCriteriaAudience(input); err != nil {
 		return err
+	}
+	if input.Mode != projectViewModeTree {
+		return catalog.validateSchedule(input.Schedule, ProjectHierarchyTree{}, fields)
 	}
 	if input.Tree != nil && !validProjectTreeViewSort(input.Tree.RootSort, input.FormulaSort) {
 		return invalid("invalid_tree_view_sort", "根层的常规排序和公式排序只能选择一种")
@@ -225,6 +228,9 @@ func (catalog viewCatalog) validateView(input ViewInput, treeBinding *string) er
 		return err
 	}
 	if err := catalog.validateTreeLevels(tree, input.Tree); err != nil {
+		return err
+	}
+	if err := catalog.validateSchedule(input.Schedule, tree, fields); err != nil {
 		return err
 	}
 	return catalog.validateTreeCriteriaAudience(tree, input)

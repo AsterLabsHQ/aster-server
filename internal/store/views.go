@@ -14,25 +14,26 @@ import (
 )
 
 type ViewInput struct {
-	Name               string                   `json:"name"`
-	Visibility         string                   `json:"visibility"`
-	CriteriaAudience   string                   `json:"criteriaAudience,omitempty"`
-	Scope              string                   `json:"scope,omitempty"`
-	TypeID             string                   `json:"typeId,omitempty"`
-	Mode               string                   `json:"mode"`
-	Search             string                   `json:"search,omitempty"`
-	StatusID           string                   `json:"statusId,omitempty"`
-	Descending         bool                     `json:"descending"`
-	Columns            *[]string                `json:"columns,omitempty"`
-	AssigneeID         string                   `json:"assigneeId,omitempty"`
-	BusinessLineFilter *BusinessLineFilter      `json:"businessLineFilter,omitempty"`
-	Filter             *RecordQueryFilter       `json:"filter,omitempty"`
-	FormulaSort        *RecordFormulaSort       `json:"formulaSort,omitempty"`
-	GroupFieldID       string                   `json:"groupFieldId,omitempty"`
-	Tree               *ProjectTreeViewSettings `json:"tree,omitempty"`
-	Revision           int64                    `json:"revision,omitempty"`
-	RecordIDs          *[]string                `json:"recordIds,omitempty"`
-	Access             *ViewAccessSettings      `json:"access,omitempty"`
+	Name               string                       `json:"name"`
+	Visibility         string                       `json:"visibility"`
+	CriteriaAudience   string                       `json:"criteriaAudience,omitempty"`
+	Scope              string                       `json:"scope,omitempty"`
+	TypeID             string                       `json:"typeId,omitempty"`
+	Mode               string                       `json:"mode"`
+	Search             string                       `json:"search,omitempty"`
+	StatusID           string                       `json:"statusId,omitempty"`
+	Descending         bool                         `json:"descending"`
+	Columns            *[]string                    `json:"columns,omitempty"`
+	AssigneeID         string                       `json:"assigneeId,omitempty"`
+	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
+	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
+	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
+	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
+	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
+	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
+	Revision           int64                        `json:"revision,omitempty"`
+	RecordIDs          *[]string                    `json:"recordIds,omitempty"`
+	Access             *ViewAccessSettings          `json:"access,omitempty"`
 }
 
 type SavedView struct {
@@ -143,6 +144,9 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	}
 	view.treeBinding, err = bindProjectTreeView(catalog.definition, view.ViewInput)
 	if err != nil {
+		return SavedView{}, err
+	}
+	if err := projection.validateSubmittedScheduleColumns(ctx, input, input.Schedule, view.treeBinding); err != nil {
 		return SavedView{}, err
 	}
 	if len(seed) != 0 {
@@ -303,6 +307,13 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 	if err != nil {
 		return SavedView{}, err
 	}
+	submittedSchedule := input.Schedule
+	if err := projection.validateSubmittedScheduleColumns(ctx, input, submittedSchedule, candidate.treeBinding); err != nil {
+		return SavedView{}, err
+	}
+	if err := projection.prepareScheduleUpdate(ctx, item, visible, &input, edit.ReplaceCriteria); err != nil {
+		return SavedView{}, err
+	}
 	validation := input
 	if !fullCriteria {
 		fields, err := projection.readableFields(ctx, item.TypeID)
@@ -316,6 +327,7 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		// Existing fields can become stale after a configuration release.
 		// Unrelated changes must not be rejected based on retained private settings.
 		validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
+		validation.Schedule = submittedSchedule
 		if validation.Tree != nil {
 			settings := *validation.Tree
 			settings.Levels = nil
@@ -489,6 +501,9 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree
 	}
+	if schedule, err := normalizeProjectViewScheduleSettings(item.Schedule, item.Mode); err == nil {
+		item.Schedule = schedule
+	}
 	item.Revision = revision
 	return item, nil
 }
@@ -530,6 +545,10 @@ func normalizeView(input *ViewInput) error {
 		return invalid("invalid_tree_view_settings", "树形设置只能用于条件范围的树形视图")
 	}
 	input.Tree, err = normalizeProjectTreeViewSettings(input.Tree, input.FormulaSort)
+	if err != nil {
+		return err
+	}
+	input.Schedule, err = normalizeProjectViewScheduleSettings(input.Schedule, input.Mode)
 	if err != nil {
 		return err
 	}

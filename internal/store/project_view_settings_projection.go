@@ -28,6 +28,14 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 			return err
 		}
 		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields)
+		if view.Schedule != nil {
+			schedule := *view.Schedule
+			schedule.Columns = projectSavedViewFieldSettings(ViewInput{Columns: schedule.Columns}, fields).Columns
+			if view.CriteriaAudience == projectViewCriteriaAdmins {
+				schedule.NodeFilter = nil
+			}
+			view.Schedule = &schedule
+		}
 	}
 	if view.Mode == projectViewModeTree {
 		if err := projection.projectTreeSettings(ctx, view); err != nil {
@@ -58,6 +66,11 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 			settings.Levels = nil
 			view.Tree = &settings
 		}
+		if view.Schedule != nil && !projection.access.admin {
+			schedule := *view.Schedule
+			schedule.Levels = nil
+			view.Schedule = &schedule
+		}
 		return nil
 	}
 	view.treeRevisionState = view.treeBinding
@@ -66,6 +79,12 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 	}
 	settings := *view.Tree
 	settings.Levels = nil
+	var schedule *ProjectViewScheduleSettings
+	if view.Schedule != nil {
+		clone := *view.Schedule
+		clone.Levels = nil
+		schedule = &clone
+	}
 	for number, layer := range tree.Levels {
 		fields, visible, err := projection.treeLevelFields(ctx, layer.TypeID)
 		if err != nil {
@@ -81,8 +100,16 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 		if override.Filter != nil || override.FormulaSort != nil || override.Columns != nil || override.Sort != "" {
 			settings.Levels = append(settings.Levels, override)
 		}
+		if schedule != nil {
+			level := number + 2
+			if columns := view.Schedule.columns(level); columns != nil {
+				visible := projectSavedViewFieldSettings(ViewInput{Columns: columns}, fields).Columns
+				schedule.Levels = append(schedule.Levels, ProjectViewScheduleLevel{Level: level, Columns: visible})
+			}
+		}
 	}
 	view.Tree = &settings
+	view.Schedule = schedule
 	return nil
 }
 

@@ -116,18 +116,9 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 	view.SourceID, view.Name = id, name
 	view.TypeID = rewrite(projectDefinitionType, view.TypeID)
 	view.Tree = rewriteProjectTreeViewSettings(view.Tree, rewrite)
+	view.Schedule = rewriteProjectViewScheduleSettings(view.Schedule, rewrite)
 	view.GroupFieldID = rewrite(projectDefinitionField, view.GroupFieldID)
-	if view.Columns != nil {
-		columns := slices.Clone(*view.Columns)
-		for i, column := range columns {
-			switch column {
-			case "__status", "__assignees", "__schedule", "__type":
-			default:
-				columns[i] = rewrite(projectDefinitionField, column)
-			}
-		}
-		view.Columns = &columns
-	}
+	view.Columns = rewriteProjectViewColumns(view.Columns, rewrite)
 	view.Filter = cloneRecordFilter(view.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort

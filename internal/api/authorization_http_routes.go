@@ -367,6 +367,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		memberOrInstallation(http.MethodGet, "/open/v1/projects/{projectId}/records", svc.listRecords, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/records:query", svc.queryRecords, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree", svc.queryProjectViewTree, workItemsRead),
+		memberOrInstallation(http.MethodPost, "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule", svc.queryProjectViewSchedule, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/records:query", svc.queryRecordsAcrossProjects, workItemsRead),
 		memberOrInstallation(http.MethodPost, "/open/v1/search", svc.globalSearch, workItemsRead, projectsRead),
 		memberOrInstallation(http.MethodGet, "/open/v1/search:suggest", svc.suggestSearch, workItemsRead, projectsRead),

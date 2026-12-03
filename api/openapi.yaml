@@ -5788,6 +5788,47 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/records:query-schedule:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: queryProjectViewSchedule
+      tags: [Records]
+      summary: Query an authorized saved work item schedule
+      description: |
+        Read a schedule-enabled saved list or tree view for an inclusive date window of up to 366 calendar days.
+        Tree sibling paging uses the same parent coordinates as query-tree. A list view pages rows without child expansion.
+        Continuation cursors are bound to the selected date window.
+        Bars preserve the actual dates and may carry only one endpoint. A work item date bar overlays its existing row.
+        Up to 2000 rows and additional node, task, and peer activities are displayed together. Dependency endpoints always refer to returned bars.
+        Directly connected readable activities in other projects may appear in peerBars without becoming rows of the selected view.
+        Member and application visibility applies to each row, field, activity, and dependency endpoint. Member sessions must send their CSRF header.
+        Use the existing work item field update or plan schedule scope, preview, apply, and undo operations for edits.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordScheduleQuery' }
+      responses:
+        '200':
+          description: Authorized schedule rows, bars, and dependency endpoints.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordSchedulePage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/views/{viewId}/fixed-membership:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -15921,6 +15962,7 @@ components:
               completion: { enum: [any, all] }
             not: { required: [resourceId] }
       properties:
+        scheduleRequired: { type: boolean, default: false, description: Display and filter flag pinned to the workflow version. }
         planDeliverables: { $ref: '#/components/schemas/ProjectWorkflowNodePlanDeliverables' }
         issues: { $ref: '#/components/schemas/ProjectNodeReviewIssues' }
         trimRoleIds:
@@ -17909,6 +17951,11 @@ components:
           else:
             properties:
               tree: false
+        - if: { properties: { mode: { enum: [board, metrics] } }, required: [mode] }
+          then: { properties: { schedule: false } }
+        - if: { properties: { mode: { const: list } }, required: [mode] }
+          then: { properties: { schedule: { properties: { levels: { maxItems: 0 } } } } }
+        - properties: { schedule: { properties: { nodeFilter: { properties: { assigneeIds: false } } } } }
       properties:
         sourceId:
           $ref: '#/components/schemas/Id'
@@ -17923,6 +17970,7 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         mode: { type: string, enum: [list, board, metrics, tree] }
         tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
+        schedule: { $ref: '#/components/schemas/ProjectViewScheduleSettings' }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean, description: Fallback title ordering in the absence of formula or explicit query ordering. }
@@ -18714,6 +18762,10 @@ components:
           else:
             properties:
               tree: false
+        - if: { properties: { mode: { enum: [board, metrics] } }, required: [mode] }
+          then: { properties: { schedule: false } }
+        - if: { properties: { mode: { const: list } }, required: [mode] }
+          then: { properties: { schedule: { properties: { levels: { maxItems: 0 } } } } }
       properties:
         name: { type: string, minLength: 1 }
         visibility: { type: string, enum: [private, shared] }
@@ -18728,6 +18780,7 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         mode: { type: string, enum: [list, board, metrics, tree] }
         tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
+        schedule: { $ref: '#/components/schemas/ProjectViewScheduleSettings' }
         search: { type: string }
         statusId:
           $ref: '#/components/schemas/Id'
@@ -18856,6 +18909,7 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         mode: { type: string, enum: [list, board, metrics, tree] }
         tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
+        schedule: { $ref: '#/components/schemas/ProjectViewScheduleSettings' }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean }
@@ -22372,12 +22426,66 @@ components:
           maxItems: 84
           uniqueItems: true
           items: { $ref: '#/components/schemas/Id' }
+    ProjectViewScheduleSettings:
+      type: object
+      additionalProperties: false
+      description: Enables the schedule projection for a saved list or tree view. Omission on a replaceCriteria update removes it.
+      properties:
+        columns:
+          type: array
+          maxItems: 84
+          uniqueItems: true
+          description: Schedule-specific display columns. Omission uses the default eligible columns and an empty array displays title only.
+          items: { $ref: '#/components/schemas/Id' }
+        levels:
+          type: array
+          maxItems: 9
+          description: Schedule display columns for unique levels within the configured tree. List views have no level overrides.
+          items: { $ref: '#/components/schemas/ProjectViewScheduleLevel' }
+        nodeFilter: { $ref: '#/components/schemas/ProjectViewScheduleNodeFilter' }
+        showTasks: { type: boolean, default: false }
+        showDependencies: { type: boolean, default: false }
+    ProjectViewScheduleLevel:
+      type: object
+      additionalProperties: false
+      required: [level, columns]
+      properties:
+        level: { type: integer, minimum: 2, maximum: 10 }
+        columns:
+          type: array
+          maxItems: 84
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    ProjectViewScheduleNodeFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        scheduleRequired: { type: boolean }
+        name: { type: string, maxLength: 120, description: Substring of the readable node name. }
+        statuses:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, enum: [inactive, waiting, active, completed, skipped] }
+        assigneeIds:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          description: Current project member IDs. This filter cannot be included in a project template.
+          items: { $ref: '#/components/schemas/Id' }
+        scheduled:
+          type: boolean
+          description: True selects nodes with at least one actual date. False selects undated nodes including nodes without a stored schedule. Omission includes in-window dates and explicit undated schedules.
     RecordTreeSort:
       type: string
       enum: [created_asc, created_desc, title_asc, title_desc]
     RecordTreeQuery:
       type: object
-      additionalProperties: false
+      allOf:
+        - $ref: '#/components/schemas/RecordTreeQueryFields'
+      unevaluatedProperties: false
+    RecordTreeQueryFields:
+      type: object
       dependentRequired:
         parentId: [parentLevel]
         parentLevel: [parentId]
@@ -22390,7 +22498,11 @@ components:
         search: { type: string, maxLength: 200, description: Additional search applied to the readable fields of every level. }
     RecordTreePage:
       type: object
-      additionalProperties: false
+      allOf:
+        - $ref: '#/components/schemas/RecordTreePageFields'
+      unevaluatedProperties: false
+    RecordTreePageFields:
+      type: object
       required: [rows, truncated, configRevision, viewRevision]
       properties:
         rows:
@@ -22401,6 +22513,89 @@ components:
         truncated: { type: boolean, description: True when the expansion cannot return all requested rows. }
         configRevision: { $ref: '#/components/schemas/Revision' }
         viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
+    RecordScheduleQuery:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/RecordTreeQueryFields'
+      unevaluatedProperties: false
+      required: [startDate, endDate]
+      properties:
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date, description: Inclusive end date within 366 calendar days of startDate. }
+    RecordSchedulePage:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/RecordTreePageFields'
+      unevaluatedProperties: false
+      required: [bars, peerBars, dependencies, criticalPaths]
+      properties:
+        bars:
+          type: array
+          maxItems: 2000
+          items: { $ref: '#/components/schemas/RecordScheduleBar' }
+        peerBars:
+          type: array
+          maxItems: 2000
+          description: Readable in-window bars directly connected to this page. Each peer activity counts toward the overall limit of 2000 displayed rows and activities.
+          items: { $ref: '#/components/schemas/RecordScheduleBar' }
+        dependencies:
+          type: array
+          items: { $ref: '#/components/schemas/RecordScheduleDependency' }
+        criticalPaths:
+          type: array
+          maxItems: 2000
+          items: { $ref: '#/components/schemas/RecordScheduleCriticalPath' }
+    RecordScheduleBar:
+      type: object
+      additionalProperties: false
+      required: [projectId, recordId, kind, title, scheduled, scheduleRequired]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        recordId: { $ref: '#/components/schemas/WorkItemId' }
+        planRootId: { $ref: '#/components/schemas/WorkItemId' }
+        activityId: { $ref: '#/components/schemas/PlanActivityId' }
+        kind: { type: string, enum: [work_item, node, task] }
+        nodeId: { $ref: '#/components/schemas/Id' }
+        parentId: { $ref: '#/components/schemas/WorkItemId' }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/Id' }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
+        scheduled: { type: boolean, description: At least one actual date is available. }
+        scheduleRequired: { type: boolean, description: For nodes, the pinned workflow's schedule display flag. }
+        isMilestone: { type: boolean }
+        assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        dateRangeFieldId: { $ref: '#/components/schemas/Id' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
+        criticalPath: { $ref: '#/components/schemas/RecordPlanRowCriticalPath' }
+    RecordScheduleEndpoint:
+      type: object
+      additionalProperties: false
+      required: [projectId, planRootId, activityId]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        planRootId: { $ref: '#/components/schemas/WorkItemId' }
+        activityId: { $ref: '#/components/schemas/PlanActivityId' }
+    RecordScheduleDependency:
+      type: object
+      additionalProperties: false
+      required: [predecessor, target, kind, source]
+      properties:
+        predecessor: { $ref: '#/components/schemas/RecordScheduleEndpoint' }
+        target: { $ref: '#/components/schemas/RecordScheduleEndpoint' }
+        kind: { type: string, enum: [finish_to_start, finish_to_finish, start_to_finish] }
+        source: { type: string, enum: [dependency, date_rule] }
+        offsetWorkdays: { $ref: '#/components/schemas/PlanRuleWorkdayOffset' }
+        scheduleLinked: { type: boolean }
+    RecordScheduleCriticalPath:
+      type: object
+      additionalProperties: false
+      required: [projectId, planRootId, partial]
+      properties:
+        projectId: { $ref: '#/components/schemas/Id' }
+        planRootId: { $ref: '#/components/schemas/WorkItemId' }
+        partial: { type: boolean, description: The caller has limited access to the visible plan graph or its calculation was truncated. }
     RecordTreeRow:
       type: object
       additionalProperties: false

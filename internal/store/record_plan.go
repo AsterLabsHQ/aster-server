@@ -410,11 +410,20 @@ func projectRecordPlanTaskEditAccess(ctx context.Context, access recordAccess, r
 }
 
 func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID string) ([]RecordPlanRow, bool, error) {
+	rows, err := queryRows(ctx, access.tx, scanRecordPlanRow, recordPlanRowsSQL("$3"), access.actor.TenantID, access.projectID, rootID,
+		access.memberID(), access.admin, maxRecordPlanDescendants+2)
+	if err != nil {
+		return nil, false, err
+	}
+	return rows, len(rows) > maxRecordPlanDescendants+1, nil
+}
+
+func recordPlanRowsSQL(root string) string {
 	// Limit the recursive walk itself. Only matched active children enter the
 	// next frontier, so a hidden owner also keeps its subtree out of the plan.
-	rows, err := queryRows(ctx, access.tx, scanRecordPlanRow, `WITH RECURSIVE plan_tree(id, parent_id) AS (
+	return `WITH RECURSIVE plan_tree(id, parent_id) AS (
 		SELECT r.id, NULL::uuid
-		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)
+		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,` + root + `)
 		UNION ALL
 		SELECT child.id, parent.id
 		FROM plan_tree parent
@@ -422,7 +431,7 @@ func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID strin
 			SELECT r.id
 			FROM tasks t JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
 			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,parent.id)
-				AND r.id <> $3 AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive)+`
+				AND r.id <> ` + root + ` AND ` + recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive) + `
 			ORDER BY t.id
 			LIMIT $6
 		) child
@@ -446,23 +455,22 @@ func selectRecordPlanRows(ctx context.Context, access recordAccess, rootID strin
 	LEFT JOIN LATERAL (
 		SELECT status_definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id'=r.status LIMIT 1
-	) status ON true`, access.actor.TenantID, access.projectID, rootID, access.memberID(), access.admin,
-		maxRecordPlanDescendants+2)
-	if err != nil {
-		return nil, false, err
-	}
-	return rows, len(rows) > maxRecordPlanDescendants+1, nil
+	) status ON true`
 }
 
 func scanRecordPlanRow(row scanner) (RecordPlanRow, error) {
+	return scanRecordPlanRowWithPrefix(row)
+}
+
+func scanRecordPlanRowWithPrefix(row scanner, prefix ...any) (RecordPlanRow, error) {
 	var result RecordPlanRow
 	var ownerID sql.NullString
 	var task bool
 	var schedule Schedule
 	var minutes, baseDuration sql.NullInt32
 	var assignees, predecessors []byte
-	err := row.Scan(&result.RecordID, &result.RecordRevision, &ownerID, &task, &result.Title, &result.Status, &result.StatusName, &result.StatusCategory,
-		&schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)
+	err := row.Scan(append(prefix, &result.RecordID, &result.RecordRevision, &ownerID, &task, &result.Title, &result.Status, &result.StatusName,
+		&result.StatusCategory, &schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)...)
 	if err != nil {
 		return RecordPlanRow{}, err
 	}
@@ -501,17 +509,8 @@ func projectRecordPlanActivities(ctx context.Context, access recordAccess, root 
 	if err != nil {
 		return nil, nil, err
 	}
-	rootKey := recordPlanRowID(root.ID)
-	var activities []RecordPlanRow
-	for _, milestone := range settings.Milestones {
-		activities = append(activities, RecordPlanRow{
-			ID: "milestone:" + root.ID + ":" + milestone.ID, ParentID: rootKey, RecordID: root.ID,
-			MilestoneID: milestone.ID, Kind: "milestone", Title: milestone.Title,
-			Schedule: &Schedule{StartDate: milestone.Date, DueDate: milestone.Date},
-		})
-	}
 	if flow == nil || flow.NodeFlow == nil {
-		return activities, flow, nil
+		return assembleRecordPlanActivities(root, settings, flow, recordNodeState{}, nil, nil), flow, nil
 	}
 	state, err := loadRecordNodeState(ctx, access.tx, access.actor.TenantID, access.projectID, root.ID, flow.NodeFlow.Nodes)
 	if err != nil {
@@ -536,6 +535,24 @@ func projectRecordPlanActivities(ctx context.Context, access recordAccess, root 
 				return nil, nil, err
 			}
 		}
+	}
+	return assembleRecordPlanActivities(root, settings, flow, state, explicitAssignees, editors), flow, nil
+}
+
+func assembleRecordPlanActivities(root Record, settings RecordPlanSettings, flow *recordFlowSnapshot,
+	state recordNodeState, explicitAssignees map[string][]string, editors []string,
+) []RecordPlanRow {
+	rootKey := recordPlanRowID(root.ID)
+	var activities []RecordPlanRow
+	for _, milestone := range settings.Milestones {
+		activities = append(activities, RecordPlanRow{
+			ID: "milestone:" + root.ID + ":" + milestone.ID, ParentID: rootKey, RecordID: root.ID,
+			MilestoneID: milestone.ID, Kind: "milestone", Title: milestone.Title,
+			Schedule: &Schedule{StartDate: milestone.Date, DueDate: milestone.Date},
+		})
+	}
+	if flow == nil || flow.NodeFlow == nil {
+		return activities
 	}
 	attempts := state.currentAttempts()
 	waiting := recordNodeWaitingForStart(*flow, state, attempts)
@@ -579,7 +596,7 @@ func projectRecordPlanActivities(ctx context.Context, access recordAccess, root 
 		row.PredecessorIDs = slices.Compact(predecessors[node.ID])
 		activities = append(activities, row)
 	}
-	return activities, flow, nil
+	return activities
 }
 
 func orderRecordPlanRows(rootID string, records, extras []RecordPlanRow) []RecordPlanRow {

@@ -53,11 +53,18 @@ func recordTreeResponse(page store.RecordTreePage) recordTreePageResponse {
 }
 
 func validateRecordTreeQueryJSON(raw []byte) error {
+	return validateRecordTreeQueryOptions(raw, nil)
+}
+
+func validateRecordTreeQueryOptions(raw []byte, extra func(string, json.RawMessage) (bool, error)) error {
 	var parent, level bool
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		parent = parent || name == "parentId"
 		level = level || name == "parentLevel"
 		known, err := validateRecordTreeQueryProperty(name, value)
+		if !known && extra != nil {
+			known, err = extra(name, value)
+		}
 		if !known {
 			return errors.New("unknown tree query property")
 		}

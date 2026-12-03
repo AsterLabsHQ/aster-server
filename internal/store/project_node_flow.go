@@ -39,6 +39,7 @@ type ProjectWorkflowNode struct {
 	TimeTrackingDisabled       bool                     `json:"timeTrackingDisabled,omitempty"`
 	RequireActualWorkTime      bool                     `json:"requireActualWorkTime,omitempty"`
 	TrackUnscheduled           bool                     `json:"trackUnscheduled,omitempty"`
+	ScheduleRequired           bool                     `json:"scheduleRequired,omitempty"`
 	AssigneeMode               string                   `json:"assigneeMode,omitempty"`
 	AssigneeDefaults           *NodeAssigneeDefaults    `json:"assigneeDefaults,omitempty"`
 	PlanDeliverables           *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`

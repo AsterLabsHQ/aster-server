@@ -10,6 +10,11 @@ import (
 
 const recordNodeAssigneesChangedEvent = "work_item.node_assignees_changed"
 const maxRecordNodeAssignees = 50
+const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
+
+func eligibleRecordNodeEditorSQL() string {
+	return activeRecordNodeEditorSQL + ` AND ` + recordVisibilitySQL("r", "pm.member_id", "pm.role='admin'")
+}
 
 type SetRecordNodeAssigneesInput struct {
 	Revision  RecordNodeRevision `json:"revision"`
@@ -50,7 +55,7 @@ func recordNodeProjectEditors(ctx context.Context, tx *sql.Tx, tenantID, project
 	}, `SELECT pm.member_id FROM project_members pm
 		JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
 		WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($3::text[] IS NULL OR pm.member_id=ANY($3))
-		AND pm.role IN ('admin','editor') AND m.disabled_at IS NULL`, tenantID, projectID, memberIDs)
+		AND `+activeRecordNodeEditorSQL, tenantID, projectID, memberIDs)
 }
 
 func recordNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, memberIDs []string) ([]string, error) {
@@ -62,8 +67,7 @@ func recordNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tenantID, proj
 		JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(pm.tenant_id,pm.project_id,$3)
 		WHERE (pm.tenant_id,pm.project_id)=($1,$2) AND ($4::text[] IS NULL OR pm.member_id=ANY($4))
-		AND pm.role IN ('admin','editor') AND m.disabled_at IS NULL AND `+
-		recordVisibilitySQL("r", "pm.member_id", "pm.role='admin'"), tenantID, projectID, recordID, memberIDs)
+		AND `+eligibleRecordNodeEditorSQL(), tenantID, projectID, recordID, memberIDs)
 }
 
 func resolveRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,

@@ -69,6 +69,9 @@ func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error
 	if input.AssigneeID != "" {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能筛选项目中的具体执行人员")
 	}
+	if len(input.Schedule.assignees()) != 0 {
+		return invalid("invalid_template_shared_view", "可复用模板视图不能筛选项目中的具体节点负责人")
+	}
 	if err := templateViewBusinessLineFilter(input.BusinessLineFilter); err != nil {
 		return err
 	}
@@ -131,6 +134,9 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 		if tree, err := normalizeProjectTreeViewSettings(views[i].Tree, views[i].FormulaSort); err == nil {
 			views[i].Tree = tree
 		}
+		if schedule, err := normalizeProjectViewScheduleSettings(views[i].Schedule, views[i].Mode); err == nil {
+			views[i].Schedule = schedule
+		}
 		if views[i].Filter == nil {
 			continue
 		}
@@ -148,7 +154,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // its preview cannot be mistaken for a wider, unfiltered view.
 func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
-		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || view.Mode == projectViewModeTree
+		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || view.Mode == projectViewModeTree || view.Schedule != nil
 	}) {
 		return views
 	}
@@ -187,11 +193,19 @@ func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, 
 		}
 		return columns == nil || !slices.ContainsFunc(*columns, func(id string) bool { return !projectViewSystemColumn(id) && !canRead(id) })
 	}
+	if input.Schedule != nil && !visible(input.TypeID, ViewInput{}, input.Schedule.Columns) {
+		return false
+	}
 	if input.Mode != projectViewModeTree {
 		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort}, nil)
 	}
 	tree, _, err := projectTreeViewDefinition(definition, input)
 	if err != nil || !visible(input.TypeID, input, input.Columns) {
+		return false
+	}
+	if input.Schedule != nil && slices.ContainsFunc(input.Schedule.Levels, func(level ProjectViewScheduleLevel) bool {
+		return !visible(projectTreeLevelType(tree, level.Level), ViewInput{}, level.Columns)
+	}) {
 		return false
 	}
 	return !slices.ContainsFunc(input.Tree.Levels, func(level ProjectTreeViewLevel) bool {

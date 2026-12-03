@@ -172,15 +172,7 @@ func rewriteProjectTreeViewSettings(settings *ProjectTreeViewSettings, rewrite f
 			sort.FieldID = rewriteField(sort.FieldID)
 			level.FormulaSort = &sort
 		}
-		if level.Columns != nil {
-			columns := slices.Clone(*level.Columns)
-			for j, field := range columns {
-				if !projectViewSystemColumn(field) {
-					columns[j] = rewriteField(field)
-				}
-			}
-			level.Columns = &columns
-		}
+		level.Columns = rewriteProjectViewColumns(level.Columns, rewrite)
 	}
 	return &result
 }
