@@ -114,7 +114,7 @@ func validateTemplateImportJSON(raw []byte, commit bool) error {
 			}
 			unkeyed := false
 			switch rename.Kind {
-			case "relation", "rollup", "module", "sharedView", "taskTemplate", "automationTemplate":
+			case "relation", "hierarchyTree", "rollup", "module", "sharedView", "taskTemplate", "automationTemplate":
 				unkeyed = true
 			case "reviewElement":
 				if rename.TargetKey == nil {

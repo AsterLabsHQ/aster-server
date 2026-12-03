@@ -78,6 +78,8 @@ func diffProjectDefinitions(previous, proposed ProjectDefinition) ([]ProjectDefi
 			kind = "review_element"
 		case projectDefinitionAggregateField:
 			kind = "aggregate_field"
+		case projectDefinitionHierarchyTree:
+			kind = "hierarchy_tree"
 		}
 		changes = append(changes, ProjectDefinitionPublishChange{Kind: kind, ID: component.Ref.ID, Name: component.Name, Action: action})
 	}
@@ -139,6 +141,8 @@ func collectProjectDefinitionImpact(catalog map[ProjectTemplateImportReference]p
 			if changed[ref] {
 				types[value.SourceTypeID], types[value.TargetTypeID] = true, true
 			}
+		case ProjectHierarchyTree:
+			types[value.RootTypeID] = true
 		case ProjectRollup:
 			types[value.SourceTypeID] = true
 		case ProjectTaskResource:

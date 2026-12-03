@@ -15,6 +15,7 @@ type ProjectDefinition struct {
 	Fields          []ProjectField                   `json:"fields"`
 	Roles           []ProjectRoleDefinition          `json:"roles"`
 	Relations       []Relation                       `json:"relations"`
+	HierarchyTrees  []ProjectHierarchyTree           `json:"hierarchyTrees,omitempty"`
 	Workflows       []ProjectWorkflow                `json:"workflows"`
 	Forms           []ProjectForm                    `json:"forms"`
 	Rollups         []ProjectRollup                  `json:"rollups,omitempty"`
@@ -311,7 +312,10 @@ func normalizeProjectDefinition(config *ProjectDefinition) error {
 	if err := validateProjectAggregateReferences(config.Forms, projectAggregateFieldsByID(config.AggregateFields)); err != nil {
 		return err
 	}
-	return normalizeProjectRollups(config.Rollups)
+	if err := normalizeProjectRollups(config.Rollups); err != nil {
+		return err
+	}
+	return normalizeProjectHierarchyTrees(config.HierarchyTrees)
 }
 
 func registerProjectDefinition(seen map[string]bool, id, key string, name *string) bool {

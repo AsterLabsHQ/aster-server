@@ -464,6 +464,9 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 			return
 		}
 	}
+	if visitProjectHierarchyTreeIssues(config.HierarchyTrees, types, relations, visit) {
+		return
+	}
 	for _, rollup := range config.Rollups {
 		if err := validateProjectRollup(rollup, types, fields, boundFields, relations); err != nil &&
 			visit(err, TemplatePublicationLocation{Section: "rollups", ID: rollup.ID, Name: rollup.Name}) {

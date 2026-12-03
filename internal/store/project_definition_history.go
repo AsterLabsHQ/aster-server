@@ -204,6 +204,8 @@ func compareProjectDefinitionHistory(previous, next ProjectDefinition) ([]Projec
 			ref.Kind = projectDefinitionReviewElement
 		case "aggregate_field":
 			ref.Kind = projectDefinitionAggregateField
+		case "hierarchy_tree":
+			ref.Kind = projectDefinitionHierarchyTree
 		}
 		item := ProjectDefinitionReleaseChange{ProjectDefinitionPublishChange: change}
 		var err error

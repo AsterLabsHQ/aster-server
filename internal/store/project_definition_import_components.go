@@ -9,6 +9,7 @@ const (
 	projectDefinitionWorkflow       = "workflow"
 	projectDefinitionForm           = "form"
 	projectDefinitionRelation       = "relation"
+	projectDefinitionHierarchyTree  = "hierarchyTree"
 	projectDefinitionRollup         = "rollup"
 	projectDefinitionAggregateField = "aggregateField"
 	projectDefinitionNodeResource   = "nodeResource"
@@ -32,7 +33,7 @@ type projectImportComponent struct {
 func projectImportComponents(config ProjectDefinition) []projectImportComponent {
 	result := make([]projectImportComponent, 0, len(config.Types)+len(config.Fields)+len(config.Roles)+
 		len(config.Workflows)+len(config.Forms)+len(config.Relations)+len(config.Rollups)+len(config.AggregateFields)+
-		len(config.NodeResources)+len(config.TaskResources)+len(config.ReviewElements))
+		len(config.NodeResources)+len(config.TaskResources)+len(config.ReviewElements)+len(config.HierarchyTrees))
 	record := func(kind, id, key, name string, definition any) {
 		component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: kind, ID: id}, Definition: definition}
 		result = append(result, rewriteProjectImportComponent(component, nil, key, name))
@@ -54,6 +55,9 @@ func projectImportComponents(config ProjectDefinition) []projectImportComponent 
 	}
 	for _, relation := range config.Relations {
 		record(projectDefinitionRelation, relation.ID, "", relation.Name, relation)
+	}
+	for _, tree := range config.HierarchyTrees {
+		record(projectDefinitionHierarchyTree, tree.ID, "", tree.Name, tree)
 	}
 	for _, rollup := range config.Rollups {
 		record(projectDefinitionRollup, rollup.ID, "", rollup.Name, rollup)
@@ -325,6 +329,16 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 			value.TargetMax = &limit
 		}
 		return value
+	case ProjectHierarchyTree:
+		value.ID, value.Name = id, name
+		value.RootTypeID = rewrite(projectDefinitionType, value.RootTypeID)
+		value.Levels = slices.Clone(value.Levels)
+		for i := range value.Levels {
+			level := &value.Levels[i]
+			level.TypeID = rewrite(projectDefinitionType, level.TypeID)
+			level.RelationID = rewrite(projectDefinitionRelation, level.RelationID)
+		}
+		return value
 	case ProjectRollup:
 		value.ID, value.Name = id, name
 		value.SourceTypeID = rewrite(projectDefinitionType, value.SourceTypeID)
@@ -455,6 +469,8 @@ func appendProjectImportComponent(config *ProjectDefinition, component projectIm
 		config.Forms = append(config.Forms, value)
 	case Relation:
 		config.Relations = append(config.Relations, value)
+	case ProjectHierarchyTree:
+		config.HierarchyTrees = append(config.HierarchyTrees, value)
 	case ProjectRollup:
 		config.Rollups = append(config.Rollups, value)
 	case ProjectAggregateField:

@@ -72,6 +72,18 @@ func projectRuntimeDefinition(definition *ProjectDefinition, types []Type) *Proj
 	config.Relations = filterReleaseItems(config.Relations, func(relation Relation) bool {
 		return visibleTypes[relation.SourceTypeID].ID != "" && visibleTypes[relation.TargetTypeID].ID != ""
 	})
+	if len(config.HierarchyTrees) > 0 {
+		visibleRelations := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
+		config.HierarchyTrees = filterReleaseItems(config.HierarchyTrees, func(tree ProjectHierarchyTree) bool {
+			if visibleTypes[tree.RootTypeID].ID == "" {
+				return false
+			}
+			return !slices.ContainsFunc(tree.Levels, func(level ProjectHierarchyTreeLevel) bool {
+				return visibleTypes[level.TypeID].ID == "" ||
+					(level.RelationID != "" && !visibleRelations[level.RelationID].Hierarchy)
+			})
+		})
+	}
 	if len(config.Rollups) > 0 {
 		typesByID := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 		relationsByID := indexBy(config.Relations, func(relation Relation) string { return relation.ID })

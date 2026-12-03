@@ -33,7 +33,7 @@ type templateUpgradeMerger struct {
 }
 
 var templateUpgradeDefinitionLists = []string{
-	"types", "fields", "roles", "relations", "workflows", "forms", "rollups", "aggregateFields", "nodeResources", "taskResources", "reviewElements",
+	"types", "fields", "roles", "relations", "hierarchyTrees", "workflows", "forms", "rollups", "aggregateFields", "nodeResources", "taskResources", "reviewElements",
 }
 
 var templateUpgradeContentLists = []string{"modules", "taskTemplates", "sharedViews", "automationTemplates", "recordNumberSeries"}
