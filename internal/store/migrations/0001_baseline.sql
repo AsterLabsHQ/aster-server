@@ -6050,7 +6050,7 @@ CREATE TABLE work_item_type_reuse_components (
     tenant_id text NOT NULL,
     target_project_id text NOT NULL,
     reuse_id uuid NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('type','field','role','workflow','form','relation','rollup','aggregateField','nodeResource','taskResource','reviewElement')),
+    kind text NOT NULL CHECK (kind IN ('type','field','role','workflow','form','relation','hierarchyTree','rollup','aggregateField','nodeResource','taskResource','reviewElement')),
     source_id text NOT NULL,
     local_id text NOT NULL,
     local_key text NOT NULL,

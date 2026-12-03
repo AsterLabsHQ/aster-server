@@ -350,10 +350,26 @@ func (preview *ProjectTemplateRelease) filterGroupRestrictedTypes(groups []strin
 		}
 		config.RecordNumberSeries = visibleSeries
 	}
-	preview.SharedViews = filterReleaseItems(preview.SharedViews, func(view ProjectTemplateSharedView) bool {
-		return view.TypeID == "" || types[view.TypeID].ID != ""
-	})
 	if preview.Definition != nil {
 		preview.Definition = projectRuntimeDefinition(preview.Definition, config.Types)
+	}
+	hiddenTrees := make(map[string]bool)
+	preview.SharedViews = filterReleaseItems(preview.SharedViews, func(view ProjectTemplateSharedView) bool {
+		if view.Mode == projectViewModeTree {
+			_, _, err := projectTreeViewDefinition(preview.Definition, view.ViewInput)
+			if err != nil {
+				hiddenTrees[view.SourceID] = true
+				return false
+			}
+		}
+		return view.TypeID == "" || types[view.TypeID].ID != ""
+	})
+	if len(hiddenTrees) != 0 {
+		config.Modules = slices.Clone(config.Modules)
+		for i := range config.Modules {
+			if hiddenTrees[config.Modules[i].DefaultViewID] {
+				config.Modules[i].DefaultViewID = ""
+			}
+		}
 	}
 }

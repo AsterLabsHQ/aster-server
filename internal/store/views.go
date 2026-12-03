@@ -14,24 +14,25 @@ import (
 )
 
 type ViewInput struct {
-	Name               string              `json:"name"`
-	Visibility         string              `json:"visibility"`
-	CriteriaAudience   string              `json:"criteriaAudience,omitempty"`
-	Scope              string              `json:"scope,omitempty"`
-	TypeID             string              `json:"typeId,omitempty"`
-	Mode               string              `json:"mode"`
-	Search             string              `json:"search,omitempty"`
-	StatusID           string              `json:"statusId,omitempty"`
-	Descending         bool                `json:"descending"`
-	Columns            *[]string           `json:"columns,omitempty"`
-	AssigneeID         string              `json:"assigneeId,omitempty"`
-	BusinessLineFilter *BusinessLineFilter `json:"businessLineFilter,omitempty"`
-	Filter             *RecordQueryFilter  `json:"filter,omitempty"`
-	FormulaSort        *RecordFormulaSort  `json:"formulaSort,omitempty"`
-	GroupFieldID       string              `json:"groupFieldId,omitempty"`
-	Revision           int64               `json:"revision,omitempty"`
-	RecordIDs          *[]string           `json:"recordIds,omitempty"`
-	Access             *ViewAccessSettings `json:"access,omitempty"`
+	Name               string                   `json:"name"`
+	Visibility         string                   `json:"visibility"`
+	CriteriaAudience   string                   `json:"criteriaAudience,omitempty"`
+	Scope              string                   `json:"scope,omitempty"`
+	TypeID             string                   `json:"typeId,omitempty"`
+	Mode               string                   `json:"mode"`
+	Search             string                   `json:"search,omitempty"`
+	StatusID           string                   `json:"statusId,omitempty"`
+	Descending         bool                     `json:"descending"`
+	Columns            *[]string                `json:"columns,omitempty"`
+	AssigneeID         string                   `json:"assigneeId,omitempty"`
+	BusinessLineFilter *BusinessLineFilter      `json:"businessLineFilter,omitempty"`
+	Filter             *RecordQueryFilter       `json:"filter,omitempty"`
+	FormulaSort        *RecordFormulaSort       `json:"formulaSort,omitempty"`
+	GroupFieldID       string                   `json:"groupFieldId,omitempty"`
+	Tree               *ProjectTreeViewSettings `json:"tree,omitempty"`
+	Revision           int64                    `json:"revision,omitempty"`
+	RecordIDs          *[]string                `json:"recordIds,omitempty"`
+	Access             *ViewAccessSettings      `json:"access,omitempty"`
 }
 
 type SavedView struct {
@@ -46,6 +47,8 @@ type SavedView struct {
 	memberGrantRole    string
 	memberGrantDirect  bool
 	activeGeneration   int64
+	treeBinding        string
+	treeRevisionState  string
 	SettingsRevision   ProjectViewSettingsRevision   `json:"-"`
 	MembershipRevision ProjectViewMembershipRevision `json:"-"`
 	LifecycleRevision  ProjectViewLifecycleRevision  `json:"-"`
@@ -129,10 +132,17 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	viewAccess := newRecordAccess(tx, actor, projectID)
 	viewAccess.writing = true
 	projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
+	if err := projection.validateTreeSelection(ctx, view.ViewInput); err != nil {
+		return SavedView{}, err
+	}
 	if err := projection.validateSubmittedFields(ctx, view.ViewInput); err != nil {
 		return SavedView{}, err
 	}
 	if err := catalog.validate(view.ViewInput); err != nil {
+		return SavedView{}, err
+	}
+	view.treeBinding, err = bindProjectTreeView(catalog.definition, view.ViewInput)
+	if err != nil {
 		return SavedView{}, err
 	}
 	if len(seed) != 0 {
@@ -146,7 +156,7 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	if err := validateViewAccessGroups(ctx, tx, actor.TenantID, projectID, nil, access.GroupGrants); err != nil {
 		return SavedView{}, err
 	}
-	data, err := json.Marshal(input)
+	data, err := marshalProjectViewSettings(input, view.treeBinding)
 	if err != nil {
 		return SavedView{}, err
 	}
@@ -272,6 +282,11 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 			return SavedView{}, err
 		}
 	}
+	if edit.ReplaceCriteria {
+		if err := projection.validateTreeSelection(ctx, input); err != nil {
+			return SavedView{}, err
+		}
+	}
 	if err := projection.validateSubmittedFields(ctx, input); err != nil {
 		return SavedView{}, err
 	}
@@ -283,6 +298,10 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		if fullCriteria {
 			input.Filter, input.FormulaSort, input.GroupFieldID = item.Filter, item.FormulaSort, item.GroupFieldID
 		}
+	}
+	candidate.treeBinding, err = projection.prepareTreeViewUpdate(ctx, item, visible, &input, edit.ReplaceCriteria)
+	if err != nil {
+		return SavedView{}, err
 	}
 	validation := input
 	if !fullCriteria {
@@ -297,13 +316,20 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		// Existing fields can become stale after a configuration release.
 		// Unrelated changes must not be rejected based on retained private settings.
 		validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
+		if validation.Tree != nil {
+			settings := *validation.Tree
+			settings.Levels = nil
+			validation.Tree = &settings
+		}
 	}
-	if err := catalog.validate(validation); err != nil {
+	validationView := candidate
+	validationView.ViewInput = validation
+	if err := catalog.validateSaved(validationView); err != nil && (edit.ReplaceCriteria || !isStaleProjectTreeView(err)) {
 		return SavedView{}, err
 	}
 
 	input.Revision = item.Revision
-	if reflect.DeepEqual(item.ViewInput, input) {
+	if item.treeBinding == candidate.treeBinding && reflect.DeepEqual(item.ViewInput, input) {
 		if err := projectViewMembershipMetadata(ctx, projection.access, &visible); err != nil {
 			return SavedView{}, err
 		}
@@ -311,7 +337,7 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 	}
 	candidate.ViewInput = input
 	input.Revision = 0
-	data, err := json.Marshal(input)
+	data, err := marshalProjectViewSettings(input, candidate.treeBinding)
 	if err != nil {
 		return SavedView{}, err
 	}
@@ -449,14 +475,19 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 	if err := row.Scan(targets...); err != nil {
 		return SavedView{}, err
 	}
-	if err := json.Unmarshal(data, &item.ViewInput); err != nil {
+	var settings storedProjectViewSettings
+	if err := json.Unmarshal(data, &settings); err != nil {
 		return SavedView{}, err
 	}
+	item.ViewInput, item.treeBinding = settings.ViewInput, settings.TreeBinding
 	item.RecordIDs, item.Access = nil, nil
 	// JSONB rewrites numbers to decimal notation. Reapply the filter's
 	// canonical JSON so equivalent edits preserve the saved view revision.
 	if filter, err := normalizeRecordQueryFilter(item.Filter); err == nil {
 		item.Filter = filter
+	}
+	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
+		item.Tree = tree
 	}
 	item.Revision = revision
 	return item, nil
@@ -473,8 +504,8 @@ func normalizeView(input *ViewInput) error {
 	if input.Visibility != "private" && input.Visibility != "shared" {
 		return invalid("invalid_view_visibility", "请选择个人视图或共享视图")
 	}
-	if input.Mode != "list" && input.Mode != "board" && input.Mode != "metrics" {
-		return invalid("invalid_view_mode", "请选择列表、看板或度量模式")
+	if input.Mode != "list" && input.Mode != "board" && input.Mode != "metrics" && input.Mode != projectViewModeTree {
+		return invalid("invalid_view_mode", "请选择列表、看板、树形或度量模式")
 	}
 	for _, id := range []string{input.TypeID, input.StatusID, input.AssigneeID, input.GroupFieldID} {
 		if id != "" && !configIdentifier.MatchString(id) {
@@ -487,32 +518,37 @@ func normalizeView(input *ViewInput) error {
 	if err := normalizeViewScope(input); err != nil {
 		return err
 	}
-	if input.GroupFieldID != "" && (input.Mode != "board" || input.TypeID == "") {
-		return invalid("invalid_view_grouping", "请先为看板选择工作项类型")
-	}
-	if input.Columns != nil {
-		columns := *input.Columns
-		if len(columns) > 84 {
-			return invalid("invalid_view_columns", "表格最多允许 84 个可选显示列")
-		}
-		if columns == nil {
-			columns = []string{}
-			input.Columns = &columns
-		}
-		seen := make(map[string]bool, len(columns))
-		for _, id := range columns {
-			if !configIdentifier.MatchString(id) || seen[id] {
-				return invalid("invalid_view_columns", "显示列标识无效或重复")
-			}
-			seen[id] = true
-		}
+	if input.GroupFieldID != "" && ((input.Mode != "board" && input.Mode != projectViewModeTree) || input.TypeID == "") {
+		return invalid("invalid_view_grouping", "看板和树形视图须先选择工作项类型才能分组")
 	}
 	var err error
+	input.Columns, err = normalizeProjectViewColumns(input.Columns)
+	if err != nil {
+		return err
+	}
+	if input.Mode != projectViewModeTree && input.Tree != nil || input.Mode == projectViewModeTree && input.Scope == viewScopeFixed {
+		return invalid("invalid_tree_view_settings", "树形设置只能用于条件范围的树形视图")
+	}
+	input.Tree, err = normalizeProjectTreeViewSettings(input.Tree, input.FormulaSort)
+	if err != nil {
+		return err
+	}
 	input.BusinessLineFilter, err = normalizeBusinessLineFilter(input.BusinessLineFilter)
 	if err != nil {
 		return err
 	}
 	return normalizeViewFieldCriteria(input)
+}
+
+func normalizeProjectViewColumns(input *[]string) (*[]string, error) {
+	if input == nil {
+		return nil, nil
+	}
+	if !validDefinitionIDs(*input, 84) {
+		return nil, invalid("invalid_view_columns", "显示列最多 84 项，标识须有效且不重复")
+	}
+	columns := sliceOrEmpty(*input)
+	return &columns, nil
 }
 
 func normalizeViewFieldCriteria(input *ViewInput) error {

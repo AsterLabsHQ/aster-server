@@ -13,11 +13,20 @@ import (
 
 type RecordRelatedViewQuery struct {
 	RecordPageQuery
+	ParentID         string             `json:"parentId,omitempty"`
+	ParentLevel      int                `json:"parentLevel,omitempty"`
+	ExpandDepth      int                `json:"expandDepth,omitempty"`
+	Search           string             `json:"search,omitempty"`
 	Filter           *RecordQueryFilter `json:"filter,omitempty"`
 	SortColumnID     string             `json:"sortColumnId,omitempty"`
 	SortDirection    string             `json:"sortDirection,omitempty"`
 	GroupColumnID    string             `json:"groupColumnId,omitempty"`
 	SkipViewDefaults bool               `json:"skipViewDefaults,omitempty"`
+}
+
+func (input RecordRelatedViewQuery) treeQuery() RecordTreeQuery {
+	return RecordTreeQuery{Limit: input.Limit, Cursor: input.Cursor, ParentID: input.ParentID,
+		ParentLevel: input.ParentLevel, ExpandDepth: input.ExpandDepth, Search: input.Search}
 }
 
 type RecordRelatedViewOperations struct {

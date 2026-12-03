@@ -363,11 +363,19 @@ func (scope configScope) checkDefinitionViews(ctx context.Context, previous, nex
 		return err
 	}
 	for _, view := range views {
-		if oldCatalog.validate(view.ViewInput) == nil && nextCatalog.validate(view.ViewInput) != nil {
+		nextErr := nextCatalog.validateSaved(view)
+		if oldCatalog.validateSaved(view) == nil && nextErr != nil && !isStaleProjectTreeView(nextErr) {
 			return conflict("project_view_incompatible_with_definition", "新配置会使项目视图「"+view.Name+"」失效，请先修复该视图")
 		}
 		if err := nextCatalog.validateCriteriaAudience(view.ViewInput); err != nil {
 			return err
+		}
+		if view.Mode == projectViewModeTree {
+			if tree, err := resolveProjectTreeView(target, view); err == nil {
+				if err := nextCatalog.validateTreeCriteriaAudience(tree, view.ViewInput); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

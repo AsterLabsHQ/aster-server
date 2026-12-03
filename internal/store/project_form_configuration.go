@@ -82,6 +82,7 @@ func (layout *ProjectDetailLayout) clone() *ProjectDetailLayout {
 			view := &tab.RelatedViews[j]
 			view.NameTemplate = slices.Clone(view.NameTemplate)
 			view.DefaultOperations = cloneRelatedViewDefaultOperations(view.DefaultOperations, nil)
+			view.Tree = rewriteProjectTreeViewSettings(view.Tree, nil)
 			if view.Collaborators != nil {
 				collaborators := *view.Collaborators
 				collaborators.RoleIDs = slices.Clone(collaborators.RoleIDs)

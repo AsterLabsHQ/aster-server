@@ -142,9 +142,11 @@ type ProjectDetailLayoutTab struct {
 type ProjectDetailRelatedView struct {
 	ID                string                           `json:"id"`
 	Name              string                           `json:"name"`
+	Mode              string                           `json:"mode,omitempty"`
+	Tree              *ProjectTreeViewSettings         `json:"tree,omitempty"`
 	NameTemplate      []ProjectRelatedViewNamePart     `json:"nameTemplate,omitempty"`
-	Sources           []ProjectDetailRelatedViewSource `json:"sources"`
-	Columns           []ProjectRelatedViewColumn       `json:"columns"`
+	Sources           []ProjectDetailRelatedViewSource `json:"sources,omitempty"`
+	Columns           []ProjectRelatedViewColumn       `json:"columns,omitempty"`
 	DefaultOperations *RecordRelatedViewOperations     `json:"defaultOperations,omitempty"`
 	Collaborators     *ProjectRelatedViewCollaborators `json:"collaborators,omitempty"`
 }

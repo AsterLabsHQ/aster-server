@@ -344,7 +344,7 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 		return Project{}, err
 	}
 	scope := configScope{tx: tx, tenant: principal.TenantID, project: result.ID}
-	viewIDs, err := restoreSharedViews(ctx, tx, principal, result.ID, plan.sharedViews)
+	viewIDs, err := restoreSharedViews(ctx, tx, principal, result.ID, plan.sharedViews, plan.definition)
 	if err != nil {
 		return Project{}, err
 	}

@@ -278,6 +278,7 @@ type Store interface {
 	UploadWorkItemAttachment(context.Context, store.Principal, string, string, []byte) (store.WorkItemAttachment, error)
 	DownloadWorkItemAttachment(context.Context, store.Principal, string, string, string) (store.WorkItemAttachment, []byte, error)
 	QueryRecords(context.Context, store.Principal, string, store.RecordQueryInput) (store.RecordQueryPage, error)
+	QueryProjectViewTree(context.Context, store.Principal, string, string, store.RecordTreeQuery) (store.RecordTreePage, error)
 	QueryRecordsAcrossProjects(context.Context, store.Principal, store.CrossProjectRecordQueryInput) (store.CrossProjectRecordQueryPage, error)
 	GlobalSearch(context.Context, store.Principal, store.GlobalSearchInput) (store.GlobalSearchResult, error)
 	SuggestSearch(context.Context, store.Principal, string) (store.GlobalSearchResult, error)

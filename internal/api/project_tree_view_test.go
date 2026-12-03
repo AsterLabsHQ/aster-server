@@ -1,0 +1,91 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+type projectTreeHTTPTestStore struct {
+	applicationHTTPTestStore
+	view  string
+	query store.RecordTreeQuery
+}
+
+func (s *projectTreeHTTPTestStore) QueryProjectViewTree(_ context.Context, actor store.Principal, project, view string,
+	input store.RecordTreeQuery,
+) (store.RecordTreePage, error) {
+	s.actor, s.project, s.view, s.query = actor, project, view, input
+	count := int64(900)
+	return store.RecordTreePage{Rows: []store.RecordTreeRow{{
+		ProjectID: project, Level: 2, ParentID: input.ParentID, ChildCount: 1,
+		Record: store.RecordQueryItem{ID: httpTestPeerRecordID, Revision: 791, WorkItemRevision: testRelatedViewAnchorRevision,
+			Parent: &store.RecordHierarchyParent{ID: httpTestMissingRecordID}, ChildCount: &count},
+	}}}, nil
+}
+
+func TestProjectTreeViewRoute(t *testing.T) {
+	const path = "/open/v1/projects/project/views/portfolio/records:query-tree"
+	data := &projectTreeHTTPTestStore{}
+	server := testServer(t, data)
+	for _, test := range []struct {
+		query string
+		body  string
+		code  int
+	}{
+		{"?limit=2", `{}`, http.StatusBadRequest},
+		{"", `{"parentId":"` + httpTestRecordID + `"}`, http.StatusBadRequest},
+		{"", `{"parentLevel":1}`, http.StatusBadRequest},
+		{"", `{"parentId":"malformed","parentLevel":1}`, http.StatusBadRequest},
+		{"", `{"parentId":"` + httpTestRecordID + `","parentLevel":0}`, http.StatusBadRequest},
+		{"", `{"cursor":null}`, http.StatusBadRequest},
+		{"", `{"search":null}`, http.StatusBadRequest},
+		{"", `{"search":"a","Search":"b"}`, http.StatusBadRequest},
+		{"", `{"expandDepth":11}`, http.StatusBadRequest},
+		{"", `{"filter":{}}`, http.StatusBadRequest},
+		{"", `{"parentId":"` + httpTestRecordID + `","parentLevel":1,"cursor":"opaque","limit":2,"expandDepth":3,"search":"需求"}`, http.StatusOK},
+	} {
+		request := httptest.NewRequest(http.MethodPost, path+test.query, strings.NewReader(test.body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != test.code {
+			t.Fatalf("%s got %d: %s", test.body, response.Code, response.Body)
+		}
+		if test.code != http.StatusOK && data.view != "" {
+			t.Fatalf("invalid input reached storage: %s", test.body)
+		}
+		if test.code == http.StatusOK && (!strings.Contains(response.Body.String(), `"revision":"`+testRelatedViewAnchorRevision+`"`) ||
+			strings.Contains(response.Body.String(), `"revision":791`) || strings.Contains(response.Body.String(), httpTestMissingRecordID) ||
+			strings.Contains(response.Body.String(), `"childCount":900`)) {
+			t.Fatalf("tree response exposed unprojected work item data: %s", response.Body)
+		}
+	}
+	if data.actor.InstallationID != "installation" || data.project != "project" || data.view != "portfolio" ||
+		data.query != (store.RecordTreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
+		t.Fatalf("tree request lost authority or paging coordinates: %+v", data)
+	}
+}
+
+func TestTreeViewSettingsRejectMalformedNestedCriteria(t *testing.T) {
+	for _, raw := range []string{
+		`{"treeId":"delivery"}`,
+		`{"treeId":"delivery","depth":2,"levels":[{"level":2,"filter":{"all":[{"fieldId":"state","FieldId":"secret","operator":"is_set"}]}}]}`,
+		`{"treeId":"delivery","depth":2,"levels":[{"level":2,"filter":null}]}`,
+		`{"treeId":"delivery","depth":2,"levels":[{"level":2,"sort":"title_asc","formulaSort":{"fieldId":"score","direction":"asc"}}]}`,
+		`{"treeId":"delivery","depth":2,"levels":[{"level":2,"columns":[null]}]}`,
+	} {
+		if err := validateProjectTreeViewSettingsJSON([]byte(raw)); err == nil {
+			t.Errorf("accepted malformed tree settings %s", raw)
+		}
+	}
+	const settings = `{"treeId":"delivery","depth":2,"levels":[{"level":2,"filter":{"fieldId":"state","operator":"is_set"},"columns":["state"]}]}`
+	if err := validateProjectTreeViewSettingsJSON([]byte(settings)); err != nil {
+		t.Fatalf("valid depth settings failed: %v", err)
+	}
+}

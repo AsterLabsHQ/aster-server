@@ -7,16 +7,17 @@ import (
 )
 
 type projectViewSettingsProjection struct {
-	access   recordAccess
-	catalog  viewCatalog
-	readable map[string]map[string]bool
-	role     string
+	access       recordAccess
+	catalog      viewCatalog
+	readable     map[string]map[string]bool
+	visibleTypes map[string]bool
+	role         string
 }
 
 func newProjectViewSettingsProjection(access recordAccess, catalog viewCatalog, role string) projectViewSettingsProjection {
 	access.admin = role == "admin"
 	return projectViewSettingsProjection{
-		access: access, catalog: catalog, readable: make(map[string]map[string]bool), role: role,
+		access: access, catalog: catalog, readable: make(map[string]map[string]bool), visibleTypes: make(map[string]bool), role: role,
 	}
 }
 
@@ -28,14 +29,86 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 		}
 		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields)
 	}
+	if view.Mode == projectViewModeTree {
+		if err := projection.projectTreeSettings(ctx, view); err != nil {
+			return err
+		}
+	}
 	applyProjectViewCapabilities(view, projection.role)
 	if view.CanDelete && !projection.access.actor.IsApplication() {
 		view.LifecycleRevision = projectViewLifecycleRevision(projection.access.actor, projection.access.projectID, view.ID, false, view.Revision)
 	}
-	view.Stale = projection.catalog.validate(view.ViewInput) != nil
+	view.Stale = projection.catalog.validateSaved(*view) != nil
+	if view.Mode == projectViewModeTree && view.Stale {
+		view.CanQuery = false
+	}
 	revision, err := projectViewSettingsRevisionFor(projection.access, *view)
 	view.SettingsRevision = revision
 	return err
+}
+
+func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.Context, view *SavedView) error {
+	tree, err := resolveProjectTreeView(projection.catalog.definition, *view)
+	if err != nil {
+		view.treeRevisionState = "stale"
+		if view.Tree != nil && !projection.access.admin {
+			settings := *view.Tree
+			// The current type at this position may have a different field ACL
+			// from the old type. A stale binding cannot project its old layers.
+			settings.Levels = nil
+			view.Tree = &settings
+		}
+		return nil
+	}
+	view.treeRevisionState = view.treeBinding
+	if projection.access.admin {
+		return nil
+	}
+	settings := *view.Tree
+	settings.Levels = nil
+	for number, layer := range tree.Levels {
+		fields, visible, err := projection.treeLevelFields(ctx, layer.TypeID)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			view.treeRevisionState = ""
+			continue
+		}
+		override := view.Tree.level(number + 2)
+		projected := projectSavedViewFieldSettings(ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields)
+		override.Filter, override.FormulaSort, override.Columns = projected.Filter, projected.FormulaSort, projected.Columns
+		if override.Filter != nil || override.FormulaSort != nil || override.Columns != nil || override.Sort != "" {
+			settings.Levels = append(settings.Levels, override)
+		}
+	}
+	view.Tree = &settings
+	return nil
+}
+
+func (projection projectViewSettingsProjection) treeLevelFields(ctx context.Context, typeID string) (map[string]bool, bool, error) {
+	if projection.access.admin {
+		return nil, true, nil
+	}
+	visible, cached := projection.visibleTypes[typeID]
+	if !cached {
+		kind, exists := projection.catalog.types[typeID]
+		visible = exists && len(kind.ReadGroupIDs) == 0
+		if exists && !visible {
+			var err error
+			visible, err = matchesPermissionGroup(ctx, projection.access.tx, projection.access.actor,
+				permissionGroupScope{projectID: projection.access.projectID}, kind.ReadGroupIDs, projection.access.writing)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		projection.visibleTypes[typeID] = visible
+	}
+	if !visible {
+		return nil, false, nil
+	}
+	fields, err := projection.readableFields(ctx, typeID)
+	return fields, true, err
 }
 
 func (projection projectViewSettingsProjection) readableFields(ctx context.Context, typeID string) (map[string]bool, error) {

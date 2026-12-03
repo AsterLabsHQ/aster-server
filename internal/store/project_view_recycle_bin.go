@@ -103,6 +103,13 @@ func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, 
 		if err := catalog.validateCriteriaAudience(view.ViewInput); err != nil {
 			return ViewRecycleBinEntry{}, err
 		}
+		if view.Mode == projectViewModeTree {
+			if tree, err := resolveProjectTreeView(catalog.definition, view); err == nil {
+				if err := catalog.validateTreeCriteriaAudience(tree, view.ViewInput); err != nil {
+					return ViewRecycleBinEntry{}, err
+				}
+			}
+		}
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE project_views SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1
 		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,

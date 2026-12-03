@@ -64,6 +64,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | project_view | edit | project | member | — | Owner or eligible shared view collaborator | active | forbidden | Access management requires separate authority |
 | project_view | edit_membership | project | member | — | Addition requires active tenant and direct project administration. Removal uses current owner, administrator or collaborator authority on named readable work items | active | forbidden | Check the audience of additions and removals under the write lock |
 | project_view | manage_access | project | member | — | Direct project administrator for a shared view | active | forbidden | Validate live group and member grants before changing access |
+| project_view | query_tree | project | member, installation | work_items:read | Current saved view access and criteria audience, with work item and field read policies at every tree level | active | concealed | Bind pagination to the authorized view, reader and parent coordinate |
 | project_view | read | project | member | — | Personal owner or shared scope with current effective access | active | concealed | — |
 | project_view | read_deleted | project | member | — | Personal owner or authorized shared view administrator | soft deleted | concealed | — |
 | project_view | restore | project | member | — | Personal owner or authorized shared view administrator with current type access | soft deleted | concealed | Recheck role, type and tombstone before restoring |
@@ -400,6 +401,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query` | installation | member-session, member-token, installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
 | PATCH | `/open/v1/projects/{projectId}/views/{viewId}/fixed-membership` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/records:query-tree` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/work-item-type-reuses` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/work-item-type-reuses` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve` | member-only | member-session, member-token | — |

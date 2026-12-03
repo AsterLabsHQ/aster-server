@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"slices"
 
 	"github.com/google/uuid"
@@ -40,7 +39,7 @@ func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	for _, view := range views {
 		input := view.ViewInput
 		input.Revision = 0
-		if normalizeTemplateViewScope(&input) == nil && validateTemplateViewPortability(input, catalog) == nil && catalog.validate(input) == nil {
+		if normalizeTemplateViewScope(&input) == nil && validateTemplateViewPortability(input, catalog) == nil && catalog.validateSaved(view) == nil {
 			inputs = append(inputs, templateViewSnapshot{ViewInput: input, SourceID: view.ID})
 		}
 	}
@@ -75,6 +74,17 @@ func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error
 	}
 	if input.Filter != nil && templateViewFilterUsesMember(*input.Filter, catalog.types[input.TypeID].Fields) {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能以具体成员标识作为字段筛选值")
+	}
+	if input.Mode == projectViewModeTree {
+		tree, _, err := projectTreeViewDefinition(catalog.definition, input)
+		if err != nil {
+			return err
+		}
+		for _, level := range input.Tree.Levels {
+			if level.Filter != nil && templateViewFilterUsesMember(*level.Filter, catalog.types[projectTreeLevelType(tree, level.Level)].Fields) {
+				return invalid("invalid_template_shared_view", "可复用模板视图不能以具体成员标识作为字段筛选值")
+			}
+		}
 	}
 	return nil
 }
@@ -118,6 +128,9 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 		if err := normalizeTemplateViewScope(&views[i].ViewInput); err != nil {
 			return err
 		}
+		if tree, err := normalizeProjectTreeViewSettings(views[i].Tree, views[i].FormulaSort); err == nil {
+			views[i].Tree = tree
+		}
 		if views[i].Filter == nil {
 			continue
 		}
@@ -135,7 +148,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // its preview cannot be mistaken for a wider, unfiltered view.
 func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
-		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil
+		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || view.Mode == projectViewModeTree
 	}) {
 		return views
 	}
@@ -147,16 +160,7 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 	readRollup := templateViewRollupReadability(definition, types, fields)
 	hidden := make(map[string]bool)
 	visible := filterReleaseItems(views, func(view templateViewSnapshot) bool {
-		var ids []string
-		if view.Filter != nil {
-			ids = collectRecordFilterFields(*view.Filter, ids)
-		}
-		if view.FormulaSort != nil {
-			ids = append(ids, view.FormulaSort.FieldID)
-		}
-		bound := fields[view.TypeID]
-		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
-		if view.CriteriaAudience == projectViewCriteriaAdmins || slices.ContainsFunc(ids, func(id string) bool { return !canRead(id) }) {
+		if view.CriteriaAudience == projectViewCriteriaAdmins || !templateViewFieldsReadable(view.ViewInput, definition, fields, readRollup) {
 			hidden[view.SourceID] = true
 			return false
 		}
@@ -172,6 +176,27 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 		}
 	}
 	return visible
+}
+
+func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, fields map[string]map[string]Field, readRollup func(formulaRollupRef) bool) bool {
+	visible := func(typeID string, criteria ViewInput, columns *[]string) bool {
+		bound := fields[typeID]
+		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
+		if slices.ContainsFunc(projectViewExplicitCriteria(criteria), func(id string) bool { return !canRead(id) }) {
+			return false
+		}
+		return columns == nil || !slices.ContainsFunc(*columns, func(id string) bool { return !projectViewSystemColumn(id) && !canRead(id) })
+	}
+	if input.Mode != projectViewModeTree {
+		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort}, nil)
+	}
+	tree, _, err := projectTreeViewDefinition(definition, input)
+	if err != nil || !visible(input.TypeID, input, input.Columns) {
+		return false
+	}
+	return !slices.ContainsFunc(input.Tree.Levels, func(level ProjectTreeViewLevel) bool {
+		return !visible(projectTreeLevelType(tree, level.Level), ViewInput{Filter: level.Filter, FormulaSort: level.FormulaSort}, level.Columns)
+	})
 }
 
 func templateViewRollupReadability(definition *ProjectDefinition, types map[string]Type, fields map[string]map[string]Field) func(formulaRollupRef) bool {
@@ -206,7 +231,7 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 	return func(ref formulaRollupRef) bool { return readable[ref.ID] }
 }
 
-func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, views []templateViewSnapshot) (map[string]string, error) {
+func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, views []templateViewSnapshot, definition *ProjectDefinition) (map[string]string, error) {
 	ids := make(map[string]string, len(views))
 	for _, view := range views {
 		input := view.ViewInput
@@ -216,7 +241,11 @@ func restoreSharedViews(ctx context.Context, tx *sql.Tx, actor Principal, projec
 		if err := normalizeTemplateViewScope(&input); err != nil {
 			return nil, err
 		}
-		body, err := json.Marshal(input)
+		binding, err := bindProjectTreeView(definition, input)
+		if err != nil {
+			return nil, err
+		}
+		body, err := marshalProjectViewSettings(input, binding)
 		if err != nil {
 			return nil, err
 		}

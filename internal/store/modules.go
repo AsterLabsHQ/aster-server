@@ -219,11 +219,15 @@ func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, 
 			continue
 		}
 		view := byID[module.DefaultViewID]
-		if nextCatalog.validate(view.ViewInput) == nil {
+		nextErr := nextCatalog.validateSaved(view)
+		if nextErr == nil {
 			continue
 		}
 		old := oldModules[module.ID]
 		if old.TypeID == module.TypeID && old.DefaultViewID == module.DefaultViewID {
+			if isStaleProjectTreeView(nextErr) {
+				continue
+			}
 			// An earlier edit or membership change may already have invalidated this view.
 			if oldCatalog == nil {
 				catalog, err := readViewCatalogAtRelease(ctx, scope.tx, scope.tenant, scope.project, views,
@@ -233,7 +237,7 @@ func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, 
 				}
 				oldCatalog = &catalog
 			}
-			if oldCatalog.validate(view.ViewInput) != nil {
+			if oldCatalog.validateSaved(view) != nil {
 				continue
 			}
 		}

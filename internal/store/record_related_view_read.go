@@ -3,8 +3,10 @@ package store
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -38,6 +40,7 @@ type RecordRelatedViewItem struct {
 
 type RecordRelatedViewPage struct {
 	Name             string                    `json:"name"`
+	Tree             *RecordTreePage           `json:"tree,omitempty"`
 	Items            []RecordRelatedViewItem   `json:"items"`
 	Columns          []RecordRelatedViewColumn `json:"columns"`
 	OperationColumns []RecordRelatedViewColumn `json:"operationColumns,omitempty"`
@@ -80,7 +83,7 @@ type detailRelatedRow struct {
 
 func (s *Store) ReadRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
 	input RecordPageQuery) (RecordRelatedViewPage, error) {
-	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input, nil, false)
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input, nil, false, nil)
 }
 
 func (s *Store) QueryRecordRelatedView(ctx context.Context, actor Principal, projectID, recordID, viewID string,
@@ -89,11 +92,12 @@ func (s *Store) QueryRecordRelatedView(ctx context.Context, actor Principal, pro
 	if err != nil {
 		return RecordRelatedViewPage{}, err
 	}
-	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input.RecordPageQuery, &operations, input.SkipViewDefaults)
+	tree := input.treeQuery()
+	return s.readRecordRelatedViewPage(ctx, actor, projectID, recordID, viewID, input.RecordPageQuery, &operations, input.SkipViewDefaults, &tree)
 }
 
 func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, projectID, recordID, viewID string,
-	input RecordPageQuery, requested *RecordRelatedViewOperations, skipViewDefaults bool) (RecordRelatedViewPage, error) {
+	input RecordPageQuery, requested *RecordRelatedViewOperations, skipViewDefaults bool, treeInput *RecordTreeQuery) (RecordRelatedViewPage, error) {
 	limit, err := recordPageLimit(input.Limit)
 	if err != nil {
 		return RecordRelatedViewPage{}, err
@@ -113,6 +117,22 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID)
 	if err != nil {
 		return RecordRelatedViewPage{}, err
+	}
+	if view.definition.Mode == "tree" {
+		if treeInput == nil {
+			return RecordRelatedViewPage{}, invalid("record_related_view_tree_query_required", "详情树请使用关联视图查询接口")
+		}
+		if requested.active() || skipViewDefaults {
+			return RecordRelatedViewPage{}, invalid("invalid_related_tree_query", "详情树查询不能使用列表筛选、排序或设置覆盖")
+		}
+		page, err := readConfiguredDetailTree(ctx, anchor, view, *treeInput)
+		if err != nil {
+			return RecordRelatedViewPage{}, err
+		}
+		return page, tx.Commit()
+	}
+	if treeInput != nil && (treeInput.ParentID != "" || treeInput.ParentLevel != 0 || treeInput.ExpandDepth != 0 || treeInput.Search != "") {
+		return RecordRelatedViewPage{}, invalid("invalid_related_tree_query", "树形查询选项仅适用于树模式")
 	}
 	sources, graph, err := resolveDetailRelatedSources(ctx, anchor, view)
 	if err != nil {
@@ -217,6 +237,28 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 		return RecordRelatedViewPage{}, err
 	}
 	return page, tx.Commit()
+}
+
+func readConfiguredDetailTree(ctx context.Context, anchor crossSpaceLinkReadAnchor, configured configuredDetailLinkView,
+	input RecordTreeQuery,
+) (RecordRelatedViewPage, error) {
+	view := SavedView{ID: configured.definition.ID, ViewInput: relatedTreeViewInput(configured.definition, configured.anchorType.ID)}
+	tree, _, err := projectTreeViewDefinition(&configured.config, view.ViewInput)
+	if err != nil {
+		return RecordRelatedViewPage{}, conflict("stale_related_tree_view", "详情树或其层级已更改，请重新打开详情")
+	}
+	digest := sha256.Sum256([]byte("record-related-tree:v1\x00" + configured.formID + "\x00" + string(configured.anchorRevision)))
+	viewRevision := ProjectViewReadRevision(hex.EncodeToString(digest[:]))
+	page, err := queryRecordTree(ctx, anchor.access, tree, view, anchor.configRevision, viewRevision, anchor.ID, input)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	name, err := readRelatedViewName(ctx, anchor, configured)
+	if err != nil {
+		return RecordRelatedViewPage{}, err
+	}
+	return RecordRelatedViewPage{Name: name, Tree: &page, Items: []RecordRelatedViewItem{}, Columns: []RecordRelatedViewColumn{},
+		FormID: configured.formID, AnchorRevision: configured.anchorRevision, ConfigRevision: anchor.configRevision}, nil
 }
 
 func checkRelatedViewSettingsCursorGraph(value, scope, graph string) error {

@@ -33,7 +33,8 @@ func validateDefinitionRelatedViewsJSON(raw []byte) error {
 }
 
 func validateDefinitionRelatedViewJSON(raw json.RawMessage) error {
-	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+	var treeMode, treeSettings, listSettings bool
+	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch {
 		case strings.EqualFold(name, "nameTemplate"):
 			if name != "nameTemplate" {
@@ -41,6 +42,7 @@ func validateDefinitionRelatedViewJSON(raw json.RawMessage) error {
 			}
 			return validateRelatedViewNameTemplateJSON(value)
 		case strings.EqualFold(name, "defaultOperations"):
+			listSettings = true
 			var operations struct {
 				Filter json.RawMessage `json:"filter"`
 			}
@@ -52,10 +54,29 @@ func validateDefinitionRelatedViewJSON(raw json.RawMessage) error {
 				return validateRecordFilterJSON(operations.Filter, 1, &nodes)
 			}
 		case strings.EqualFold(name, "sources"):
+			listSettings = true
 			return validateDefinitionRelatedViewSourcesJSON(value)
+		case strings.EqualFold(name, "columns"), strings.EqualFold(name, "collaborators"):
+			listSettings = true
+		case strings.EqualFold(name, "mode"):
+			var mode string
+			if name != "mode" || json.Unmarshal(value, &mode) != nil || mode != "tree" {
+				return errors.New("use tree for a configured related view mode")
+			}
+			treeMode = true
+		case strings.EqualFold(name, "tree"):
+			if name != "tree" {
+				return errors.New("use the tree related view property")
+			}
+			treeSettings = true
+			return validateProjectTreeViewSettingsJSON(value)
 		}
 		return nil
 	})
+	if err == nil && (treeMode != treeSettings || (treeMode && listSettings)) {
+		return errors.New("related tree mode requires tree settings and cannot include list settings")
+	}
+	return err
 }
 
 func validateDefinitionRelatedViewSourcesJSON(raw json.RawMessage) error {

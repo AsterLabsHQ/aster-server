@@ -139,6 +139,12 @@ func validateSavedViewJSON(raw []byte, operation savedViewJSONOperation) error {
 				(scope != "condition" && scope != "fixed") || (scope == "fixed" && operation == savedViewTemplate) {
 				return errors.New("invalid saved view scope")
 			}
+		case strings.EqualFold(name, "tree"):
+			if name != "tree" {
+				return errors.New("use the tree saved view property")
+			}
+			requiresType = true
+			return validateProjectTreeViewSettingsJSON(value)
 		case strings.EqualFold(name, "recordIds"):
 			if name != "recordIds" || operation != savedViewCreate {
 				return errors.New("recordIds can only seed a new fixed view")

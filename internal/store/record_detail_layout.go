@@ -14,6 +14,7 @@ type RecordDetailTab struct {
 type RecordDetailRelatedView struct {
 	ID      string                          `json:"id"`
 	Name    string                          `json:"name"`
+	Mode    string                          `json:"mode,omitempty"`
 	Sources []RecordDetailRelatedViewSource `json:"sources"`
 	Columns []RecordDetailRelatedViewColumn `json:"columns"`
 }
@@ -66,6 +67,7 @@ func projectDetailRelatedViews(views []ProjectDetailRelatedView, recordTitle str
 	var result []RecordDetailRelatedView
 	for _, view := range views {
 		projected := RecordDetailRelatedView{ID: view.ID, Name: resolveRelatedViewName(view, recordTitle, nameFieldValue),
+			Mode:    view.Mode,
 			Sources: make([]RecordDetailRelatedViewSource, 0, len(view.Sources)),
 			Columns: make([]RecordDetailRelatedViewColumn, 0, len(view.Columns))}
 		for _, source := range view.Sources {

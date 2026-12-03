@@ -268,7 +268,7 @@ func (scope configScope) persistProjectDefinition(ctx context.Context, actor Pri
 	revision := plan.next.Revision
 	publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision, confirmation: confirmation}
 	if plan.upgrade != nil {
-		if err := scope.writeTemplateUpgradeViews(ctx, actor, plan.upgrade.Contents.views, plan.upgradePreviousViews); err != nil {
+		if err := scope.writeTemplateUpgradeViews(ctx, actor, plan.upgrade.Contents.views, plan.upgradePreviousViews, &draft.Configuration); err != nil {
 			return err
 		}
 	}

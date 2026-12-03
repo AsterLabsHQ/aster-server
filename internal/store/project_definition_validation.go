@@ -376,6 +376,12 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 			for _, tab := range form.DetailLayout.Tabs {
 				for _, view := range tab.RelatedViews {
 					viewLocation := projectPublicationItem(location, view.ID, view.Name)
+					if view.Mode == "tree" {
+						if err := validateProjectRelatedTreeView(view, kind.ID, &config, boundFields[kind.ID], fields); err != nil && visit(err, viewLocation) {
+							return
+						}
+						continue
+					}
 					if err := validateProjectRelatedView(view, kind, types, relations, boundFields, fields); err != nil {
 						if visit(err, viewLocation) {
 							return

@@ -65,6 +65,7 @@ func checkTemplateUpgradeViewRevisions(current []SavedView, revisions map[string
 func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan projectDefinitionPublication,
 	prior, target *ProjectDefinition) error {
 	previous := plan.upgradePreviousViews
+	previousByID := indexBy(previous, func(view SavedView) string { return view.ID })
 	next := make([]SavedView, 0, len(plan.upgrade.Contents.views))
 	byID := make(map[string]SavedView, len(plan.upgrade.Contents.views))
 	for _, view := range plan.upgrade.Contents.views {
@@ -72,6 +73,11 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 		if item.ID == "" || byID[item.ID].ID != "" || item.Visibility != "shared" || item.Access != nil || item.RecordIDs != nil {
 			return invalid("invalid_template_upgrade_view", "模板升级包含无效的共享视图设置")
 		}
+		binding, err := templateUpgradeTreeViewBinding(target, previousByID[item.ID], item.ViewInput)
+		if err != nil {
+			return err
+		}
+		item.treeBinding = binding
 		byID[item.ID] = item
 		next = append(next, item)
 	}
@@ -85,7 +91,6 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 	if err != nil {
 		return err
 	}
-	previousByID := indexBy(previous, func(view SavedView) string { return view.ID })
 	for _, view := range next {
 		old := previousByID[view.ID]
 		old.Revision = 0
@@ -96,7 +101,8 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 		if err := nextCatalog.validateCriteriaAudience(view.ViewInput); err != nil {
 			return err
 		}
-		if nextCatalog.validate(view.ViewInput) != nil && (!unchanged || previousCatalog.validate(old.ViewInput) == nil) {
+		nextErr := nextCatalog.validateSaved(view)
+		if nextErr != nil && (!unchanged || (!isStaleProjectTreeView(nextErr) && previousCatalog.validateSaved(old) == nil)) {
 			return conflict("invalid_template_upgrade_view", "共享视图「"+view.Name+"」与升级后的项目定义不兼容")
 		}
 		if old.ID == "" && normalizeTemplateViewScope(&view.ViewInput) != nil {
@@ -115,9 +121,11 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 		if view.ID == "" || view.TypeID != module.TypeID {
 			return invalid("invalid_module_default_view", "模块「"+module.Name+"」的默认视图须为本项目内同类型的共享视图")
 		}
-		if nextCatalog.validate(view.ViewInput) != nil {
+		nextErr := nextCatalog.validateSaved(view)
+		if nextErr != nil {
 			oldModule, oldView := previousModules[module.ID], previousByID[view.ID]
-			if oldModule.TypeID != module.TypeID || oldModule.DefaultViewID != view.ID || previousCatalog.validate(oldView.ViewInput) == nil {
+			if oldModule.TypeID != module.TypeID || oldModule.DefaultViewID != view.ID ||
+				(!isStaleProjectTreeView(nextErr) && previousCatalog.validateSaved(oldView) == nil) {
 				return invalid("invalid_module_default_view", "模块「"+module.Name+"」需要可用的默认视图")
 			}
 		}
@@ -147,7 +155,7 @@ func (scope configScope) checkTemplateUpgradeViewRetirements(ctx context.Context
 		)`, retiring)
 }
 
-func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Principal, next []templateViewSnapshot, previous []SavedView) error {
+func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Principal, next []templateViewSnapshot, previous []SavedView, target *ProjectDefinition) error {
 	byID := indexBy(previous, func(view SavedView) string { return view.ID })
 	for _, candidate := range next {
 		old := byID[candidate.SourceID]
@@ -157,7 +165,11 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Pr
 		if old.ID != "" && sameDefinition(old.ViewInput, candidate.ViewInput) {
 			continue
 		}
-		encoded, err := json.Marshal(candidate.ViewInput)
+		binding, err := templateUpgradeTreeViewBinding(target, old, candidate.ViewInput)
+		if err != nil {
+			return err
+		}
+		encoded, err := marshalProjectViewSettings(candidate.ViewInput, binding)
 		if err != nil {
 			return err
 		}
@@ -185,6 +197,14 @@ func (scope configScope) writeTemplateUpgradeViews(ctx context.Context, actor Pr
 		}
 	}
 	return nil
+}
+
+func templateUpgradeTreeViewBinding(definition *ProjectDefinition, previous SavedView, next ViewInput) (string, error) {
+	if previous.Mode == projectViewModeTree && next.Mode == projectViewModeTree && previous.TypeID == next.TypeID &&
+		previous.Tree != nil && next.Tree != nil && previous.Tree.TreeID == next.Tree.TreeID && previous.Tree.Depth == next.Tree.Depth {
+		return previous.treeBinding, nil
+	}
+	return bindProjectTreeView(definition, next)
 }
 
 func (scope configScope) finishProjectTemplateUpgrade(ctx context.Context, actor Principal, draftRevision int64,

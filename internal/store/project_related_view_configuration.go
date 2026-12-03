@@ -13,6 +13,17 @@ func normalizeProjectRelatedView(view *ProjectDetailRelatedView, seen map[string
 	if err := validateRelatedViewNameTemplate(view.NameTemplate); err != nil {
 		return err
 	}
+	if view.Mode == "tree" {
+		if view.Tree == nil || view.Sources != nil || view.Columns != nil || view.DefaultOperations != nil || view.Collaborators != nil {
+			return invalid("invalid_project_related_tree_view", "详情树须指定树设置，且不能配置列表来源、列、操作或协作者")
+		}
+		var err error
+		view.Tree, err = normalizeProjectTreeViewSettings(view.Tree, nil)
+		return err
+	}
+	if view.Mode != "" || view.Tree != nil {
+		return invalid("invalid_project_related_tree_view", "详情关联视图只能在树模式下使用树设置")
+	}
 	if len(view.Sources) == 0 || len(view.Sources) > 8 {
 		return invalid("invalid_project_related_view_sources", "关联视图须包含 1 至 8 个来源")
 	}
@@ -51,6 +62,24 @@ func normalizeProjectRelatedView(view *ProjectDetailRelatedView, seen map[string
 		view.DefaultOperations = &operations
 	}
 	return nil
+}
+
+func relatedTreeViewInput(view ProjectDetailRelatedView, typeID string) ViewInput {
+	return ViewInput{Name: view.Name, TypeID: typeID, Mode: "tree", Tree: view.Tree}
+}
+
+func validateProjectRelatedTreeView(view ProjectDetailRelatedView, typeID string, config *ProjectDefinition,
+	bound map[string]bool, fields map[string]ProjectField,
+) error {
+	if err := validateProjectRelatedViewName(view, bound, fields); err != nil {
+		return err
+	}
+	tree, _, err := projectTreeViewDefinition(config, relatedTreeViewInput(view, typeID))
+	if err != nil {
+		return err
+	}
+	catalog := viewCatalog{definition: config, types: indexBy(materializeProjectDefinition(*config).Types, func(kind Type) string { return kind.ID })}
+	return catalog.validateTreeLevels(tree, view.Tree)
 }
 
 func cloneRelatedViewDefaultOperations(operations *RecordRelatedViewOperations, rewriteColumn func(string) string) *RecordRelatedViewOperations {
@@ -198,10 +227,8 @@ func invalidProjectRelatedViewWorkflows() error {
 
 func validateProjectRelatedView(view ProjectDetailRelatedView, anchor ProjectWorkItemType, types map[string]ProjectWorkItemType, relations map[string]Relation,
 	bound map[string]map[string]bool, fields map[string]ProjectField) error {
-	for _, part := range view.NameTemplate {
-		if id := part.FieldID; id != "" && (!bound[anchor.ID][id] || !supportsRelatedViewNameField(fields[id].Kind)) {
-			return invalidRelatedViewNameTemplate("名称引用的字段须绑定到详情表单所属类型，且字段类型须支持名称显示")
-		}
+	if err := validateProjectRelatedViewName(view, bound[anchor.ID], fields); err != nil {
+		return err
 	}
 	if len(view.Sources) == 0 {
 		return invalid("invalid_project_related_view_sources", "关联视图须包含 1 至 8 个来源")
@@ -247,6 +274,15 @@ func validateProjectRelatedView(view ProjectDetailRelatedView, anchor ProjectWor
 				(!bound[counterpart][mapping.FieldID] || fields[mapping.FieldID].Kind != column.FieldKind) {
 				return invalid("invalid_project_related_view_column_field", "自定义列须映射对端类型已绑定且与列类型一致的字段")
 			}
+		}
+	}
+	return nil
+}
+
+func validateProjectRelatedViewName(view ProjectDetailRelatedView, bound map[string]bool, fields map[string]ProjectField) error {
+	for _, part := range view.NameTemplate {
+		if id := part.FieldID; id != "" && (!bound[id] || !supportsRelatedViewNameField(fields[id].Kind)) {
+			return invalidRelatedViewNameTemplate("名称引用的字段须绑定到详情表单所属类型，且字段类型须支持名称显示")
 		}
 	}
 	return nil

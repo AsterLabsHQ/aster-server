@@ -36,7 +36,7 @@ func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectI
 		kind, ok := byType[view.TypeID]
 		needsStatus := ok && view.StatusID != "" && !workflowHasStatus(kind.Workflow, view.StatusID)
 		needsCriteria := view.CriteriaAudience == projectViewCriteriaReaders && len(projectViewExplicitCriteria(view.ViewInput)) != 0
-		if !needsStatus && !needsCriteria {
+		if !needsStatus && !needsCriteria && view.Mode != projectViewModeTree {
 			continue
 		}
 		var revision int64
@@ -169,6 +169,14 @@ func workflowHasStatus(workflow *Workflow, id string) bool {
 }
 
 func (catalog viewCatalog) validate(input ViewInput) error {
+	return catalog.validateView(input, nil)
+}
+
+func (catalog viewCatalog) validateSaved(view SavedView) error {
+	return catalog.validateView(view.ViewInput, &view.treeBinding)
+}
+
+func (catalog viewCatalog) validateView(input ViewInput, treeBinding *string) error {
 	var fields map[string]Field
 	if input.TypeID != "" {
 		kind, ok := catalog.types[input.TypeID]
@@ -192,23 +200,75 @@ func (catalog viewCatalog) validate(input ViewInput) error {
 		return invalid("unknown_view_business_line", "请选择项目所在空间中的业务线")
 	}
 	if input.GroupFieldID != "" && fields[input.GroupFieldID].Kind != "select" {
-		return invalid("unknown_view_group", "看板分组须使用该类型的单选字段")
+		return invalid("unknown_view_group", "视图分组须使用根类型的单选字段")
 	}
-	if input.Columns != nil {
-		for _, id := range *input.Columns {
-			switch id {
-			case "__status", "__assignees", "__schedule", "__type":
-			default:
-				if _, exists := fields[id]; !exists {
-					return invalid("unknown_view_column", "显示列必须属于所选工作项类型")
-				}
-			}
-		}
+	if err := validateViewColumns(input.Columns, fields); err != nil {
+		return err
 	}
 	if err := validateViewFieldCriteria(input, fields); err != nil {
 		return err
 	}
-	return catalog.validateCriteriaAudience(input)
+	if err := catalog.validateCriteriaAudience(input); err != nil || input.Mode != projectViewModeTree {
+		return err
+	}
+	if input.Tree != nil && !validProjectTreeViewSort(input.Tree.RootSort, input.FormulaSort) {
+		return invalid("invalid_tree_view_sort", "根层的常规排序和公式排序只能选择一种")
+	}
+	var tree ProjectHierarchyTree
+	var err error
+	if treeBinding == nil {
+		tree, _, err = projectTreeViewDefinition(catalog.definition, input)
+	} else {
+		tree, err = resolveProjectTreeView(catalog.definition, SavedView{ViewInput: input, treeBinding: *treeBinding})
+	}
+	if err != nil {
+		return err
+	}
+	if err := catalog.validateTreeLevels(tree, input.Tree); err != nil {
+		return err
+	}
+	return catalog.validateTreeCriteriaAudience(tree, input)
+}
+
+func (catalog viewCatalog) validateTreeCriteriaAudience(tree ProjectHierarchyTree, input ViewInput) error {
+	for _, level := range input.Tree.Levels {
+		criteria := ViewInput{TypeID: projectTreeLevelType(tree, level.Level), Visibility: input.Visibility,
+			CriteriaAudience: input.CriteriaAudience, Filter: level.Filter, FormulaSort: level.FormulaSort}
+		if err := catalog.validateCriteriaAudience(criteria); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (catalog viewCatalog) validateTreeLevels(tree ProjectHierarchyTree, settings *ProjectTreeViewSettings) error {
+	for _, level := range settings.Levels {
+		typeID := projectTreeLevelType(tree, level.Level)
+		kind, exists := catalog.types[typeID]
+		if !exists {
+			return invalid("invalid_tree_view_level", "子层须引用当前项目的工作项类型")
+		}
+		fields := indexBy(kind.Fields, func(field Field) string { return field.ID })
+		if err := validateViewColumns(level.Columns, fields); err != nil {
+			return err
+		}
+		if err := validateViewFieldCriteria(ViewInput{TypeID: typeID, Filter: level.Filter, FormulaSort: level.FormulaSort}, fields); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateViewColumns(columns *[]string, fields map[string]Field) error {
+	if columns == nil {
+		return nil
+	}
+	for _, id := range *columns {
+		if !projectViewSystemColumn(id) && fields[id].ID == "" {
+			return invalid("unknown_view_column", "显示列必须属于所选工作项类型")
+		}
+	}
+	return nil
 }
 
 func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {

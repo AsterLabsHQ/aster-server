@@ -270,6 +270,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 				}
 				for j := range tab.RelatedViews {
 					view := &tab.RelatedViews[j]
+					view.Tree = rewriteProjectTreeViewSettings(view.Tree, rewrite)
 					for k := range view.NameTemplate {
 						part := &view.NameTemplate[k]
 						if part.FieldID != "" {

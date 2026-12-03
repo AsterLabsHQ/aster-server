@@ -1,0 +1,200 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"testing"
+
+	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
+)
+
+type treeHTTPPage struct {
+	Rows []struct {
+		Record      store.WorkItemQuerySnapshot `json:"record"`
+		Level       int                         `json:"level"`
+		ParentID    string                      `json:"parentId"`
+		ChildCount  int64                       `json:"childCount"`
+		HasChildren bool                        `json:"hasChildren"`
+		Context     bool                        `json:"context"`
+	} `json:"rows"`
+	NextCursor   string                        `json:"nextCursor"`
+	ViewRevision store.ProjectViewReadRevision `json:"viewRevision"`
+}
+
+func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	const kind, relation, treeID, detailID = "ticket-world", "ticket-hierarchy", "delivery-tree", "detail-delivery-tree"
+	const note = "restricted-tree-column"
+	projectPath := "/open/v1/projects/" + world.project.ID
+	draft := authzWorldResult(world.repo.ProjectDefinitionDraft(world.ctx, world.admin, world.project.ID)).require(t)
+	definition := draft.Configuration
+	definition.Relations = append(definition.Relations, store.Relation{
+		ID: relation, Name: "直属子项", ReverseName: "直属父项", SourceTypeID: kind, TargetTypeID: kind, Hierarchy: true,
+	})
+	definition.HierarchyTrees = []store.ProjectHierarchyTree{{ID: treeID, Name: "需求树", RootTypeID: kind,
+		Levels: []store.ProjectHierarchyTreeLevel{{Kind: "hierarchy", TypeID: kind, RelationID: relation}}}}
+	columns := []string{"rank-world", "notes-world"}
+	settings := &store.ProjectTreeViewSettings{TreeID: treeID, Depth: 2, RootSort: "title_asc", Levels: []store.ProjectTreeViewLevel{
+		{Level: 2, Sort: "title_asc", Columns: &columns},
+	}}
+	formIndex := slices.IndexFunc(definition.Forms, func(form store.ProjectForm) bool { return form.ID == "ticket-detail" })
+	if formIndex < 0 {
+		t.Fatal("expected a ticket detail form")
+	}
+	detail := &definition.Forms[formIndex]
+	fieldIDs := make([]string, 0, len(detail.Fields))
+	for _, field := range detail.Fields {
+		fieldIDs = append(fieldIDs, field.FieldID)
+	}
+	detail.DetailLayout = &store.ProjectDetailLayout{Tabs: []store.ProjectDetailLayoutTab{{
+		ID: "tree", Name: "树", Groups: []store.ProjectDetailLayoutGroup{{ID: "details", Name: "详情字段", FieldIDs: fieldIDs}},
+		RelatedViews: []store.ProjectDetailRelatedView{{ID: detailID, Name: "关联需求树", Mode: "tree", Tree: settings}},
+	}}}
+	draft = authzWorldResult(world.repo.SaveProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+		store.SaveProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: definition})).require(t)
+	authzWorldResult(world.repo.PublishProjectDefinitionDraft(world.ctx, world.admin, world.project.ID,
+		store.PublishProjectDefinitionDraftInput{Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision})).require(t)
+	saved := store.ViewInput{Name: "共享需求树", Visibility: "shared", TypeID: kind, Mode: "tree", Tree: settings, Columns: &columns}
+	view := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
+	queryPath := projectPath + "/views/" + view.ID + "/records:query-tree"
+	anchor := world.ticket("A visible anchor", note, "1", false)
+	orphan := world.ticket("B visible root", note, "2", false)
+	first := world.ticket("C visible child", note, "3", false)
+	second := world.ticket("D visible child", note, "4", false)
+	link := func(parent, child store.Record) {
+		t.Helper()
+		world.http.request(http.MethodPost, projectPath+"/links", world.owner,
+			store.Link{RelationID: relation, SourceID: parent.ID, TargetID: child.ID}, http.StatusCreated)
+	}
+	link(anchor, first)
+	link(anchor, second)
+	anchorPath := projectPath + "/records/" + anchor.ID
+	detailPath := anchorPath + "/related-views/" + detailID + ":query"
+	appAuth, grantPath := installTreeReaderApplication(world)
+	readTree := func(auth string) testworld.Query {
+		return world.query(http.MethodPost, auth, "nextCursor", func(cursor string) (string, any) {
+			return queryPath, store.RecordTreeQuery{Limit: 1, ExpandDepth: 2, Cursor: cursor}
+		})
+	}
+	readers := []struct {
+		name  string
+		query testworld.Query
+		pages []testworld.Response
+	}{
+		{name: "member", query: readTree(world.reader)},
+		{name: "application", query: readTree(appAuth)},
+	}
+	var appCursor string
+	for i := range readers {
+		reader := &readers[i]
+		reader.pages = captureAuthzWorld(t, reader.name+" tree without hidden neighbors", reader.query, http.StatusOK, 2)
+		for pageIndex, expectedRootID := range []string{anchor.ID, orphan.ID} {
+			var page treeHTTPPage
+			if err := json.Unmarshal(reader.pages[pageIndex].Body, &page); err != nil || len(page.Rows) == 0 ||
+				page.Rows[0].Level != 1 || page.Rows[0].Record.ID != expectedRootID {
+				t.Fatalf("%s page %d did not start with expected root %s: %s (%v)", reader.name, pageIndex+1,
+					expectedRootID, reader.pages[pageIndex].Body, err)
+			}
+			if reader.name == "application" && pageIndex == 0 {
+				appCursor = page.NextCursor
+			}
+		}
+	}
+	assertUnchanged := func(change string, secrets ...string) {
+		t.Helper()
+		for _, reader := range readers {
+			pages := captureAuthzWorld(t, reader.name+" "+change, reader.query, http.StatusOK, 2)
+			if err := testworld.Equal(reader.pages, pages); err != nil {
+				t.Errorf("%s tree changed %s: %v", reader.name, change, err)
+			}
+			for _, page := range pages {
+				for _, secret := range secrets {
+					if bytes.Contains(page.Body, []byte(secret)) {
+						t.Errorf("%s tree exposed %q %s", reader.name, secret, change)
+					}
+				}
+			}
+		}
+	}
+	hiddenParent := world.ticket("Hidden parent sentinel", note, "5", true)
+	link(hiddenParent, orphan)
+	assertUnchanged("after adding a hidden parent", hiddenParent.ID, note)
+	hiddenChild := world.ticket("Hidden child sentinel", note, "6", true)
+	link(anchor, hiddenChild)
+	assertUnchanged("after adding a hidden child", hiddenParent.ID, hiddenChild.ID, note)
+	firstPath := projectPath + "/records/" + first.ID
+	ownerFirst := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, firstPath, world.owner, nil, http.StatusOK)
+	const updatedNote = "another restricted tree column"
+	updated := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPatch, firstPath, world.owner,
+		map[string]any{"revision": ownerFirst.Revision, "values": map[string]string{"notes-world": updatedNote}}, http.StatusOK)
+	if updated.Revision == ownerFirst.Revision {
+		t.Fatal("hidden field mutation did not advance the owner's revision")
+	}
+	assertUnchanged("after changing a protected field", hiddenParent.ID, hiddenChild.ID, note, updatedNote)
+
+	type detailTreeHTTPPage struct {
+		Tree           *treeHTTPPage                 `json:"tree"`
+		AnchorRevision store.WorkItemRevision        `json:"anchorRevision"`
+		Items          []store.RecordRelatedViewItem `json:"items"`
+	}
+	anchorRevision := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, anchorPath, world.reader, nil, http.StatusOK).Revision
+	anchored := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader,
+		store.RecordRelatedViewQuery{ExpandDepth: 1}, http.StatusOK)
+	if anchored.Tree == nil || len(anchored.Tree.Rows) != 1 || anchored.Tree.Rows[0].Record.ID != anchor.ID ||
+		anchored.Tree.Rows[0].ChildCount != 2 || len(anchored.Items) != 0 || anchored.AnchorRevision != anchorRevision {
+		t.Fatalf("configured detail view did not expose just its authorized anchor: %+v", anchored)
+	}
+	input := store.RecordRelatedViewQuery{RecordPageQuery: store.RecordPageQuery{Limit: 1}, ParentID: anchor.ID, ParentLevel: 1}
+	children := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader, input, http.StatusOK)
+	if children.Tree == nil || len(children.Tree.Rows) != 1 || children.Tree.Rows[0].Record.ID != first.ID ||
+		children.Tree.Rows[0].ParentID != anchor.ID || children.Tree.NextCursor == "" ||
+		!children.Tree.Rows[0].Record.Revision.Valid() || !store.ValidProjectViewReadRevision(children.Tree.ViewRevision) {
+		t.Fatalf("detail tree did not issue an authorized child cursor: %+v", children)
+	}
+	input.Cursor = children.Tree.NextCursor
+	continued := configurationHTTPDecode[detailTreeHTTPPage](world.http, http.MethodPost, detailPath, world.reader, input, http.StatusOK)
+	if continued.Tree == nil || len(continued.Tree.Rows) != 1 || continued.Tree.Rows[0].Record.ID != second.ID || continued.Tree.NextCursor != "" {
+		t.Fatalf("detail continuation did not stay in the anchor's tree: %+v", continued)
+	}
+
+	appPage := configurationHTTPDecode[treeHTTPPage](world.http, http.MethodPost, queryPath, appAuth, store.RecordTreeQuery{ExpandDepth: 2}, http.StatusOK)
+	if len(appPage.Rows) != 4 || !store.ValidProjectViewReadRevision(appPage.ViewRevision) {
+		t.Fatalf("application did not receive authorized shared rows: %+v", appPage)
+	}
+	for _, row := range appPage.Rows {
+		if row.Record.ID == hiddenParent.ID || row.Record.ID == hiddenChild.ID || row.ParentID == hiddenParent.ID ||
+			row.Record.Values["notes-world"] != nil || !row.Record.Revision.Valid() {
+			t.Fatalf("application received an unauthorized row, field or revision: %+v", row)
+		}
+	}
+	saved.Visibility = "private"
+	private := configurationHTTPDecode[store.ProjectViewSettings](world.http, http.MethodPost, projectPath+"/views", world.owner, saved, http.StatusCreated)
+	world.http.expectProblem(http.MethodPost, projectPath+"/views/"+private.ID+"/records:query-tree", appAuth, store.RecordTreeQuery{}, http.StatusNotFound, "view_not_found")
+	if appCursor == "" {
+		t.Fatal("application has no pre-revocation cursor")
+	}
+	world.http.request(http.MethodDelete, grantPath, world.owner, nil, http.StatusNoContent)
+	world.http.expectProblem(http.MethodPost, queryPath, appAuth, store.RecordTreeQuery{}, http.StatusNotFound, "project_not_found")
+	world.http.expectProblem(http.MethodPost, queryPath, appAuth,
+		store.RecordTreeQuery{Limit: 1, ExpandDepth: 2, Cursor: appCursor}, http.StatusNotFound, "project_not_found")
+}
+
+func installTreeReaderApplication(world authzWorkItemWorld) (authorization, grantPath string) {
+	world.http.t.Helper()
+	scopes := []string{store.ApplicationScopeWorkItemsRead}
+	app := configurationHTTPDecode[store.Application](world.http, http.MethodPost, "/open/v1/applications", world.owner,
+		store.CreateApplicationInput{Name: "树读取应用", Visibility: "private", Scopes: scopes}, http.StatusCreated)
+	installation := configurationHTTPDecode[store.ApplicationInstallationCredential](world.http, http.MethodPost, "/open/v1/application-installations", world.owner,
+		store.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
+	grantPath = "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + world.project.ID
+	world.http.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "viewer"}, http.StatusOK)
+	basic := &http.Request{Header: make(http.Header)}
+	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
+	token := configurationHTTPDecode[store.ApplicationAccessToken](world.http, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),
+		url.Values{"grant_type": {"client_credentials"}, "scope": {scopes[0]}}, http.StatusOK)
+	return "Bearer " + token.AccessToken, grantPath
+}

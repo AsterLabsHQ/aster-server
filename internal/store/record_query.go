@@ -147,6 +147,9 @@ func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input R
 	if err != nil {
 		return projectRecordQuery{}, err
 	}
+	if view.Mode == "tree" {
+		return projectRecordQuery{}, invalid("tree_view_query_required", "请通过树形视图接口查询此视图")
+	}
 	query := newRecordQueryStatement(access)
 	query.includeProjectMetadata = true
 	query.allowFormulaCriteria = true

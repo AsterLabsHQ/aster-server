@@ -97,6 +97,36 @@ func TestRecordHierarchyLinkWritesOnPostgres(t *testing.T) {
 		t.Fatal("an initial-link failure did not roll back record creation")
 	}
 
+	existingTop, existingChild := create("issue", "环测试父项"), create("issue", "环测试子项")
+	add(link("issue-child", existingTop, existingChild))
+	for _, test := range []struct {
+		title string
+		code  string
+		links []store.CreateRecordInitialLink
+	}{
+		{"初始链超过深度", "record_hierarchy_too_deep", []store.CreateRecordInitialLink{
+			{RelationID: "issue-child", Direction: "reverse", RecordID: chain[10].ID},
+		}},
+		{"两条初始边成环", "record_hierarchy_cycle", []store.CreateRecordInitialLink{
+			{RelationID: "issue-child", Direction: "reverse", RecordID: existingChild.ID},
+			{RelationID: "issue-child", Direction: "forward", RecordID: existingTop.ID},
+		}},
+	} {
+		t.Run(test.title, func(t *testing.T) {
+			_, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+				TypeID: "issue", Title: test.title, InitialLinks: test.links,
+			}, "")
+			requireDomainError(t, err, http.StatusConflict, test.code)
+			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records
+				WHERE (tenant_id,project_id,title)=($1,$2,$3)`, owner.TenantID, project.ID, test.title).Scan(&created))
+			if created != 0 {
+				t.Fatal("an initial-link hierarchy failure left work item data behind")
+			}
+		})
+	}
+	assertReplacementLinks(t, repo, owner, project.ID, existingTop.ID, "outbound", link("issue-child", existingTop, existingChild))
+	assertReplacementLinks(t, repo, owner, project.ID, existingTop.ID, "inbound")
+
 	branch := create("issue", "待移动的子树")
 	leaf := create("issue", "子树的叶子")
 	old := link("private-child", hidden, branch)

@@ -32,7 +32,15 @@ func (s service) readRecordRelatedView(ctx kratoshttp.Context, actor store.Princ
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
+	if page.Tree != nil {
+		return ctx.JSON(http.StatusOK, recordRelatedTreeResponse{RecordRelatedViewPage: page, Tree: recordTreeResponse(*page.Tree)})
+	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+type recordRelatedTreeResponse struct {
+	store.RecordRelatedViewPage
+	Tree recordTreePageResponse `json:"tree"`
 }
 
 func (s service) queryRecordRelatedView(ctx kratoshttp.Context, actor store.Principal) error {
@@ -51,11 +59,14 @@ func (s service) queryRecordRelatedView(ctx kratoshttp.Context, actor store.Prin
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
+	if page.Tree != nil {
+		return ctx.JSON(http.StatusOK, recordRelatedTreeResponse{RecordRelatedViewPage: page, Tree: recordTreeResponse(*page.Tree)})
+	}
 	return ctx.JSON(http.StatusOK, page)
 }
 
 func validateRecordRelatedViewQueryJSON(raw []byte) error {
-	var sortColumn, direction bool
+	var sortColumn, direction, parent, level, treeOptions, listOptions bool
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "limit":
@@ -69,14 +80,22 @@ func validateRecordRelatedViewQueryJSON(raw []byte) error {
 				return errors.New("invalid related view cursor")
 			}
 		case "skipViewDefaults":
+			listOptions = true
 			var skip *bool
 			if json.Unmarshal(value, &skip) != nil || skip == nil {
 				return errors.New("related view defaults override must be a boolean")
 			}
 		case "filter", "sortColumnId", "sortDirection", "groupColumnId":
+			listOptions = true
 			sortColumn = sortColumn || name == "sortColumnId"
 			direction = direction || name == "sortDirection"
 			return validateMappedViewOperationProperty(name, value)
+		case "parentId", "parentLevel", "expandDepth", "search":
+			treeOptions = true
+			parent = parent || name == "parentId"
+			level = level || name == "parentLevel"
+			_, err := validateRecordTreeQueryProperty(name, value)
+			return err
 		default:
 			return errors.New("unknown related view query property")
 		}
@@ -84,6 +103,12 @@ func validateRecordRelatedViewQueryJSON(raw []byte) error {
 	})
 	if err == nil && direction && !sortColumn {
 		return errors.New("sortDirection requires sortColumnId")
+	}
+	if err == nil && parent != level {
+		return errors.New("parentId and parentLevel must be supplied together")
+	}
+	if err == nil && treeOptions && listOptions {
+		return errors.New("tree query options cannot be combined with list operations")
 	}
 	return err
 }

@@ -5750,6 +5750,44 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/views/{viewId}/records:query-tree:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: viewId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: queryProjectViewTree
+      tags: [Records]
+      summary: Query an authorized saved work item tree
+      description: |
+        Pages roots by default. Supply both parentId and parentLevel to page a visible parent's children independently.
+        Level 1 is the root. Expansion keeps at most 2000 visible rows and reports truncation. Continue a partially expanded
+        parent using its childCursor. Filters, ordering, and columns use the saved level settings and current row and field permissions.
+        Unreadable parents are absent from the projection. Members can execute trees they may query; installations use their
+        current project grant and public shared view eligibility. When using a member session cookie, send its CSRF header.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordTreeQuery' }
+      responses:
+        '200':
+          description: Authorized tree rows and continuation information.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordTreePage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/views/{viewId}/fixed-membership:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -10841,7 +10879,7 @@ paths:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
-      summary: Filter, sort and group a work item detail view by logical columns
+      summary: Query a work item detail view in its configured mode
       description: |
         Applies source conditions and current project, work item and field permissions. The view deduplicates
         rows and resolves the first readable mapped value in source order before applying operations across all
@@ -10851,6 +10889,8 @@ paths:
         and saved settings for this response. Omit those properties to use saved settings or configured defaults. With no explicit operations,
         set skipViewDefaults to true for creation-time order. Send skipViewDefaults and limit 1 to discover readable operation columns
         while reading a single row in creation-time order.
+        A configured tree uses the current work item as its anchor. In tree mode, use the paging and search options;
+        list filter, sort, group, and settings overrides are unavailable. Tree rows carry their own level, parent and continuation.
       requestBody:
         required: true
         content:
@@ -10861,7 +10901,10 @@ paths:
           description: Authorized related work items with grouping metadata when requested and accessible operation columns across the unfiltered base rows.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/QueriedRecordRelatedViewPage' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/QueriedRecordRelatedViewPage'
+                  - $ref: '#/components/schemas/RecordRelatedTreeViewPage'
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -16111,7 +16154,22 @@ components:
     ProjectDetailRelatedView:
       type: object
       additionalProperties: false
-      required: [id, name, sources, columns]
+      required: [id, name]
+      if:
+        required: [mode]
+        properties:
+          mode: { const: tree }
+      then:
+        required: [tree]
+        properties:
+          sources: false
+          columns: false
+          defaultOperations: false
+          collaborators: false
+      else:
+        required: [sources, columns]
+        properties:
+          tree: false
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name:
@@ -16119,6 +16177,8 @@ components:
           minLength: 1
           maxLength: 120
           description: Static name used when a template is absent or cannot be rendered for the caller.
+        mode: { type: string, const: tree, description: Opt in to a tree rooted at the current work item. }
+        tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
         nameTemplate: { $ref: '#/components/schemas/ProjectRelatedViewNameTemplate' }
         defaultOperations: { $ref: '#/components/schemas/RecordRelatedViewOperations' }
         collaborators: { $ref: '#/components/schemas/ProjectRelatedViewCollaborators' }
@@ -16958,17 +17018,28 @@ components:
       type: object
       additionalProperties: false
       required: [id, name, sources, columns]
+      if:
+        required: [mode]
+        properties:
+          mode: { const: tree }
+      then:
+        properties:
+          sources: { maxItems: 0 }
+          columns: { maxItems: 0 }
+      else:
+        properties:
+          sources: { minItems: 1 }
+          columns: { minItems: 1 }
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120, description: Name resolved for this work item and caller. }
+        mode: { type: string, const: tree, description: Query the configured tree through the related view POST operation. }
         sources:
           type: array
-          minItems: 1
           maxItems: 8
           items: { $ref: '#/components/schemas/RecordDetailRelatedViewSource' }
         columns:
           type: array
-          minItems: 1
           maxItems: 4
           items:
             type: object
@@ -17826,6 +17897,18 @@ components:
       dependentRequired:
         filter: [typeId]
         formulaSort: [typeId]
+      allOf:
+        - if:
+            required: [mode]
+            properties:
+              mode: { const: tree }
+          then:
+            required: [typeId, tree]
+            properties:
+              scope: { const: condition }
+          else:
+            properties:
+              tree: false
       properties:
         sourceId:
           $ref: '#/components/schemas/Id'
@@ -17838,7 +17921,8 @@ components:
           description: Stored query audience carried into the destination project. Omission defaults to view_readers for new views.
         scope: { const: condition }
         typeId: { $ref: '#/components/schemas/Id' }
-        mode: { type: string, enum: [list, board, metrics] }
+        mode: { type: string, enum: [list, board, metrics, tree] }
+        tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean, description: Fallback title ordering in the absence of formula or explicit query ordering. }
@@ -18618,6 +18702,18 @@ components:
           scope: { const: fixed }
       then:
         required: [typeId]
+      allOf:
+        - if:
+            required: [mode]
+            properties:
+              mode: { const: tree }
+          then:
+            required: [typeId, tree]
+            properties:
+              scope: { const: condition }
+          else:
+            properties:
+              tree: false
       properties:
         name: { type: string, minLength: 1 }
         visibility: { type: string, enum: [private, shared] }
@@ -18630,7 +18726,8 @@ components:
           enum: [condition, fixed]
           description: Defaults to condition on create. On update, omission preserves the stored scope.
         typeId: { $ref: '#/components/schemas/Id' }
-        mode: { type: string, enum: [list, board, metrics] }
+        mode: { type: string, enum: [list, board, metrics, tree] }
+        tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
         search: { type: string }
         statusId:
           $ref: '#/components/schemas/Id'
@@ -18757,7 +18854,8 @@ components:
           enum: [condition, fixed]
           description: The fixed value identifies a fixed view. Omitted scope means condition.
         typeId: { $ref: '#/components/schemas/Id' }
-        mode: { type: string, enum: [list, board, metrics] }
+        mode: { type: string, enum: [list, board, metrics, tree] }
+        tree: { $ref: '#/components/schemas/ProjectTreeViewSettings' }
         search: { type: string }
         statusId: { $ref: '#/components/schemas/Id' }
         descending: { type: boolean }
@@ -19233,10 +19331,29 @@ components:
     RecordRelatedViewQuery:
       type: object
       additionalProperties: false
-      dependentRequired: { sortDirection: [sortColumnId] }
+      dependentRequired:
+        sortDirection: [sortColumnId]
+        parentId: [parentLevel]
+        parentLevel: [parentId]
+      if:
+        anyOf:
+          - required: [parentId]
+          - required: [expandDepth]
+          - required: [search]
+      then:
+        properties:
+          skipViewDefaults: false
+          filter: false
+          sortColumnId: false
+          sortDirection: false
+          groupColumnId: false
       properties:
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
         cursor: { type: string, maxLength: 2048, description: Opaque cursor bound to these operations, the caller and the authorized related view state. }
+        parentId: { $ref: '#/components/schemas/WorkItemId' }
+        parentLevel: { type: integer, minimum: 1, maximum: 10 }
+        expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1 }
+        search: { type: string, maxLength: 200 }
         skipViewDefaults: { type: boolean, default: false, description: Skip saved instance settings and configured default operations for this request. }
         filter: { $ref: '#/components/schemas/RecordRelatedViewColumnFilter' }
         sortColumnId: { $ref: '#/components/schemas/Id' }
@@ -19355,6 +19472,15 @@ components:
               type: array
               description: Logical columns available for filtering, sorting and grouping across authorized base rows before query operations, independent of the current page.
               items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
+    RecordRelatedTreeViewPage:
+      allOf:
+        - $ref: '#/components/schemas/RecordRelatedViewPage'
+        - type: object
+          required: [tree]
+          properties:
+            tree: { $ref: '#/components/schemas/RecordTreePage' }
+            items: { maxItems: 0 }
+            columns: { maxItems: 0 }
     RecordRelatedViewItem:
       type: object
       required: [projectId, projectName, recordId, typeId, typeName, title, status, revision, sourceIds, values]
@@ -22217,6 +22343,82 @@ components:
               projectId: { $ref: '#/components/schemas/Id' }
               configRevision: { type: integer, format: int64, minimum: 0 }
         nextCursor: { type: string }
+    ProjectTreeViewSettings:
+      type: object
+      additionalProperties: false
+      required: [treeId, depth]
+      properties:
+        treeId: { $ref: '#/components/schemas/Id' }
+        depth: { type: integer, minimum: 1, maximum: 10, description: Displayed prefix depth, including the root. }
+        rootSort: { $ref: '#/components/schemas/RecordTreeSort' }
+        hideEmptyAncestors: { type: boolean, default: false }
+        levels:
+          type: array
+          maxItems: 9
+          description: Optional per-level overrides. A level occurs once and must be within the displayed prefix. Root criteria and columns use the view's root settings.
+          items: { $ref: '#/components/schemas/ProjectTreeViewLevel' }
+    ProjectTreeViewLevel:
+      type: object
+      additionalProperties: false
+      required: [level]
+      not: { required: [sort, formulaSort] }
+      properties:
+        level: { type: integer, minimum: 2, maximum: 10 }
+        filter: { $ref: '#/components/schemas/RecordQueryFilter' }
+        sort: { $ref: '#/components/schemas/RecordTreeSort' }
+        formulaSort: { $ref: '#/components/schemas/RecordQueryFormulaSort' }
+        columns:
+          type: array
+          maxItems: 84
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Id' }
+    RecordTreeSort:
+      type: string
+      enum: [created_asc, created_desc, title_asc, title_desc]
+    RecordTreeQuery:
+      type: object
+      additionalProperties: false
+      dependentRequired:
+        parentId: [parentLevel]
+        parentLevel: [parentId]
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        cursor: { type: string, maxLength: 2048, description: Continuation bound to the authorized view and parent coordinate. }
+        parentId: { $ref: '#/components/schemas/WorkItemId' }
+        parentLevel: { type: integer, minimum: 1, maximum: 10 }
+        expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1, description: Levels to return starting with this page of results. }
+        search: { type: string, maxLength: 200, description: Additional search applied to the readable fields of every level. }
+    RecordTreePage:
+      type: object
+      additionalProperties: false
+      required: [rows, truncated, configRevision, viewRevision]
+      properties:
+        rows:
+          type: array
+          maxItems: 2000
+          items: { $ref: '#/components/schemas/RecordTreeRow' }
+        nextCursor: { type: string, maxLength: 2048 }
+        truncated: { type: boolean, description: True when the expansion cannot return all requested rows. }
+        configRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
+    RecordTreeRow:
+      type: object
+      additionalProperties: false
+      required: [record, projectId, level, childCount, hasChildren, context]
+      properties:
+        record:
+          allOf:
+            - $ref: '#/components/schemas/WorkItemQuerySnapshot'
+            - properties:
+                parent: false
+                childCount: false
+        projectId: { $ref: '#/components/schemas/Id' }
+        level: { type: integer, minimum: 1, maximum: 10 }
+        parentId: { $ref: '#/components/schemas/WorkItemId' }
+        childCount: { type: integer, format: int64, minimum: 0, description: Readable direct children matching the next level's criteria. }
+        hasChildren: { type: boolean, description: True when this view can expand at least one child, including a context child. }
+        context: { type: boolean, description: True when the row is included to show a matching descendant. }
+        childCursor: { type: string, maxLength: 2048, description: Continuation for this parent when its expanded child page is incomplete. }
     RecordQueryPage:
       type: object
       required: [configRevision, items]

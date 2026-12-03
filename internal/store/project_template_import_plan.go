@@ -115,6 +115,7 @@ func restoreMissingTaskResourceFallbacks(pack *TaskTemplate, existing TaskTempla
 func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string, rewrite func(kind, id string) string) ProjectTemplateSharedView {
 	view.SourceID, view.Name = id, name
 	view.TypeID = rewrite(projectDefinitionType, view.TypeID)
+	view.Tree = rewriteProjectTreeViewSettings(view.Tree, rewrite)
 	view.GroupFieldID = rewrite(projectDefinitionField, view.GroupFieldID)
 	if view.Columns != nil {
 		columns := slices.Clone(*view.Columns)
