@@ -11,6 +11,87 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+func TestProjectTreeMetricChartsBecomeUnavailableOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	space, err := repo.CreateSpace(ctx, admin, "树视图图表可用性")
+	must(t, err)
+	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
+		Types:          []store.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}},
+		HierarchyTrees: []store.ProjectHierarchyTree{{ID: "portfolio", Name: "项目层级", RootTypeID: "work"}},
+	})
+	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{Name: "图表来源项目", SpaceID: space.ID}, release.Revision)
+	must(t, err)
+	viewInput := store.ViewInput{Name: "共享工作项视图", TypeID: "work", Mode: "list", Visibility: "shared"}
+	view, err := repo.CreateView(ctx, admin, project.ID, viewInput)
+	must(t, err)
+	input := store.MetricChartInput{Name: "工作项数量", Display: store.MetricChartDisplay{Type: "table"},
+		Query: store.PanoramaMetricQueryInput{Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
+	chart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	must(t, err)
+	before, err := repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID)
+	must(t, err)
+	snapshotInput := input
+	snapshotInput.Name, snapshotInput.UpdateMode = "工作项快照", "snapshot"
+	snapshotChart, err := repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, snapshotInput)
+	must(t, err)
+	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID}, store.MetricBoardInput{Name: "图表看板"})
+	must(t, err)
+	boardChart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, store.MetricBoardChartInput{MetricChartInput: input,
+		Source: store.MetricBoardChartSource{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID}})
+	must(t, err)
+	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	must(t, err)
+
+	update := viewInput
+	update.Mode, update.Tree = "tree", &store.ProjectTreeViewSettings{TreeID: "portfolio", Depth: 1}
+	converted, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: update,
+		Revision: view.SettingsRevision, ReplaceCriteria: true})
+	must(t, err)
+	if !converted.CanQuery {
+		t.Fatalf("the view should still support its native tree query: %+v", converted)
+	}
+	_, err = repo.QueryProjectViewTree(ctx, admin, project.ID, view.ID, store.RecordTreeQuery{})
+	must(t, err)
+	listed, err := repo.ProjectViewMetricCharts(ctx, admin, project.ID, view.ID)
+	must(t, err)
+	if len(listed) != 2 {
+		t.Fatalf("conversion lost saved charts: %+v", listed)
+	}
+	for _, item := range listed {
+		if item.Available || item.Query != nil || item.Display != nil {
+			t.Fatalf("unsupported tree chart still advertises a flat query: %+v", item)
+		}
+		_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, item.ID)
+		requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	}
+	_, err = repo.DrilldownProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID, store.ProjectViewMetricDrilldownInput{
+		MeasureID: "count", Keys: []*string{}, ViewRevision: before.ViewRevision, ChartRevision: chart.Revision,
+	})
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	_, err = repo.CreateProjectViewMetricChart(ctx, admin, project.ID, view.ID, input)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	requireDomainError(t, err, http.StatusConflict, "metric_chart_unavailable")
+	metadata, err := repo.MetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	must(t, err)
+	if metadata.Available {
+		t.Fatalf("board chart still advertises the underlying tree source: %+v", metadata)
+	}
+	must(t, repo.DeleteProjectViewMetricChart(ctx, admin, project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision))
+	_, err = repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, admin, project.ID, view.ID, snapshotChart.ID, snapshotChart.Revision+1)
+	must(t, err)
+
+	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput,
+		Revision: converted.SettingsRevision, ReplaceCriteria: true})
+	must(t, err)
+	_, err = repo.QueryProjectViewMetricChart(ctx, admin, project.ID, view.ID, chart.ID)
+	must(t, err)
+	_, err = repo.QueryMetricBoardChart(ctx, admin, board.ID, boardChart.ID)
+	must(t, err)
+}
+
 func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)

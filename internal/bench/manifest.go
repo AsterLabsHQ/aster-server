@@ -42,6 +42,9 @@ type Manifest struct {
 	PanoramaChartIDs     []string
 	ProjectViewID        string
 	ProjectViewChartIDs  []string
+	TreeViewID           string
+	TreeWideParentID     string
+	ScheduleViewID       string
 	MetricBoardID        string
 	MetricBoardChartIDs  []string
 	AutomationProjectIDs []string
@@ -162,9 +165,22 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 
 	// Project view and charts
 	if err := db.QueryRowContext(ctx, `SELECT id FROM project_views
-		WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+		WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL AND id = 'bench-project-view'`,
 		m.TenantID, m.LargestProjectID).Scan(&m.ProjectViewID); err != nil {
 		return Manifest{}, fmt.Errorf("load project view: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT tree.id,schedule.id FROM project_views tree JOIN project_views schedule
+		ON (schedule.tenant_id,schedule.project_id)=(tree.tenant_id,tree.project_id)
+		WHERE (tree.tenant_id,tree.project_id,tree.id,schedule.id)=($1,$2,$3,$4)
+		AND tree.deleted_at IS NULL AND schedule.deleted_at IS NULL`,
+		m.TenantID, m.LargestProjectID, benchTreeViewID, benchScheduleViewID).Scan(&m.TreeViewID, &m.ScheduleViewID); err != nil {
+		return Manifest{}, fmt.Errorf("load tree and schedule views: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT source_id::text FROM record_links
+		WHERE (tenant_id,project_id,relation_id)=($1,$2,$3) AND hierarchy
+		GROUP BY source_id ORDER BY count(*) DESC,source_id LIMIT 1`,
+		m.TenantID, m.LargestProjectID, benchTreeRelationID).Scan(&m.TreeWideParentID); err != nil {
+		return Manifest{}, fmt.Errorf("load wide hierarchy parent: %w", err)
 	}
 	rows, err = db.QueryContext(ctx, `SELECT id::text FROM metric_charts
 		WHERE tenant_id = $1 AND owner_kind = 'project_view' AND project_id = $2 AND project_view_id = $3 AND deleted_at IS NULL

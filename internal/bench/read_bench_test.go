@@ -98,10 +98,16 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runReadBenchOnDB failed: %v", err)
 	}
-	if len(report.Scenarios) != 17 {
-		t.Fatalf("expected 17 scenarios (12 store + 5 http), got %d", len(report.Scenarios))
+	if len(report.Scenarios) != 20 {
+		t.Fatalf("expected 20 scenarios (15 store + 5 http), got %d", len(report.Scenarios))
 	}
+	treeRows := map[string]int{"project_tree_page1": 6, "project_tree_expand_parent": 4, "project_schedule_window": 10}
+	seenTreeScenarios := 0
 	for _, sc := range report.Scenarios {
+		wantTreeRows, treeScenario := treeRows[sc.Name]
+		if treeScenario {
+			seenTreeScenarios++
+		}
 		if len(sc.Identities) != 3 {
 			t.Fatalf("scenario %s expected 3 identities, got %d", sc.Name, len(sc.Identities))
 		}
@@ -112,7 +118,14 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 			if id.Applicable && id.Iterations < 2 {
 				t.Fatalf("scenario %s identity %s ran %d iterations, want >= 2", sc.Name, id.Identity, id.Iterations)
 			}
+			if treeScenario && (!id.Applicable || id.AvgRows != float64(wantTreeRows) || len(id.HierarchyExplains) != 1 ||
+				!strings.Contains(id.HierarchyExplains[0].Plan, "Execution Time")) {
+				t.Fatalf("scenario %s/%s lacks verified rows or a child query plan: %+v", sc.Name, id.Identity, id)
+			}
 		}
+	}
+	if seenTreeScenarios != len(treeRows) {
+		t.Fatalf("ran %d new benchmark scenarios, want %d", seenTreeScenarios, len(treeRows))
 	}
 
 	// Verify EXPLAIN capture works explicitly on a real query.
@@ -143,7 +156,8 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 		t.Fatalf("WriteReadBenchReport failed: %v", err)
 	}
 	mdRaw, err := os.ReadFile(mdPath)
-	if err != nil || !strings.Contains(string(mdRaw), "读取基准报告") || !strings.Contains(string(mdRaw), "testcommit") {
+	if err != nil || !strings.Contains(string(mdRaw), "读取基准报告") || !strings.Contains(string(mdRaw), "testcommit") ||
+		!strings.Contains(string(mdRaw), "层级子项执行计划") {
 		t.Fatalf("unexpected markdown report: err=%v len=%d", err, len(mdRaw))
 	}
 	jsonRaw, err := os.ReadFile(jsonPath)

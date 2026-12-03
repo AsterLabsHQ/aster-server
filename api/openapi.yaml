@@ -5763,8 +5763,9 @@ paths:
       summary: Query an authorized saved work item tree
       description: |
         Pages roots by default. Supply both parentId and parentLevel to page a visible parent's children independently.
-        Level 1 is the root. Expansion keeps at most 2000 visible rows and reports truncation. Continue a partially expanded
-        parent using its childCursor. Filters, ordering, and columns use the saved level settings and current row and field permissions.
+        Level 1 is the root. Limit counts siblings on the requested level. Expanded levels can contribute up to 2000 rows in total.
+        Continue a partially expanded parent using its childCursor. If none of its children fit, start that parent with no cursor.
+        Filters, ordering, and columns use the saved level settings and current row and field permissions.
         Unreadable parents are absent from the projection. Members can execute trees they may query; installations use their
         current project grant and public shared view eligibility. When using a member session cookie, send its CSRF header.
       security:
@@ -5927,6 +5928,7 @@ paths:
       summary: List saved metric charts in a visible project view
       description: |
         Includes display settings for available charts. Editors of the view can also receive available saved queries.
+        Existing charts under a tree view remain listed as unavailable.
         Applications require work_items:read, a current project grant, and a project-wide shared view.
       responses:
         '200':
@@ -5950,6 +5952,7 @@ paths:
         The personal view owner or a project administrator or collaborator on a shared view can create a chart.
         The caller must have access to the configured metric fields. A project view can hold up to 50 active charts.
         For work item metrics, query column IDs refer to current project field IDs. The view's saved conditions and chart query apply together.
+        Tree views are unavailable as metric sources.
       requestBody:
         required: true
         content:
@@ -6124,6 +6127,7 @@ paths:
       summary: Run a saved metric chart under the caller's current permissions
       description: |
         The saved view conditions and saved chart query are both applied. Send no body or an empty JSON object.
+        Charts whose owner is a tree view return metric_chart_unavailable.
         Applications require work_items:read, a current project grant, and a project-wide shared view.
         Personal plans, personal workloads, team workloads, actual time and contributor metrics require a member identity.
         The result includes only work items and fields visible to the current caller.
@@ -10939,7 +10943,7 @@ paths:
             schema: { $ref: '#/components/schemas/RecordRelatedViewQuery' }
       responses:
         '200':
-          description: Authorized related work items with grouping metadata when requested and accessible operation columns across the unfiltered base rows.
+          description: Authorized related items in list mode, or a nested tree page with its own paging coordinates in tree mode.
           content:
             application/json:
               schema:
@@ -14141,7 +14145,7 @@ components:
     ProjectHierarchyTree:
       type: object
       additionalProperties: false
-      required: [id, name, rootTypeId, levels]
+      required: [id, name, rootTypeId]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -14149,7 +14153,7 @@ components:
         levels:
           type: array
           maxItems: 9
-          description: Ordered child levels below the root. An empty array is valid. A task level, if present, must be the last level. A hierarchy relation can appear in multiple levels if its endpoint types match each step.
+          description: Ordered child levels below the root. Omit or send an empty array for a root-only tree. A task level, if present, must be the last level. A hierarchy relation can appear in multiple levels if its endpoint types match each step.
           items: { $ref: '#/components/schemas/ProjectHierarchyTreeLevel' }
     ProjectHierarchyTreeLevel:
       oneOf:
@@ -17956,6 +17960,10 @@ components:
         - if: { properties: { mode: { const: list } }, required: [mode] }
           then: { properties: { schedule: { properties: { levels: { maxItems: 0 } } } } }
         - properties: { schedule: { properties: { nodeFilter: { properties: { assigneeIds: false } } } } }
+        - not:
+            required: [tree, formulaSort]
+            properties:
+              tree: { required: [rootSort] }
       properties:
         sourceId:
           $ref: '#/components/schemas/Id'
@@ -18766,6 +18774,10 @@ components:
           then: { properties: { schedule: false } }
         - if: { properties: { mode: { const: list } }, required: [mode] }
           then: { properties: { schedule: { properties: { levels: { maxItems: 0 } } } } }
+        - not:
+            required: [tree, formulaSort]
+            properties:
+              tree: { required: [rootSort] }
       properties:
         name: { type: string, minLength: 1 }
         visibility: { type: string, enum: [private, shared] }
@@ -18922,7 +18934,7 @@ components:
         canEdit: { type: boolean, description: The caller can save readable view settings and manage fixed membership for a fixed view. }
         canQuery:
           type: boolean
-          description: The caller may execute the stored query, including through export and saved charts.
+          description: The caller is authorized to execute the view criteria through the applicable query operation. Tree views use query-tree or query-schedule when enabled. Flat export and saved metric chart queries are unavailable for trees.
         canDelete: { type: boolean, description: The caller can delete the view subject to existing module bindings. }
         canManageAccess: { type: boolean, description: The caller can read and replace access settings on the shared view. }
         stale:
@@ -19403,9 +19415,9 @@ components:
           groupColumnId: false
       properties:
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
-        cursor: { type: string, maxLength: 2048, description: Opaque cursor bound to these operations, the caller and the authorized related view state. }
+        cursor: { type: string, maxLength: 2048, description: Opaque cursor bound to the caller and authorized related view. List cursors bind the active query operations. Tree cursors bind the search and parent coordinate. }
         parentId: { $ref: '#/components/schemas/WorkItemId' }
-        parentLevel: { type: integer, minimum: 1, maximum: 10 }
+        parentLevel: { type: integer, minimum: 1, maximum: 9, description: Displayed level of the parent. It must be strictly less than the configured tree depth. }
         expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1 }
         search: { type: string, maxLength: 200 }
         skipViewDefaults: { type: boolean, default: false, description: Skip saved instance settings and configured default operations for this request. }
@@ -19499,6 +19511,11 @@ components:
         position: { type: integer, minimum: 0, maximum: 7, description: Zero-based position in the configured view. }
         fieldKind: { type: string, description: Configured field kind of a custom column. }
     RecordRelatedViewPage:
+      allOf:
+        - $ref: '#/components/schemas/RecordRelatedViewPageFields'
+        - properties:
+            tree: false
+    RecordRelatedViewPageFields:
       type: object
       required: [items, columns, name, formId, anchorRevision, configRevision]
       properties:
@@ -19520,21 +19537,25 @@ components:
       allOf:
         - $ref: '#/components/schemas/RecordRelatedViewPage'
         - type: object
-          required: [operationColumns]
           properties:
             operationColumns:
               type: array
-              description: Logical columns available for filtering, sorting and grouping across authorized base rows before query operations, independent of the current page.
+              description: Logical columns available for filtering, sorting and grouping across authorized base rows before query operations. Omitted when none are available.
               items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
     RecordRelatedTreeViewPage:
       allOf:
-        - $ref: '#/components/schemas/RecordRelatedViewPage'
+        - $ref: '#/components/schemas/RecordRelatedViewPageFields'
         - type: object
           required: [tree]
           properties:
             tree: { $ref: '#/components/schemas/RecordTreePage' }
             items: { maxItems: 0 }
             columns: { maxItems: 0 }
+            operationColumns: false
+            defaultsApplied: false
+            settingsApplied: false
+            settingsRevision: false
+            nextCursor: false
     RecordRelatedViewItem:
       type: object
       required: [projectId, projectName, recordId, typeId, typeName, title, status, revision, sourceIds, values]
@@ -21234,7 +21255,7 @@ components:
             sources: false
             columns: false
       properties:
-        kind: { type: string, enum: [project, cross_project, project_view, panorama_view] }
+        kind: { type: string, enum: [project, cross_project, project_view, panorama_view], description: A project view source must support flat query criteria. }
         projectId: { $ref: '#/components/schemas/Id' }
         viewId: { $ref: '#/components/schemas/Id' }
         sources:
@@ -22404,7 +22425,9 @@ components:
       properties:
         treeId: { $ref: '#/components/schemas/Id' }
         depth: { type: integer, minimum: 1, maximum: 10, description: Displayed prefix depth, including the root. }
-        rootSort: { $ref: '#/components/schemas/RecordTreeSort' }
+        rootSort:
+          $ref: '#/components/schemas/RecordTreeSort'
+          description: Explicit ordinary ordering for root rows. Omit when the saved view has a formulaSort.
         hideEmptyAncestors: { type: boolean, default: false }
         levels:
           type: array
@@ -22419,7 +22442,9 @@ components:
       properties:
         level: { type: integer, minimum: 2, maximum: 10 }
         filter: { $ref: '#/components/schemas/RecordQueryFilter' }
-        sort: { $ref: '#/components/schemas/RecordTreeSort' }
+        sort:
+          $ref: '#/components/schemas/RecordTreeSort'
+          description: Explicit ordinary ordering for rows at this level. Omit when formulaSort is provided.
         formulaSort: { $ref: '#/components/schemas/RecordQueryFormulaSort' }
         columns:
           type: array
@@ -22490,11 +22515,11 @@ components:
         parentId: [parentLevel]
         parentLevel: [parentId]
       properties:
-        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
-        cursor: { type: string, maxLength: 2048, description: Continuation bound to the authorized view and parent coordinate. }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50, description: Sibling count at the requested page level. The expansion has a separate overall row limit. }
+        cursor: { type: string, maxLength: 2048, description: Continuation bound to the caller, authorized view, search, and parent coordinate. Page size and expansion depth can change. }
         parentId: { $ref: '#/components/schemas/WorkItemId' }
-        parentLevel: { type: integer, minimum: 1, maximum: 10 }
-        expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1, description: Levels to return starting with this page of results. }
+        parentLevel: { type: integer, minimum: 1, maximum: 9, description: Displayed level of the parent. It must be strictly less than the configured tree depth. }
+        expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1, description: Levels to return including the requested sibling level. Expansion stops at the configured final level. }
         search: { type: string, maxLength: 200, description: Additional search applied to the readable fields of every level. }
     RecordTreePage:
       type: object
@@ -22509,7 +22534,7 @@ components:
           type: array
           maxItems: 2000
           items: { $ref: '#/components/schemas/RecordTreeRow' }
-        nextCursor: { type: string, maxLength: 2048 }
+        nextCursor: { type: string, maxLength: 2048, description: Continues this root page or this parent’s child page. }
         truncated: { type: boolean, description: True when the expansion cannot return all requested rows. }
         configRevision: { $ref: '#/components/schemas/Revision' }
         viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
@@ -22613,7 +22638,7 @@ components:
         childCount: { type: integer, format: int64, minimum: 0, description: Readable direct children matching the next level's criteria. }
         hasChildren: { type: boolean, description: True when this view can expand at least one child, including a context child. }
         context: { type: boolean, description: True when the row is included to show a matching descendant. }
-        childCursor: { type: string, maxLength: 2048, description: Continuation for this parent when its expanded child page is incomplete. }
+        childCursor: { type: string, maxLength: 2048, description: Continuation when this expansion returned some but fewer than all of this parent’s visible children. When none fit, expand the parent without a cursor. }
     RecordQueryPage:
       type: object
       required: [configRevision, items]

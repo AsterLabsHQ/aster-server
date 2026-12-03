@@ -177,6 +177,17 @@ func TestAuthorizationProjectAndRelatedTreeHTTPNoninterferenceOnPostgres(t *test
 	if appCursor == "" {
 		t.Fatal("application has no pre-revocation cursor")
 	}
+	resized := configurationHTTPDecode[treeHTTPPage](world.http, http.MethodPost, queryPath, appAuth,
+		store.RecordTreeQuery{Limit: 2, ExpandDepth: 1, Cursor: appCursor}, http.StatusOK)
+	if len(resized.Rows) != 1 || resized.Rows[0].Record.ID != orphan.ID {
+		t.Fatalf("changing page size and expansion lost the root cursor position: %+v", resized)
+	}
+	world.http.expectProblem(http.MethodPost, queryPath, appAuth,
+		store.RecordTreeQuery{Cursor: appCursor, Search: "different"}, http.StatusBadRequest, "invalid_cursor")
+	world.http.expectProblem(http.MethodPost, queryPath, world.reader,
+		store.RecordTreeQuery{Cursor: appCursor}, http.StatusBadRequest, "invalid_cursor")
+	world.http.expectProblem(http.MethodPost, queryPath, world.reader,
+		store.RecordTreeQuery{ParentID: first.ID, ParentLevel: 2}, http.StatusBadRequest, "invalid_tree_parent")
 	world.http.request(http.MethodDelete, grantPath, world.owner, nil, http.StatusNoContent)
 	world.http.expectProblem(http.MethodPost, queryPath, appAuth, store.RecordTreeQuery{}, http.StatusNotFound, "project_not_found")
 	world.http.expectProblem(http.MethodPost, queryPath, appAuth,

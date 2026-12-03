@@ -9,7 +9,7 @@ import (
 )
 
 // FormatReadBenchMarkdown renders a ReadBenchReport into a clean GitHub-flavored Markdown report,
-// including automatic EXPLAIN (ANALYZE, BUFFERS) blocks for any scenario exceeding its p95 target.
+// including execution plans for slow scenarios and hierarchy child queries.
 func FormatReadBenchMarkdown(r ReadBenchReport) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# 读取基准报告（%s 档）\n\n", r.Scale)
@@ -29,7 +29,7 @@ func FormatReadBenchMarkdown(r ReadBenchReport) string {
 
 	sb.WriteString("## 数据量摘要\n\n")
 	sb.WriteString("| 表 | 行数 |\n|---|---:|\n")
-	for _, tbl := range []string{"tenant_members", "spaces", "projects", "records", "tasks", "task_dependencies", "record_links", "record_comments", "audit_events", "member_notifications", "metric_charts", "automation_rules"} {
+	for _, tbl := range []string{"tenant_members", "spaces", "projects", "records", "tasks", "task_dependencies", "record_links", "record_hierarchy_links", "record_plan_revisions", "record_comments", "audit_events", "member_notifications", "metric_charts", "automation_rules"} {
 		if n, ok := r.RowCounts[tbl]; ok {
 			fmt.Fprintf(&sb, "| `%s` | %d |\n", tbl, n)
 		}
@@ -94,6 +94,19 @@ func FormatReadBenchMarkdown(r ReadBenchReport) string {
 			for idx, ex := range id.SlowExplains {
 				fmt.Fprintf(&sb, "**最慢 SQL #%d**（采样耗时 `%.2f ms`）：\n\n```sql\n%s\n```\n\n```text\n%s\n```\n\n",
 					idx+1, ex.QueryDurationMs, ex.SQLPreview, ex.Plan)
+			}
+		}
+	}
+	showHierarchyPlans := true
+	for _, sc := range r.Scenarios {
+		for _, id := range sc.Identities {
+			for _, ex := range id.HierarchyExplains {
+				if showHierarchyPlans {
+					sb.WriteString("## 层级子项执行计划（EXPLAIN ANALYZE, BUFFERS）\n\n")
+					showHierarchyPlans = false
+				}
+				fmt.Fprintf(&sb, "### `%s` · `%s`\n\nSQL 采样耗时 `%.2f ms`\n\n```sql\n%s\n```\n\n```text\n%s\n```\n\n",
+					sc.Name, id.Identity, ex.QueryDurationMs, ex.SQLPreview, ex.Plan)
 			}
 		}
 	}

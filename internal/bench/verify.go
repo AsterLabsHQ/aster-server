@@ -217,6 +217,5 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if _, err := repo.CountUnreadMemberNotifications(ctx, m.App, "", ""); err == nil {
 		return errors.New("expected app principal to be rejected from CountUnreadMemberNotifications")
 	}
-
-	return nil
+	return verifyBenchTreeViews(ctx, repo, m)
 }

@@ -988,6 +988,10 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 			return err
 		}
 		markPhase("analytics_and_automation")
+		if err := seedBenchTree(ctx, pgxConn, proto, tenantID, projectIDs[0], memberIDs[0], scale.Name, planRootRecordID, detailRecordID); err != nil {
+			return fmt.Errorf("seed tree and schedule fixture: %w", err)
+		}
+		markPhase("tree_and_schedule")
 		return nil
 	})
 	if err != nil {
@@ -1380,7 +1384,7 @@ func collectRowCounts(ctx context.Context, db *sql.DB, tenantID string) (map[str
 		"record_node_attempts", "record_comments", "audit_events",
 		"member_notifications", "member_follower_notifications",
 		"panorama_views", "project_views", "metric_boards", "metric_charts",
-		"cross_project_plan_dependencies", "automation_rules",
+		"cross_project_plan_dependencies", "automation_rules", "record_plan_revisions",
 	}
 	counts := make(map[string]int64, len(tables))
 	for _, tbl := range tables {
@@ -1390,6 +1394,11 @@ func collectRowCounts(ctx context.Context, db *sql.DB, tenantID string) (map[str
 		}
 		counts[tbl] = n
 	}
+	var hierarchyLinks int64
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM record_links WHERE tenant_id=$1 AND hierarchy`, tenantID).Scan(&hierarchyLinks); err != nil {
+		return nil, fmt.Errorf("count hierarchy links: %w", err)
+	}
+	counts["record_hierarchy_links"] = hierarchyLinks
 	return counts, nil
 }
 
@@ -1403,6 +1412,9 @@ func computeDatasetChecksum(ctx context.Context, db *sql.DB, tenantID string) (s
 		`SELECT count(*)::text || '|' || COALESCE(min(id), '') || '|' || COALESCE(max(id), '') FROM member_notifications WHERE tenant_id = $1`,
 		`SELECT count(*)::text || '|' || COALESCE(min(id::text), '') || '|' || COALESCE(max(id::text), '') FROM metric_charts WHERE tenant_id = $1`,
 		`SELECT count(*)::text || '|' || COALESCE(min(id), '') || '|' || COALESCE(max(id), '') FROM automation_rules WHERE tenant_id = $1`,
+		`SELECT md5(COALESCE(string_agg(source_id::text || '>' || target_id::text, ',' ORDER BY source_id,target_id),'')) FROM record_links WHERE tenant_id = $1 AND hierarchy`,
+		`SELECT md5(COALESCE(string_agg(record_id::text || ':' || node_schedules::text, ',' ORDER BY record_id,revision),'')) FROM record_plan_revisions WHERE tenant_id = $1`,
+		`SELECT md5(COALESCE(string_agg(project_id || '/' || id || ':' || settings::text, ',' ORDER BY project_id,id),'')) FROM project_views WHERE tenant_id = $1`,
 	}
 	for _, q := range queries {
 		var summary string

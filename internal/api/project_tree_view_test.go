@@ -42,6 +42,7 @@ func TestProjectTreeViewRoute(t *testing.T) {
 		{"", `{"parentLevel":1}`, http.StatusBadRequest},
 		{"", `{"parentId":"malformed","parentLevel":1}`, http.StatusBadRequest},
 		{"", `{"parentId":"` + httpTestRecordID + `","parentLevel":0}`, http.StatusBadRequest},
+		{"", `{"parentId":"` + httpTestRecordID + `","parentLevel":10}`, http.StatusBadRequest},
 		{"", `{"cursor":null}`, http.StatusBadRequest},
 		{"", `{"search":null}`, http.StatusBadRequest},
 		{"", `{"search":"a","Search":"b"}`, http.StatusBadRequest},

@@ -316,15 +316,21 @@ func (query *recordQueryStatement) statement(input RecordQueryInput, view SavedV
 		titleKey = order.key
 	}
 	orderBy := order.key + " " + order.direction + ", " + tieKey + " " + order.direction
-	metadataColumns, metadataProjection := "", ""
+	metadataColumns, metadataQuery, metadataProjection := "", "", ""
 	if query.includeProjectMetadata {
 		metadataColumns = ", r.number_series_id, r.record_number, r.flow_key, r.flow_config_revision"
-		metadataProjection = ", " + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL
+		// All selected rows belong to the same project. Resolve its published
+		// definition once before comparing the rows' pinned workflow snapshots.
+		metadataQuery = `, workflow_definition AS MATERIALIZED (
+			SELECT project.tenant_id, project.id, ` + projectDefinitionRevisionSQL(query.tenantParam, query.projectParam, "project.current_config_revision") + ` AS revision
+			FROM projects project WHERE (project.tenant_id, project.id) = (` + query.tenantParam + `, ` + query.projectParam + `)
+		)`
+		metadataProjection = ", " + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionAtSQL("workflow_definition", "workflow_project.revision")
 	}
 	return `WITH selected AS MATERIALIZED (
 		SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.attributes, r.created_at, r.business_line_id` + metadataColumns + `
 		FROM records r WHERE ` + strings.Join(query.predicates, " AND ") + ` ORDER BY ` + orderBy + ` LIMIT ` + limit + `
-	)
+	)` + metadataQuery + `
 	SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, ` + titleKey + `, ` + values + `, ` + readable + `,
 		COALESCE((SELECT jsonb_agg(assignee.member_id ORDER BY assignee.member_id) FROM record_assignees assignee
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id)), '[]'::jsonb),

@@ -105,6 +105,17 @@ type ExplainCapture struct {
 	Plan            string  `json:"plan"`
 }
 
+func captureHierarchyExplain(ctx context.Context, db *sql.DB, captured []capturedSQL) []ExplainCapture {
+	for _, query := range captured {
+		// The ordered row selection is the actual child-page body or batched
+		// first-screen expansion. Avoid capturing a parent check or a count.
+		if strings.Contains(query.SQL, "FROM record_links edge JOIN") && strings.Contains(query.SQL, "ORDER BY array_position(") {
+			return captureSlowExplains(ctx, db, []capturedSQL{query}, 1)
+		}
+	}
+	return nil
+}
+
 // captureSlowExplains runs EXPLAIN (ANALYZE, BUFFERS) on up to maxPlans slowest captured queries.
 func captureSlowExplains(ctx context.Context, db *sql.DB, captured []capturedSQL, maxPlans int) []ExplainCapture {
 	if len(captured) == 0 || maxPlans <= 0 {

@@ -65,6 +65,9 @@ func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Prin
 	if err := normalizeProjectViewMetricDrilldown(&input, view.ID, true); err != nil {
 		return ProjectViewMetricDrilldownPage{}, err
 	}
+	if err := requireProjectViewMetricSource(view); err != nil {
+		return ProjectViewMetricDrilldownPage{}, err
+	}
 	if chart.UpdateMode == metricChartSnapshotMode {
 		return ProjectViewMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
@@ -119,6 +122,9 @@ func projectViewMetricChartQueryError(err error) error {
 func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, input PanoramaMetricQueryInput, execute bool,
 ) (panoramaMetricPlan, error) {
+	if err := requireProjectViewMetricSource(view); err != nil {
+		return panoramaMetricPlan{}, err
+	}
 	plan, err := newPanoramaMetricPlan(input)
 	if err != nil {
 		return panoramaMetricPlan{}, err
@@ -168,6 +174,13 @@ func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Princip
 	}
 	plan.sourceState = recordQueryChecksum(encoded)
 	return plan, nil
+}
+
+func requireProjectViewMetricSource(view SavedView) error {
+	if view.Mode == projectViewModeTree {
+		return conflict("metric_chart_unavailable", "树形视图暂不支持指标图表查询")
+	}
+	return nil
 }
 
 func (plan panoramaMetricPlan) prepareProjectViewSourceCriteria(ctx context.Context, source *panoramaQuerySource,

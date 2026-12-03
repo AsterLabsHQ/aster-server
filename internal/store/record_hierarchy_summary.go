@@ -53,14 +53,21 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor Princip
 		FROM unnest($2::text[], $3::uuid[], $4::boolean[]) WITH ORDINALITY AS requested(project_id, id, admin, position)
 		LEFT JOIN LATERAL (
 			SELECT r.id, r.title, link.relation_id
-			FROM record_links link
-			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.source_id)
+			FROM LATERAL (
+				SELECT inbound.tenant_id,inbound.project_id,inbound.target_id,inbound.source_id,inbound.relation_id
+				FROM record_links inbound WHERE inbound.hierarchy
+					AND (inbound.tenant_id,inbound.project_id,inbound.target_id)>=($1,requested.project_id,requested.id)
+				ORDER BY inbound.tenant_id,inbound.project_id,inbound.target_id LIMIT 1
+			) link
+			JOIN `+recordTreeRecordSeek("link.tenant_id", "link.project_id", "link.source_id")+`
+				ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.source_id)
 			WHERE (link.tenant_id, link.project_id, link.target_id) = ($1, requested.project_id, requested.id)
-				AND link.hierarchy AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
+				AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
 		) parent ON true
 		CROSS JOIN LATERAL (
 			SELECT count(*) FROM record_links link
-			JOIN records r ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.target_id)
+			JOIN `+recordTreeRecordSeek("link.tenant_id", "link.project_id", "link.target_id")+`
+				ON (r.tenant_id, r.project_id, r.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE (link.tenant_id, link.project_id, link.source_id) = ($1, requested.project_id, requested.id)
 				AND link.hierarchy AND `+recordVisibilityInLifecycleSQL("r", "$5", "requested.admin", recordLifecycleActive)+`
 		) children

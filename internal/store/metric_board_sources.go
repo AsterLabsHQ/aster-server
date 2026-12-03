@@ -209,6 +209,9 @@ func resolveMetricBoardProjectSource(ctx context.Context, tx *sql.Tx, actor Prin
 		if err != nil {
 			return metricBoardResolvedSource{}, err
 		}
+		if err := requireProjectViewMetricSource(view); err != nil {
+			return metricBoardResolvedSource{}, err
+		}
 	}
 	revision, admin, err := projectRecordReadAccess(ctx, tx, actor, source.ProjectID)
 	if err != nil {

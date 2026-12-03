@@ -83,6 +83,8 @@ type prototypeProjectConfig struct {
 	revisions     []prototypeConfigRevision
 	recordFlows   []prototypeRecordFlow
 	activeRev     int64
+
+	treeViewSettings, scheduleViewSettings []byte
 }
 
 // buildPrototypeProjectConfig uses the real store.CreateProject(software) +
@@ -169,6 +171,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 			def.Types[i].Visibility = "participants"
 		}
 	}
+	addBenchTreeDefinition(&def)
 	savedDraft, err := repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
 		Revision:            draft.Revision,
 		BaseProjectRevision: draft.BaseProjectRevision,
@@ -196,6 +199,10 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	proto, err := readPrototypeProjectConfig(ctx, db, created.TenantID, project.ID, published.Revision)
 	if err != nil {
 		return prototypeProjectConfig{}, err
+	}
+	proto.treeViewSettings, proto.scheduleViewSettings, err = buildBenchTreeViewSettings(ctx, db, admin, project.ID)
+	if err != nil {
+		return prototypeProjectConfig{}, fmt.Errorf("build prototype tree and schedule views: %w", err)
 	}
 	if err := truncateBenchTables(ctx, db); err != nil {
 		return prototypeProjectConfig{}, err

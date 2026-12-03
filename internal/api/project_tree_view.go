@@ -80,8 +80,11 @@ func validateRecordTreeQueryProperty(name string, value json.RawMessage) (bool, 
 	switch name {
 	case "limit", "parentLevel", "expandDepth":
 		maximum := 10
-		if name == "limit" {
+		switch name {
+		case "limit":
 			maximum = 100
+		case "parentLevel":
+			maximum = 9
 		}
 		var number int
 		if json.Unmarshal(value, &number) != nil || number < 1 || number > maximum {

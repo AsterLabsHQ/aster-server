@@ -29,27 +29,29 @@ type ReadBenchOptions struct {
 	MinIters    int           // minimum iterations per (scenario, identity); default 3
 	MaxIters    int           // maximum iterations per (scenario, identity); default 300
 	IncludeHTTP bool          // include HTTP comparison control scenarios; default true
-	ExplainSlow bool          // run EXPLAIN (ANALYZE, BUFFERS) when p95 > target; default true
+	ExplainSlow bool          // capture over-target SQL and hierarchy child query plans; default true
 	GitCommit   string        // optional override; auto-detected if empty
 }
 
 // IdentityResult holds latency percentiles and row counts for one (scenario, identity) pair.
 type IdentityResult struct {
-	Identity     string           `json:"identity"`
-	Applicable   bool             `json:"applicable"`
-	Note         string           `json:"note,omitempty"`
-	Iterations   int              `json:"iterations"`
-	P50Ms        float64          `json:"p50Ms"`
-	P95Ms        float64          `json:"p95Ms"`
-	P99Ms        float64          `json:"p99Ms"`
-	MinMs        float64          `json:"minMs"`
-	MaxMs        float64          `json:"maxMs"`
-	AvgMs        float64          `json:"avgMs"`
-	AvgRows      float64          `json:"avgRows"`
-	Passed       bool             `json:"passed"`
-	Errors       int              `json:"errors,omitempty"`
-	LastError    string           `json:"lastError,omitempty"`
-	SlowExplains []ExplainCapture `json:"slowExplains,omitempty"`
+	Identity   string  `json:"identity"`
+	Applicable bool    `json:"applicable"`
+	Note       string  `json:"note,omitempty"`
+	Iterations int     `json:"iterations"`
+	P50Ms      float64 `json:"p50Ms"`
+	P95Ms      float64 `json:"p95Ms"`
+	P99Ms      float64 `json:"p99Ms"`
+	MinMs      float64 `json:"minMs"`
+	MaxMs      float64 `json:"maxMs"`
+	AvgMs      float64 `json:"avgMs"`
+	AvgRows    float64 `json:"avgRows"`
+	Passed     bool    `json:"passed"`
+	Errors     int     `json:"errors,omitempty"`
+	LastError  string  `json:"lastError,omitempty"`
+
+	SlowExplains      []ExplainCapture `json:"slowExplains,omitempty"`
+	HierarchyExplains []ExplainCapture `json:"hierarchyExplains,omitempty"`
 }
 
 // ScenarioResult groups results across all three identities for one benchmark scenario.
@@ -102,6 +104,8 @@ type readScenarioDef struct {
 	transport   string // "store" or "http"
 	targetP95Ms float64
 	memberOnly  bool
+
+	explainHierarchy bool
 	// run executes one sample (or a slice of per-chart durations for multi-chart scenarios).
 	run func(ctx context.Context, repo *store.Store, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 }
@@ -214,9 +218,9 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 	// Optional traced DB for automatic EXPLAIN (ANALYZE, BUFFERS) on slow scenarios.
 	var (
-		tracedDB     *sql.DB
-		tracedRepo   *store.Store
-		tracer       *sqlCaptureTracer
+		tracedDB   *sql.DB
+		tracedRepo *store.Store
+		tracer     *sqlCaptureTracer
 	)
 	if opts.ExplainSlow && dsn != "" {
 		var openErr error
@@ -256,14 +260,19 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 
 			res := executeScenarioIdentity(ctx, sc, repo, httpClient, baseURL, id, opts)
 
-			// Automatically capture EXPLAIN (ANALYZE, BUFFERS) if p95 exceeds target on a store scenario.
-			if opts.ExplainSlow && sc.transport == "store" && !res.Passed && res.Errors == 0 && tracedRepo != nil && tracer != nil {
+			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
+			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracedRepo != nil && tracer != nil {
 				tracer.reset(true)
 				_, _, traceErr := sc.run(ctx, tracedRepo, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
-				if traceErr == nil && len(captured) > 0 {
-					res.SlowExplains = captureSlowExplains(ctx, db, captured, 2)
+				if traceErr == nil {
+					if !res.Passed {
+						res.SlowExplains = captureSlowExplains(ctx, db, captured, 2)
+					}
+					if sc.explainHierarchy {
+						res.HierarchyExplains = captureHierarchyExplain(ctx, db, captured)
+					}
 				}
 			}
 			sr.Identities = append(sr.Identities, res)
@@ -609,6 +618,7 @@ func buildReadScenarios(m Manifest, p10Query store.RecordQueryInput, p10Cursors 
 			},
 		},
 	}
+	defs = append(defs, benchTreeReadScenarios(m)...)
 
 	if includeHTTP {
 		httpGetJSON := func(ctx context.Context, client *http.Client, url, token string, dst any) error {

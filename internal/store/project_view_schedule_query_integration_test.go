@@ -220,6 +220,7 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 	release := publishDefinitionFixture(t, repo, admin, space.ID, store.ProjectDefinition{
 		Types: []store.ProjectWorkItemType{
 			{ID: "private-owner", Key: "private-owner", Name: "受限父项", Visibility: "participants"},
+			{ID: "private-step", Key: "private-step", Name: "受限任务", IsTask: true, Visibility: "participants"},
 			{ID: "parent-step", Key: "parent-step", Name: "公开父任务", IsTask: true},
 			{ID: "step", Key: "step", Name: "公开任务", IsTask: true},
 		},
@@ -259,6 +260,13 @@ func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(
 		return []testworld.Response{{Status: http.StatusOK, ContentType: "application/json", Body: payload}}
 	}
 	baseline := read(task.ID, "")
+	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+		Title: "可见任务下的受限任务", TypeID: "private-step", OwnerID: task.ID,
+		Schedule: &store.Schedule{StartDate: "2026-12-09", DueDate: "2026-12-10"},
+	}, "")
+	must(t, err)
+	must(t, testworld.Equal(baseline, read(task.ID, "")))
+
 	// Keep the visible task fixed and change only its link to an unreadable owner.
 	_, err = db.ExecContext(ctx, `UPDATE tasks SET owner_id=$4 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 		admin.TenantID, project.ID, task.ID, owner.ID)

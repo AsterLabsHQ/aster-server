@@ -180,6 +180,10 @@ func TestSeedDatabaseDeterminismAndVerificationOnPostgres(t *testing.T) {
 	if run1.RowCounts["member_notifications"] != int64(tinyTestScale.Members*tinyTestScale.NotificationsPerMember) {
 		t.Fatalf("member_notifications count = %d, want %d", run1.RowCounts["member_notifications"], tinyTestScale.Members*tinyTestScale.NotificationsPerMember)
 	}
+	if run1.RowCounts["record_hierarchy_links"] != 10 || run1.RowCounts["record_plan_revisions"] != 5 {
+		t.Fatalf("unexpected deterministic tree fixture counts: hierarchy=%d plans=%d",
+			run1.RowCounts["record_hierarchy_links"], run1.RowCounts["record_plan_revisions"])
+	}
 
 	run2, err := seedDatabase(ctx, db, SeedOptions{
 		Scale:  tinyTestScale,

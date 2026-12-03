@@ -101,6 +101,11 @@ func (s *Store) QueryProjectViewSchedule(ctx context.Context, actor Principal, p
 	if view.Schedule == nil || view.Mode != "tree" && view.Mode != "list" {
 		return RecordSchedulePage{}, invalid("invalid_schedule_view", "请选择已启用排期模式的视图")
 	}
+	// The bounded schedule seed reads use indexed joins. JIT compilation
+	// dominated their execution time in the request benchmark.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
+		return RecordSchedulePage{}, err
+	}
 	base, err := readRecordScheduleViewRows(ctx, access, view, revision, input)
 	if err != nil {
 		return RecordSchedulePage{}, err

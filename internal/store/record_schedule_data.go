@@ -8,15 +8,17 @@ import (
 )
 
 type recordScheduleSeed struct {
-	record      Record
-	flow        recordFlowSnapshot
-	settings    RecordPlanSettings
-	state       recordNodeState
-	explicit    map[string][]string
-	editors     []string
-	date        fieldDateRange
-	dateFieldID string
-	isTask      bool
+	record               Record
+	flow                 recordFlowSnapshot
+	settings             RecordPlanSettings
+	state                recordNodeState
+	explicit             map[string][]string
+	editors              []string
+	date                 fieldDateRange
+	dateFieldID          string
+	isTask               bool
+	hasTaskRow           bool
+	baseDurationWorkdays *int
 }
 
 // A page's already authorized record IDs enter one batched projection. Each
@@ -37,11 +39,13 @@ func loadRecordScheduleSeeds(ctx context.Context, access recordAccess, ids []str
 		COALESCE(attempts.items,'[]'::jsonb),COALESCE(owners.sets,'{}'::jsonb),COALESCE(owners.editors,'[]'::jsonb),
 		COALESCE(to_char(r.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(r.planned_due_date,'YYYY-MM-DD'),''),r.estimate_minutes,
 		COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
-			WHERE (a.tenant_id,a.project_id,a.record_id)=(r.tenant_id,r.project_id,r.id)),'[]'::jsonb)
+			WHERE (a.tenant_id,a.project_id,a.record_id)=(r.tenant_id,r.project_id,r.id)),'[]'::jsonb),
+		own_task.id IS NOT NULL,own_task.base_duration_workdays
 	FROM records r
 	JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 	JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+	LEFT JOIN tasks own_task ON (own_task.tenant_id,own_task.project_id,own_task.id)=(r.tenant_id,r.project_id,r.id)
 	LEFT JOIN field_defs date_field ON (date_field.tenant_id,date_field.project_id,date_field.type_id,date_field.id,date_field.kind)
 		=(r.tenant_id,r.project_id,r.type_id,kind.overall_schedule->>'dateRangeFieldId','date_range') AND `+
 		recordFieldReadableSQL("r", "date_field", "$4", "$5")+`
@@ -94,10 +98,11 @@ func scanRecordScheduleSeed(row scanner) (recordScheduleSeed, error) {
 	var item recordScheduleSeed
 	var flow, dates, schedules, milestones, roles, attempts, explicit, editors, assignees []byte
 	var schedule Schedule
-	var estimate sql.NullInt32
+	var estimate, baseDuration sql.NullInt32
 	if err := row.Scan(&item.record.ID, &item.record.Title, &item.record.Status, &item.record.Revision,
 		&item.record.BusinessLineID, &item.isTask, &flow, &item.dateFieldID, &dates, &schedules,
-		&milestones, &roles, &attempts, &explicit, &editors, &schedule.StartDate, &schedule.DueDate, &estimate, &assignees); err != nil {
+		&milestones, &roles, &attempts, &explicit, &editors, &schedule.StartDate, &schedule.DueDate, &estimate,
+		&assignees, &item.hasTaskRow, &baseDuration); err != nil {
 		return recordScheduleSeed{}, err
 	}
 	for _, part := range []struct {
@@ -120,7 +125,35 @@ func scanRecordScheduleSeed(row scanner) (recordScheduleSeed, error) {
 	if schedule.StartDate != "" || schedule.DueDate != "" || schedule.EstimateMinutes != nil {
 		item.record.Schedule = &schedule
 	}
+	if baseDuration.Valid {
+		days := int(baseDuration.Int32)
+		item.baseDurationWorkdays = &days
+	}
 	return item, nil
+}
+
+func (seed recordScheduleSeed) planRootRow() RecordPlanRow {
+	row := RecordPlanRow{
+		ID:                   recordPlanRowID(seed.record.ID),
+		RecordID:             seed.record.ID,
+		RecordRevision:       seed.record.Revision,
+		Kind:                 "work_item",
+		Title:                seed.record.Title,
+		Status:               seed.record.Status,
+		Schedule:             seed.record.Schedule,
+		BaseDurationWorkdays: seed.baseDurationWorkdays,
+		AssigneeIDs:          seed.record.AssigneeIDs,
+	}
+	if seed.hasTaskRow {
+		row.Kind = "task"
+	}
+	for _, status := range seed.flow.Statuses {
+		if status.ID == row.Status {
+			row.StatusName, row.StatusCategory = status.Name, status.Category
+			break
+		}
+	}
+	return row
 }
 
 type recordScheduleTaskOwner struct{ task, root, parent string }
@@ -156,11 +189,54 @@ type recordSchedulePlan struct {
 	truncated bool
 }
 
+func visibleSchedulePlanParents(ctx context.Context, access recordAccess, rootIDs []string) (map[string]struct{}, error) {
+	if len(rootIDs) == 0 {
+		return nil, nil
+	}
+	// Check the same active, readable child edge that starts the recursive plan.
+	// Roots with only hidden children have the same plan as roots without tasks.
+	parents, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	}, `SELECT root.id FROM unnest($3::uuid[]) root(id)
+		WHERE EXISTS (
+			SELECT 1 FROM tasks t
+			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
+			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,root.id)
+				AND r.id <> root.id AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive)+`
+		)`, access.actor.TenantID, access.projectID, rootIDs, access.memberID(), access.admin)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]struct{}, len(parents))
+	for _, id := range parents {
+		result[id] = struct{}{}
+	}
+	return result, nil
+}
+
 func loadRecordSchedulePlans(ctx context.Context, access recordAccess, seeds map[string]recordScheduleSeed,
 	rootIDs []string,
 ) (map[string]recordSchedulePlan, error) {
+	parents, err := visibleSchedulePlanParents(ctx, access, rootIDs)
+	if err != nil {
+		return nil, err
+	}
 	result := make(map[string]recordSchedulePlan, len(rootIDs))
-	for roots := range slices.Chunk(rootIDs, 32) {
+	var recursive []string
+	for _, root := range rootIDs {
+		seed, exists := seeds[root]
+		if !exists {
+			continue
+		}
+		if _, hasChildren := parents[root]; hasChildren {
+			recursive = append(recursive, root)
+		} else {
+			result[root] = recordSchedulePlan{rows: []RecordPlanRow{seed.planRootRow()}}
+		}
+	}
+	for roots := range slices.Chunk(recursive, 32) {
 		type scopedRow struct {
 			rootID string
 			row    RecordPlanRow
@@ -181,22 +257,22 @@ func loadRecordSchedulePlans(ctx context.Context, access recordAccess, seeds map
 			plan.rows = append(plan.rows, row.row)
 			result[row.rootID] = plan
 		}
-		for _, root := range roots {
-			seed, exists := seeds[root]
-			if !exists {
-				continue
-			}
-			plan := result[root]
-			plan.truncated = len(plan.rows) > maxRecordPlanDescendants+1
-			activities := assembleRecordPlanActivities(seed.record, seed.settings, &seed.flow, seed.state, seed.explicit, seed.editors)
-			if seed.flow.NodeFlow != nil {
-				if err := projectRecordPlanNodeDateAccess(ctx, access, seed.record, seed.flow, activities); err != nil {
-					return nil, err
-				}
-			}
-			plan.rows = planRowsWithVisibleSchedule(orderRecordPlanRows(root, plan.rows, activities))
-			result[root] = plan
+	}
+	for _, root := range rootIDs {
+		seed, exists := seeds[root]
+		if !exists {
+			continue
 		}
+		plan := result[root]
+		plan.truncated = len(plan.rows) > maxRecordPlanDescendants+1
+		activities := assembleRecordPlanActivities(seed.record, seed.settings, &seed.flow, seed.state, seed.explicit, seed.editors)
+		if seed.flow.NodeFlow != nil {
+			if err := projectRecordPlanNodeDateAccess(ctx, access, seed.record, seed.flow, activities); err != nil {
+				return nil, err
+			}
+		}
+		plan.rows = planRowsWithVisibleSchedule(orderRecordPlanRows(root, plan.rows, activities))
+		result[root] = plan
 	}
 	return result, nil
 }
