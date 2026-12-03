@@ -26,31 +26,34 @@ type planActivityRevisionCoordinate struct {
 	peerAdmin             bool
 }
 
+func (edge planActivityRevisionCoordinate) isCrossProject() bool {
+	return edge.kind == "cross_dependency" || edge.kind == "cross_date_rule"
+}
+
 type planActivityRevisionVisibility struct {
-	access recordAccess
-	local  map[planActivityEndpoint]bool
-	remote crossProjectPlanEndpointReader
+	access     recordAccess
+	localTasks map[string]bool
+	localNodes map[planActivityEndpoint]bool
+	remote     crossProjectPlanEndpointReader
 }
 
 func (scope planActivityRevisionVisibility) admits(ctx context.Context, rootID string, edge planActivityRevisionCoordinate) (bool, error) {
-	if edge.kind == "cross_dependency" || edge.kind == "cross_date_rule" {
+	if edge.isCrossProject() {
 		ref := CrossProjectPlanEndpoint{ProjectID: edge.peerProject, RootRecordID: edge.peerRoot, ActivityID: edge.peer.id()}
 		return scope.remote.visible(ctx, ref, edge.peer, edge.peerAdmin)
 	}
-	if known, exists := scope.local[edge.peer]; exists {
+	if edge.peer.nodeID == "" {
+		return scope.localTasks[edge.peer.recordID], nil
+	}
+	if known, exists := scope.localNodes[edge.peer]; exists {
 		return known, nil
 	}
-	var err error
-	if edge.peer.nodeID == "" {
-		err = scope.access.requirePlanTaskEndpoints(ctx, rootID, []string{edge.peer.recordID})
-	} else {
-		err = scope.access.requirePlanActivityEndpoints(ctx, rootID, []planActivityEndpoint{edge.peer})
-	}
+	err := scope.access.requirePlanActivityEndpoints(ctx, rootID, []planActivityEndpoint{edge.peer})
 	var failure *Error
 	if err != nil && (!errors.As(err, &failure) || failure.Status != http.StatusNotFound) {
 		return false, err
 	}
-	scope.local[edge.peer] = err == nil
+	scope.localNodes[edge.peer] = err == nil
 	return err == nil, nil
 }
 
@@ -80,7 +83,17 @@ func (access recordAccess) loadPlanActivityRevisions(ctx context.Context, rootID
 	}
 	readAccess := access
 	readAccess.writing = false
-	visibility := planActivityRevisionVisibility{access: readAccess, local: make(map[planActivityEndpoint]bool),
+	var localTaskIDs []string
+	for _, edge := range edges {
+		if !edge.isCrossProject() && edge.peer.nodeID == "" {
+			localTaskIDs = append(localTaskIDs, edge.peer.recordID)
+		}
+	}
+	localTasks, err := readAccess.readablePlanTaskEndpoints(ctx, rootID, normalizeRecordNodeRevisionIDs(localTaskIDs))
+	if err != nil {
+		return nil, err
+	}
+	visibility := planActivityRevisionVisibility{access: readAccess, localTasks: localTasks, localNodes: make(map[planActivityEndpoint]bool),
 		remote: crossProjectPlanEndpointReader{tx: access.tx, actor: access.actor, visibility: make(map[CrossProjectPlanEndpoint]bool)}}
 	visibleStamps := make(map[planActivityEndpoint][]string, len(endpoints))
 	for _, edge := range edges {

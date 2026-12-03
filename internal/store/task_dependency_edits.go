@@ -145,19 +145,51 @@ func missingTaskDependencyEndpoint() error {
 	return missing("task_dependency_endpoint_not_found", "任务不存在或无法在当前计划表中访问")
 }
 
+const planTaskEndpointAncestrySQL = `WITH RECURSIVE ancestry(endpoint, id) AS (
+	SELECT id, id FROM tasks WHERE (tenant_id, project_id)=($1,$2) AND id=ANY($4::uuid[])
+	UNION
+	SELECT ancestry.endpoint, t.owner_id FROM ancestry
+	JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=($1,$2,ancestry.id)
+	WHERE ancestry.id<>$3 AND t.owner_id IS NOT NULL
+)`
+
+// A predecessor contributes to a public revision only if its ownership path
+// reaches the plan root and every non-root record in that path is readable.
+func (access recordAccess) readablePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) (map[string]bool, error) {
+	if len(endpoints) == 0 {
+		return nil, nil
+	}
+	admitted, err := queryRows(ctx, access.tx, func(row scanner) (string, error) {
+		var endpoint string
+		err := row.Scan(&endpoint)
+		return endpoint, err
+	}, planTaskEndpointAncestrySQL+`, ancestor_ids AS (
+		SELECT DISTINCT id FROM ancestry WHERE id<>$3
+	), visible_ancestors AS MATERIALIZED (
+		SELECT r.id FROM ancestor_ids needed
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,needed.id)
+		WHERE r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$5", "$6")+`
+	)
+	SELECT a.endpoint FROM ancestry a LEFT JOIN visible_ancestors visible ON visible.id=a.id
+	GROUP BY a.endpoint HAVING bool_or(a.id=$3) AND bool_and(a.id=$3 OR visible.id IS NOT NULL)`,
+		access.actor.TenantID, access.projectID, rootID, endpoints, access.memberID(), access.admin)
+	if err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool, len(admitted))
+	for _, endpoint := range admitted {
+		readable[endpoint] = true
+	}
+	return readable, nil
+}
+
 func (access recordAccess) requirePlanTaskEndpoints(ctx context.Context, rootID string, endpoints []string) error {
 	type ancestor struct{ endpoint, id string }
 	ancestors, err := queryRows(ctx, access.tx, func(row scanner) (ancestor, error) {
 		var link ancestor
 		err := row.Scan(&link.endpoint, &link.id)
 		return link, err
-	}, `WITH RECURSIVE ancestry(endpoint, id) AS (
-		SELECT id, id FROM tasks WHERE (tenant_id, project_id)=($1,$2) AND id=ANY($4::uuid[])
-		UNION
-		SELECT ancestry.endpoint, t.owner_id FROM ancestry
-		JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=($1,$2,ancestry.id)
-		WHERE ancestry.id<>$3 AND t.owner_id IS NOT NULL
-	) SELECT endpoint, id FROM ancestry`, access.actor.TenantID, access.projectID, rootID, endpoints)
+	}, planTaskEndpointAncestrySQL+` SELECT endpoint, id FROM ancestry`, access.actor.TenantID, access.projectID, rootID, endpoints)
 	if err != nil {
 		return err
 	}
