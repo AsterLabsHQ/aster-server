@@ -55,15 +55,15 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 			item, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "按审核路径收集证据",
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 			must(t, err)
-			dependency, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
-				Revision: item.Revision, Kind: "finish_to_start", TargetID: "node:" + item.ID + ":" + tc.selected,
+			_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
+				Revision: planActivityRevisionFixture(t, repo, admin, project.ID, item.ID, "node:"+item.ID+":"+tc.selected), Kind: "finish_to_start", TargetID: "node:" + item.ID + ":" + tc.selected,
 				Predecessor: store.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
 			})
 			must(t, err)
 			branch, err := json.Marshal(tc.proofNeeded)
 			must(t, err)
 			waiting, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-				Revision: dependency.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": branch},
+				Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": branch},
 			})
 			must(t, err)
 			open := requireNodeState(t, waiting, tc.selected, "waiting")

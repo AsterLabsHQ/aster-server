@@ -76,7 +76,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		current := flow(t, id)
 		active := requireNodeState(t, current, "review", "active")
 		raised, err := repo.RaiseRecordReviewIssue(ctx, admin, project.ID, id, "review", store.RaiseRecordReviewIssueInput{
-			Title: "Resolve before completion", Revision: current.Revision, Attempt: active.Attempt,
+			Title: "Resolve before completion", Revision: active.RaiseReviewIssueRevision, Attempt: active.Attempt,
 		})
 		must(t, err)
 		return raised.Issue
@@ -92,11 +92,11 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		t.Helper()
 		current := flow(t, id)
 		node := requireNodeState(t, current, "review", "active")
-		if wantBlock && (node.BlockingReason == "" || node.ConfirmationCompletes) {
-			t.Fatalf("improper preview for an open issue: %+v", node)
+		if !node.CanSubmit || !node.SubmissionRevision.Valid() || node.BlockingReason != "" {
+			t.Fatalf("node admission exposed the private issue gate: %+v", node)
 		}
 		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, id, "review", store.RecordNodeActionInput{
-			Revision: current.Revision, Attempt: node.Attempt, Action: "confirm",
+			Revision: node.ActionRevision, Attempt: node.Attempt, Action: "confirm",
 		})
 		if wantBlock {
 			requireDomainError(t, err, http.StatusConflict, "review_issues_open")
@@ -114,7 +114,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		current := flow(t, record.ID)
 		handoff := requireNodeState(t, current, "handoff", "active")
 		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, "handoff", store.RecordNodeActionInput{
-			Revision: current.Revision, Attempt: handoff.Attempt, Action: "return", TargetNodeID: "review", Reason: "Recheck the issue",
+			Revision: handoff.ActionRevision, Attempt: handoff.Attempt, Action: "return", TargetNodeID: "review", Reason: "Recheck the issue",
 		})
 		must(t, err)
 		if review := requireNodeState(t, flow(t, record.ID), "review", "active"); review.Attempt != 2 {
@@ -139,11 +139,15 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 			switch closeBy {
 			case "status":
 				transition(t, issue.RecordID, "resolved")
-			case "archive":
-				_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.RecordID, issue.Revision, true)
+			case "archive", "recycle":
+				issueRecord, err := repo.Record(ctx, admin, project.ID, issue.RecordID)
 				must(t, err)
-			case "recycle":
-				must(t, repo.DeleteRecord(ctx, admin, project.ID, issue.RecordID, issue.Revision))
+				if closeBy == "archive" {
+					_, err = repo.SetRecordArchived(ctx, admin, project.ID, issueRecord.ID, issueRecord.Revision, true)
+				} else {
+					err = repo.DeleteRecord(ctx, admin, project.ID, issueRecord.ID, issueRecord.Revision)
+				}
+				must(t, err)
 			}
 			requireNodeState(t, flow(t, record.ID), "review", "completed")
 		})
@@ -226,7 +230,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 
 				current := flow(t, record.ID)
 				active := requireNodeState(t, current, scenario.nodeID, "active")
-				action := store.RecordNodeActionInput{Revision: current.Revision, Attempt: active.Attempt, Action: "confirm"}
+				action := store.RecordNodeActionInput{Revision: active.ActionRevision, Attempt: active.Attempt, Action: "confirm"}
 				_, err = repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, scenario.nodeID, action)
 				if scenario.wantBlock {
 					requireDomainError(t, err, http.StatusConflict, "review_issues_open")
@@ -234,7 +238,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 						t.Fatalf("gate was not moved to the active target: node=%s epoch=%d attempt=%d", gateNode, gateEpoch, gateAttempt)
 					}
 					transition(t, issues[i].RecordID, "resolved")
-					action.Revision = flow(t, record.ID).Revision
+					action.Revision = requireNodeState(t, flow(t, record.ID), scenario.nodeID, "active").ActionRevision
 					_, err = repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, scenario.nodeID, action)
 				} else if gateNode != originNode || gateEpoch != originEpoch || gateAttempt != originAttempt {
 					t.Fatalf("unrelated flow inherited previous gate: node=%s epoch=%d attempt=%d", gateNode, gateEpoch, gateAttempt)

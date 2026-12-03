@@ -50,7 +50,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 		t.Helper()
 		active := requireNodeState(t, flow, node, "active")
 		flow, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, node, store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: active.Attempt, Action: "confirm", Values: values,
+			Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, node), Attempt: active.Attempt, Action: "confirm", Values: values,
 		})
 		must(t, err)
 	}
@@ -60,7 +60,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	confirm("y", nil)
 	returning := requireNodeState(t, flow, "r", "active")
 	flow, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "r", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: returning.Attempt, Action: "return", TargetNodeID: "y", Reason: "重新复核实施",
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "r"), Attempt: returning.Attempt, Action: "return", TargetNodeID: "y", Reason: "重新复核实施",
 	})
 	must(t, err)
 	confirm("y", nil)
@@ -92,7 +92,7 @@ func TestPinnedAttachmentUnrelatedReturnOnPostgres(t *testing.T) {
 	confirm("r", nil)
 	join := requireNodeState(t, flow, "join", "active")
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "join", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: join.Attempt, Action: "return", TargetNodeID: "x", Reason: "尝试改变已结束的验证分支",
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "join"), Attempt: join.Attempt, Action: "return", TargetNodeID: "x", Reason: "尝试改变已结束的验证分支",
 	})
 	requireDomainError(t, err, http.StatusConflict, "invalid_node_return")
 	confirm("join", nil)

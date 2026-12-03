@@ -152,7 +152,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	must(t, err)
 	cutoff := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -2)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
-		RecordRevision: record.Revision, RecordPlanSettings: store.RecordPlanSettings{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 		},
 	})
@@ -178,7 +178,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 		t.Fatal("an unfinished overdue node was marked completed late")
 	}
 	ready, err := repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, "intake", store.RecordNodeActionInput{
-		Revision: active.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	if !requireNodeState(t, ready, "intake", "completed").FinishedLate {
@@ -205,7 +205,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	settings.ShowLateNodes = true
 	save()
 	returned, err := repo.ActOnRecordNode(ctx, admin, project.ID, record.ID, "review", store.RecordNodeActionInput{
-		Revision: ready.Revision, Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新确认",
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, record.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新确认",
 	})
 	must(t, err)
 	if requireNodeState(t, returned, "intake", "active").FinishedLate || requireNodeState(t, read(), "intake", "active").FinishedLate {
@@ -225,7 +225,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 			}, "")
 			must(t, err)
 			plan, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
-				RecordRevision: item.Revision, RecordPlanSettings: store.RecordPlanSettings{
+				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{
 					NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{DueDate: cutoff.Format(time.DateOnly)}}},
 				},
 			})
@@ -239,7 +239,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 				`[{"nodeId":"intake","schedule":{"dueDate":`+legacy.dueDate+`}}]`)
 			must(t, err)
 			action, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-				Revision: item.Revision, Attempt: 1, Action: "confirm",
+				Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)
 			current, err := repo.RecordNodeFlow(ctx, admin, project.ID, item.ID)

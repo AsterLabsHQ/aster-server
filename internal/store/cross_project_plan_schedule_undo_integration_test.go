@@ -37,33 +37,32 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	predecessor := store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
 	linked := true
 	edge := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "node:" + downstream.ID + ":build", Revision: downstream.Revision,
+		TargetID: "node:" + downstream.ID + ":build", Revision: planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, "node:"+downstream.ID+":build"),
 		Predecessor: predecessor, Kind: "finish_to_start", ScheduleLinked: &linked,
 	}
-	dependency, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
+	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, target.ID, downstream.ID, store.UpdateRecordPlanInput{
-		RecordRevision: dependency.Revision,
+		RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, downstream.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, downstream.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{EstimateMinutes: &estimate}}},
 			Milestones:    []store.RecordPlanMilestone{{ID: "ship", Title: "交付", Date: "2026-12-16"}},
 		},
 	})
 	must(t, err)
-	credential := installLinkTestApplication(t, repo, admin, source, "联合排期撤回应用", "editor",
-		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
-	grantTarget := func() {
-		t.Helper()
-		_, err := repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
+	operator := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
+	for _, project := range []store.Project{source, target} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "admin")
 		must(t, err)
 	}
-	revokeTarget := func() {
+	nonAnchor := max(source.ID, target.ID)
+	setPeerRole := func(role string) {
 		t.Helper()
-		must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID))
+		_, err := repo.SetProjectMember(ctx, admin, nonAnchor, operator.MemberID, role)
+		must(t, err)
 	}
-	grantTarget()
-	app := issueEventTestPrincipal(t, repo, credential, nil)
-	undoActor := app
+	undoActor := operator
 	undoActor.RequestID = "cross-plan-undo"
 	input := store.CrossProjectPlanScheduleInput{
 		Plans:      []store.CrossProjectPlanReference{{ProjectID: source.ID, RecordID: upstream.ID}, {ProjectID: target.ID, RecordID: downstream.ID}},
@@ -72,9 +71,9 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	apply := func() store.CrossProjectPlanScheduleApplyResult {
 		t.Helper()
-		preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, app, input)
+		preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, operator, input)
 		must(t, err)
-		result, err := repo.ApplyCrossProjectPlanSchedule(ctx, app, store.ApplyCrossProjectPlanScheduleInput{
+		result, err := repo.ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
 			CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 		})
 		must(t, err)
@@ -96,12 +95,12 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 		return repo.UndoCrossProjectPlanSchedule(ctx, actor, id)
 	}
 	before := readState()
-	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, app, input)
+	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, operator, input)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `ALTER TABLE cross_project_plan_schedule_applications
 		ADD CONSTRAINT reject_cross_plan_apply_receipt CHECK (false) NOT VALID`)
 	must(t, err)
-	_, err = repo.ApplyCrossProjectPlanSchedule(ctx, app, store.ApplyCrossProjectPlanScheduleInput{
+	_, err = repo.ApplyCrossProjectPlanSchedule(ctx, operator, store.ApplyCrossProjectPlanScheduleInput{
 		CrossProjectPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 	})
 	if err == nil {
@@ -121,14 +120,32 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	}
 	_, err = undo(admin, applied.ApplicationID)
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_schedule_application_not_found")
-	foreign := app
-	foreign.TenantID = "another-tenant"
+	foreign := otherTenantAdmin(t, db)
 	_, err = undo(foreign, applied.ApplicationID)
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_schedule_application_not_found")
-	revokeTarget()
+
+	anchor := min(source.ID, target.ID)
+	_, err = repo.SetProjectMember(ctx, admin, anchor, operator.MemberID, "editor")
+	must(t, err)
+	const unknownReceipt = "00000000-0000-7000-8000-000000000012"
+	for _, id := range []string{applied.ApplicationID, unknownReceipt} {
+		_, err = undo(undoActor, id)
+		requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_schedule_application_not_found")
+	}
+	_, err = repo.SetProjectMember(ctx, admin, anchor, operator.MemberID, "admin")
+	must(t, err)
+
+	_, err = db.ExecContext(ctx, `DELETE FROM tenant_admins WHERE (tenant_id,member_id)=($1,$2)`, admin.TenantID, operator.MemberID)
+	must(t, err)
+	for _, id := range []string{applied.ApplicationID, unknownReceipt} {
+		_, err = undo(undoActor, id)
+		requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, operator.MemberID))
+	setPeerRole("editor")
 	_, err = undo(undoActor, applied.ApplicationID)
-	requireStatus(t, err, http.StatusNotFound)
-	grantTarget()
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	setPeerRole("admin")
 
 	beforeUndo := readState()
 	_, err = db.ExecContext(ctx, `ALTER TABLE cross_project_plan_schedule_applications
@@ -179,10 +196,10 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	if events != 2 {
 		t.Fatalf("expected exactly one committed schedule event per project, got %d", events)
 	}
-	revokeTarget()
+	setPeerRole("editor")
 	_, err = undo(undoActor, applied.ApplicationID)
-	requireStatus(t, err, http.StatusNotFound)
-	grantTarget()
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	setPeerRole("admin")
 
 	calendarReceipt := apply()
 	_, err = repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
@@ -214,7 +231,7 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	input.AnchorDate = "2026-12-14"
 	relinkedReceipt := apply()
 	linked = false
-	edge.Revision = dependency.Revision
+	edge.Revision = planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, edge.TargetID)
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, downstream.ID, edge)
 	must(t, err)
 	newScope := readState()

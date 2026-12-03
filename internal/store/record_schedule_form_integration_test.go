@@ -81,15 +81,15 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 		RowID: "record:" + child.ID, ExpectedRecordRevision: &staleRecord.Revision,
 		Schedule: &store.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
 	}}
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 	input.Change.ExpectedRecordRevision = &changed.Revision
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	preview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 	must(t, err)
 	if len(preview.Items) != 1 || preview.Items[0].Workdays != 3 {
 		t.Fatalf("unexpected exact task preview: %+v", preview)
 	}
-	applied, err := repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+	applied, err := repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: input, PreviewHash: preview.PreviewHash,
 	})
 	must(t, err)
@@ -102,7 +102,7 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	}
 
 	changedPlan, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision,
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			Milestones: []store.RecordPlanMilestone{{ID: "release", Title: "发布", Date: "2026-12-11"}},
 		},
@@ -112,6 +112,6 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	input.Change.RowID = "node:" + root.ID + ":intake"
 	input.Change.ExpectedRecordRevision = &root.Revision
 	input.Change.ExpectedPlanRevision = &stalePlanRevision
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_draft")
 }

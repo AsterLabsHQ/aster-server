@@ -16,6 +16,10 @@ func (template TaskTemplate) targetsParentNode() bool {
 	})
 }
 
+func (template TaskTemplate) changesParentPlan() bool {
+	return len(template.NodeDependencies) != 0 || len(template.ScheduleRules) != 0
+}
+
 func (template TaskTemplate) holdsParentNodeStart(startNodeID string) bool {
 	return slices.ContainsFunc(template.NodeDependencies, func(edge TaskTemplateNodeDependency) bool {
 		return edge.Direction == taskTemplateTaskBeforeNode && edge.NodeID == startNodeID && edge.Kind == taskDependencyFinishToStart
@@ -71,7 +75,7 @@ func authorizeTaskTemplateScheduleRuleNode(ctx context.Context, access recordAcc
 	return nil
 }
 
-func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID string, parent Record, template TaskTemplate, children []Record) error {
+func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID string, parent Record, template TaskTemplate, children []Record, newParent bool) error {
 	if len(template.NodeDependencies) == 0 {
 		return nil
 	}
@@ -90,12 +94,16 @@ func insertTaskTemplateNodeDependencies(ctx context.Context, tx *sql.Tx, tenantI
 		if rule.Direction == taskTemplateTaskBeforeNode {
 			target, predecessor, dependent = node, task, parent
 		}
-		cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, target, []planActivityEndpoint{predecessor})
-		if err != nil {
-			return err
-		}
-		if cycle {
-			return conflict("plan_activity_dependency_cycle", "任务模板依赖与当前计划会形成循环")
+		// For a new parent the published template validated the complete graph.
+		// The parent and every generated child are new to this transaction.
+		if !newParent {
+			cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, target, []planActivityEndpoint{predecessor})
+			if err != nil {
+				return err
+			}
+			if cycle {
+				return conflict("plan_activity_dependency_cycle", "任务模板依赖与当前计划会形成循环")
+			}
 		}
 		if err := validatePlanActivityBoundaries(ctx, tx, tenantID, projectID, dependent, target.nodeID,
 			[]planActivityEdge{{predecessor: predecessor, kind: rule.Kind}}); err != nil {

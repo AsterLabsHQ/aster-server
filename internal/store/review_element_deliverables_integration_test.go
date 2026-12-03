@@ -146,7 +146,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	completeReview := func(item store.Record) error {
 		flow := reviewNode(item)
 		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "review", store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: requireNodeState(t, flow, "review", "active").Attempt, Action: "confirm"})
+			Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "review"), Attempt: requireNodeState(t, flow, "review", "active").Attempt, Action: "confirm"})
 		return err
 	}
 	requireDomainError(t, completeReview(ordinary), http.StatusConflict, "plan_deliverable_incomplete")
@@ -157,7 +157,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	elementFlow, err := repo.RecordNodeFlow(ctx, admin, project.ID, api.ID)
 	must(t, err)
-	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, api.ID, "decide", store.RecordNodeActionInput{Revision: elementFlow.Revision,
+	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, api.ID, "decide", store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, api.ID, "decide"),
 		Attempt: requireNodeState(t, elementFlow, "decide", "active").Attempt, Action: "confirm", ConclusionID: "risk", Comment: "错误码待补充"})
 	must(t, err)
 	ordinaryElements = elements(ordinary)

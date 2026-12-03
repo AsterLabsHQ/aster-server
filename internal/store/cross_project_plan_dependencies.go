@@ -25,7 +25,7 @@ type CrossProjectPlanDependency struct {
 type UpdateCrossProjectPlanDependencyInput struct {
 	TargetID       string                   `json:"targetId"`
 	Predecessor    CrossProjectPlanEndpoint `json:"predecessor"`
-	Revision       int64                    `json:"revision"`
+	Revision       PlanActivityRevision     `json:"revision"`
 	Kind           string                   `json:"kind,omitempty"`
 	Remove         bool                     `json:"remove,omitempty"`
 	ScheduleLinked *bool                    `json:"scheduleLinked,omitempty"`
@@ -44,6 +44,13 @@ func (s *Store) UpdateCrossProjectPlanDependency(ctx context.Context, actor Prin
 	if err := lockCrossSpaceLinkProjects(ctx, tx, actor, projectID, input.Predecessor.ProjectID); err != nil {
 		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDependencyMissing(err)
 	}
+	access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDependencyMissing(err)
+	}
+	if err := access.requirePlanMutationReadScope(ctx); err != nil {
+		return RecordPlanActivityDependencyResult{}, err
+	}
 	targetRecord, err := writableCrossProjectPlanEndpoint(ctx, tx, actor, projectID, rootID, target)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDependencyMissing(err)
@@ -51,20 +58,24 @@ func (s *Store) UpdateCrossProjectPlanDependency(ctx context.Context, actor Prin
 	if _, err := writableCrossProjectPlanEndpoint(ctx, tx, actor, input.Predecessor.ProjectID, input.Predecessor.RootRecordID, predecessor); err != nil {
 		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDependencyMissing(err)
 	}
-	if targetRecord.Revision != input.Revision {
-		return RecordPlanActivityDependencyResult{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	if err := access.requirePlanActivityRevision(ctx, rootID, target, input.Revision); err != nil {
+		return RecordPlanActivityDependencyResult{}, err
 	}
 	if err := applyCrossProjectPlanDependency(ctx, tx, actor, projectID, rootID, &targetRecord, target, predecessor, input); err != nil {
+		return RecordPlanActivityDependencyResult{}, err
+	}
+	revision, err := access.planActivityRevision(ctx, rootID, target)
+	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return RecordPlanActivityDependencyResult{}, err
 	}
-	return RecordPlanActivityDependencyResult{RecordID: targetRecord.ID, Revision: targetRecord.Revision}, nil
+	return RecordPlanActivityDependencyResult{RecordID: targetRecord.ID, Revision: targetRecord.Revision, ActivityRevision: revision}, nil
 }
 
 func parseCrossProjectPlanDependencyInput(projectID, rootID string, input UpdateCrossProjectPlanDependencyInput) (planActivityEndpoint, planActivityEndpoint, error) {
-	if input.Revision < 1 {
+	if !input.Revision.Valid() {
 		return planActivityEndpoint{}, planActivityEndpoint{}, invalid("invalid_revision", "须提供目标工作项修订号")
 	}
 	target, targetValid := parsePlanActivityEndpoint(input.TargetID)
@@ -139,12 +150,19 @@ func applyCrossProjectPlanDependency(ctx context.Context, tx *sql.Tx, actor Prin
 	if input.Remove && !scoped {
 		return nil
 	}
-	if id != "" && !scoped {
-		return missingCrossProjectPlanDependency()
-	}
 	scheduleLinked := previousScheduleLinked
 	if input.ScheduleLinked != nil {
 		scheduleLinked = *input.ScheduleLinked
+	}
+	if !input.Remove && (!scoped || !previousScheduleLinked && scheduleLinked) {
+		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		if err != nil {
+			return err
+		}
+		ctx = graph
+		if id != "" && !scoped {
+			return missingCrossProjectPlanDependency()
+		}
 	}
 	kindChanged := previousKind != input.Kind
 	if !input.Remove && !kindChanged && previousScheduleLinked == scheduleLinked {

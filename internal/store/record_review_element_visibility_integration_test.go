@@ -55,7 +55,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	add := func(source store.Record) store.RecordNodeFlow {
 		t.Helper()
 		flow, err := repo.AddRecordReviewElement(ctx, admin, project.ID, source.ID, "review",
-			store.AddRecordReviewElementInput{Revision: source.Revision, Attempt: 1, ElementKey: "extra"})
+			store.AddRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").AddReviewElementRevision, Attempt: 1, ElementKey: "extra"})
 		must(t, err)
 		return flow
 	}
@@ -91,7 +91,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'initial')`, admin.TenantID, project.ID, source.ID).Scan(&child))
 	flow := add(source)
 	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, source.ID, "review",
-		store.TrimRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, DeliverableID: child})
+		store.TrimRecordReviewElementInput{Revision: requireNodeState(t, flow, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: child})
 	must(t, err)
 	results := feed()
 	if len(results) != 2 || results[0].Type != added || results[1].Type != trimmed || len(results[0].Data) != 3 ||

@@ -20,13 +20,14 @@ type crossProjectPlanSchedulePart struct {
 }
 
 type crossProjectPlanScheduleSnapshot struct {
-	parts             []crossProjectPlanSchedulePart
-	positions         map[string]int
-	links             []crossProjectPlanScheduleLink
-	dateRules         []CrossProjectPlanDateRule
-	calendar          TenantWorkCalendar
-	changeContainment *crossProjectPlanChangeContainment
-	changePairs       []recordPlanAutoContainmentPair
+	parts                      []crossProjectPlanSchedulePart
+	positions                  map[string]int
+	links                      []crossProjectPlanScheduleLink
+	dateRules                  []CrossProjectPlanDateRule
+	calendar                   TenantWorkCalendar
+	changeContainment          *crossProjectPlanChangeContainment
+	changePairs                []recordPlanAutoContainmentPair
+	discoveredProjectRevisions map[string]int64
 }
 
 type crossProjectPlanScheduleLink struct {
@@ -65,7 +66,7 @@ const crossProjectScheduleIncidentSQL = crossProjectScheduleScopeSQL + `, incide
 	WHERE d.tenant_id=$1 AND d.schedule_linked
 )`
 
-const crossProjectScheduleRulesSQL = `, incident_rules AS (
+const crossProjectScheduleIncidentRulesSQL = `, incident_rules AS (
 	SELECT r.id FROM scope s JOIN cross_project_plan_date_rules r
 		ON (r.target_project_id,r.target_record_id,r.target_node_id)=(s.project_id,s.record_id,s.node_id)
 	WHERE r.tenant_id=$1
@@ -73,7 +74,9 @@ const crossProjectScheduleRulesSQL = `, incident_rules AS (
 	SELECT r.id FROM scope s JOIN cross_project_plan_date_rules r
 		ON (r.source_project_id,r.source_record_id,r.source_node_id)=(s.project_id,s.record_id,s.node_id)
 	WHERE r.tenant_id=$1
-), active_rules AS (
+)`
+
+const crossProjectScheduleRulesSQL = crossProjectScheduleIncidentRulesSQL + `, active_rules AS (
 	SELECT r.* FROM incident_rules matched
 	JOIN cross_project_plan_date_rules r ON (r.tenant_id,r.id)=($1,matched.id)
 	JOIN records source ON (source.tenant_id,source.project_id,source.id)=(r.tenant_id,r.source_project_id,r.source_record_id)
@@ -83,6 +86,24 @@ const crossProjectScheduleRulesSQL = `, incident_rules AS (
 	WHERE source.archived_at IS NULL AND target.archived_at IS NULL
 		AND source_root.archived_at IS NULL AND target_root.archived_at IS NULL
 )`
+
+// Lifecycle predicates belong after incident projects have been admitted. The
+// raw rule projects are sufficient for authorization without loading endpoints.
+func loadCrossProjectScheduleIncidentRuleProjects(ctx context.Context, tx *sql.Tx, tenantID string,
+	scope crossProjectScheduleCoordinates,
+) ([]string, error) {
+	return queryRows(ctx, tx, func(row scanner) (string, error) {
+		var projectID string
+		err := row.Scan(&projectID)
+		return projectID, err
+	}, crossProjectScheduleScopeSQL+crossProjectScheduleIncidentRulesSQL+`, rule_projects AS (
+		SELECT r.source_project_id,r.target_project_id FROM incident_rules i
+		JOIN cross_project_plan_date_rules r ON (r.tenant_id,r.id)=($1,i.id)
+	)
+	SELECT source_project_id FROM rule_projects
+	UNION
+	SELECT target_project_id FROM rule_projects`, tenantID, scope.projects, scope.records, scope.nodes)
+}
 
 func hasCrossProjectPlanScheduleLinks(ctx context.Context, access recordAccess, scope crossProjectScheduleCoordinates) (bool, error) {
 	if len(scope.records) == 0 {
@@ -139,6 +160,15 @@ func (snapshot crossProjectPlanScheduleSnapshot) locate(endpoint CrossProjectPla
 
 func loadCrossProjectPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, configRevisions map[string]int64,
 	plans []CrossProjectPlanReference, writing bool) (crossProjectPlanScheduleSnapshot, error) {
+	return loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, configRevisions, plans, writing, false)
+}
+
+func loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx context.Context, tx *sql.Tx, actor Principal,
+	configRevisions map[string]int64, plans []CrossProjectPlanReference, writing, requireLockedRuleProjects bool,
+) (crossProjectPlanScheduleSnapshot, error) {
+	if err := requirePlanTopology(ctx, tx, actor.TenantID); err != nil {
+		return crossProjectPlanScheduleSnapshot{}, err
+	}
 	snapshot := crossProjectPlanScheduleSnapshot{
 		parts: make([]crossProjectPlanSchedulePart, 0, len(plans)), positions: make(map[string]int),
 	}
@@ -162,6 +192,17 @@ func loadCrossProjectPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor
 			return crossProjectPlanScheduleSnapshot{}, err
 		}
 		scope.addRows(ref.ProjectID, local.rows)
+	}
+	if requireLockedRuleProjects {
+		projects, err := loadCrossProjectScheduleIncidentRuleProjects(ctx, tx, actor.TenantID, scope)
+		if err != nil {
+			return crossProjectPlanScheduleSnapshot{}, err
+		}
+		for _, projectID := range projects {
+			if _, locked := configRevisions[projectID]; !locked {
+				return crossProjectPlanScheduleSnapshot{}, incompleteRecordPlanScheduleScope()
+			}
+		}
 	}
 	if err := snapshot.loadRelations(ctx, tx, actor.TenantID, scope); err != nil {
 		return crossProjectPlanScheduleSnapshot{}, err

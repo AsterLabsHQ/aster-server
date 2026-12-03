@@ -68,13 +68,13 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	addFinishDependency(nodeDependent, predecessor)
 	started, err := repo.ActOnRecordNode(ctx, actor, project.ID, nodeDependent.ID, "intake", store.RecordNodeActionInput{
-		Revision: nodeDependent.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, nodeDependent.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	if started.Status != "building" {
 		t.Fatalf("finish dependency prevented node flow progress: %+v", started)
 	}
-	requireNodeState(t, started, "review", "active")
+	review := requireNodeState(t, started, "review", "active")
 	eventCounts := func() [2]int {
 		t.Helper()
 		var count [2]int
@@ -85,7 +85,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		return count
 	}
 	command := store.RecordNodeActionInput{
-		Revision: started.Revision, Attempt: 1, Action: "confirm",
+		Revision: review.ActionRevision, Attempt: review.Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"交付记录"`)},
 	}
 	beforeEvents := eventCounts()

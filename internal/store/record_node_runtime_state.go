@@ -8,7 +8,7 @@ import (
 )
 
 type RecordNodeActionInput struct {
-	Revision     int64                      `json:"revision"`
+	Revision     RecordNodeRevision         `json:"revision"`
 	Attempt      int                        `json:"attempt"`
 	Action       string                     `json:"action"`
 	TargetNodeID string                     `json:"targetNodeId,omitempty"`
@@ -22,44 +22,55 @@ type RecordNodeActionInput struct {
 }
 
 type RecordNodeFlow struct {
-	RecordID         string                           `json:"recordId"`
-	Revision         int64                            `json:"revision"`
-	WorkflowID       string                           `json:"workflowId"`
-	Status           string                           `json:"status"`
-	State            string                           `json:"state"`
-	NodeFlow         ProjectNodeFlow                  `json:"nodeFlow"`
-	Forms            map[string]*RecordTransitionForm `json:"forms"`
-	Nodes            []RecordNode                     `json:"nodes"`
-	Attempts         []RecordNodeAttempt              `json:"attempts"`
-	HasOlderAttempts bool                             `json:"hasOlderAttempts"`
+	SubmissionProfile string                           `json:"submissionProfile,omitempty"`
+	RecordID          string                           `json:"recordId"`
+	Revision          int64                            `json:"-"`
+	WorkflowID        string                           `json:"workflowId"`
+	Status            string                           `json:"status"`
+	State             string                           `json:"state"`
+	NodeFlow          ProjectNodeFlow                  `json:"nodeFlow"`
+	Forms             map[string]*RecordTransitionForm `json:"forms"`
+	Nodes             []RecordNode                     `json:"nodes"`
+	Attempts          []RecordNodeAttempt              `json:"attempts"`
+	HasOlderAttempts  bool                             `json:"hasOlderAttempts"`
 }
 
 type RecordNode struct {
-	NodeID                   string   `json:"nodeId"`
-	Milestone                bool     `json:"milestone,omitempty"`
-	Attempt                  int      `json:"attempt"`
-	State                    string   `json:"state"`
-	AssigneeMode             string   `json:"assigneeMode,omitempty"`
-	AssigneeIDs              []string `json:"assigneeIds,omitempty"`
-	AssignableMemberIDs      []string `json:"assignableMemberIds,omitempty"`
-	EditableAssigneeRoleIDs  []string `json:"editableAssigneeRoleIds,omitempty"`
-	CanEditAssignees         bool     `json:"canEditAssignees,omitempty"`
-	CanReadPersonalPlan      bool     `json:"canReadPersonalPlan,omitempty"`
-	CanReadNodeTasks         bool     `json:"canReadNodeTasks,omitempty"`
-	FinishedLate             bool     `json:"finishedLate,omitempty"`
-	ConfirmedMemberIDs       []string `json:"confirmedMemberIds"`
-	CanConfirm               bool     `json:"canConfirm,omitempty"`
-	ConfirmationCompletes    bool     `json:"confirmationCompletes,omitempty"`
-	CanOverrideConfirmation  bool     `json:"canOverrideConfirmation,omitempty"`
-	OverrideWritableFieldIDs []string `json:"overrideWritableFieldIds,omitempty"`
-	ReturnTargetNodeIDs      []string `json:"returnTargetNodeIds,omitempty"`
-	WritableFieldIDs         []string `json:"writableFieldIds,omitempty"`
-	BlockingReason           string   `json:"blockingReason,omitempty"`
+	CanSubmit                 bool                          `json:"canSubmit,omitempty"`
+	CanSubmitOverride         bool                          `json:"canSubmitOverride,omitempty"`
+	SubmissionRevision        RecordNodeRevision            `json:"submissionRevision,omitempty"`
+	SubmitFieldIDs            []string                      `json:"submitFieldIds,omitempty"`
+	TrimReviewElementRevision RecordNodeRevision            `json:"trimReviewElementRevision,omitempty"`
+	AddReviewElementRevision  RecordNodeRevision            `json:"addReviewElementRevision,omitempty"`
+	RaiseReviewIssueRevision  RecordNodeRevision            `json:"raiseReviewIssueRevision,omitempty"`
+	ActionRevision            RecordNodeRevision            `json:"-"`
+	AssigneeRevision          RecordNodeRevision            `json:"assigneeRevision,omitempty"`
+	LinkedRoleRevisions       map[string]RecordNodeRevision `json:"linkedRoleRevisions,omitempty"`
+	NodeID                    string                        `json:"nodeId"`
+	Milestone                 bool                          `json:"milestone,omitempty"`
+	Attempt                   int                           `json:"attempt"`
+	State                     string                        `json:"state"`
+	AssigneeMode              string                        `json:"assigneeMode,omitempty"`
+	AssigneeIDs               []string                      `json:"assigneeIds,omitempty"`
+	AssignableMemberIDs       []string                      `json:"assignableMemberIds,omitempty"`
+	EditableAssigneeRoleIDs   []string                      `json:"editableAssigneeRoleIds,omitempty"`
+	CanEditAssignees          bool                          `json:"canEditAssignees,omitempty"`
+	CanReadPersonalPlan       bool                          `json:"canReadPersonalPlan,omitempty"`
+	CanReadNodeTasks          bool                          `json:"canReadNodeTasks,omitempty"`
+	FinishedLate              bool                          `json:"finishedLate,omitempty"`
+	ConfirmedMemberIDs        []string                      `json:"confirmedMemberIds"`
+	CanConfirm                bool                          `json:"-"`
+	ConfirmationCompletes     bool                          `json:"-"`
+	CanOverrideConfirmation   bool                          `json:"-"`
+	OverrideWritableFieldIDs  []string                      `json:"-"`
+	ReturnTargetNodeIDs       []string                      `json:"returnTargetNodeIds,omitempty"`
+	WritableFieldIDs          []string                      `json:"-"`
+	BlockingReason            string                        `json:"blockingReason,omitempty"`
 	// Conclusion is the overall conclusion of the current attempt, including one that keeps it open.
 	Conclusion                *RecordNodeConclusion `json:"conclusion,omitempty"`
 	ConclusionRequired        bool                  `json:"conclusionRequired,omitempty"`
-	CompletingConclusionIDs   []string              `json:"completingConclusionIds,omitempty"`
-	OverallConclusionRequired bool                  `json:"overallConclusionRequired,omitempty"`
+	CompletingConclusionIDs   []string              `json:"-"`
+	OverallConclusionRequired bool                  `json:"-"`
 }
 
 type RecordNodeAttempt struct {

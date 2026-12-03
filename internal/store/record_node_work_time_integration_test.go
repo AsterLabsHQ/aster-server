@@ -62,15 +62,17 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 	intakeAction := func(flow store.RecordNodeFlow) store.RecordNodeActionInput {
-		return store.RecordNodeActionInput{Revision: flow.Revision, Attempt: requireNodeState(t, flow, "intake", "active").Attempt,
+		node := requireNodeState(t, flow, "intake", "active")
+		return store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt,
 			Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}
 	}
 	if preplanned, direct := logTime(reviewer, "build", "before-active"), logTime(admin, "", "work-item-only"); preplanned.NodeAttempt != 0 || direct.NodeAttempt != 0 {
 		t.Fatalf("assigned entries should have no attempt before activation or outside a node: %+v / %+v", preplanned, direct)
 	}
 	initial := read(admin)
-	if node := requireNodeState(t, initial, "intake", "active"); node.CanConfirm || node.BlockingReason == "" {
-		t.Fatalf("node capability suggested completion without registered time: %+v", node)
+	intake := requireNodeState(t, initial, "intake", "active")
+	if !intake.CanSubmit || !intake.SubmissionRevision.Valid() || intake.BlockingReason != "" {
+		t.Fatalf("node admission exposed the private work-time gate: %+v", intake)
 	}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", intakeAction(initial))
 	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
@@ -81,30 +83,30 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	if first.NodeAttempt != 1 {
 		t.Fatalf("active registration did not retain the node attempt: %+v", first)
 	}
-	if node := requireNodeState(t, read(admin), "intake", "active"); !node.CanConfirm || node.BlockingReason != "" {
-		t.Fatalf("node capability did not see the recorded time: %+v", node)
+	if node := requireNodeState(t, read(admin), "intake", "active"); !node.CanSubmit || node.SubmissionRevision != intake.SubmissionRevision || node.BlockingReason != "" {
+		t.Fatalf("node admission changed solely because work time was registered: %+v", node)
 	}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", intakeAction(initial))
 	must(t, err)
 	beginBuild := read(reviewer)
 	buildNode := requireNodeState(t, beginBuild, "build", "active")
-	if !buildNode.CanConfirm || buildNode.ConfirmationCompletes {
-		t.Fatalf("partial vote incorrectly required team time: %+v", buildNode)
+	if !buildNode.CanSubmit || !buildNode.SubmissionRevision.Valid() {
+		t.Fatalf("assigned member could not submit a vote: %+v", buildNode)
 	}
 	_, err = repo.ActOnRecordNode(ctx, reviewer, project.ID, item.ID, "build", store.RecordNodeActionInput{
-		Revision: beginBuild.Revision, Attempt: buildNode.Attempt, Action: "confirm",
+		Revision: buildNode.ActionRevision, Attempt: buildNode.Attempt, Action: "confirm",
 	})
 	must(t, err)
-	beforeFinish := read(peer)
+	beforeFinish := requireNodeState(t, read(peer), "build", "active")
 	_, err = repo.ActOnRecordNode(ctx, peer, project.ID, item.ID, "build", store.RecordNodeActionInput{
-		Revision: beforeFinish.Revision, Attempt: buildNode.Attempt, Action: "confirm",
+		Revision: beforeFinish.ActionRevision, Attempt: buildNode.Attempt, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
 	returned, err := repo.ActOnRecordNode(ctx, peer, project.ID, item.ID, "build", store.RecordNodeActionInput{
-		Revision: beforeFinish.Revision, Attempt: buildNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
+		Revision: beforeFinish.ActionRevision, Attempt: buildNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
 	})
 	must(t, err)
-	second := intakeAction(returned)
+	second := intakeAction(read(admin))
 	if second.Attempt != 2 {
 		t.Fatalf("return did not create a new intake attempt: %+v", second)
 	}
@@ -116,7 +118,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	batch := store.RecordBatchNodeActionInput{ExpectedConfigRevision: projectConfig.Revision,
 		Items: []store.RecordBatchNodeActionItem{{ID: item.ID, NodeID: "intake", RecordNodeActionInput: second}}}
-	blocked, err := repo.PreviewRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	blocked, err := repo.PreviewNativeRecordBatchNodeActions(ctx, admin, project.ID, batch)
 	must(t, err)
 	if blocked.CanApply || len(blocked.Items) != 1 || blocked.Items[0].Code != "node_work_time_required" || blocked.PreviewHash != "" {
 		t.Fatalf("batch preview accepted evidence from an earlier attempt: %+v", blocked)
@@ -125,20 +127,20 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	if entry.NodeAttempt != second.Attempt {
 		t.Fatalf("reopened node log was bound to the wrong attempt: %+v", entry)
 	}
-	ready, err := repo.PreviewRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	ready, err := repo.PreviewNativeRecordBatchNodeActions(ctx, admin, project.ID, batch)
 	must(t, err)
 	if !ready.CanApply || ready.PreviewHash == "" {
 		t.Fatalf("active attempt evidence did not unblock batch preview: %+v", ready)
 	}
 	batch.PreviewHash = ready.PreviewHash
 	void(admin, entry)
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, admin, project.ID, batch)
 	requireDomainError(t, err, http.StatusConflict, "node_work_time_required")
-	if after := read(admin); after.Revision != second.Revision {
+	if after := read(admin); after.Revision != returned.Revision {
 		t.Fatalf("batch revalidation mutated the node despite voided evidence: %+v", after)
 	}
 	logTime(admin, "intake", "current-attempt-final")
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, admin, project.ID, batch)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, admin, project.ID, batch)
 	must(t, err)
 	requireNodeState(t, read(admin), "intake", "completed")
 

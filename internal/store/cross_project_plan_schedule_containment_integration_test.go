@@ -50,7 +50,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	successor := task(right.ID, publication.ID, "", "发布公告", "2026-12-10", "2026-12-10")
 	child := task(left.ID, owner.ID, "intake", "实施改动", "2026-12-09", "2026-12-09")
 	sibling := task(left.ID, owner.ID, "intake", "确认范围", "2026-12-08", "2026-12-08")
-	_, err = repo.UpdateRecordPlan(ctx, admin, left.ID, owner.ID, store.UpdateRecordPlanInput{RecordRevision: owner.Revision,
+	_, err = repo.UpdateRecordPlan(ctx, admin, left.ID, owner.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, left.ID, owner.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, left.ID, owner.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
 			Schedule: store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-09"}}}}})
 	must(t, err)
@@ -64,7 +64,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		t.Helper()
 		linked := true
 		_, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, to.ProjectID, to.RootRecordID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: to.ActivityID, Revision: revision, Predecessor: from, Kind: "finish_to_start", ScheduleLinked: &linked,
+			TargetID: to.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, to.ProjectID, to.RootRecordID, to.ActivityID), Predecessor: from, Kind: "finish_to_start", ScheduleLinked: &linked,
 		})
 		must(t, err)
 	}
@@ -93,7 +93,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 		Change: &store.CrossProjectPlanScheduleChange{CrossProjectPlanEndpoint: origin, Schedule: &requested,
 			ExpectedRecordRevision: &before[0].RecordRevision, Keep: []store.CrossProjectPlanEndpoint{kept}}}
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, editor, input)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	preview, err := repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	must(t, err)
 	items := make(map[string]store.CrossProjectPlanScheduleItem)

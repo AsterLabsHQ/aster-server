@@ -71,11 +71,11 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	settings := store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: dates("2027-01-11")},
 		{NodeID: "build", Schedule: dates("2027-01-12")}}}
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: root.Revision, RecordPlanSettings: settings})
+	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: settings})
 	must(t, err)
 	plan := read(admin)
 	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-		RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: &[]store.RecordPlanDateRule{{
+		RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &[]store.RecordPlanDateRule{{
 			SourceRowID: node("build"), SourceDate: "finish", TargetRowID: task(pack.ID), TargetDate: "start",
 		}}})
 	must(t, err)
@@ -123,13 +123,17 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 			before.Settings.NodeSchedules[index].Schedule.EstimateMinutes = &work
 		}
 	}
-	_, err = repo.UpdateRecordPlan(ctx, publisher, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: before.RecordRevision, RecordPlanSettings: before.Settings})
+	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: before.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(before), RecordPlanSettings: before.Settings.RecordPlanSettings})
 	must(t, err)
 	editorRequest := store.PreviewRecordPlanDraftInput{Revision: readDraft(editor).Revision, Direction: "forward"}
 	_, err = repo.PreviewRecordPlanDraft(ctx, editor, project.ID, root.ID, editorRequest)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
 	request := store.PreviewRecordPlanDraftInput{Revision: readDraft(admin).Revision, Direction: "forward"}
 	otherRequest := store.PreviewRecordPlanDraftInput{Revision: readDraft(reviewAdmin).Revision, Direction: request.Direction}
+	_, err = repo.PreviewRecordPlanDraft(ctx, reviewAdmin, project.ID, root.ID, otherRequest)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_edit_forbidden")
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, reviewAdmin.MemberID))
+	otherRequest.Revision = readDraft(reviewAdmin).Revision
 	otherPreview, err := repo.PreviewRecordPlanDraft(ctx, reviewAdmin, project.ID, root.ID, otherRequest)
 	must(t, err)
 	_, err = repo.PublishRecordPlanDraft(ctx, publisher, project.ID, root.ID, store.PublishRecordPlanDraftInput{

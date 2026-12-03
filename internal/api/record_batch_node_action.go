@@ -38,7 +38,7 @@ func (s service) recordBatchNodeAction(ctx kratoshttp.Context, actor store.Princ
 		if _, duplicate := ids[item.ID]; duplicate || !validIdentifier(item.ID) || !validIdentifier(item.NodeID) {
 			return writeError(ctx, http.StatusBadRequest, "invalid_record_batch_node_action", "supply distinct work item identifiers and valid node identifiers")
 		}
-		if item.Revision < 1 || item.Attempt < 1 {
+		if !item.Revision.Valid() || item.Attempt < 1 {
 			return writeError(ctx, http.StatusBadRequest, "invalid_node_action", "supply the work item revision and a positive attempt number")
 		}
 		if len(item.Values) > 80 {
@@ -60,18 +60,18 @@ func (s service) recordBatchNodeAction(ctx kratoshttp.Context, actor store.Princ
 		if !validRecordPlanPreviewHash(input.PreviewHash) {
 			return writeError(ctx, http.StatusConflict, "invalid_record_batch_preview", "supply a valid batch node action preview hash")
 		}
-		key, ok := readIdempotencyKey(ctx)
+		key, ok := readNodeIntentKey(ctx)
 		if !ok {
 			return nil
 		}
 		input.IdempotencyKey = key
-		result, err := s.storage.ApplyRecordBatchNodeAction(ctx, actor, projectID, input)
+		result, err := s.storage.EnqueueRecordNodeIntentBatch(ctx, actor, projectID, input)
 		if err != nil {
 			return s.storeError(ctx, actor.RequestID, err)
 		}
-		return ctx.JSON(http.StatusOK, result)
+		return ctx.JSON(http.StatusAccepted, result)
 	}
-	result, err := s.storage.PreviewRecordBatchNodeAction(ctx, actor, projectID, input)
+	result, err := s.storage.PreviewRecordNodeIntentBatch(ctx, actor, projectID, input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

@@ -42,17 +42,16 @@ func (s *Store) PreviewRecordPlanSchedule(ctx context.Context, actor Principal, 
 		return RecordPlanSchedulePreview{}, err
 	}
 	defer tx.Rollback()
-	configRevision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
+	ctx, err = authorizeScheduleTopology(ctx, tx, actor, false)
 	if err != nil {
 		return RecordPlanSchedulePreview{}, err
 	}
-	if configRevision == 0 {
-		return RecordPlanSchedulePreview{}, conflict("project_unpublished", "项目配置尚未发布")
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	configRevision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return RecordPlanSchedulePreview{}, err
 	}
+	access := newRecordAccess(tx, actor, projectID)
+	access.admin = true
 	snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, input)
 	if err != nil {
 		return RecordPlanSchedulePreview{}, err
@@ -87,11 +86,7 @@ func (s *Store) ApplyRecordPlanSchedule(ctx context.Context, actor Principal, pr
 		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_preview", "须提供有效的排期预览标识")
 	}
 	var result RecordPlanScheduleApplyResult
-	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, configRevision int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
+	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access recordAccess, configRevision int64) error {
 		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
 		if err != nil {
 			return err

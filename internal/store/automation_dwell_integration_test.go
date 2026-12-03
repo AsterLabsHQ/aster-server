@@ -193,7 +193,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Helper()
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, nodeRecord.ID)
 		must(t, err)
-		input := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: attempt, Action: action, TargetNodeID: target}
+		input := store.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "需要重新核查"
 		}

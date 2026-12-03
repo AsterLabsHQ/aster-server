@@ -93,10 +93,8 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	setPlan := func(recordID string, revision int64, nodes ...store.RecordPlanNodeSchedule) store.RecordPlanSettings {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, recordID)
-		must(t, err)
 		settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, recordID, store.UpdateRecordPlanInput{
-			RecordRevision: record.Revision, RecordPlanSettings: store.RecordPlanSettings{Revision: revision, NodeSchedules: nodes},
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, recordID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, recordID), RecordPlanSettings: store.RecordPlanSettings{Revision: revision, NodeSchedules: nodes},
 		})
 		must(t, err)
 		return settings
@@ -108,7 +106,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := repo.RecordNodeFlow(ctx, admin, project.ID, recordID)
 		must(t, err)
-		input := store.RecordNodeActionInput{Revision: current.Revision, Attempt: attempt, Action: action, TargetNodeID: target}
+		input := store.RecordNodeActionInput{Revision: requireNodeState(t, current, nodeID, "active").ActionRevision, Attempt: attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "重新核对排期"
 		}

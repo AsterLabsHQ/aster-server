@@ -48,7 +48,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 
 	const finishStart = "finish_to_start"
 	currentTask, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: target.Revision, Set: []store.TaskDependency{{PredecessorID: oldTask.ID, Kind: finishStart}, {PredecessorID: hiddenTask.ID, Kind: finishStart}},
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []store.TaskDependency{{PredecessorID: oldTask.ID, Kind: finishStart}, {PredecessorID: hiddenTask.ID, Kind: finishStart}},
 	})
 	must(t, err)
 	relation := func(record store.Record) store.Link {
@@ -92,7 +92,7 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	}
 
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: currentTask.Revision, Set: []store.TaskDependency{{PredecessorID: liveTask.ID, Kind: finishStart}}, Remove: []string{oldTask.ID},
+		Revision: currentTask.ActivityRevision, Set: []store.TaskDependency{{PredecessorID: liveTask.ID, Kind: finishStart}}, Remove: []string{oldTask.ID},
 	})
 	must(t, err)
 	must(t, repo.DeleteLink(ctx, admin, project.ID, relation(oldLink)))
@@ -131,10 +131,8 @@ func TestPlanDraftHiddenOnlySetsDoNotChangeScopedSaveOnPostgres(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.catchUp {
-				current, err := repo.Record(ctx, admin, project.ID, target.ID)
-				must(t, err)
 				_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID, store.UpdateRecordPlanTaskDependenciesInput{
-					Revision: current.Revision, Set: []store.TaskDependency{{PredecessorID: pendingTask.ID, Kind: finishStart}}, Remove: []string{hiddenTask.ID},
+					Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID), Set: []store.TaskDependency{{PredecessorID: pendingTask.ID, Kind: finishStart}}, Remove: []string{hiddenTask.ID},
 				})
 				must(t, err)
 				must(t, repo.DeleteLink(ctx, admin, project.ID, relation(hiddenLink)))

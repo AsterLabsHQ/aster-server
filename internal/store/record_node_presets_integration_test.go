@@ -37,12 +37,12 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 		must(t, err)
 		return row
 	}
-	confirm := func(recordID, nodeID string, revision int64, attempt int) (store.RecordNodeFlow, error) {
+	confirm := func(recordID, nodeID string, revision store.RecordNodeRevision, attempt int) (store.RecordNodeFlow, error) {
 		return repo.ActOnRecordNode(ctx, owner, project.ID, recordID, nodeID,
 			store.RecordNodeActionInput{Revision: revision, Attempt: attempt, Action: "confirm"})
 	}
 	oldIdle, oldActive := create("待迁移旧实例"), create("已经过启动边界的旧实例")
-	started, err := confirm(oldActive.ID, "intake", oldActive.Revision, 1)
+	started, err := confirm(oldActive.ID, "intake", nodeActionFixtureRevision(t, repo, owner, project.ID, oldActive.ID, "intake"), 1)
 	must(t, err)
 	if got := requireNodeState(t, started, "review", "active"); got.Attempt != 1 {
 		t.Fatalf("without a preset the review did not open: %+v", got)
@@ -100,7 +100,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	assertPlanEdge(current.ID, "review", "finance", "finish_to_start", false)
 	assertPlanEdge(current.ID, "release", "review", "finish_to_finish", true)
-	currentFlow, err := confirm(current.ID, "intake", current.Revision, 1)
+	currentFlow, err := confirm(current.ID, "intake", nodeActionFixtureRevision(t, repo, owner, project.ID, current.ID, "intake"), 1)
 	must(t, err)
 	if got := requireNodeState(t, currentFlow, "review", "waiting"); got.Attempt != 0 {
 		t.Fatalf("blocked review has an attempt: %+v", got)
@@ -110,7 +110,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	if archived.ArchivedAt == nil {
 		t.Fatalf("preset-only record did not archive: %+v", archived)
 	}
-	_, err = confirm(current.ID, "finance", archived.Revision, 1)
+	_, err = confirm(current.ID, "finance", unrelatedNodeFixtureRevision, 1)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, archived.Revision, false)
 	must(t, err)
@@ -121,21 +121,21 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	if currentFlow.Revision != restored.Revision || requireNodeState(t, currentFlow, "review", "waiting").Attempt != 0 {
 		t.Fatalf("restore changed the waiting preset node: %+v", currentFlow)
 	}
-	_, err = confirm(current.ID, "release", currentFlow.Revision, 1)
+	_, err = confirm(current.ID, "release", requireNodeState(t, currentFlow, "release", "active").ActionRevision, 1)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 	for _, id := range []string{"finance", "review", "release", "handoff"} {
-		requireNodeState(t, currentFlow, id, "active")
-		currentFlow, err = confirm(current.ID, id, currentFlow.Revision, 1)
+		active := requireNodeState(t, currentFlow, id, "active")
+		currentFlow, err = confirm(current.ID, id, active.ActionRevision, 1)
 		must(t, err)
 	}
 	if currentFlow.Status != "released" {
 		t.Fatalf("new record did not finish on the adopted preset version: %+v", currentFlow)
 	}
 	override := create("移除实例的预设")
-	overrideFlow, err := confirm(override.ID, "intake", override.Revision, 1)
+	overrideFlow, err := confirm(override.ID, "intake", nodeActionFixtureRevision(t, repo, owner, project.ID, override.ID, "intake"), 1)
 	must(t, err)
 	patched, err := repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, override.ID,
-		store.UpdateRecordPlanActivityDependenciesInput{TargetID: "node:" + override.ID + ":review", Revision: overrideFlow.Revision,
+		store.UpdateRecordPlanActivityDependenciesInput{TargetID: "node:" + override.ID + ":review", Revision: planActivityRevisionFixture(t, repo, owner, project.ID, override.ID, "node:"+override.ID+":review"),
 			Remove: []string{"node:" + override.ID + ":finance"}})
 	must(t, err)
 	assertPlanEdge(override.ID, "review", "", "", false)
@@ -156,7 +156,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("migrating past an unmet preset gate was not blocked: %+v", blocked)
 	}
-	started, err = confirm(oldActive.ID, "finance", started.Revision, 1)
+	started, err = confirm(oldActive.ID, "finance", requireNodeState(t, started, "finance", "active").ActionRevision, 1)
 	must(t, err)
 	waitingInput := migration(oldActive.ID, started.Revision)
 	waitingPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, waitingInput)
@@ -183,8 +183,11 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	result, err := repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
 	must(t, err)
+	if len(result.Items) != 1 || result.Items[0].ID != oldIdle.ID {
+		t.Fatalf("migration returned the wrong work item: %+v", result.Items)
+	}
 	assertPlanEdge(oldIdle.ID, "review", "finance", "finish_to_start", false)
-	migratedFlow, err := confirm(oldIdle.ID, "intake", result.Items[0].Revision, 2)
+	migratedFlow, err := confirm(oldIdle.ID, "intake", nodeActionFixtureRevision(t, repo, owner, project.ID, oldIdle.ID, "intake"), 2)
 	must(t, err)
 	requireNodeState(t, migratedFlow, "review", "waiting")
 }

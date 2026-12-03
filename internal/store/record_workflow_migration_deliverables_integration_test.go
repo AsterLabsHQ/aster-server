@@ -29,7 +29,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}}, "")
 	must(t, err)
 	originalFlow, err := repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", store.RecordNodeActionInput{
-		Revision: root.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	readIntakeDeliverable := func() store.RecordPlanGeneratedDeliverable {
@@ -102,7 +102,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 		t.Fatalf("migration history did not preserve both provenance epochs: count=%d first=%d last=%d", count, earliest, latest)
 	}
 
-	confirm := store.RecordNodeActionInput{Revision: result.Items[0].Revision, Attempt: 2, Action: "confirm"}
+	confirm := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, root.ID, "intake"), Attempt: 2, Action: "confirm"}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	artifact, err := repo.Record(ctx, admin, project.ID, current.RecordID)

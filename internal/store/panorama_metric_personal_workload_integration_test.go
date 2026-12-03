@@ -57,7 +57,7 @@ func TestPanoramaPersonalWorkloadMetricsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
-		RecordRevision: parent.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "build", Schedule: newSchedule(monday, friday, 200)},
 			{NodeID: "verify", Schedule: newSchedule(monday, tuesday, 101)},
 		}},

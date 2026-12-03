@@ -186,7 +186,7 @@ func TestPanoramaUnscheduledWorkloadOnPostgres(t *testing.T) {
 	flow, err := repo.RecordNodeFlow(ctx, first, project.ID, blank.ID)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, first, project.ID, blank.ID, "intake", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
+		Revision: requireNodeState(t, flow, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
 	})
 	must(t, err)
 	updated, err := repo.QueryPanoramaWorkloadTimeline(ctx, analyst, view.ID, input)

@@ -319,7 +319,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 			t.Fatalf("fixture needs a pinned workflow and an existing attempt: %+v", beforeFlow)
 		}
 		dependency := store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: "node:" + target.ID + ":build", Revision: target.Revision, Kind: "finish_to_finish",
+			TargetID: "node:" + target.ID + ":build", Revision: planActivityRevisionFixture(t, repo, admin, targetProject.ID, target.ID, "node:"+target.ID+":build"), Kind: "finish_to_finish",
 			Predecessor: store.CrossProjectPlanEndpoint{
 				ProjectID: sourceProject.ID, RootRecordID: source.ID, ActivityID: "node:" + source.ID + ":intake",
 			},
@@ -328,7 +328,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		must(t, err)
 		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, source.Revision), http.StatusConflict, "record_delete_blocked")
 		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, added.Revision), http.StatusConflict, "record_delete_blocked")
-		dependency.Kind, dependency.Revision, dependency.Remove = "", added.Revision, true
+		dependency.Kind, dependency.Revision, dependency.Remove = "", added.ActivityRevision, true
 		_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
 		must(t, err)
 

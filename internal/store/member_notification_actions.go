@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -13,34 +12,36 @@ import (
 )
 
 const (
-	notificationActionPurpose = "ones.notification.node-action"
-	notificationActionTTL     = 5 * time.Minute
+	notificationActionPurpose      = "ones.notification.node-intent"
+	notificationActionTTL          = 5 * time.Minute
+	notificationActionTokenVersion = 3
+	notificationActionTokenPrefix  = "v3."
 )
 
 type NotificationAction struct {
-	Action       string    `json:"action"`
-	NodeID       string    `json:"nodeId"`
-	Attempt      int       `json:"attempt"`
-	Revision     int64     `json:"revision"`
-	TargetNodeID string    `json:"targetNodeId,omitempty"`
-	Token        string    `json:"token"`
-	ExpiresAt    time.Time `json:"expiresAt"`
+	Action       string             `json:"action"`
+	NodeID       string             `json:"nodeId"`
+	Attempt      int                `json:"attempt"`
+	Revision     RecordNodeRevision `json:"revision"`
+	TargetNodeID string             `json:"targetNodeId,omitempty"`
+	Token        string             `json:"token"`
+	ExpiresAt    time.Time          `json:"expiresAt"`
 }
 
 type notificationActionClaims struct {
-	Version        int    `json:"version"`
-	Purpose        string `json:"purpose"`
-	TenantID       string `json:"tenantId"`
-	MemberID       string `json:"memberId"`
-	NotificationID string `json:"notificationId"`
-	ProjectID      string `json:"projectId"`
-	WorkItemID     string `json:"workItemId"`
-	NodeID         string `json:"nodeId"`
-	Attempt        int    `json:"attempt"`
-	Revision       int64  `json:"revision"`
-	Action         string `json:"action"`
-	TargetNodeID   string `json:"targetNodeId,omitempty"`
-	ExpiresAt      int64  `json:"exp"`
+	Version        int                `json:"version"`
+	Purpose        string             `json:"purpose"`
+	TenantID       string             `json:"tenantId"`
+	MemberID       string             `json:"memberId"`
+	NotificationID string             `json:"notificationId"`
+	ProjectID      string             `json:"projectId"`
+	WorkItemID     string             `json:"workItemId"`
+	NodeID         string             `json:"nodeId"`
+	Attempt        int                `json:"attempt"`
+	Revision       RecordNodeRevision `json:"revision"`
+	Action         string             `json:"action"`
+	TargetNodeID   string             `json:"targetNodeId,omitempty"`
+	ExpiresAt      int64              `json:"exp"`
 }
 
 type notificationActionCandidate struct {
@@ -139,14 +140,7 @@ func loadNotificationActionFlow(ctx context.Context, access recordAccess, record
 	if err != nil {
 		return RecordNodeFlow{}, err
 	}
-	view, err := projectNodeFlowForAccess(ctx, access, record, flow, state)
-	if err != nil {
-		return RecordNodeFlow{}, err
-	}
-	if err := filterNotificationNodeCompletionActions(ctx, access, record, flow, state, &view); err != nil {
-		return RecordNodeFlow{}, err
-	}
-	return view, nil
+	return projectNodeFlowForAccess(ctx, access, record, flow, state)
 }
 
 func (candidate notificationActionCandidate) actions(actor Principal, flow RecordNodeFlow, expires time.Time) ([]NotificationAction, error) {
@@ -157,11 +151,15 @@ func (candidate notificationActionCandidate) actions(actor Principal, flow Recor
 		return nil, nil
 	}
 	node := flow.Nodes[index]
+	revision := node.SubmissionRevision
+	if !revision.Valid() {
+		return nil, nil
+	}
 	var actions []NotificationAction
-	if node.CanConfirm {
+	if node.CanSubmit {
 		actions = append(actions, NotificationAction{Action: "confirm"})
 	}
-	if node.CanOverrideConfirmation {
+	if node.CanSubmitOverride {
 		actions = append(actions, NotificationAction{Action: recordNodeOverrideAction})
 	}
 	for _, target := range node.ReturnTargetNodeIDs {
@@ -169,9 +167,9 @@ func (candidate notificationActionCandidate) actions(actor Principal, flow Recor
 	}
 	for i := range actions {
 		action := &actions[i]
-		action.NodeID, action.Attempt, action.Revision, action.ExpiresAt = candidate.nodeID, candidate.attempt, flow.Revision, expires
+		action.NodeID, action.Attempt, action.Revision, action.ExpiresAt = node.NodeID, node.Attempt, revision, expires
 		claims := notificationActionClaims{
-			Version: 1, Purpose: notificationActionPurpose, TenantID: actor.TenantID, MemberID: actor.MemberID, NotificationID: candidate.id,
+			Version: notificationActionTokenVersion, Purpose: notificationActionPurpose, TenantID: actor.TenantID, MemberID: actor.MemberID, NotificationID: candidate.id,
 			ProjectID: candidate.record.projectID, WorkItemID: candidate.record.recordID, NodeID: action.NodeID,
 			Attempt: action.Attempt, Revision: action.Revision, Action: action.Action, TargetNodeID: action.TargetNodeID, ExpiresAt: expires.Unix(),
 		}
@@ -188,12 +186,13 @@ func signNotificationAction(claims notificationActionClaims, seed []byte) (strin
 	if len(seed) != sha256.Size {
 		return "", errors.New("invalid notification action signing seed")
 	}
+	if claims.Version != notificationActionTokenVersion || !claims.Revision.Valid() {
+		return "", errors.New("invalid notification node action claims")
+	}
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}
-	encoded := "v1." + base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, seed)
-	mac.Write([]byte(notificationActionPurpose + "\x00" + encoded))
-	return encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	encoded := notificationActionTokenPrefix + base64.RawURLEncoding.EncodeToString(payload)
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(notificationNodeActionMAC(seed, encoded)), nil
 }

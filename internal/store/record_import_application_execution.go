@@ -55,7 +55,7 @@ func (proof recordImportInstallationProof) matches(tx *sql.Tx, actor Principal) 
 
 // Import execution is scoped to a queued session and a specific transaction.
 // Discovery can read only currently granted projects. Execution is limited to
-// the concrete project rows locked by the batch.
+// the concrete project rows locked by the batch and their permitted lock modes.
 type recordImportApplicationExecution struct {
 	proof     recordImportInstallationProof
 	sessionID string
@@ -113,7 +113,8 @@ func (execution *recordImportApplicationExecution) requireProject(tx *sql.Tx, ac
 	if err := execution.requireInstallation(tx, actor, "", write); err != nil {
 		return err
 	}
-	if !execution.projects[projectID] {
+	canWrite, admitted := execution.projects[projectID]
+	if !admitted || (write && !canWrite) {
 		return missing("project_not_found", "项目不存在或无法访问")
 	}
 	return nil
@@ -131,7 +132,7 @@ func recordImportApplicationGrantID(ctx context.Context, tx *sql.Tx, actor Princ
 }
 
 func recordImportApplicationDiscoveryProjects(ctx context.Context, tx *sql.Tx, actor Principal) (map[string]bool, error) {
-	ids, err := queryRows(ctx, tx, scanRecordImportProjectID, `SELECT project_id FROM application_project_grants
+	ids, err := queryRows(ctx, tx, scanRecordCreationProjectID, `SELECT project_id FROM application_project_grants
 		WHERE (tenant_id, installation_id) = ($1, $2)`, actor.TenantID, actor.InstallationID)
 	if err != nil {
 		return nil, err
@@ -141,10 +142,4 @@ func recordImportApplicationDiscoveryProjects(ctx context.Context, tx *sql.Tx, a
 		projects[id] = true
 	}
 	return projects, nil
-}
-
-func scanRecordImportProjectID(row scanner) (string, error) {
-	var id string
-	err := row.Scan(&id)
-	return id, err
 }

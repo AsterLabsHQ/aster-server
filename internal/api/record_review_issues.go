@@ -18,8 +18,8 @@ func (s service) raiseRecordReviewIssue(ctx kratoshttp.Context, actor store.Prin
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 || input.Attempt < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_review_issue", "supply a work item revision and a positive node attempt")
+	if !input.Revision.Valid() || input.Attempt < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_review_issue", "supply a review operation revision and a positive node attempt")
 	}
 	title := strings.TrimSpace(input.Title)
 	if n := utf8.RuneCountInString(title); n < 1 || n > 200 || strings.ContainsRune(title, 0) {

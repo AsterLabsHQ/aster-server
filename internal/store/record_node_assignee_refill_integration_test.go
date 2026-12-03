@@ -114,7 +114,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	setRoster := func(item store.Record, nodeID string, members ...string) store.Record {
 		t.Helper()
 		updated, err := repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
-			Revision: item.Revision, MemberIDs: append([]string{}, members...),
+			Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, nodeID, ""), MemberIDs: append([]string{}, members...),
 		})
 		must(t, err)
 		item.Revision = updated.Revision
@@ -213,7 +213,7 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 	historic := create("已结束的节点", "routine", shipmentLine, false)
 	historic = setRoster(historic, "intake")
 	finished, err := repo.ActOnRecordNode(ctx, owner, project.ID, historic.ID, "intake", store.RecordNodeActionInput{
-		Revision: historic.Revision, Attempt: 1, Action: "override_confirm", Reason: "代为完成没有负责人的节点",
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, historic.ID, "intake"), Attempt: 1, Action: "override_confirm", Reason: "代为完成没有负责人的节点",
 	})
 	must(t, err)
 	historic.Revision = finished.Revision
@@ -226,12 +226,12 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	waiting := create("等待前置节点", "routine", "", false)
 	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, waiting.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		Revision: waiting.Revision, TargetID: "node:" + waiting.ID + ":build",
+		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, waiting.ID, "node:"+waiting.ID+":build"), TargetID: "node:" + waiting.ID + ":build",
 		Set: []store.PlanActivityDependency{{PredecessorID: "node:" + waiting.ID + ":quick", Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	activated, err := repo.ActOnRecordNode(ctx, store.Principal{TenantID: owner.TenantID, MemberID: fallback}, project.ID, waiting.ID, "intake",
-		store.RecordNodeActionInput{Revision: readFlow(waiting).Revision, Attempt: 1, Action: "confirm"})
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, store.Principal{TenantID: owner.TenantID, MemberID: fallback}, project.ID, waiting.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	waiting.Revision = activated.Revision
 	assertRoster(waiting, "build", "waiting")
@@ -240,13 +240,13 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	submitted := create("节点表单触发补齐", "routine", "", true)
 	started, err := repo.ActOnRecordNode(ctx, store.Principal{TenantID: owner.TenantID, MemberID: fallback}, project.ID, submitted.ID, "intake",
-		store.RecordNodeActionInput{Revision: submitted.Revision, Attempt: 1, Action: "confirm"})
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, store.Principal{TenantID: owner.TenantID, MemberID: fallback}, project.ID, submitted.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	submitted.Revision = started.Revision
 	assertRoster(submitted, "ship", "inactive")
 	submitted = setRoster(submitted, "build", matched)
 	completed, err := repo.ActOnRecordNode(ctx, store.Principal{TenantID: owner.TenantID, MemberID: matched}, project.ID, submitted.ID, "build",
-		store.RecordNodeActionInput{Revision: submitted.Revision, Attempt: 1, Action: "confirm",
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, store.Principal{TenantID: owner.TenantID, MemberID: matched}, project.ID, submitted.ID, "build"), Attempt: 1, Action: "confirm",
 			Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}})
 	must(t, err)
 	if completed.Revision != submitted.Revision+1 {
@@ -345,7 +345,9 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
 	must(t, err)
 	assignees := requireNodeState(t, flow, "intake", "active").AssigneeIDs
-	if len(result.Items) != 1 || result.Items[0].Revision != item.Revision+1 || len(assignees) != 50 {
+	current, err = repo.Record(ctx, owner, project.ID, item.ID)
+	must(t, err)
+	if current.Revision != item.Revision+1 || len(result.Items) != 1 || result.Items[0].Revision != current.Revision || len(assignees) != 50 {
 		t.Fatalf("batch apply did not commit an exact-limit roster in one revision: %+v, %d assignees", result, len(assignees))
 	}
 }

@@ -72,16 +72,20 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	}
 	trim := func(actor store.Principal, id string) error {
 		t.Helper()
-		flow := readFlow()
+		node := reviewNodeFixture(t, repo, actor, project.ID, parent.ID, "review")
+		revision := node.TrimReviewElementRevision
+		if revision == "" {
+			revision = unmatchedReviewNodeRevision // The denied or inactive command still receives a well-formed token.
+		}
 		_, err := repo.TrimRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
-			store.TrimRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, DeliverableID: id})
+			store.TrimRecordReviewElementInput{Revision: revision, Attempt: 1, DeliverableID: id})
 		return err
 	}
 	add := func(actor store.Principal, key string) error {
 		t.Helper()
-		flow := readFlow()
+		node := reviewNodeFixture(t, repo, actor, project.ID, parent.ID, "review")
 		_, err := repo.AddRecordReviewElement(ctx, actor, project.ID, parent.ID, "review",
-			store.AddRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, ElementKey: key})
+			store.AddRecordReviewElementInput{Revision: node.AddReviewElementRevision, Attempt: 1, ElementKey: key})
 		return err
 	}
 	restore := func(id string) {
@@ -97,9 +101,9 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	}
 	confirm := func(attempt int) error {
 		t.Helper()
-		flow := readFlow()
+		node := reviewNodeFixture(t, repo, owner, project.ID, parent.ID, "review")
 		_, err := repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "review",
-			store.RecordNodeActionInput{Revision: flow.Revision, Attempt: attempt, Action: "confirm"})
+			store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: attempt, Action: "confirm"})
 		return err
 	}
 
@@ -108,7 +112,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	must(t, err)
 	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, requiredID, required.Revision),
 		http.StatusConflict, "record_delete_blocked")
-	requireDomainError(t, trim(other, requiredID), http.StatusForbidden, "review_element_action_forbidden")
+	requireDomainError(t, trim(other, requiredID), http.StatusForbidden, "record_lifecycle_topology_authority_required")
 	requireDomainError(t, trim(admin, readBinding("fixed", "attached")), http.StatusConflict, "review_element_not_trimmable")
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 
@@ -121,53 +125,71 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	decision, err := repo.RecordNodeFlow(ctx, admin, project.ID, decidedID)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, decidedID, "decide", store.RecordNodeActionInput{
-		Revision: decision.Revision, Attempt: 1, Action: "confirm", ConclusionID: "nogo",
+		Revision: requireNodeState(t, decision, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: "nogo",
 	})
 	must(t, err)
 	requireDomainError(t, trim(admin, decidedID), http.StatusConflict, "review_element_already_concluded")
 
-	beforeTrim := readFlow().Revision
+	if node := reviewNodeFixture(t, repo, trimmer, project.ID, parent.ID, "review"); node.TrimReviewElementRevision != "" {
+		t.Fatal("node trim role exposed a proof for an ungranted complete operation")
+	}
+	requireDomainError(t, trim(trimmer, requiredID), http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	beforeTrim := reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").TrimReviewElementRevision
+	if !beforeTrim.Valid() {
+		t.Fatal("complete administrator has no trim proof")
+	}
+	wrongPurpose := reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").AddReviewElementRevision
+	if !wrongPurpose.Valid() {
+		t.Fatal("complete administrator has no add proof")
+	}
+	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
+		store.TrimRecordReviewElementInput{Revision: wrongPurpose, Attempt: 1, DeliverableID: requiredID})
+	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events ADD CONSTRAINT reject_review_element_trim_receipt
 		CHECK (event_type <> 'work_item.review_element_trimmed') NOT VALID`)
 	must(t, err)
-	if err := trim(trimmer, requiredID); err == nil {
+	if err := trim(admin, requiredID); err == nil {
 		t.Fatal("expected the trim receipt failure to roll back the action")
 	}
 	readBinding("required", "attached")
 	_, err = repo.Record(ctx, admin, project.ID, requiredID)
 	must(t, err)
-	if readFlow().Revision != beforeTrim {
-		t.Fatal("failed trim advanced the source revision")
+	if reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "review").TrimReviewElementRevision != beforeTrim {
+		t.Fatal("failed trim advanced the operation proof")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_review_element_trim_receipt`)
 	must(t, err)
 
-	must(t, trim(trimmer, requiredID))
+	must(t, trim(admin, requiredID))
 	readBinding("required", "trimmed")
-	requireDomainError(t, add(owner, "required"), http.StatusConflict, "review_element_already_generated")
+	requireDomainError(t, add(admin, "required"), http.StatusConflict, "review_element_already_generated")
 	restore(requiredID)
 	readBinding("required", "attached")
+	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, parent.ID, "review",
+		store.TrimRecordReviewElementInput{Revision: beforeTrim, Attempt: 1, DeliverableID: requiredID})
+	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 
-	must(t, trim(owner, requiredID))
-	requireDomainError(t, add(trimmer, "conditional"), http.StatusConflict, "review_element_condition_unmet")
-	must(t, add(trimmer, "supplement"))
+	must(t, trim(admin, requiredID))
+	requireDomainError(t, add(admin, "conditional"), http.StatusConflict, "review_element_condition_unmet")
+	must(t, add(admin, "supplement"))
 	supplementID := readBinding("supplement", "attached")
 	requireDomainError(t, confirm(1), http.StatusConflict, "plan_deliverable_incomplete")
 	must(t, trim(admin, supplementID))
 	must(t, confirm(1))
 	requireDomainError(t, trim(admin, decidedID), http.StatusConflict, "node_not_active")
 
-	flow := readFlow()
-	flow, err = repo.AddRecordReviewElement(ctx, owner, project.ID, parent.ID, "followup",
-		store.AddRecordReviewElementInput{Revision: flow.Revision, Attempt: 1, ElementKey: "supplement"})
+	followup := reviewNodeFixture(t, repo, admin, project.ID, parent.ID, "followup")
+	_, err = repo.AddRecordReviewElement(ctx, admin, project.ID, parent.ID, "followup",
+		store.AddRecordReviewElementInput{Revision: followup.AddReviewElementRevision, Attempt: 1, ElementKey: "supplement"})
 	must(t, err)
+	ownerFollowup := reviewNodeFixture(t, repo, owner, project.ID, parent.ID, "followup")
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "followup", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm",
+		Revision: ownerFollowup.ActionRevision, Attempt: 1, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, parent.ID, "followup", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "return", TargetNodeID: "review", Reason: "复核",
+		Revision: ownerFollowup.ActionRevision, Attempt: 1, Action: "return", TargetNodeID: "review", Reason: "复核",
 	})
 	must(t, err)
 	requireNodeState(t, readFlow(), "review", "active")
@@ -195,9 +217,13 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"pm": {owner.MemberID}, "trimmer": {trimmer.MemberID}},
 	}, "")
 	must(t, err)
+	trimmerNode := reviewNodeFixture(t, repo, trimmer, project.ID, privateSource.ID, "review")
+	if trimmerNode.TrimReviewElementRevision != "" || trimmerNode.AddReviewElementRevision != "" {
+		t.Fatalf("trim role received incorrect review capabilities: %+v", trimmerNode)
+	}
 	_, err = repo.AddRecordReviewElement(ctx, trimmer, project.ID, privateSource.ID, "review",
-		store.AddRecordReviewElementInput{Revision: privateSource.Revision, Attempt: 1, ElementKey: "required"})
-	requireDomainError(t, err, http.StatusNotFound, "review_element_not_found")
+		store.AddRecordReviewElementInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, ElementKey: "required"})
+	requireDomainError(t, err, http.StatusForbidden, "review_element_add_authority_required")
 }
 
 func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
@@ -223,7 +249,7 @@ func TestRecordReviewElementTrimUnblocksAutomaticNodeOnPostgres(t *testing.T) {
 		WHERE (tenant_id,project_id,source_id,element_key)=($1,$2,$3,'proof')`,
 		admin.TenantID, project.ID, root.ID).Scan(&childID))
 	flow, err := repo.TrimRecordReviewElement(ctx, admin, project.ID, root.ID, "review",
-		store.TrimRecordReviewElementInput{Revision: root.Revision, Attempt: 1, DeliverableID: childID})
+		store.TrimRecordReviewElementInput{Revision: reviewNodeFixture(t, repo, admin, project.ID, root.ID, "review").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID})
 	must(t, err)
 	if flow.State != "completed" {
 		t.Fatalf("trimming the last required binding left the automatic node blocked: %+v", flow)

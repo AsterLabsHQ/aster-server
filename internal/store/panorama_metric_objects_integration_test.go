@@ -59,7 +59,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	setPlan := func(project store.Project, record store.Record, values ...store.RecordPlanNodeSchedule) {
 		t.Helper()
 		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
-			RecordRevision: record.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: values},
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: values},
 		})
 		must(t, err)
 	}
@@ -188,7 +188,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	flow, err := repo.RecordNodeFlow(ctx, admin, first.ID, firstParent.ID)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, first.ID, firstParent.ID, "intake", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
+		Revision: requireNodeState(t, flow, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
 	completed := nodes

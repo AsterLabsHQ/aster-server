@@ -64,11 +64,11 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {lin.MemberID}, "qa": {zhou.MemberID, chen.MemberID, lin.MemberID}}}, "")
 	must(t, err)
 	flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: item.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
 	must(t, err)
 	verify := requireNodeState(t, flow, "verify", "active")
 	act := func(actor store.Principal, input store.RecordNodeActionInput) (store.RecordNodeFlow, error) {
-		input.Revision, input.Attempt = flow.Revision, verify.Attempt
+		input.Revision, input.Attempt = nodeActionFixtureRevision(t, repo, actor, project.ID, item.ID, "verify"), verify.Attempt
 		if input.Action == "" {
 			input.Action = "confirm"
 		}
@@ -82,7 +82,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	}
 	zhouFlow, err := repo.RecordNodeFlow(ctx, zhou, project.ID, item.ID)
 	must(t, err)
-	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.ConclusionRequired || node.CompletingConclusionIDs != nil {
+	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
 		t.Fatalf("first reviewer capabilities = %+v", node)
 	}
 
@@ -93,7 +93,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	linFlow, err := repo.RecordNodeFlow(ctx, lin, project.ID, item.ID)
 	must(t, err)
 	linNode := requireNodeState(t, linFlow, "verify", "active")
-	if !linNode.ConfirmationCompletes || !slices.Equal(linNode.CompletingConclusionIDs, []string{"go", "risk"}) {
+	if !linNode.CanSubmit || !linNode.ConclusionRequired || !linNode.SubmissionRevision.Valid() {
 		t.Fatalf("final reviewer capabilities = %+v", linNode)
 	}
 
@@ -117,7 +117,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	// After the contract review, zhou revises their conclusion and the countersign completes.
 	zhouFlow, err = repo.RecordNodeFlow(ctx, zhou, project.ID, item.ID)
 	must(t, err)
-	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanConfirm || !slices.Equal(node.CompletingConclusionIDs, []string{"go", "risk"}) {
+	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
 		t.Fatalf("revising reviewer capabilities = %+v", node)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT block_revised_opinion_fixture
@@ -303,12 +303,13 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {lin.MemberID, chen.MemberID}}}, "")
 		must(t, err)
 		flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "prepare", store.RecordNodeActionInput{
-			Revision: item.Revision, Attempt: 1, Action: "confirm"})
+			Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "prepare"), Attempt: 1, Action: "confirm"})
 		must(t, err)
 		return flow
 	}
 	act := func(actor store.Principal, flow store.RecordNodeFlow, input store.RecordNodeActionInput) (store.RecordNodeFlow, error) {
-		input.Revision, input.Attempt = flow.Revision, requireNodeState(t, flow, "review", "active").Attempt
+		input.Revision = nodeActionFixtureRevision(t, repo, actor, project.ID, flow.RecordID, "review")
+		input.Attempt = requireNodeState(t, flow, "review", "active").Attempt
 		if input.Action == "" {
 			input.Action = "confirm"
 		}
@@ -327,7 +328,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	chenFlow, err := repo.RecordNodeFlow(ctx, chen, project.ID, independent.RecordID)
 	must(t, err)
-	if node := requireNodeState(t, chenFlow, "review", "active"); !node.OverallConclusionRequired || len(node.CompletingConclusionIDs) != 3 {
+	if node := requireNodeState(t, chenFlow, "review", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
 		t.Fatalf("final independent reviewer capabilities = %+v", node)
 	}
 	_, err = act(chen, independent, store.RecordNodeActionInput{ConclusionID: "go", Comment: "同意"})
@@ -372,9 +373,9 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	returned := start("退回后重新评审")
 	projectConfig, err := repo.Config(ctx, owner, project.ID)
 	must(t, err)
-	preview, err := repo.PreviewRecordBatchNodeAction(ctx, lin, project.ID, store.RecordBatchNodeActionInput{
+	preview, err := repo.PreviewNativeRecordBatchNodeActions(ctx, lin, project.ID, store.RecordBatchNodeActionInput{
 		ExpectedConfigRevision: projectConfig.Revision, Items: []store.RecordBatchNodeActionItem{{ID: returned.RecordID, NodeID: "review",
-			RecordNodeActionInput: store.RecordNodeActionInput{Revision: returned.Revision, Action: "confirm",
+			RecordNodeActionInput: store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, lin, project.ID, returned.RecordID, "review"), Action: "confirm",
 				Attempt: requireNodeState(t, returned, "review", "active").Attempt, ConclusionID: "go", Comment: "批量"}}}})
 	must(t, err)
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "node_conclusion_batch_unsupported" {
@@ -391,7 +392,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 		t.Fatalf("returned review attempt = %+v", first)
 	}
 	returned, err = repo.ActOnRecordNode(ctx, owner, project.ID, returned.RecordID, "prepare", store.RecordNodeActionInput{
-		Revision: returned.Revision, Attempt: requireNodeState(t, returned, "prepare", "active").Attempt, Action: "confirm"})
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, returned.RecordID, "prepare"), Attempt: requireNodeState(t, returned, "prepare", "active").Attempt, Action: "confirm"})
 	must(t, err)
 	if again := requireNodeState(t, returned, "review", "active"); again.Attempt != 2 || again.Conclusion != nil || len(again.ConfirmedMemberIDs) != 0 {
 		t.Fatalf("second review round = %+v", again)

@@ -78,7 +78,7 @@ func (draft recordPlanDraftAccess) loadDraftState(ctx context.Context, complete 
 }
 
 func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, revision RecordPlanDraftRevision,
-	command planDraftCommand, run func(recordPlanDraftAccess, recordPlanDraftState) error,
+	command planDraftCommand, run func(context.Context, recordPlanDraftAccess, recordPlanDraftState) error,
 ) error {
 	if !revision.valid() {
 		return invalidRecordPlanDraft()
@@ -91,6 +91,52 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 	edit, ok := authz.PermissionByID(permissionID)
 	if !ok || edit.InstallationScope == "" || edit.AdditionalInstallationScope == "" {
 		return authz.ErrInvalidContext
+	}
+	execute := func(ctx context.Context, scope authz.Context, access recordAccess, configRevision int64) error {
+		if command == savePlanDraft {
+			if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
+				return err
+			}
+		}
+		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
+		if err != nil {
+			return err
+		}
+		switch command {
+		case publishPlanDraft:
+			if err := authority.requireDraftAdminCommand("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
+				return err
+			}
+			if err := requirePlanTopology(ctx, scope.Transaction(), scope.Subject().TenantID()); err != nil {
+				return err
+			}
+		case resetPlanDraft:
+			if err := authority.requireDraftAdminCommand("record_plan_draft.reset", recordPlanDraftEditForbidden()); err != nil {
+				return err
+			}
+		default:
+			if !authority.canEdit {
+				return recordPlanDraftEditForbidden()
+			}
+		}
+		state, err := authority.loadDraftState(ctx, command != savePlanDraft)
+		if err != nil {
+			return err
+		}
+		if err := state.requireRevision(revision); err != nil {
+			return err
+		}
+		return run(ctx, authority, state)
+	}
+	if command == publishPlanDraft && subject.Kind() == authz.Member {
+		return s.writePlanTopologyProject(ctx, actor, projectID, recordPlanDraftPublishForbidden(),
+			func(ctx context.Context, access recordAccess, configRevision int64) error {
+				scope, err := authz.NewProjectContext(access.tx, subject, actor.TenantID, projectID, permissionID)
+				if err != nil {
+					return err
+				}
+				return execute(ctx, scope, access, configRevision)
+			})
 	}
 	return s.writeProjectWithTenantGuard(ctx, actor, projectID, edit.InstallationScope, true, func(tx *sql.Tx, configRevision int64) error {
 		scope, err := authz.NewProjectContext(tx, subject, actor.TenantID, projectID, permissionID)
@@ -111,37 +157,7 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 				return err
 			}
 		}
-		if command == savePlanDraft {
-			if err := access.lockPlanDraftPermissionGroups(ctx); err != nil {
-				return err
-			}
-		}
-		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
-		if err != nil {
-			return err
-		}
-		switch command {
-		case publishPlanDraft:
-			if err := authority.requireCompleteAuthority("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
-				return err
-			}
-		case resetPlanDraft:
-			if err := authority.requireCompleteAuthority("record_plan_draft.reset", recordPlanDraftEditForbidden()); err != nil {
-				return err
-			}
-		default:
-			if !authority.canEdit {
-				return recordPlanDraftEditForbidden()
-			}
-		}
-		state, err := authority.loadDraftState(ctx, command != savePlanDraft)
-		if err != nil {
-			return err
-		}
-		if err := state.requireRevision(revision); err != nil {
-			return err
-		}
-		return run(authority, state)
+		return execute(ctx, scope, access, configRevision)
 	})
 }
 
@@ -171,13 +187,24 @@ func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context, access 
 		return result, err
 	}
 	result.canEdit, _, err = recordPlanDraftPermissions(ctx, access, root, result.flow)
-	// Only direct project administrators have complete draft authority. The
-	// entitlement must not depend on the contents of the current draft.
-	result.canPublish = result.canEdit && access.admin
+	if err != nil {
+		return result, err
+	}
+	// Clearing staged cells does not inspect or mutate the schedule graph.
+	result.canReset = result.canEdit && access.admin
+	if !result.canReset {
+		return result, nil
+	}
+	err = requireTenantAdmin(ctx, access.tx, access.actor)
+	var denied *Error
+	if errors.As(err, &denied) && denied.Code == "tenant_admin_required" {
+		return result, nil
+	}
+	result.canPublish = err == nil
 	return result, err
 }
 
-func (draft recordPlanDraftAccess) requireCompleteAuthority(permissionID string, forbidden error) error {
+func (draft recordPlanDraftAccess) requireDraftAdminCommand(permissionID string, forbidden error) error {
 	if !draft.canEdit {
 		return forbidden
 	}
@@ -189,7 +216,7 @@ func (draft recordPlanDraftAccess) requireCompleteAuthority(permissionID string,
 	if err != nil {
 		return err
 	}
-	if !draft.canPublish {
+	if !draft.canReset {
 		return forbidden
 	}
 	return nil
@@ -197,6 +224,9 @@ func (draft recordPlanDraftAccess) requireCompleteAuthority(permissionID string,
 
 func (draft recordPlanDraftAccess) snapshot(ctx context.Context, head recordPlanDraftHead, direction string) (recordPlanScheduleSnapshot, error) {
 	access, root := draft.access, draft.root
+	if err := requirePlanTopology(ctx, access.tx, access.actor.TenantID); err != nil {
+		return recordPlanScheduleSnapshot{}, err
+	}
 	var snapshot recordPlanScheduleSnapshot
 	var err error
 	if direction != "" {

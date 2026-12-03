@@ -52,7 +52,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	}
 	total := 600
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
-		RecordRevision: item.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-07", EstimateMinutes: &total}},
 		}},
 	})
@@ -127,14 +127,16 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 		more.Dynamic.TaskEstimateMinutes != 430 || *more.OwnSchedule.EstimateMinutes != 340 {
 		t.Fatalf("dynamic read truncated with the node task list or mixed scopes: %+v", more.Dynamic)
 	}
+	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, item.ID, participantTask.ID)
+	must(t, err)
 	x, err := repo.SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
-		store.SetRecordTaskNodeInput{RecordRevision: item.Revision, TaskRevision: participantTask.Revision})
+		store.SetRecordTaskNodeInput{BindingRevision: binding.BindingRevision})
 	must(t, err)
 	if after := read(participant); after.OwnSchedule != nil || after.Dynamic.ParticipantCount != 0 || after.Dynamic.VisibleTaskCount != 101 {
 		t.Fatalf("detached work still affected dynamic allocation: %+v", after)
 	}
 	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, item.ID, participantTask.ID,
-		store.SetRecordTaskNodeInput{RecordRevision: item.Revision, TaskRevision: x.Revision, NodeID: "intake"})
+		store.SetRecordTaskNodeInput{BindingRevision: x.BindingRevision, NodeID: "intake"})
 	must(t, err)
 
 	switchMode := func(from store.RecordNodePersonalPlan, mode string) store.RecordNodePersonalPlan {

@@ -118,7 +118,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		t.Helper()
 		before := flow(t, record)
 		node := requireNodeState(t, before, nodeID, "active")
-		input := store.RecordNodeActionInput{Revision: before.Revision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
+		input := store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "按新一轮证据继续复核"
 		}
@@ -187,7 +187,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		t.Helper()
 		current := flow(t, record)
 		node := requireNodeState(t, current, proofNode, state)
-		if node.Attempt != attempt || len(node.ConfirmedMemberIDs) != 0 || node.CanConfirm || node.CanOverrideConfirmation {
+		if node.Attempt != attempt || len(node.ConfirmedMemberIDs) != 0 || node.CanSubmit || node.CanSubmitOverride {
 			t.Fatalf("automatic node has unexpected attempt, member votes or controls: %+v", node)
 		}
 		for _, historical := range current.Attempts {
@@ -206,7 +206,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		act(t, source, "prepare", "confirm", "")
 		waiting := assertAutomaticNode(t, source, "active", 1)
 		_, err = repo.ActOnRecordNode(ctx, admin, project.ID, source.ID, proofNode, store.RecordNodeActionInput{
-			Revision: waiting.Revision, Attempt: 1, Action: "confirm",
+			Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 		})
 		requireDomainError(t, err, http.StatusForbidden, "node_automatic_completion_required")
 		first = transition(t, first, "accepted")
@@ -423,7 +423,7 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			receiver, err := repo.CreateRecord(ctx, owner, target.ID, store.CreateRecordInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
 			must(t, err)
 			_, err = repo.ActOnRecordNode(ctx, editor, target.ID, receiver.ID, nodeID, store.RecordNodeActionInput{
-				Revision: receiver.Revision, Attempt: 1, Action: "confirm",
+				Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 			})
 			requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 			_, err = repo.CreateCrossSpaceRecordLink(ctx, owner, source.ID, origin.ID, store.CreateCrossSpaceRecordLinkInput{

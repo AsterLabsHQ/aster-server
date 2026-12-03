@@ -126,7 +126,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		_, err = move(recordID, "done")
 		must(t, err)
 	}
-	confirm := func(record store.Record, node string, revision int64) (store.RecordNodeFlow, error) {
+	confirm := func(record store.Record, node string, revision store.RecordNodeRevision) (store.RecordNodeFlow, error) {
 		return repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, node, store.RecordNodeActionInput{Revision: revision, Attempt: 1, Action: "confirm"})
 	}
 	parent := create("自动交付工序", "", nil, "s71-create-parent")
@@ -162,7 +162,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	assertDependencies(parent, "node:"+parent.ID+":intake", store.PlanActivityDependency{PredecessorID: "record:" + brief, Kind: fs, ScheduleLinked: &unlinked})
 	assertDependencies(parent, "node:"+parent.ID+":review", store.PlanActivityDependency{PredecessorID: "record:" + verify, Kind: ff, ScheduleLinked: &linked})
 	assertDependencies(parent, "record:"+announce, store.PlanActivityDependency{PredecessorID: "node:" + parent.ID + ":review", Kind: fs, ScheduleLinked: &linked})
-	_, err = confirm(parent, "intake", flow.Revision)
+	_, err = confirm(parent, "intake", unrelatedNodeFixtureRevision)
 	requireDomainError(t, err, http.StatusConflict, "node_not_active")
 	_, err = move(announce, "in_progress")
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")
@@ -182,19 +182,20 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	if flow.Revision != 2 || requireNodeState(t, flow, "intake", "active").Attempt != 1 {
 		t.Fatalf("finishing the first task did not open the first attempt: %+v", flow)
 	}
-	flow, err = confirm(parent, "intake", flow.Revision)
+	flow, err = confirm(parent, "intake", requireNodeState(t, flow, "intake", "active").ActionRevision)
 	must(t, err)
-	_, err = confirm(parent, "review", flow.Revision)
+	reviewRevision := requireNodeState(t, flow, "review", "active").ActionRevision
+	_, err = confirm(parent, "review", reviewRevision)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 	complete(verify)
-	_, err = confirm(parent, "review", flow.Revision)
+	_, err = confirm(parent, "review", reviewRevision)
 	must(t, err)
 	_, err = move(announce, "in_progress")
 	must(t, err)
 
 	removedParent := create("解除首节点前置", "", &store.CreateRecordTaskTemplateInput{ID: "scoped"}, "")
 	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, removedParent.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		Revision: removedParent.Revision, TargetID: "node:" + removedParent.ID + ":intake",
+		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, removedParent.ID, "node:"+removedParent.ID+":intake"), TargetID: "node:" + removedParent.ID + ":intake",
 		Remove: []string{"record:" + removedParent.TaskTemplateApplication.TaskIDs[0]},
 	})
 	must(t, err)
@@ -223,6 +224,13 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "task_template_parent_workflow_mismatch")
 
 	existing := create("已启动的交付事项", "", &store.CreateRecordTaskTemplateInput{Skip: true}, "")
+	fresh, err := repo.CreateRecord(ctx, editor, project.ID, store.CreateRecordInput{
+		TypeID: "delivery", Title: "编辑者创建带模板的交付事项",
+	}, "")
+	must(t, err)
+	if fresh.TaskTemplateApplication == nil || len(fresh.TaskTemplateApplication.TaskIDs) != 3 {
+		t.Fatalf("a fresh isolated template graph must remain usable by an editor: %+v", fresh.TaskTemplateApplication)
+	}
 	_, err = repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "scoped", store.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
 	var children int
@@ -233,7 +241,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("rejected template left child tasks: %d", children)
 	}
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 	manual, err := repo.ApplyTaskTemplate(ctx, owner, project.ID, existing.ID, "manual", store.ApplyTaskTemplateInput{})
 	must(t, err)
 	if len(manual.Items) != 1 || getFlow(existing).Revision != existing.Revision+1 {
@@ -246,7 +254,7 @@ func TestTaskTemplateNodeDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("manual replay duplicated application or advanced the parent: %+v", repeated)
 	}
 	overlay, err := repo.UpdateRecordPlanActivityDependencies(ctx, owner, project.ID, existing.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		Revision: existing.Revision + 1, TargetID: "node:" + existing.ID + ":review",
+		Revision: planActivityRevisionFixture(t, repo, owner, project.ID, existing.ID, "node:"+existing.ID+":review"), TargetID: "node:" + existing.ID + ":review",
 		Set: []store.PlanActivityDependency{{PredecessorID: "node:" + existing.ID + ":finance", Kind: ff}},
 	})
 	must(t, err)

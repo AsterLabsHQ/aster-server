@@ -55,10 +55,15 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4), ($1,$2,$3,$5)`, admin.TenantID, project.ID, target.ID, hidden.ID, outside.ID)
 	must(t, err)
-	update := func(row store.Record, set []store.TaskDependency, remove []string) (store.RecordPlanTaskDependencyResult, error) {
-		return repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, row.ID,
-			store.UpdateRecordPlanTaskDependenciesInput{Revision: row.Revision, Set: set, Remove: remove})
+	updateAs := func(actor store.Principal, row store.Record, set []store.TaskDependency, remove []string) (store.RecordPlanTaskDependencyResult, error) {
+		return repo.UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, row.ID,
+			store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+row.ID), Set: set, Remove: remove})
 	}
+	update := func(row store.Record, set []store.TaskDependency, remove []string) (store.RecordPlanTaskDependencyResult, error) {
+		return updateAs(editor, row, set, remove)
+	}
+	topologyAdmin := admin
+	topologyAdmin.RequestID = editor.RequestID
 	ff := store.TaskDependency{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}
 	fs := store.TaskDependency{PredecessorID: predecessor.ID, Kind: "finish_to_start"}
 	_, err = update(locked, []store.TaskDependency{ff}, nil)
@@ -83,22 +88,27 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 		VALUES ($1,$2,$3,$4), ($1,$2,$4,$5)`, admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID, target.ID)
 	must(t, err)
 	_, err = update(target, []store.TaskDependency{ff}, nil)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+	_, err = updateAs(topologyAdmin, target, []store.TaskDependency{ff}, nil)
 	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
 	_, err = db.ExecContext(ctx, `DELETE FROM task_dependencies WHERE (tenant_id,project_id,task_id,predecessor_id)=($1,$2,$3,$4)`,
 		admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID)
 	must(t, err)
 
-	changed, err := update(target, []store.TaskDependency{ff}, nil)
+	oldEditorRevision := planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+target.ID)
+	changed, err := updateAs(topologyAdmin, target, []store.TaskDependency{ff}, nil)
 	must(t, err)
 	if changed.TaskID != target.ID || changed.Revision != target.Revision+1 {
 		t.Fatalf("changed dependency returned unexpected revision: %+v", changed)
 	}
-	_, err = update(target, []store.TaskDependency{fs}, nil)
+	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, target.ID,
+		store.UpdateRecordPlanTaskDependenciesInput{Revision: oldEditorRevision, Set: []store.TaskDependency{fs}})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	target.Revision = changed.Revision
 	unchanged, err := update(target, []store.TaskDependency{ff}, []string{locked.ID})
 	must(t, err)
-	if unchanged != changed {
+	if unchanged.TaskID != changed.TaskID || unchanged.Revision != changed.Revision ||
+		unchanged.ActivityRevision != planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+target.ID) {
 		t.Fatalf("no-op changed result: %+v instead of %+v", unchanged, changed)
 	}
 	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
@@ -123,7 +133,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "task_dependency_predecessor_incomplete")
 	_, err = db.ExecContext(ctx, `UPDATE records SET status='done' WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, target.ID)
 	must(t, err)
-	_, err = update(target, []store.TaskDependency{{PredecessorID: locked.ID, Kind: ff.Kind}}, nil)
+	_, err = updateAs(topologyAdmin, target, []store.TaskDependency{{PredecessorID: locked.ID, Kind: ff.Kind}}, nil)
 	requireDomainError(t, err, http.StatusConflict, "task_dependency_predecessor_incomplete")
 	_, err = db.ExecContext(ctx, `UPDATE records SET status='done' WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, predecessor.ID)
 	must(t, err)
@@ -157,7 +167,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	outcomes := make(chan error, 2)
 	add := func(target, source store.Record) {
 		<-start
-		_, err := update(target, []store.TaskDependency{{PredecessorID: source.ID, Kind: ff.Kind}}, nil)
+		_, err := updateAs(topologyAdmin, target, []store.TaskDependency{{PredecessorID: source.ID, Kind: ff.Kind}}, nil)
 		outcomes <- err
 	}
 	go add(left, right)

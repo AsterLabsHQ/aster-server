@@ -51,7 +51,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 		must(t, err)
 		return result
 	}
-	set := func(actor store.Principal, nodeID string, revision int64, ids ...string) (store.RecordNodeFlow, error) {
+	set := func(actor store.Principal, nodeID string, revision store.RecordNodeRevision, ids ...string) (store.RecordNodeFlow, error) {
 		t.Helper()
 		return repo.SetRecordNodeAssignees(ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
 			Revision: revision, MemberIDs: append([]string{}, ids...),
@@ -59,7 +59,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	setAsOwner := func(nodeID string, ids ...string) store.RecordNodeFlow {
 		t.Helper()
-		result, err := set(owner, nodeID, read(owner).Revision, ids...)
+		result, err := set(owner, nodeID, nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, nodeID, ""), ids...)
 		must(t, err)
 		return result
 	}
@@ -75,18 +75,18 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 		!slices.Contains(initialStep.AssignableMemberIDs, first.MemberID) || slices.Contains(initialStep.AssignableMemberIDs, viewer.MemberID) {
 		t.Fatalf("unexpected independent owner projection: %+v", initialStep)
 	}
-	_, err = set(viewer, "intake", initial.Revision, first.MemberID)
+	_, err = set(viewer, "intake", initialStep.AssigneeRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = set(owner, "intake", initial.Revision, viewer.MemberID)
+	_, err = set(owner, "intake", initialStep.AssigneeRevision, viewer.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
-	_, err = set(owner, "quick", initial.Revision, first.MemberID)
+	_, err = set(owner, "quick", unrelatedNodeFixtureRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
-	_, err = set(owner, "build", initial.Revision, first.MemberID)
+	_, err = set(owner, "build", requireNodeState(t, initial, "build", "inactive").AssigneeRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
 	if !requireNodeState(t, initial, "ship", "inactive").CanEditAssignees || requireNodeState(t, read(first), "ship", "inactive").CanEditAssignees {
 		t.Fatal("only the project admin should manage restricted assignees without an applicable business-line grant")
 	}
-	_, err = set(first, "ship", initial.Revision, first.MemberID)
+	_, err = set(first, "ship", unrelatedNodeFixtureRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
 	scoped := setAsOwner("build", second.MemberID)
 	var assignedRecordID string
@@ -118,9 +118,9 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("record plan did not project direct node assignments: %+v", plan.Rows)
 	}
-	_, err = set(owner, "intake", initial.Revision, first.MemberID)
+	_, err = set(owner, "intake", initialStep.AssigneeRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	unchanged, err := set(owner, "intake", assigned.Revision, second.MemberID, first.MemberID)
+	unchanged, err := set(owner, "intake", requireNodeState(t, assigned, "intake", "active").AssigneeRevision, second.MemberID, first.MemberID)
 	must(t, err)
 	if unchanged.Revision != assigned.Revision {
 		t.Fatal("identical assignment advanced the record revision")
@@ -155,17 +155,19 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	if slices.Contains(privateStep.AssignableMemberIDs, first.MemberID) || slices.Contains(privateStep.AssigneeIDs, first.MemberID) || myWorkContains(first) {
 		t.Fatalf("an editor without record audience access appeared as a node owner or candidate: %+v", privateStep)
 	}
-	_, err = set(owner, "intake", private.Revision, first.MemberID)
+	_, err = set(owner, "intake", privateStep.AssigneeRevision, first.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
 	setEvidence(`null`)
 	assigned = read(owner)
 
 	confirm := func(actor store.Principal, flow store.RecordNodeFlow) (store.RecordNodeFlow, error) {
 		return repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: requireNodeState(t, flow, "intake", "active").Attempt, Action: "confirm",
+			Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, item.ID, "intake"), Attempt: requireNodeState(t, flow, "intake", "active").Attempt, Action: "confirm",
 		})
 	}
-	_, err = confirm(owner, assigned)
+	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake", store.RecordNodeActionInput{
+		Revision: unrelatedNodeFixtureRevision, Attempt: requireNodeState(t, assigned, "intake", "active").Attempt, Action: "confirm",
+	})
 	requireDomainError(t, err, http.StatusForbidden, "node_assignee_required")
 	voted, err := confirm(first, assigned)
 	must(t, err)
@@ -219,13 +221,13 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	setAsOwner("build", first.MemberID, second.MemberID)
 	intake := setAsOwner("intake", first.MemberID)
 	built, err := repo.ActOnRecordNode(ctx, first, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: intake.Revision, Attempt: requireNodeState(t, intake, "intake", "active").Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, first, project.ID, item.ID, "intake"), Attempt: requireNodeState(t, intake, "intake", "active").Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 	})
 	must(t, err)
 	build := requireNodeState(t, built, "build", "active")
 	_, err = repo.ActOnRecordNode(ctx, first, project.ID, item.ID, "build", store.RecordNodeActionInput{
-		Revision: built.Revision, Attempt: build.Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, first, project.ID, item.ID, "build"), Attempt: build.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	updateScope(second.MemberID)

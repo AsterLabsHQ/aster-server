@@ -9,20 +9,21 @@ const invalidCrossProjectDateRulePresetBindingsCode = "invalid_cross_project_dat
 
 type RecordPlanCrossProjectDateRulePresetBinding struct {
 	CrossProjectPlanEndpoint
-	Key      string `json:"key"`
-	Revision int64  `json:"revision"`
+	Key      string               `json:"key"`
+	Revision PlanActivityRevision `json:"revision"`
 }
 
 type ApplyRecordPlanCrossProjectDateRulePresetsInput struct {
-	Revision int64                                         `json:"revision"`
+	Revision WorkItemRevision                              `json:"revision"`
 	Bindings []RecordPlanCrossProjectDateRulePresetBinding `json:"bindings"`
 	Plans    []CrossProjectPlanReference                   `json:"plans"`
 }
 
 type RecordPlanCrossProjectDateRulePresetsResult struct {
-	RecordID     string `json:"recordId"`
-	Revision     int64  `json:"revision"`
-	ChangedCount int    `json:"changedCount"`
+	RecordID         string           `json:"recordId"`
+	Revision         int64            `json:"-"`
+	WorkItemRevision WorkItemRevision `json:"revision"`
+	ChangedCount     int              `json:"changedCount"`
 }
 
 func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, actor Principal, projectID, rootID string,
@@ -37,6 +38,10 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 		return RecordPlanCrossProjectDateRulePresetsResult{}, err
 	}
 	defer tx.Rollback()
+	ctx, err = authorizePlanTopology(ctx, tx, actor, true)
+	if err != nil {
+		return RecordPlanCrossProjectDateRulePresetsResult{}, err
+	}
 	revisions, err := lockCrossProjectWriteProjects(ctx, tx, actor, projects)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
@@ -45,12 +50,12 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
 	}
+	if err := access.requirePlanMutationReadScope(ctx); err != nil {
+		return RecordPlanCrossProjectDateRulePresetsResult{}, err
+	}
 	root, err := requireRecordPlanScheduleRoot(ctx, access, rootID)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
-	}
-	if root.Revision != input.Revision {
-		return RecordPlanCrossProjectDateRulePresetsResult{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	flow, err := recordNodeFlow(ctx, tx, actor.TenantID, projectID, rootID)
 	if err != nil {
@@ -59,7 +64,7 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 	if flow == nil || flow.NodeFlow == nil || len(flow.NodeFlow.CrossProjectDateRulePresets) == 0 {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, conflict("cross_project_date_rule_presets_unavailable", "当前工作项的固定流程没有跨项目日期规则预设")
 	}
-	result, err := applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, flow.NodeFlow, input.Bindings, plans, revisions)
+	result, err := applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, flow.NodeFlow, input.Bindings, plans, revisions, &input.Revision, false)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, err
 	}
@@ -70,14 +75,21 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 }
 
 func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access recordAccess, root Record, flow *ProjectNodeFlow,
-	bindings []RecordPlanCrossProjectDateRulePresetBinding, plans []CrossProjectPlanReference, revisions map[string]int64) (RecordPlanCrossProjectDateRulePresetsResult, error) {
+	bindings []RecordPlanCrossProjectDateRulePresetBinding, plans []CrossProjectPlanReference, revisions map[string]int64,
+	expected *WorkItemRevision, requireLockedRuleProjects bool,
+) (RecordPlanCrossProjectDateRulePresetsResult, error) {
 	tx, actor := access.tx, access.actor
 	seed := CrossProjectPlanReference{ProjectID: access.projectID, RecordID: root.ID}
-	// All local activity nodes belong to the same pinned flow. Check the
-	// enclosing plan's ancestry before comparing or writing concrete rules.
-	local := planActivityEndpoint{recordID: root.ID, nodeID: flow.CrossProjectDateRulePresets[0].NodeID}
-	if err := requireCrossProjectPlanEndpoint(ctx, access, root.ID, local); err != nil {
-		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
+	checkedNodes := make(map[string]struct{})
+	for _, preset := range flow.CrossProjectDateRulePresets {
+		if _, seen := checkedNodes[preset.NodeID]; seen {
+			continue
+		}
+		local := planActivityEndpoint{recordID: root.ID, nodeID: preset.NodeID}
+		if err := requireCrossProjectPlanEndpoint(ctx, access, root.ID, local); err != nil {
+			return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
+		}
+		checkedNodes[preset.NodeID] = struct{}{}
 	}
 	rules, err := bindCrossProjectDateRulePresets(seed, flow, bindings)
 	if err != nil {
@@ -87,13 +99,18 @@ func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access r
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, err
 	}
+	if expected != nil {
+		if err := access.requireWorkItemRevision(ctx, root.ID, *expected); err != nil {
+			return RecordPlanCrossProjectDateRulePresetsResult{}, err
+		}
+	}
 	changes, err := stageCrossProjectDateRulePresets(ctx, tx, actor.TenantID, rules)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, err
 	}
 	// Check the complete graph only after staging all rules so conflicts between
 	// different bindings roll back the whole operation.
-	snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
+	snapshot, err := loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, revisions, plans, true, requireLockedRuleProjects)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
 	}
@@ -114,11 +131,16 @@ func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access r
 			return RecordPlanCrossProjectDateRulePresetsResult{}, err
 		}
 	}
-	return RecordPlanCrossProjectDateRulePresetsResult{RecordID: root.ID, Revision: records[seed].Revision, ChangedCount: len(changes)}, nil
+	result := RecordPlanCrossProjectDateRulePresetsResult{RecordID: root.ID, Revision: records[seed].Revision, ChangedCount: len(changes)}
+	if expected == nil {
+		return result, nil
+	}
+	result.WorkItemRevision, err = access.workItemRevision(ctx, root.ID, recordLifecycleActive)
+	return result, err
 }
 
 func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, input ApplyRecordPlanCrossProjectDateRulePresetsInput) ([]CrossProjectPlanReference, []string, error) {
-	if input.Revision < 1 || len(input.Bindings) == 0 || len(input.Bindings) > maxProjectCrossProjectDateRulePeers ||
+	if !input.Revision.Valid() || len(input.Bindings) == 0 || len(input.Bindings) > maxProjectCrossProjectDateRulePeers ||
 		len(input.Plans) < 2 || len(input.Plans) > maxCrossProjectSchedulePlans {
 		return nil, nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "须提供当前工作项修订号、1 至 16 条活动绑定和完整的 2 至 8 个计划")
 	}
@@ -132,7 +154,7 @@ func parseCrossProjectDateRulePresetBindings(seed CrossProjectPlanReference, inp
 	keys := make(map[string]bool, len(input.Bindings))
 	for _, binding := range input.Bindings {
 		_, valid := parsePlanActivityEndpoint(binding.ActivityID)
-		if !valid || !configIdentifier.MatchString(binding.Key) || keys[binding.Key] || binding.Revision < 1 ||
+		if !valid || !configIdentifier.MatchString(binding.Key) || keys[binding.Key] || !binding.Revision.Valid() ||
 			binding.ProjectID == seed.ProjectID || !references[crossProjectPlanReference(binding.CrossProjectPlanEndpoint)] {
 			return nil, nil, invalid(invalidCrossProjectDateRulePresetBindingsCode, "每个绑定须提供唯一键、所选其他项目中的活动和有效的工作项修订号")
 		}
@@ -186,9 +208,9 @@ func loadCrossProjectDateRulePresetRecords(ctx context.Context, tx *sql.Tx, acto
 	checked := make(map[CrossProjectPlanEndpoint]Record, len(bindings))
 	for _, binding := range bindings {
 		ref := binding.CrossProjectPlanEndpoint
+		endpoint, _ := parsePlanActivityEndpoint(binding.ActivityID)
 		record, ok := checked[ref]
 		if !ok {
-			endpoint, _ := parsePlanActivityEndpoint(binding.ActivityID)
 			var err error
 			record, err = writableCrossProjectPlanEndpoint(ctx, tx, actor, ref.ProjectID, ref.RootRecordID, endpoint)
 			if err != nil {
@@ -198,8 +220,14 @@ func loadCrossProjectDateRulePresetRecords(ctx context.Context, tx *sql.Tx, acto
 		}
 		// Explicit preset applications always carry a revision. Project defaults
 		// intentionally bind the authorized current version of the peer record.
-		if binding.Revision > 0 && record.Revision != binding.Revision {
-			return nil, conflict("stale_revision", "工作项已更新，请刷新后重试")
+		if binding.Revision != "" {
+			access, err := loadRecordWriteAccess(ctx, tx, actor, ref.ProjectID)
+			if err != nil {
+				return nil, maskCrossProjectPlanDateRuleMissing(err)
+			}
+			if err := access.requirePlanActivityRevision(ctx, ref.RootRecordID, endpoint, binding.Revision); err != nil {
+				return nil, err
+			}
 		}
 		records[CrossProjectPlanReference{ProjectID: ref.ProjectID, RecordID: record.ID}] = record
 	}

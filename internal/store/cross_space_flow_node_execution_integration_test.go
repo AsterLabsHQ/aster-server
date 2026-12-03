@@ -94,7 +94,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 		t.Helper()
 		current := flow()
 		node := requireNodeState(t, current, nodeID, "active")
-		input := store.RecordNodeActionInput{Revision: current.Revision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
+		input := store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
 		if returnTo != "" {
 			input.Reason = "复核发现需要再次接收"
 		}
@@ -140,11 +140,11 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	act("prepare", "confirm", "")
 	active := flow()
 	auto := requireNodeState(t, active, automaticID, "active")
-	if auto.CanConfirm || auto.CanOverrideConfirmation || len(auto.ReturnTargetNodeIDs) != 0 {
+	if auto.CanSubmit || auto.CanSubmitOverride || len(auto.ReturnTargetNodeIDs) != 0 {
 		t.Fatalf("automatic node advertised manual actions: %+v", auto)
 	}
 	for _, action := range []string{"confirm", "override_confirm"} {
-		input := store.RecordNodeActionInput{Revision: active.Revision, Attempt: 1, Action: action}
+		input := store.RecordNodeActionInput{Revision: unmatchedReviewNodeRevision, Attempt: 1, Action: action}
 		if action == "override_confirm" {
 			input.Reason = "尝试手工完成"
 		}
@@ -190,7 +190,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	act("verify", "confirm", "")
 	pending := flow()
 	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, automaticID, store.RaiseRecordReviewIssueInput{
-		Revision: pending.Revision, Attempt: 1, Title: "Fix before receiving",
+		Revision: requireNodeState(t, pending, automaticID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Fix before receiving",
 	})
 	must(t, err)
 	originalRevision := transition(origin, "closed")
@@ -206,8 +206,10 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	}
 	originalEventID := eventForJob()
 	progress, done := "in_progress", "done"
+	currentIssue, err := repo.Record(ctx, owner, target.ID, issue.Issue.RecordID)
+	must(t, err)
 	working, err := repo.UpdateRecord(ctx, owner, target.ID, issue.Issue.RecordID, store.UpdateRecordInput{
-		Revision: issue.Issue.Revision, Status: &progress,
+		Revision: currentIssue.Revision, Status: &progress,
 	})
 	must(t, err)
 	assertRun(origin, originalRevision, 1, "skipped", "target_review_issues_open")

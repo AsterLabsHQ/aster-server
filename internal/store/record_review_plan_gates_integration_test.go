@@ -68,7 +68,7 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
 		_, err = repo.ActOnRecordNode(ctx, admin, project.ID, id, "decide", store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: 1, Action: "confirm", ConclusionID: outcome,
+			Revision: requireNodeState(t, flow, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: outcome,
 		})
 		must(t, err)
 	}
@@ -106,7 +106,8 @@ func TestRecordReviewPlanGateStatesAndVisibleCountsOnPostgres(t *testing.T) {
 	decide(source.ID, "accepted", "go")
 	decide(source.ID, "failed", "nogo")
 	_, err = repo.TrimRecordReviewElement(ctx, admin, project.ID, source.ID, "review", store.TrimRecordReviewElementInput{
-		Revision: source.Revision, Attempt: 1, DeliverableID: bindingID(source.ID, "trimmed"),
+		Revision: reviewNodeFixture(t, repo, admin, project.ID, source.ID, "review").TrimReviewElementRevision,
+		Attempt:  1, DeliverableID: bindingID(source.ID, "trimmed"),
 	})
 	must(t, err)
 	full := readNode(admin, source.ID)

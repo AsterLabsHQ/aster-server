@@ -247,8 +247,10 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		_, err = repo.UpdateRecord(ctx, firstActor, project.ID, human.ID, input)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}
+	_, err = repo.RecordNodeFlow(ctx, firstActor, project.ID, human.ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.ActOnRecordNode(ctx, firstActor, project.ID, human.ID, "intake", store.RecordNodeActionInput{
-		Revision: human.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
+		Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.RecordHistory(ctx, firstActor, project.ID, human.ID, store.RecordPageQuery{})

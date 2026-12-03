@@ -57,7 +57,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		must(t, err)
 		return flow
 	}
-	set := func(actor store.Principal, nodeID, roleID string, revision int64, ids ...string) (store.RecordNodeFlow, error) {
+	set := func(actor store.Principal, nodeID, roleID string, revision store.RecordNodeRevision, ids ...string) (store.RecordNodeFlow, error) {
 		t.Helper()
 		return repo.SetRecordNodeAssignees(ctx, actor, project.ID, item.ID, nodeID, store.SetRecordNodeAssigneesInput{
 			Revision: revision, RoleID: roleID, MemberIDs: append([]string{}, ids...),
@@ -93,7 +93,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		if node.CanEditAssignees || len(node.EditableAssigneeRoleIDs) != 0 {
 			t.Fatalf("non-admin received write controls: %+v", node)
 		}
-		_, err = set(actor, "intake", "developer", initial.Revision, developer.MemberID)
+		_, err = set(actor, "intake", "developer", start.LinkedRoleRevisions["developer"], developer.MemberID)
 		requireStatus(t, err, http.StatusForbidden)
 	}
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite,
@@ -102,22 +102,22 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	application := issueEventTestPrincipal(t, repo, credential, scopes)
 	_, err = repo.RecordNodeFlow(ctx, application, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = set(application, "intake", "developer", initial.Revision, developer.MemberID)
+	_, err = set(application, "intake", "developer", start.LinkedRoleRevisions["developer"], developer.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	subscription, err := repo.CreateEventSubscription(ctx, application, store.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.roles_changed"},
 	})
 	must(t, err)
-	_, err = set(admin, "intake", "", initial.Revision, developer.MemberID)
+	_, err = set(admin, "intake", "", unrelatedNodeFixtureRevision, developer.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
-	_, err = set(admin, "intake", "qa", initial.Revision, developer.MemberID)
+	_, err = set(admin, "intake", "qa", unrelatedNodeFixtureRevision, developer.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	_, err = set(admin, "build", "developer", initial.Revision, developer.MemberID)
+	_, err = set(admin, "build", "developer", unrelatedNodeFixtureRevision, developer.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	_, err = set(admin, "intake", "lead", initial.Revision, lead.MemberID, developer.MemberID)
+	_, err = set(admin, "intake", "lead", start.LinkedRoleRevisions["lead"], lead.MemberID, developer.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_cardinality")
-	_, err = set(admin, "intake", "developer", initial.Revision, viewer.MemberID)
+	_, err = set(admin, "intake", "developer", start.LinkedRoleRevisions["developer"], viewer.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_assignee")
 	if readFlow(admin).Revision != initial.Revision {
 		t.Fatal("a rejected role edit advanced the work item revision")
@@ -125,7 +125,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, false)
 	must(t, err)
 
-	assigned, err := set(admin, "intake", "developer", initial.Revision, admin.MemberID, developer.MemberID)
+	assigned, err := set(admin, "intake", "developer", start.LinkedRoleRevisions["developer"], admin.MemberID, developer.MemberID)
 	must(t, err)
 	if assigned.Revision != initial.Revision+1 {
 		t.Fatalf("linked-role change used the wrong work item revision: %d -> %d", initial.Revision, assigned.Revision)
@@ -150,22 +150,22 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}) || !inMyWork(developer) || !inMyWork(lead) {
 		t.Fatalf("plan or My Work did not show the linked node owners: %+v", plan.Rows)
 	}
-	_, err = set(admin, "intake", "developer", initial.Revision, developer.MemberID)
+	_, err = set(admin, "intake", "developer", start.LinkedRoleRevisions["developer"], developer.MemberID)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	noOp, err := set(admin, "intake", "developer", assigned.Revision, developer.MemberID, admin.MemberID)
+	noOp, err := set(admin, "intake", "developer", requireNodeState(t, assigned, "intake", "active").LinkedRoleRevisions["developer"], developer.MemberID, admin.MemberID)
 	must(t, err)
 	if noOp.Revision != assigned.Revision {
 		t.Fatal("same role members in a different order advanced the revision")
 	}
 
 	voted, err := repo.ActOnRecordNode(ctx, developer, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: noOp.Revision, Attempt: start.Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, developer, project.ID, item.ID, "intake"), Attempt: start.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	if !slices.Equal(requireNodeState(t, voted, "intake", "active").ConfirmedMemberIDs, []string{developer.MemberID}) {
 		t.Fatal("eligible member did not record a confirmation")
 	}
-	replaced, err := set(admin, "intake", "developer", voted.Revision, admin.MemberID)
+	replaced, err := set(admin, "intake", "developer", nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, "intake", "developer"), admin.MemberID)
 	must(t, err)
 	assertIntake(replaced, admin.MemberID, lead.MemberID)
 	if replaced.Revision != voted.Revision+1 ||
@@ -198,9 +198,9 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, currentConfig.Revision, newRelease.Revision)
 	must(t, err)
-	_, err = set(admin, "intake", "qa", replaced.Revision, admin.MemberID)
+	_, err = set(admin, "intake", "qa", unrelatedNodeFixtureRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	cleared, err := set(admin, "intake", "lead", replaced.Revision)
+	cleared, err := set(admin, "intake", "lead", nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, "intake", "lead"))
 	must(t, err)
 	assertIntake(cleared, admin.MemberID)
 	latest, err := repo.Record(ctx, admin, project.ID, item.ID)
@@ -216,25 +216,25 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	if got := requireNodeState(t, readFlow(admin), "intake", "active").EditableAssigneeRoleIDs; !slices.Equal(got, []string{"lead"}) {
 		t.Fatalf("inactive role stayed editable: %v", got)
 	}
-	_, err = set(admin, "intake", "developer", inactive.Revision, admin.MemberID)
+	_, err = set(admin, "intake", "developer", unrelatedNodeFixtureRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_linked_node_role")
-	active, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: inactive.Revision, RoleAppearanceOverrides: map[string]bool{"developer": true},
 	})
 	must(t, err)
-	leadAssigned, err := set(admin, "intake", "lead", active.Revision, lead.MemberID)
+	leadAssigned, err := set(admin, "intake", "lead", nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, "intake", "lead"), lead.MemberID)
 	must(t, err)
-	bothRolesAssigned, err := set(admin, "intake", "developer", leadAssigned.Revision, lead.MemberID)
+	_, err = set(admin, "intake", "developer", requireNodeState(t, leadAssigned, "intake", "active").LinkedRoleRevisions["developer"], lead.MemberID)
 	must(t, err)
 	complete, err := repo.ActOnRecordNode(ctx, lead, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: bothRolesAssigned.Revision, Attempt: start.Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, lead, project.ID, item.ID, "intake"), Attempt: start.Attempt, Action: "confirm",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)},
 	})
 	must(t, err)
 	if requireNodeState(t, complete, "intake", "completed").CanEditAssignees {
 		t.Fatal("completed linked node still projects edit authority")
 	}
-	_, err = set(admin, "intake", "lead", complete.Revision, admin.MemberID)
+	_, err = set(admin, "intake", "lead", unrelatedNodeFixtureRevision, admin.MemberID)
 	requireDomainError(t, err, http.StatusForbidden, "node_assignees_edit_forbidden")
 
 	private, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
@@ -243,7 +243,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	_, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, private.ID, "intake", store.SetRecordNodeAssigneesInput{
-		Revision: private.Revision, RoleID: "qa", MemberIDs: []string{lead.MemberID},
+		Revision: nodeAssigneeFixtureRevision(t, repo, admin, project.ID, private.ID, "intake", "qa"), RoleID: "qa", MemberIDs: []string{lead.MemberID},
 	})
 	must(t, err)
 	var assignedEventID, legacyEventID string

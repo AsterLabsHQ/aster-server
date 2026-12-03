@@ -326,6 +326,13 @@ func applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, access reco
 	if template.ParentTypeID != parent.TypeID {
 		return ApplyTaskTemplateResult{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
 	}
+	if !newParent && template.changesParentPlan() {
+		var err error
+		ctx, err = authorizePlanTopology(ctx, tx, principal, true)
+		if err != nil {
+			return ApplyTaskTemplateResult{}, err
+		}
+	}
 	if err := validateTaskTemplateParentWorkflow(ctx, access, parent, template, !newParent); err != nil {
 		return ApplyTaskTemplateResult{}, err
 	}
@@ -551,7 +558,7 @@ func instantiateTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAcces
 		}
 		slices.Sort(items[i].PredecessorIDs)
 	}
-	if err := insertTaskTemplateNodeDependencies(ctx, tx, principal.TenantID, projectID, parent, template, items); err != nil {
+	if err := insertTaskTemplateNodeDependencies(ctx, tx, principal.TenantID, projectID, parent, template, items, newParent); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -655,11 +662,6 @@ func checkRecordTransitionPredecessors(ctx context.Context, tx *sql.Tx, tenantID
 		return automationCause{}, err
 	}
 	return mergeAutomationCause(taskCause, activityCause), nil
-}
-
-func validateTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID string, current Record, checkStart, checkFinish bool) error {
-	_, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, current, checkStart, checkFinish, false)
-	return err
 }
 
 func checkTaskPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID string, current Record,

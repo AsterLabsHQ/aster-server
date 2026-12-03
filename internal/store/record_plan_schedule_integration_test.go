@@ -13,7 +13,9 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "plan-reschedule"}
+	scheduler := admin
+	scheduler.RequestID = "plan-reschedule"
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
 	space, err := repo.CreateSpace(ctx, admin, "重排配置")
 	must(t, err)
 	config := nodeFlowConfiguration()
@@ -47,7 +49,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	estimate := 120
 	milestones := []store.RecordPlanMilestone{{ID: "launch", Title: "交付", Date: "2026-12-18"}}
 	settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision, RecordPlanSettings: store.RecordPlanSettings{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: store.Schedule{EstimateMinutes: &estimate}}},
 			Milestones:    milestones,
 		},
@@ -55,17 +57,17 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	buildID := "node:" + root.ID + ":build"
 	mixed, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: "record:" + first.ID, Revision: first.Revision,
+		TargetID: "record:" + first.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+first.ID),
 		Set: []store.PlanActivityDependency{{PredecessorID: buildID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	taskLink, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: second.Revision, Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+second.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	removed := create("public-task", root.ID, "移入回收站的后续任务", nil)
 	removedLink, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, removed.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: removed.Revision, Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+removed.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, removed.ID, removedLink.Revision))
@@ -78,8 +80,8 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	withoutFixed := input
 	withoutFixed.FixedRowIDs = nil
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, withoutFixed)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	before, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	before, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 	apply := func(actor store.Principal, request store.RecordPlanScheduleInput, hash string) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
@@ -87,19 +89,19 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 			RecordPlanScheduleInput: request, PreviewHash: hash,
 		})
 	}
-	_, err = apply(admin, input, before.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
+	_, err = apply(editor, input, before.PreviewHash)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	changedInput := input
 	changedInput.AnchorDate = "2026-12-08"
-	_, err = apply(editor, changedInput, before.PreviewHash)
+	_, err = apply(scheduler, changedInput, before.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
 	calendar, err := repo.UpdateTenantWorkCalendar(ctx, admin, store.TenantWorkCalendar{
 		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
-	_, err = apply(editor, input, before.PreviewHash)
+	_, err = apply(scheduler, input, before.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
-	current, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	current, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 	items := make(map[string]store.RecordPlanScheduleItem, len(current.Items))
 	for _, item := range current.Items {
@@ -119,7 +121,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 		ship.Schedule.DueDate != "2026-12-10" || rootTask.Schedule.DueDate != ship.Schedule.DueDate {
 		t.Fatalf("unexpected proposed schedule: %+v", current)
 	}
-	result, err := apply(editor, input, current.PreviewHash)
+	result, err := apply(scheduler, input, current.PreviewHash)
 	must(t, err)
 	if result.ChangedCount != 8 || result.RecordRevision != root.Revision+1 || result.PlanRevision != settings.Revision+1 || result.CalendarRevision != calendar.Revision {
 		t.Fatalf("task, root and node changes did not advance expected revisions: %+v", result)
@@ -136,11 +138,11 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	if !reflect.DeepEqual(plan.Settings.Milestones, milestones) || len(plan.Settings.NodeSchedules) != 5 {
 		t.Fatalf("node settings or preserved milestones did not match: %+v", plan.Settings)
 	}
-	_, err = apply(editor, input, current.PreviewHash)
+	_, err = apply(scheduler, input, current.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
-	noOp, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	noOp, err := repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
-	untouched, err := apply(editor, input, noOp.PreviewHash)
+	untouched, err := apply(scheduler, input, noOp.PreviewHash)
 	must(t, err)
 	if untouched.ChangedCount != 0 || untouched.RecordRevision != result.RecordRevision || untouched.PlanRevision != result.PlanRevision {
 		t.Fatalf("unchanged reschedule wrote a revision: %+v", untouched)
@@ -154,7 +156,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 			WHERE (o.tenant_id,o.project_id)=($1,$2) AND o.event_type='work_item.plan_updated'
 			AND a.resource_revision=$4 AND NOT o.customer_visible),
 		(SELECT record_revision FROM record_plan_revisions WHERE (tenant_id,project_id,record_id,revision)=($1,$2,$5,$4))`,
-		admin.TenantID, project.ID, editor.RequestID, result.PlanRevision, root.ID).Scan(&tasks, &plans, &plannedAt))
+		admin.TenantID, project.ID, scheduler.RequestID, result.PlanRevision, root.ID).Scan(&tasks, &plans, &plannedAt))
 	if tasks != 3 || plans != 1 || plannedAt != result.RecordRevision {
 		t.Fatalf("ordinary events or post-change root revision missing: %d %d %d", tasks, plans, plannedAt)
 	}
@@ -163,34 +165,34 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4)`, admin.TenantID, project.ID, outside.ID, first.ID)
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, outside.ID, outside.Revision, true)
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 
 	nestedRoot := create("delivery", root.ID, "有独立节点的子任务", nil)
 	nestedTarget := create("public-task", nestedRoot.ID, "子流程的后续任务", nil)
 	nestedNodeID := "node:" + nestedRoot.ID + ":build"
 	nestedLink, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: "record:" + nestedTarget.ID, Revision: nestedTarget.Revision,
+		TargetID: "record:" + nestedTarget.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, nestedRoot.ID, "record:"+nestedTarget.ID),
 		Set: []store.PlanActivityDependency{{PredecessorID: nestedNodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, nestedRoot.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: "record:" + nestedTarget.ID, Revision: nestedLink.Revision, Remove: []string{nestedNodeID},
+		TargetID: "record:" + nestedTarget.ID, Revision: nestedLink.ActivityRevision, Remove: []string{nestedNodeID},
 	})
 	must(t, err)
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)
 
 	hidden := create("private-task", root.ID, "无权限分支", nil)
 	create("public-task", hidden.ID, "隐藏父项下的任务", nil)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	_, err = apply(editor, input, noOp.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

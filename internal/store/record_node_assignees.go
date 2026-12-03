@@ -12,9 +12,9 @@ const recordNodeAssigneesChangedEvent = "work_item.node_assignees_changed"
 const maxRecordNodeAssignees = 50
 
 type SetRecordNodeAssigneesInput struct {
-	Revision  int64    `json:"revision"`
-	MemberIDs []string `json:"memberIds"`
-	RoleID    string   `json:"roleId,omitempty"`
+	Revision  RecordNodeRevision `json:"revision"`
+	MemberIDs []string           `json:"memberIds"`
+	RoleID    string             `json:"roleId,omitempty"`
 }
 
 const currentRecordNodeAssignees = `FROM record_node_assignees owner JOIN records r
@@ -308,7 +308,7 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 	if actor.IsApplication() {
 		return RecordNodeFlow{}, applicationOperationForbidden()
 	}
-	if input.Revision < 1 || !configIdentifier.MatchString(nodeID) || input.MemberIDs == nil || !validDefinitionIDs(input.MemberIDs, maxRecordNodeAssignees) ||
+	if !input.Revision.Valid() || !configIdentifier.MatchString(nodeID) || input.MemberIDs == nil || !validDefinitionIDs(input.MemberIDs, maxRecordNodeAssignees) ||
 		(input.RoleID != "" && !configIdentifier.MatchString(input.RoleID)) {
 		return RecordNodeFlow{}, invalid("invalid_node_assignees", "请提供有效的工作项修订号、流程节点和最多 50 个不同的项目成员")
 	}
@@ -327,9 +327,6 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 		if err != nil {
 			return err
 		}
-		if record.Revision != input.Revision {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
-		}
 		action, err := access.loadRecordActionAccess(ctx, recordID)
 		if err != nil {
 			return err
@@ -347,9 +344,9 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 		}
 		node := flow.NodeFlow.Nodes[i]
 		current, hasAttempt := state.currentAttempts()[nodeID]
-		phase := nodeInactive
+		phase, attempt := nodeInactive, 0
 		if hasAttempt {
-			phase = state.Attempts[current].State
+			phase, attempt = state.Attempts[current].State, state.Attempts[current].Attempt
 		}
 		managesRestricted := access.admin
 		if node.Restricted && !managesRestricted {
@@ -370,6 +367,10 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 			}
 			if !slices.Contains(activeNodeAssigneeRoles(node, record), input.RoleID) {
 				return invalid("invalid_linked_node_role", "请选择当前工作项在该节点启用的联动角色")
+			}
+			request := nodeAssigneeRevisionRequest(nodeID, attempt, input.RoleID, nil)
+			if err := access.requireRecordNodeRevision(ctx, record, request, input.Revision); err != nil {
+				return err
 			}
 			update := recordUpdate{UpdateRecordInput: UpdateRecordInput{
 				Revision: record.Revision, RoleAssignments: map[string][]string{input.RoleID: members},
@@ -402,12 +403,20 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 			return err
 		}
 		before := sets[nodeID]
-		if !slices.Equal(before, members) {
-			if !node.Milestone {
-				if err := requireRecordPlanLivePublication(ctx, access, record, &flow); err != nil {
-					return err
-				}
+		changed := !slices.Equal(before, members)
+		if changed && !node.Milestone {
+			if err := requireRecordPlanLivePublication(ctx, access, record, &flow); err != nil {
+				return err
 			}
+		}
+		candidates, err := recordNodeRevisionRosterCandidates(ctx, access, record, node)
+		if err != nil {
+			return err
+		}
+		if err := access.requireRecordNodeRevision(ctx, record, nodeAssigneeRevisionRequest(nodeID, attempt, "", candidates), input.Revision); err != nil {
+			return err
+		}
+		if changed {
 			if err := writeRecordNodeAssignees(ctx, access, &record, nodeID, before, members, &state, current, phase); err != nil {
 				return err
 			}
@@ -427,14 +436,19 @@ func writeRecordNodeAssigneesWithAudit(ctx context.Context, access recordAccess,
 	state *recordNodeState, current int, phase string, receipt *crossSpaceNodeAssignmentAudit,
 ) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	if _, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees owner USING records r
-		WHERE (r.tenant_id,r.project_id,r.id,owner.node_id)=($1,$2,$3,$4)
-		AND (owner.tenant_id,owner.project_id,owner.record_id,owner.flow_config_revision,owner.flow_key)
-		 = (r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.flow_key)`, actor.TenantID, projectID, record.ID, nodeID); err != nil {
-		return err
+	removed := slices.DeleteFunc(slices.Clone(before), func(memberID string) bool { return slices.Contains(members, memberID) })
+	added := slices.DeleteFunc(slices.Clone(members), func(memberID string) bool { return slices.Contains(before, memberID) })
+	if len(removed) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees owner USING records r
+			WHERE (r.tenant_id,r.project_id,r.id,owner.node_id)=($1,$2,$3,$4)
+			AND (owner.tenant_id,owner.project_id,owner.record_id,owner.flow_config_revision,owner.flow_key)
+			 = (r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.flow_key) AND owner.member_id=ANY($5::text[])`,
+			actor.TenantID, projectID, record.ID, nodeID, removed); err != nil {
+			return err
+		}
 	}
-	if len(members) > 0 {
-		if err := insertRecordNodeAssigneeSets(ctx, tx, actor.TenantID, projectID, record.ID, map[string][]string{nodeID: members}); err != nil {
+	if len(added) > 0 {
+		if err := insertRecordNodeAssigneeSets(ctx, tx, actor.TenantID, projectID, record.ID, map[string][]string{nodeID: added}); err != nil {
 			return err
 		}
 	}

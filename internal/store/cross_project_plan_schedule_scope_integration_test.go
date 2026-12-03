@@ -67,15 +67,15 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		}
 		return input
 	}
-	link := func(target, source store.CrossProjectPlanEndpoint, revision int64, linked *bool) store.RecordPlanActivityDependencyResult {
+	link := func(target, source store.CrossProjectPlanEndpoint, linked *bool) store.RecordPlanActivityDependencyResult {
 		t.Helper()
 		result, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ProjectID, target.RootRecordID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: target.ActivityID, Revision: revision, Predecessor: source, Kind: "finish_to_start", ScheduleLinked: linked,
+			TargetID: target.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ProjectID, target.RootRecordID, target.ActivityID), Predecessor: source, Kind: "finish_to_start", ScheduleLinked: linked,
 		})
 		must(t, err)
 		return result
 	}
-	savedEdge := link(b, a, middle.Revision, nil)
+	savedEdge := link(b, a, nil)
 	local := mustDiscover(reader, b)
 	if local.Mode != "local" || len(local.Plans) != 1 || local.Plans[0].CrossProjectPlanReference != ref(b) ||
 		local.Plans[0].ActivityCount != 1 || local.Plans[0].RecordRevision != savedEdge.Revision {
@@ -87,7 +87,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		t.Fatal("local scope and local preview use different calendar revisions")
 	}
 	linked := true
-	link(b, a, savedEdge.Revision, &linked)
+	link(b, a, &linked)
 	both := mustDiscover(reader, a)
 	assertJoint(both, 2)
 	if reverse := mustDiscover(reader, b); !reflect.DeepEqual(reverse, both) {
@@ -100,23 +100,26 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, repo, admin, source, "范围发现应用", "editor",
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
-	if denied, err := discover(app, a); len(denied.Plans) != 0 || denied.Mode != "" || err == nil {
-		t.Fatalf("unauthorized peer exposed a partial scope: %+v %v", denied, err)
-	} else {
-		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	}
+	_, err = discover(app, a)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
-	if allowed := mustDiscover(app, a); !reflect.DeepEqual(allowed, both) {
-		t.Fatalf("app with both grants cannot see the same scope: %+v", allowed)
+	_, err = discover(app, a)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+
+	limited := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, limited.MemberID))
+	for _, project := range []store.Project{source, target} {
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, limited.MemberID, "admin")
+		must(t, err)
 	}
-	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
-	_, err = discover(writeOnly, a)
-	requireStatus(t, err, http.StatusForbidden)
+	if allowed := mustDiscover(limited, a); !reflect.DeepEqual(allowed, both) {
+		t.Fatalf("authorized scope must match before a foreign peer is linked: %+v", allowed)
+	}
 
 	offset := 0
 	_, err = repo.UpdateCrossProjectPlanDateRule(ctx, admin, peer.ID, branch.ID, store.UpdateCrossProjectPlanDateRuleInput{
-		TargetID: c.ActivityID, Source: b, Revision: branch.Revision, SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &offset,
+		TargetID: c.ActivityID, Source: b, Revision: planActivityRevisionFixture(t, repo, admin, peer.ID, branch.ID, c.ActivityID), SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &offset,
 		Plans: []store.CrossProjectPlanReference{ref(a), ref(b), ref(c)},
 	})
 	must(t, err)
@@ -137,21 +140,29 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 			t.Fatalf("discovered scope was not usable for preview: %+v / %+v", seen, plan)
 		}
 	}
-	_, err = discover(app, a)
+	if denied, err := discover(limited, a); len(denied.Plans) != 0 || denied.Mode != "" || err == nil {
+		t.Fatalf("foreign peer exposed partial metadata: %+v %v", denied, err)
+	} else {
+		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	}
+	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, before)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, peer.ID, "editor")
+	_, err = repo.SetProjectMember(ctx, admin, peer.ID, limited.MemberID, "editor")
 	must(t, err)
-	assertJoint(mustDiscover(app, b), 3)
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID))
-	_, err = discover(app, a)
+	_, err = discover(limited, a)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, limited, toInput(three))
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	_, err = repo.SetProjectMember(ctx, admin, peer.ID, limited.MemberID, "admin")
+	must(t, err)
+	assertJoint(mustDiscover(limited, b), 3)
 
 	// A later runtime dependency can make an otherwise discoverable rules graph cyclic.
-	cycle := link(a, c, upstream.Revision, &linked)
+	link(a, c, &linked)
 	_, err = discover(reader, a)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_cycle")
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, source.ID, upstream.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: a.ActivityID, Revision: cycle.Revision, Predecessor: c, Remove: true,
+		TargetID: a.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, source.ID, upstream.ID, a.ActivityID), Predecessor: c, Remove: true,
 	})
 	must(t, err)
 
@@ -162,16 +173,14 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	pinned := store.CrossProjectPlanEndpoint{ProjectID: ownerProject.ID, RootRecordID: parent.ID, ActivityID: "record:" + child.ID}
-	currentMiddle, err := repo.Record(ctx, admin, target.ID, middle.ID)
-	must(t, err)
-	overlap := link(b, pinned, currentMiddle.Revision, &linked)
+	link(b, pinned, &linked)
 	if partial, err := discover(reader, task(ownerProject, child)); len(partial.Plans) != 0 || err == nil {
 		t.Fatalf("overlapping seed returned a partial scope: %+v %v", partial, err)
 	} else {
 		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	}
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, target.ID, middle.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: b.ActivityID, Revision: overlap.Revision, Predecessor: pinned, Remove: true,
+		TargetID: b.ActivityID, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, middle.ID, b.ActivityID), Predecessor: pinned, Remove: true,
 	})
 	must(t, err)
 
@@ -180,12 +189,12 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	for _, name := range []string{"第四计划", "第五计划", "第六计划", "第七计划", "第八计划"} {
 		project, root := create(name, "scope-task")
 		next := task(project, root)
-		link(next, previous, root.Revision, &linked)
+		link(next, previous, &linked)
 		previous = next
 	}
 	assertJoint(mustDiscover(reader, a), 8)
 	extraProject, extraRoot := create("第九计划", "scope-task")
-	link(task(extraProject, extraRoot), previous, extraRoot.Revision, &linked)
+	link(task(extraProject, extraRoot), previous, &linked)
 	if tooLarge, err := discover(reader, a); len(tooLarge.Plans) != 0 || err == nil {
 		t.Fatalf("oversized graph returned a partial scope: %+v %v", tooLarge, err)
 	} else {

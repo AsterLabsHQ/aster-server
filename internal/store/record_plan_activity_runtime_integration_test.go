@@ -56,8 +56,8 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	move := func(record store.Record, status string) (store.Record, error) {
 		return repo.UpdateRecord(ctx, owner, project.ID, record.ID, store.UpdateRecordInput{Revision: record.Revision, Status: &status})
 	}
-	act := func(actor store.Principal, record store.Record, node string, revision int64, attempt int, withEvidence bool) (store.RecordNodeFlow, error) {
-		input := store.RecordNodeActionInput{Revision: revision, Attempt: attempt, Action: "confirm"}
+	act := func(actor store.Principal, record store.Record, node string, attempt int, withEvidence bool) (store.RecordNodeFlow, error) {
+		input := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, record.ID, node), Attempt: attempt, Action: "confirm"}
 		if withEvidence {
 			input.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"交付凭证"`)}
 		}
@@ -72,9 +72,9 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, owner, project.ID, finishTask.ID, finishTask.Revision, true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_plan_activity_dependencies")
 
-	flow, err := act(owner, root, "intake", root.Revision, 1, false)
+	flow, err := act(owner, root, "intake", 1, false)
 	must(t, err)
-	flow, err = act(owner, root, "review", flow.Revision, 1, false)
+	flow, err = act(owner, root, "review", 1, false)
 	must(t, err)
 	if votes := workflowBatchAttempt(t, flow, "review", 1).Votes; len(votes) != 1 || votes[0].MemberID != owner.MemberID {
 		t.Fatalf("the dependency blocked an early vote: %+v", flow)
@@ -94,7 +94,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 			return count
 		}
 		beforeEvents := outboxCount()
-		_, err := act(actor, record, node, currentFlow.Revision, attempt, true)
+		_, err := act(actor, record, node, attempt, true)
 		requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 		after, err := repo.RecordNodeFlow(ctx, owner, project.ID, record.ID)
 		must(t, err)
@@ -106,7 +106,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	}
 	assertBlockedFinalVote(editor, root, "review", flow)
 	flow, err = repo.ActOnRecordNode(ctx, editor, project.ID, root.ID, "review", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
+		Revision: nodeActionFixtureRevision(t, repo, editor, project.ID, root.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "重新受理",
 	})
 	must(t, err)
 	_, err = move(startTask, "reviewing")
@@ -138,20 +138,20 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 		}
 	}
 
-	flow, err = act(owner, root, "intake", flow.Revision, 2, false)
+	flow, err = act(owner, root, "intake", 2, false)
 	must(t, err)
 	_, err = move(startTask, "reviewing")
 	must(t, err)
 	_, err = move(finishTask, "closed")
 	must(t, err)
-	taskFlow, err := act(owner, nodeTask, "intake", nodeTask.Revision, 1, false)
+	taskFlow, err := act(owner, nodeTask, "intake", 1, false)
 	must(t, err)
 	assertBlockedFinalVote(owner, nodeTask, "review", taskFlow)
-	flow, err = act(owner, root, "review", flow.Revision, 2, false)
+	flow, err = act(owner, root, "review", 2, false)
 	must(t, err)
-	flow, err = act(editor, root, "review", flow.Revision, 2, true)
+	flow, err = act(editor, root, "review", 2, true)
 	must(t, err)
-	finished, err := act(owner, nodeTask, "review", taskFlow.Revision, 1, true)
+	finished, err := act(owner, nodeTask, "review", 1, true)
 	must(t, err)
 	if flow.Status != "released" || finished.Status != "released" {
 		t.Fatalf("completing predecessor did not release dependents: root=%+v task=%+v", flow, finished)

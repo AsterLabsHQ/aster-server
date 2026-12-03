@@ -151,7 +151,7 @@ func exerciseTypedFieldRuntime(t *testing.T, repo *store.Store, admin store.Prin
 	}
 
 	node := create(store.CreateRecordInput{TypeID: "delivery", Title: "人员节点", RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
-	nodeInput := store.RecordNodeActionInput{Revision: node.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
+	nodeInput := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
 		"extended": json.RawMessage(`true`), "contact": json.RawMessage(`"lin"`),
 	}}
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, node.ID, "intake", nodeInput)
@@ -274,7 +274,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 				if record.HasNodeFlow {
 					values["extended"] = json.RawMessage(`true`)
 					_, err := repo.ActOnRecordNode(t.Context(), admin, project.ID, record.ID, "intake",
-						store.RecordNodeActionInput{Revision: record.Revision, Attempt: 1, Action: "confirm", Values: values})
+						store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: values})
 					return err
 				}
 				passed := "passed"
@@ -316,7 +316,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *store.Store, admin 
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, adopted.Revision, third.Revision)
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, retired.ID, "intake", store.RecordNodeActionInput{
-		Revision: retired.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, retired.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 }

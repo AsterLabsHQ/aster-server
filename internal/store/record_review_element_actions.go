@@ -8,15 +8,15 @@ import (
 )
 
 type TrimRecordReviewElementInput struct {
-	Revision      int64  `json:"revision"`
-	Attempt       int    `json:"attempt"`
-	DeliverableID string `json:"deliverableId"`
+	Revision      RecordNodeRevision `json:"revision"`
+	Attempt       int                `json:"attempt"`
+	DeliverableID string             `json:"deliverableId"`
 }
 
 type AddRecordReviewElementInput struct {
-	Revision   int64  `json:"revision"`
-	Attempt    int    `json:"attempt"`
-	ElementKey string `json:"elementKey"`
+	Revision   RecordNodeRevision `json:"revision"`
+	Attempt    int                `json:"attempt"`
+	ElementKey string             `json:"elementKey"`
 }
 
 type recordReviewNodeScope struct {
@@ -24,6 +24,8 @@ type recordReviewNodeScope struct {
 	source             Record
 	node               ProjectWorkflowNode
 	attempt            int
+	purpose            recordNodeRevisionPurpose
+	expectedRevision   RecordNodeRevision
 	flowConfigRevision int64
 	workflowEpoch      int64
 }
@@ -34,7 +36,7 @@ func (s *Store) TrimRecordReviewElement(ctx context.Context, actor Principal, pr
 		return RecordNodeFlow{}, invalid("invalid_review_element_record", "请选择有效的要素工作项")
 	}
 	return s.writeRecordReviewElement(ctx, actor, projectID, recordID, nodeID, input.Revision, input.Attempt,
-		recordReviewElementTrimmedEvent, func(scope recordReviewNodeScope) (string, error) {
+		recordNodeReviewTrimRevision, recordReviewElementTrimmedEvent, func(scope recordReviewNodeScope) (string, error) {
 			return input.DeliverableID, scope.trim(ctx, input.DeliverableID)
 		})
 }
@@ -45,26 +47,28 @@ func (s *Store) AddRecordReviewElement(ctx context.Context, actor Principal, pro
 		return RecordNodeFlow{}, invalid("invalid_review_element_key", "请选择有效的共享评审要素")
 	}
 	return s.writeRecordReviewElement(ctx, actor, projectID, recordID, nodeID, input.Revision, input.Attempt,
-		recordReviewElementAddedEvent, func(scope recordReviewNodeScope) (string, error) {
+		recordNodeReviewAddRevision, recordReviewElementAddedEvent, func(scope recordReviewNodeScope) (string, error) {
 			return scope.add(ctx, input.ElementKey)
 		})
 }
 
+func reviewElementAddAuthorityRequired() error {
+	return &Error{Status: 403, Code: "review_element_add_authority_required",
+		Message: "手动添加评审要素需要当前租户管理员及项目直接管理员权限"}
+}
+
 func (s *Store) writeRecordReviewElement(ctx context.Context, actor Principal, projectID, recordID, nodeID string,
-	revision int64, attempt int, eventType string, apply func(recordReviewNodeScope) (string, error)) (RecordNodeFlow, error) {
+	revision RecordNodeRevision, attempt int, purpose recordNodeRevisionPurpose, eventType string, apply func(recordReviewNodeScope) (string, error)) (RecordNodeFlow, error) {
 	if actor.IsApplication() {
 		return RecordNodeFlow{}, applicationOperationForbidden()
 	}
-	if !ValidWorkItemID(recordID) || !configIdentifier.MatchString(nodeID) || revision < 1 || attempt < 1 {
-		return RecordNodeFlow{}, invalid("invalid_review_element_action", "请提供有效的工作项、节点、工作项修订号和节点轮次")
+	if !ValidWorkItemID(recordID) || !configIdentifier.MatchString(nodeID) || !revision.Valid() || attempt < 1 {
+		return RecordNodeFlow{}, invalid("invalid_review_element_action", "请提供有效的工作项、节点、评审操作修订号和节点轮次")
 	}
 	var result RecordNodeFlow
-	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		scope, flow, err := access.prepareReviewNodeWrite(ctx, recordID, nodeID, revision, attempt, true)
+	command := func(access recordAccess, _ int64) error {
+		tx := access.tx
+		scope, flow, err := access.prepareReviewNodeWrite(ctx, recordID, nodeID, revision, attempt, purpose)
 		if err != nil {
 			return err
 		}
@@ -95,7 +99,14 @@ func (s *Store) writeRecordReviewElement(ctx context.Context, actor Principal, p
 		}
 		result, err = projectNodeFlowForAccess(ctx, access, source, flow, state)
 		return err
-	})
+	}
+	denied := recordLifecycleTopologyAuthorityRequired()
+	if purpose == recordNodeReviewAddRevision {
+		denied = reviewElementAddAuthorityRequired()
+	}
+	// Add examines protected generation state. Trim deletes a work item and
+	// must evaluate the complete lifecycle graph before modifying the binding.
+	err := s.writeCompleteProject(ctx, actor, projectID, denied, command)
 	if err != nil {
 		return RecordNodeFlow{}, err
 	}
@@ -103,7 +114,7 @@ func (s *Store) writeRecordReviewElement(ctx context.Context, actor Principal, p
 }
 
 func (access recordAccess) prepareReviewNodeWrite(ctx context.Context, recordID, nodeID string,
-	revision int64, attempt int, useTrimRoles bool) (recordReviewNodeScope, recordFlowSnapshot, error) {
+	revision RecordNodeRevision, attempt int, purpose recordNodeRevisionPurpose) (recordReviewNodeScope, recordFlowSnapshot, error) {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID, access.projectID
 	var scope recordReviewNodeScope
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
@@ -122,11 +133,8 @@ func (access recordAccess) prepareReviewNodeWrite(ctx context.Context, recordID,
 		return scope, recordFlowSnapshot{}, missing("node_not_found", "节点不存在")
 	}
 	node := flow.NodeFlow.Nodes[nodeIndex]
-	if err := access.requireReviewNodeAuthority(ctx, record, node, useTrimRoles); err != nil {
+	if err := access.requireReviewNodeAuthority(ctx, record, node, purpose != recordNodeReviewIssueRevision); err != nil {
 		return scope, recordFlowSnapshot{}, err
-	}
-	if record.Revision != revision {
-		return scope, recordFlowSnapshot{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	index, exists := state.currentAttempts()[nodeID]
 	if exists && state.Attempts[index].Attempt != attempt {
@@ -135,17 +143,21 @@ func (access recordAccess) prepareReviewNodeWrite(ctx context.Context, recordID,
 	if !exists || state.Attempts[index].State != nodeActive {
 		return scope, recordFlowSnapshot{}, conflict("node_not_active", "只有进行中的节点可执行评审操作")
 	}
-	scope = recordReviewNodeScope{recordAccess: access, source: record, node: node, attempt: attempt}
+	scope = recordReviewNodeScope{recordAccess: access, source: record, node: node, attempt: attempt, purpose: purpose, expectedRevision: revision}
 	err = tx.QueryRowContext(ctx, `SELECT r.flow_config_revision,`+recordWorkflowEpochForRecordSQL+`
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
 		tenantID, projectID, recordID).Scan(&scope.flowConfigRevision, &scope.workflowEpoch)
 	return scope, flow, err
 }
 
+func actorHasReviewNodeTrimRole(record Record, node ProjectWorkflowNode, memberID string) bool {
+	return slices.ContainsFunc(node.TrimRoleIDs, func(role string) bool {
+		return !slices.Contains(record.inactiveRoleIDs, role) && slices.Contains(record.RoleAssignments[role], memberID)
+	})
+}
+
 func (access recordAccess) requireReviewNodeAuthority(ctx context.Context, record Record, node ProjectWorkflowNode, useTrimRoles bool) error {
-	if access.admin || useTrimRoles && slices.ContainsFunc(node.TrimRoleIDs, func(role string) bool {
-		return !slices.Contains(record.inactiveRoleIDs, role) && slices.Contains(record.RoleAssignments[role], access.actor.MemberID)
-	}) {
+	if access.admin || useTrimRoles && actorHasReviewNodeTrimRole(record, node, access.actor.MemberID) {
 		return nil
 	}
 	if node.Completion != automaticNodeCompletion {
@@ -170,6 +182,27 @@ func (access recordAccess) requireReviewNodeAuthority(ctx context.Context, recor
 		return &Error{Status: 403, Code: "review_issue_action_forbidden", Message: "只有节点负责人或项目管理员可提出评审问题"}
 	}
 	return &Error{Status: 403, Code: "review_element_action_forbidden", Message: "只有节点负责人、指定流程角色或项目管理员可调整评审要素"}
+}
+
+// Consume the caller's proof only after admitting the exact command and target.
+// Stamp updates roll back with the command and are intentionally member-specific.
+func (scope recordReviewNodeScope) consumeReviewRevision(ctx context.Context) error {
+	request := nodeReviewRevisionRequest(scope.node.ID, scope.attempt, scope.purpose)
+	if err := scope.requireRecordNodeRevision(ctx, scope.source, request, scope.expectedRevision); err != nil {
+		return err
+	}
+	_, err := scope.tx.ExecContext(ctx, `INSERT INTO record_node_review_stamps
+		(tenant_id,project_id,record_id,node_id,attempt,member_id,purpose) VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (tenant_id,project_id,record_id,node_id,attempt,member_id,purpose)
+		DO UPDATE SET stamp=gen_random_uuid()`, scope.actor.TenantID, scope.projectID, scope.source.ID, scope.node.ID,
+		scope.attempt, scope.actor.MemberID, scope.purpose)
+	return err
+}
+
+func (scope recordReviewNodeScope) currentReviewRevision(ctx context.Context) (RecordNodeRevision, error) {
+	request := nodeReviewRevisionRequest(scope.node.ID, scope.attempt, scope.purpose)
+	revisions, err := scope.loadRecordNodeRevisions(ctx, scope.source, []recordNodeRevisionRequest{request})
+	return revisions[request.recordNodeRevisionKey], err
 }
 
 func (scope recordReviewNodeScope) trim(ctx context.Context, deliverableID string) error {
@@ -206,6 +239,9 @@ func (scope recordReviewNodeScope) trim(ctx context.Context, deliverableID strin
 	}
 	child, err := findRecordIncludingArchived(ctx, tx, tenantID, projectID, deliverableID)
 	if err != nil {
+		return err
+	}
+	if err := scope.consumeReviewRevision(ctx); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
@@ -269,6 +305,9 @@ func (scope recordReviewNodeScope) add(ctx context.Context, elementKey string) (
 	}
 	if !entry.appliesTo(scope.source.Values) {
 		return "", conflict("review_element_condition_unmet", "此工作项不满足评审要素的生成条件")
+	}
+	if err := scope.consumeReviewRevision(ctx); err != nil {
+		return "", err
 	}
 	if entry.ID == "" {
 		entry.ID, err = newSystemID()

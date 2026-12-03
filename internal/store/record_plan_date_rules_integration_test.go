@@ -50,7 +50,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 		t.Helper()
 		plan := getPlan(actor, recordID)
 		return repo.UpdateRecordPlanDateRules(ctx, actor, project.ID, recordID, store.UpdateRecordPlanDateRulesInput{
-			RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: rules,
+			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: rules,
 		})
 	}
 
@@ -62,16 +62,17 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 		SourceRowID: buildID, SourceDate: "finish", TargetRowID: "record:" + locked.ID, TargetDate: "start",
 	}}
 	_, err = update(editor, root.ID, &toLocked)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	lockedOverride, err := update(admin, root.ID, &toLocked)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	_, err = update(admin, root.ID, &toLocked)
 	must(t, err)
 	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, locked.ID, locked.Revision), http.StatusConflict, "record_delete_blocked")
 	_, err = update(editor, root.ID, &empty)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = update(editor, root.ID, nil)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	if plan := getPlan(editor, root.ID); plan.Settings.Revision != lockedOverride.Revision || len(plan.DateRules) != 1 {
-		t.Fatalf("rejected edit removed a rule on a locked target: %+v", plan)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	if plan := getPlan(admin, root.ID); plan.Settings.FullRevision == nil || !plan.Settings.FullRevision.Valid() ||
+		!plan.DateRulesOverridden || !slices.Equal(plan.DateRules, toLocked) {
+		t.Fatalf("rejected edit changed the saved rule on a locked target: %+v", plan)
 	}
 
 	_, err = update(admin, root.ID, &empty)
@@ -86,15 +87,15 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	_, err = update(admin, root.ID, &empty)
 	must(t, err)
 	must(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, nested.Revision))
-	plan := getPlan(editor, root.ID)
-	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: buildID, Revision: plan.RecordRevision,
+	plan := getPlan(admin, root.ID)
+	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		TargetID: buildID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, buildID),
 		Set: []store.PlanActivityDependency{{PredecessorID: verifyID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
-	_, err = update(editor, root.ID, nil)
+	_, err = update(admin, root.ID, nil)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_cycle")
-	after := getPlan(editor, root.ID)
+	after := getPlan(admin, root.ID)
 	if !after.DateRulesOverridden || len(after.DateRules) != 0 || after.Settings.Revision != plan.Settings.Revision {
 		t.Fatalf("rejected restore changed the explicit empty override: %+v", after)
 	}
@@ -110,19 +111,19 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, hidden.ID, hidden.Revision, true)
 	must(t, err)
 	projected := getPlan(editor, hiddenRoot.ID)
-	if projected.Truncated || len(projected.DateRules) != 0 || !projected.DateRulesOverridden {
+	if projected.Truncated || len(projected.DateRules) != 0 || projected.DateRulesOverridden || projected.Settings.FullRevision != nil {
 		t.Fatalf("plan projected an inaccessible archived rule: %+v", projected)
 	}
 	_, err = update(editor, hiddenRoot.ID, &empty)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = update(editor, hiddenRoot.ID, nil)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	if plan := getPlan(admin, hiddenRoot.ID); plan.Settings.Revision != saved.Revision {
 		t.Fatalf("rejected replacement advanced plan revision to %d", plan.Settings.Revision)
 	}
 	_, err = update(admin, hiddenRoot.ID, nil)
 	must(t, err)
-	repaired := getPlan(editor, hiddenRoot.ID)
+	repaired := getPlan(admin, hiddenRoot.ID)
 	if repaired.DateRulesOverridden || len(repaired.DateRules) != 1 || repaired.Settings.Revision != saved.Revision+1 {
 		t.Fatalf("authorized repair did not restore the pinned preset: %+v", repaired)
 	}

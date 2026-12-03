@@ -67,10 +67,10 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 	if deliverables.taskBlock != nil {
 		attempt.Votes = slices.Clone(attempt.Votes)
 	}
-	input := normalizeRecordNodeAction(RecordNodeActionInput{Revision: record.Revision, Attempt: attempt.Attempt, Action: step.Action,
+	input := normalizeRecordNodeAction(RecordNodeActionInput{Attempt: attempt.Attempt, Action: step.Action,
 		TargetNodeID: step.TargetNodeID, Reason: step.Reason, Values: step.Values,
 		ConclusionID: step.ConclusionID, Comment: step.Comment, OverallConclusionID: step.OverallConclusionID})
-	if err := validateRecordNodeAction(input); err != nil {
+	if err := validateRecordNodeActionBody(input); err != nil {
 		return err
 	}
 	eligible := make(map[string]bool)

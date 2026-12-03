@@ -100,10 +100,7 @@ func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal,
 		return RecordPlanBaselineCompareResult{}, err
 	}
 	defer tx.Rollback()
-	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, false); err != nil {
-		return RecordPlanBaselineCompareResult{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_plan.read")
 	if err != nil {
 		return RecordPlanBaselineCompareResult{}, err
 	}

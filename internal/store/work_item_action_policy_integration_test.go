@@ -280,7 +280,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	nodeInput := store.RecordNodeActionInput{Revision: node.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
+	nodeInput := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
 		"extended": json.RawMessage(`false`),
 	}}
 	_, err = repo.ActOnRecordNode(ctx, creator, project.ID, node.ID, "intake", nodeInput)
@@ -298,7 +298,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	node, err = repo.UpdateRecord(ctx, admin, project.ID, node.ID, store.UpdateRecordInput{Revision: node.Revision,
 		RoleAssignments: map[string][]string{"lead": {reviewer.MemberID}, "qa": {reviewer.MemberID}}})
 	must(t, err)
-	nodeInput.Revision = node.Revision
+	nodeInput.Revision = nodeActionFixtureRevision(t, repo, reviewer, project.ID, node.ID, "intake")
 	flow, err = repo.ActOnRecordNode(ctx, reviewer, project.ID, node.ID, "intake", nodeInput)
 	must(t, err)
 	if flow.Status != "building" || flow.Revision != node.Revision+1 {

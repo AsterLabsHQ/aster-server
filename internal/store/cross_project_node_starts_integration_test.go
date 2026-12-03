@@ -86,7 +86,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 		t.Helper()
 		active := requireNodeState(t, flow, node, "active")
 		next, err := act(actor, project, root, node, store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: active.Attempt, Action: "confirm",
+			Revision: active.ActionRevision, Attempt: active.Attempt, Action: "confirm",
 		})
 		must(t, err)
 		return next
@@ -97,7 +97,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	nodeID := func(record store.Record, node string) string { return "node:" + record.ID + ":" + node }
 	set := func(root store.Record, activity string, revision int64, predecessor store.CrossProjectPlanEndpoint, kind string, remove bool) (store.RecordPlanActivityDependencyResult, error) {
 		return repo.UpdateCrossProjectPlanDependency(ctx, admin, downstream.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: nodeID(root, activity), Revision: revision, Predecessor: predecessor, Kind: kind, Remove: remove,
+			TargetID: nodeID(root, activity), Revision: planActivityRevisionFixture(t, repo, admin, downstream.ID, root.ID, nodeID(root, activity)), Predecessor: predecessor, Kind: kind, Remove: remove,
 		})
 	}
 	taskEndpoint := peer(task, "record:"+task.ID)
@@ -174,7 +174,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	source := confirm(upstreamEditor, upstream, sourceRoot, readFlow(upstreamEditor, upstream, sourceRoot), "prepare")
 	delivery := requireNodeState(t, source, "deliver", "active")
 	returned, err := act(upstreamEditor, upstream, sourceRoot, "deliver", store.RecordNodeActionInput{
-		Revision: source.Revision, Attempt: delivery.Attempt, Action: "return", TargetNodeID: "prepare", Reason: "重新准备",
+		Revision: delivery.ActionRevision, Attempt: delivery.Attempt, Action: "return", TargetNodeID: "prepare", Reason: "重新准备",
 	})
 	must(t, err)
 	if drain() == 0 {
@@ -230,7 +230,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 		t.Fatalf("retyping should open the eligible node in one revision: %+v", released)
 	}
 	_, err = act(admin, downstream, another, "deliver", store.RecordNodeActionInput{
-		Revision: released.Revision, Attempt: node.Attempt, Action: "confirm",
+		Revision: node.ActionRevision, Attempt: node.Attempt, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
 	_, err = set(another, "deliver", released.Revision, incompleteNode, "", true)

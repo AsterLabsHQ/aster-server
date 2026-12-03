@@ -141,26 +141,18 @@ func (s *Store) writeRecordWithLockedPeerProjects(ctx context.Context, actor Pri
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
 		return err
 	}
+	if len(dateRuleProjects) != 0 {
+		if err := lockCreateRecordDateRuleMemberAccount(ctx, tx, actor); err != nil {
+			return err
+		}
+	}
 	// Lock admitted projects in one stable order before app scope can lock the
 	// installation. Never take a peer project lock after the installation.
-	projects, identity, member := crossSpaceAccessibleProjects(actor)
-	allProjects := maps.Clone(targets)
-	for _, peer := range dateRuleProjects {
-		allProjects[peer] = true
-	}
-	ids := append(slices.Collect(maps.Keys(allProjects)), projectID)
-	locked, err := queryRows(ctx, tx, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	}, `WITH `+projects+` SELECT p.id FROM projects p JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND (peer.editor OR p.id = $4) AND p.deleted_at IS NULL
-		AND (`+member+` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = `+member+` AND m.disabled_at IS NULL))
-		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`, actor.TenantID, identity, ids, projectID)
+	locked, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, false)
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(locked, projectID) {
+	if !locked[projectID] {
 		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 		if err != nil {
 			return err
@@ -181,16 +173,75 @@ func (s *Store) writeRecordWithLockedPeerProjects(ctx context.Context, actor Pri
 	// receipt can be safely replayed.
 	fieldsLocked := true
 	for peer := range targets {
-		fieldsLocked = fieldsLocked && slices.Contains(locked, peer)
+		fieldsLocked = fieldsLocked && locked[peer]
 	}
 	dateRulesLocked := true
 	for _, peer := range dateRuleProjects {
-		dateRulesLocked = dateRulesLocked && slices.Contains(locked, peer)
+		_, admitted := locked[peer]
+		dateRulesLocked = dateRulesLocked && admitted
 	}
 	if err := fn(tx, revision, fieldsLocked, dateRulesLocked); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// The result maps admitted project IDs to their lock mode. A shared date
+// source is readable, while only the anchor and explicit targets can be written.
+func lockRecordCreationProjects(ctx context.Context, tx *sql.Tx, actor Principal, anchorProjectID string,
+	targets map[string]bool, dateSources []string, importBatch bool,
+) (map[string]bool, error) {
+	writeLocks := make(map[string]bool, len(targets)+len(dateSources)+1)
+	for _, projectID := range dateSources {
+		writeLocks[projectID] = false
+	}
+	for projectID := range targets {
+		writeLocks[projectID] = true
+	}
+	writeLocks[anchorProjectID] = true
+	ids := slices.Sorted(maps.Keys(writeLocks))
+
+	projects, identity, member := crossSpaceAccessibleProjects(actor)
+	join, active := `JOIN`, `p.deleted_at IS NULL`
+	if importBatch {
+		// The queued session's anchor is reauthorized after the project lock.
+		join, active = `LEFT JOIN`, `project_scope_is_active(p.tenant_id, p.id)`
+	}
+	query := `WITH ` + projects + ` SELECT p.id FROM projects p ` + join + ` accessible_projects peer ON peer.id = p.id
+		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND ` + active + `
+		AND (p.id = $4 OR peer.editor OR ($5::boolean AND peer.id IS NOT NULL))
+		AND (` + member + ` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = ` + member + ` AND m.disabled_at IS NULL))
+		ORDER BY p.id COLLATE "C"`
+	locked := make(map[string]bool, len(ids))
+	// Lock consecutive projects with the same mode as one batch. Splitting
+	// into all writers and all readers would invert reciprocal creates.
+	for start := 0; start < len(ids); {
+		write := writeLocks[ids[start]]
+		end := start + 1
+		for end < len(ids) && writeLocks[ids[end]] == write {
+			end++
+		}
+		mode := ` FOR SHARE OF p`
+		if write {
+			mode = ` FOR UPDATE OF p`
+		}
+		admitted, err := queryRows(ctx, tx, scanRecordCreationProjectID, query+mode,
+			actor.TenantID, identity, ids[start:end], anchorProjectID, !write)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range admitted {
+			locked[id] = write
+		}
+		start = end
+	}
+	return locked, nil
+}
+
+func scanRecordCreationProjectID(row scanner) (string, error) {
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 func prepareCrossSpaceFieldLinks(ctx context.Context, access recordAccess, kind ProjectWorkItemType, workflowID string,

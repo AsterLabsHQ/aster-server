@@ -272,8 +272,8 @@ func TestMemberNotificationActionsTransport(t *testing.T) {
 	actor := store.MemberNotificationActor{Kind: "member", ID: "author", Name: "发起人"}
 	rule := store.MemberNotificationRule{ID: "reminder", Name: "交付提醒", Revision: 5}
 	actions := []store.NotificationAction{
-		{Action: "confirm", NodeID: "review", Attempt: 2, Revision: 8, Token: "signed-confirm", ExpiresAt: now.Add(5 * time.Minute)},
-		{Action: "return", NodeID: "review", Attempt: 2, Revision: 8, TargetNodeID: "draft", Token: "signed-return", ExpiresAt: now.Add(5 * time.Minute)},
+		{Action: "confirm", NodeID: "review", Attempt: 2, Revision: "8888888888888888888888888888888888888888888888888888888888888888", Token: "signed-confirm", ExpiresAt: now.Add(5 * time.Minute)},
+		{Action: "return", NodeID: "review", Attempt: 2, Revision: "8888888888888888888888888888888888888888888888888888888888888888", TargetNodeID: "draft", Token: "signed-return", ExpiresAt: now.Add(5 * time.Minute)},
 	}
 	item := store.MemberNotification{
 		ID: "notice", Kind: "automation_work_item", ProjectID: "delivery", RecordID: httpTestRecordID,

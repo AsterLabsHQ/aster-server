@@ -35,7 +35,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	zero, duration := 0, 3
 	beforeNode := store.Schedule{StartDate: "2026-12-10", DueDate: "2026-12-11", EstimateMinutes: &zero}
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision, RecordPlanSettings: store.RecordPlanSettings{
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: beforeNode}},
 		},
 	})
@@ -50,7 +50,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	undated := createTask("未排期工序", nil)
 	nodeID, dependentID, undatedID := "node:"+root.ID+":intake", "record:"+dependent.ID, "record:"+undated.ID
 	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: dependentID, Revision: dependent.Revision,
+		TargetID: dependentID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, dependentID),
 		Set: []store.PlanActivityDependency{{PredecessorID: nodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
@@ -94,7 +94,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	}
 	set := request(nodeID, &duration)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, set)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	reviewed := preview(set)
 	proposed := make(map[string]store.RecordPlanScheduleItem, len(reviewed.Items))
 	for _, item := range reviewed.Items {

@@ -39,7 +39,7 @@ func TestBusinessLineNodeOverrideActionValidation(t *testing.T) {
 		{"按变更记录处理", "upstream", false},
 	} {
 		input := RecordNodeActionInput{
-			Revision: 1, Attempt: 2, Action: recordNodeOverrideAction, Reason: item.reason, TargetNodeID: item.target,
+			Revision: RecordNodeRevision(strings.Repeat("a", 64)), Attempt: 2, Action: recordNodeOverrideAction, Reason: item.reason, TargetNodeID: item.target,
 			Values: map[string]json.RawMessage{"proof": json.RawMessage(`"已验证"`)},
 		}
 		err := validateRecordNodeAction(input)

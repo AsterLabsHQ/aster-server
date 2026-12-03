@@ -347,10 +347,8 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	setPlan := func(id string, revision int64, day time.Time) {
 		t.Helper()
-		record, err := repo.Record(ctx, admin, project.ID, id)
-		must(t, err)
-		_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, id, store.UpdateRecordPlanInput{
-			RecordRevision: record.Revision, RecordPlanSettings: store.RecordPlanSettings{Revision: revision,
+		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, id, store.UpdateRecordPlanInput{
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, id), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, id), RecordPlanSettings: store.RecordPlanSettings{Revision: revision,
 				NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "review", Schedule: store.Schedule{DueDate: day.Format(time.DateOnly)}}}},
 		})
 		must(t, err)
@@ -359,7 +357,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Helper()
 		current, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
-		input := store.RecordNodeActionInput{Action: action, Revision: current.Revision, Attempt: attempt}
+		input := store.RecordNodeActionInput{Action: action, Revision: requireNodeState(t, current, node, "active").ActionRevision, Attempt: attempt}
 		if action == "return" {
 			input.TargetNodeID, input.Reason = "intake", "需要重新开始"
 		}

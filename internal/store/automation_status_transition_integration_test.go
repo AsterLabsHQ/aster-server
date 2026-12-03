@@ -253,7 +253,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 	predecessor := create("task", root.ID, "未完成前置")
 	dependent := create("task", root.ID, "等待前置的后续任务")
 	linked, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, dependent.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: dependent.Revision, Set: []store.TaskDependency{{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}},
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+dependent.ID), Set: []store.TaskDependency{{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	dependent.Revision = linked.Revision

@@ -30,7 +30,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	leftRow, rightRow := "record:"+left.ID, "record:"+right.ID
 	const finishToStart = "finish_to_start"
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, right.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: right.Revision, Set: []store.TaskDependency{{PredecessorID: left.ID, Kind: finishToStart}},
+		Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+right.ID), Set: []store.TaskDependency{{PredecessorID: left.ID, Kind: finishToStart}},
 	})
 	must(t, err)
 	save := func(revision store.RecordPlanDraftRevision, edits ...store.RecordPlanDraftEdit) store.RecordPlanDraft {
@@ -80,7 +80,7 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	intake := "node:" + root.ID + ":intake"
 	rules := []store.RecordPlanDateRule{{SourceRowID: rightRow, SourceDate: "finish", TargetRowID: intake, TargetDate: "start"}}
 	_, err = repo.UpdateRecordPlanDateRules(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-		RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: &rules,
+		RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &rules,
 	})
 	must(t, err)
 	third := save(published.Revision, store.RecordPlanDraftEdit{RowID: rightRow, Dependencies: &[]store.PlanActivityDependency{{PredecessorID: intake, Kind: finishToStart}}})
@@ -102,13 +102,13 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	}
 	plan = load()
 	_, err = repo.UpdateRecordPlanDateRules(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-		RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: &[]store.RecordPlanDateRule{},
+		RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &[]store.RecordPlanDateRule{},
 	})
 	must(t, err)
 	for _, row := range plan.Rows {
 		if row.ID == leftRow {
 			_, err = repo.UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, left.ID, store.UpdateRecordPlanTaskDependenciesInput{
-				Revision: row.RecordRevision, Remove: []string{right.ID},
+				Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+left.ID), Remove: []string{right.ID},
 			})
 			must(t, err)
 		}

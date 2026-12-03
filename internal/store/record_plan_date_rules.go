@@ -3,7 +3,6 @@ package store
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 )
@@ -19,17 +18,18 @@ type RecordPlanDateRule struct {
 }
 
 type UpdateRecordPlanDateRulesInput struct {
-	RecordRevision int64                 `json:"recordRevision"`
-	Revision       int64                 `json:"revision"`
+	RecordRevision WorkItemRevision      `json:"recordRevision"`
+	Revision       PlanSettingsRevision  `json:"revision"`
 	Rules          *[]RecordPlanDateRule `json:"rules"`
 }
 
 type UpdateRecordPlanDateRulesResult struct {
-	Revision int64 `json:"revision"`
+	Revision         int64                `json:"-"`
+	SettingsRevision PlanSettingsRevision `json:"revision"`
 }
 
 func (s *Store) UpdateRecordPlanDateRules(ctx context.Context, actor Principal, projectID, recordID string, input UpdateRecordPlanDateRulesInput) (UpdateRecordPlanDateRulesResult, error) {
-	if input.RecordRevision < 1 || input.Revision < 0 {
+	if !input.RecordRevision.Valid() || !input.Revision.Valid() {
 		return UpdateRecordPlanDateRulesResult{}, invalid("invalid_revision", "须提供有效的工作项和计划表修订号")
 	}
 	rules, err := normalizeRecordPlanDateRules(input.Rules)
@@ -37,26 +37,16 @@ func (s *Store) UpdateRecordPlanDateRules(ctx context.Context, actor Principal, 
 		return UpdateRecordPlanDateRulesResult{}, err
 	}
 	var result UpdateRecordPlanDateRulesResult
-	err = s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
+	err = s.writeCompleteProject(ctx, actor, projectID, completePlanSettingsAuthorityRequired(), func(access recordAccess, _ int64) error {
+		tx := access.tx
 		root, err := requireRecordPlanScheduleRoot(ctx, access, recordID)
 		if err != nil {
 			return err
-		}
-		if root.Revision != input.RecordRevision {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
 		}
 		settings, err := loadRecordPlanSettings(ctx, tx, actor.TenantID, projectID, recordID)
 		if err != nil {
 			return err
 		}
-		if settings.Revision != input.Revision {
-			return conflict("stale_record_plan_revision", "计划表已更新，请刷新后重试")
-		}
-		result.Revision = settings.Revision
 		rows, flow, err := loadCompleteRecordPlanScheduleRows(ctx, access, root, settings)
 		if err != nil {
 			return err
@@ -66,9 +56,6 @@ func (s *Store) UpdateRecordPlanDateRules(ctx context.Context, actor Principal, 
 		}
 		if err := requireRecordPlanDateRuleAccess(ctx, access, rows, settings.dateRules); err != nil {
 			return err
-		}
-		if sameRecordPlanDateRules(settings.dateRules, rules) {
-			return nil
 		}
 		inherited, err := loadEffectiveRecordPlanDateRules(ctx, access, root.ID, flow, nil)
 		if err != nil {
@@ -84,12 +71,28 @@ func (s *Store) UpdateRecordPlanDateRules(ctx context.Context, actor Principal, 
 		if err := requireRecordPlanDateRuleTargetEdits(ctx, access, previous, effective); err != nil {
 			return err
 		}
+		if err := access.requireWorkItemRevision(ctx, root.ID, input.RecordRevision); err != nil {
+			return err
+		}
+		pin, err := access.loadRecordPlanSettingsPin(ctx, root.ID)
+		if err != nil {
+			return err
+		}
+		result.Revision = settings.Revision
+		result.SettingsRevision = pin.revision(access, root.ID, settings.Revision)
+		if result.SettingsRevision != input.Revision {
+			return staleRecordPlanSettings()
+		}
+		if sameRecordPlanDateRules(settings.dateRules, rules) {
+			return nil
+		}
 		settings.dateRules = rules
 		settings.Revision++
 		if err := insertRecordPlanRevision(ctx, tx, actor.TenantID, projectID, root, settings); err != nil {
 			return err
 		}
 		result.Revision = settings.Revision
+		result.SettingsRevision = pin.revision(access, root.ID, settings.Revision)
 		return appendEvent(ctx, tx, actor, projectID, "work_item.plan_updated",
 			eventResource{Type: "work_item_plan", ID: root.ID, Revision: settings.Revision},
 			map[string]any{"planRevision": settings.Revision, "recordRevision": root.Revision})

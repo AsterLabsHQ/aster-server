@@ -499,17 +499,13 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 		}
 	}
 
-	// Check whether cross-project date rules exist for this project; fast-path
-	// skips per-row planning completely when no bindings exist.
-	var hasDateRules bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_cross_project_date_rule_bindings
-		WHERE (tenant_id, project_id) = ($1, $2) AND bindings <> '[]'::jsonb)`, tenantID, projectID).Scan(&hasDateRules); err != nil {
+	hasDateRules, err := hasCreateRecordDateRuleDefaults(ctx, tx, actor, projectID, "")
+	if err != nil {
 		return row, nil, nil, err
 	}
 	if !hasDateRules {
 		return row, peerTargets, nil, tx.Commit()
 	}
-
 	readyRows, err := loadReadyImportRows(ctx, tx, tenantID, projectID, importID, batchSize, false)
 	if err != nil {
 		return row, nil, nil, err
@@ -548,20 +544,7 @@ func (s *Store) preflightRecordImportBatch(ctx context.Context, tenantID, projec
 			dateRulePlans[item.rowNumber] = cached
 			continue
 		}
-		wfIdx := slices.IndexFunc(schema.definition.Workflows, func(wf ProjectWorkflow) bool {
-			return wf.ID == workflowID && wf.NodeFlow != nil && len(wf.NodeFlow.CrossProjectDateRulePresets) != 0
-		})
-		if wfIdx == -1 {
-			planByWorkflow[workflowID] = createRecordDateRulePlan{}
-			continue
-		}
-		bindings := dateRuleDefaultsForWorkflow(defaults.Bindings, workflowID)
-		if len(bindings) == 0 {
-			planByWorkflow[workflowID] = createRecordDateRulePlan{}
-			continue
-		}
-		plan := createRecordDateRulePlan{workflowID: workflowID, bindings: bindings}
-		plan.peers, plan.projects, plan.err = discoverCreateRecordDateRulePeers(ctx, tx, actor, projectID, bindings)
+		plan := planCreateRecordDateRuleSources(ctx, tx, actor, projectID, workflowID, schema.definition.Workflows, defaults.Bindings)
 		planByWorkflow[workflowID] = plan
 		dateRulePlans[item.rowNumber] = plan
 	}
@@ -810,29 +793,20 @@ func (s *Store) writeRecordImportBatchProjects(ctx context.Context, tenantID str
 		return err
 	}
 
-	projects, identity, member := crossSpaceAccessibleProjects(actor)
-	ids := []string{projectID}
-	for peer := range targets {
-		ids = append(ids, peer)
+	if len(dateRuleProjects) != 0 {
+		if err := lockCreateRecordDateRuleMemberAccount(ctx, tx, actor); err != nil {
+			return err
+		}
 	}
-	ids = append(ids, dateRuleProjects...)
-	locked, err := queryRows(ctx, tx, scanRecordImportProjectID,
-		`WITH `+projects+` SELECT p.id FROM projects p LEFT JOIN accessible_projects peer ON peer.id = p.id
-		WHERE p.tenant_id = $1 AND p.id = ANY($3::text[]) AND (p.id = $4 OR peer.editor)
-		AND project_scope_is_active(p.tenant_id, p.id)
-		AND (`+member+` = '' OR EXISTS (SELECT 1 FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = `+member+` AND m.disabled_at IS NULL))
-		ORDER BY p.id COLLATE "C" FOR UPDATE OF p`, tenantID, identity, ids, projectID)
+
+	lockedProjects, err := lockRecordCreationProjects(ctx, tx, actor, projectID, targets, dateRuleProjects, true)
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(locked, projectID) {
+	if !lockedProjects[projectID] {
 		return missing("project_not_found", "项目不存在或无法访问")
 	}
 	lockAcquiredAt := time.Now()
-	lockedProjects := make(map[string]bool, len(locked))
-	for _, id := range locked {
-		lockedProjects[id] = true
-	}
 
 	var revision int64
 	var proof recordImportInstallationProof
@@ -955,7 +929,8 @@ func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess
 		}
 	}
 	dateRuleProjectsLocked := !slices.ContainsFunc(dateRules.projects, func(peer string) bool {
-		return !lockedProjects[peer]
+		_, locked := lockedProjects[peer]
+		return !locked
 	})
 
 	created, _, err := createRecordWithPipelineInTransaction(

@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"ones.local/backend/internal/store"
@@ -52,27 +53,27 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 	day := "2026-12-07"
 	schedule := store.Schedule{StartDate: day, DueDate: day}
-	_, err = repo.UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: editOnly.RecordRevision,
+	_, err = repo.UpdateRecordPlan(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: editOnly.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(editOnly),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: editOnly.Settings.Revision, NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: schedule}}}})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	_, err = repo.UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.RecordRevision,
-		Revision: editOnly.Settings.Revision, Rules: &[]store.RecordPlanDateRule{}})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	_, err = repo.UpdateRecordPlanDateRules(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{RecordRevision: editOnly.WorkItemRevision,
+		Revision: planSettingsRevisionValueFixture(editOnly), Rules: &[]store.RecordPlanDateRule{}})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Schedule: &schedule})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	workdays := 3
 	duration := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{RowID: "record:" + child.ID,
 		PlannedDuration: &store.RecordPlanPlannedDuration{Workdays: &workdays}}}
-	durationPreview, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, parent.ID, duration)
-	must(t, err)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, parent.ID, duration)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	_, err = repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, parent.ID, store.ApplyRecordPlanScheduleInput{
-		RecordPlanScheduleInput: duration, PreviewHash: durationPreview.PreviewHash})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	title := "普通详情改名"
 	child, err = repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{Revision: child.Revision, Title: &title})
 	must(t, err)
 	pred := makeTask(parent.ID, "同层前置任务")
-	dependency := store.UpdateRecordPlanTaskDependenciesInput{Revision: child.Revision,
+	dependency := store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, parent.ID, "record:"+child.ID),
 		Set: []store.TaskDependency{{PredecessorID: pred.ID, Kind: "finish_to_start"}}}
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, parent.ID, child.ID, dependency)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
@@ -110,7 +111,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	child, err = repo.Record(ctx, publisher, project.ID, child.ID)
 	must(t, err)
 	removed, err := repo.UpdateRecordPlanTaskDependencies(ctx, publisher, project.ID, parent.ID, child.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: child.Revision, Remove: []string{pred.ID},
+		Revision: planActivityRevisionFixture(t, repo, publisher, project.ID, parent.ID, "record:"+child.ID), Remove: []string{pred.ID},
 	})
 	must(t, err)
 	if removed.Revision != child.Revision+1 {
@@ -118,11 +119,12 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	}
 
 	origin := store.RecordPlanScheduleInput{Direction: "forward", AnchorDate: day}
-	preview, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, origin)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, publisher.MemberID))
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "admin")
 	must(t, err)
-	_, err = repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: origin, PreviewHash: preview.PreviewHash})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
-	preview, err = repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
+	preview, err := repo.PreviewRecordPlanSchedule(ctx, publisher, project.ID, root.ID, origin)
 	must(t, err)
 	result, err := repo.ApplyRecordPlanSchedule(ctx, publisher, project.ID, root.ID,
 		store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: origin, PreviewHash: preview.PreviewHash})
@@ -130,10 +132,8 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	if result.ApplicationID == "" || result.ChangedCount == 0 {
 		t.Fatalf("publisher failed to apply live plan: %+v", result)
 	}
-	current := getPlan(admin)
-	_, err = repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{Revision: current.RecordRevision,
-		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {publisher.MemberID}}})
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, publisher.MemberID, "editor")
 	must(t, err)
 	_, err = repo.UndoRecordPlanSchedule(ctx, publisher, project.ID, root.ID, result.ApplicationID)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

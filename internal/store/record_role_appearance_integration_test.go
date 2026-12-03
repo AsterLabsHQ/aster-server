@@ -68,7 +68,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	confirmation, err := repo.ActOnRecordNode(ctx, reviewer, project.ID, item.ID, "check", store.RecordNodeActionInput{
-		Revision: item.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, reviewer, project.ID, item.ID, "check"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	if len(confirmation.Attempts[0].Votes) != 1 || confirmation.Attempts[0].Votes[0].RevokedAt != nil {
@@ -126,7 +126,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	must(t, err)
 	after, err := repo.RecordNodeFlow(ctx, reviewer, project.ID, item.ID)
 	must(t, err)
-	if after.Attempts[0].Votes[0].RevokedAt == nil || after.Nodes[0].CanConfirm {
+	if after.Attempts[0].Votes[0].RevokedAt == nil || after.Nodes[0].CanSubmit || after.Nodes[0].SubmissionRevision.Valid() {
 		t.Fatalf("deactivation left a confirmation or capability with no eligible role: %+v", after)
 	}
 	enabled, err := change(editor, item.ID, removed.Revision, "qa", true)

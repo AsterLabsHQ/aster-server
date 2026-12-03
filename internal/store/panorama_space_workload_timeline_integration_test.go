@@ -68,7 +68,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, localProject.ID, parent.ID, store.UpdateRecordPlanInput{
-		RecordRevision: parent.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(60)}}},
+		RecordRevision: planRootRevisionFixture(t, repo, admin, localProject.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, localProject.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(60)}}},
 	})
 	must(t, err)
 	task := func(projectID, kind, title, member, ownerID, nodeID string, schedule *store.Schedule) store.Record {

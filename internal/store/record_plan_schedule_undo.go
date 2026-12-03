@@ -88,10 +88,9 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 	}
 	actor := access.actor
 	_, err = access.tx.ExecContext(ctx, `INSERT INTO record_plan_schedule_applications
-		(tenant_id, project_id, record_id, id, actor_member_id, actor_app_id, actor_installation_id, receipt)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		actor.TenantID, access.projectID, snapshot.root.ID, result.ApplicationID,
-		actor.MemberID, actor.AppID, actor.InstallationID, string(body))
+		(tenant_id, project_id, record_id, id, actor_member_id, receipt)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		actor.TenantID, access.projectID, snapshot.root.ID, result.ApplicationID, actor.MemberID, string(body))
 	return err
 }
 
@@ -101,11 +100,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 		return RecordPlanScheduleApplyResult{}, invalid("invalid_record_plan_schedule_application", "须提供有效的排期应用标识")
 	}
 	var result RecordPlanScheduleApplyResult
-	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, configRevision int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
+	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access recordAccess, configRevision int64) error {
 		receipt, replay, err := loadRecordPlanScheduleApplication(ctx, access, recordID, applicationID)
 		if err != nil {
 			return err
@@ -185,7 +180,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE record_plan_schedule_applications SET undo_result = $5, undone_at = now()
+		_, err = access.tx.ExecContext(ctx, `UPDATE record_plan_schedule_applications SET undo_result = $5, undone_at = now()
 			WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND id = $4`,
 			actor.TenantID, projectID, recordID, applicationID, string(body))
 		return err
@@ -220,8 +215,8 @@ func loadRecordPlanScheduleApplication(ctx context.Context, access recordAccess,
 	var body, result []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT receipt, undo_result FROM record_plan_schedule_applications
 		WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND id = $4
-			AND actor_member_id = $5 AND actor_app_id = $6 AND actor_installation_id = $7`,
-		actor.TenantID, access.projectID, recordID, applicationID, actor.MemberID, actor.AppID, actor.InstallationID).Scan(&body, &result)
+			AND actor_member_id = $5`,
+		actor.TenantID, access.projectID, recordID, applicationID, actor.MemberID).Scan(&body, &result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return receipt, nil, missing("record_plan_schedule_application_not_found", "找不到可撤回的排期应用")
 	}

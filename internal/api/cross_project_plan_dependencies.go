@@ -76,7 +76,7 @@ func validateCrossProjectPlanDependencyJSON(raw []byte) error {
 		return err
 	}
 	peer := input.Predecessor
-	if input.Revision < 1 || !validPlanActivityID(input.TargetID) ||
+	if !input.Revision.Valid() || !validPlanActivityID(input.TargetID) ||
 		!validIdentifier(peer.ProjectID) || !store.ValidWorkItemID(peer.RootRecordID) || !validPlanActivityID(peer.ActivityID) {
 		return errors.New("plan endpoint identifiers and target revision are required")
 	}

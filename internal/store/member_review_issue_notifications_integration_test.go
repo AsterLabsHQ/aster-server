@@ -37,7 +37,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, source.ID)
 		must(t, err)
 		return repo.RaiseRecordReviewIssue(ctx, admin, project.ID, source.ID, "review", store.RaiseRecordReviewIssueInput{
-			Revision: flow.Revision, Attempt: 1, Title: "Resolve API error codes", AssigneeIDs: []string{assignee.MemberID},
+			Revision: requireNodeState(t, flow, "review", "active").RaiseReviewIssueRevision, Attempt: 1, Title: "Resolve API error codes", AssigneeIDs: []string{assignee.MemberID},
 		})
 	}
 	inbox := func(recipient store.Principal) store.MemberNotificationPage {

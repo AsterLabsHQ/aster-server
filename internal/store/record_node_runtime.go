@@ -19,16 +19,13 @@ const (
 	nodeReviewOpinionHistoryField       = "node_review_opinion"
 )
 
-func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
+func (s *Store) RecordNodeSubmissionFlow(ctx context.Context, actor Principal, projectID, recordID string) (RecordNodeFlow, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordNodeFlow{}, err
 	}
 	defer tx.Rollback()
-	if _, _, err := projectAccess(ctx, tx, actor, projectID, false); err != nil {
-		return RecordNodeFlow{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "node_attempt.read")
 	if err != nil {
 		return RecordNodeFlow{}, err
 	}
@@ -51,6 +48,19 @@ func (s *Store) RecordNodeFlow(ctx context.Context, actor Principal, projectID, 
 }
 
 func projectNodeFlowForAccess(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot, state recordNodeState) (RecordNodeFlow, error) {
+	result, err := projectNodeFlowDetails(ctx, access, record, flow, state)
+	if err != nil {
+		return RecordNodeFlow{}, err
+	}
+	if err := projectRecordNodeSubmissions(ctx, access, record, flow, state, &result); err != nil {
+		return RecordNodeFlow{}, err
+	}
+	return result, nil
+}
+
+func projectNodeFlowDetails(ctx context.Context, access recordAccess, record Record, flow recordFlowSnapshot,
+	state recordNodeState,
+) (RecordNodeFlow, error) {
 	result := projectRecordNodeFlow(record, flow, state)
 	result.NodeFlow = *withoutNodeDeliverableGeneration(&result.NodeFlow)
 	for id, form := range result.Forms {
@@ -67,10 +77,10 @@ func projectNodeFlowForAccess(ctx context.Context, access recordAccess, record R
 	if err := projectRecordNodeAssignees(ctx, access, record, flow, &result); err != nil {
 		return RecordNodeFlow{}, err
 	}
-	if err := projectRecordNodeCapabilities(ctx, access, record, flow, state, &result); err != nil {
+	if err := projectRecordNodeLateMarkers(ctx, access, record.ID, state, result.Nodes); err != nil {
 		return RecordNodeFlow{}, err
 	}
-	if err := projectRecordNodeLateMarkers(ctx, access, record.ID, state, result.Nodes); err != nil {
+	if err := projectRecordNodeMutationRevisions(ctx, access, record, flow, &result); err != nil {
 		return RecordNodeFlow{}, err
 	}
 	return result, nil
@@ -95,45 +105,6 @@ func loadRequiredRecordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, proje
 	return *flow, state, nil
 }
 
-func (s *Store) ActOnRecordNode(ctx context.Context, actor Principal, projectID, recordID, nodeID string, input RecordNodeActionInput) (RecordNodeFlow, error) {
-	input = normalizeRecordNodeAction(input)
-	if err := validateRecordNodeAction(input); err != nil {
-		return RecordNodeFlow{}, err
-	}
-	var result RecordNodeFlow
-	err := s.write(ctx, actor, projectID, func(tx *sql.Tx, configRevision int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, false)
-		if err != nil {
-			return err
-		}
-		changed, err := prepared.apply(ctx, access)
-		if err != nil {
-			return err
-		}
-		record, flow, state := prepared.mutation.record, prepared.flow, prepared.state
-		if changed {
-			record, err = findRecord(ctx, tx, actor.TenantID, projectID, recordID)
-			if err != nil {
-				return err
-			}
-			flow, state, err = loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
-			if err != nil {
-				return err
-			}
-		}
-		result, err = projectNodeFlowForAccess(ctx, access, record, flow, state)
-		return err
-	})
-	if err != nil {
-		return RecordNodeFlow{}, err
-	}
-	return result, nil
-}
-
 type preparedRecordNodeAction struct {
 	before     Record
 	flow       recordFlowSnapshot
@@ -143,90 +114,24 @@ type preparedRecordNodeAction struct {
 	confirming bool
 }
 
-func (access recordAccess) prepareRecordNodeAction(ctx context.Context, configRevision int64, recordID, nodeID string,
-	input RecordNodeActionInput, batch bool) (*preparedRecordNodeAction, error) {
+// prepareAdmittedRecordNodeAction runs native workflow gates. Callers must use
+// admission from the same transaction and recheck submitted optimistic scope.
+func (access recordAccess) prepareAdmittedRecordNodeAction(ctx context.Context, configRevision int64, admission *recordNodeActionAdmission,
+) (*preparedRecordNodeAction, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	if err := access.requireVisible(ctx, recordID); err != nil {
-		return nil, err
+	if admission == nil || admission.tx != tx || admission.tenantID != actor.TenantID ||
+		admission.projectID != projectID || admission.memberID != actor.MemberID {
+		return nil, errors.New("node action admission does not match transaction scope")
 	}
-	before, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
-	if err != nil {
-		return nil, err
-	}
-	if before.Revision != input.Revision {
-		return nil, conflict("stale_revision", "工作项已更新，请刷新后重试")
-	}
-	action, err := access.loadRecordActionAccess(ctx, before.ID)
-	if err != nil {
-		return nil, err
-	}
-	if batch {
-		if err := action.require(ctx, access, before, action.policy.BatchUpdate, access.writing); err != nil {
-			return nil, err
-		}
-	}
-	if err := action.require(ctx, access, before, action.policy.Transition, access.writing); err != nil {
-		return nil, err
-	}
-	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID, projectID, recordID)
-	if err != nil {
-		return nil, err
-	}
-	nodeIndex := slices.IndexFunc(flow.NodeFlow.Nodes, func(node ProjectWorkflowNode) bool { return node.ID == nodeID })
-	if nodeIndex < 0 {
-		return nil, missing("node_not_found", "节点不存在")
-	}
-	node := flow.NodeFlow.Nodes[nodeIndex]
-	if node.Completion == automaticNodeCompletion {
-		if node.AutoCompleteOnDeliverables {
-			return nil, &Error{Code: "node_automatic_completion_required", Message: "系统会在所需交付物和前置条件全部满足后完成节点", Status: 403}
-		}
-		return nil, &Error{Code: "node_automatic_completion_required", Message: "自动节点由已授权的联动任务完成", Status: 403}
-	}
-	current := state.currentAttempts()
-	index, exists := current[nodeID]
-	if exists && state.Attempts[index].Attempt != input.Attempt {
-		return nil, conflict("node_attempt_conflict", "节点已进入别的处理轮次，请刷新后重试")
-	}
-	if !exists || state.Attempts[index].State != nodeActive {
-		return nil, conflict("node_not_active", "只有进行中的节点可执行此操作")
-	}
+	input, batch := admission.input, admission.batch
+	before, flow, state, current := admission.record, admission.flow, admission.state, admission.current
+	node, index, eligible := admission.node, admission.index, admission.eligible
+	allRolesAssigned, delegationRole := admission.allRolesAssigned, admission.delegationRole
 	overriding := input.Action == recordNodeOverrideAction
-	var eligible map[string]bool
-	var allRolesAssigned bool
-	if !overriding {
-		var explicit []string
-		if effectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
-			sets, err := loadRecordNodeAssigneeSets(ctx, tx, actor.TenantID, projectID, recordID)
-			if err != nil {
-				return nil, err
-			}
-			explicit = sets[nodeID]
-		}
-		eligible, allRolesAssigned, err = resolveRecordNodeAssignees(ctx, tx, actor.TenantID, projectID, recordID, before.RoleAssignments, node, explicit)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var delegationRole string
-	if overriding || (input.Action == "return" && !eligible[actor.MemberID]) {
-		delegationRole, err = resolveBusinessLineNodeGrant(ctx, access, before)
-		if err != nil {
-			return nil, err
-		}
-		if !canBusinessLineDelegateNodeAction(delegationRole, node) {
-			if overriding {
-				return nil, &Error{Code: "business_line_node_override_forbidden", Message: "当前成员没有此节点的业务线代办权限", Status: 403}
-			}
-			return nil, recordNodeOwnerRequired(node)
-		}
-	} else if !eligible[actor.MemberID] {
-		return nil, recordNodeOwnerRequired(node)
-	}
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	mutation := recordNodeMutation{
 		record: before, openedFrom: len(state.Attempts),
-		data: map[string]any{"nodeId": nodeID, "attempt": input.Attempt, "workflowId": before.WorkflowID},
+		data: map[string]any{"nodeId": node.ID, "attempt": input.Attempt, "workflowId": before.WorkflowID},
 	}
 	if delegationRole != "" {
 		mutation.data["businessLineId"] = before.BusinessLineID
@@ -272,12 +177,9 @@ func (prepared *preparedRecordNodeAction) apply(ctx context.Context, access reco
 	return len(changed) > 0, err
 }
 
-func (access recordAccess) previewRecordNodeBatchAction(ctx context.Context, configRevision int64, recordID, nodeID string,
-	input RecordNodeActionInput, attachmentClaims map[string]string) error {
-	prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, true)
-	if err != nil {
-		return err
-	}
+func (access recordAccess) previewPreparedRecordNodeAction(ctx context.Context, prepared *preparedRecordNodeAction,
+	attachmentClaims map[string]string,
+) error {
 	before, mutation := prepared.before, &prepared.mutation
 	mutation.record.Status = prepared.state.status(prepared.flow, prepared.current)
 	if _, err := checkRecordNodeMutationFinish(ctx, access, before, *mutation, prepared.confirming); err != nil {
@@ -298,16 +200,6 @@ func (access recordAccess) previewRecordNodeBatchAction(ctx context.Context, con
 		}
 	}
 	return updateRecordAttachmentClaims(ctx, access.tx, access.actor, access.projectID, mutation.record, fieldIDs, true, attachmentClaims)
-}
-
-func (access recordAccess) applyRecordNodeBatchAction(ctx context.Context, configRevision int64, recordID, nodeID string,
-	input RecordNodeActionInput) error {
-	prepared, err := access.prepareRecordNodeAction(ctx, configRevision, recordID, nodeID, input, true)
-	if err != nil {
-		return err
-	}
-	_, err = prepared.apply(ctx, access)
-	return err
 }
 
 func (access recordAccess) checkRecordNodeActivityFinishCandidate(ctx context.Context, recordID string, state recordNodeState, current map[string]int) error {
@@ -509,8 +401,15 @@ func normalizeRecordNodeAction(input RecordNodeActionInput) RecordNodeActionInpu
 }
 
 func validateRecordNodeAction(input RecordNodeActionInput) error {
-	if input.Revision < 1 || input.Attempt < 1 {
-		return invalid("invalid_node_action", "提交有效的工作项修订号和节点处理轮次")
+	if !input.Revision.Valid() {
+		return invalid("invalid_node_action", "提交有效的节点修订号和处理轮次")
+	}
+	return validateRecordNodeActionBody(input)
+}
+
+func validateRecordNodeActionBody(input RecordNodeActionInput) error {
+	if input.Attempt < 1 {
+		return invalid("invalid_node_action", "提交有效的节点处理轮次")
 	}
 	switch input.Action {
 	case "confirm":
@@ -547,6 +446,7 @@ type recordNodeMutation struct {
 	collectAutomationCause bool
 	automationCause        automationCause
 	crossSpaceCompletion   *crossSpaceNodeCompletion
+	admittedConsents       []recordNodeConsentEvent
 }
 
 func (mutation *recordNodeMutation) captureCompletion(attempt *RecordNodeAttempt, overriding bool) {
@@ -792,6 +692,14 @@ func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, 
 		return receipt.appendEvents(ctx, actor, state.Attempts[mutation.openedFrom:], mutation.completionData)
 	}
 	resource := recordResource(*record)
+	if len(mutation.admittedConsents) != 0 && mutation.completionData == nil {
+		return errors.New("cannot persist private node consents without a completed node")
+	}
+	for _, consent := range mutation.admittedConsents {
+		if err := appendEventWithChanges(ctx, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes); err != nil {
+			return err
+		}
+	}
 	if mutation.event != "" {
 		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges); err != nil {
 			return err

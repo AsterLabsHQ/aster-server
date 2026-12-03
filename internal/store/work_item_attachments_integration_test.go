@@ -404,7 +404,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
 			must(t, err)
 			act := func(node string, attempt int, action string, values map[string]json.RawMessage) (store.RecordNodeFlow, error) {
-				input := store.RecordNodeActionInput{Revision: item.Revision, Attempt: attempt, Action: action, Values: values}
+				input := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, node), Attempt: attempt, Action: action, Values: values}
 				if action == "return" {
 					input.TargetNodeID, input.Reason = "verify", "重新提交分支材料"
 				}

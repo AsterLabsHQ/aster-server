@@ -50,7 +50,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	remote := advance(upstream.ID, create(upstream.ID, "task"), "in_progress")
 	root := create(downstream.ID, "review")
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, downstream.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "node:" + root.ID + ":verify", Revision: root.Revision, Kind: "finish_to_finish",
+		TargetID: "node:" + root.ID + ":verify", Revision: planActivityRevisionFixture(t, repo, admin, downstream.ID, root.ID, "node:"+root.ID+":verify"), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: upstream.ID, RootRecordID: remote.ID, ActivityID: "record:" + remote.ID},
 	})
 	must(t, err)

@@ -59,7 +59,7 @@ func TestPanoramaWorkloadTimelineDefaultsOnPostgres(t *testing.T) {
 		return &store.Schedule{StartDate: day, DueDate: day, EstimateMinutes: &minutes}
 	}
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
-		RecordRevision: parent.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(30)}}},
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: *plan(30)}}},
 	})
 	must(t, err)
 	createTask := func(node, member, title string, schedule *store.Schedule) store.Record {

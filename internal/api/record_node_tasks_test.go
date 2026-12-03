@@ -10,6 +10,8 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const testTaskNodeBindingRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 type recordNodeTaskHTTPStore struct {
 	testStore
 	actor  store.Principal
@@ -24,13 +26,18 @@ func (s *recordNodeTaskHTTPStore) ResolveApplicationToken(ctx context.Context, t
 
 func (s *recordNodeTaskHTTPStore) ListRecordNodeTasks(_ context.Context, actor store.Principal, _, _, node string) (store.RecordNodeTasks, error) {
 	s.actor, s.node = actor, node
-	return store.RecordNodeTasks{Items: []store.RecordNodeTask{}, RecordRevision: 1, CanManage: true}, nil
+	return store.RecordNodeTasks{Items: []store.RecordNodeTask{}, CanManage: true}, nil
+}
+
+func (s *recordNodeTaskHTTPStore) GetRecordTaskNodeBinding(_ context.Context, actor store.Principal, _, _, task string) (store.RecordTaskNodeBinding, error) {
+	s.actor = actor
+	return store.RecordTaskNodeBinding{TaskID: task, BindingRevision: testTaskNodeBindingRevision}, nil
 }
 
 func (s *recordNodeTaskHTTPStore) SetRecordTaskNode(_ context.Context, actor store.Principal, _, _, task string, input store.SetRecordTaskNodeInput) (store.RecordTaskNodeBinding, error) {
 	s.actor, s.input = actor, input
 	s.writes++
-	return store.RecordTaskNodeBinding{TaskID: task, NodeID: input.NodeID, Revision: input.TaskRevision + 1}, nil
+	return store.RecordTaskNodeBinding{TaskID: task, NodeID: input.NodeID, BindingRevision: input.BindingRevision}, nil
 }
 
 func TestRecordNodeTaskHTTP(t *testing.T) {
@@ -54,30 +61,38 @@ func TestRecordNodeTaskHTTP(t *testing.T) {
 	if !data.actor.IsApplication() || data.node != "review" || !strings.Contains(response.Body.String(), `"items":[]`) {
 		t.Fatalf("unexpected node task list: %s", response.Body)
 	}
+	response = request(http.MethodGet, set, oauthTestAccessToken, "", http.StatusOK)
+	if !data.actor.IsApplication() || !strings.Contains(response.Body.String(), `"bindingRevision":"`+testTaskNodeBindingRevision+`"`) ||
+		strings.Contains(response.Body.String(), `"nodeId"`) {
+		t.Fatalf("unbound task could not issue an opaque revision: %s", response.Body)
+	}
+	const mutationPrefix = `{"bindingRevision":"` + testTaskNodeBindingRevision + `",`
 	for _, body := range []string{
-		`{"recordRevision":1,"taskRevision":2}`,
-		`{"recordRevision":1,"taskRevision":2,"nodeId":""}`,
-		`{"recordRevision":1,"taskRevision":2,"nodeId":"!"}`,
-		`{"recordRevision":1,"taskRevision":2,"nodeId":"review","nodeId":null}`,
-		`{"recordRevision":0,"taskRevision":2,"nodeId":null}`,
-		`{"recordRevision":1,"taskRevision":2,"nodeId":null,"ownerId":"other"}`,
+		`{"recordRevision":1,"taskRevision":2,"nodeId":null}`,
+		`{"bindingRevision":1,"nodeId":null}`,
+		`{"bindingRevision":"not-a-binding","nodeId":null}`,
+		`{"bindingRevision":"` + testTaskNodeBindingRevision + `"}`,
+		mutationPrefix + `"nodeId":""}`,
+		mutationPrefix + `"nodeId":"!"}`,
+		mutationPrefix + `"nodeId":"review","nodeId":null}`,
+		mutationPrefix + `"nodeId":null,"ownerId":"other"}`,
 	} {
 		request(http.MethodPut, set, testToken, body, http.StatusBadRequest)
 	}
 	invalidTask := request(http.MethodPut, root+"/tasks/legacy-task/node", testToken,
-		`{"recordRevision":1,"taskRevision":2,"nodeId":"review"}`, http.StatusBadRequest)
+		mutationPrefix+`"nodeId":"review"}`, http.StatusBadRequest)
 	if !strings.Contains(invalidTask.Body.String(), `"code":"invalid_path"`) {
 		t.Fatalf("invalid task path returned the wrong error: %s", invalidTask.Body)
 	}
 	if data.writes != 0 {
 		t.Fatalf("invalid commands reached storage: %d", data.writes)
 	}
-	request(http.MethodPut, set, oauthTestAccessToken, `{"recordRevision":1,"taskRevision":2,"nodeId":"review"}`, http.StatusOK)
-	if !data.actor.IsApplication() || data.input.NodeID != "review" || data.input.RecordRevision != 1 || data.input.TaskRevision != 2 {
+	request(http.MethodPut, set, oauthTestAccessToken, mutationPrefix+`"nodeId":"review"}`, http.StatusOK)
+	if !data.actor.IsApplication() || data.input.NodeID != "review" || data.input.BindingRevision != testTaskNodeBindingRevision {
 		t.Fatalf("unexpected binding command: %+v", data.input)
 	}
-	request(http.MethodPut, set, testToken, `{"recordRevision":1,"taskRevision":3,"nodeId":null}`, http.StatusOK)
-	if data.actor.MemberID != "member" || data.input.NodeID != "" || data.input.TaskRevision != 3 {
+	request(http.MethodPut, set, testToken, mutationPrefix+`"nodeId":null}`, http.StatusOK)
+	if data.actor.MemberID != "member" || data.input.NodeID != "" || data.input.BindingRevision != testTaskNodeBindingRevision {
 		t.Fatalf("explicit detach lost: %+v", data.input)
 	}
 	request(http.MethodPost, "/open/v1/projects/project/records", testToken,

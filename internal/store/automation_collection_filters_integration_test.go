@@ -157,7 +157,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		t.Helper()
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
-		input := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: action}
+		input := store.RecordNodeActionInput{Revision: requireNodeState(t, flow, node, "active").ActionRevision, Attempt: 1, Action: action}
 		if action == "return" {
 			input.TargetNodeID, input.Reason = "intake", "重新流转"
 		}
@@ -170,7 +170,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	waiting := createDelivery("复核尚未开始", "delivery-flow", day)
 	for _, record := range []store.Record{running, runningOther, waiting} {
 		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, store.UpdateRecordPlanInput{
-			RecordRevision: record.Revision,
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, record.ID),
 			RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{
 				NodeID: "review",
 				Schedule: store.Schedule{

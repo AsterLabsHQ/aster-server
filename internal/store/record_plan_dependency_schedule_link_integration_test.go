@@ -37,7 +37,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	setTask := func(kind string, link *bool) int64 {
 		t.Helper()
 		result, err := repo.UpdateRecordPlanTaskDependencies(ctx, actor, project.ID, root.ID, taskTarget.ID, store.UpdateRecordPlanTaskDependenciesInput{
-			Revision: taskTarget.Revision, Set: []store.TaskDependency{{PredecessorID: source.ID, Kind: kind, ScheduleLinked: link}},
+			Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, "record:"+taskTarget.ID), Set: []store.TaskDependency{{PredecessorID: source.ID, Kind: kind, ScheduleLinked: link}},
 		})
 		must(t, err)
 		taskTarget.Revision = result.Revision
@@ -46,7 +46,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	setMixed := func(link *bool) int64 {
 		t.Helper()
 		result, err := repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-			TargetID: rowID(mixedTarget), Revision: mixedTarget.Revision,
+			TargetID: rowID(mixedTarget), Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, rowID(mixedTarget)),
 			Set: []store.PlanActivityDependency{{PredecessorID: nodeID, Kind: ff, ScheduleLinked: link}},
 		})
 		must(t, err)

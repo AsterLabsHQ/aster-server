@@ -6834,7 +6834,7 @@ paths:
         Scoped hierarchy links may connect staged items whose hierarchy links only reach other staged items.
         A hierarchy link involving an existing item requires a direct project administrator.
         A first application returns 409 work_item_type_disabled if it would create a task of a disabled type.
-        A workflow-scoped task template must match the parent's actual workflow ID. Mixed dependencies require the referenced nodes to be present in the parent's pinned workflow, and attaching a dependency to an existing parent node requires update access to the parent. A mismatched workflow, a cycle or an unmet dependency whose target has already crossed its gate rejects the application.
+        A workflow-scoped task template must match the parent's actual workflow ID. Applying a template that adds node dependencies or date rules to an existing plan requires tenant topology authority and the current permission to update the parent. A cycle or an unmet dependency whose target has already crossed its gate rejects the application.
         An explicit item assignee list replaces the other assignment sources, including when the list is empty.
         Otherwise a configured parent role supplies its active project members at application time. The request's shared assignees are the fallback.
         Applications require an editor grant and active, project-visible parent and child work items. Explicit assignee and role assignments require a member identity.
@@ -6913,7 +6913,7 @@ paths:
         - bearerAuth: []
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:write']
-      description: Calculates workday dates from task durations, task-to-task dependencies and relative rules among template tasks under the active calendar and caller's permissions. Workflow-scoped templates must match the pinned parent workflow. If a relative rule references a parent node, apply the template without a scheduling direction and calculate dates on the resulting instance plan. A disabled child type returns 409 work_item_type_disabled.
+      description: Calculates workday dates from task durations, task-to-task dependencies and relative rules among template tasks under the active calendar and caller's permissions. Workflow-scoped templates must match the pinned parent workflow. A template that adds node dependencies or date rules to the existing plan requires tenant topology authority. If a relative rule references a parent node, apply the template without a scheduling direction and calculate dates on the resulting plan. A disabled child type returns 409 work_item_type_disabled.
       requestBody:
         required: true
         content:
@@ -6996,7 +6996,6 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
       requestBody:
         required: true
         content:
@@ -7075,7 +7074,7 @@ paths:
       operationId: listRecordNodeTasks
       tags: [Records]
       summary: List visible direct tasks assigned to a workflow node
-      description: Resolves the parent work item's current workflow instance and checks node access. Task visibility is checked before returning a row or calculating truncation.
+      description: Resolves the parent work item's current workflow instance and checks node access. Task visibility is checked before returning a row or calculating truncation. Each visible task carries its current caller-bound binding revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7098,15 +7097,32 @@ paths:
         in: path
         required: true
         schema: { $ref: '#/components/schemas/WorkItemId' }
+    get:
+      operationId: getRecordTaskNodeBinding
+      tags: [Records]
+      summary: Get the current node binding of a direct child task
+      description: Returns the binding revision for this caller and exact parent and task. An unbound task has no nodeId. Reading a current binding requires access to its node.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      responses:
+        '200':
+          description: Current task node binding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordTaskNodeBinding' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
     put:
       operationId: setRecordTaskNode
       tags: [Records]
       summary: Attach, move, or detach a task within its existing parent work item
-      description: Checks the task and parent revisions, current action policies, and visibility of the current and destination nodes. A null nodeId detaches the task from its current node and retains parent work item ownership.
+      description: Compares bindingRevision after current task, parent and node authorization checks. A null nodeId detaches the task from its current node and retains parent work item ownership. A stale binding revision returns stale_task_node_binding_revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7114,7 +7130,7 @@ paths:
             schema: { $ref: '#/components/schemas/SetRecordTaskNodeInput' }
       responses:
         '200':
-          description: Current task node binding and task revision.
+          description: Current task node binding and its new binding revision, or the existing revision for an unchanged binding.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RecordTaskNodeBinding' }
@@ -7135,11 +7151,11 @@ paths:
       operationId: updateRecordPlanTaskDependencies
       tags: [Records]
       summary: Edit explicit predecessor edges in a work item plan
-      description: Requires update access to the root work item and dependent task. The task and each supplied predecessor must be active and visible in the same plan tree. A set entry creates or changes a dependency, and remove deletes an explicitly identified edge. Set scheduleLinked to false to exclude the edge from date propagation while keeping the workflow gate. The combined set and remove limit is 100 items. The server checks cycles across the whole project and guards the dependent task revision.
+      description: Requires update access to the root work item and dependent task. The task and each predecessor must be active and visible in the same plan tree. Adding an edge or enabling its schedule linkage requires tenant topology authority. Set scheduleLinked to false to exclude the edge from date propagation while keeping the workflow gate. The combined set and remove limit is 100 items. The server checks new edges for cycles across the tenant and guards the dependent activity revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7149,7 +7165,7 @@ paths:
               additionalProperties: false
               required: [revision]
               properties:
-                revision: { $ref: '#/components/schemas/Revision' }
+                revision: { $ref: '#/components/schemas/PlanActivityRevision' }
                 set:
                   type: array
                   maxItems: 100
@@ -7169,12 +7185,49 @@ paths:
                 required: [taskId, revision]
                 properties:
                   taskId: { $ref: '#/components/schemas/WorkItemId' }
-                  revision: { $ref: '#/components/schemas/Revision' }
+                  revision: { $ref: '#/components/schemas/PlanActivityRevision' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    get:
+      operationId: getRecordPlanActivityRevision
+      tags: [Records]
+      summary: Get the scoped revision of one named activity
+      description: The exact plan root, activity and required ancestors must be visible. The plan list row cap does not apply.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+        - applicationOAuth: ['work_items:read']
+      parameters:
+        - name: activityId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/PlanActivityId' }
+      responses:
+        '200':
+          description: Named activity and current scoped revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [activityId, revision]
+                properties:
+                  activityId: { $ref: '#/components/schemas/PlanActivityId' }
+                  revision: { $ref: '#/components/schemas/PlanActivityRevision' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies:
     parameters:
@@ -7187,11 +7240,11 @@ paths:
       operationId: updateRecordPlanActivityDependencies
       tags: [Records]
       summary: Edit dependencies involving pinned workflow nodes in a work item plan
-      description: Each edge involves at least one pinned node of the root workflow. Finish to start supports nodes and descendant tasks and can hold an otherwise ready node until its predecessors complete. Finish to finish supports both node-task directions and node-to-node links. Set scheduleLinked to false to exclude the edge from date propagation while keeping the workflow gate. Edits require update access to the root and the target's work item. All task endpoints and their plan ancestry must be active and visible. The combined set and remove limit is 100 items. Only named edges change, and the target's underlying work item revision guards the write.
+      description: Each edge involves at least one pinned node of the root workflow. Finish to start supports nodes and descendant tasks and can hold an otherwise ready node until its predecessors complete. Finish to finish supports both node-task directions and node-to-node links. Set scheduleLinked to false to exclude the edge from date propagation while keeping the workflow gate. Edits require update access to the root and the target's work item. Adding an edge or enabling its schedule linkage requires tenant topology authority. All task endpoints and their plan ancestry must be active and visible. The combined set and remove limit is 100 items. Only named edges change, and the target activityRevision from the plan guards the write.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7202,7 +7255,7 @@ paths:
               required: [targetId, revision]
               properties:
                 targetId: { $ref: '#/components/schemas/PlanActivityId' }
-                revision: { $ref: '#/components/schemas/Revision' }
+                revision: { $ref: '#/components/schemas/PlanActivityRevision' }
                 set:
                   type: array
                   maxItems: 100
@@ -7214,7 +7267,7 @@ paths:
                   items: { $ref: '#/components/schemas/PlanActivityId' }
       responses:
         '200':
-          description: Target's underlying work item and its current revision.
+          description: Target's underlying work item and the fresh activity revision.
           content:
             application/json:
               schema:
@@ -7222,7 +7275,7 @@ paths:
                 required: [recordId, revision]
                 properties:
                   recordId: { $ref: '#/components/schemas/WorkItemId' }
-                  revision: { $ref: '#/components/schemas/Revision' }
+                  revision: { $ref: '#/components/schemas/PlanActivityRevision' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -7275,11 +7328,11 @@ paths:
       operationId: updateCrossProjectPlanDependency
       tags: [Records]
       summary: Add, change or remove one cross-project workflow dependency
-      description: The path identifies the target plan. A predecessor belongs to a different project in the same tenant. Both projects require write access and both active roots and activities require update access. Finish to start and finish to finish gate tasks or pinned workflow nodes. Completing a predecessor queues a recheck of ready downstream nodes. Each automatic start checks all current prerequisites. A dependency edit advances the target record revision. An identical edit at its current revision is a no-op.
+      description: The path identifies the target plan. A predecessor belongs to a different project in the same tenant. Both projects require write access and both active roots and activities require update access. Adding an edge or enabling its schedule linkage requires tenant topology authority. Finish to start and finish to finish gate tasks or pinned workflow nodes. Completing a predecessor queues a recheck of ready downstream nodes. An identical edit at its current activity revision is a no-op.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7295,7 +7348,7 @@ paths:
                 required: [recordId, revision]
                 properties:
                   recordId: { $ref: '#/components/schemas/WorkItemId' }
-                  revision: { $ref: '#/components/schemas/Revision' }
+                  revision: { $ref: '#/components/schemas/PlanActivityRevision' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -7349,7 +7402,7 @@ paths:
       operationId: updateCrossProjectPlanDateRule
       tags: [Records]
       summary: Set or remove one cross-project date rule
-      description: Sets a scheduling constraint between the selected dates on two activities in different projects in the same tenant. The constraint uses the tenant work calendar and applies in joint whole-plan and single-activity scheduling. Creation or updates require the complete connected plan scope and reject a scheduling cycle. Removal requires both endpoints and the current target revision. Editing requires read and write grants on applicable projects plus update access to the two roots and activities.
+      description: Sets a scheduling constraint between the selected dates on two activities in different projects in the same tenant. The constraint uses the tenant work calendar. A new rule requires tenant topology authority and the complete connected plan scope. An exact existing rule can be removed or have its offset updated with access to both roots and activities and a current target activity revision.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7369,7 +7422,7 @@ paths:
                 required: [recordId, revision]
                 properties:
                   recordId: { $ref: '#/components/schemas/WorkItemId' }
-                  revision: { $ref: '#/components/schemas/Revision' }
+                  revision: { $ref: '#/components/schemas/PlanActivityRevision' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -7388,7 +7441,7 @@ paths:
       operationId: applyRecordPlanCrossProjectDateRulePresets
       tags: [Records]
       summary: Apply a plan's pinned cross-project date rule presets
-      description: Binds every peer key in the pinned workflow to an existing task or node in a different project. Supply the complete connected plan scope after application. The operation validates revisions, permissions and the combined scheduling graph before committing all rules. Rules already matching the selected activities and offsets are unchanged. A matching rule with a different offset causes a conflict and leaves all rules untouched.
+      description: Binds every peer key in the pinned workflow to an existing task or node in a different project. Requires tenant topology authority and the complete connected plan scope after application. The operation validates revisions, permissions and the combined scheduling graph before committing all rules. Rules already matching the selected activities and offsets are unchanged. A matching rule with a different offset causes a conflict and leaves all rules untouched.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -7410,16 +7463,48 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    post:
+      operationId: applyRecordPlanPendingDateRules
+      tags: [Records]
+      summary: Apply pending cross-project date rules
+      description: Applies the current pinned defaults with administrator authority over the complete affected plan scope. Use the revision from the administrator's work item plan response. A successful application clears the pending entry.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: { $ref: '#/components/schemas/PendingDateRuleRevision' }
+      responses:
+        '204': { description: The pending entry was applied or already cleared. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /open/v1/cross-project-plan-schedules:preview:
     post:
       operationId: previewCrossProjectPlanSchedule
       tags: [Records]
       summary: Preview a schedule across linked project plans
-      description: Uses the tenant work calendar and the effective date rules and schedule-linked dependencies across the selected plans. Supply the complete connected set of plans. An anchor schedules the full set. A single-activity date change follows the chosen dependency direction and includes qualifying node and child-task date constraints. Results are grouped by plan and include cross-project references. All selected plans and their activities must be readable, and all proposed changes must be editable.
+      description: Calculates the complete connected set under the current tenant work calendar. Requires an active tenant administrator who is also a direct administrator of every named project. All affected records and nodes still require read and edit access. An inaccessible peer yields a topology conflict without its coordinates or contents.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7442,11 +7527,10 @@ paths:
       operationId: applyCrossProjectPlanSchedule
       tags: [Records]
       summary: Apply a reviewed cross-project schedule atomically
-      description: Recomputes the schedule under ordered project and tenant guards, checks both the current authorization and the preview hash, and commits all changes and their project events in one transaction.
+      description: Requires an active tenant administrator and direct administration of every named project. Rechecks those roles and affected endpoint permissions under ordered tenant and project guards. Recomputes the schedule and compares the reviewed hash before the transaction commits.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7469,11 +7553,10 @@ paths:
       operationId: undoCrossProjectPlanSchedule
       tags: [Records]
       summary: Undo one previously applied cross-project schedule
-      description: The same member or application installation that applied the schedule can restore all affected dates in one transaction. The server checks current permissions across the batch and returns a conflict when the saved scheduling state has changed. A repeated successful undo returns the stored result after rechecking access.
+      description: The same active tenant administrator who applied the schedule can restore affected dates while still a direct administrator of every named project. Receipt admission is checked before loading its retained graph. Replays recheck current permissions.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7514,7 +7597,6 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7529,7 +7611,7 @@ paths:
                 type: object
                 required: [revision]
                 properties:
-                  revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+                  revision: { $ref: '#/components/schemas/PlanSettingsRevision' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -7618,7 +7700,7 @@ paths:
       operationId: previewRecordPlanDraft
       tags: [Records]
       summary: Preview a plan draft and optional date propagation
-      description: Requires a direct project administrator. Authorization is checked before inspecting draft content or comparing its revision.
+      description: Requires an active tenant administrator who directly administers this project. Authorization is checked before inspecting the draft, its revision, or the dependency graph.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7643,7 +7725,7 @@ paths:
       operationId: publishRecordPlanDraft
       tags: [Records]
       summary: Publish a reviewed shared plan draft atomically
-      description: Requires a direct project administrator and the revision and hash from that administrator's preview. Authorization is checked before inspecting the draft.
+      description: Requires an active tenant administrator who directly administers this project, plus the revision and hash from that administrator's preview. Tenant and project authority are checked before inspecting the draft or dependency graph.
       security: *recordPlanDraftWriteSecurity
       requestBody:
         required: true
@@ -7822,11 +7904,10 @@ paths:
       operationId: discoverRecordPlanScheduleScope
       tags: [Records]
       summary: Discover the complete scheduling scope of a plan
-      description: Follows effective date dependencies and date rules in both directions from the starting plan. Returns a single local plan or the complete connected joint scope across at least two projects, ordered by project and plan root. The actor needs project write access and must be able to read each complete plan and edit its root. Inaccessible discovered plans, unsupported overlaps and oversized or incomplete scopes return a conflict without partial coordinates. A scheduling preview checks the scope and permissions again.
+      description: Requires an active tenant administrator who directly administers the starting project. Discovers linked dependencies and rules. Only plans the caller directly administers and may fully read and edit appear in a successful response. An inaccessible scope returns a conflict without its coordinates or contents.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       responses:
         '200':
           description: Plan coordinates and revisions from one read-only discovery snapshot.
@@ -7850,11 +7931,10 @@ paths:
       operationId: previewRecordPlanSchedule
       tags: [Records]
       summary: Preview dependency-based workday scheduling for a plan
-      description: Calculates dates for a whole plan, previews a change from one activity, or previews expanding a human node to cover its assigned subtasks. Each operation requires a complete readable plan. Node coverage keeps the child dates and node estimate, and the preview hash binds current node-task membership and dates. Activity changes also require edit access to the selected and changed tasks. The preview hash binds the options, plan snapshot, calendar and actor.
+      description: Requires an active tenant administrator who directly administers this project. Calculates a whole plan, an activity change, or node coverage under current affected record and node permissions. The current calendar, input and authorized graph bind the preview hash.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7883,11 +7963,10 @@ paths:
       operationId: applyRecordPlanSchedule
       tags: [Records]
       summary: Apply a reviewed workday schedule atomically
-      description: Recomputes the preview under project and tenant guards and compares the preview hash. A stale preview returns 409. For node coverage the only change is to the selected node. Schedule updates, audit events and the actor-bound undo receipt commit together.
+      description: Requires an active tenant administrator who directly administers this project. Recomputes the preview under tenant and project locks and rechecks affected record and node permissions. The dates, events and actor-owned undo receipt commit together.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -7916,11 +7995,10 @@ paths:
       operationId: undoRecordPlanSchedule
       tags: [Records]
       summary: Undo one previously applied plan schedule
-      description: Restores the schedules captured by the actor's application receipt when the affected state and its scheduling constraints still match. Node coverage also checks the current workflow instance and the bound children's dates. Uses current project, record and node permissions. A repeated successful undo returns the stored result after checking current access.
+      description: The original actor must remain an active tenant administrator and a direct project administrator. Restores the retained changes only while they still match the live schedule constraints. A successful retry returns the stored result after the current authorization checks.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -8195,6 +8273,7 @@ paths:
         Explicit assignee and role assignments require a member identity. Explicit field values require field read and write permissions.
         Role appearance rules use effective fields and the selected business line. Members can submit permitted appearance overrides. Applications use automatic appearance.
         The published creation form's required fields and active roles are enforced after defaults are applied.
+        Cross-project date defaults can initialize the new work item's dates in the creation transaction when the caller can read every required scheduling input. Defaults with unavailable inputs or changes to existing work items remain pending in the administrative plan view. Creation can still succeed and the creation response does not expose the pending entry.
         When creating through a related view, the new item must match the anchor's current shared view
         filter after its links are staged. A mismatch returns 409 related_view_saved_filter_mismatch
         and rolls back the item and its links. Applications need work_items:read to evaluate that filter.
@@ -8211,7 +8290,6 @@ paths:
         Task templates can create child work items in the same transaction. Automatic selection evaluates the parent's effective single-select values against configured rules the caller can read, then uses the type's fallback template when no rule matches. Use taskTemplate to provide template inputs, select a compatible template explicitly, or skip application.
         Templates that inherit members from parent workflow roles require a member caller.
         Published deliverable bindings can generate separate work items for a task or pinned workflow node in the same transaction. The caller needs ordinary create permission for the generated work items. A failure rolls back the source and all generated items, and an idempotent replay does not generate them again.
-        Project defaults for the selected workflow's cross-project date rule presets take effect in the same transaction after the caller's current access and the complete scheduling scope are validated. When defaults apply, an application also needs work_items:read and editor grants for the affected projects. An idempotent replay does not apply the rules again.
         Supply crossSpaceRelatedView and Idempotency-Key to create the work item from a cross-space related view in another project. The relation is resolved from the guarded anchor form and binding. The caller needs write access in both projects and update permission on the anchor. The new work item follows ordinary creation authorization and must match the selected source filter. The link must satisfy the approved definition, workflow, candidate scope and capacity. Any failure rolls back creation and link events. A required create field mapped to the same relation is fulfilled by the anchor.
       parameters:
         - name: Idempotency-Key
@@ -8393,16 +8471,11 @@ paths:
       tags: [Records]
       summary: Preview node confirmations and returns for selected work items
       description: |
-        Checks one node action per work item against the current project configuration,
-        the item's pinned workflow, and the selected node attempt. Each item requires
-        current work item visibility, BatchUpdate and Transition permissions, and the
-        permissions and prerequisites of its node action. A staged upload can only be
-        claimed by one item in the batch. The preview makes no changes, claims no
-        uploads, and returns no form answers or return reasons. A confirmation hash
-        is available when every item passes. Browser session requests require the
-        current CSRF token.
-        A final confirmation for a node that requires actual work time returns a per-item
-        node_work_time_required decision when its current attempt has no qualifying entry.
+        Checks the current project configuration, work item visibility, BatchUpdate and Transition
+        permissions, and the ability to submit for the pinned attempt. Checks supplied values and
+        staged upload scope. The per-item result and hash authorize submission of exactly this batch.
+        The preview has no write effects and does not evaluate workflow gates or predict node completion.
+        Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8441,15 +8514,12 @@ paths:
     post:
       operationId: applyRecordBatchNodeAction
       tags: [Records]
-      summary: Confirm and commit a batch of node actions
+      summary: Submit a batch of node actions as one atomic group
       description: |
-        Supply the action details from the preview with its confirmation hash. The
-        project transaction rechecks work item revisions, attempts, permissions, and
-        node prerequisites before committing the actions, upload claims, and events
-        together. Any failure rolls back the batch. The response returns resulting
-        work item revisions. Browser session requests require the current CSRF token.
-        If required work time for a final confirmation was voided after preview, validation
-        returns HTTP 409 with node_work_time_required when no other entry qualifies.
+        Send the items and hash from the admission preview. The worker rechecks each authorizing
+        scope, attempt and workflow gate. All item writes, attachment claims and events commit
+        atomically. The response is the original immutable admission receipt for this group.
+        Read the relevant node flows for committed state. Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8457,7 +8527,8 @@ paths:
         - name: Idempotency-Key
           in: header
           schema: { $ref: '#/components/schemas/Id' }
-          description: Retry the same confirmed batch and receive its original result if still authorized.
+          required: true
+          description: Retry identical input to receive the original receipt after current visibility checks.
       requestBody:
         required: true
         content:
@@ -8467,20 +8538,13 @@ paths:
                 - $ref: '#/components/schemas/RecordBatchNodeActionInput'
                 - required: [previewHash]
       responses:
-        '200':
-          description: Resulting revisions for the selected items.
-          headers:
-            Cache-Control:
-              schema: { type: string, const: no-store }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecordBatchUpdateResult' }
+        '202': { $ref: '#/components/responses/RecordNodeIntentAccepted' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409':
-          description: A missing, invalid, or stale confirmation hash (invalid_record_batch_preview), a stale configuration or item revision, an idempotency conflict, or a node action conflict.
+          description: A missing, invalid, or stale confirmation hash (invalid_record_batch_preview), a stale configuration or scoped submission revision, an idempotency conflict, or an invalid visible attempt.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8822,7 +8886,7 @@ paths:
       operationId: applyRecordImport
       tags: [Records]
       summary: Queue a previewed import session for background batch execution
-      description: Verifies previewHash against the current project configuration revision and column mapping revision (returns 409 stale_import_preview on mismatch), enforces project (max 1) and tenant (max 3) concurrent import limits, and enqueues the import for resumable 100-row batch execution using the shared CreateRecord pipeline. Supports idempotent replay via Idempotency-Key.
+      description: Verifies previewHash against the current project configuration and column mapping revisions. A mismatch returns 409 stale_import_preview. Enforces one concurrent import per project and three per tenant and queues resumable 100-row batches using the shared work item creation pipeline. During execution, each row uses the submitting actor's current permissions to read the inputs for cross-project date defaults. Defaults that need administrator review remain pending on the created work item. Supports idempotent replay via Idempotency-Key.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9768,38 +9832,95 @@ paths:
     post:
       operationId: actOnRecordNode
       tags: [Records]
-      summary: Confirm, return, or override confirmation of an active node
-      description: >-
-        The caller needs a project editor or administrator role, work item visibility, and permission to advance its workflow.
-        Ordinary confirmation requires the caller to be an eligible node assignee under its pinned assignment mode. Eligible business line delegates may also return a node or explicitly override confirmation.
-        A restricted node requires a business line super administrator for delegated actions.
-        The item's revision and the node's active attempt number are checked. For a return, supply an allowed completed node on the path already taken and a reason.
-        A business line administrator using a grant to return receives 403 business_line_node_return_forbidden if the target is restricted or the return invalidates an active or completed restricted attempt.
-        An override requires a reason and completes the node without recording an ordinary vote. Form permissions, validation, and workflow dependency checks still apply.
-        Persisted form field changes can fill eligible empty rosters under the pinned node assignee defaults in the same revision.
-        Enabled cross-space prerequisites are checked when the node would complete. Intermediate confirmations may be recorded while a prerequisite is pending.
-        A required generated deliverable is checked when the node or its task would complete. The response is 409 plan_deliverable_incomplete without deliverable details,
-        or 409 plan_deliverable_conclusion_unmet when every required deliverable is complete but one lacks its required conclusion. Intermediate confirmations remain available.
-        A node configured to block on open review issues returns 409 review_issues_open when it would complete with any unresolved issue from this or an earlier attempt.
-        When the pinned node requires actual work time, final ordinary or delegated confirmation needs a non-voided entry registered for the exact current workflow pin and active attempt. The response is 409 node_work_time_required if no entry qualifies. Intermediate confirmations remain available. Register time through the time entry endpoint.
-        A node with review conclusions requires conclusionId on each ordinary confirmation and records it with the vote. When votes are complete the overall conclusion is decided by the node's rule or by overallConclusionId.
-        If requirePass is set and the overall conclusion fails, the vote is recorded, the node stays active with a blocked conclusion, and submitted form values are rejected with node_values_requires_completion.
-        An owner may confirm again while a failed overall conclusion keeps the node active. The rule reevaluates current element evidence. Repeating a personal conclusion and comment with the same blocked overall result returns 409 node_conclusion_unchanged.
-        Batch node actions reject nodes with conclusions with node_conclusion_batch_unsupported.
+      summary: Submit confirmation, return or delegated override for an active node
+      description: |
+        Supply the caller's submissionRevision and current attempt. The caller must be an eligible
+        assignee or have the exact business line grant. Supply form values and a conclusion or reason as
+        the pinned operation requires. The declared submission profile may require a direct project
+        administrator. The admission receipt stays unchanged through workflow execution and expiry.
+        A node requiring all owners materializes submitted opinions in the completion transaction.
+        At most one submitted opinion supplies completion form values or an overall conclusion.
+        A member can submit a revised opinion with a new key. Read the node flow for committed state.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RecordNodeAction' }
       responses:
-        '200': { $ref: '#/components/responses/RecordNodeFlowResult' }
+        '202': { $ref: '#/components/responses/RecordNodeIntentAccepted' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
-        '413': { $ref: '#/components/responses/Error' }
-        '415': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RecordId'
+      - name: nodeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: actOnRecordNodeFromNotification
+      tags: [Records]
+      summary: Submit the exact node action issued to the current notification recipient
+      description: The authenticated member and all node action coordinates must match the signed submission token. A fresh submission rechecks the notification source and current attempt. An authorized retry of the same request returns its original receipt.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+        - name: Notification-Action-Token
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordNodeAction' }
+      responses:
+        '202': { $ref: '#/components/responses/RecordNodeIntentAccepted' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: intentId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/WorkItemId' }
+    post:
+      operationId: withdrawRecordNodeIntent
+      tags: [Records]
+      summary: Withdraw a node submission owned by the current member
+      description: A withdrawal revokes pending execution for the entire submission. The response is the original receipt, including after execution or a previous withdrawal.
+      security:
+        - bearerAuth: []
+        - memberSessionCookie: []
+      responses:
+        '202': { $ref: '#/components/responses/RecordNodeIntentAccepted' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim:
     parameters:
@@ -9817,8 +9938,8 @@ paths:
         - bearerAuth: []
         - memberSessionCookie: []
       description: >-
-        Requires a member with project write access and work item visibility who owns the node, holds a configured trim role on the work item, or administers the project.
-        The source revision and active attempt must match. The generated element must be visible to the caller, allow trimming in the pinned definition, and have no conclusion.
+        Requires a live tenant administrator who directly administers the named project. Authority is checked before looking up the review element or its dependencies.
+        Use the node's trimReviewElementRevision and its active attempt. The generated element must be visible to the caller, allow trimming in the pinned definition, and have no conclusion.
         The element moves to the recycle bin and is removed from completion requirements in the same transaction. Recovery restores its binding only while the original attempt is still active.
         An element that disallows trimming returns 409 review_element_not_trimmable. An existing conclusion returns 409 review_element_already_concluded.
       requestBody:
@@ -9852,10 +9973,9 @@ paths:
         - bearerAuth: []
         - memberSessionCookie: []
       description: >-
-        Requires a member with project write access and work item visibility who owns the node, holds a configured trim role on the work item, or administers the project.
-        The source revision and active attempt must match. Select an element key from the pinned library that this node has not previously generated.
-        Conditions are evaluated against current source values before the new work item is created. Creation also requires the normal work item permissions of the target type.
-        An already generated element returns 409 review_element_already_generated. Unmet conditions return 409 review_element_condition_unmet.
+        Requires a live tenant administrator who directly administers the named project. Authority is checked before looking up the current work item, the selected key, or its conditions.
+        Use the current pinned attempt and the node's addReviewElementRevision. This revision is issued only to callers with both grants.
+        Once admitted, select a key from the pinned library. An already generated element returns 409 review_element_already_generated. Unmet conditions return 409 review_element_condition_unmet.
       requestBody:
         required: true
         content:
@@ -9919,7 +10039,9 @@ paths:
         - applicationOAuth: ['work_items:read']
       description: >-
         Lists issues for the requested node attempt, including prior attempts the caller can access.
-        Issue permissions are applied before pagination, and related element identifiers are returned only when readable.
+        Issue permissions and historical node permissions are applied before pagination. A readable current node
+        can return an empty page when historical issues are outside the caller's scope.
+        Related element identifiers are returned only when readable.
       parameters:
         - name: attempt
           in: query
@@ -9957,7 +10079,7 @@ paths:
       description: >-
         A project editor or administrator with work item update access can replace the entire assignee set of an inactive, waiting, or active direct or role-scoped node in the pinned workflow.
         A restricted node can be edited by a project administrator or an editor with a business line super-administrator grant.
-        The request must include the current work item revision. An empty memberIds array clears the assignment.
+        Send the node's assigneeRevision, or its linkedRoleRevisions entry for the selected role. An empty memberIds array clears the assignment.
         Independent assignees must be active members with project write access and visibility of this work item. Role-scoped assignments must also match a configured work item role.
         To edit a role-linked node, a project administrator with work item update access must provide the ID of one enabled role linked to the node by the pinned workflow.
         The replacement applies to that role's membership and updates every node that uses the role. New members need active project write access. Single-person roles allow at most one member.
@@ -9971,7 +10093,7 @@ paths:
               required: [revision, memberIds]
               additionalProperties: false
               properties:
-                revision: { $ref: '#/components/schemas/Revision' }
+                revision: { $ref: '#/components/schemas/RecordNodeRevision' }
                 roleId:
                   $ref: '#/components/schemas/Id'
                   description: Required for role-linked nodes. Select one enabled role linked by the pinned workflow. Omit for independently assigned nodes.
@@ -21551,7 +21673,7 @@ components:
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         nodeId: { $ref: '#/components/schemas/Id' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision' }
         attempt: { type: integer, minimum: 1 }
         action: { type: string, enum: [confirm, return] }
         targetNodeId: { $ref: '#/components/schemas/Id' }
@@ -21609,6 +21731,14 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/RecordBatchUpdateItem' }
+    RecordNodeIntentReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, acceptedAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        acceptedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, description: The fixed deadline to begin processing pending work. }
     RecordBatchLifecycleInput:
       type: object
       additionalProperties: false
@@ -22103,7 +22233,7 @@ components:
       type: object
       required: [revision, nodeSchedules, milestones]
       properties:
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        revision: { $ref: '#/components/schemas/PlanSettingsRevision' }
         nodeSchedules:
           type: array
           maxItems: 50
@@ -22112,13 +22242,36 @@ components:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/RecordPlanMilestone' }
+    RecordPlanSettingsView:
+      type: object
+      required: [nodeSchedules, milestones]
+      properties:
+        revision:
+          $ref: '#/components/schemas/PlanSettingsRevision'
+          description: Complete replacement revision returned only to an active tenant administrator who is also a direct project administrator.
+        nodeSchedules:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/RecordPlanNodeSchedule' }
+        milestones:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/RecordPlanMilestone' }
+    PlanSettingsRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque complete plan settings revision, bound to the caller and current workflow pin.
+    PlanActivityRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque caller-scoped revision bound to a named plan activity and its visible dependencies.
     UpdateRecordPlanInput:
       type: object
       additionalProperties: false
       required: [recordRevision, revision, nodeSchedules, milestones]
       properties:
-        recordRevision: { $ref: '#/components/schemas/Revision' }
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
+        revision: { $ref: '#/components/schemas/PlanSettingsRevision' }
         nodeSchedules:
           type: array
           maxItems: 50
@@ -22136,8 +22289,8 @@ components:
       properties:
         mode: { $ref: '#/components/schemas/NodeScheduleMode' }
         configuredMode: { $ref: '#/components/schemas/NodeScheduleMode' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
+        revision: { $ref: '#/components/schemas/NodePersonalPlanRevision' }
         summary:
           $ref: '#/components/schemas/NodeScheduleProjection'
           description: Saved node total, active contributors' summary, or effective dynamic estimate and saved dates, depending on mode.
@@ -22176,8 +22329,8 @@ components:
       additionalProperties: false
       required: [recordRevision, revision]
       properties:
-        recordRevision: { $ref: '#/components/schemas/Revision' }
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
+        revision: { $ref: '#/components/schemas/NodePersonalPlanRevision' }
         mode: { $ref: '#/components/schemas/NodeScheduleMode' }
         schedule:
           oneOf:
@@ -22188,26 +22341,33 @@ components:
       oneOf:
         - required: [mode]
         - required: [schedule]
+    NodePersonalPlanRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque revision of the personal planning projection for this caller, work item, and node. Reuse the value returned by the latest read for this caller.
+    RecordTaskNodeBindingRevision:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque caller-bound revision of the exact task binding in the current parent workflow instance.
     RecordNodeTasks:
       type: object
-      required: [items, recordRevision, canManage]
+      required: [items, canManage]
       properties:
         items:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/RecordNodeTask' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         truncated: { type: boolean, description: More visible tasks exist than the list can return. }
         canManage: { type: boolean }
     RecordNodeTask:
       type: object
-      required: [id, title, typeId, status, revision]
+      required: [id, title, typeId, status, bindingRevision]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         title: { type: string }
         typeId: { $ref: '#/components/schemas/Id' }
         status: { type: string }
-        revision: { $ref: '#/components/schemas/Revision' }
+        bindingRevision: { $ref: '#/components/schemas/RecordTaskNodeBindingRevision' }
         canMove: { type: boolean, description: Advisory permission to change this task's node binding. }
         assigneeIds:
           type: array
@@ -22215,18 +22375,17 @@ components:
         schedule: { $ref: '#/components/schemas/Schedule' }
     RecordTaskNodeBinding:
       type: object
-      required: [taskId, revision]
+      required: [taskId, bindingRevision]
       properties:
         taskId: { $ref: '#/components/schemas/WorkItemId' }
         nodeId: { $ref: '#/components/schemas/Id' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        bindingRevision: { $ref: '#/components/schemas/RecordTaskNodeBindingRevision' }
     SetRecordTaskNodeInput:
       type: object
       additionalProperties: false
-      required: [recordRevision, taskRevision, nodeId]
+      required: [bindingRevision, nodeId]
       properties:
-        recordRevision: { $ref: '#/components/schemas/Revision' }
-        taskRevision: { $ref: '#/components/schemas/Revision' }
+        bindingRevision: { $ref: '#/components/schemas/RecordTaskNodeBindingRevision' }
         nodeId:
           oneOf:
             - $ref: '#/components/schemas/Id'
@@ -22660,7 +22819,7 @@ components:
       properties:
         revision: { $ref: '#/components/schemas/RecordPlanDraftRevision' }
         canEdit: { type: boolean, description: Indicates whether the caller can edit authorized parts of the draft. }
-        canPublish: { type: boolean, description: Indicates whether the caller is authorized to preview and publish the complete draft as a direct project administrator. }
+        canPublish: { type: boolean, description: Indicates whether the caller is a live tenant administrator and direct project administrator authorized to preview and publish the complete draft. }
         canReset: { type: boolean, description: Indicates whether the caller is authorized to discard the complete draft as a direct project administrator. }
         deliverableTargetTitles:
           type: object
@@ -22756,13 +22915,12 @@ components:
     RecordPlanBaselineSummary:
       type: object
       additionalProperties: false
-      required: [id, recordId, name, recordRevision, createdAt, updatedAt]
+      required: [id, recordId, name, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
         name: { type: string, minLength: 1, maxLength: 60 }
         description: { type: string, maxLength: 500 }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
         createdAt: { type: string, format: date-time }
         createdByMemberId: { $ref: '#/components/schemas/Id' }
         updatedAt: { type: string, format: date-time }
@@ -22794,7 +22952,7 @@ components:
         plannedDurationWorkdays: { type: integer, minimum: 1, maximum: 366 }
         assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
         predecessorIds: { type: array, items: { type: string } }
-        taskDependencies: { type: array, items: { $ref: '#/components/schemas/TaskDependency' } }
+        taskDependencies: { type: array, items: { $ref: '#/components/schemas/PlanTaskDependency' } }
         activityDependencies: { type: array, items: { $ref: '#/components/schemas/PlanActivityDependency' } }
     RecordPlanBaseline:
       allOf:
@@ -22987,8 +23145,8 @@ components:
       additionalProperties: false
       required: [recordRevision, revision, rules]
       properties:
-        recordRevision: { $ref: '#/components/schemas/Revision' }
-        revision: { $ref: '#/components/schemas/RecordPlanRevision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
+        revision: { $ref: '#/components/schemas/PlanSettingsRevision' }
         rules:
           description: null restores inheritance. An empty array explicitly disables workflow date rule presets. A nonempty array replaces the instance's effective date rules.
           oneOf:
@@ -23076,8 +23234,8 @@ components:
       required: [revision, targetId, predecessor]
       properties:
         revision:
-          $ref: '#/components/schemas/Revision'
-          description: Expected revision of the target task or node owner.
+          $ref: '#/components/schemas/PlanActivityRevision'
+          description: Current target activityRevision from the plan.
         targetId: { $ref: '#/components/schemas/PlanActivityId' }
         predecessor:
           $ref: '#/components/schemas/CrossProjectPlanEndpoint'
@@ -23115,8 +23273,8 @@ components:
       required: [revision, targetId, source, sourceDate, targetDate]
       properties:
         revision:
-          $ref: '#/components/schemas/Revision'
-          description: Expected revision of the target task or node owner.
+          $ref: '#/components/schemas/PlanActivityRevision'
+          description: Current target activityRevision from the plan.
         targetId: { $ref: '#/components/schemas/PlanActivityId' }
         source:
           $ref: '#/components/schemas/CrossProjectPlanEndpoint'
@@ -23154,13 +23312,17 @@ components:
       properties:
         projectId: { $ref: '#/components/schemas/Id' }
         recordId: { $ref: '#/components/schemas/WorkItemId' }
+    PendingDateRuleRevision:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
+      description: Opaque revision of the pending entry and current pinned defaults for the administrator who read it.
     ApplyRecordPlanCrossProjectDateRulePresetsInput:
       type: object
       additionalProperties: false
       required: [revision, bindings, plans]
       properties:
         revision:
-          $ref: '#/components/schemas/Revision'
+          $ref: '#/components/schemas/WorkItemRevision'
           description: Current revision of the local root work item.
         bindings:
           type: array
@@ -23186,15 +23348,15 @@ components:
         rootRecordId: { $ref: '#/components/schemas/WorkItemId' }
         activityId: { $ref: '#/components/schemas/PlanActivityId' }
         revision:
-          $ref: '#/components/schemas/Revision'
-          description: Current revision of the peer task or work item owning the peer node.
+          $ref: '#/components/schemas/PlanActivityRevision'
+          description: Current peer activityRevision from its plan.
     RecordPlanCrossProjectDateRulePresetsResult:
       type: object
       additionalProperties: false
       required: [recordId, revision, changedCount]
       properties:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
         changedCount: { type: integer, minimum: 0, maximum: 80 }
     CrossProjectPlanScheduleDuration:
       type: object
@@ -23338,9 +23500,19 @@ components:
             allOf:
               - $ref: '#/components/schemas/CrossProjectPlanSchedulePlanVersion'
               - type: object
-                required: [activityCount]
+                required: [activityCount, activities]
                 properties:
                   activityCount: { type: integer, minimum: 1, maximum: 551 }
+                  activities:
+                    type: array
+                    maxItems: 551
+                    description: Revisions for exact activity changes in a complete-authority scheduling request.
+                    items:
+                      type: object
+                      required: [rowId, recordRevision]
+                      properties:
+                        rowId: { $ref: '#/components/schemas/PlanActivityId' }
+                        recordRevision: { $ref: '#/components/schemas/Revision' }
       if:
         properties:
           mode: { const: local }
@@ -23432,10 +23604,10 @@ components:
       required: [recordId, recordRevision, canEdit, settings, rows]
       properties:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         canEdit: { type: boolean }
         canPublishDirect: { type: boolean, description: Present for plans with explicit role restrictions. Indicates whether the caller can publish existing plan values through direct write operations. }
-        settings: { $ref: '#/components/schemas/RecordPlanSettings' }
+        settings: { $ref: '#/components/schemas/RecordPlanSettingsView' }
         dateRules:
           type: array
           maxItems: 250
@@ -23447,6 +23619,15 @@ components:
           maxItems: 80
           description: Portable presets from this work item's pinned workflow. Each peer key can be bound to an authorized project activity when the presets are applied.
           items: { $ref: '#/components/schemas/ProjectCrossProjectDateRulePreset' }
+        pendingCrossProjectDateRules:
+          type: object
+          description: Deferred defaults on this work item, visible to an active tenant administrator who is also a direct project administrator.
+          additionalProperties: false
+          required: [since, needsReview, revision]
+          properties:
+            since: { type: string, format: date-time }
+            needsReview: { type: boolean, description: The workflow or project bindings have changed since the defaults were deferred. }
+            revision: { $ref: '#/components/schemas/PendingDateRuleRevision' }
         truncated:
           type: boolean
           description: The plan exceeded the supported hierarchy or row limit.
@@ -23476,8 +23657,11 @@ components:
               parentId: { type: string, description: Parent plan row key. }
               recordId: { $ref: '#/components/schemas/WorkItemId' }
               recordRevision:
-                $ref: '#/components/schemas/Revision'
-                description: Revision of the underlying work item, task, or node owner.
+                $ref: '#/components/schemas/WorkItemRevision'
+                description: Caller-scoped revision of a work item or task. Node rows omit this property.
+              activityRevision:
+                $ref: '#/components/schemas/PlanActivityRevision'
+                description: Caller-scoped revision used to edit this activity's dependencies and cross-project date rules.
               nodeId: { $ref: '#/components/schemas/Id' }
               milestoneId: { $ref: '#/components/schemas/Id' }
               isMilestone: { type: boolean, description: Present as true for a milestone in the pinned workflow. Its row keeps kind node and the node activity ID. }
@@ -23686,7 +23870,7 @@ components:
       additionalProperties: false
       required: [revision, attempt, title]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision', description: Send the current node's raiseReviewIssueRevision. }
         attempt: { type: integer, minimum: 1 }
         title: { type: string, minLength: 1, maxLength: 200 }
         values:
@@ -23702,13 +23886,13 @@ components:
         elementRecordId: { $ref: '#/components/schemas/WorkItemId' }
     RaisedRecordReviewIssue:
       type: object
-      required: [sourceRevision, issue]
+      required: [issue]
       properties:
-        sourceRevision: { $ref: '#/components/schemas/Revision' }
+        sourceNodeRevision: { $ref: '#/components/schemas/RecordNodeRevision', description: Current raise-issue revision when this round remains active. }
         issue: { $ref: '#/components/schemas/RecordReviewIssue' }
     RecordReviewIssue:
       type: object
-      required: [recordId, typeId, title, status, statusName, statusCategory, revision, assigneeIds, workflowId, attempt, raisedAt, closed]
+      required: [recordId, typeId, title, status, statusName, statusCategory, assigneeIds, workflowId, attempt, raisedAt, closed]
       properties:
         recordId: { $ref: '#/components/schemas/WorkItemId' }
         typeId: { $ref: '#/components/schemas/Id' }
@@ -23716,7 +23900,6 @@ components:
         status: { $ref: '#/components/schemas/RecordStatus' }
         statusName: { type: string }
         statusCategory: { type: string, enum: [todo, in_progress, done] }
-        revision: { $ref: '#/components/schemas/Revision' }
         assigneeIds:
           type: array
           items: { $ref: '#/components/schemas/Id' }
@@ -23736,7 +23919,7 @@ components:
       additionalProperties: false
       required: [revision, attempt, deliverableId]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision', description: Send the current node's trimReviewElementRevision. }
         attempt: { type: integer, minimum: 1 }
         deliverableId: { $ref: '#/components/schemas/WorkItemId' }
     AddRecordReviewElementInput:
@@ -23744,7 +23927,7 @@ components:
       additionalProperties: false
       required: [revision, attempt, elementKey]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision', description: Send the current node's addReviewElementRevision. }
         attempt: { type: integer, minimum: 1 }
         elementKey: { $ref: '#/components/schemas/Id' }
     RecordNodeAction:
@@ -23752,7 +23935,7 @@ components:
       additionalProperties: false
       required: [revision, attempt, action]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision' }
         attempt: { type: integer, minimum: 1 }
         action: { type: string, enum: [confirm, return, override_confirm] }
         targetNodeId: { $ref: '#/components/schemas/Id' }
@@ -23788,12 +23971,19 @@ components:
         - type: object
           properties:
             recordId: { $ref: '#/components/schemas/WorkItemId' }
+            submissionProfile:
+              type: string
+              enum: [standard, direct_project_administrator]
+              description: Declared authority required by the current work item type. The profile is independent of live workflow prerequisites.
+    RecordNodeRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque revision scoped to the caller, the pinned work item and one operation on the current node round.
     RecordNodeFlowSnapshot:
       type: object
-      required: [recordId, revision, workflowId, status, state, nodeFlow, forms, nodes, attempts, hasOlderAttempts]
+      required: [recordId, workflowId, status, state, nodeFlow, forms, nodes, attempts, hasOlderAttempts]
       properties:
         recordId: { $ref: '#/components/schemas/Id' }
-        revision: { $ref: '#/components/schemas/Revision' }
         workflowId: { $ref: '#/components/schemas/Id' }
         status: { $ref: '#/components/schemas/RecordStatus' }
         state: { type: string, enum: [active, completed] }
@@ -23810,6 +24000,14 @@ components:
             type: object
             required: [nodeId, attempt, state, confirmedMemberIds]
             properties:
+              submissionRevision: { $ref: '#/components/schemas/RecordNodeRevision' }
+              assigneeRevision: { $ref: '#/components/schemas/RecordNodeRevision' }
+              trimReviewElementRevision: { $ref: '#/components/schemas/RecordNodeRevision' }
+              addReviewElementRevision: { $ref: '#/components/schemas/RecordNodeRevision' }
+              raiseReviewIssueRevision: { $ref: '#/components/schemas/RecordNodeRevision' }
+              linkedRoleRevisions:
+                type: object
+                additionalProperties: { $ref: '#/components/schemas/RecordNodeRevision' }
               nodeId: { $ref: '#/components/schemas/Id' }
               attempt: { type: integer, minimum: 0 }
               milestone: { type: boolean, description: Whether the pinned workflow node records a due date only. }
@@ -23836,37 +24034,24 @@ components:
                 type: array
                 items: { $ref: '#/components/schemas/Id' }
                 description: Current candidate members, available to callers who can edit this assignment.
-              canConfirm: { type: boolean, description: Whether the caller currently qualifies to confirm this active attempt. }
-              confirmationCompletes: { type: boolean, description: Whether confirming now would complete this attempt and accept form values. }
+              canSubmit: { type: boolean, description: Whether the caller is authorized to submit a confirmation. }
+              canSubmitOverride: { type: boolean, description: Whether the caller is authorized to submit a delegated override. }
               finishedLate:
                 type: boolean
                 description: True when lateness markers are enabled and the current valid completed attempt finished on a date after the node's planned due date in the space base time zone.
-              canOverrideConfirmation:
-                type: boolean
-                description: Whether the business line grant and current workflow conditions allow this caller to complete the attempt through override_confirm.
               returnTargetNodeIds:
                 type: array
                 description: Current return targets allowed by the workflow graph and the caller's node permissions.
                 items: { $ref: '#/components/schemas/Id' }
-              writableFieldIds:
+              submitFieldIds:
                 type: array
+                description: Current completion form fields visible and writable by the caller.
                 items: { $ref: '#/components/schemas/Id' }
-              overrideWritableFieldIds:
-                type: array
-                description: Completion form fields the caller may submit with override_confirm.
-                items: { $ref: '#/components/schemas/Id' }
-              blockingReason: { type: string, description: Why the caller cannot confirm the active attempt or why the node is waiting to start. }
+              blockingReason: { type: string, description: Advisory text when the node is waiting to start. }
               conclusion:
                 $ref: '#/components/schemas/RecordNodeConclusion'
-                description: Overall conclusion of the current attempt, including a blocked one on an active node.
+                description: Overall conclusion of the current attempt, from a committed workflow transition.
               conclusionRequired: { type: boolean, description: Whether the caller's confirmation must include conclusionId. }
-              completingConclusionIds:
-                type: array
-                items: { $ref: '#/components/schemas/Id' }
-                description: >-
-                  Personal conclusions with which the caller's confirmation would complete the node and accept form values.
-                  For an independent review the final outcome also depends on the chosen overall conclusion when requirePass is set.
-              overallConclusionRequired: { type: boolean, description: Whether the caller's completing confirmation must include overallConclusionId. }
         attempts:
           type: array
           maxItems: 100

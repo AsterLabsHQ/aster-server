@@ -16,15 +16,16 @@ type PlanActivityDependency struct {
 }
 
 type UpdateRecordPlanActivityDependenciesInput struct {
-	Revision int64                    `json:"revision"`
+	Revision PlanActivityRevision     `json:"revision"`
 	TargetID string                   `json:"targetId"`
 	Set      []PlanActivityDependency `json:"set,omitempty"`
 	Remove   []string                 `json:"remove,omitempty"`
 }
 
 type RecordPlanActivityDependencyResult struct {
-	RecordID string `json:"recordId"`
-	Revision int64  `json:"revision"`
+	RecordID         string               `json:"recordId"`
+	Revision         int64                `json:"-"`
+	ActivityRevision PlanActivityRevision `json:"revision"`
 }
 
 type planActivityEndpoint struct {
@@ -66,7 +67,7 @@ type planActivityPatch struct {
 }
 
 func readPlanActivityPatch(input UpdateRecordPlanActivityDependenciesInput) (planActivityPatch, error) {
-	if input.Revision < 1 {
+	if !input.Revision.Valid() {
 		return planActivityPatch{}, invalid("invalid_revision", "须提供目标工作项修订号")
 	}
 	if len(input.Set)+len(input.Remove) > 100 {
@@ -119,9 +120,12 @@ func (s *Store) UpdateRecordPlanActivityDependencies(ctx context.Context, actor 
 		return RecordPlanActivityDependencyResult{}, invisibleRecord()
 	}
 	var result RecordPlanActivityDependencyResult
-	err = s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, _ int64) error {
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, _ int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
+			return err
+		}
+		if err := access.requirePlanMutationReadScope(ctx); err != nil {
 			return err
 		}
 		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
@@ -150,14 +154,15 @@ func (s *Store) UpdateRecordPlanActivityDependencies(ctx context.Context, actor 
 				return err
 			}
 		}
-		if target.Revision != input.Revision {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		if err := access.requirePlanActivityRevision(ctx, rootID, patch.target, input.Revision); err != nil {
+			return err
 		}
 		if err := applyPlanActivityPatch(ctx, tx, actor, projectID, rootID, &target, patch); err != nil {
 			return err
 		}
-		result = RecordPlanActivityDependencyResult{RecordID: target.ID, Revision: target.Revision}
-		return nil
+		revision, err := access.planActivityRevision(ctx, rootID, patch.target)
+		result = RecordPlanActivityDependencyResult{RecordID: target.ID, Revision: target.Revision, ActivityRevision: revision}
+		return err
 	})
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err
@@ -233,6 +238,7 @@ func applyPlanActivityPatch(ctx context.Context, tx *sql.Tx, actor Principal, pr
 	}
 	var set, runtimeSet []planActivityEdge
 	var added, remove []planActivityEndpoint
+	var enablesScheduling bool
 	for _, edge := range patch.set {
 		previous, exists := byEndpoint[edge.predecessor]
 		if edge.scheduleLinked == nil {
@@ -243,6 +249,8 @@ func applyPlanActivityPatch(ctx context.Context, tx *sql.Tx, actor Principal, pr
 		}
 		if !exists {
 			added = append(added, edge.predecessor)
+		} else if !scheduleLinkEnabled(previous.scheduleLinked) && scheduleLinkEnabled(edge.scheduleLinked) {
+			enablesScheduling = true
 		}
 		if previous.kind != edge.kind {
 			runtimeSet = append(runtimeSet, edge)
@@ -257,12 +265,20 @@ func applyPlanActivityPatch(ctx context.Context, tx *sql.Tx, actor Principal, pr
 	if len(set)+len(remove) == 0 {
 		return nil
 	}
-	cycle, err := planDependencyCycle(ctx, tx, actor.TenantID, projectID, patch.target, added)
-	if err != nil {
-		return err
-	}
-	if cycle {
-		return conflict("plan_activity_dependency_cycle", "计划表依赖不能形成循环")
+	if len(added) != 0 || enablesScheduling {
+		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		if err != nil {
+			return err
+		}
+		if len(added) != 0 {
+			cycle, err := planDependencyCycle(graph, tx, actor.TenantID, projectID, patch.target, added)
+			if err != nil {
+				return err
+			}
+			if cycle {
+				return conflict("plan_activity_dependency_cycle", "计划表依赖不能形成循环")
+			}
+		}
 	}
 	if err := validatePlanActivityBoundaries(ctx, tx, actor.TenantID, projectID, *target, patch.target.nodeID, runtimeSet); err != nil {
 		return err
@@ -374,6 +390,9 @@ func planDependencyCycleAcrossProjects(ctx context.Context, tx *sql.Tx, tenantID
 	if len(added) == 0 {
 		return false, nil
 	}
+	if err := requirePlanTopology(ctx, tx, tenantID); err != nil {
+		return false, err
+	}
 	// Writers already hold every affected project lock. Serialize additions
 	// across their shared tenant graph before reading any reachability edges.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(20261126, hashtext($1))`, tenantID); err != nil {
@@ -394,6 +413,9 @@ func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, tar
 	predecessorProjectID string, added []planActivityEndpoint, projected []projectedPlanDependency) (bool, error) {
 	if len(added) == 0 {
 		return false, nil
+	}
+	if err := requirePlanTopology(ctx, tx, tenantID); err != nil {
+		return false, err
 	}
 	if projected == nil {
 		projected = []projectedPlanDependency{}
@@ -464,6 +486,9 @@ func projectPlanActivityDependencies(ctx context.Context, access recordAccess, r
 			}
 			rows[index].CanEditActivityDependencies = row.CanEditTaskDependencies
 		case "node":
+			if !access.admin && !row.nodeScheduleVisible {
+				continue
+			}
 		default:
 			continue
 		}

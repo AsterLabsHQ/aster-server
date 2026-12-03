@@ -14,7 +14,9 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
 	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
-	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen", RequestID: "activity-schedule-change"}
+	editor := store.Principal{TenantID: admin.TenantID, MemberID: "chen"}
+	scheduler := admin
+	scheduler.RequestID = "activity-schedule-change"
 	space, err := repo.CreateSpace(ctx, admin, "活动联动排期")
 	must(t, err)
 	config := nodeFlowConfiguration()
@@ -60,7 +62,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		t.Helper()
 		_, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, target.ID,
 			store.UpdateRecordPlanTaskDependenciesInput{
-				Revision: target.Revision,
+				Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID),
 				Set:      []store.TaskDependency{{PredecessorID: predecessor.ID, Kind: kind}},
 			})
 		must(t, err)
@@ -69,7 +71,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	link(follower, source, "finish_to_start")
 	link(tail, follower, "finish_to_finish")
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision,
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{
 			Milestones: []store.RecordPlanMilestone{{ID: "ship", Title: "交付", Date: "2026-12-16"}},
 		},
@@ -77,15 +79,15 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	readPlan := func() store.RecordPlan {
 		t.Helper()
-		plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
+		plan, err := repo.RecordPlan(ctx, scheduler, project.ID, root.ID)
 		must(t, err)
 		return plan
 	}
 	preview := func(input store.RecordPlanScheduleInput) (store.RecordPlanSchedulePreview, error) {
-		return repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+		return repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	}
 	apply := func(input store.RecordPlanScheduleInput, hash string) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		return repo.ApplyRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: input, PreviewHash: hash,
 		})
 	}
@@ -145,11 +147,11 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	beforeBoundary.Change = &store.RecordPlanScheduleChange{RowID: rowID(source), Date: boundary.Schedule.DueDate}
 	_, err = preview(beforeBoundary)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_change_conflict")
-	_, err = preview(store.RecordPlanScheduleInput{
+	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{
 		Direction: "forward",
 		Change:    &store.RecordPlanScheduleChange{RowID: rowID(unrelated), Date: unrelated.Schedule.StartDate},
 	})
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	proposed, err := preview(forward)
 	must(t, err)
 	if len(proposed.Items) != 3 || proposed.CalendarRevision != calendar.Revision ||
@@ -199,8 +201,8 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		Direction: "forward",
 		Change:    &store.RecordPlanScheduleChange{RowID: rowID(source), Date: "2026-12-14"},
 	}
-	_, err = preview(restricted)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, restricted)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if !reflect.DeepEqual(beforeForbidden, readPlan()) {
 		t.Fatal("rejected preview changed a record or plan revision")
 	}
@@ -208,7 +210,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	rows, err := db.QueryContext(ctx, `SELECT a.resource_id, o.event_id IS NOT NULL
 		FROM audit_events a LEFT JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=(a.tenant_id,a.project_id,a.id)
 		WHERE (a.tenant_id,a.project_id,a.request_id) = ($1,$2,$3) AND a.event_type = 'work_item.schedule_changed'`,
-		admin.TenantID, project.ID, editor.RequestID)
+		admin.TenantID, project.ID, scheduler.RequestID)
 	must(t, err)
 	defer rows.Close()
 	auditCounts := make(map[string]int)

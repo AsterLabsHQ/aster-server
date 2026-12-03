@@ -39,14 +39,14 @@ func validateRecordPlanDateRulesJSON(raw []byte) error {
 		return err
 	}
 	var input struct {
-		RecordRevision *int64          `json:"recordRevision"`
-		Revision       *int64          `json:"revision"`
-		Rules          json.RawMessage `json:"rules"`
+		RecordRevision *store.WorkItemRevision     `json:"recordRevision"`
+		Revision       *store.PlanSettingsRevision `json:"revision"`
+		Rules          json.RawMessage             `json:"rules"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
-	if input.RecordRevision == nil || *input.RecordRevision < 1 || input.Revision == nil || *input.Revision < 0 || len(input.Rules) == 0 {
+	if input.RecordRevision == nil || !input.RecordRevision.Valid() || input.Revision == nil || !input.Revision.Valid() || len(input.Rules) == 0 {
 		return errors.New("work item revision, plan revision and explicit rules are required")
 	}
 	if bytes.Equal(bytes.TrimSpace(input.Rules), []byte("null")) {

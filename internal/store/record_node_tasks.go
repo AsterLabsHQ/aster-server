@@ -4,43 +4,44 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authz"
 )
 
 const (
-	recordTaskNodeChangedEvent = "work_item.task_node_changed"
-	maxListedRecordNodeTasks   = 100
+	recordTaskNodeChangedEvent           = "work_item.task_node_changed"
+	maxListedRecordNodeTasks             = 100
+	recordNodeTaskReadPermission         = "record_node_task.read"
+	recordTaskNodeBindingWritePermission = "record_node_task.change_binding"
 )
 
 type RecordNodeTask struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	TypeID      string    `json:"typeId"`
-	Status      string    `json:"status"`
-	Revision    int64     `json:"revision"`
-	AssigneeIDs []string  `json:"assigneeIds,omitempty"`
-	Schedule    *Schedule `json:"schedule,omitempty"`
-	CanMove     bool      `json:"canMove,omitempty"`
+	ID              string                        `json:"id"`
+	Title           string                        `json:"title"`
+	TypeID          string                        `json:"typeId"`
+	Status          string                        `json:"status"`
+	BindingRevision RecordTaskNodeBindingRevision `json:"bindingRevision"`
+	AssigneeIDs     []string                      `json:"assigneeIds,omitempty"`
+	Schedule        *Schedule                     `json:"schedule,omitempty"`
+	CanMove         bool                          `json:"canMove,omitempty"`
 }
 
 type RecordNodeTasks struct {
-	Items          []RecordNodeTask `json:"items"`
-	RecordRevision int64            `json:"recordRevision"`
-	Truncated      bool             `json:"truncated,omitempty"`
-	CanManage      bool             `json:"canManage"`
+	Items     []RecordNodeTask `json:"items"`
+	Truncated bool             `json:"truncated,omitempty"`
+	CanManage bool             `json:"canManage"`
 }
 
 type SetRecordTaskNodeInput struct {
-	RecordRevision int64  `json:"recordRevision"`
-	TaskRevision   int64  `json:"taskRevision"`
-	NodeID         string `json:"nodeId"`
+	BindingRevision RecordTaskNodeBindingRevision `json:"bindingRevision"`
+	NodeID          string                        `json:"nodeId"`
 }
 
 type RecordTaskNodeBinding struct {
-	TaskID   string `json:"taskId"`
-	NodeID   string `json:"nodeId,omitempty"`
-	Revision int64  `json:"revision"`
+	TaskID          string                        `json:"taskId"`
+	NodeID          string                        `json:"nodeId,omitempty"`
+	BindingRevision RecordTaskNodeBindingRevision `json:"bindingRevision"`
 }
 
 func recordNodeTaskNotFound() error {
@@ -130,17 +131,14 @@ func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projec
 		return RecordNodeTasks{}, err
 	}
 	defer tx.Rollback()
-	revision, canManage, err := authorizeRecordForm(ctx, tx, actor, projectID, false)
+	access, formAuthority, err := authorizePlanRecordRead(ctx, tx, actor, projectID, recordNodeTaskReadPermission)
 	if err != nil {
 		return RecordNodeTasks{}, err
 	}
-	if revision == 0 {
+	if formAuthority.revision == 0 {
 		return RecordNodeTasks{}, conflict("project_unpublished", "项目配置尚未发布")
 	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
-	if err != nil {
-		return RecordNodeTasks{}, err
-	}
+	canManage := formAuthority.canEdit
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return RecordNodeTasks{}, err
 	}
@@ -181,38 +179,108 @@ func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projec
 			items[i].CanMove = row.CanEditTaskDependencies
 		}
 	}
-	return RecordNodeTasks{Items: sliceOrEmpty(items), RecordRevision: parent.Revision, CanManage: canManage, Truncated: truncated}, tx.Commit()
+	return RecordNodeTasks{Items: sliceOrEmpty(items), CanManage: canManage, Truncated: truncated}, tx.Commit()
 }
 
 func listRecordNodeTasks(ctx context.Context, access recordAccess, recordID, nodeID string) ([]RecordNodeTask, error) {
+	subject, err := recordAuthorizationSubject(access.actor)
+	if err != nil {
+		return nil, err
+	}
 	return queryRows(ctx, access.tx, func(row scanner) (RecordNodeTask, error) {
 		var result RecordNodeTask
 		var assignees []byte
 		var schedule Schedule
-		if err := row.Scan(&result.ID, &result.Title, &result.TypeID, &result.Status, &result.Revision, &assignees,
-			&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes); err != nil {
+		binding := recordTaskNodeBindingState{nodeID: nodeID}
+		if err := row.Scan(&result.ID, &result.Title, &result.TypeID, &result.Status, &assignees,
+			&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes,
+			&binding.stamp, &binding.workflowID, &binding.workflowRevision, &binding.visitID,
+			&binding.parentLifecycle, &binding.taskLifecycle); err != nil {
 			return result, err
 		}
 		if schedule.StartDate != "" || schedule.DueDate != "" || schedule.EstimateMinutes != nil {
 			result.Schedule = &schedule
 		}
-		err := json.Unmarshal(assignees, &result.AssigneeIDs)
+		if err := json.Unmarshal(assignees, &result.AssigneeIDs); err != nil {
+			return result, err
+		}
+		revision, err := binding.revision(subject, access.projectID, recordID, result.ID)
+		result.BindingRevision = revision
 		return result, err
-	}, `SELECT task.id,task.title,task.type_id,task.status,task.revision,
+	}, `SELECT task.id,task.title,task.type_id,task.status,
 		COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id) FROM record_assignees a
 			WHERE (a.tenant_id,a.project_id,a.record_id)=(task.tenant_id,task.project_id,task.id)), '[]'::jsonb),
-		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),''),task.estimate_minutes `+visibleRecordNodeTasksSQL()+`
+		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),''),task.estimate_minutes,
+		(SELECT direct_task.node_binding_stamp::text FROM tasks direct_task
+			WHERE (direct_task.tenant_id,direct_task.project_id,direct_task.id)=(task.tenant_id,task.project_id,task.id)),
+		`+recordTaskNodeBindingPinSQL+` `+visibleRecordNodeTasksSQL()+`
 		ORDER BY task.id LIMIT $7`, access.actor.TenantID, access.projectID, recordID, nodeID, access.memberID(), access.admin, maxListedRecordNodeTasks+1)
+}
+
+func (s *Store) GetRecordTaskNodeBinding(ctx context.Context, actor Principal, projectID, recordID, taskID string) (RecordTaskNodeBinding, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	defer tx.Rollback()
+	access, formAuthority, err := authorizePlanRecordRead(ctx, tx, actor, projectID, recordNodeTaskReadPermission)
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	if formAuthority.revision == 0 {
+		return RecordTaskNodeBinding{}, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	if err := access.requireRecordVisibility(ctx, taskID, true); err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	parent, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	binding, err := loadRecordTaskNodeBinding(ctx, access, recordID, taskID)
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	if binding.nodeID != "" {
+		if err := validateRecordTaskOwnerNode(ctx, access, parent, binding.nodeID, false); err != nil {
+			return RecordTaskNodeBinding{}, err
+		}
+	}
+	subject, err := recordAuthorizationSubject(actor)
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	revision, err := binding.revision(subject, access.projectID, recordID, taskID)
+	if err != nil {
+		return RecordTaskNodeBinding{}, err
+	}
+	return RecordTaskNodeBinding{TaskID: taskID, NodeID: binding.nodeID, BindingRevision: revision}, tx.Commit()
 }
 
 func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectID, recordID, taskID string,
 	input SetRecordTaskNodeInput) (RecordTaskNodeBinding, error) {
-	if input.RecordRevision < 1 || input.TaskRevision < 1 {
-		return RecordTaskNodeBinding{}, invalid("invalid_revision", "须提供所属工作项和任务当前修订号")
+	if !input.BindingRevision.Valid() {
+		return RecordTaskNodeBinding{}, invalid("invalid_revision", "须提供任务节点归属的当前修订")
+	}
+	permission, ok := authz.PermissionByID(recordTaskNodeBindingWritePermission)
+	if !ok || permission.InstallationScope == "" || permission.AdditionalInstallationScope == "" {
+		return RecordTaskNodeBinding{}, authz.ErrInvalidContext
 	}
 	var result RecordTaskNodeBinding
-	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, permission.InstallationScope, true, func(tx *sql.Tx, _ int64) error {
+		authorization, err := recordAuthorizationContext(tx, actor, projectID, permission.ID())
+		if err != nil {
+			return err
+		}
+		if authorization.Subject().Kind() == authz.Installation {
+			if err := appInstallationAccess(ctx, authorization.Transaction(), actor, permission.AdditionalInstallationScope, false); err != nil {
+				return err
+			}
+		}
+		access, err := loadRecordWriteAccess(ctx, authorization.Transaction(), actor, authorization.ProjectID())
 		if err != nil {
 			return err
 		}
@@ -231,7 +299,7 @@ func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectI
 			return err
 		}
 		if task.OwnerID != parent.ID {
-			return missing("record_task_not_found", "此任务不属于当前工作项或无法访问")
+			return recordTaskNotFound()
 		}
 		if err := requireRecordTaskNodeUpdate(ctx, access, parent); err != nil {
 			return err
@@ -239,10 +307,11 @@ func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectI
 		if err := requireRecordTaskNodeUpdate(ctx, access, task); err != nil {
 			return err
 		}
-		previous, err := findCurrentRecordTaskNode(ctx, access, recordID, taskID)
+		binding, err := loadRecordTaskNodeBinding(ctx, access, recordID, taskID)
 		if err != nil {
 			return err
 		}
+		previous := binding.nodeID
 		if previous != "" {
 			if err := validateRecordTaskOwnerNode(ctx, access, parent, previous, false); err != nil {
 				return err
@@ -253,11 +322,18 @@ func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectI
 				return err
 			}
 		}
-		if parent.Revision != input.RecordRevision || task.Revision != input.TaskRevision {
-			return conflict("stale_revision", "所属工作项或任务已更新，请刷新后重试")
+		revision, err := binding.revision(authorization.Subject(), access.projectID, recordID, taskID)
+		if err != nil {
+			return err
+		}
+		if revision != input.BindingRevision {
+			return staleTaskNodeBindingRevision()
 		}
 		if input.NodeID != previous {
 			if err := saveRecordTaskNodeBinding(ctx, access, recordID, task, input.NodeID); err != nil {
+				return err
+			}
+			if err := binding.rotateStamp(ctx, access, recordID, taskID); err != nil {
 				return err
 			}
 			if err := bumpPlanDependencyRevision(ctx, tx, actor.TenantID, projectID, &task); err != nil {
@@ -266,23 +342,16 @@ func (s *Store) SetRecordTaskNode(ctx context.Context, actor Principal, projectI
 			if err := appendRecordTaskNodeChanged(ctx, tx, actor, projectID, recordID, task, previous, input.NodeID); err != nil {
 				return err
 			}
+			binding.nodeID = input.NodeID
+			revision, err = binding.revision(authorization.Subject(), access.projectID, recordID, taskID)
+			if err != nil {
+				return err
+			}
 		}
-		result = RecordTaskNodeBinding{TaskID: taskID, NodeID: input.NodeID, Revision: task.Revision}
+		result = RecordTaskNodeBinding{TaskID: taskID, NodeID: input.NodeID, BindingRevision: revision}
 		return nil
 	})
 	return result, err
-}
-
-func findCurrentRecordTaskNode(ctx context.Context, access recordAccess, recordID, taskID string) (string, error) {
-	var nodeID string
-	err := access.tx.QueryRowContext(ctx, `SELECT binding.owner_node_id FROM records r
-		JOIN record_node_task_bindings binding ON `+currentRecordTaskNodeScope+`
-		WHERE (r.tenant_id,r.project_id,r.id,binding.task_id)=($1,$2,$3,$4)`,
-		access.actor.TenantID, access.projectID, recordID, taskID).Scan(&nodeID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return nodeID, err
 }
 
 func saveRecordTaskNodeBinding(ctx context.Context, access recordAccess, recordID string, task Record, nodeID string) error {

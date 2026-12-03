@@ -44,7 +44,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	confirm := func(current store.RecordNodeFlow, node string, attempt int) store.RecordNodeFlow {
 		t.Helper()
 		result, err := repo.ActOnRecordNode(ctx, actor, project.ID, current.RecordID, node, store.RecordNodeActionInput{
-			Revision: current.Revision, Attempt: attempt, Action: "confirm",
+			Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, current.RecordID, node), Attempt: attempt, Action: "confirm",
 		})
 		must(t, err)
 		return result
@@ -62,7 +62,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 			set = append(set, store.PlanActivityDependency{PredecessorID: predecessor, Kind: "finish_to_start"})
 		}
 		_, err := repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.RecordID, store.UpdateRecordPlanActivityDependenciesInput{
-			Revision: root.Revision, TargetID: "node:" + root.RecordID + ":" + target, Set: set,
+			Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.RecordID, "node:"+root.RecordID+":"+target), TargetID: "node:" + root.RecordID + ":" + target, Set: set,
 		})
 		must(t, err)
 	}
@@ -92,7 +92,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 		t.Fatal("waiting node acquired an attempt")
 	}
 	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, root.ID, "review", store.RecordNodeActionInput{
-		Revision: current.Revision, Attempt: 1, Action: "confirm",
+		Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_not_active")
 	prerequisite = move(move(prerequisite, "reviewing"), "closed")
@@ -112,7 +112,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 	prerequisite = move(prerequisite, "open")
 	current = read(root)
 	returned, err := repo.ActOnRecordNode(ctx, actor, project.ID, root.ID, "review", store.RecordNodeActionInput{
-		Revision: current.Revision, Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "等待重新验证",
+		Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, root.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "等待重新验证",
 	})
 	must(t, err)
 	assertState(returned, "draft", "intake", "waiting", 0)

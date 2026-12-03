@@ -67,8 +67,8 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 		t.Helper()
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
-		input.Revision = flow.Revision
-		input.Attempt = requireNodeState(t, flow, nodeID, "active").Attempt
+		node := requireNodeState(t, flow, nodeID, "active")
+		input.Revision, input.Attempt = node.ActionRevision, node.Attempt
 		_, err = repo.ActOnRecordNode(ctx, admin, project.ID, id, nodeID, input)
 		return err
 	}

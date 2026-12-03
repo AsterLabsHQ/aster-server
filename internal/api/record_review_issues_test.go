@@ -24,8 +24,8 @@ type recordReviewIssueHTTPStore struct {
 func (s *recordReviewIssueHTTPStore) RaiseRecordReviewIssue(_ context.Context, actor store.Principal, projectID, recordID, node string, in store.RaiseRecordReviewIssueInput) (store.RaisedRecordReviewIssue, error) {
 	s.writes++
 	s.actor, s.projectID, s.recordID, s.node, s.raise = actor, projectID, recordID, node, in
-	return store.RaisedRecordReviewIssue{SourceRevision: in.Revision + 1, Issue: store.RecordReviewIssue{
-		RecordID: httpTestPeerRecordID, TypeID: "issue", Title: in.Title, Status: "todo", Revision: 1, AssigneeIDs: in.AssigneeIDs,
+	return store.RaisedRecordReviewIssue{SourceNodeRevision: httpTestNextReviewIssueRevision, Issue: store.RecordReviewIssue{
+		RecordID: httpTestPeerRecordID, TypeID: "issue", Title: in.Title, Status: "todo", AssigneeIDs: in.AssigneeIDs,
 		WorkflowID: "review-flow", Attempt: in.Attempt, RaisedAt: time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC),
 	}}, nil
 }
@@ -38,7 +38,7 @@ func (s *recordReviewIssueHTTPStore) RecordReviewIssues(_ context.Context, actor
 
 func TestReviewIssueHTTPTransport(t *testing.T) {
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/node-flow/nodes/review/review-issues"
-	const command = `{"revision":4,"attempt":2,"title":"Review finding","values":{"note":null},"assigneeIds":["member"],"elementRecordId":"` + httpTestPeerRecordID + `"}`
+	const command = `{"revision":"` + httpTestReviewIssueRevision + `","attempt":2,"title":"Review finding","values":{"note":null},"assigneeIds":["member"],"elementRecordId":"` + httpTestPeerRecordID + `"}`
 	data := &recordReviewIssueHTTPStore{}
 	server := testServer(t, data)
 	send := func(method, query, token, body string, status int) *httptest.ResponseRecorder {
@@ -55,12 +55,13 @@ func TestReviewIssueHTTPTransport(t *testing.T) {
 	}
 	send(http.MethodPost, "", oauthTestAccessToken, command, http.StatusForbidden)
 	for _, body := range []string{
-		`{"revision":4,"attempt":0,"title":"X"}`,
-		`{"revision":4,"attempt":2}`,
-		`{"revision":4,"attempt":2,"title":"X","elementRecordId":"legacy"}`,
-		`{"revision":4,"attempt":2,"title":"X","assigneeIds":["member","member"]}`,
-		`{"revision":4,"attempt":2,"title":"X","values":{"note":false,"note":true}}`,
-		`{"revision":4,"attempt":2,"title":"X","typeId":"unconfigured"}`,
+		`{"revision":4,"attempt":2,"title":"Legacy"}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":0,"title":"X"}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":2}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":2,"title":"X","elementRecordId":"legacy"}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":2,"title":"X","assigneeIds":["member","member"]}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":2,"title":"X","values":{"note":false,"note":true}}`,
+		`{"revision":"` + httpTestReviewIssueRevision + `","attempt":2,"title":"X","typeId":"unconfigured"}`,
 	} {
 		send(http.MethodPost, "", testToken, body, http.StatusBadRequest)
 	}
@@ -71,8 +72,9 @@ func TestReviewIssueHTTPTransport(t *testing.T) {
 		t.Fatalf("invalid commands reached storage: %+v", data)
 	}
 	created := send(http.MethodPost, "", testToken, command, http.StatusCreated)
-	if !strings.Contains(created.Body.String(), `"sourceRevision":5`) || data.writes != 1 || data.actor.MemberID != "member" ||
-		data.raise.Attempt != 2 || data.raise.Revision != 4 || data.raise.ElementRecordID != httpTestPeerRecordID ||
+	if !strings.Contains(created.Body.String(), `"sourceNodeRevision":"`+httpTestNextReviewIssueRevision+`"`) ||
+		strings.Contains(created.Body.String(), `"sourceRevision"`) || strings.Contains(created.Body.String(), `"revision"`) || data.writes != 1 || data.actor.MemberID != "member" ||
+		data.raise.Attempt != 2 || data.raise.Revision != httpTestReviewIssueRevision || data.raise.ElementRecordID != httpTestPeerRecordID ||
 		string(data.raise.Values["note"]) != "null" || len(data.raise.AssigneeIDs) != 1 {
 		t.Fatalf("unexpected review issue command: %+v, %s", data, created.Body)
 	}

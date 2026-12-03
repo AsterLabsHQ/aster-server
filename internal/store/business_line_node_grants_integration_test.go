@@ -156,14 +156,14 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		return repo.ActOnRecordNode(ctx, actor, project.ID, id, nodeID, command)
 	}
 	first := create("review")
-	override := store.RecordNodeActionInput{Revision: first.Revision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
+	override := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
 	sealed, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
 		TypeID: "guarded", Title: "仅创建者流转", BusinessLineID: "review",
 	}, "")
 	must(t, err)
 	_, err = act(superAdmin, sealed.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	if hint := capabilities(superAdmin, sealed.ID, "prepare"); hint.CanOverrideConfirmation {
+	if hint := capabilities(superAdmin, sealed.ID, "prepare"); hint.CanSubmitOverride {
 		t.Fatalf("work-item transition policy did not suppress the delegated capability: %+v", hint)
 	}
 	nextTitle := "业务线管理员尝试改标题"
@@ -176,31 +176,33 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	unrelated := create("independent")
 	_, err = act(lineAdmin, unrelated.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	_, err = act(lineAdmin, first.ID, "prepare", store.RecordNodeActionInput{Revision: first.Revision, Attempt: 1, Action: "confirm"})
+	_, err = act(lineAdmin, first.ID, "prepare", store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm"})
 	requireDomainError(t, err, http.StatusForbidden, "node_role_required")
-	if hint := capabilities(lineAdmin, first.ID, "prepare"); !hint.CanOverrideConfirmation || hint.CanConfirm {
+	if hint := capabilities(lineAdmin, first.ID, "prepare"); !hint.CanSubmitOverride || hint.CanSubmit {
 		t.Fatalf("ancestor administration did not expose explicit override only: %+v", hint)
 	}
-	flow, err := act(lineAdmin, first.ID, "prepare", override)
+	override.Revision = capabilities(lineAdmin, first.ID, "prepare").ActionRevision
+	_, err = act(lineAdmin, first.ID, "prepare", override)
 	must(t, err)
-	override.Revision = flow.Revision
+	override.Revision = unrelatedNodeFixtureRevision
 	_, err = act(lineAdmin, first.ID, "verify", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	returnCommand := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "return", TargetNodeID: "prepare", Reason: "上游凭据需要复查"}
+	returnCommand := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "return", TargetNodeID: "prepare", Reason: "上游凭据需要复查"}
 	_, err = act(lineAdmin, first.ID, "verify", returnCommand)
 	requireStatus(t, err, http.StatusForbidden)
-	if hint := capabilities(superAdmin, first.ID, "verify"); !hint.CanOverrideConfirmation || hint.CanConfirm ||
-		!slices.Equal(hint.OverrideWritableFieldIDs, []string{"evidence"}) || !slices.Equal(hint.ReturnTargetNodeIDs, []string{"prepare"}) {
+	if hint := capabilities(superAdmin, first.ID, "verify"); !hint.CanSubmitOverride || hint.CanSubmit ||
+		!slices.Equal(hint.SubmitFieldIDs, []string{"evidence"}) || !slices.Equal(hint.ReturnTargetNodeIDs, []string{"prepare"}) {
 		t.Fatalf("super administrator capability does not match field and node authority: %+v", hint)
 	}
-	flow, err = act(superAdmin, first.ID, "verify", returnCommand)
+	returnCommand.Revision = capabilities(superAdmin, first.ID, "verify").ActionRevision
+	_, err = act(superAdmin, first.ID, "verify", returnCommand)
 	must(t, err)
-	override.Revision, override.Attempt = flow.Revision, 2
-	flow, err = act(lineAdmin, first.ID, "prepare", override)
+	override.Revision, override.Attempt = capabilities(lineAdmin, first.ID, "prepare").ActionRevision, 2
+	_, err = act(lineAdmin, first.ID, "prepare", override)
 	must(t, err)
-	flow, err = act(reviewer, first.ID, "verify", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 2, Action: "confirm"})
+	_, err = act(reviewer, first.ID, "verify", store.RecordNodeActionInput{Revision: capabilities(reviewer, first.ID, "verify").ActionRevision, Attempt: 2, Action: "confirm"})
 	must(t, err)
-	override.Revision, override.Reason = flow.Revision, "当班授权完成"
+	override.Revision, override.Reason = capabilities(superAdmin, first.ID, "verify").ActionRevision, "当班授权完成"
 	_, err = act(superAdmin, first.ID, "verify", override)
 	requireStatus(t, err, http.StatusBadRequest)
 	override.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"凭据已复核"`), "private": json.RawMessage(`"不可写入"`)}
@@ -247,26 +249,27 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		TypeID: "guarded-return", Title: "回到受限节点", BusinessLineID: "review",
 	}, "")
 	must(t, err)
-	returnNode, err := act(superAdmin, returnItem.ID, "prepare", store.RecordNodeActionInput{
-		Revision: returnItem.Revision, Attempt: 1, Action: "override_confirm", Reason: "完成受限准备",
+	_, err = act(superAdmin, returnItem.ID, "prepare", store.RecordNodeActionInput{
+		Revision: capabilities(superAdmin, returnItem.ID, "prepare").ActionRevision, Attempt: 1, Action: "override_confirm", Reason: "完成受限准备",
 	})
 	must(t, err)
-	returnCommand.Revision = returnNode.Revision
-	if hint := capabilities(lineAdmin, returnItem.ID, "verify"); !hint.CanOverrideConfirmation || len(hint.ReturnTargetNodeIDs) != 0 {
+	returnCommand.Revision = capabilities(lineAdmin, returnItem.ID, "verify").ActionRevision
+	if hint := capabilities(lineAdmin, returnItem.ID, "verify"); !hint.CanSubmitOverride || len(hint.ReturnTargetNodeIDs) != 0 {
 		t.Fatalf("normal delegation incorrectly advertises a path through the restricted upstream attempt: %+v", hint)
 	}
 	_, err = act(lineAdmin, returnItem.ID, "verify", returnCommand)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_return_forbidden")
+	returnCommand.Revision = capabilities(superAdmin, returnItem.ID, "verify").ActionRevision
 	_, err = act(superAdmin, returnItem.ID, "verify", returnCommand)
 	must(t, err)
 
 	live := create("review")
 	limited := replaceGrants("delivery", inherited.Revision, exact.Grants)
-	override = store.RecordNodeActionInput{Revision: live.Revision, Attempt: 1, Action: "override_confirm", Reason: "应拒绝已撤销授权"}
+	override = store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "应拒绝已撤销授权"}
 	_, err = act(lineAdmin, live.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
 	direct := create("delivery")
-	if hint := capabilities(lineAdmin, direct.ID, "prepare"); !hint.CanOverrideConfirmation {
+	if hint := capabilities(lineAdmin, direct.ID, "prepare"); !hint.CanSubmitOverride {
 		t.Fatalf("the exact grant stopped covering its own business line: %+v", hint)
 	}
 	replaceGrants("delivery", limited.Revision, []store.BusinessLineNodeGrant{})
@@ -277,7 +280,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	must(t, err)
 	_, err = act(superAdmin, live.ID, "prepare", override)
 	requireDomainError(t, err, http.StatusForbidden, "business_line_node_override_forbidden")
-	flow, err = act(owner, live.ID, "prepare", store.RecordNodeActionInput{Revision: live.Revision, Attempt: 1, Action: "confirm"})
+	flow, err := act(owner, live.ID, "prepare", store.RecordNodeActionInput{Revision: capabilities(owner, live.ID, "prepare").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	if flow.Revision == live.Revision {
 		t.Fatal("historical work item stopped accepting its legitimate workflow owner after business line suspension")

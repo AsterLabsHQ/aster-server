@@ -66,6 +66,7 @@ type recordPlanDraftAccess struct {
 	flow           *recordFlowSnapshot
 	configRevision int64
 	canEdit        bool
+	canReset       bool
 	canPublish     bool
 }
 
@@ -99,7 +100,7 @@ func (s *Store) SaveRecordPlanDraft(ctx context.Context, actor Principal, projec
 		return RecordPlanDraft{}, err
 	}
 	var result RecordPlanDraft
-	err = s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, savePlanDraft, func(draft recordPlanDraftAccess, state recordPlanDraftState) error {
+	err = s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, savePlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
 		edits, details, err := draft.prepareVisibleDraftEdits(ctx, state.scope, state.head.cells, edits)
 		if err != nil {
 			return err
@@ -137,7 +138,7 @@ func (s *Store) SaveRecordPlanDraft(ctx context.Context, actor Principal, projec
 
 func (s *Store) ResetRecordPlanDraft(ctx context.Context, actor Principal, projectID, recordID string, input ResetRecordPlanDraftInput) (RecordPlanDraft, error) {
 	var result RecordPlanDraft
-	err := s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, resetPlanDraft, func(draft recordPlanDraftAccess, state recordPlanDraftState) error {
+	err := s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, resetPlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
 		if len(state.head.cells) != 0 {
 			if err := draft.persistDraftCells(ctx, state.head.revision, nil, nil, nil); err != nil {
 				return err
@@ -156,7 +157,11 @@ func (s *Store) PreviewRecordPlanDraft(ctx context.Context, actor Principal, pro
 	}
 	var result RecordPlanDraftPreview
 	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
-		if err := draft.requireCompleteAuthority("record_plan_draft.preview", recordPlanDraftEditForbidden()); err != nil {
+		if err := draft.requireDraftAdminCommand("record_plan_draft.preview", recordPlanDraftEditForbidden()); err != nil {
+			return err
+		}
+		ctx, err := authorizePlanTopologyForCommand(ctx, draft.access.tx, actor, false, recordPlanDraftEditForbidden())
+		if err != nil {
 			return err
 		}
 		state, err := draft.loadDraftState(ctx, true)
@@ -193,7 +198,7 @@ func (s *Store) PublishRecordPlanDraft(ctx context.Context, actor Principal, pro
 		return RecordPlanDraftPublishResult{}, invalidRecordPlanDraft()
 	}
 	var result RecordPlanDraftPublishResult
-	err = s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, publishPlanDraft, func(draft recordPlanDraftAccess, state recordPlanDraftState) error {
+	err = s.writeRecordPlanDraft(ctx, actor, projectID, recordID, input.Revision, publishPlanDraft, func(ctx context.Context, draft recordPlanDraftAccess, state recordPlanDraftState) error {
 		head := state.head
 		if len(head.cells) == 0 {
 			return invalidRecordPlanDraft()
@@ -268,7 +273,7 @@ func (draft recordPlanDraftAccess) response(edits []RecordPlanDraftEdit, pin *ta
 	if edits == nil {
 		edits = []RecordPlanDraftEdit{}
 	}
-	return RecordPlanDraft{Revision: revision, CanEdit: draft.canEdit, CanPublish: draft.canPublish, CanReset: draft.canPublish, Changes: edits}, nil
+	return RecordPlanDraft{Revision: revision, CanEdit: draft.canEdit, CanPublish: draft.canPublish, CanReset: draft.canReset, Changes: edits}, nil
 }
 
 func (head recordPlanDraftHead) edits() []RecordPlanDraftEdit {

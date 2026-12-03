@@ -21,14 +21,15 @@ func scheduleLinkEnabled(value *bool) bool {
 }
 
 type UpdateRecordPlanTaskDependenciesInput struct {
-	Revision int64            `json:"revision"`
-	Set      []TaskDependency `json:"set,omitempty"`
-	Remove   []string         `json:"remove,omitempty"`
+	Revision PlanActivityRevision `json:"revision"`
+	Set      []TaskDependency     `json:"set,omitempty"`
+	Remove   []string             `json:"remove,omitempty"`
 }
 
 type RecordPlanTaskDependencyResult struct {
-	TaskID   string `json:"taskId"`
-	Revision int64  `json:"revision"`
+	TaskID           string               `json:"taskId"`
+	Revision         int64                `json:"-"`
+	ActivityRevision PlanActivityRevision `json:"revision"`
 }
 
 func loadTaskDependencies(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string) ([]TaskDependency, error) {
@@ -46,9 +47,12 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 		return RecordPlanTaskDependencyResult{}, err
 	}
 	var result RecordPlanTaskDependencyResult
-	err = s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, _ int64) error {
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, true, func(tx *sql.Tx, _ int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
+			return err
+		}
+		if err := access.requirePlanMutationReadScope(ctx); err != nil {
 			return err
 		}
 		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
@@ -77,14 +81,15 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 				return err
 			}
 		}
-		if target.Revision != input.Revision {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		if err := access.requirePlanActivityRevision(ctx, rootID, planActivityEndpoint{recordID: target.ID}, input.Revision); err != nil {
+			return err
 		}
 		if err := applyTaskDependencyEdits(ctx, access, &target, input); err != nil {
 			return err
 		}
-		result = RecordPlanTaskDependencyResult{TaskID: target.ID, Revision: target.Revision}
-		return nil
+		revision, err := access.planActivityRevision(ctx, rootID, planActivityEndpoint{recordID: target.ID})
+		result = RecordPlanTaskDependencyResult{TaskID: target.ID, Revision: target.Revision, ActivityRevision: revision}
+		return err
 	})
 	if err != nil {
 		return RecordPlanTaskDependencyResult{}, err
@@ -93,7 +98,7 @@ func (s *Store) UpdateRecordPlanTaskDependencies(ctx context.Context, actor Prin
 }
 
 func taskDependencyEditEndpoints(taskID string, input UpdateRecordPlanTaskDependenciesInput) ([]string, error) {
-	if input.Revision < 1 {
+	if !input.Revision.Valid() {
 		return nil, invalid("invalid_revision", "须提供有效的任务修订号")
 	}
 	if !ValidWorkItemID(taskID) {
@@ -216,6 +221,7 @@ func applyTaskDependencyEdits(ctx context.Context, access recordAccess, target *
 	set := make([]TaskDependency, 0, len(input.Set))
 	var runtimeSet []TaskDependency
 	var added, remove []string
+	var enablesScheduling bool
 	for _, edge := range input.Set {
 		existing := byID[edge.PredecessorID]
 		if edge.ScheduleLinked == nil {
@@ -226,6 +232,8 @@ func applyTaskDependencyEdits(ctx context.Context, access recordAccess, target *
 		}
 		if existing.Kind == "" {
 			added = append(added, edge.PredecessorID)
+		} else if !scheduleLinkEnabled(existing.ScheduleLinked) && scheduleLinkEnabled(edge.ScheduleLinked) {
+			enablesScheduling = true
 		}
 		if edge.Kind != existing.Kind {
 			runtimeSet = append(runtimeSet, edge)
@@ -243,8 +251,16 @@ func applyTaskDependencyEdits(ctx context.Context, access recordAccess, target *
 	if err := requireRecordSchedulePublication(ctx, access, *target); err != nil {
 		return err
 	}
-	if err := preventTaskDependencyCycles(ctx, tx, actor.TenantID, projectID, target.ID, added); err != nil {
-		return err
+	if len(added) != 0 || enablesScheduling {
+		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		if err != nil {
+			return err
+		}
+		if len(added) != 0 {
+			if err := preventTaskDependencyCycles(graph, tx, actor.TenantID, projectID, target.ID, added); err != nil {
+				return err
+			}
+		}
 	}
 	if err := validateTaskDependencyBoundaries(ctx, tx, actor.TenantID, projectID, *target, runtimeSet); err != nil {
 		return err

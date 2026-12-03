@@ -14,8 +14,8 @@ func (s service) trimRecordReviewElement(ctx kratoshttp.Context, actor store.Pri
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 || input.Attempt < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_action", "supply a work item revision and a positive node attempt")
+	if !input.Revision.Valid() || input.Attempt < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_action", "supply a review operation revision and a positive node attempt")
 	}
 	if !store.ValidWorkItemID(input.DeliverableID) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_record", "supply the deliverable work item ID")
@@ -35,8 +35,8 @@ func (s service) addRecordReviewElement(ctx kratoshttp.Context, actor store.Prin
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 || input.Attempt < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_action", "supply a work item revision and a positive node attempt")
+	if !input.Revision.Valid() || input.Attempt < 1 {
+		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_action", "supply a review operation revision and a positive node attempt")
 	}
 	if !validIdentifier(input.ElementKey) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_review_element_key", "supply the library element key")

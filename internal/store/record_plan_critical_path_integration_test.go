@@ -69,20 +69,18 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, err)
 
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: t2.Revision,
+		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Set:      []store.TaskDependency{{PredecessorID: t1.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t4.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: t4.Revision,
+		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t4.ID),
 		Set:      []store.TaskDependency{{PredecessorID: t3.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	// Also link tSecret -> t2 so we verify hidden predecessor does NOT leak into editor's float!
-	t2Now, err := repo.Record(ctx, admin, projectA.ID, t2.ID)
-	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: t2Now.Revision,
+		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Set:      []store.TaskDependency{{PredecessorID: tSecret.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
@@ -129,11 +127,9 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 		TypeID: "open-task", OwnerID: peerRoot.ID, Title: "外部前置任务", Schedule: &store.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-04"},
 	}, "")
 	must(t, err)
-	t4Now, err := repo.Record(ctx, admin, projectA.ID, t4.ID)
-	must(t, err)
 	linked := true
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, projectA.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
-		Revision: t4Now.Revision,
+		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t4.ID),
 		TargetID: "record:" + t4.ID,
 		Predecessor: store.CrossProjectPlanEndpoint{
 			ProjectID: projectB.ID, RootRecordID: peerRoot.ID, ActivityID: "record:" + peerTask.ID,
@@ -144,10 +140,8 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Remove tSecret dependency from t2, then delete tSecret so we can isolate cross-project partial vs visible behavior.
-	t2Ref, err := repo.Record(ctx, admin, projectA.ID, t2.ID)
-	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, projectA.ID, root.ID, t2.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: t2Ref.Revision,
+		Revision: planActivityRevisionFixture(t, repo, admin, projectA.ID, root.ID, "record:"+t2.ID),
 		Remove:   []string{tSecret.ID},
 	})
 	must(t, err)

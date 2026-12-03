@@ -36,8 +36,10 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 		Mode:             "joint",
 		CalendarRevision: 3,
 		Plans: []store.RecordPlanScheduleScopePlan{
-			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "peer", RecordID: httpTestPeerRecordID}, RecordRevision: 6, PlanRevision: 2, ActivityCount: 4},
-			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1},
+			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "peer", RecordID: httpTestPeerRecordID}, RecordRevision: 6, PlanRevision: 2, ActivityCount: 1,
+				Activities: []store.RecordPlanScheduleScopeActivity{{RowID: "node:" + httpTestPeerRecordID + ":intake", RecordRevision: 6}}},
+			{CrossProjectPlanReference: store.CrossProjectPlanReference{ProjectID: "project", RecordID: httpTestRecordID}, RecordRevision: 5, PlanRevision: 0, ActivityCount: 1,
+				Activities: []store.RecordPlanScheduleScopeActivity{{RowID: "record:" + httpTestRecordID, RecordRevision: 5}}},
 		},
 	}}
 	server := testServer(t, data)
@@ -72,7 +74,7 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 		data.actor.TenantID != "tenant" || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID {
 		t.Fatalf("unexpected member scope response %d: %s", response.Code, response.Body)
 	}
-	const expected = `{"mode":"joint","calendarRevision":3,"plans":[{"projectId":"peer","recordId":"` + httpTestPeerRecordID + `","recordRevision":6,"planRevision":2,"activityCount":4},{"projectId":"project","recordId":"` + httpTestRecordID + `","recordRevision":5,"planRevision":0,"activityCount":1}]}`
+	const expected = `{"mode":"joint","calendarRevision":3,"plans":[{"projectId":"peer","recordId":"` + httpTestPeerRecordID + `","recordRevision":6,"planRevision":2,"activityCount":1,"activities":[{"rowId":"node:` + httpTestPeerRecordID + `:intake","recordRevision":6}]},{"projectId":"project","recordId":"` + httpTestRecordID + `","recordRevision":5,"planRevision":0,"activityCount":1,"activities":[{"rowId":"record:` + httpTestRecordID + `","recordRevision":5}]}]}`
 	var received, want any
 	if err := json.Unmarshal(response.Body.Bytes(), &received); err != nil {
 		t.Fatal(err)
@@ -87,14 +89,14 @@ func TestRecordPlanScheduleScopeHTTP(t *testing.T) {
 	data.scope.Mode = "local"
 	data.scope.Plans = data.scope.Plans[1:]
 	response = request(path, oauthTestAccessToken)
-	if response.Code != http.StatusOK || data.calls != 2 || data.actor.InstallationID != "installation" ||
-		data.actor.TenantID != "installed-tenant" || !strings.Contains(response.Body.String(), `"mode":"local"`) {
-		t.Fatalf("unexpected application scope response %d: %s", response.Code, response.Body)
+	if response.Code != http.StatusForbidden || data.calls != 1 ||
+		!strings.Contains(response.Body.String(), `"code":"application_operation_forbidden"`) {
+		t.Fatalf("application reached schedule discovery %d: %s", response.Code, response.Body)
 	}
 
 	data.err = &store.Error{Status: http.StatusConflict, Code: "record_plan_schedule_incomplete_scope", Message: "The schedule scope is incomplete"}
 	response = request(path, testToken)
-	if response.Code != http.StatusConflict || data.calls != 3 ||
+	if response.Code != http.StatusConflict || data.calls != 2 ||
 		!strings.Contains(response.Body.String(), `"code":"record_plan_schedule_incomplete_scope"`) || strings.Contains(response.Body.String(), `"plans"`) {
 		t.Fatalf("unexpected incomplete scope response %d: %s", response.Code, response.Body)
 	}

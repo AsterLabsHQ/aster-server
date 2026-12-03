@@ -103,7 +103,7 @@ func TestReviewConclusionRoutingAndElementGateOnPostgres(t *testing.T) {
 	}
 	act := func(id, nodeID, conclusionID string) error {
 		flow := nodeFlow(id)
-		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, id, nodeID, store.RecordNodeActionInput{Revision: flow.Revision,
+		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, id, nodeID, store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, id, nodeID),
 			Attempt: requireNodeState(t, flow, nodeID, "active").Attempt, Action: "confirm", ConclusionID: conclusionID})
 		return err
 	}

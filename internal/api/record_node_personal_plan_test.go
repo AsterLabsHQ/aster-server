@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,9 @@ import (
 
 	"ones.local/backend/internal/store"
 )
+
+const personalPlanTestRecordRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const personalPlanTestRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type recordNodePersonalPlanTestStore struct {
 	testStore
@@ -26,13 +30,14 @@ func (s *recordNodePersonalPlanTestStore) ResolveApplicationToken(ctx context.Co
 func (s *recordNodePersonalPlanTestStore) GetRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string) (store.RecordNodePersonalPlan, error) {
 	s.actor, s.node = actor, node
 	s.reads++
-	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: 5}, nil
+	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: personalPlanTestRecordRevision,
+		Revision: personalPlanTestRevision}, nil
 }
 
 func (s *recordNodePersonalPlanTestStore) UpdateRecordNodePersonalPlan(_ context.Context, actor store.Principal, _, _, node string, input store.UpdateRecordNodePersonalPlanInput) (store.RecordNodePersonalPlan, error) {
 	s.actor, s.node, s.input = actor, node, input
 	s.writes++
-	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision + 1}, nil
+	return store.RecordNodePersonalPlan{Mode: store.NodeScheduleModePerPerson, RecordRevision: input.RecordRevision, Revision: input.Revision}, nil
 }
 
 func TestRecordNodePersonalPlanHTTP(t *testing.T) {
@@ -55,18 +60,27 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 	if data.reads != 1 || !data.actor.IsApplication() || data.node != "review" || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("unexpected application read: %+v", data)
 	}
-	const clear = `{"recordRevision":5,"revision":0,"schedule":null}`
+	var plan store.RecordNodePersonalPlan
+	if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil ||
+		plan.RecordRevision != personalPlanTestRecordRevision || plan.Revision != personalPlanTestRevision {
+		t.Fatalf("GET did not encode the opaque revisions: %s", response.Body)
+	}
+	const revisions = `{"recordRevision":"` + personalPlanTestRecordRevision + `","revision":"` + personalPlanTestRevision + `"`
+	const clear = revisions + `,"schedule":null}`
 	request(http.MethodPut, oauthTestAccessToken, clear, http.StatusForbidden)
 	for _, body := range []string{
-		`{"revision":0,"schedule":null}`,
-		`{"recordRevision":5,"schedule":null}`,
-		`{"recordRevision":5,"revision":0}`,
-		`{"recordRevision":5,"revision":0,"mode":"per_person","schedule":null}`,
-		`{"recordRevision":5,"revision":0,"mode":"automatic"}`,
-		`{"recordRevision":5,"revision":0,"schedule":{}}`,
-		`{"recordRevision":5,"revision":0,"schedule":{"dueDate":null}}`,
-		`{"recordRevision":5,"revision":0,"schedule":{"estimateMinutes":1,"estimateMinutes":2}}`,
-		`{"recordRevision":5,"revision":0,"schedule":null,"memberId":"someone-else"}`,
+		`{"revision":"` + personalPlanTestRevision + `","schedule":null}`,
+		`{"recordRevision":"` + personalPlanTestRecordRevision + `","schedule":null}`,
+		`{"recordRevision":5,"revision":"` + personalPlanTestRevision + `","schedule":null}`,
+		`{"recordRevision":"` + personalPlanTestRecordRevision + `","revision":0,"schedule":null}`,
+		`{"recordRevision":"` + personalPlanTestRecordRevision + `","revision":"invalid","schedule":null}`,
+		revisions + `}`,
+		revisions + `,"mode":"per_person","schedule":null}`,
+		revisions + `,"mode":"automatic"}`,
+		revisions + `,"schedule":{}}`,
+		revisions + `,"schedule":{"dueDate":null}}`,
+		revisions + `,"schedule":{"estimateMinutes":1,"estimateMinutes":2}}`,
+		revisions + `,"schedule":null,"memberId":"someone-else"}`,
 	} {
 		request(http.MethodPut, testToken, body, http.StatusBadRequest)
 	}
@@ -74,18 +88,19 @@ func TestRecordNodePersonalPlanHTTP(t *testing.T) {
 		t.Fatalf("unauthorized or invalid command reached the store: %d", data.writes)
 	}
 	request(http.MethodPut, testToken, clear, http.StatusOK)
-	if !data.input.ScheduleSet || data.input.Schedule != nil || data.input.Revision != 0 || data.actor.MemberID != "member" {
+	if !data.input.ScheduleSet || data.input.Schedule != nil || data.input.RecordRevision != personalPlanTestRecordRevision ||
+		data.input.Revision != personalPlanTestRevision || data.actor.MemberID != "member" {
 		t.Fatalf("clear semantics changed: %+v", data.input)
 	}
-	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":1,"schedule":{"estimateMinutes":0}}`, http.StatusOK)
+	request(http.MethodPut, testToken, revisions+`,"schedule":{"estimateMinutes":0}}`, http.StatusOK)
 	if !data.input.ScheduleSet || data.input.Schedule == nil || data.input.Schedule.EstimateMinutes == nil || *data.input.Schedule.EstimateMinutes != 0 {
 		t.Fatalf("zero estimate lost: %+v", data.input)
 	}
-	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":2,"mode":"node_total"}`, http.StatusOK)
+	request(http.MethodPut, testToken, revisions+`,"mode":"node_total"}`, http.StatusOK)
 	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeNodeTotal {
 		t.Fatalf("mode command changed: %+v", data.input)
 	}
-	request(http.MethodPut, testToken, `{"recordRevision":5,"revision":3,"mode":"dynamic"}`, http.StatusOK)
+	request(http.MethodPut, testToken, revisions+`,"mode":"dynamic"}`, http.StatusOK)
 	if data.input.ScheduleSet || data.input.Mode != store.NodeScheduleModeDynamic {
 		t.Fatalf("dynamic mode command changed: %+v", data.input)
 	}

@@ -10,10 +10,10 @@ import (
 )
 
 type recordNodePersonalPlanBody struct {
-	RecordRevision int64           `json:"recordRevision"`
-	Revision       *int64          `json:"revision"`
-	Mode           string          `json:"mode"`
-	Schedule       json.RawMessage `json:"schedule"`
+	RecordRevision store.WorkItemRevision         `json:"recordRevision"`
+	Revision       store.NodePersonalPlanRevision `json:"revision"`
+	Mode           string                         `json:"mode"`
+	Schedule       json.RawMessage                `json:"schedule"`
 }
 
 func (s service) getRecordNodePersonalPlan(ctx kratoshttp.Context, actor store.Principal) error {
@@ -40,7 +40,7 @@ func (s service) updateRecordNodePersonalPlan(ctx kratoshttp.Context, actor stor
 		return nil
 	}
 	input := store.UpdateRecordNodePersonalPlanInput{
-		RecordRevision: body.RecordRevision, Revision: *body.Revision, Mode: body.Mode, ScheduleSet: body.Schedule != nil,
+		RecordRevision: body.RecordRevision, Revision: body.Revision, Mode: body.Mode, ScheduleSet: body.Schedule != nil,
 	}
 	if input.ScheduleSet {
 		if err := json.Unmarshal(body.Schedule, &input.Schedule); err != nil {
@@ -79,7 +79,7 @@ func validateRecordNodePersonalPlanJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return err
 	}
-	if body.RecordRevision < 1 || body.Revision == nil || *body.Revision < 0 || hasMode == (body.Schedule != nil) {
+	if !body.RecordRevision.Valid() || !body.Revision.Valid() || hasMode == (body.Schedule != nil) {
 		return errors.New("revisions and exactly one change are required")
 	}
 	if hasMode && body.Mode != store.NodeScheduleModeNodeTotal && body.Mode != store.NodeScheduleModePerPerson && body.Mode != store.NodeScheduleModeDynamic {

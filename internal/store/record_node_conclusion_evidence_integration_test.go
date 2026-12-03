@@ -67,7 +67,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		before := readFlow(t, recordID)
 		active := requireNodeState(t, before, nodeID, "active")
 		after, err := repo.ActOnRecordNode(ctx, admin, project.ID, recordID, nodeID, store.RecordNodeActionInput{
-			Revision: before.Revision, Attempt: active.Attempt, Action: "confirm", ConclusionID: conclusion,
+			Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, recordID, nodeID), Attempt: active.Attempt, Action: "confirm", ConclusionID: conclusion,
 		})
 		must(t, err)
 		return after
@@ -86,8 +86,8 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		_, err = repo.SetRecordArchived(ctx, admin, project.ID, element.ID, elementFlow.Revision, true)
 		must(t, err)
 		before := requireNodeState(t, readFlow(t, record.ID), "review", "active")
-		if !before.CanConfirm || before.ConfirmationCompletes {
-			t.Fatalf("archived failure should allow a vote without closing: %+v", before)
+		if !before.CanSubmit || !before.SubmissionRevision.Valid() {
+			t.Fatalf("archive changed the reviewer's admission: %+v", before)
 		}
 		after := requireNodeState(t, confirm(t, record.ID, "review", "approve"), "review", "active")
 		if after.Conclusion == nil || after.Conclusion.Outcome != store.NodeConclusionFailed || !after.Conclusion.Blocked {

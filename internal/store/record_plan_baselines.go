@@ -24,7 +24,7 @@ type RecordPlanBaselineSummary struct {
 	RecordID          string    `json:"recordId"`
 	Name              string    `json:"name"`
 	Description       string    `json:"description,omitempty"`
-	RecordRevision    int64     `json:"recordRevision"`
+	RecordRevision    int64     `json:"-"`
 	CreatedAt         time.Time `json:"createdAt"`
 	CreatedByMemberID string    `json:"createdByMemberId,omitempty"`
 	UpdatedAt         time.Time `json:"updatedAt"`
@@ -315,11 +315,7 @@ func (s *Store) ListRecordPlanBaselines(ctx context.Context, actor Principal, pr
 		return RecordPlanBaselineList{}, err
 	}
 	defer tx.Rollback()
-	configRevision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return RecordPlanBaselineList{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, configRevision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_plan.read")
 	if err != nil {
 		return RecordPlanBaselineList{}, err
 	}
@@ -573,10 +569,7 @@ func (s *Store) RecordPlanBaseline(ctx context.Context, actor Principal, project
 		return RecordPlanBaseline{}, err
 	}
 	defer tx.Rollback()
-	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, false); err != nil {
-		return RecordPlanBaseline{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_plan.read")
 	if err != nil {
 		return RecordPlanBaseline{}, err
 	}

@@ -77,9 +77,10 @@ func TestAuthorizationCriticalPathHiddenDonorNoninterferenceOnPostgres(t *testin
 		// Put the writable target in the donor project so creating the edge does
 		// not advance the revision of any row visible in the local plan.
 		linked := true
+		proof := authzWorldResult(world.repo.RecordPlanActivityRevision(world.ctx, world.admin, donor.ID, donorRoot.ID, "record:"+donorTask.ID)).require(t)
 		authzWorldResult(world.repo.UpdateCrossProjectPlanDependency(world.ctx, world.admin, donor.ID, donorRoot.ID,
 			store.UpdateCrossProjectPlanDependencyInput{
-				Revision: donorTask.Revision, TargetID: "record:" + donorTask.ID,
+				Revision: proof.Revision, TargetID: "record:" + donorTask.ID,
 				Predecessor: store.CrossProjectPlanEndpoint{ProjectID: world.project.ID, RootRecordID: root.ID, ActivityID: "record:" + localTask.ID},
 				Kind:        "finish_to_start", ScheduleLinked: &linked,
 			})).require(t)

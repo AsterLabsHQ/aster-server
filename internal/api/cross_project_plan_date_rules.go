@@ -61,6 +61,38 @@ func (s service) applyRecordPlanCrossProjectDateRulePresets(ctx kratoshttp.Conte
 	return ctx.JSON(http.StatusOK, result)
 }
 
+func (s service) applyRecordPlanPendingDateRules(ctx kratoshttp.Context, actor store.Principal) error {
+	vars := ctx.Vars()
+	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
+	if !validIdentifier(projectID) || !store.ValidWorkItemID(recordID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+	}
+	type pendingDateRuleInput struct {
+		Revision store.PendingDateRuleRevision `json:"revision"`
+	}
+	input, ok := readJSONWithValidator[pendingDateRuleInput](ctx, maxJSONBody, func(raw []byte) error {
+		if err := validateObjectProperties(raw, "revision"); err != nil {
+			return err
+		}
+		var input pendingDateRuleInput
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return err
+		}
+		if !input.Revision.Valid() {
+			return errors.New("a valid pending date rule revision is required")
+		}
+		return nil
+	})
+	if !ok {
+		return nil
+	}
+	if err := s.storage.ApplyRecordPlanPendingDateRules(ctx, actor, projectID, recordID, input.Revision); err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func validateApplyRecordPlanCrossProjectDateRulePresetsJSON(raw []byte) error {
 	if err := validateObjectProperties(raw, "revision", "bindings", "plans"); err != nil {
 		return err
@@ -73,11 +105,11 @@ func validateApplyRecordPlanCrossProjectDateRulePresetsJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
-	if input.Revision < 1 || len(input.Bindings) == 0 || len(input.Plans) < 2 {
+	if !input.Revision.Valid() || len(input.Bindings) == 0 || len(input.Plans) < 2 {
 		return errors.New("supply a revision, at least one peer binding and at least two plan roots")
 	}
 	for _, binding := range input.Bindings {
-		if !validIdentifier(binding.Key) || binding.Revision < 1 {
+		if !validIdentifier(binding.Key) || !binding.Revision.Valid() {
 			return errors.New("peer bindings require a valid key and positive activity owner revision")
 		}
 		if err := validateCrossProjectScheduleActivity(binding.CrossProjectPlanEndpoint); err != nil {
@@ -117,7 +149,7 @@ func validateCrossProjectPlanDateRuleJSON(raw []byte) error {
 	if err := validateCrossProjectScheduleActivity(input.Source); err != nil {
 		return err
 	}
-	if input.Revision < 1 || !validPlanActivityID(input.TargetID) {
+	if !input.Revision.Valid() || !validPlanActivityID(input.TargetID) {
 		return errors.New("target activity and revision are required")
 	}
 	if (input.SourceDate != "start" && input.SourceDate != "finish") || (input.TargetDate != "start" && input.TargetDate != "finish") {

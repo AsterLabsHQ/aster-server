@@ -60,7 +60,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 		}, "")
 		must(t, err)
 		_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
-			RecordRevision: parent.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{
 				NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-11", EstimateMinutes: &estimate},
 			}}},
 		})

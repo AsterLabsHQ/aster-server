@@ -11,26 +11,30 @@ import (
 )
 
 type RecordPlan struct {
-	RecordID                    string                              `json:"recordId"`
-	RecordRevision              int64                               `json:"recordRevision"`
-	CanEdit                     bool                                `json:"canEdit"`
-	CanPublishDirect            *bool                               `json:"canPublishDirect,omitempty"`
-	Settings                    RecordPlanSettings                  `json:"settings"`
-	Rows                        []RecordPlanRow                     `json:"rows"`
-	Truncated                   bool                                `json:"truncated,omitempty"`
-	DateRules                   []RecordPlanDateRule                `json:"dateRules,omitempty"`
-	DateRulesOverridden         bool                                `json:"dateRulesOverridden,omitempty"`
-	CrossProjectDateRulePresets []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
-	CriticalPath                *RecordPlanCriticalPath             `json:"criticalPath,omitempty"`
-	Baseline                    *RecordPlanBaselineSummary          `json:"baseline,omitempty"`
-	BaselinePartial             bool                                `json:"baselinePartial,omitempty"`
+	RecordID                     string                              `json:"recordId"`
+	RecordRevision               int64                               `json:"-"`
+	WorkItemRevision             WorkItemRevision                    `json:"recordRevision"`
+	CanEdit                      bool                                `json:"canEdit"`
+	CanPublishDirect             *bool                               `json:"canPublishDirect,omitempty"`
+	Settings                     RecordPlanSettingsView              `json:"settings"`
+	Rows                         []RecordPlanRow                     `json:"rows"`
+	Truncated                    bool                                `json:"truncated,omitempty"`
+	DateRules                    []RecordPlanDateRule                `json:"dateRules,omitempty"`
+	DateRulesOverridden          bool                                `json:"dateRulesOverridden,omitempty"`
+	CrossProjectDateRulePresets  []ProjectCrossProjectDateRulePreset `json:"crossProjectDateRulePresets,omitempty"`
+	PendingCrossProjectDateRules *RecordPlanPendingDateRules         `json:"pendingCrossProjectDateRules,omitempty"`
+	CriticalPath                 *RecordPlanCriticalPath             `json:"criticalPath,omitempty"`
+	Baseline                     *RecordPlanBaselineSummary          `json:"baseline,omitempty"`
+	BaselinePartial              bool                                `json:"baselinePartial,omitempty"`
 }
 
 type RecordPlanRow struct {
 	ID                          string                           `json:"id"`
 	ParentID                    string                           `json:"parentId,omitempty"`
 	RecordID                    string                           `json:"recordId"`
-	RecordRevision              int64                            `json:"recordRevision,omitempty"`
+	RecordRevision              int64                            `json:"-"`
+	WorkItemRevision            WorkItemRevision                 `json:"recordRevision,omitempty"`
+	ActivityRevision            PlanActivityRevision             `json:"activityRevision,omitempty"`
 	NodeID                      string                           `json:"nodeId,omitempty"`
 	MilestoneID                 string                           `json:"milestoneId,omitempty"`
 	IsMilestone                 bool                             `json:"isMilestone,omitempty"`
@@ -59,7 +63,8 @@ type RecordPlanRow struct {
 	BaselineSchedule            *Schedule                        `json:"baselineSchedule,omitempty"`
 	ElementsTotal               *int                             `json:"elementsTotal,omitempty"`
 	ElementsSatisfied           *int                             `json:"elementsSatisfied,omitempty"`
-	ElementsBlocking            *int                             `json:"elementsBlocking,omitempty"`
+	nodeScheduleVisible         bool
+	ElementsBlocking            *int `json:"elementsBlocking,omitempty"`
 }
 
 const maxRecordPlanDescendants = 500
@@ -68,17 +73,27 @@ func (s *Store) RecordPlan(ctx context.Context, actor Principal, projectID, reco
 	return s.RecordPlanWithOptions(ctx, actor, projectID, recordID, RecordPlanOptions{})
 }
 
+func authorizePlanRecordRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID, permissionID string) (recordAccess, recordFormAccess, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
+	if err != nil {
+		return recordAccess{}, recordFormAccess{}, err
+	}
+	form, err := authorizeRecordFormAccess(ctx, scope.Transaction(), actor, scope.ProjectID(), scope.Permission().InstallationScope, false)
+	if err != nil {
+		return recordAccess{}, recordFormAccess{}, err
+	}
+	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
+	access.admin, access.projectEditor = form.role == "admin", form.role == "editor"
+	return access, form, nil
+}
+
 func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, projectID, recordID string, options RecordPlanOptions) (RecordPlan, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return RecordPlan{}, err
 	}
 	defer tx.Rollback()
-	configRevision, canEdit, err := authorizeRecordForm(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return RecordPlan{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, formAuthority, err := authorizePlanRecordRead(ctx, tx, actor, projectID, "record_plan.read")
 	if err != nil {
 		return RecordPlan{}, err
 	}
@@ -89,6 +104,7 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 	if err != nil {
 		return RecordPlan{}, err
 	}
+	configRevision, canEdit := formAuthority.revision, formAuthority.canEdit
 	if canEdit {
 		action, err := access.loadRecordActionAccess(ctx, root.ID)
 		if err != nil {
@@ -99,7 +115,11 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 			return RecordPlan{}, err
 		}
 	}
-	settings, err := loadRecordPlanSettings(ctx, tx, actor.TenantID, projectID, recordID)
+	canReplaceSettings, err := access.canReplaceRecordPlanSettings(ctx)
+	if err != nil {
+		return RecordPlan{}, err
+	}
+	settings, err := loadRecordPlanSettingsProjection(ctx, tx, actor.TenantID, projectID, recordID, canReplaceSettings)
 	if err != nil {
 		return RecordPlan{}, err
 	}
@@ -122,14 +142,31 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 		canPublishDirect = &allowed
 		canEditDeliverables = canEdit && editDraft
 	}
-	if canEdit && flow != nil && flow.NodeFlow != nil {
+	if flow != nil && flow.NodeFlow != nil {
 		if err := projectRecordPlanNodeDateAccess(ctx, access, root, *flow, extras); err != nil {
 			return RecordPlan{}, err
 		}
 	}
+	var fullSettingsRevision *PlanSettingsRevision
+	if canReplaceSettings {
+		pin, err := access.loadRecordPlanSettingsPin(ctx, root.ID)
+		if err != nil {
+			return RecordPlan{}, err
+		}
+		revision := pin.revision(access, root.ID, settings.Revision)
+		fullSettingsRevision = &revision
+	}
+	projectedSettings := projectRecordPlanSettings(settings, extras, canEdit, fullSettingsRevision)
 	rows := orderRecordPlanRows(recordID, records, extras)
 	if err := projectRecordPlanPlannedDurations(ctx, access, rows); err != nil {
 		return RecordPlan{}, err
+	}
+	for index := range rows {
+		row := &rows[index]
+		if row.Kind == "node" && !row.nodeScheduleVisible {
+			row.BaseDurationWorkdays = nil
+			row.PlannedDurationWorkdays = nil
+		}
 	}
 	if canEdit {
 		if err := projectRecordPlanTaskEditAccess(ctx, access, rows, false); err != nil {
@@ -154,7 +191,17 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 	}
 	var crossProjectPresets []ProjectCrossProjectDateRulePreset
 	if flow != nil && flow.NodeFlow != nil {
-		crossProjectPresets = slices.Clone(flow.NodeFlow.CrossProjectDateRulePresets)
+		visible := make(map[string]bool, len(extras))
+		for _, row := range extras {
+			if row.Kind == "node" && row.nodeScheduleVisible {
+				visible[row.NodeID] = true
+			}
+		}
+		for _, preset := range flow.NodeFlow.CrossProjectDateRulePresets {
+			if visible[preset.NodeID] {
+				crossProjectPresets = append(crossProjectPresets, preset)
+			}
+		}
 	}
 	dateRules, err := loadEffectiveRecordPlanDateRules(ctx, access, root.ID, flow, settings.dateRules)
 	if err != nil {
@@ -162,9 +209,14 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 	}
 	var criticalPath *RecordPlanCriticalPath
 	if options.CriticalPath {
-		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, truncated, rows)
+		visibleRows := planRowsWithVisibleSchedule(rows)
+		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, truncated, visibleRows)
 		if err != nil {
 			return RecordPlan{}, err
+		}
+		visibleByID := indexBy(visibleRows, func(row RecordPlanRow) string { return row.ID })
+		for index := range rows {
+			rows[index].CriticalPath = visibleByID[rows[index].ID].CriticalPath
 		}
 	}
 	var baselineSummary *RecordPlanBaselineSummary
@@ -184,22 +236,82 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 			}
 		}
 		for i := range rows {
-			if sched, ok := byID[rows[i].ID]; ok {
+			if sched, ok := byID[rows[i].ID]; ok && (rows[i].Kind != "node" || rows[i].nodeScheduleVisible) {
 				rows[i].BaselineSchedule = sched
 			}
 		}
 	}
+	revision, err := projectRecordPlanPublicRevisions(ctx, access, root.ID, rows)
+	if err != nil {
+		return RecordPlan{}, err
+	}
+	var pendingDateRules *RecordPlanPendingDateRules
+	if pending := settings.pendingDateRules; pending != nil {
+		pendingDateRules = &RecordPlanPendingDateRules{
+			Since: pending.Since,
+			NeedsReview: pending.InitialBindingRevision != pending.CurrentBindingRevision ||
+				pending.InitialFlowRevision != pending.CurrentFlowRevision || pending.InitialFlowKey != pending.CurrentFlowKey,
+			Revision: pending.revision(actor, projectID, recordID),
+		}
+	}
 	return RecordPlan{
-		RecordID: recordID, RecordRevision: root.Revision, CanEdit: canEdit,
+		RecordID: recordID, RecordRevision: root.Revision, WorkItemRevision: revision, CanEdit: canEdit,
 		CanPublishDirect: canPublishDirect,
-		Settings:         settings, Rows: rows, Truncated: truncated,
-		DateRules:                   projectRecordPlanDateRules(rows, dateRules),
-		DateRulesOverridden:         settings.dateRules != nil,
-		CrossProjectDateRulePresets: crossProjectPresets,
-		CriticalPath:                criticalPath,
-		Baseline:                    baselineSummary,
-		BaselinePartial:             baselinePartial,
+		Settings:         projectedSettings, Rows: rows, Truncated: truncated,
+		DateRules:                    projectRecordPlanDateRules(planRowsWithVisibleSchedule(rows), dateRules),
+		DateRulesOverridden:          canReplaceSettings && settings.dateRules != nil,
+		CrossProjectDateRulePresets:  crossProjectPresets,
+		PendingCrossProjectDateRules: pendingDateRules,
+		CriticalPath:                 criticalPath,
+		Baseline:                     baselineSummary,
+		BaselinePartial:              baselinePartial,
 	}, tx.Commit()
+}
+
+func projectRecordPlanSettings(settings RecordPlanSettings, nodes []RecordPlanRow, canEdit bool, revision *PlanSettingsRevision) RecordPlanSettingsView {
+	result := RecordPlanSettingsView{RecordPlanSettings: settings, FullRevision: revision}
+	if revision == nil {
+		result.Revision = 0
+	}
+	result.dateRules = nil
+	result.NodeSchedules = make([]RecordPlanNodeSchedule, 0, len(settings.NodeSchedules))
+	visible := make(map[string]bool, len(nodes))
+	for index := range nodes {
+		node := &nodes[index]
+		if node.Kind != "node" {
+			continue
+		}
+		visible[node.NodeID] = node.nodeScheduleVisible
+		if !node.nodeScheduleVisible {
+			node.Schedule = nil
+			node.ActualStartAt = nil
+			node.ActualEndAt = nil
+		}
+		if !canEdit {
+			node.CanEditActivityDependencies = false
+			node.CanEditDraftAssignees = false
+		}
+		if !canEdit || revision == nil {
+			node.CanCoverTaskDates = false
+			node.CanEditMilestoneDue = false
+		}
+	}
+	for _, node := range settings.NodeSchedules {
+		if visible[node.NodeID] {
+			result.NodeSchedules = append(result.NodeSchedules, node)
+		}
+	}
+	return result
+}
+
+func planRowsWithVisibleSchedule(rows []RecordPlanRow) []RecordPlanRow {
+	visible := make([]RecordPlanRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind != "node" || row.nodeScheduleVisible {
+			visible = append(visible, row)
+		}
+	}
+	return visible
 }
 
 func recordPlanRowID(recordID string) string { return "record:" + recordID }
@@ -214,6 +326,7 @@ func projectRecordPlanNodeDateAccess(ctx context.Context, access recordAccess, r
 			continue
 		}
 		if node.Completion == automaticNodeCompletion {
+			row.nodeScheduleVisible = true
 			row.CanEditActivityDependencies = true
 			continue
 		}
@@ -229,6 +342,7 @@ func projectRecordPlanNodeDateAccess(ctx context.Context, access recordAccess, r
 			}
 			allowed = allowed || delegated
 		}
+		row.nodeScheduleVisible = allowed
 		row.CanEditActivityDependencies = allowed
 		row.CanCoverTaskDates = allowed && !node.Milestone
 		row.CanEditMilestoneDue = allowed && node.Milestone

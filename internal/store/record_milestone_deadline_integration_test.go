@@ -68,7 +68,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	marker := store.RecordPlanMilestone{ID: "ship", Title: "团队沟通日", Date: "2026-12-16"}
 	save := func(actor store.Principal, current store.Record, schedule *store.Schedule) (store.RecordPlanSettings, error) {
 		t.Helper()
-		input := store.UpdateRecordPlanInput{RecordRevision: current.Revision, RecordPlanSettings: store.RecordPlanSettings{
+		input := store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, actor, project.ID, current.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, actor, project.ID, current.ID), RecordPlanSettings: store.RecordPlanSettings{
 			Revision: plan(actor, current.ID).Settings.Revision, Milestones: []store.RecordPlanMilestone{marker},
 		}}
 		if schedule != nil {
@@ -116,7 +116,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	for _, schedule := range []*store.Schedule{nil, {DueDate: "2026-12-14"}} {
 		_, err = save(editor, root, schedule)
-		requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
+		requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	}
 	root, err = repo.UpdateRecord(ctx, admin, project.ID, root.ID, store.UpdateRecordInput{
 		Revision: root.Revision, RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
@@ -125,8 +125,8 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	memberFlow, err := repo.RecordNodeFlow(ctx, editor, project.ID, root.ID)
 	must(t, err)
 	view := requireNodeState(t, memberFlow, "ship", "inactive")
-	if !view.Milestone || !view.CanReadNodeTasks || view.CanReadPersonalPlan || !node(plan(editor, root.ID), "ship").CanEditMilestoneDue {
-		t.Fatalf("milestone task access must remain available to its owner independent of personal plans: %+v", view)
+	if !view.Milestone || !view.CanReadNodeTasks || view.CanReadPersonalPlan || node(plan(editor, root.ID), "ship").CanEditMilestoneDue {
+		t.Fatalf("milestone owner should read its tasks without gaining full plan editing access: %+v", view)
 	}
 	_, err = repo.GetRecordNodePersonalPlan(ctx, editor, project.ID, root.ID, "ship")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
@@ -143,6 +143,8 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	before := plan(admin, root.ID)
 	_, err = save(editor, root, &store.Schedule{DueDate: "2026-12-10"})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
+	_, err = save(admin, root, &store.Schedule{DueDate: "2026-12-10"})
 	conflict(err)
 	if after := plan(admin, root.ID); !reflect.DeepEqual(before, after) {
 		t.Fatalf("rejected milestone change wrote to plan: before=%+v after=%+v", before.Settings, after.Settings)
@@ -166,8 +168,10 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if current.Revision != visible.Revision || !reflect.DeepEqual(current.Schedule, visible.Schedule) {
 		t.Fatalf("rejected child date was persisted: %+v", current)
 	}
+	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, unbound.ID)
+	must(t, err)
 	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, unbound.ID, store.SetRecordTaskNodeInput{
-		RecordRevision: root.Revision, TaskRevision: unbound.Revision, NodeID: "ship",
+		BindingRevision: binding.BindingRevision, NodeID: "ship",
 	})
 	conflict(err)
 	must(t, db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM record_node_task_bindings WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3)",

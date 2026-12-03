@@ -119,7 +119,7 @@ func (f crossScopeCauseFixture) nodeState(t *testing.T, project store.Project, r
 func (f crossScopeCauseFixture) activate(t *testing.T, project store.Project, review store.Record) {
 	t.Helper()
 	flow := f.nodeState(t, project, review, "prepare", "active")
-	_, err := f.ActOnRecordNode(t.Context(), f.owner, project.ID, review.ID, "prepare", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm"})
+	_, err := f.ActOnRecordNode(t.Context(), f.owner, project.ID, review.ID, "prepare", store.RecordNodeActionInput{Revision: requireNodeState(t, flow, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	f.nodeState(t, project, review, causeProofNode, "active")
 }
@@ -232,9 +232,9 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 			first, second := f.create(t, middle, causeReviewKind, "一次验收"), f.create(t, target, causeReviewKind, "二次验收")
 			addDependency := func(receiverProject store.Project, receiver store.Record, originProject store.Project, originRecord store.Record, activityID string) {
 				t.Helper()
-				flow := f.nodeState(t, receiverProject, receiver, causeProofNode, "active")
+				f.nodeState(t, receiverProject, receiver, causeProofNode, "active")
 				_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, receiverProject.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
-					TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: flow.Revision, Kind: "finish_to_finish",
+					TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, receiverProject.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_finish",
 					Predecessor: store.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: originRecord.ID, ActivityID: activityID},
 				})
 				must(t, err)
@@ -269,12 +269,12 @@ func TestAutomationCausationAcrossProjectFinishChainOnPostgres(t *testing.T) {
 		origin := f.create(t, source, causeTaskKind, "可重新开启的部署")
 		receiver := f.create(t, middle, causeReviewKind, "等待部署后才开始验收")
 		_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, middle.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: receiver.Revision, Kind: "finish_to_start",
+			TargetID: "node:" + receiver.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, middle.ID, receiver.ID, "node:"+receiver.ID+":"+causeProofNode), Kind: "finish_to_start",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: origin.ID, ActivityID: "record:" + origin.ID},
 		})
 		must(t, err)
 		before := f.nodeState(t, middle, receiver, "prepare", "active")
-		_, err = f.ActOnRecordNode(ctx, f.owner, middle.ID, receiver.ID, "prepare", store.RecordNodeActionInput{Revision: before.Revision, Attempt: 1, Action: "confirm"})
+		_, err = f.ActOnRecordNode(ctx, f.owner, middle.ID, receiver.ID, "prepare", store.RecordNodeActionInput{Revision: requireNodeState(t, before, "prepare", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 		must(t, err)
 		f.closeProof(t, middle, receiver)
 		f.nodeState(t, middle, receiver, causeProofNode, "waiting")
@@ -328,15 +328,15 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 		return item
 	}
 	first, second := createTask("等待外部部署的前置任务"), createTask("等待本地前置任务的验收任务")
-	firstFlow := f.nodeState(t, target, first, causeProofNode, "active")
+	f.nodeState(t, target, first, causeProofNode, "active")
 	_, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, first.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "node:" + first.ID + ":" + causeProofNode, Revision: firstFlow.Revision, Kind: "finish_to_finish",
+		TargetID: "node:" + first.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, first.ID, "node:"+first.ID+":"+causeProofNode), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
 	must(t, err)
-	secondFlow := f.nodeState(t, target, second, causeProofNode, "active")
+	f.nodeState(t, target, second, causeProofNode, "active")
 	_, err = f.UpdateRecordPlanTaskDependencies(ctx, f.owner, target.ID, plan.ID, second.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: secondFlow.Revision, Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
+		Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, plan.ID, "record:"+second.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
 	f.closeProof(t, target, second)
@@ -371,24 +371,24 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		}, "")
 		must(t, err)
 		f.activate(t, target, local)
-		localFlow := f.nodeState(t, target, local, causeProofNode, "active")
+		f.nodeState(t, target, local, causeProofNode, "active")
 		_, err = f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, local.ID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: "node:" + local.ID + ":" + causeProofNode, Revision: localFlow.Revision, Kind: "finish_to_finish",
+			TargetID: "node:" + local.ID + ":" + causeProofNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, local.ID, "node:"+local.ID+":"+causeProofNode), Kind: "finish_to_finish",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: manual.ID, ActivityID: "record:" + manual.ID},
 		})
 		must(t, err)
 		targetNode := "node:" + receiver.ID + ":" + causeProofNode
-		ready := f.nodeState(t, target, receiver, "prepare", "active")
+		f.nodeState(t, target, receiver, "prepare", "active")
 		dependency, err := f.UpdateRecordPlanActivityDependencies(ctx, f.owner, target.ID, receiver.ID, store.UpdateRecordPlanActivityDependenciesInput{
-			TargetID: targetNode, Revision: ready.Revision, Set: []store.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
+			TargetID: targetNode, Revision: planActivityRevisionFixture(t, f.Store, f.owner, target.ID, receiver.ID, targetNode), Set: []store.PlanActivityDependency{{PredecessorID: "record:" + local.ID, Kind: "finish_to_start"}},
 		})
 		must(t, err)
-		remoteDependency, err := f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
-			TargetID: targetNode, Revision: dependency.Revision, Kind: "finish_to_start",
+		_, err = f.UpdateCrossProjectPlanDependency(ctx, f.owner, target.ID, receiver.ID, store.UpdateCrossProjectPlanDependencyInput{
+			TargetID: targetNode, Revision: dependency.ActivityRevision, Kind: "finish_to_start",
 			Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: automated.ID, ActivityID: "record:" + automated.ID},
 		})
 		must(t, err)
-		_, err = f.ActOnRecordNode(ctx, f.owner, target.ID, receiver.ID, "prepare", store.RecordNodeActionInput{Revision: remoteDependency.Revision, Attempt: 1, Action: "confirm"})
+		_, err = f.ActOnRecordNode(ctx, f.owner, target.ID, receiver.ID, "prepare", store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, f, f.owner, target.ID, receiver.ID, "prepare"), Attempt: 1, Action: "confirm"})
 		must(t, err)
 		f.closeProof(t, target, local)
 		f.nodeState(t, target, receiver, causeProofNode, "waiting")

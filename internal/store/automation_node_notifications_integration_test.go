@@ -106,7 +106,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 			}}, "")
 		must(t, err)
 		_, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, row.ID, "review", store.SetRecordNodeAssigneesInput{
-			Revision: row.Revision, MemberIDs: []string{nodeReviewer.MemberID},
+			Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, row.ID, "review", ""), MemberIDs: []string{nodeReviewer.MemberID},
 		})
 		must(t, err)
 		return row
@@ -122,7 +122,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 		flow, err := repo.RecordNodeFlow(ctx, actor, project.ID, id)
 		must(t, err)
 		node := requireNodeState(t, flow, nodeID, "active")
-		input := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
+		input := store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: target}
 		if action == "return" {
 			input.Reason = "重新受理"
 		}
@@ -145,7 +145,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	record := create("未启动的会签也能提醒")
 	now := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour).Add(12 * time.Hour)
 	_, err = repo.UpdateRecordPlan(ctx, owner, project.ID, record.ID, store.UpdateRecordPlanInput{
-		RecordRevision: read(record.ID).Revision, RecordPlanSettings: store.RecordPlanSettings{
+		RecordRevision: planRootRevisionFixture(t, repo, owner, project.ID, record.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, owner, project.ID, record.ID), RecordPlanSettings: store.RecordPlanSettings{
 			NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "review", Schedule: store.Schedule{DueDate: now.Format(time.DateOnly)}}},
 		},
 	})

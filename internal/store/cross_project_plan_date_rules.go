@@ -23,7 +23,7 @@ type CrossProjectPlanDateRule struct {
 type UpdateCrossProjectPlanDateRuleInput struct {
 	TargetID       string                      `json:"targetId"`
 	Source         CrossProjectPlanEndpoint    `json:"source"`
-	Revision       int64                       `json:"revision"`
+	Revision       PlanActivityRevision        `json:"revision"`
 	SourceDate     string                      `json:"sourceDate"`
 	TargetDate     string                      `json:"targetDate"`
 	OffsetWorkdays *int                        `json:"offsetWorkdays,omitempty"`
@@ -45,10 +45,12 @@ func (s *Store) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Princi
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDateRuleMissing(err)
 	}
-	if actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
-			return RecordPlanActivityDependencyResult{}, err
-		}
+	access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDateRuleMissing(err)
+	}
+	if err := access.requirePlanMutationReadScope(ctx); err != nil {
+		return RecordPlanActivityDependencyResult{}, err
 	}
 	targetRecord, err := writableCrossProjectPlanEndpoint(ctx, tx, actor, projectID, rootID, target)
 	if err != nil {
@@ -57,16 +59,28 @@ func (s *Store) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Princi
 	if _, err := writableCrossProjectPlanEndpoint(ctx, tx, actor, input.Source.ProjectID, input.Source.RootRecordID, source); err != nil {
 		return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDateRuleMissing(err)
 	}
-	if targetRecord.Revision != input.Revision {
-		return RecordPlanActivityDependencyResult{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	if err := access.requirePlanActivityRevision(ctx, rootID, target, input.Revision); err != nil {
+		return RecordPlanActivityDependencyResult{}, err
 	}
-	operation, offset, err := writeCrossProjectPlanDateRule(ctx, tx, actor.TenantID, projectID, rootID, target, source, input, true)
+	current, err := findCrossProjectPlanDateRule(ctx, tx, actor.TenantID, projectID, target, source, input)
 	if err != nil {
 		return RecordPlanActivityDependencyResult{}, err
 	}
-	if !input.Remove {
-		// Validate after inserting within the locked transaction so the proposed rule
-		// contributes to the scope's connectivity and cycle check.
+	addsRule := !input.Remove && !current.belongsTo(rootID, input.Source.RootRecordID)
+	if addsRule {
+		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		if err != nil {
+			return RecordPlanActivityDependencyResult{}, err
+		}
+		ctx = graph
+	}
+	operation, offset, err := current.write(ctx, tx, actor.TenantID, projectID, rootID, target, source, input, true)
+	if err != nil {
+		return RecordPlanActivityDependencyResult{}, err
+	}
+	if addsRule {
+		// An exact offset change preserves the graph. Only a new rule needs
+		// the complete scope and the cycle check after insertion.
 		snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
 		if err != nil {
 			return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDateRuleMissing(err)
@@ -83,14 +97,18 @@ func (s *Store) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Princi
 			return RecordPlanActivityDependencyResult{}, err
 		}
 	}
+	revision, err := access.planActivityRevision(ctx, rootID, target)
+	if err != nil {
+		return RecordPlanActivityDependencyResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return RecordPlanActivityDependencyResult{}, err
 	}
-	return RecordPlanActivityDependencyResult{RecordID: targetRecord.ID, Revision: targetRecord.Revision}, nil
+	return RecordPlanActivityDependencyResult{RecordID: targetRecord.ID, Revision: targetRecord.Revision, ActivityRevision: revision}, nil
 }
 
 func parseCrossProjectPlanDateRuleInput(projectID, rootID string, input UpdateCrossProjectPlanDateRuleInput) (target, source planActivityEndpoint, plans []CrossProjectPlanReference, projects []string, err error) {
-	if input.Revision < 1 {
+	if !input.Revision.Valid() {
 		return target, source, nil, nil, invalid("invalid_revision", "须提供目标工作项修订号")
 	}
 	target, targetValid := parsePlanActivityEndpoint(input.TargetID)
@@ -121,24 +139,45 @@ func parseCrossProjectPlanDateRuleInput(projectID, rootID string, input UpdateCr
 	return target, source, ordered, projectIDs, nil
 }
 
-func writeCrossProjectPlanDateRule(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target, source planActivityEndpoint, input UpdateCrossProjectPlanDateRuleInput, allowUpdate bool) (string, int, error) {
-	var id, targetRoot, sourceRoot string
-	var previousOffset int
+type crossProjectPlanDateRuleRow struct {
+	id, targetRoot, sourceRoot string
+	offset                     int
+}
+
+func findCrossProjectPlanDateRule(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target, source planActivityEndpoint, input UpdateCrossProjectPlanDateRuleInput) (crossProjectPlanDateRuleRow, error) {
+	var row crossProjectPlanDateRuleRow
 	err := tx.QueryRowContext(ctx, `SELECT id::text,target_root_record_id,source_root_record_id,offset_workdays
 		FROM cross_project_plan_date_rules WHERE
 		(tenant_id,target_project_id,target_record_id,target_node_id,source_project_id,source_record_id,source_node_id,source_date,target_date)
 		=($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tenantID, projectID, target.recordID, target.nodeID,
-		input.Source.ProjectID, source.recordID, source.nodeID, input.SourceDate, input.TargetDate).Scan(&id, &targetRoot, &sourceRoot, &previousOffset)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		input.Source.ProjectID, source.recordID, source.nodeID, input.SourceDate, input.TargetDate).
+		Scan(&row.id, &row.targetRoot, &row.sourceRoot, &row.offset)
+	if errors.Is(err, sql.ErrNoRows) {
+		return crossProjectPlanDateRuleRow{}, nil
+	}
+	return row, err
+}
+
+func (row crossProjectPlanDateRuleRow) belongsTo(targetRoot, sourceRoot string) bool {
+	return row.id != "" && row.targetRoot == targetRoot && row.sourceRoot == sourceRoot
+}
+
+func writeCrossProjectPlanDateRule(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target, source planActivityEndpoint, input UpdateCrossProjectPlanDateRuleInput, allowUpdate bool) (string, int, error) {
+	current, err := findCrossProjectPlanDateRule(ctx, tx, tenantID, projectID, target, source, input)
+	if err != nil {
 		return "", 0, err
 	}
-	scoped := id != "" && targetRoot == rootID && sourceRoot == input.Source.RootRecordID
+	return current.write(ctx, tx, tenantID, projectID, rootID, target, source, input, allowUpdate)
+}
+
+func (row crossProjectPlanDateRuleRow) write(ctx context.Context, tx *sql.Tx, tenantID, projectID, rootID string, target, source planActivityEndpoint, input UpdateCrossProjectPlanDateRuleInput, allowUpdate bool) (string, int, error) {
+	scoped := row.belongsTo(rootID, input.Source.RootRecordID)
 	if input.Remove {
 		if !scoped {
 			return "", 0, nil
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM cross_project_plan_date_rules WHERE tenant_id=$1 AND id=$2`, tenantID, id)
-		return "remove", previousOffset, err
+		_, err := tx.ExecContext(ctx, `DELETE FROM cross_project_plan_date_rules WHERE tenant_id=$1 AND id=$2`, tenantID, row.id)
+		return "remove", row.offset, err
 	}
 	if err := requireCrossProjectMilestoneRuleDate(ctx, tx, tenantID, projectID, target, input.TargetDate); err != nil {
 		return "", 0, err
@@ -147,20 +186,20 @@ func writeCrossProjectPlanDateRule(ctx context.Context, tx *sql.Tx, tenantID, pr
 		return "", 0, err
 	}
 	offset := *input.OffsetWorkdays
-	if id != "" {
+	if row.id != "" {
 		if !scoped {
 			return "", 0, missingCrossProjectPlanDateRule()
 		}
-		if previousOffset == offset {
+		if row.offset == offset {
 			return "", 0, nil
 		}
 		if !allowUpdate {
 			return "", 0, conflict("cross_project_date_rule_preset_conflict", "现有跨项目日期规则的偏移与预设不同")
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE cross_project_plan_date_rules SET offset_workdays=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, id, offset)
+		_, err := tx.ExecContext(ctx, `UPDATE cross_project_plan_date_rules SET offset_workdays=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, row.id, offset)
 		return "set", offset, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO cross_project_plan_date_rules
+	_, err := tx.ExecContext(ctx, `INSERT INTO cross_project_plan_date_rules
 		(tenant_id,id,target_project_id,target_root_record_id,target_record_id,target_node_id,
 		 source_project_id,source_root_record_id,source_record_id,source_node_id,source_date,target_date,offset_workdays)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, tenantID, uuid.NewString(), projectID, rootID,
@@ -185,8 +224,10 @@ func requireCrossProjectMilestoneRuleDate(ctx context.Context, tx *sql.Tx, tenan
 	return nil
 }
 
+const crossProjectPlanDateRuleUpdatedEvent = "work_item.cross_project_plan_date_rule_updated"
+
 func appendCrossProjectPlanDateRuleEvent(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, target Record, input UpdateCrossProjectPlanDateRuleInput, operation string, offset int) error {
-	return appendEvent(ctx, tx, actor, projectID, "work_item.cross_project_plan_date_rule_updated", recordResource(target),
+	return appendEvent(ctx, tx, actor, projectID, crossProjectPlanDateRuleUpdatedEvent, recordResource(target),
 		map[string]any{"operation": operation, "sourceDate": input.SourceDate, "targetDate": input.TargetDate, "offsetWorkdays": offset})
 }
 

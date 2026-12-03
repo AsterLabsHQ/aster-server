@@ -15,15 +15,18 @@ type RecordPlanScheduleScope struct {
 
 type RecordPlanScheduleScopePlan struct {
 	CrossProjectPlanReference
-	RecordRevision int64 `json:"recordRevision"`
-	PlanRevision   int64 `json:"planRevision"`
-	ActivityCount  int   `json:"activityCount"`
+	RecordRevision int64                             `json:"recordRevision"`
+	PlanRevision   int64                             `json:"planRevision"`
+	ActivityCount  int                               `json:"activityCount"`
+	Activities     []RecordPlanScheduleScopeActivity `json:"activities"`
+}
+
+type RecordPlanScheduleScopeActivity struct {
+	RowID          string `json:"rowId"`
+	RecordRevision int64  `json:"recordRevision"`
 }
 
 func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Principal, projectID, recordID string) (RecordPlanScheduleScope, error) {
-	if automationExecutionForActor(ctx, actor) != nil {
-		return RecordPlanScheduleScope{}, applicationOperationForbidden()
-	}
 	if !configIdentifier.MatchString(projectID) || !ValidWorkItemID(recordID) {
 		return RecordPlanScheduleScope{}, invalid("invalid_record_plan_schedule", "请选择有效的排期计划根")
 	}
@@ -33,7 +36,12 @@ func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Princ
 	}
 	defer tx.Rollback()
 
-	snapshot, err := discoverRecordPlanScheduleSnapshot(ctx, tx, actor, CrossProjectPlanReference{ProjectID: projectID, RecordID: recordID})
+	ctx, err = authorizeScheduleTopology(ctx, tx, actor, false)
+	if err != nil {
+		return RecordPlanScheduleScope{}, err
+	}
+	snapshot, err := discoverRecordPlanScheduleSnapshot(ctx, tx, actor,
+		CrossProjectPlanReference{ProjectID: projectID, RecordID: recordID})
 	if err != nil {
 		return RecordPlanScheduleScope{}, err
 	}
@@ -43,8 +51,14 @@ func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Princ
 		if part.ref.ProjectID != projectID {
 			result.Mode = "joint"
 		}
+		activities := make([]RecordPlanScheduleScopeActivity, 0, len(part.snapshot.rows))
+		for _, row := range part.snapshot.rows {
+			if row.RecordRevision > 0 {
+				activities = append(activities, RecordPlanScheduleScopeActivity{RowID: row.ID, RecordRevision: row.RecordRevision})
+			}
+		}
 		result.Plans = append(result.Plans, RecordPlanScheduleScopePlan{CrossProjectPlanReference: part.ref,
-			RecordRevision: part.snapshot.root.Revision, PlanRevision: part.snapshot.settings.Revision, ActivityCount: len(part.snapshot.rows)})
+			RecordRevision: part.snapshot.root.Revision, PlanRevision: part.snapshot.settings.Revision, ActivityCount: len(part.snapshot.rows), Activities: activities})
 	}
 	if result.Mode == "local" && len(result.Plans) != 1 {
 		return RecordPlanScheduleScope{}, incompleteRecordPlanScheduleScope()
@@ -56,11 +70,16 @@ func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Princ
 }
 
 func discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, seed CrossProjectPlanReference) (crossProjectPlanScheduleSnapshot, error) {
+	if err := requirePlanTopology(ctx, tx, actor.TenantID); err != nil {
+		return crossProjectPlanScheduleSnapshot{}, err
+	}
 	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return crossProjectPlanScheduleSnapshot{}, err
 	}
-	snapshot := crossProjectPlanScheduleSnapshot{calendar: calendar, positions: make(map[string]int)}
+	snapshot := crossProjectPlanScheduleSnapshot{
+		calendar: calendar, positions: make(map[string]int), discoveredProjectRevisions: make(map[string]int64),
+	}
 	frontier := []CrossProjectPlanReference{seed}
 	queued := map[CrossProjectPlanReference]bool{seed: true}
 	add := func(ref CrossProjectPlanReference) error {
@@ -89,7 +108,7 @@ func discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor P
 			var current crossProjectScheduleCoordinates
 			current.addRows(ref.ProjectID, local.rows)
 			scope.addRows(ref.ProjectID, local.rows)
-			pins, err := loadScheduleScopePinnedReferences(ctx, tx, actor.TenantID, current)
+			pins, err := snapshot.discoverPinnedReferences(ctx, tx, actor, current)
 			if err != nil {
 				return crossProjectPlanScheduleSnapshot{}, err
 			}
@@ -112,7 +131,7 @@ func discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor P
 		}
 		// Explicit persisted roots and workflow node roots are authoritative. Load
 		// them before inferring standalone task plans from native dependencies.
-		pins, err := loadScheduleScopePinnedReferences(ctx, tx, actor.TenantID, missing)
+		pins, err := snapshot.discoverPinnedReferences(ctx, tx, actor, missing)
 		if err != nil {
 			return crossProjectPlanScheduleSnapshot{}, err
 		}
@@ -149,13 +168,12 @@ func discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor P
 	return snapshot, nil
 }
 
-func (snapshot *crossProjectPlanScheduleSnapshot) discoverPart(ctx context.Context, tx *sql.Tx, actor Principal, ref CrossProjectPlanReference) (recordPlanScheduleSnapshot, error) {
-	revision, _, err := authorizeRecordForm(ctx, tx, actor, ref.ProjectID, true)
+func (snapshot *crossProjectPlanScheduleSnapshot) discoverPart(ctx context.Context, tx *sql.Tx, actor Principal,
+	ref CrossProjectPlanReference,
+) (recordPlanScheduleSnapshot, error) {
+	revision, err := snapshot.admitDiscoveryProject(ctx, tx, actor, ref.ProjectID)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
-	}
-	if revision == 0 {
-		return recordPlanScheduleSnapshot{}, conflict("project_unpublished", "项目配置尚未发布")
 	}
 	access, err := loadRecordAccess(ctx, tx, actor, ref.ProjectID)
 	if err != nil {
@@ -168,6 +186,19 @@ func (snapshot *crossProjectPlanScheduleSnapshot) discoverPart(ctx context.Conte
 	return local, snapshot.appendPart(ref, access, revision, local)
 }
 
+func (snapshot *crossProjectPlanScheduleSnapshot) admitDiscoveryProject(ctx context.Context, tx *sql.Tx, actor Principal,
+	projectID string,
+) (int64, error) {
+	if revision, admitted := snapshot.discoveredProjectRevisions[projectID]; admitted {
+		return revision, nil
+	}
+	revision, err := requireCompleteScheduleProjectAdmin(ctx, tx, actor, projectID, false)
+	if err == nil {
+		snapshot.discoveredProjectRevisions[projectID] = revision
+	}
+	return revision, err
+}
+
 func maskScheduleScopeDiscoveryPeer(err error, peer bool) error {
 	var domain *Error
 	if peer && errors.As(err, &domain) {
@@ -176,7 +207,18 @@ func maskScheduleScopeDiscoveryPeer(err error, peer bool) error {
 	return err
 }
 
-func loadScheduleScopePinnedReferences(ctx context.Context, tx *sql.Tx, tenantID string, scope crossProjectScheduleCoordinates) ([]CrossProjectPlanReference, error) {
+func (snapshot *crossProjectPlanScheduleSnapshot) discoverPinnedReferences(ctx context.Context, tx *sql.Tx, actor Principal,
+	scope crossProjectScheduleCoordinates,
+) ([]CrossProjectPlanReference, error) {
+	projects, err := loadCrossProjectScheduleIncidentRuleProjects(ctx, tx, actor.TenantID, scope)
+	if err != nil {
+		return nil, err
+	}
+	for _, projectID := range projects {
+		if _, err := snapshot.admitDiscoveryProject(ctx, tx, actor, projectID); err != nil {
+			return nil, maskScheduleScopeDiscoveryPeer(err, true)
+		}
+	}
 	return queryRows(ctx, tx, func(row scanner) (CrossProjectPlanReference, error) {
 		var ref CrossProjectPlanReference
 		err := row.Scan(&ref.ProjectID, &ref.RecordID)
@@ -193,7 +235,7 @@ func loadScheduleScopePinnedReferences(ctx context.Context, tx *sql.Tx, tenantID
 	SELECT target_project_id, target_root_record_id FROM active_rules
 	UNION
 	SELECT source_project_id, source_root_record_id FROM active_rules
-	ORDER BY project_id, root_id LIMIT $5`, tenantID, scope.projects, scope.records, scope.nodes, maxCrossProjectSchedulePlans+1)
+	ORDER BY project_id, root_id LIMIT $5`, actor.TenantID, scope.projects, scope.records, scope.nodes, maxCrossProjectSchedulePlans+1)
 }
 
 func (snapshot crossProjectPlanScheduleSnapshot) uncoveredNativeScopeCoordinates() (crossProjectScheduleCoordinates, error) {

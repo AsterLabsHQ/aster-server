@@ -77,7 +77,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	const fs, ff = "finish_to_start", "finish_to_finish"
 	input := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: taskID(targetTask), Revision: targetTask.Revision, Predecessor: peer(taskID(upstream)), Kind: fs,
+		TargetID: taskID(targetTask), Revision: "1111111111111111111111111111111111111111111111111111111111111111", Predecessor: peer(taskID(upstream)), Kind: fs,
 	}
 	_, err = repo.SetProjectMember(ctx, admin, targetProject.ID, editor.MemberID, "editor")
 	must(t, err)
@@ -93,6 +93,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	_, err = repo.SetProjectMember(ctx, admin, predecessorProject.ID, editor.MemberID, "editor")
 	must(t, err)
 
+	input.Revision = planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(targetTask))
 	invalid := input
 	invalid.Predecessor.RootRecordID = wrongRoot.ID
 	_, err = patch(editor, invalid)
@@ -109,7 +110,11 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	alternateRoot.Predecessor.RootRecordID = upstream.ID
 	_, err = patch(editor, alternateRoot)
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_dependency_not_found")
-	added, err := patch(editor, input)
+	_, err = patch(editor, input)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+	adminInput := input
+	adminInput.Revision = planActivityRevisionFixture(t, repo, admin, targetProject.ID, targetRoot.ID, input.TargetID)
+	added, err := patch(admin, adminInput)
 	must(t, err)
 	for _, project := range []store.Project{targetProject, predecessorProject} {
 		_, err = repo.DeleteProject(ctx, admin, project.ID, 1)
@@ -120,13 +125,13 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = patch(editor, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	input.Revision = added.Revision
-	alternateRoot.Revision = added.Revision
+	input.Revision = planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, input.TargetID)
+	alternateRoot.Revision = input.Revision
 	_, err = patch(editor, alternateRoot)
 	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_dependency_not_found")
 	unchanged, err := patch(editor, input)
 	must(t, err)
-	if unchanged != added {
+	if unchanged.RecordID != added.RecordID || unchanged.Revision != added.Revision || unchanged.ActivityRevision != input.Revision {
 		t.Fatalf("equivalent update wrote a revision: %+v", unchanged)
 	}
 	targetTask.Revision = added.Revision
@@ -163,27 +168,39 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	nodeGate := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: intakeID(targetRoot), Revision: targetRoot.Revision, Predecessor: peer(taskID(upstream)), Kind: ff,
+		TargetID: intakeID(targetRoot), Revision: planActivityRevisionFixture(t, repo, app, targetProject.ID, targetRoot.ID, intakeID(targetRoot)), Predecessor: peer(taskID(upstream)), Kind: ff,
 	}
 	_, err = patch(app, nodeGate)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, predecessorProject.ID, "editor")
 	must(t, err)
-	nodeAdded, err := patch(app, nodeGate)
+	_, err = patch(app, nodeGate)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+	adminNodeGate := nodeGate
+	adminNodeGate.Revision = planActivityRevisionFixture(t, repo, admin, targetProject.ID, targetRoot.ID, nodeGate.TargetID)
+	nodeAdded, err := patch(admin, adminNodeGate)
 	must(t, err)
 	targetRoot.Revision = nodeAdded.Revision
-	taskGate := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: taskID(finishTask), Revision: finishTask.Revision, Predecessor: peer(intakeID(predecessorRoot)), Kind: ff,
+	nodeGate.Revision = planActivityRevisionFixture(t, repo, app, targetProject.ID, targetRoot.ID, nodeGate.TargetID)
+	repeatedNodeGate, err := patch(app, nodeGate)
+	must(t, err)
+	if repeatedNodeGate.ActivityRevision != nodeGate.Revision || repeatedNodeGate.Revision != nodeAdded.Revision {
+		t.Fatalf("scoped installation retry advanced the edge: %+v", repeatedNodeGate)
 	}
-	taskAdded, err := patch(editor, taskGate)
+	taskGate := store.UpdateCrossProjectPlanDependencyInput{
+		TargetID: taskID(finishTask), Revision: planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(finishTask)), Predecessor: peer(intakeID(predecessorRoot)), Kind: ff,
+	}
+	adminTaskGate := taskGate
+	adminTaskGate.Revision = planActivityRevisionFixture(t, repo, admin, targetProject.ID, targetRoot.ID, taskGate.TargetID)
+	taskAdded, err := patch(admin, adminTaskGate)
 	must(t, err)
 	finishTask.Revision = taskAdded.Revision
 	privateGate := taskGate
-	privateGate.Revision, privateGate.Predecessor = taskAdded.Revision, nestedNode
+	privateGate.Revision, privateGate.Predecessor = planActivityRevisionFixture(t, repo, admin, targetProject.ID, targetRoot.ID, taskID(finishTask)), nestedNode
 	privateAdded, err := patch(admin, privateGate)
 	must(t, err)
 	finishTask.Revision = privateAdded.Revision
-	privateGate.Revision, privateGate.Kind, privateGate.Remove = privateAdded.Revision, "", true
+	privateGate.Revision, privateGate.Kind, privateGate.Remove = privateAdded.ActivityRevision, "", true
 
 	first := list(editor, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{Limit: 2})
 	more := list(editor, targetProject, targetRoot, store.CrossProjectPlanDependencyQuery{Limit: 2, Cursor: first.NextCursor})
@@ -208,7 +225,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 
 	confirm := func(project store.Project, root store.Record) error {
 		_, err := repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", store.RecordNodeActionInput{
-			Revision: root.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
+			Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 		})
 		return err
 	}
@@ -236,7 +253,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	finishTask, err = move(editor, targetProject, finishTask, &started)
 	must(t, err)
 	stricter := taskGate
-	stricter.Kind, stricter.Revision = fs, finishTask.Revision
+	stricter.Kind, stricter.Revision = fs, planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(finishTask))
 	_, err = patch(editor, stricter)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
 	_, err = move(editor, targetProject, finishTask, &done)
@@ -245,7 +262,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	finishTask, err = move(editor, targetProject, finishTask, &done)
 	must(t, err)
 
-	taskGate.Kind, taskGate.Remove, taskGate.Revision = "", true, finishTask.Revision
+	taskGate.Kind, taskGate.Remove, taskGate.Revision = "", true, planActivityRevisionFixture(t, repo, editor, targetProject.ID, targetRoot.ID, taskID(finishTask))
 	removed, err = patch(editor, taskGate)
 	must(t, err)
 	_, err = repo.SetRecordArchived(ctx, admin, targetProject.ID, finishTask.ID, removed.Revision, true)

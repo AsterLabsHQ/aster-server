@@ -67,7 +67,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			}, "")
 			must(t, err)
 			flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, tc.firstNode,
-				store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"})
+				store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, tc.firstNode), Attempt: 1, Action: "confirm"})
 			must(t, err)
 			item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 				Revision: flow.Revision, AssigneeIDs: []string{retained.MemberID, newAssignee.MemberID},
@@ -78,7 +78,7 @@ func TestBuiltinNotificationPresetsRunFromProjectTemplatesOnPostgres(t *testing.
 			local := time.Now().In(zone).AddDate(0, 0, 2)
 			remindAt := time.Date(local.Year(), local.Month(), local.Day(), 9, 0, 0, 0, zone)
 			_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
-				RecordRevision: item.Revision,
+				RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
 				RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{
 					NodeID: tc.nextNode, Schedule: store.Schedule{DueDate: remindAt.AddDate(0, 0, 1).Format(time.DateOnly)},
 				}}},

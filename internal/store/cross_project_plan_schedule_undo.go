@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/google/uuid"
 )
@@ -21,7 +20,7 @@ type crossProjectPlanScheduleApplicationReceipt struct {
 	ChangeContainment *crossProjectPlanChangeContainment    `json:"changeContainment,omitempty"`
 }
 
-func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, snapshot crossProjectPlanScheduleSnapshot,
+func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, initiatingProjectID string, snapshot crossProjectPlanScheduleSnapshot,
 	plans []crossProjectPlanScheduleAppliedPlan) (string, error) {
 	fence, err := snapshot.undoFence()
 	if err != nil {
@@ -33,8 +32,8 @@ func saveCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, ac
 	}
 	id := uuid.NewString()
 	_, err = tx.ExecContext(ctx, `INSERT INTO cross_project_plan_schedule_applications
-		(tenant_id, id, actor_member_id, actor_app_id, actor_installation_id, receipt)
-		VALUES ($1, $2, $3, $4, $5, $6)`, actor.TenantID, id, actor.MemberID, actor.AppID, actor.InstallationID, string(body))
+		(tenant_id, id, actor_member_id, initiating_project_id, receipt)
+		VALUES ($1, $2, $3, $4, $5)`, actor.TenantID, id, actor.MemberID, initiatingProjectID, string(body))
 	return id, err
 }
 
@@ -43,18 +42,22 @@ func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principa
 	if err != nil || id.String() != applicationID {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_application", "须提供有效的联合排期应用标识")
 	}
-	if automationExecutionForActor(ctx, actor) != nil {
-		return CrossProjectPlanScheduleApplyResult{}, applicationOperationForbidden()
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
 	defer tx.Rollback()
 
-	// The receipt is immutable. Read its scope without locks to preserve the
-	// tenant, project, installation and receipt lock order for all writes.
-	receipt, err := loadCrossProjectPlanScheduleApplication(ctx, tx, actor, applicationID)
+	ctx, err = authorizeScheduleTopology(ctx, tx, actor, true)
+	if err != nil {
+		return CrossProjectPlanScheduleApplyResult{}, err
+	}
+	initiatingProjectID, err := authorizeCrossProjectScheduleReceiptAnchor(ctx, tx, actor, applicationID)
+	if err != nil {
+		return CrossProjectPlanScheduleApplyResult{}, err
+	}
+	// Read the immutable scope before locking its projects in canonical order.
+	receipt, err := loadCrossProjectPlanScheduleApplication(ctx, tx, actor, applicationID, initiatingProjectID)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
@@ -64,7 +67,7 @@ func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principa
 		plans = append(plans, plan.CrossProjectPlanReference)
 		projects = append(projects, plan.ProjectID)
 	}
-	revisions, err := lockCrossProjectWriteProjects(ctx, tx, actor, slices.Compact(projects))
+	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, true)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
@@ -124,19 +127,38 @@ func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principa
 	return result, nil
 }
 
-func loadCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, applicationID string) (crossProjectPlanScheduleApplicationReceipt, error) {
+func authorizeCrossProjectScheduleReceiptAnchor(ctx context.Context, tx *sql.Tx, actor Principal, applicationID string) (string, error) {
+	var projectID string
+	err := tx.QueryRowContext(ctx, `SELECT a.initiating_project_id FROM cross_project_plan_schedule_applications a
+		JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(a.tenant_id,a.initiating_project_id,a.actor_member_id)
+		WHERE (a.tenant_id,a.id,a.actor_member_id)=($1,$2,$3) AND m.role='admin'
+		AND project_scope_is_active(a.tenant_id,a.initiating_project_id)`, actor.TenantID, applicationID, actor.MemberID).Scan(&projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", missingCrossProjectScheduleApplication()
+	}
+	return projectID, err
+}
+
+func missingCrossProjectScheduleApplication() error {
+	return missing("cross_project_plan_schedule_application_not_found", "找不到可撤回的联合排期应用")
+}
+
+func loadCrossProjectPlanScheduleApplication(ctx context.Context, tx *sql.Tx, actor Principal, applicationID, initiatingProjectID string) (crossProjectPlanScheduleApplicationReceipt, error) {
 	var receipt crossProjectPlanScheduleApplicationReceipt
 	var body []byte
 	err := tx.QueryRowContext(ctx, `SELECT receipt FROM cross_project_plan_schedule_applications
-		WHERE (tenant_id, id, actor_member_id, actor_app_id, actor_installation_id) = ($1, $2, $3, $4, $5)`,
-		actor.TenantID, applicationID, actor.MemberID, actor.AppID, actor.InstallationID).Scan(&body)
+		WHERE (tenant_id,id,actor_member_id,initiating_project_id)=($1,$2,$3,$4)`,
+		actor.TenantID, applicationID, actor.MemberID, initiatingProjectID).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return receipt, missing("cross_project_plan_schedule_application_not_found", "找不到可撤回的联合排期应用")
+		return receipt, missingCrossProjectScheduleApplication()
 	}
 	if err != nil {
 		return receipt, err
 	}
 	err = json.Unmarshal(body, &receipt)
+	if err == nil && (len(receipt.Plans) == 0 || receipt.Plans[0].ProjectID != initiatingProjectID) {
+		return receipt, errors.New("cross-project schedule receipt has an invalid initiating project")
+	}
 	if err == nil && receipt.ChangeContainment != nil && len(receipt.ChangeContainment.NodeIDs) != len(receipt.Plans) {
 		return receipt, errors.New("cross-project schedule receipt has an invalid node authority scope")
 	}

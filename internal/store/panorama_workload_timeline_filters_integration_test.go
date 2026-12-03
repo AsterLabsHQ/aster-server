@@ -59,7 +59,7 @@ func TestPanoramaWorkloadTimelineFiltersOnPostgres(t *testing.T) {
 			nodes = append(nodes, store.RecordPlanNodeSchedule{NodeID: "build", Schedule: *schedule(build)})
 		}
 		_, err = repo.UpdateRecordPlan(ctx, admin, projectID, item.ID, store.UpdateRecordPlanInput{
-			RecordRevision: item.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: nodes},
+			RecordRevision: planRootRevisionFixture(t, repo, admin, projectID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, projectID, item.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: nodes},
 		})
 		must(t, err)
 		return item

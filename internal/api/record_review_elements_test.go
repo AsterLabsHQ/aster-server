@@ -23,20 +23,27 @@ func (s *recordReviewElementHTTPStore) TrimRecordReviewElement(_ context.Context
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.trim = input
 	s.changes++
-	return store.RecordNodeFlow{RecordID: recordID, Revision: input.Revision + 1}, nil
+	return store.RecordNodeFlow{RecordID: recordID}, nil
 }
 
 func (s *recordReviewElementHTTPStore) AddRecordReviewElement(_ context.Context, actor store.Principal, projectID, recordID, nodeID string, input store.AddRecordReviewElementInput) (store.RecordNodeFlow, error) {
 	s.actor, s.projectID, s.recordID, s.node = actor, projectID, recordID, nodeID
 	s.add = input
 	s.changes++
-	return store.RecordNodeFlow{RecordID: recordID, Revision: input.Revision + 1}, nil
+	return store.RecordNodeFlow{RecordID: recordID}, nil
 }
+
+const (
+	httpTestReviewTrimRevision      = "4141414141414141414141414141414141414141414141414141414141414141"
+	httpTestReviewAddRevision       = "5151515151515151515151515151515151515151515151515151515151515151"
+	httpTestReviewIssueRevision     = "6161616161616161616161616161616161616161616161616161616161616161"
+	httpTestNextReviewIssueRevision = "7171717171717171717171717171717171717171717171717171717171717171"
+)
 
 func TestRecordReviewElementMutationRoutes(t *testing.T) {
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/node-flow/nodes/review/review-elements:"
-	const trim = `{"revision":4,"attempt":2,"deliverableId":"` + httpTestPeerRecordID + `"}`
-	const add = `{"revision":5,"attempt":2,"elementKey":"checklist"}`
+	const trim = `{"revision":"` + httpTestReviewTrimRevision + `","attempt":2,"deliverableId":"` + httpTestPeerRecordID + `"}`
+	const add = `{"revision":"` + httpTestReviewAddRevision + `","attempt":2,"elementKey":"checklist"}`
 	data := &recordReviewElementHTTPStore{}
 	server := testServer(t, data)
 	send := func(action, token, payload string, want int) {
@@ -54,21 +61,22 @@ func TestRecordReviewElementMutationRoutes(t *testing.T) {
 		}
 	}
 	send("trim", oauthTestAccessToken, trim, http.StatusForbidden)
+	send("trim", testToken, `{"revision":4,"attempt":2,"deliverableId":"`+httpTestPeerRecordID+`"}`, http.StatusBadRequest)
 	send("add", oauthTestAccessToken, add, http.StatusForbidden)
-	send("trim", testToken, `{"revision":4,"attempt":2,"deliverableId":"legacy-id"}`, http.StatusBadRequest)
-	send("trim", testToken, `{"revision":4,"attempt":2,"deliverableId":null}`, http.StatusBadRequest)
-	send("trim", testToken, `{"revision":4,"Revision":5,"attempt":2,"deliverableId":"`+httpTestPeerRecordID+`"}`, http.StatusBadRequest)
-	send("add", testToken, `{"revision":5,"attempt":0,"elementKey":"checklist"}`, http.StatusBadRequest)
-	send("add", testToken, `{"revision":5,"attempt":2,"elementKey":"bad/checklist"}`, http.StatusBadRequest)
-	send("add", testToken, `{"revision":5,"attempt":2,"elementKey":"checklist","title":"unexpected"}`, http.StatusBadRequest)
+	send("trim", testToken, `{"revision":"`+httpTestReviewTrimRevision+`","attempt":2,"deliverableId":"legacy-id"}`, http.StatusBadRequest)
+	send("trim", testToken, `{"revision":"`+httpTestReviewTrimRevision+`","attempt":2,"deliverableId":null}`, http.StatusBadRequest)
+	send("trim", testToken, `{"revision":"`+httpTestReviewTrimRevision+`","Revision":5,"attempt":2,"deliverableId":"`+httpTestPeerRecordID+`"}`, http.StatusBadRequest)
+	send("add", testToken, `{"revision":"`+httpTestReviewAddRevision+`","attempt":0,"elementKey":"checklist"}`, http.StatusBadRequest)
+	send("add", testToken, `{"revision":"`+httpTestReviewAddRevision+`","attempt":2,"elementKey":"bad/checklist"}`, http.StatusBadRequest)
+	send("add", testToken, `{"revision":"`+httpTestReviewAddRevision+`","attempt":2,"elementKey":"checklist","title":"unexpected"}`, http.StatusBadRequest)
 	if data.changes != 0 {
 		t.Fatalf("invalid or application commands reached storage: %+v", data)
 	}
 	send("trim", testToken, trim, http.StatusOK)
 	send("add", testToken, add, http.StatusOK)
 	if data.changes != 2 || data.actor.MemberID != "member" || data.projectID != "project" ||
-		data.recordID != httpTestRecordID || data.node != "review" || data.trim.Revision != 4 || data.trim.Attempt != 2 ||
-		data.trim.DeliverableID != httpTestPeerRecordID || data.add.Revision != 5 || data.add.Attempt != 2 || data.add.ElementKey != "checklist" {
+		data.recordID != httpTestRecordID || data.node != "review" || data.trim.Revision != httpTestReviewTrimRevision || data.trim.Attempt != 2 ||
+		data.trim.DeliverableID != httpTestPeerRecordID || data.add.Revision != httpTestReviewAddRevision || data.add.Attempt != 2 || data.add.ElementKey != "checklist" {
 		t.Fatalf("transport changed the authorized mutation inputs: %+v", data)
 	}
 }

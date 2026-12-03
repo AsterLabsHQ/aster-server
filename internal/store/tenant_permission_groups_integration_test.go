@@ -252,7 +252,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *store.
 		})
 		must(t, err)
 	}
-	nodeAction := store.RecordNodeActionInput{Revision: node.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
+	nodeAction := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, editor, project.ID, node.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{
 		"extended": json.RawMessage(`false`),
 	}}
 	updateGroup(true, observer.MemberID)

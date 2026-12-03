@@ -152,7 +152,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	assertHiddenPayload(nodeFlow)
 	started := requireNodeState(t, nodeFlow, "review", "active")
 	confirmed, err := repo.ActOnRecordNode(ctx, first, project.ID, source.ID, "review", store.RecordNodeActionInput{
-		Revision: nodeFlow.Revision, Attempt: started.Attempt, Action: "confirm",
+		Revision: started.ActionRevision, Attempt: started.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	assertHiddenPayload(confirmed)
@@ -160,7 +160,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	if !slices.Equal(partial.ConfirmedMemberIDs, []string{first.MemberID}) {
 		t.Fatalf("partial confirmation did not persist: %+v", partial)
 	}
-	finalVote := store.RecordNodeActionInput{Revision: confirmed.Revision, Attempt: partial.Attempt, Action: "confirm"}
+	finalVote := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, last, project.ID, source.ID, "review"), Attempt: partial.Attempt, Action: "confirm"}
 	events := eventCount()
 	_, err = repo.ActOnRecordNode(ctx, last, project.ID, source.ID, "review", finalVote)
 	assertGateError(err, nodeArtifact)
@@ -223,7 +223,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	taskFlow, err := repo.RecordNodeFlow(ctx, last, project.ID, nodeTask.ID)
 	must(t, err)
 	work := requireNodeState(t, taskFlow, "work", "active")
-	lastTaskVote := store.RecordNodeActionInput{Revision: taskFlow.Revision, Attempt: work.Attempt, Action: "confirm"}
+	lastTaskVote := store.RecordNodeActionInput{Revision: work.ActionRevision, Attempt: work.Attempt, Action: "confirm"}
 	events = eventCount()
 	_, err = repo.ActOnRecordNode(ctx, last, project.ID, nodeTask.ID, "work", lastTaskVote)
 	assertGateError(err, nodeTaskArtifact)

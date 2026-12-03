@@ -23,6 +23,8 @@ type crossProjectPlanDateRuleTestStore struct {
 	readCalls     int
 	writeCalls    int
 	presetCalls   int
+	pendingCalls  int
+	pending       store.PendingDateRuleRevision
 }
 
 func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ context.Context, actor store.Principal, projectID, rootID string, query store.CrossProjectPlanDateRuleQuery) (store.CrossProjectPlanDateRulePage, error) {
@@ -34,17 +36,60 @@ func (s *crossProjectPlanDateRuleTestStore) ListCrossProjectPlanDateRules(_ cont
 func (s *crossProjectPlanDateRuleTestStore) UpdateCrossProjectPlanDateRule(_ context.Context, actor store.Principal, projectID, rootID string, input store.UpdateCrossProjectPlanDateRuleInput) (store.RecordPlanActivityDependencyResult, error) {
 	s.actor, s.project, s.root, s.update = actor, projectID, rootID, input
 	s.writeCalls++
-	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, Revision: input.Revision + 1}, s.writeError
+	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, s.writeError
 }
 
 func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanCrossProjectDateRulePresets(_ context.Context, actor store.Principal, projectID, rootID string, input store.ApplyRecordPlanCrossProjectDateRulePresetsInput) (store.RecordPlanCrossProjectDateRulePresetsResult, error) {
 	s.actor, s.project, s.root, s.presets = actor, projectID, rootID, input
 	s.presetCalls++
-	return store.RecordPlanCrossProjectDateRulePresetsResult{RecordID: rootID, Revision: input.Revision + 1, ChangedCount: 2}, s.writeError
+	return store.RecordPlanCrossProjectDateRulePresetsResult{RecordID: rootID, WorkItemRevision: updatedPlanActivityRevision, ChangedCount: 2}, s.writeError
+}
+
+func (s *crossProjectPlanDateRuleTestStore) ApplyRecordPlanPendingDateRules(_ context.Context, actor store.Principal, projectID, rootID string, revision store.PendingDateRuleRevision) error {
+	s.actor, s.project, s.root, s.pending = actor, projectID, rootID, revision
+	s.pendingCalls++
+	return s.writeError
 }
 
 func (s *crossProjectPlanDateRuleTestStore) ResolveApplicationToken(ctx context.Context, token string) (store.Principal, error) {
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
+}
+
+func TestApplyRecordPlanPendingDateRulesHTTP(t *testing.T) {
+	t.Parallel()
+	data := &crossProjectPlanDateRuleTestStore{}
+	server := testServer(t, data)
+	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-date-rules/pending:apply"
+	revision := strings.Repeat("A", 43)
+	valid := `{"revision":"` + revision + `"}`
+	request := func(token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		return response
+	}
+	for _, token := range []string{"", oauthTestAccessToken} {
+		response := request(token, valid)
+		if (response.Code != http.StatusUnauthorized && response.Code != http.StatusForbidden) || data.pendingCalls != 0 {
+			t.Fatalf("non-member apply reached the store: %d %s", response.Code, response.Body)
+		}
+	}
+	for _, body := range []string{`{}`, `{"revision":"short"}`, `{"revision":null}`, strings.TrimSuffix(valid, "}") + `,"unexpected":true}`} {
+		response := request(testToken, body)
+		if response.Code != http.StatusBadRequest || data.pendingCalls != 0 {
+			t.Errorf("malformed apply reached the store: %d %s", response.Code, response.Body)
+		}
+	}
+	response := request(testToken, valid)
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 || data.pendingCalls != 1 ||
+		data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID || string(data.pending) != revision {
+		t.Fatalf("unexpected pending rule apply result: %d %s", response.Code, response.Body)
+	}
 }
 
 func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
@@ -52,10 +97,10 @@ func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 	data := &crossProjectPlanDateRuleTestStore{}
 	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-date-rules:apply-presets"
-	const binding = `{"key":"upstream","revision":7,"projectId":"peer","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:review"}`
+	const binding = `{"key":"upstream","revision":"7777777777777777777777777777777777777777777777777777777777777777","projectId":"peer","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:review"}`
 	const plans = `[ {"projectId":"project","recordId":"` + httpTestRecordID + `"}, {"projectId":"peer","recordId":"` + httpTestPeerRecordID + `"} ]`
 	body := func(bindings, plans string) string {
-		return `{"revision":5,"bindings":` + bindings + `,"plans":` + plans + `}`
+		return `{"revision":"5555555555555555555555555555555555555555555555555555555555555555","bindings":` + bindings + `,"plans":` + plans + `}`
 	}
 	valid := body("["+binding+"]", plans)
 	request := func(token, body string) *httptest.ResponseRecorder {
@@ -80,8 +125,8 @@ func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 		body(`[`+strings.Repeat(binding+`,`, 16)+binding+`]`, plans),
 		body(`[`+binding+`]`, `[{"projectId":"project","recordId":"`+httpTestRecordID+`"}]`),
 		body(`[`+binding+`]`, `[`+strings.Repeat(`{"projectId":"project","recordId":"`+httpTestRecordID+`"},`, 8)+`{"projectId":"peer","recordId":"`+httpTestPeerRecordID+`"}]`),
-		strings.Replace(valid, `"revision":5`, `"revision":0`, 1),
-		strings.Replace(valid, `"revision":7`, `"revision":0`, 1),
+		strings.Replace(valid, `"revision":"5555555555555555555555555555555555555555555555555555555555555555"`, `"revision":0`, 1),
+		strings.Replace(valid, `"revision":"7777777777777777777777777777777777777777777777777777777777777777"`, `"revision":0`, 1),
 		strings.Replace(valid, `"key":"upstream"`, `"key":"upstream","Key":"duplicate"`, 1),
 		strings.Replace(valid, `"key":"upstream"`, `"unknown":"upstream"`, 1),
 		strings.Replace(valid, `"recordId":"`+httpTestPeerRecordID+`"`, `"recordId":"`+httpTestPeerRecordID+`","unexpected":true`, 1),
@@ -96,13 +141,13 @@ func TestApplyRecordPlanCrossProjectDateRulePresetsHTTP(t *testing.T) {
 	}
 	response := request(testToken, valid)
 	if response.Code != http.StatusOK || data.presetCalls != 1 || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID ||
-		!strings.Contains(response.Body.String(), `"recordId":"`+httpTestRecordID+`"`) || !strings.Contains(response.Body.String(), `"revision":6`) ||
-		!strings.Contains(response.Body.String(), `"changedCount":2`) || data.presets.Revision != 5 || len(data.presets.Bindings) != 1 ||
+		!strings.Contains(response.Body.String(), `"recordId":"`+httpTestRecordID+`"`) || !strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) ||
+		!strings.Contains(response.Body.String(), `"changedCount":2`) || data.presets.Revision != "5555555555555555555555555555555555555555555555555555555555555555" || len(data.presets.Bindings) != 1 ||
 		!slices.Equal(data.presets.Plans, []store.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) {
 		t.Fatalf("unexpected preset response %d: %s, captured %+v", response.Code, response.Body, data.presets)
 	}
 	got := data.presets.Bindings[0]
-	if got.Key != "upstream" || got.Revision != 7 || got.CrossProjectPlanEndpoint != (store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}) {
+	if got.Key != "upstream" || got.Revision != "7777777777777777777777777777777777777777777777777777777777777777" || got.CrossProjectPlanEndpoint != (store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"}) {
 		t.Fatalf("unexpected peer binding: %+v", got)
 	}
 	data.writeError = &store.Error{Status: http.StatusConflict, Code: "cross_project_date_rule_preset_conflict"}
@@ -154,7 +199,7 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 
 	const source = `"source":{"projectId":"peer","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:review"}`
 	const scope = `"plans":[{"projectId":"project","recordId":"` + httpTestRecordID + `"},{"projectId":"peer","recordId":"` + httpTestPeerRecordID + `"}]`
-	const fields = `"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","sourceDate":"finish","targetDate":"start",` + source
+	const fields = `"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","sourceDate":"finish","targetDate":"start",` + source
 	const set = "{" + fields + `,"offsetWorkdays":0,` + scope + "}"
 	const remove = "{" + fields + `,"remove":true}`
 	if response := request(http.MethodPatch, "", "", set); response.Code != http.StatusUnauthorized || data.writeCalls != 0 {
@@ -182,10 +227,10 @@ func TestCrossProjectPlanDateRulesHTTP(t *testing.T) {
 	}
 	response = request(http.MethodPatch, "", testToken, set)
 	if response.Code != http.StatusOK || data.writeCalls != 1 || data.actor.MemberID != "member" || data.project != "project" || data.root != httpTestRecordID ||
-		data.update.Revision != 5 || data.update.TargetID != "record:"+httpTestTaskRecordID || data.update.Source != endpoint ||
+		data.update.Revision != "5555555555555555555555555555555555555555555555555555555555555555" || data.update.TargetID != "record:"+httpTestTaskRecordID || data.update.Source != endpoint ||
 		data.update.SourceDate != "finish" || data.update.TargetDate != "start" || data.update.OffsetWorkdays == nil || *data.update.OffsetWorkdays != 0 ||
 		!slices.Equal(data.update.Plans, []store.CrossProjectPlanReference{{ProjectID: "project", RecordID: httpTestRecordID}, {ProjectID: "peer", RecordID: httpTestPeerRecordID}}) ||
-		!strings.Contains(response.Body.String(), `"revision":6`) {
+		!strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) {
 		t.Fatalf("unexpected patch response %d: %s, captured %+v", response.Code, response.Body, data.update)
 	}
 	response = request(http.MethodPatch, "", oauthTestAccessToken, remove)

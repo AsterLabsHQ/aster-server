@@ -30,11 +30,11 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	}, "")
 	must(t, err)
 	oldFlow, err := repo.ActOnRecordNode(ctx, owner, project.ID, nodeRecord.ID, "intake", store.RecordNodeActionInput{
-		Revision: nodeRecord.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, nodeRecord.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	oldFlow, err = repo.ActOnRecordNode(ctx, owner, project.ID, nodeRecord.ID, "review", store.RecordNodeActionInput{
-		Revision: oldFlow.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, nodeRecord.ID, "review"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	if oldFlow.Status != "building" || len(workflowBatchAttempt(t, oldFlow, "review", 1).Votes) != 1 {
@@ -259,12 +259,12 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 		}, "")
 		must(t, err)
 		flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "intake", store.RecordNodeActionInput{
-			Revision: record.Revision, Attempt: 1, Action: "confirm",
+			Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm",
 		})
 		must(t, err)
 		if len(records) == 3 {
 			flow, err = repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "review", store.RecordNodeActionInput{
-				Revision: flow.Revision, Attempt: 1, Action: "confirm",
+				Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, record.ID, "review"), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)
 			if flow.Status != "released" {
@@ -409,14 +409,14 @@ func verifyWorkflowBatchNodeHistory(t *testing.T, repo *store.Store, owner, edit
 		t.Fatalf("old approvals or new attempt provenance are incorrect: %+v", flow)
 	}
 	flow, err = repo.ActOnRecordNode(ctx, editor, projectID, recordID, current.NodeID, store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: current.Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, editor, projectID, recordID, current.NodeID), Attempt: current.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	if flow.Status != "building" {
 		t.Fatalf("historical partial confirmation counted toward the new quorum: %+v", flow)
 	}
 	flow, err = repo.ActOnRecordNode(ctx, owner, projectID, recordID, current.NodeID, store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: current.Attempt, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, owner, projectID, recordID, current.NodeID), Attempt: current.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	if flow.Status != "released" || len(workflowBatchAttempt(t, flow, current.NodeID, current.Attempt).Votes) != 2 {

@@ -73,7 +73,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	updateRules := func(plan store.RecordPlan, rules *[]store.RecordPlanDateRule) {
 		t.Helper()
 		_, err := repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, plan.RecordID, store.UpdateRecordPlanDateRulesInput{
-			RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: rules,
+			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: rules,
 		})
 		must(t, err)
 	}
@@ -102,7 +102,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	manual := create("手动套用的工作项", &store.CreateRecordTaskTemplateInput{Skip: true})
 	before := read(manual.ID)
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, manual.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
-	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 	if after := read(manual.ID); !reflect.DeepEqual(after, before) {
 		t.Fatalf("forbidden template apply changed the instance: %+v", after)
 	}
@@ -125,6 +125,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 		TaskTemplate:    &store.CreateRecordTaskTemplateInput{Skip: true},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, editor.TenantID, editor.MemberID))
 	_, err = repo.ApplyTaskTemplate(ctx, editor, project.ID, replayParent.ID, templates[0].ID, store.ApplyTaskTemplateInput{})
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, replayParent.ID, store.UpdateRecordInput{Revision: read(replayParent.ID).RecordRevision,
@@ -134,7 +135,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
 
 	plan := read(old.ID)
-	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, old.ID, store.UpdateRecordPlanInput{RecordRevision: plan.RecordRevision,
+	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, old.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: plan.Settings.Revision, NodeSchedules: []store.RecordPlanNodeSchedule{{
 			NodeID: "intake", Schedule: store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}}}})

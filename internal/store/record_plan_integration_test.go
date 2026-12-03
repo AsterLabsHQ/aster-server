@@ -118,7 +118,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 		}
 	}
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, visibleNested.ID,
-		store.UpdateRecordPlanTaskDependenciesInput{Revision: visibleNested.Revision, Remove: []string{visible.ID}})
+		store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+visibleNested.ID), Remove: []string{visible.ID}})
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	adminPlan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
 	must(t, err)
@@ -173,7 +173,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 		id := fmt.Sprintf("019232bc-0080-7000-8002-%012x", i)
 		if !seen["record:"+id] {
 			changed, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, id,
-				store.UpdateRecordPlanTaskDependenciesInput{Revision: 1, Set: []store.TaskDependency{{PredecessorID: visible.ID, Kind: "finish_to_finish"}}})
+				store.UpdateRecordPlanTaskDependenciesInput{Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+id), Set: []store.TaskDependency{{PredecessorID: visible.ID, Kind: "finish_to_finish"}}})
 			must(t, err)
 			if changed.TaskID != id || changed.Revision != 2 {
 				t.Fatalf("command did not edit an unrendered descendant: %+v", changed)

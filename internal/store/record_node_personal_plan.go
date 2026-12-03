@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -10,25 +13,32 @@ import (
 
 const recordNodePersonalPlanUpdated = "work_item.node_personal_plan_updated"
 
+// NodePersonalPlanRevision compares the planning facts visible to this caller.
+type NodePersonalPlanRevision string
+
+func (revision NodePersonalPlanRevision) Valid() bool {
+	return WorkItemRevision(revision).Valid()
+}
+
 type RecordNodePersonalPlan struct {
-	Mode             string                 `json:"mode"`
-	ConfiguredMode   string                 `json:"configuredMode"`
-	RecordRevision   int64                  `json:"recordRevision"`
-	Revision         int64                  `json:"revision"`
-	Summary          *Schedule              `json:"summary,omitempty"`
-	OwnSchedule      *Schedule              `json:"ownSchedule,omitempty"`
-	Dynamic          *RecordNodeDynamicPlan `json:"dynamic,omitempty"`
-	CanEditOwn       bool                   `json:"canEditOwn"`
-	CanChangeMode    bool                   `json:"canChangeMode"`
-	ContributorCount int                    `json:"contributorCount"`
+	Mode             string                   `json:"mode"`
+	ConfiguredMode   string                   `json:"configuredMode"`
+	RecordRevision   WorkItemRevision         `json:"recordRevision"`
+	Revision         NodePersonalPlanRevision `json:"revision"`
+	Summary          *Schedule                `json:"summary,omitempty"`
+	OwnSchedule      *Schedule                `json:"ownSchedule,omitempty"`
+	Dynamic          *RecordNodeDynamicPlan   `json:"dynamic,omitempty"`
+	CanEditOwn       bool                     `json:"canEditOwn"`
+	CanChangeMode    bool                     `json:"canChangeMode"`
+	ContributorCount int                      `json:"contributorCount"`
 }
 
 type UpdateRecordNodePersonalPlanInput struct {
-	RecordRevision int64     `json:"recordRevision"`
-	Revision       int64     `json:"revision"`
-	Mode           string    `json:"mode,omitempty"`
-	Schedule       *Schedule `json:"schedule,omitempty"`
-	ScheduleSet    bool      `json:"-"`
+	RecordRevision WorkItemRevision         `json:"recordRevision"`
+	Revision       NodePersonalPlanRevision `json:"revision"`
+	Mode           string                   `json:"mode,omitempty"`
+	Schedule       *Schedule                `json:"schedule,omitempty"`
+	ScheduleSet    bool                     `json:"-"`
 }
 
 func (s *Store) GetRecordNodePersonalPlan(ctx context.Context, actor Principal, projectID, recordID, nodeID string) (RecordNodePersonalPlan, error) {
@@ -40,18 +50,18 @@ func (s *Store) GetRecordNodePersonalPlan(ctx context.Context, actor Principal, 
 		return RecordNodePersonalPlan{}, err
 	}
 	defer tx.Rollback()
-	if _, _, err := projectRecordReadAccess(ctx, tx, actor, projectID); err != nil {
-		return RecordNodePersonalPlan{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "record_node_personal_plan.read")
 	if err != nil {
 		return RecordNodePersonalPlan{}, err
+	}
+	if revision == 0 {
+		return RecordNodePersonalPlan{}, conflict("project_unpublished", "项目尚未发布工作项配置")
 	}
 	scope, err := loadRecordNodePersonalPlanScope(ctx, access, recordID, nodeID)
 	if err != nil {
 		return RecordNodePersonalPlan{}, err
 	}
-	plan, err := projectRecordNodePersonalPlan(ctx, access, recordID, nodeID, scope.plan, scope.owners)
+	plan, err := scope.project(ctx, access, recordID, nodeID)
 	if err != nil {
 		return RecordNodePersonalPlan{}, err
 	}
@@ -64,7 +74,7 @@ func (s *Store) UpdateRecordNodePersonalPlan(ctx context.Context, actor Principa
 		return RecordNodePersonalPlan{}, applicationOperationForbidden()
 	}
 	modeChange := input.Mode != ""
-	if !configIdentifier.MatchString(nodeID) || input.RecordRevision < 1 || input.Revision < 0 ||
+	if !configIdentifier.MatchString(nodeID) || !input.RecordRevision.Valid() || !input.Revision.Valid() ||
 		modeChange == input.ScheduleSet || (!input.ScheduleSet && input.Schedule != nil) ||
 		(modeChange && input.Mode != NodeScheduleModeNodeTotal && input.Mode != NodeScheduleModePerPerson && input.Mode != NodeScheduleModeDynamic) {
 		return RecordNodePersonalPlan{}, invalid("invalid_node_personal_plan", "请提供有效修订号，并选择修改排期方式或个人排期")
@@ -86,45 +96,42 @@ func (s *Store) UpdateRecordNodePersonalPlan(ctx context.Context, actor Principa
 		if err != nil {
 			return err
 		}
-		plan := scope.plan
-		if (modeChange && !plan.CanChangeMode) || (!modeChange && !plan.CanEditOwn) {
+		if (modeChange && !scope.plan.CanChangeMode) || (!modeChange && !scope.plan.CanEditOwn) {
 			return &Error{Code: "node_personal_plan_edit_forbidden", Message: "当前成员或节点状态不能修改此排期", Status: 403}
 		}
-		if plan.RecordRevision != input.RecordRevision {
+		if scope.plan.RecordRevision != input.RecordRevision {
 			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		}
+		plan, err := scope.project(ctx, access, recordID, nodeID)
+		if err != nil {
+			return err
 		}
 		if plan.Revision != input.Revision {
 			return conflict("stale_node_personal_plan_revision", "节点个人排期已更新，请刷新后重试")
 		}
-		if modeChange && plan.Mode == input.Mode {
-			result, err = projectRecordNodePersonalPlan(ctx, access, recordID, nodeID, plan, scope.owners)
-			return err
+		if (modeChange && plan.Mode == input.Mode) || (!modeChange && plan.OwnSchedule.equal(schedule)) {
+			result = plan
+			return nil
 		}
-		if !modeChange {
-			plan, err = projectRecordNodePersonalPlan(ctx, access, recordID, nodeID, plan, scope.owners)
-			if err != nil {
-				return err
-			}
-			if plan.OwnSchedule.equal(schedule) {
-				result = plan
-				return nil
-			}
-		}
-		kind, mode := "schedule", plan.Mode
+		kind := "schedule"
 		if modeChange {
-			kind, mode = "mode", input.Mode
+			kind = "mode"
+			scope.plan.Mode = input.Mode
+			scope.modeChanges++
+		} else {
+			scope.ownScheduleChanges++
 		}
-		plan.Mode, plan.Revision = mode, plan.Revision+1
-		if err := insertRecordNodePersonalPlanRevision(ctx, access, recordID, nodeID, plan, kind, schedule); err != nil {
+		scope.ledgerRevision++
+		if err := insertRecordNodePersonalPlanRevision(ctx, access, recordID, nodeID, scope.ledgerRevision, scope.plan.Mode, kind, schedule); err != nil {
 			return err
 		}
 		if err := appendEvent(ctx, tx, actor, projectID, recordNodePersonalPlanUpdated,
-			eventResource{Type: "work_item_node_personal_plan", ID: recordID, Revision: plan.Revision},
-			map[string]any{"nodeId": nodeID, "personalPlanRevision": plan.Revision, "recordRevision": plan.RecordRevision}); err != nil {
+			eventResource{Type: "work_item_node_personal_plan", ID: recordID, Revision: scope.ledgerRevision},
+			map[string]any{"nodeId": nodeID, "personalPlanRevision": scope.ledgerRevision, "recordRevision": scope.recordRevision}); err != nil {
 			return err
 		}
-		plan.CanEditOwn = mode == NodeScheduleModePerPerson && slices.Contains(scope.owners, actor.MemberID)
-		result, err = projectRecordNodePersonalPlan(ctx, access, recordID, nodeID, plan, scope.owners)
+		scope.plan.CanEditOwn = scope.plan.Mode == NodeScheduleModePerPerson && slices.Contains(scope.owners, actor.MemberID)
+		result, err = scope.project(ctx, access, recordID, nodeID)
 		return err
 	})
 	if err != nil {
@@ -134,8 +141,32 @@ func (s *Store) UpdateRecordNodePersonalPlan(ctx context.Context, actor Principa
 }
 
 type recordNodePersonalPlanScope struct {
-	plan   RecordNodePersonalPlan
-	owners []string
+	plan               RecordNodePersonalPlan
+	owners             []string
+	recordRevision     int64
+	ledgerRevision     int64
+	modeChanges        int64
+	ownScheduleChanges int64
+}
+
+func (scope recordNodePersonalPlanScope) project(ctx context.Context, access recordAccess, recordID, nodeID string) (RecordNodePersonalPlan, error) {
+	plan, err := projectRecordNodePersonalPlan(ctx, access, recordID, nodeID, scope.plan, scope.owners)
+	if err != nil {
+		return RecordNodePersonalPlan{}, err
+	}
+	// RecordRevision already binds the caller and work item. Only mode history,
+	// the caller's own writes and the visible projection contribute to this token.
+	encoded, err := json.Marshal(struct {
+		Domain, NodeID                  string
+		ModeChanges, OwnScheduleChanges int64
+		Plan                            RecordNodePersonalPlan
+	}{"work-item-node-personal-plan-v1", nodeID, scope.modeChanges, scope.ownScheduleChanges, plan})
+	if err != nil {
+		return RecordNodePersonalPlan{}, err
+	}
+	digest := sha256.Sum256(encoded)
+	plan.Revision = NodePersonalPlanRevision(hex.EncodeToString(digest[:]))
+	return plan, nil
 }
 
 type recordManualNodeAccess struct {
@@ -212,9 +243,13 @@ func loadRecordNodePersonalPlanScope(ctx context.Context, access recordAccess, r
 	record, flow, node := scope.record, scope.flow, scope.node
 	isOwner := scope.eligible[access.memberID()]
 	result.owners = slices.Sorted(maps.Keys(scope.eligible))
-	configured := effectiveNodeScheduleMode(node)
-	plan := RecordNodePersonalPlan{ConfiguredMode: configured, RecordRevision: record.Revision}
-	ph, err := loadRecordNodePersonalPlanHead(ctx, access, recordID, nodeID, &plan)
+	result.recordRevision = record.Revision
+	result.plan.ConfiguredMode = effectiveNodeScheduleMode(node)
+	result.plan.RecordRevision, err = access.workItemRevision(ctx, recordID, recordLifecycleActive)
+	if err != nil {
+		return result, err
+	}
+	ph, err := loadRecordNodePersonalPlanHead(ctx, access, recordID, nodeID, &result)
 	if err != nil {
 		return result, err
 	}
@@ -224,13 +259,12 @@ func loadRecordNodePersonalPlanScope(ctx context.Context, access recordAccess, r
 		if err != nil {
 			return result, err
 		}
-		plan.CanChangeMode, err = action.allows(ctx, access, record, action.policy.Update, access.writing)
+		result.plan.CanChangeMode, err = action.allows(ctx, access, record, action.policy.Update, access.writing)
 		if err != nil {
 			return result, err
 		}
-		plan.CanEditOwn = plan.CanChangeMode && isOwner && plan.Mode == NodeScheduleModePerPerson
+		result.plan.CanEditOwn = result.plan.CanChangeMode && isOwner && result.plan.Mode == NodeScheduleModePerPerson
 	}
-	result.plan = plan
 	return result, nil
 }
 
@@ -245,18 +279,24 @@ const recordNodePersonalPlanFlowMatch = `(p.tenant_id,p.project_id,p.record_id,p
 
 const currentRecordNodePersonalPlan = recordNodePersonalPlanFlowMatch + ` AND p.workflow_epoch=` + recordWorkflowEpochForRecordSQL + ` AND p.node_id=$4`
 
-func loadRecordNodePersonalPlanHead(ctx context.Context, access recordAccess, recordID, nodeID string, plan *RecordNodePersonalPlan) (string, error) {
+func loadRecordNodePersonalPlanHead(ctx context.Context, access recordAccess, recordID, nodeID string, scope *recordNodePersonalPlanScope) (string, error) {
 	var phase string
 	err := access.tx.QueryRowContext(ctx, `SELECT COALESCE(head.mode,$5), COALESCE(head.revision,0),
-		COALESCE(node.snapshot->>'state',$6)
+		COALESCE(node.snapshot->>'state',$6), visible.mode_changes, visible.own_schedule_changes
 		FROM records r LEFT JOIN LATERAL (
 			SELECT mode,revision FROM record_node_personal_plan_revisions p WHERE `+currentRecordNodePersonalPlan+`
 			ORDER BY revision DESC LIMIT 1
 		) head ON true
+		CROSS JOIN LATERAL (
+			SELECT count(*) FILTER (WHERE change_kind='mode') AS mode_changes,
+				count(*) FILTER (WHERE change_kind='schedule' AND actor_member_id=$7) AS own_schedule_changes
+			FROM record_node_personal_plan_revisions p WHERE `+currentRecordNodePersonalPlan+`
+		) visible
 		LEFT JOIN record_node_attempts node
 			ON (node.tenant_id,node.project_id,node.record_id,node.current_node_id)=(r.tenant_id,r.project_id,r.id,$4)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, access.actor.TenantID, access.projectID, recordID, nodeID,
-		plan.ConfiguredMode, nodeInactive).Scan(&plan.Mode, &plan.Revision, &phase)
+		scope.plan.ConfiguredMode, nodeInactive, access.memberID()).Scan(&scope.plan.Mode, &scope.ledgerRevision, &phase,
+		&scope.modeChanges, &scope.ownScheduleChanges)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", invisibleRecord()
 	}
@@ -351,7 +391,7 @@ func loadRecordNodePlanContributions(ctx context.Context, access recordAccess, r
 }
 
 func insertRecordNodePersonalPlanRevision(ctx context.Context, access recordAccess, recordID, nodeID string,
-	plan RecordNodePersonalPlan, kind string, schedule *Schedule) error {
+	revision int64, mode, kind string, schedule *Schedule) error {
 	tenantID, projectID := access.actor.TenantID, access.projectID
 	start, due, estimate := schedule.columns()
 	_, err := access.tx.ExecContext(ctx, `INSERT INTO record_node_personal_plan_revisions
@@ -359,7 +399,7 @@ func insertRecordNodePersonalPlanRevision(ctx context.Context, access recordAcce
 		revision,record_revision,actor_member_id,mode,change_kind,start_date,due_date,estimate_minutes)
 		SELECT tenant_id,project_id,id,type_id,flow_config_revision,flow_key,`+recordWorkflowEpochForRecordSQL+`,$4,$5,revision,$6,$7,$8,
 		NULLIF($9,'')::date,NULLIF($10,'')::date,$11
-		FROM records r WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenantID, projectID, recordID, nodeID, plan.Revision,
-		access.actor.MemberID, plan.Mode, kind, start, due, estimate)
+		FROM records r WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenantID, projectID, recordID, nodeID, revision,
+		access.actor.MemberID, mode, kind, start, due, estimate)
 	return err
 }

@@ -80,11 +80,11 @@ func exerciseTenantDirectory(t *testing.T, repo *store.Store, admin, otherAdmin 
 	})
 	must(t, err)
 	flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: item.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
+		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
 	flow, err = repo.ActOnRecordNode(ctx, member, project.ID, item.ID, "verify", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm",
+		Revision: nodeActionFixtureRevision(t, repo, member, project.ID, item.ID, "verify"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
 	current := requireNodeState(t, flow, "verify", "active")

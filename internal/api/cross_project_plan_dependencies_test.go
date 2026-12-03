@@ -10,6 +10,8 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const updatedPlanActivityRevision = "6666666666666666666666666666666666666666666666666666666666666666"
+
 type crossProjectPlanDependencyTestStore struct {
 	testStore
 	project, root string
@@ -28,7 +30,7 @@ func (s *crossProjectPlanDependencyTestStore) ListCrossProjectPlanDependencies(_
 func (s *crossProjectPlanDependencyTestStore) UpdateCrossProjectPlanDependency(_ context.Context, _ store.Principal, projectID, rootID string, input store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error) {
 	s.project, s.root, s.update = projectID, rootID, input
 	s.writeCalls++
-	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, Revision: input.Revision + 1}, nil
+	return store.RecordPlanActivityDependencyResult{RecordID: httpTestTaskRecordID, ActivityRevision: updatedPlanActivityRevision}, nil
 }
 
 const crossProjectPlanDependencyTestPath = "/open/v1/projects/project/records/" + httpTestRecordID + "/plan/cross-project-dependencies"
@@ -63,41 +65,41 @@ func TestCrossProjectPlanDependencyPatchHTTP(t *testing.T) {
 	}
 	const predecessor = `"predecessor":{"projectId":"peer","rootRecordId":"` + httpTestPeerRecordID + `","activityId":"node:` + httpTestPeerRecordID + `:review"}`
 	for _, body := range []string{
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start"}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start"}`,
 		`{"revision":0,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start",` + predecessor + `}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","remove":null,` + predecessor + `}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","remove":true,"kind":"finish_to_finish",` + predecessor + `}`,
-		`{"revision":5,"targetId":"node:` + httpTestRecordID + `:ship","kind":"start_to_start",` + predecessor + `}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","scheduleLinked":null,` + predecessor + `}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","remove":true,"scheduleLinked":false,` + predecessor + `}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","predecessor":{"projectId":"peer","projectId":"other","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `"}}`,
-		`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","predecessor":{"projectId":"peer","rootRecordId":"` + httpTestRecordID + `","activityId":"node:<invalid>:review"}}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","remove":null,` + predecessor + `}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","remove":true,"kind":"finish_to_finish",` + predecessor + `}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"node:` + httpTestRecordID + `:ship","kind":"start_to_start",` + predecessor + `}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","scheduleLinked":null,` + predecessor + `}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","remove":true,"scheduleLinked":false,` + predecessor + `}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","predecessor":{"projectId":"peer","projectId":"other","rootRecordId":"` + httpTestRecordID + `","activityId":"record:` + httpTestTaskRecordID + `"}}`,
+		`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start","predecessor":{"projectId":"peer","rootRecordId":"` + httpTestRecordID + `","activityId":"node:<invalid>:review"}}`,
 	} {
 		response := patch(body)
 		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 			t.Errorf("request %s returned %d: %s", body, response.Code, response.Body)
 		}
 	}
-	response := patch(`{"revision":5,"targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start",` + predecessor + `}`)
+	response := patch(`{"revision":"5555555555555555555555555555555555555555555555555555555555555555","targetId":"record:` + httpTestTaskRecordID + `","kind":"finish_to_start",` + predecessor + `}`)
 	expected := store.UpdateCrossProjectPlanDependencyInput{
-		Revision: 5, TargetID: "record:" + httpTestTaskRecordID, Kind: "finish_to_start",
+		Revision: "5555555555555555555555555555555555555555555555555555555555555555", TargetID: "record:" + httpTestTaskRecordID, Kind: "finish_to_start",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: "peer", RootRecordID: httpTestPeerRecordID, ActivityID: "node:" + httpTestPeerRecordID + ":review"},
 	}
 	if response.Code != http.StatusOK || data.writeCalls != 1 || data.project != "project" || data.root != httpTestRecordID ||
-		data.update != expected || !strings.Contains(response.Body.String(), `"revision":6`) {
+		data.update != expected || !strings.Contains(response.Body.String(), `"revision":"`+updatedPlanActivityRevision+`"`) {
 		t.Fatalf("unexpected update response %d: %s, captured %+v", response.Code, response.Body, data)
 	}
-	response = patch(`{"revision":6,"targetId":"record:` + httpTestTaskRecordID + `","remove":true,` + predecessor + `}`)
-	expected.Revision, expected.Remove, expected.Kind = 6, true, ""
+	response = patch(`{"revision":"6666666666666666666666666666666666666666666666666666666666666666","targetId":"record:` + httpTestTaskRecordID + `","remove":true,` + predecessor + `}`)
+	expected.Revision, expected.Remove, expected.Kind = "6666666666666666666666666666666666666666666666666666666666666666", true, ""
 	if response.Code != http.StatusOK || data.writeCalls != 2 || data.update != expected {
 		t.Fatalf("unexpected removal response %d: %s, captured %+v", response.Code, response.Body, data)
 	}
-	response = patch(`{"revision":7,"targetId":"node:` + httpTestRecordID + `:ship","kind":"finish_to_start",` + predecessor + `}`)
-	expected.TargetID, expected.Revision, expected.Remove, expected.Kind = "node:"+httpTestRecordID+":ship", 7, false, "finish_to_start"
+	response = patch(`{"revision":"7777777777777777777777777777777777777777777777777777777777777777","targetId":"node:` + httpTestRecordID + `:ship","kind":"finish_to_start",` + predecessor + `}`)
+	expected.TargetID, expected.Revision, expected.Remove, expected.Kind = "node:"+httpTestRecordID+":ship", "7777777777777777777777777777777777777777777777777777777777777777", false, "finish_to_start"
 	if response.Code != http.StatusOK || data.writeCalls != 3 || data.update != expected {
 		t.Fatalf("unexpected node start dependency response %d: %s, captured %+v", response.Code, response.Body, data)
 	}
-	response = patch(`{"revision":8,"targetId":"node:` + httpTestRecordID + `:ship","kind":"finish_to_start","scheduleLinked":false,` + predecessor + `}`)
+	response = patch(`{"revision":"8888888888888888888888888888888888888888888888888888888888888888","targetId":"node:` + httpTestRecordID + `:ship","kind":"finish_to_start","scheduleLinked":false,` + predecessor + `}`)
 	if response.Code != http.StatusOK || data.writeCalls != 4 || data.update.ScheduleLinked == nil || *data.update.ScheduleLinked {
 		t.Fatalf("explicit false was not passed to the store: %d %s", response.Code, response.Body)
 	}

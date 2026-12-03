@@ -99,7 +99,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	setOwners := func(projectID, id, nodeID string, members ...string) {
 		t.Helper()
 		_, err := repo.SetRecordNodeAssignees(ctx, owner, projectID, id, nodeID,
-			store.SetRecordNodeAssigneesInput{Revision: record(projectID, id).Revision, MemberIDs: append([]string{}, members...)})
+			store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, projectID, id, nodeID, ""), MemberIDs: append([]string{}, members...)})
 		must(t, err)
 	}
 	setSourceRole := func(memberID string) {
@@ -120,7 +120,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		current := plan(projectID, id)
 		current.Settings.NodeSchedules, current.Settings.Milestones = schedules, milestones
 		_, err := repo.UpdateRecordPlan(ctx, owner, projectID, id, store.UpdateRecordPlanInput{
-			RecordRevision: current.RecordRevision, RecordPlanSettings: current.Settings,
+			RecordRevision: current.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(current), RecordPlanSettings: current.Settings.RecordPlanSettings,
 		})
 		must(t, err)
 	}

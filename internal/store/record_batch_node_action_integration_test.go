@@ -51,15 +51,22 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 		must(t, err)
 		return flow
 	}
-	entry := func(flow store.RecordNodeFlow, nodeID string, values map[string]json.RawMessage) store.RecordBatchNodeActionItem {
+	entry := func(actor store.Principal, flow store.RecordNodeFlow, nodeID string, values map[string]json.RawMessage) store.RecordBatchNodeActionItem {
 		t.Helper()
-		attempt := requireNodeState(t, flow, nodeID, "active").Attempt
+		current, err := repo.RecordNodeFlow(ctx, actor, project.ID, flow.RecordID)
+		must(t, err)
+		node := requireNodeState(t, current, nodeID, "active")
+		revision := node.ActionRevision
+		if revision == "" {
+			// Denial cases still send a well-formed precondition.
+			revision = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		}
 		return store.RecordBatchNodeActionItem{ID: flow.RecordID, NodeID: nodeID,
-			RecordNodeActionInput: store.RecordNodeActionInput{Revision: flow.Revision, Attempt: attempt, Action: "confirm", Values: values}}
+			RecordNodeActionInput: store.RecordNodeActionInput{Revision: revision, Attempt: node.Attempt, Action: "confirm", Values: values}}
 	}
 	confirm := func(actor store.Principal, flow store.RecordNodeFlow, nodeID string, values map[string]json.RawMessage) store.RecordNodeFlow {
 		t.Helper()
-		item := entry(flow, nodeID, values)
+		item := entry(actor, flow, nodeID, values)
 		updated, err := repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, nodeID, item.RecordNodeActionInput)
 		must(t, err)
 		return updated
@@ -83,7 +90,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	const privateEvidence = "private-batch-node-form-answer"
 	const privateReturn = "private-batch-node-return-reason"
 	answers := map[string]json.RawMessage{"evidence": json.RawMessage(`"` + privateEvidence + `"`)}
-	oldEntry, newEntry := entry(older, "verify", answers), entry(newer, "verify", nil)
+	oldEntry, newEntry := entry(reviewer, older, "verify", answers), entry(reviewer, newer, "verify", nil)
 	badRound := newEntry
 	badRound.Attempt++
 	counts := func() [3]int {
@@ -99,7 +106,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	preview := func(actor store.Principal, entries []store.RecordBatchNodeActionItem, wantErrors map[string]string) string {
 		t.Helper()
 		before := counts()
-		result, err := repo.PreviewRecordBatchNodeAction(ctx, actor, project.ID, store.RecordBatchNodeActionInput{
+		result, err := repo.PreviewNativeRecordBatchNodeActions(ctx, actor, project.ID, store.RecordBatchNodeActionInput{
 			ExpectedConfigRevision: config.Revision, Items: entries,
 		})
 		must(t, err)
@@ -116,27 +123,54 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 		}
 		return result.PreviewHash
 	}
-	preview(reviewer, []store.RecordBatchNodeActionItem{entry(older, "verify", nil), entry(newer, "verify", answers),
-		entry(denied, "verify", nil), entry(notAssigned, "verify", nil)}, map[string]string{
+	preview(reviewer, []store.RecordBatchNodeActionItem{entry(reviewer, older, "verify", nil), entry(reviewer, newer, "verify", answers),
+		entry(reviewer, denied, "verify", nil), entry(reviewer, notAssigned, "verify", nil)}, map[string]string{
 		older.RecordID: "transition_required_field", newer.RecordID: "node_values_requires_completion",
 		denied.RecordID: "record_action_forbidden", notAssigned.RecordID: "node_role_required",
 	})
 	preview(reviewer, []store.RecordBatchNodeActionItem{badRound}, map[string]string{newer.RecordID: "node_attempt_conflict"})
-	input := store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []store.RecordBatchNodeActionItem{newEntry, oldEntry},
-		IdempotencyKey: "node-votes"}
+	input := store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []store.RecordBatchNodeActionItem{newEntry, oldEntry}}
 	input.PreviewHash = preview(reviewer, input.Items, nil)
-	_, err = repo.PreviewRecordBatchNodeAction(ctx, viewer, project.ID, input)
+	asyncInput := store.RecordBatchNodeActionInput{
+		ExpectedConfigRevision: config.Revision, IdempotencyKey: "node-votes", Items: slices.Clone(input.Items),
+	}
+	for i := range asyncInput.Items {
+		entry := &asyncInput.Items[i]
+		public, err := repo.RecordNodeSubmissionFlow(ctx, reviewer, project.ID, entry.ID)
+		must(t, err)
+		entry.Revision = requireNodeState(t, public, entry.NodeID, "active").SubmissionRevision
+	}
+	admission, err := repo.PreviewRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+	must(t, err)
+	if !admission.CanApply || admission.PreviewHash == "" {
+		t.Fatalf("assigned reviewer lost batch submission authority: %+v", admission)
+	}
+	asyncInput.PreviewHash = admission.PreviewHash
+	receipt, err := repo.EnqueueRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+	must(t, err)
+	assertImmutableReceipt := func() {
+		t.Helper()
+		before := counts()
+		replayed, err := repo.EnqueueRecordNodeIntentBatch(ctx, reviewer, project.ID, asyncInput)
+		must(t, err)
+		var queued int
+		must(t, db.QueryRowContext(ctx, "SELECT count(*) FROM record_node_intents WHERE tenant_id=$1 AND project_id=$2", owner.TenantID, project.ID).Scan(&queued))
+		if replayed != receipt || queued != 1 || counts() != before {
+			t.Fatalf("receipt replay exposed current execution or wrote again: first=%+v replay=%+v queued=%d", receipt, replayed, queued)
+		}
+	}
+	_, err = repo.PreviewNativeRecordBatchNodeActions(ctx, viewer, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, input)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_preview")
 	changed := input
 	changed.Items = []store.RecordBatchNodeActionItem{badRound, oldEntry}
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, reviewer, project.ID, changed)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, reviewer, project.ID, changed)
 	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_preview")
 	app := issueEventTestPrincipal(t, repo, installStatusAutomationApp(t, repo, owner, project), nil)
-	_, err = repo.PreviewRecordBatchNodeAction(ctx, app, project.ID, input)
+	_, err = repo.PreviewNativeRecordBatchNodeActions(ctx, app, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, app, project.ID, input)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, app, project.ID, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	ids := []string{older.RecordID, newer.RecordID}
@@ -146,7 +180,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE event_outbox ADD CONSTRAINT test_fail_second_batch_node
 		CHECK (event_type <> 'work_item.node_confirmed' OR (payload #>> '{resource,id}') <> '%s') NOT VALID`, ids[1]))
 	must(t, err)
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, reviewer, project.ID, input)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, reviewer, project.ID, input)
 	if err == nil {
 		t.Fatal("second node event did not trigger a write failure")
 	}
@@ -155,17 +189,9 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	if counts() != before || !reflect.DeepEqual(load(older.RecordID), oldBefore) || !reflect.DeepEqual(load(newer.RecordID), newBefore) {
 		t.Fatal("failed batch persisted node progress, audit, event, or receipt")
 	}
-	receipt, err := repo.ApplyRecordBatchNodeAction(ctx, reviewer, project.ID, input)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, reviewer, project.ID, input)
 	must(t, err)
-	if len(receipt.Items) != 2 || receipt.Items[0].ID != ids[0] || receipt.Items[1].ID != ids[1] {
-		t.Fatalf("unordered or incomplete receipt: %+v", receipt)
-	}
 	older, newer = load(older.RecordID), load(newer.RecordID)
-	for _, item := range receipt.Items {
-		if current := load(item.ID); current.Revision != item.Revision {
-			t.Fatalf("receipt does not return final revision: %+v", item)
-		}
-	}
 	requireNodeState(t, older, "verify", "completed")
 	partial := requireNodeState(t, newer, "verify", "active")
 	if !slices.Equal(partial.ConfirmedMemberIDs, []string{reviewer.MemberID}) {
@@ -176,17 +202,27 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	if string(oldRecord.Values["evidence"]) != string(answers["evidence"]) {
 		t.Fatalf("final node vote did not save its form: %+v", oldRecord.Values)
 	}
-	afterVotes := counts()
-	slices.Reverse(input.Items)
-	replayed, err := repo.ApplyRecordBatchNodeAction(ctx, reviewer, project.ID, input)
-	must(t, err)
-	if !reflect.DeepEqual(replayed, receipt) || counts() != afterVotes || afterVotes[2] != before[2]+1 {
-		t.Fatalf("replay changed events or receipt: first=%+v replay=%+v", receipt, replayed)
+	slices.Reverse(asyncInput.Items)
+	assertImmutableReceipt()
+
+	changeDeveloper := func(memberID string) {
+		t.Helper()
+		current, err := repo.Record(ctx, owner, project.ID, newer.RecordID)
+		must(t, err)
+		current.RoleAssignments["developer"] = []string{memberID}
+		_, err = repo.UpdateRecord(ctx, owner, project.ID, current.ID, store.UpdateRecordInput{
+			Revision: current.Revision, RoleAssignments: current.RoleAssignments,
+		})
+		must(t, err)
 	}
+	changeDeveloper(other.MemberID)
+	assertImmutableReceipt()
+	changeDeveloper(reviewer.MemberID)
 
 	older = confirm(reviewer, older, "build", nil)
 	newer = confirm(reviewer, confirm(other, newer, "verify", answers), "build", nil)
-	returns := []store.RecordBatchNodeActionItem{entry(older, "ship", nil), entry(newer, "ship", nil)}
+	assertImmutableReceipt()
+	returns := []store.RecordBatchNodeActionItem{entry(owner, older, "ship", nil), entry(owner, newer, "ship", nil)}
 	for i := range returns {
 		returns[i].Action, returns[i].TargetNodeID, returns[i].Reason = "return", "intake", "  "+privateReturn+"  "
 	}
@@ -206,11 +242,12 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	conflicting := []store.RecordBatchNodeActionItem{late, early}
 	conflictHash := preview(owner, conflicting, nil)
 	beforeConflict := counts()
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, store.RecordBatchNodeActionInput{
-		ExpectedConfigRevision: config.Revision, Items: conflicting, PreviewHash: conflictHash, IdempotencyKey: "node-dependent-return",
+	earlyRevision, lateRevision := load(early.ID).Revision, load(late.ID).Revision
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, store.RecordBatchNodeActionInput{
+		ExpectedConfigRevision: config.Revision, Items: conflicting, PreviewHash: conflictHash,
 	})
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
-	if counts() != beforeConflict || load(early.ID).Revision != early.Revision || load(late.ID).Revision != late.Revision {
+	if counts() != beforeConflict || load(early.ID).Revision != earlyRevision || load(late.ID).Revision != lateRevision {
 		t.Fatal("a preceding return changed the later prerequisite and the failed batch still left writes")
 	}
 	_, err = db.ExecContext(ctx, `DELETE FROM record_plan_activity_dependencies
@@ -222,7 +259,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	invalidTarget.TargetNodeID = "quick"
 	preview(owner, []store.RecordBatchNodeActionItem{invalidTarget}, map[string]string{older.RecordID: "invalid_node_return"})
 	returnHash := preview(owner, returns, nil)
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, store.RecordBatchNodeActionInput{
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, store.RecordBatchNodeActionInput{
 		ExpectedConfigRevision: config.Revision, Items: returns, PreviewHash: returnHash,
 	})
 	must(t, err)
@@ -240,6 +277,11 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	if returned != 2 || exposed != 0 {
 		t.Fatalf("unexpected delivery of node returns or private values: returns=%d exposed=%d", returned, exposed)
 	}
+	selected, err := repo.Record(ctx, owner, project.ID, late.ID)
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, late.ID, selected.Revision, true)
+	must(t, err)
+	assertImmutableReceipt()
 }
 
 func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
@@ -284,20 +326,20 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	makeInput := func(rightID string) store.RecordBatchNodeActionInput {
 		t.Helper()
 		return store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []store.RecordBatchNodeActionItem{
-			{ID: left.ID, NodeID: "intake", RecordNodeActionInput: store.RecordNodeActionInput{Revision: left.Revision, Attempt: 1, Action: "confirm",
+			{ID: left.ID, NodeID: "intake", RecordNodeActionInput: store.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, repo, owner, project.ID, left.ID, "intake"), Attempt: 1, Action: "confirm",
 				Values: map[string]json.RawMessage{"evidence": attachmentFieldValue(t, leftFile.ID)}}},
-			{ID: right.ID, NodeID: "intake", RecordNodeActionInput: store.RecordNodeActionInput{Revision: right.Revision, Attempt: 1, Action: "confirm",
+			{ID: right.ID, NodeID: "intake", RecordNodeActionInput: store.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, repo, owner, project.ID, right.ID, "intake"), Attempt: 1, Action: "confirm",
 				Values: map[string]json.RawMessage{"evidence": attachmentFieldValue(t, rightID)}}},
 		}}
 	}
-	duplicate, err := repo.PreviewRecordBatchNodeAction(ctx, owner, project.ID, makeInput(leftFile.ID))
+	duplicate, err := repo.PreviewNativeRecordBatchNodeActions(ctx, owner, project.ID, makeInput(leftFile.ID))
 	must(t, err)
 	if duplicate.CanApply || duplicate.PreviewHash != "" || len(duplicate.Items) != 2 || !duplicate.Items[0].Allowed ||
 		duplicate.Items[1].Code != "invalid_attachment_reference" {
 		t.Fatalf("preview did not reject a second claim for a staged file: %+v", duplicate)
 	}
 	stale := makeInput(staleFile.ID)
-	ready, err := repo.PreviewRecordBatchNodeAction(ctx, owner, project.ID, stale)
+	ready, err := repo.PreviewNativeRecordBatchNodeActions(ctx, owner, project.ID, stale)
 	must(t, err)
 	if !ready.CanApply || ready.PreviewHash == "" {
 		t.Fatalf("independent files failed preview: %+v", ready)
@@ -306,7 +348,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, owner.TenantID, project.ID, staleFile.ID)
 	must(t, err)
 	stale.PreviewHash = ready.PreviewHash
-	_, err = repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, stale)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, stale)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
 	var claims, completions int
 	must(t, db.QueryRowContext(ctx, `SELECT
@@ -317,14 +359,11 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 		t.Fatalf("preview or failed confirmation wrote %d claims and %d completion events", claims, completions)
 	}
 	valid := makeInput(rightFile.ID)
-	ready, err = repo.PreviewRecordBatchNodeAction(ctx, owner, project.ID, valid)
+	ready, err = repo.PreviewNativeRecordBatchNodeActions(ctx, owner, project.ID, valid)
 	must(t, err)
 	valid.PreviewHash = ready.PreviewHash
-	result, err := repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, valid)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, valid)
 	must(t, err)
-	if len(result.Items) != 2 {
-		t.Fatalf("incomplete node batch receipt: %+v", result)
-	}
 	for _, row := range []struct {
 		record store.Record
 		file   store.WorkItemAttachment
@@ -340,7 +379,7 @@ func TestRecordBatchNodeAttachmentClaimsOnPostgres(t *testing.T) {
 	}
 }
 
-func TestRecordBatchNodeActionReturnsReconciledRevisionsOnPostgres(t *testing.T) {
+func TestRecordBatchNodeActionPersistsReconciledStatesOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
 	repo := store.New(db)
@@ -371,39 +410,53 @@ func TestRecordBatchNodeActionReturnsReconciledRevisionsOnPostgres(t *testing.T)
 		(tenant_id, project_id, root_record_id, target_record_id, target_node_id, predecessor_record_id, predecessor_node_id, kind)
 		VALUES ($1, $2, $3, $3, 'verify', $4, '', 'finish_to_start')`, owner.TenantID, project.ID, a.ID, b.ID)
 	must(t, err)
-	step := func(id string, revision int64, node string, values map[string]json.RawMessage) store.RecordNodeFlow {
+	step := func(id, node string, values map[string]json.RawMessage) store.RecordNodeFlow {
 		t.Helper()
 		flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, id, node, store.RecordNodeActionInput{
-			Revision: revision, Attempt: 1, Action: "confirm", Values: values,
+			Revision: batchNodeActionFixtureRevision(t, repo, owner, project.ID, id, node), Attempt: 1, Action: "confirm", Values: values,
 		})
 		must(t, err)
 		return flow
 	}
-	aBefore := step(a.ID, a.Revision, "intake", map[string]json.RawMessage{"extended": json.RawMessage("true")})
+	aBefore := step(a.ID, "intake", map[string]json.RawMessage{"extended": json.RawMessage("true")})
 	requireNodeState(t, aBefore, "verify", "waiting")
 	requireNodeState(t, aBefore, "build", "active")
-	bBefore := step(b.ID, b.Revision, "intake", map[string]json.RawMessage{"extended": json.RawMessage("false")})
-	bBefore = step(b.ID, bBefore.Revision, "build", nil)
-	bBefore = step(b.ID, bBefore.Revision, "quick", nil)
+	bBefore := step(b.ID, "intake", map[string]json.RawMessage{"extended": json.RawMessage("false")})
+	bBefore = step(b.ID, "build", nil)
+	bBefore = step(b.ID, "quick", nil)
 	requireNodeState(t, bBefore, "ship", "active")
 	input := store.RecordBatchNodeActionInput{ExpectedConfigRevision: config.Revision, Items: []store.RecordBatchNodeActionItem{
-		{ID: b.ID, NodeID: "ship", RecordNodeActionInput: store.RecordNodeActionInput{Revision: bBefore.Revision, Attempt: 1, Action: "confirm"}},
-		{ID: a.ID, NodeID: "build", RecordNodeActionInput: store.RecordNodeActionInput{Revision: aBefore.Revision, Attempt: 1, Action: "confirm"}},
+		{ID: b.ID, NodeID: "ship", RecordNodeActionInput: store.RecordNodeActionInput{Revision: requireNodeState(t, bBefore, "ship", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
+		{ID: a.ID, NodeID: "build", RecordNodeActionInput: store.RecordNodeActionInput{Revision: requireNodeState(t, aBefore, "build", "active").ActionRevision, Attempt: 1, Action: "confirm"}},
 	}}
-	preview, err := repo.PreviewRecordBatchNodeAction(ctx, owner, project.ID, input)
+	preview, err := repo.PreviewNativeRecordBatchNodeActions(ctx, owner, project.ID, input)
 	must(t, err)
 	if !preview.CanApply || preview.PreviewHash == "" {
 		t.Fatalf("unrelated active branch and its sibling's predecessor failed preview: %+v", preview)
 	}
 	input.PreviewHash = preview.PreviewHash
-	result, err := repo.ApplyRecordBatchNodeAction(ctx, owner, project.ID, input)
+	err = repo.ApplyNativeRecordBatchNodeActions(ctx, owner, project.ID, input)
 	must(t, err)
 	after, err := repo.RecordNodeFlow(ctx, owner, project.ID, a.ID)
 	must(t, err)
 	requireNodeState(t, after, "build", "completed")
 	requireNodeState(t, after, "verify", "active")
-	want := []store.RecordBatchUpdateItem{{ID: a.ID, Revision: aBefore.Revision + 2}, {ID: b.ID, Revision: bBefore.Revision + 1}}
-	if !slices.Equal(want, result.Items) || after.Revision != want[0].Revision {
-		t.Fatalf("receipt omitted the later reconciliation revision: actual=%+v want=%+v flowRevision=%d", result.Items, want, after.Revision)
+	bAfter, err := repo.RecordNodeFlow(ctx, owner, project.ID, b.ID)
+	must(t, err)
+	requireNodeState(t, bAfter, "ship", "completed")
+	if after.Revision != aBefore.Revision+2 || bAfter.Revision != bBefore.Revision+1 {
+		t.Fatalf("batch did not persist the reconciled revisions: A %d to %d, B %d to %d",
+			aBefore.Revision, after.Revision, bBefore.Revision, bAfter.Revision)
 	}
+}
+
+func batchNodeActionFixtureRevision(t *testing.T, repo *store.Store, actor store.Principal, projectID, recordID, nodeID string) store.RecordNodeRevision {
+	t.Helper()
+	flow, err := repo.RecordNodeFlow(t.Context(), actor, projectID, recordID)
+	must(t, err)
+	revision := requireNodeState(t, flow, nodeID, "active").ActionRevision
+	if !revision.Valid() {
+		t.Fatalf("fixture has no action revision for %s / %s", recordID, nodeID)
+	}
+	return revision
 }

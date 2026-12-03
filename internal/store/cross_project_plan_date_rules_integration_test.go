@@ -55,7 +55,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 		return page
 	}
 	startOffset := 2
-	first := store.UpdateCrossProjectPlanDateRuleInput{Source: a, Revision: middle.Revision, SourceDate: "start", TargetDate: "start", OffsetWorkdays: &startOffset, Plans: plans[:2]}
+	first := store.UpdateCrossProjectPlanDateRuleInput{Source: a, Revision: planActivityRevisionFixture(t, repo, admin, b.ProjectID, b.RootRecordID, b.ActivityID), SourceDate: "start", TargetDate: "start", OffsetWorkdays: &startOffset, Plans: plans[:2]}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_cross_date_rule_event
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
 	must(t, err)
@@ -78,7 +78,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 	_, err = save(admin, b, first)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	first.Revision = saved.Revision
+	first.Revision = saved.ActivityRevision
 	if retry, err := save(admin, b, first); err != nil || retry != saved {
 		t.Fatalf("retry of unchanged offset bumped revision: %+v %v", retry, err)
 	}
@@ -110,7 +110,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 
 	negative := -1
 	withFinish, err := save(admin, b, store.UpdateCrossProjectPlanDateRuleInput{
-		Source: a, Revision: saved.Revision, SourceDate: "finish", TargetDate: "finish", OffsetWorkdays: &negative, Plans: plans[:2],
+		Source: a, Revision: saved.ActivityRevision, SourceDate: "finish", TargetDate: "finish", OffsetWorkdays: &negative, Plans: plans[:2],
 	})
 	must(t, err)
 	page := list(admin, b, store.CrossProjectPlanDateRuleQuery{Limit: 1})
@@ -128,7 +128,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	if hidden := list(app, a, store.CrossProjectPlanDateRuleQuery{Limit: 1}); len(hidden.Items) != 0 || hidden.NextCursor != "" {
 		t.Fatalf("app without both readable projects saw rules or a cursor: %+v", hidden)
 	}
-	first.Revision = withFinish.Revision
+	first.Revision = withFinish.ActivityRevision
 	_, err = save(app, b, first)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, second.ID, "editor")
@@ -136,6 +136,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	if visible := list(app, a, store.CrossProjectPlanDateRuleQuery{}); len(visible.Items) != 2 {
 		t.Fatalf("app with both readable projects did not find its rules: %+v", visible)
 	}
+	first.Revision = planActivityRevisionFixture(t, repo, app, b.ProjectID, b.RootRecordID, b.ActivityID)
 	if retry, err := save(app, b, first); err != nil || retry.Revision != withFinish.Revision {
 		t.Fatalf("authorized idempotent App update failed: %+v %v", retry, err)
 	}
@@ -153,7 +154,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	}
 
 	nodeOffset := -2
-	toBuild := store.UpdateCrossProjectPlanDateRuleInput{Source: b, Revision: workflow.Revision, SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &nodeOffset, Plans: plans[1:]}
+	toBuild := store.UpdateCrossProjectPlanDateRuleInput{Source: b, Revision: planActivityRevisionFixture(t, repo, admin, build.ProjectID, build.RootRecordID, build.ActivityID), SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &nodeOffset, Plans: plans[1:]}
 	_, err = save(admin, build, toBuild)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	if len(list(admin, build, store.CrossProjectPlanDateRuleQuery{}).Items) != 0 || read(build).Revision != workflow.Revision {
@@ -164,7 +165,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	must(t, err)
 	zero := 0
 	_, err = save(admin, a, store.UpdateCrossProjectPlanDateRuleInput{
-		Source: ship, Revision: upstream.Revision, SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &zero, Plans: plans,
+		Source: ship, Revision: planActivityRevisionFixture(t, repo, admin, a.ProjectID, a.RootRecordID, a.ActivityID), SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &zero, Plans: plans,
 	})
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_cycle")
 	if read(a).Revision != upstream.Revision || len(list(admin, a, store.CrossProjectPlanDateRuleQuery{}).Items) != 2 {
@@ -209,7 +210,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 		t.Fatalf("joint apply omitted rule-driven dates or its receipt: %+v", applied)
 	}
 	oldRulePreview := preview()
-	first.Revision, first.Plans = read(b).Revision, plans
+	first.Revision, first.Plans = planActivityRevisionFixture(t, repo, admin, b.ProjectID, b.RootRecordID, b.ActivityID), plans
 	startOffset = 3
 	updated, err := save(admin, b, first)
 	must(t, err)
@@ -221,10 +222,10 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	if read(b).Schedule.StartDate != "2026-12-10" {
 		t.Fatal("stale apply or undo unexpectedly moved the saved schedule")
 	}
-	remove := store.UpdateCrossProjectPlanDateRuleInput{Source: a, Revision: updated.Revision, SourceDate: first.SourceDate, TargetDate: first.TargetDate, Remove: true}
+	remove := store.UpdateCrossProjectPlanDateRuleInput{Source: a, Revision: updated.ActivityRevision, SourceDate: first.SourceDate, TargetDate: first.TargetDate, Remove: true}
 	deleted, err := save(admin, b, remove)
 	must(t, err)
-	remove.Revision = deleted.Revision
+	remove.Revision = deleted.ActivityRevision
 	if retry, err := save(admin, b, remove); err != nil || retry != deleted {
 		t.Fatalf("repeat removal changed revision: %+v %v", retry, err)
 	}

@@ -44,4 +44,17 @@ func TestRecordImportApplicationExecutionIsTransactionAndProjectBound(t *testing
 			t.Errorf("%s unexpectedly accepted", test.name)
 		}
 	}
+
+	execution.proof.locked = true
+	execution.scopes = append(execution.scopes, ApplicationScopeWorkItemsWrite)
+	execution.projects["date-source"] = false
+	if err := execution.requireProject(tx, actor, "source", true); err != nil {
+		t.Fatalf("write in an admitted write project: %v", err)
+	}
+	if err := execution.requireProject(tx, actor, "date-source", false); err != nil {
+		t.Fatalf("read in an admitted date source: %v", err)
+	}
+	if err := execution.requireProject(tx, actor, "date-source", true); err == nil {
+		t.Error("date source read lock authorized a write")
+	}
 }

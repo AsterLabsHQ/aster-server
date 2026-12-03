@@ -207,9 +207,9 @@ func TestCrossProjectPlanScheduleUndoHTTP(t *testing.T) {
 		t.Fatalf("member undo: %d %s, application %s, actor %+v", response.Code, response.Body, data.undoApplicationID, data.undoActor)
 	}
 	response = post(oauthTestAccessToken, valid)
-	if response.Code != http.StatusOK || data.undoCalls != 2 || data.undoApplicationID != crossProjectScheduleApplicationID ||
-		data.undoActor.TenantID != "installed-tenant" || data.undoActor.InstallationID != "installation" {
-		t.Fatalf("application undo: %d %s, application %s, actor %+v", response.Code, response.Body, data.undoApplicationID, data.undoActor)
+	if response.Code != http.StatusForbidden || data.undoCalls != 1 ||
+		!strings.Contains(response.Body.String(), `"code":"application_operation_forbidden"`) {
+		t.Fatalf("application reached schedule undo: %d %s", response.Code, response.Body)
 	}
 	data.undoError = &store.Error{Status: http.StatusConflict, Code: "stale_cross_project_plan_schedule_application"}
 	if response := post(testToken, valid); response.Code != http.StatusConflict ||

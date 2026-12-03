@@ -86,24 +86,18 @@ func (s *Store) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Princ
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
 	}
-	if automationExecutionForActor(ctx, actor) != nil {
-		return CrossProjectPlanSchedulePreview{}, applicationOperationForbidden()
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
 	}
 	defer tx.Rollback()
-	revisions := make(map[string]int64, len(projects))
-	for _, projectID := range projects {
-		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
-		if err != nil {
-			return CrossProjectPlanSchedulePreview{}, err
-		}
-		if revision == 0 {
-			return CrossProjectPlanSchedulePreview{}, conflict("project_unpublished", "项目配置尚未发布")
-		}
-		revisions[projectID] = revision
+	ctx, err = authorizeScheduleTopology(ctx, tx, actor, false)
+	if err != nil {
+		return CrossProjectPlanSchedulePreview{}, err
+	}
+	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, false)
+	if err != nil {
+		return CrossProjectPlanSchedulePreview{}, err
 	}
 	snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, input.Plans, false)
 	if err != nil {
@@ -145,15 +139,16 @@ func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Princip
 	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != input.PreviewHash {
 		return CrossProjectPlanScheduleApplyResult{}, invalid("invalid_cross_project_plan_schedule_preview", "须提供有效的跨项目排期预览标识")
 	}
-	if automationExecutionForActor(ctx, actor) != nil {
-		return CrossProjectPlanScheduleApplyResult{}, applicationOperationForbidden()
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
 	defer tx.Rollback()
-	revisions, err := lockCrossProjectWriteProjects(ctx, tx, actor, projects)
+	ctx, err = authorizeScheduleTopology(ctx, tx, actor, true)
+	if err != nil {
+		return CrossProjectPlanScheduleApplyResult{}, err
+	}
+	revisions, err := completeScheduleProjectRevisions(ctx, tx, actor, projects, true)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
@@ -194,7 +189,7 @@ func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Princip
 				return CrossProjectPlanScheduleApplyResult{}, err
 			}
 		}
-		result.ApplicationID, err = saveCrossProjectPlanScheduleApplication(ctx, tx, actor, postApply, changes)
+		result.ApplicationID, err = saveCrossProjectPlanScheduleApplication(ctx, tx, actor, request.Plans[0].ProjectID, postApply, changes)
 		if err != nil {
 			return CrossProjectPlanScheduleApplyResult{}, err
 		}

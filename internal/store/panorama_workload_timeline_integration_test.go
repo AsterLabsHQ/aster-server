@@ -77,7 +77,7 @@ func TestPanoramaWorkloadTimelineOnPostgres(t *testing.T) {
 	setPlan := func(parent store.Record, schedules ...store.RecordPlanNodeSchedule) {
 		t.Helper()
 		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, parent.ID, store.UpdateRecordPlanInput{
-			RecordRevision: parent.Revision, RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: schedules},
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, parent.ID), RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: schedules},
 		})
 		must(t, err)
 	}

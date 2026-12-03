@@ -87,6 +87,11 @@ func (s *Store) PreviewTaskTemplateSchedule(ctx context.Context, actor Principal
 	if template.ParentTypeID != parent.TypeID {
 		return TaskTemplateSchedulePreview{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
 	}
+	if template.changesParentPlan() {
+		if _, err := authorizePlanTopology(ctx, tx, actor, false); err != nil {
+			return TaskTemplateSchedulePreview{}, err
+		}
+	}
 	if err := validateTaskTemplateParentWorkflow(ctx, access, parent, template, true); err != nil {
 		return TaskTemplateSchedulePreview{}, err
 	}

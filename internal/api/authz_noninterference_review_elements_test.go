@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"ones.local/backend/internal/store"
@@ -38,9 +39,17 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		authzWorldResult(world.repo.UpdateRecord(world.ctx, world.admin, world.project.ID, visibleID, store.UpdateRecordInput{
 			Revision: visible.Revision, RoleAssignments: map[string][]string{"decider": {world.admin.MemberID}},
 		})).require(t)
-		flow := authzWorldResult(world.repo.RecordNodeFlow(world.ctx, world.admin, world.project.ID, visibleID)).require(t)
-		authzWorldResult(world.repo.ActOnRecordNode(world.ctx, world.admin, world.project.ID, visibleID, "decide",
-			store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm", ConclusionID: "approve"})).require(t)
+		flow := authzWorldResult(world.repo.RecordNodeSubmissionFlow(world.ctx, world.admin, world.project.ID, visibleID)).require(t)
+		index := slices.IndexFunc(flow.Nodes, func(node store.RecordNode) bool { return node.NodeID == "decide" })
+		if index < 0 || !flow.Nodes[index].SubmissionRevision.Valid() {
+			t.Fatalf("visible deliverable did not expose its submission revision: %+v", flow.Nodes)
+		}
+		authzWorldResult(world.repo.EnqueueRecordNodeIntent(world.ctx, world.admin, world.project.ID, visibleID, "decide", visibleID,
+			store.RecordNodeActionInput{Revision: flow.Nodes[index].SubmissionRevision, Attempt: flow.Nodes[index].Attempt,
+				Action: "confirm", ConclusionID: "approve"})).require(t)
+		if !authzWorldResult(world.repo.RunNextRecordNodeIntent(world.ctx)).require(t) {
+			t.Fatal("review element confirmation intent was not due")
+		}
 		return authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visibleID)).require(t)
 	}
 
@@ -154,8 +163,9 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		root := createReview(t, "有已归档要素的评审", json.RawMessage("true"))
 		path := projectPath + "/records/" + root.ID + "/plan"
 		visible := completeVisibleElement(t, root.ID)
+		current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visible.ID)).require(t)
 		archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID,
-			visible.ID, visible.Revision, true)).require(t)
+			visible.ID, current.Revision, true)).require(t)
 		if archived.ArchivedAt == nil {
 			t.Fatal("archive operation left the element active")
 		}

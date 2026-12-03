@@ -57,7 +57,8 @@ func TestProjectNodeReviewIssueTypeReuseOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{local.Roles[0].ID: {admin.MemberID}}}, "")
 	must(t, err)
 	issue, err := repo.RaiseRecordReviewIssue(ctx, admin, target.ID, parent.ID, "review", store.RaiseRecordReviewIssueInput{
-		Title: "Retained after source removes the option", Revision: parent.Revision, Attempt: 1,
+		Title:    "Retained after source removes the option",
+		Revision: reviewNodeFixture(t, repo, admin, target.ID, parent.ID, "review").RaiseReviewIssueRevision, Attempt: 1,
 	})
 	must(t, err)
 	release, err := editProjectDefinition(ctx, repo, admin, source.ID, func(config *store.ProjectDefinition) {

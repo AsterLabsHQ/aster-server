@@ -34,7 +34,7 @@ func TestProjectWorkflowAutomaticUpgradeOnPostgres(t *testing.T) {
 		must(t, err)
 		for _, node := range completedNodes {
 			flow, err := repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, node, store.RecordNodeActionInput{
-				Revision: item.Revision, Attempt: 1, Action: "confirm",
+				Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, item.ID, node), Attempt: 1, Action: "confirm",
 			})
 			must(t, err)
 			item.Revision = flow.Revision

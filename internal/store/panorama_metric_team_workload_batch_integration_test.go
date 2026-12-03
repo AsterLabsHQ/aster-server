@@ -90,7 +90,7 @@ func TestPanoramaNodeTeamWorkloadBatchesActionAuthorizationOnPostgres(t *testing
 		}, "")
 		must(t, err)
 		_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{
-			RecordRevision: item.Revision, RecordPlanSettings: store.RecordPlanSettings{
+			RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID), RecordPlanSettings: store.RecordPlanSettings{
 				NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "build", Schedule: store.Schedule{
 					StartDate: day, DueDate: day, EstimateMinutes: &minutes,
 				}}},

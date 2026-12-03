@@ -26,6 +26,7 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	definition := batchWorkflowMigrationConfiguration()
 	definition.Types[0].IsTask, definition.Types[1].IsTask = true, true
 	definition.Types[0].FieldBindings[0].WriteRoleIDs = []string{"lead"}
+	definition.Types[0].FieldBindings[0].ReadRoleIDs = []string{"lead"}
 	definition.Types[0].PlanDeliverables = &store.ProjectPlanDeliverables{Generate: []store.ProjectPlanDeliverableGeneration{{
 		ID: "required-task", TargetTypeID: "artifact", Title: "工作项验收材料", RequireCompletion: true,
 	}}}
@@ -79,15 +80,23 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"初始验证记录"`)},
 	}, "")
 	must(t, err)
+	intake, err := repo.RecordNodeFlow(ctx, admin, project.ID, item.ID)
+	must(t, err)
 	flow, err := repo.ActOnRecordNode(ctx, admin, project.ID, item.ID, "intake",
-		store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"})
+		store.RecordNodeActionInput{Revision: requireNodeState(t, intake, "intake", "active").ActionRevision, Attempt: 1, Action: "confirm"})
 	must(t, err)
 	for _, member := range []store.Principal{owner, other} {
 		must(t, repo.SetRecordFollower(ctx, member, project.ID, item.ID, "", true))
 	}
-	flow, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, "review",
-		store.SetRecordNodeAssigneesInput{Revision: flow.Revision, MemberIDs: []string{owner.MemberID}})
+	_, err = repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, "review",
+		store.SetRecordNodeAssigneesInput{Revision: requireNodeState(t, flow, "review", "active").AssigneeRevision, MemberIDs: []string{owner.MemberID}})
 	must(t, err)
+	ownerRevision := func() store.RecordNodeRevision {
+		t.Helper()
+		flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
+		must(t, err)
+		return requireNodeState(t, flow, "review", "active").ActionRevision
+	}
 	read := func(actor store.Principal, id string) store.MemberNotification {
 		t.Helper()
 		page, err := repo.MemberNotifications(ctx, actor, store.MemberNotificationQuery{})
@@ -104,11 +113,62 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		return store.MemberNotification{}
 	}
 	blocked := read(owner, "")
-	if !blocked.Actionable || blocked.Content.Link.NodeID != "review" || len(blocked.Content.Actions) != 1 ||
-		blocked.Content.Actions[0].Action != "return" || blocked.Content.Actions[0].TargetNodeID != "intake" {
-		t.Fatalf("unmet prerequisite should block confirmation but allow legal return: %+v", blocked.Content)
+	if !blocked.Actionable || blocked.Content.Link.NodeID != "review" || len(blocked.Content.Actions) != 2 ||
+		blocked.Content.Actions[0].Action != "confirm" || blocked.Content.Actions[1].Action != "return" ||
+		blocked.Content.Actions[1].TargetNodeID != "intake" {
+		t.Fatalf("private prerequisites changed the available submissions: %+v", blocked.Content)
 	}
-	confirm := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm"}
+	// The deferred route uses the same projected revision for direct admission
+	// and the real inbox candidate, independent of native readiness gates.
+	var submissionNode store.RecordNode
+	submissionActions := func(note store.MemberNotification) store.RecordNode {
+		t.Helper()
+		flow, notification, err := store.NodeSubmissionProjectionForTest(ctx, db, owner, project.ID, item.ID, note)
+		must(t, err)
+		node := requireNodeState(t, flow, "review", "active")
+		if !node.CanSubmit || node.CanSubmitOverride || !node.SubmissionRevision.Valid() ||
+			node.CanConfirm || node.ConfirmationCompletes || node.CanOverrideConfirmation || node.BlockingReason != "" ||
+			node.OverallConclusionRequired || len(node.CompletingConclusionIDs) != 0 || len(node.SubmitFieldIDs) != 0 {
+			t.Fatalf("unexpected deferred admission or readiness disclosed: %+v", node)
+		}
+		if !notification.Actionable || len(notification.Content.Actions) != 2 {
+			t.Fatalf("deferred notification did not offer confirm and return: %+v", notification.Content)
+		}
+		var seed []byte
+		must(t, db.QueryRowContext(ctx, `SELECT action_seed FROM member_notifications WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, note.ID).Scan(&seed))
+		for i, action := range notification.Content.Actions {
+			if action.Revision != node.SubmissionRevision || action.NodeID != "review" || action.Attempt != node.Attempt ||
+				action.Action != []string{"confirm", "return"}[i] || (action.Action == "return" && action.TargetNodeID != "intake") {
+				t.Fatalf("notification and direct admission scope diverged: %+v", action)
+			}
+			checkNotificationActionToken(t, action, seed, owner, project.ID, item.ID, note.ID)
+		}
+		return node
+	}
+	admit := func(actor store.Principal, node store.RecordNode, values map[string]json.RawMessage, batch bool) error {
+		t.Helper()
+		return store.AdmitRecordNodeSubmissionForTest(ctx, db, actor, project.ID, item.ID, node.NodeID,
+			store.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm", Values: values}, batch)
+	}
+	submissionNode = submissionActions(blocked)
+	must(t, admit(owner, submissionNode, nil, false))
+	must(t, admit(owner, submissionNode, nil, true))
+	returnSubmission := store.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
+		Attempt: submissionNode.Attempt, Action: "return", TargetNodeID: "intake", Reason: "返工"}
+	must(t, store.AdmitRecordNodeSubmissionForTest(ctx, db, owner, project.ID, item.ID, submissionNode.NodeID, returnSubmission, false))
+	returnSubmission.TargetNodeID = "review"
+	requireDomainError(t, store.AdmitRecordNodeSubmissionForTest(ctx, db, owner, project.ID, item.ID, submissionNode.NodeID,
+		returnSubmission, false), http.StatusConflict, "invalid_node_return")
+	overrideSubmission := store.RecordNodeActionInput{Revision: submissionNode.SubmissionRevision,
+		Attempt: submissionNode.Attempt, Action: "override_confirm", Reason: "代办"}
+	requireDomainError(t, store.AdmitRecordNodeSubmissionForTest(ctx, db, owner, project.ID, item.ID, submissionNode.NodeID,
+		overrideSubmission, false), http.StatusForbidden, "business_line_node_override_forbidden")
+	requireDomainError(t, admit(other, submissionNode, nil, false), http.StatusForbidden, "node_assignee_required")
+	requireDomainError(t, admit(owner, submissionNode, map[string]json.RawMessage{"evidence": json.RawMessage(`"guessed"`)}, false),
+		http.StatusForbidden, "field_write_forbidden")
+	requireDomainError(t, admit(owner, submissionNode, map[string]json.RawMessage{"unknown": json.RawMessage(`"guessed"`)}, false),
+		http.StatusForbidden, "field_write_forbidden")
+	confirm := store.RecordNodeActionInput{Revision: ownerRevision(), Attempt: 1, Action: "confirm"}
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "cross_space_flow_prerequisite_unmet")
 	if denied := read(other, ""); denied.Actionable || denied.Content.Link.NodeID != "" || len(denied.Content.Actions) != 0 {
@@ -132,14 +192,10 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		}
 	}
 	closeArtifact(originProject.ID, origin)
-	current, err := repo.Record(ctx, admin, project.ID, item.ID)
-	must(t, err)
-	confirm.Revision = current.Revision
+	confirm.Revision = ownerRevision()
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
-	if waiting := read(owner, blocked.ID); len(waiting.Content.Actions) != 1 || waiting.Content.Actions[0].Action != "return" {
-		t.Fatalf("required deliverable still blocks confirmation after cross-space prerequisite is satisfied: %+v", waiting.Content)
-	}
+	submissionActions(read(owner, blocked.ID))
 
 	plan, err := repo.RecordPlan(ctx, admin, project.ID, item.ID)
 	must(t, err)
@@ -158,52 +214,56 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		return store.Record{}
 	}
 	closeArtifact(project.ID, artifactFor("required"))
-	current, err = repo.Record(ctx, admin, project.ID, item.ID)
+	current, err := repo.Record(ctx, admin, project.ID, item.ID)
 	must(t, err)
 	current, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: current.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage("null")},
 	})
 	must(t, err)
-	confirm.Revision = current.Revision
+	confirm.Revision = ownerRevision()
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
 	withField := confirm
 	withField.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"由节点负责人补充"`)}
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", withField)
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	if missingField := read(owner, blocked.ID); len(missingField.Content.Actions) != 1 || missingField.Content.Actions[0].Action != "return" {
-		t.Fatalf("required field without write permission still offered confirmation: %+v", missingField.Content)
+	submissionActions(read(owner, blocked.ID))
+	if missing := submissionActions(read(owner, blocked.ID)); missing.SubmissionRevision != submissionNode.SubmissionRevision {
+		t.Fatalf("private required-field presence changed submit revision: %s / %s", submissionNode.SubmissionRevision, missing.SubmissionRevision)
 	}
+	must(t, admit(owner, submissionNode, nil, false))
 	title := "节点操作通知记录改名"
 	item, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID,
 		store.UpdateRecordInput{Revision: current.Revision, Title: &title, Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"管理员已补充"`)}})
 	must(t, err)
-	confirm.Revision = item.Revision
+	confirm.Revision = ownerRevision()
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
-	if pendingTaskArtifact := read(owner, blocked.ID); len(pendingTaskArtifact.Content.Actions) != 1 ||
-		pendingTaskArtifact.Content.Actions[0].Action != "return" {
-		t.Fatalf("record-level deliverable still allowed completion: %+v", pendingTaskArtifact.Content)
-	}
+	submissionActions(read(owner, blocked.ID))
 	closeArtifact(project.ID, artifactFor("required-task"))
 	upstream, err := repo.CreateRecord(ctx, admin, originProject.ID, store.CreateRecordInput{TypeID: "issue", Title: "工作项结束前置"}, "")
 	must(t, err)
 	current, err = repo.Record(ctx, admin, project.ID, item.ID)
 	must(t, err)
-	dependency, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "record:" + item.ID, Revision: current.Revision, Kind: "finish_to_finish",
+	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, project.ID, item.ID, store.UpdateCrossProjectPlanDependencyInput{
+		TargetID: "record:" + item.ID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, item.ID, "record:"+item.ID), Kind: "finish_to_finish",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: originProject.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	})
 	must(t, err)
-	confirm.Revision = dependency.Revision
+	confirm.Revision = ownerRevision()
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "review", confirm)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
-	if pendingFinish := read(owner, blocked.ID); len(pendingFinish.Content.Actions) != 1 || pendingFinish.Content.Actions[0].Action != "return" {
-		t.Fatalf("record-level finish prerequisite still allowed completion: %+v", pendingFinish.Content)
-	}
+	submissionActions(read(owner, blocked.ID))
+	_, err = repo.Record(ctx, owner, originProject.ID, upstream.ID)
+	requireStatus(t, err, http.StatusNotFound)
+	beforeFinish := submissionActions(read(owner, blocked.ID))
+	must(t, admit(owner, beforeFinish, nil, false))
 	closeArtifact(originProject.ID, upstream)
-	item, err = repo.Record(ctx, admin, project.ID, item.ID)
-	must(t, err)
+	afterFinish := submissionActions(read(owner, blocked.ID))
+	if afterFinish.SubmissionRevision != beforeFinish.SubmissionRevision {
+		t.Fatalf("an unreadable source rotated the receipt precondition: %s / %s", beforeFinish.SubmissionRevision, afterFinish.SubmissionRevision)
+	}
+	must(t, admit(owner, beforeFinish, nil, false))
 	mintedAt := time.Now().UTC()
 	active := read(owner, blocked.ID)
 	if len(active.Content.Actions) != 2 || !active.Actionable {
@@ -211,8 +271,9 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 	}
 	var seed []byte
 	must(t, db.QueryRowContext(ctx, `SELECT action_seed FROM member_notifications WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, active.ID).Scan(&seed))
+	revision := afterFinish.SubmissionRevision
 	for _, action := range active.Content.Actions {
-		if action.Revision != item.Revision || action.NodeID != "review" || action.Attempt != 1 ||
+		if !action.Revision.Valid() || action.Revision != revision || action.NodeID != "review" || action.Attempt != 1 ||
 			action.ExpiresAt.Before(mintedAt.Add(4*time.Minute+59*time.Second)) || action.ExpiresAt.After(time.Now().Add(5*time.Minute)) {
 			t.Fatalf("action lost its current revision, attempt or five-minute expiry: %+v", action)
 		}
@@ -231,9 +292,41 @@ func TestMemberNotificationActionsUseLiveNodeAuthorizationOnPostgres(t *testing.
 		t.Fatalf("return action is missing: %+v", active.Content.Actions)
 	}
 	action := active.Content.Actions[index]
-	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, action.NodeID,
-		store.RecordNodeActionInput{Revision: action.Revision, Attempt: action.Attempt, Action: action.Action, TargetNodeID: action.TargetNodeID, Reason: "返工"})
+	command := store.RecordNodeActionInput{Revision: action.Revision, Attempt: action.Attempt, Action: action.Action,
+		TargetNodeID: action.TargetNodeID, Reason: "返工"}
+	enqueueFrom := func(actor store.Principal, key, token string, input store.RecordNodeActionInput) (store.RecordNodeIntentReceipt, error) {
+		return repo.EnqueueRecordNodeNotificationIntent(ctx, actor, project.ID, item.ID, action.NodeID, key, token, input)
+	}
+	_, err = enqueueFrom(other, "from-notification", action.Token, command)
+	requireStatus(t, err, http.StatusNotFound)
+	mismatch := command
+	mismatch.TargetNodeID = "review"
+	_, err = enqueueFrom(owner, "from-notification", action.Token, mismatch)
+	requireStatus(t, err, http.StatusNotFound)
+	parts := strings.Split(action.Token, ".")
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	must(t, err)
+	signature[0] ^= 1
+	parts[2] = base64.RawURLEncoding.EncodeToString(signature)
+	_, err = enqueueFrom(owner, "from-notification", strings.Join(parts, "."), command)
+	requireStatus(t, err, http.StatusNotFound)
+	receipt, err := enqueueFrom(owner, "from-notification", action.Token, command)
+	must(t, err)
+	beforeWorker, err := repo.RecordNodeSubmissionFlow(ctx, owner, project.ID, item.ID)
+	must(t, err)
+	requireNodeState(t, beforeWorker, "review", "active")
+	worked, err := repo.RunNextRecordNodeIntent(ctx)
+	must(t, err)
+	if !worked {
+		t.Fatal("notification submission was not due")
+	}
+	replay, err := enqueueFrom(owner, "from-notification", action.Token, command)
+	must(t, err)
+	if replay != receipt {
+		t.Fatalf("closing the node changed the original notification receipt: %+v", replay)
+	}
+	_, err = enqueueFrom(owner, "second-notification-submission", action.Token, command)
+	requireStatus(t, err, http.StatusNotFound)
 	if stale := read(owner, active.ID); stale.Actionable || len(stale.Content.Actions) != 0 {
 		t.Fatalf("old round retained an action after its return: %+v", stale.Content)
 	}
@@ -244,7 +337,7 @@ func checkNotificationActionToken(t *testing.T, action store.NotificationAction,
 ) {
 	t.Helper()
 	parts := strings.Split(action.Token, ".")
-	if len(parts) != 3 || parts[0] != "v1" || len(seed) != 32 {
+	if len(parts) != 3 || parts[0] != "v3" || len(seed) != 32 {
 		t.Fatalf("invalid signed notification action envelope: %+v", action)
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -252,27 +345,27 @@ func checkNotificationActionToken(t *testing.T, action store.NotificationAction,
 	actual, err := base64.RawURLEncoding.DecodeString(parts[2])
 	must(t, err)
 	mac := hmac.New(sha256.New, seed)
-	mac.Write([]byte("ones.notification.node-action\x00" + parts[0] + "." + parts[1]))
+	mac.Write([]byte("ones.notification.node-intent\x00" + parts[0] + "." + parts[1]))
 	if !hmac.Equal(mac.Sum(nil), actual) {
 		t.Fatal("notification token signature did not authenticate the payload")
 	}
 	var claims struct {
-		Version        int    `json:"version"`
-		Purpose        string `json:"purpose"`
-		TenantID       string `json:"tenantId"`
-		MemberID       string `json:"memberId"`
-		NotificationID string `json:"notificationId"`
-		ProjectID      string `json:"projectId"`
-		WorkItemID     string `json:"workItemId"`
-		NodeID         string `json:"nodeId"`
-		Attempt        int    `json:"attempt"`
-		Revision       int64  `json:"revision"`
-		Action         string `json:"action"`
-		TargetNodeID   string `json:"targetNodeId"`
-		Expires        int64  `json:"exp"`
+		Version        int                      `json:"version"`
+		Purpose        string                   `json:"purpose"`
+		TenantID       string                   `json:"tenantId"`
+		MemberID       string                   `json:"memberId"`
+		NotificationID string                   `json:"notificationId"`
+		ProjectID      string                   `json:"projectId"`
+		WorkItemID     string                   `json:"workItemId"`
+		NodeID         string                   `json:"nodeId"`
+		Attempt        int                      `json:"attempt"`
+		Revision       store.RecordNodeRevision `json:"revision"`
+		Action         string                   `json:"action"`
+		TargetNodeID   string                   `json:"targetNodeId"`
+		Expires        int64                    `json:"exp"`
 	}
 	must(t, json.Unmarshal(payload, &claims))
-	if claims.Version != 1 || claims.Purpose != "ones.notification.node-action" || claims.TenantID != actor.TenantID ||
+	if claims.Version != 3 || claims.Purpose != "ones.notification.node-intent" || claims.TenantID != actor.TenantID ||
 		claims.MemberID != actor.MemberID || claims.NotificationID != notificationID || claims.ProjectID != projectID ||
 		claims.WorkItemID != recordID || claims.NodeID != action.NodeID || claims.Attempt != action.Attempt ||
 		claims.Revision != action.Revision || claims.Action != action.Action || claims.TargetNodeID != action.TargetNodeID ||

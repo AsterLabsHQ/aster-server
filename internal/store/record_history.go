@@ -144,11 +144,11 @@ func recordHistoryLinkVisibleSQL(peerAlias string) string {
 }
 
 // Each branch can use a separate history index and returns enough rows to fill the page.
-// Follow activity is private: a self-follow would identify the follower through the actor.
+// Follow activity is private. Cross-project rule edits need a separate source-plan grant.
 var recordHistoryQuery = `WITH candidates AS (
 	(SELECT id, occurred_at FROM audit_events
 	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = $3
-	   AND event_type NOT IN ('` + recordFollowedEvent + `', '` + recordUnfollowedEvent + `')
+	   AND event_type NOT IN ('` + recordFollowedEvent + `', '` + recordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')
 	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
 	   AND ($9::boolean OR event_type <> 'work_item.updated' OR details->>'titleChanged' IS DISTINCT FROM 'false'
 	     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(details->'fieldIds') = 'array'

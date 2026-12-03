@@ -31,15 +31,18 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | metric_board | read | project or space | member, installation | work_items:read | Current eligible owner or public or restricted access. Installation reads require an authorized project board | active | concealed | — |
 | metric_chart | read | view, board or work item | member, installation | work_items:read | Read chart owner and authorized sources and fields | active | omitted | — |
 | metric_snapshot | read | metric_chart | member, installation | work_items:read | Current access and valid historical publication proof | retained | concealed | Public rendering is an audience boundary with separate publisher authority |
-| node_attempt | act | work_item | member | — | Current attempt, parent and transition access, node-specific claim | current active attempt | forbidden | Preview without mutation, apply with round and action locked |
+| node_attempt | act | work_item | member | — | Current attempt, parent visibility, transition access, assigned or delegated authority and declared submission profile | current active attempt | forbidden | Admission-only preview, immutable receipt and atomic reauthorization at execution |
+| node_attempt | act_from_notification | work_item | member | — | Node submission scope plus a signed notification for the same current recipient and attempt | active attempt or retained receipt | concealed | Validate current source and signature in the same admission transaction |
 | node_attempt | assign | work_item | member | — | Node assignment or explicit delegation granted by current rules | current active attempt | forbidden | — |
 | node_attempt | read | work_item | member | — | Parent visibility plus node-specific restrictions for details | current or retained | omitted | — |
+| node_attempt | withdraw_intent | work_item | member | — | Current project writer and original submission member | retained receipt | concealed | Serialize withdrawal with execution and return the original receipt |
 | notification_channel | list_choices | project | member | — | Direct project administrator can list enabled channels in the home space | enabled | forbidden | — |
 | notification_channel | manage | space | member | — | Current tenant member and effective space administrator | enabled or disabled | forbidden | — |
 | notification_channel | publish | project | process | — | Current publisher authority and project-public output boundary | pending or retryable | omitted | Recompute projected public content before external delivery |
 | panorama_view | edit | space | member | — | Current container edit access and separate source operation authority | active | forbidden | Save and remove validate source scope and current revision |
 | panorama_view | read | space | member | — | View access and distinct current permissions on each source | active | omitted | — |
 | permission_preview | explain | project | member | — | Direct project administrator | active | forbidden | Explicit administrator preview of a specified member |
+| plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
 | platform | manage | — | member | — | Active member and explicit platform administrator of their global account | active | forbidden | — |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
@@ -65,13 +68,21 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | record_import | preview | project | member, installation | work_items:write | Project write access, the session initiator and current type create permission | pending and unqueued | concealed | Evaluate writable columns and authorized referenced work items |
 | record_import | read | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained | concealed | — |
 | record_import | template | project | member, installation | work_items:write | Project write access, work item type create permission and writable column policy | active project and enabled type | forbidden | Project only writable columns for the current identity |
+| record_node_personal_plan | read | node_attempt | member, installation | work_items:read | Visible active parent and current node, with per-person schedule projection | active | omitted | — |
+| record_node_task | change_binding | work_item | member, installation | work_items:read + work_items:write | Current read and update access to the parent and task, plus current and destination node access | active | forbidden | Compare the binding revision under lock and preserve task ownership |
+| record_node_task | read | work_item | member, installation | work_items:read | Visible active parent and tasks, plus access to the current owning node when bound | active | omitted | — |
+| record_plan | apply_pending_date_rules | work_item | member | — | Active tenant topology administrator and direct administrator of every project in the complete affected scope | active work item | forbidden | Confirm the currently reviewed workflow and bindings, lock and recheck the complete scope, then apply and clear the pending state atomically |
 | record_plan | read | work_item | member, installation | work_items:read | Current visibility at each returned record and node | current plan or retained baseline | omitted | — |
 | record_plan_draft | edit | record_plan | member, installation | work_items:read + work_items:write | Project and record edit permission plus draft policy | draft | forbidden | Compare the authorized draft revision and merge permitted changes under the write guard |
-| record_plan_draft | preview | record_plan | member | — | Direct project administrator with complete draft authority | draft | forbidden | Evaluate the complete proposal without mutation |
-| record_plan_draft | publish | record_plan | member | — | Direct project administrator with complete draft authority and access to affected endpoints | draft | forbidden | Recheck complete operation authority and the preview proof under the write guard |
+| record_plan_draft | preview | record_plan | member | — | Live tenant administrator and direct project administrator | draft | forbidden | Evaluate the complete proposal without mutation |
+| record_plan_draft | publish | record_plan | member | — | Live tenant administrator and direct project administrator with access to affected endpoints | draft | forbidden | Recheck complete operation authority and the preview proof under the write guard |
 | record_plan_draft | read | record_plan | member, installation | work_items:read | Parent read and projection of authorized rows | draft | omitted | — |
 | record_plan_draft | reset | record_plan | member | — | Direct project administrator with complete draft authority | draft | forbidden | Check complete authority before reading the current draft |
-| review_element | change | node_attempt | member | — | Current node authority, eligible trim or add actions and child checks | current active attempt | forbidden | — |
+| record_plan_schedule | apply | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority | active | forbidden | Lock tenant and projects, then compare the reviewed preview proof before mutation |
+| record_plan_schedule | discover | project | member | — | Live active tenant administrator and direct administrator of the initiating and every returned project | active | forbidden | Inaccessible peer yields a topology outcome without partial coordinates or contents |
+| record_plan_schedule | preview | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority | active | forbidden | Evaluate the complete graph within the read snapshot |
+| record_plan_schedule | undo | project | member | — | Original active tenant administrator who directly administers the initiation project and every named project | retained | forbidden | Check receipt anchor before payload, then recheck current endpoint authority before mutation or replay |
+| review_element | change | node_attempt | member | — | Trim and Add require live tenant administration and direct administration of the named project before evaluating the binding, dependencies or conditions | current active attempt | forbidden | — |
 | review_issue | raise | node_attempt | member | — | Eligible reviewer for the parent and issue operation | current active attempt | forbidden | — |
 | review_issue | read | node_attempt | member, installation | work_items:read | Current and pinned node read plus issue and element visibility | current or retained | omitted | — |
 | space | manage | tenant | member | — | Current effective space administrator | active | forbidden | — |
@@ -123,9 +134,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | DELETE | `/open/v1/auth/session` | session-optional | anonymous, member-session | — |
 | GET | `/open/v1/auth/session` | session-only | member-session | — |
 | POST | `/open/v1/auth/session` | credential-exchange | password | — |
-| POST | `/open/v1/cross-project-plan-schedules:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| POST | `/open/v1/cross-project-plan-schedules:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| POST | `/open/v1/cross-project-plan-schedules:undo` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/cross-project-plan-schedules:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/cross-project-plan-schedules:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/cross-project-plan-schedules:undo` | member-only | member-session, member-token | — |
 | GET | `/open/v1/event-types` | installation | member-session, member-token, installation-token | none |
 | GET | `/open/v1/holiday-calendars` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token | — |
@@ -252,6 +263,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/{projectId}/record-imports/{importId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-imports/{importId}:cancel` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-imports/{importId}:preview` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-recycle-bin` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-schema` | installation | member-session, member-token, installation-token | work_items:read |
@@ -303,12 +315,14 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues` | installation | member-session, member-token, installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan` | installation | member-session, member-token, installation-token | work_items:read |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/plan` | installation | member-session, member-token, installation-token | work_items:read |
-| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan` | installation | member-session, member-token, installation-token | work_items:write |
-| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies` | installation | member-session, member-token, installation-token | work_items:write |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines` | installation | member-session, member-token, installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}` | member-only | member-session, member-token | — |
@@ -317,20 +331,21 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules` | installation | member-session, member-token, installation-token | work_items:read |
 | PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies` | installation | member-session, member-token, installation-token | work_items:read |
-| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies` | installation | member-session, member-token, installation-token | work_items:write |
-| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft` | installation | member-session, member-token, installation-token | work_items:read |
 | PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
-| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings` | member-only | member-session, member-token | — |
@@ -341,7 +356,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/rollups` | installation | member-session, member-token, installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule` | installation | member-session, member-token, installation-token | work_items:write |
-| PUT | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token, installation-token | work_items:write |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token, installation-token | work_items:read |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/time-entries` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/time-entries` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary` | member-only | member-session, member-token | — |
@@ -514,7 +530,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
-| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades and type reuse from queue coordinates. |
+| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
 | `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |
@@ -529,4 +545,5 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |
 | `RunNextRecordImport` | Recheck the originating member or installation, captured application scopes and current project grants for every batch |
+| `RunNextRecordNodeIntent` | Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private. |
 | `RunNextWorkItemTypeReuse` | Retry pending reuse under current source, target and approval state |

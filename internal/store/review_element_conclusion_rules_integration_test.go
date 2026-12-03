@@ -79,7 +79,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		flow, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
 		must(t, err)
 		flow, err = repo.ActOnRecordNode(ctx, admin, project.ID, id, "decide", store.RecordNodeActionInput{
-			Revision: flow.Revision, Attempt: 1, Action: "confirm", ConclusionID: option,
+			Revision: requireNodeState(t, flow, "decide", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: option,
 		})
 		must(t, err)
 		return flow
@@ -94,7 +94,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		t.Helper()
 		current := flowFor(id)
 		flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, id, "review", store.RecordNodeActionInput{
-			Revision: current.Revision, Attempt: 1, Action: "confirm", ConclusionID: "approved",
+			Revision: requireNodeState(t, current, "review", "active").ActionRevision, Attempt: 1, Action: "confirm", ConclusionID: "approved",
 		})
 		must(t, err)
 		return flow
@@ -115,8 +115,8 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	publicID, privateID := childID(subject.ID, "published-proof"), childID(subject.ID, "private-proof")
 	decide(publicID, "go")
 	initial := requireNodeState(t, flowFor(subject.ID), "review", "active")
-	if !initial.CanConfirm || !initial.ConfirmationCompletes {
-		t.Fatalf("the preview gave no path to complete with one valid outcome: %+v", initial)
+	if !initial.CanSubmit || !initial.SubmissionRevision.Valid() {
+		t.Fatalf("the assigned reviewer did not receive submission authority: %+v", initial)
 	}
 	privateFlow := decide(privateID, "nogo")
 	if node := requireNodeState(t, privateFlow, "decide", "active"); node.Conclusion == nil || !node.Conclusion.Blocked {
@@ -130,30 +130,33 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 		}
 	}
 	blocked := requireNodeState(t, flowFor(subject.ID), "review", "active")
-	if !blocked.CanConfirm || blocked.ConfirmationCompletes || len(blocked.CompletingConclusionIDs) != 0 {
-		t.Fatalf("confirmation preview disagrees with the private veto: %+v", blocked)
+	if !blocked.CanSubmit || blocked.SubmissionRevision != initial.SubmissionRevision || blocked.BlockingReason != "" {
+		t.Fatalf("a private veto changed the public submission capability: %+v", blocked)
 	}
-	assertConclusion(confirm(subject.ID), "active", "rework")
+	voted := confirm(subject.ID)
+	assertConclusion(voted, "active", "rework")
+	votedNode := requireNodeState(t, voted, "review", "active")
 
 	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, privateID, privateFlow.Revision, true)
 	must(t, err)
-	if node := requireNodeState(t, flowFor(subject.ID), "review", "active"); node.ConfirmationCompletes {
-		t.Fatalf("archiving the still-bound decision bypassed the veto: %+v", node)
+	if node := requireNodeState(t, flowFor(subject.ID), "review", "active"); !node.CanSubmit || node.SubmissionRevision != votedNode.SubmissionRevision {
+		t.Fatalf("archiving private evidence changed submission authority: %+v", node)
 	}
 	_, err = repo.SetRecordArchived(ctx, admin, project.ID, privateID, archived.Revision, false)
 	must(t, err)
 	decide(privateID, "go")
 	ready := requireNodeState(t, flowFor(subject.ID), "review", "active")
-	if !ready.CanConfirm || !ready.ConfirmationCompletes {
-		t.Fatalf("updated evidence did not make the original vote completable: %+v", ready)
+	if !ready.CanSubmit || ready.SubmissionRevision != votedNode.SubmissionRevision {
+		t.Fatalf("new private evidence changed submission authority: %+v", ready)
 	}
 	assertConclusion(confirm(subject.ID), "completed", "approved")
 
 	trimPrivate := func(id string) store.RecordNodeFlow {
 		t.Helper()
-		current := flowFor(id)
+		current, err := repo.RecordNodeFlow(ctx, admin, project.ID, id)
+		must(t, err)
 		flow, err := repo.TrimRecordReviewElement(ctx, admin, project.ID, id, "review", store.TrimRecordReviewElementInput{
-			Revision: current.Revision, Attempt: 1, DeliverableID: childID(id, "private-proof"),
+			Revision: requireNodeState(t, current, "review", "active").TrimReviewElementRevision, Attempt: 1, DeliverableID: childID(id, "private-proof"),
 		})
 		must(t, err)
 		return flow
@@ -167,7 +170,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	decide(childID(supplemented.ID, "published-proof"), "go")
 	flow := trimPrivate(supplemented.ID)
 	_, err = repo.AddRecordReviewElement(ctx, admin, project.ID, supplemented.ID, "review", store.AddRecordReviewElementInput{
-		Revision: flow.Revision, Attempt: 1, ElementKey: "extra-proof",
+		Revision: requireNodeState(t, flow, "review", "active").AddReviewElementRevision, Attempt: 1, ElementKey: "extra-proof",
 	})
 	must(t, err)
 	assertConclusion(confirm(supplemented.ID), "completed", "partial")

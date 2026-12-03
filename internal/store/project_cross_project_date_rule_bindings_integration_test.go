@@ -30,7 +30,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "peer-task", Key: "peer-task", Name: "协作任务", IsTask: true})
 	workflow := definition.Workflows[0].ID
 	definition.Workflows[0].NodeFlow.CrossProjectDateRulePresets = []store.ProjectCrossProjectDateRulePreset{
-		{ID: "handoff", PeerKey: "downstream", NodeID: "ship", Direction: "local_to_peer", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 1},
+		{ID: "handoff", PeerKey: "downstream", NodeID: "ship", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: 1},
 		{ID: "input", PeerKey: "upstream", NodeID: "build", Direction: "peer_to_local", SourceDate: "finish", TargetDate: "start"},
 	}
 	const independentWorkflow = "independent-delivery"
@@ -57,7 +57,10 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := createProjectInOwnSpace(repo, ctx, admin, projectInput(name))
 		must(t, err)
-		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "peer-task", Title: name}, "")
+		task, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{
+			TypeID: "peer-task", Title: name,
+			Schedule: &store.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
+		}, "")
 		must(t, err)
 		_, err = repo.SetProjectMember(ctx, admin, project.ID, operator.MemberID, "editor")
 		must(t, err)
@@ -148,6 +151,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 
 	create := store.CreateRecordInput{TypeID: "delivery", Title: "依赖日期预设的交付",
 		ExpectedBusinessLineDirectoryRevision: &directory.Revision}
+	must(t, repo.GrantTenantAdmin(ctx, operator.TenantID, operator.MemberID))
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_auto_date_rules
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
 	must(t, err)
@@ -177,6 +181,17 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(rules(first)) != 2 {
 		t.Fatal("expected the new work item to get both rules without another command")
 	}
+	firstPlan, err := repo.RecordPlan(ctx, operator, main.ID, first.ID)
+	must(t, err)
+	dueByNode := make(map[string]string)
+	for _, row := range firstPlan.Rows {
+		if row.Schedule != nil && row.NodeID != "" {
+			dueByNode[row.NodeID] = row.Schedule.DueDate
+		}
+	}
+	if dueByNode["build"] != "2026-12-08" || dueByNode["ship"] != "2026-12-09" {
+		t.Fatalf("creation did not initialize the visible nodes from stored source dates: %+v", dueByNode)
+	}
 	create.Title = "第二个交付"
 	second, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-second")
 	must(t, err)
@@ -192,7 +207,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	for _, plan := range scope.Plans {
 		plans = append(plans, plan.CrossProjectPlanReference)
 	}
-	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, operator, store.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
+	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, store.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward"})
 	must(t, err)
 
 	must(t, repo.RemoveProjectMember(ctx, admin, source.ID, operator.MemberID))
@@ -205,13 +220,13 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if replayed.ID != second.ID || replayed.Revision != second.Revision || len(rules(second)) != 2 {
 		t.Fatalf("idempotent replay under peer revocation changed the stored result: %+v", replayed)
 	}
-	create.Title = "因撤权无法创建"
-	_, err = repo.CreateRecord(ctx, operator, main.ID, create, "auto-denied")
-	requireDomainError(t, err, http.StatusConflict, "cross_project_date_rule_defaults_unavailable")
+	create.Title = "来源不可读，排期留待处理"
+	deferred, err := repo.CreateRecord(ctx, operator, main.ID, create, "auto-deferred")
+	must(t, err)
 	workspace, err = repo.Workspace(ctx, admin, main.ID)
 	must(t, err)
-	if len(workspace.Records) != 2 {
-		t.Fatal("peer authorization failure left a partial record")
+	if len(workspace.Records) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
+		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)
 	}
 	unrelated, err := repo.CreateRecord(ctx, operator, main.ID, store.CreateRecordInput{
 		TypeID: "delivery", Title: "无此预设的工作项", SkipBusinessLineDefault: true,
@@ -231,5 +246,23 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	must(t, err)
 	if len(rules(plain)) != 0 || len(rules(first)) != 2 {
 		t.Fatal("clearing defaults changed already materialized rules")
+	}
+
+	limited := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	_, err = repo.SetProjectMember(ctx, admin, main.ID, limited.MemberID, "editor")
+	must(t, err)
+	create.Title = "编辑者创建普通交付事项"
+	beforeBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-before-binding")
+	must(t, err)
+	_, err = repo.ReplaceProjectCrossProjectDateRuleBindings(ctx, admin, main.ID,
+		store.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
+			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []store.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
+	must(t, err)
+	afterBinding, err := repo.CreateRecord(ctx, limited, main.ID, create, "editor-after-binding")
+	must(t, err)
+	if beforeBinding.Revision != 1 || afterBinding.Revision != beforeBinding.Revision ||
+		afterBinding.WorkflowID != beforeBinding.WorkflowID || afterBinding.BusinessLineID != beforeBinding.BusinessLineID ||
+		afterBinding.Status != beforeBinding.Status || len(rules(beforeBinding)) != 0 || len(rules(afterBinding)) != 0 {
+		t.Fatalf("hidden date bindings affected an ordinary creation: %+v vs %+v", beforeBinding, afterBinding)
 	}
 }

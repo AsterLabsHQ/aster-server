@@ -53,7 +53,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	setPrepDependency := func(task store.Record, scheduleLinked bool) {
 		t.Helper()
 		_, err := repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-			TargetID: rowID(task), Revision: task.Revision,
+			TargetID: rowID(task), Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, rowID(task)),
 			Set: []store.PlanActivityDependency{{PredecessorID: intakeID, Kind: "finish_to_start", ScheduleLinked: &scheduleLinked}},
 		})
 		must(t, err)
@@ -63,7 +63,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	minutes := 90
 	reviewDate := store.Schedule{StartDate: "2026-12-15", DueDate: "2026-12-15"}
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision,
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{
 			{NodeID: "build", Schedule: store.Schedule{EstimateMinutes: &minutes}}, {NodeID: "ship", Schedule: reviewDate},
 		}, Milestones: []store.RecordPlanMilestone{{ID: "delivery", Title: "评审里程碑", Date: "2026-12-15"}}},
@@ -81,18 +81,19 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	}
 	saveRules := func(rules []store.RecordPlanDateRule) {
 		t.Helper()
-		plan := readPlan()
-		_, err := repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-			RecordRevision: plan.RecordRevision, Revision: plan.Settings.Revision, Rules: &rules,
+		plan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+		must(t, err)
+		_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
+			RecordRevision: plan.WorkItemRevision, Revision: planSettingsRevisionValueFixture(plan), Rules: &rules,
 		})
 		must(t, err)
 	}
 	setBinding := func(task store.Record, node string) {
 		t.Helper()
-		current, err := repo.Record(ctx, admin, project.ID, task.ID)
+		binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
 		must(t, err)
 		_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
-			RecordRevision: readPlan().RecordRevision, TaskRevision: current.Revision, NodeID: node,
+			BindingRevision: binding.BindingRevision, NodeID: node,
 		})
 		must(t, err)
 	}
@@ -104,19 +105,19 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	backward.Direction, backward.AnchorDate = "backward", "2026-12-18"
 	preview := func(input store.RecordPlanScheduleInput) store.RecordPlanSchedulePreview {
 		t.Helper()
-		result, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+		result, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 		must(t, err)
 		return result
 	}
 	apply := func(input store.RecordPlanScheduleInput, proposed store.RecordPlanSchedulePreview) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
-		return repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
+		return repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{
 			RecordPlanScheduleInput: input, PreviewHash: proposed.PreviewHash,
 		})
 	}
 	undo := func(applicationID string) (store.RecordPlanScheduleApplyResult, error) {
 		t.Helper()
-		return repo.UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, applicationID)
+		return repo.UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, applicationID)
 	}
 	assertDates := func(p store.RecordPlanSchedulePreview, id, start, finish string) store.RecordPlanScheduleItem {
 		t.Helper()
@@ -161,7 +162,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	))
 	before := readPlan()
 	denied, err := repo.PreviewRecordPlanSchedule(ctx, outsideNode, project.ID, root.ID, forward)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if len(denied.Items) != 0 || denied.PreviewHash != "" {
 		t.Fatalf("restricted node preview disclosed dates: %+v", denied)
 	}
@@ -179,7 +180,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	}
 	conflictingFixed := forward
 	conflictingFixed.AnchorDate = "2026-12-09"
-	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, conflictingFixed)
+	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, conflictingFixed)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_fixed_conflict")
 	if !reflect.DeepEqual(readPlan(), before) {
 		t.Fatal("conflicting preview wrote to the plan")
@@ -187,7 +188,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 
 	result, err := apply(forward, planned)
 	must(t, err)
-	if result.ApplicationID == "" || result.PlanRevision != before.Settings.Revision+1 {
+	if result.ApplicationID == "" || result.PlanRevision != planned.PlanRevision+1 {
 		t.Fatalf("applied result has no receipt or wrong revision: %+v", result)
 	}
 	stored := make(map[string]*store.Schedule, len(planned.Items))
@@ -243,7 +244,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		exact := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{
 			RowID: rowID(early), Schedule: &estimate, ExpectedRecordRevision: &current.Revision,
 		}}
-		estimatePreview, err := repo.PreviewRecordPlanSchedule(ctx, outsideNode, project.ID, root.ID, exact)
+		estimatePreview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, exact)
 		must(t, err)
 		if len(estimatePreview.Items) != 1 || !estimatePreview.Items[0].Changed || !reflect.DeepEqual(estimatePreview.Items[0].Schedule, estimate) {
 			t.Fatalf("estimate-only edit affected coverage: %+v", estimatePreview)
@@ -252,7 +253,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		noOp := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{
 			RowID: rowID(early), Workdays: &workdays,
 		}}
-		noOpPreview, err := repo.PreviewRecordPlanSchedule(ctx, outsideNode, project.ID, root.ID, noOp)
+		noOpPreview, err := repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, noOp)
 		must(t, err)
 		if len(noOpPreview.Items) != 1 || noOpPreview.Items[0].Changed {
 			t.Fatalf("unchanged duration affected coverage: %+v", noOpPreview)
@@ -262,7 +263,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 			RowID: rowID(early), Date: "2026-12-14",
 		}}
 		denied, err := repo.PreviewRecordPlanSchedule(ctx, outsideNode, project.ID, root.ID, change)
-		requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+		requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 		if len(denied.Items) != 0 || denied.PreviewHash != "" {
 			t.Fatalf("restricted single change disclosed plan details: %+v", denied)
 		}
@@ -284,7 +285,7 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		}
 		applied, err := apply(change, proposed)
 		must(t, err)
-		if applied.ApplicationID == "" || applied.PlanRevision != before.Settings.Revision+1 || applied.ChangedCount < 3 {
+		if applied.ApplicationID == "" || applied.PlanRevision != proposed.PlanRevision+1 || applied.ChangedCount < 3 {
 			t.Fatalf("unexpected single activity application: %+v", applied)
 		}
 		undone, err := undo(applied.ApplicationID)
@@ -312,5 +313,5 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	}
 	create("private-task", "权限外的节点任务", "build", nil)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, forward)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

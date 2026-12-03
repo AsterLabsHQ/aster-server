@@ -108,7 +108,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 		t.Helper()
 		current := flow(recordID)
 		node := requireNodeState(t, current, nodeID, "active")
-		input := store.RecordNodeActionInput{Revision: current.Revision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
+		input := store.RecordNodeActionInput{Revision: node.ActionRevision, Attempt: node.Attempt, Action: action, TargetNodeID: returnTo}
 		if returnTo != "" {
 			input.Reason = "复核后重新启动"
 		}
@@ -224,7 +224,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	act(receiver.ID, "prepare", "confirm", "")
 	active := flow(receiver.ID)
 	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, target.ID, receiver.ID, gateID, store.RaiseRecordReviewIssueInput{
-		Revision: active.Revision, Attempt: 1, Title: "处理后再完成",
+		Revision: requireNodeState(t, active, gateID, "active").RaiseReviewIssueRevision, Attempt: 1, Title: "处理后再完成",
 	})
 	must(t, err)
 	drain(1)
@@ -232,7 +232,9 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 	if count(receiver.ID, 1, "work_item.node_activated", "skipped", "target_review_issues_open") != 1 {
 		t.Fatal("an unresolved review issue did not block the prerequisite wake")
 	}
-	_, err = repo.SetRecordArchived(ctx, owner, target.ID, issue.Issue.RecordID, issue.Issue.Revision, true)
+	issueRecord, err := repo.Record(ctx, owner, target.ID, issue.Issue.RecordID)
+	must(t, err)
+	_, err = repo.SetRecordArchived(ctx, owner, target.ID, issueRecord.ID, issueRecord.Revision, true)
 	must(t, err)
 	drain(1)
 	requireNodeState(t, flow(receiver.ID), gateID, "completed")

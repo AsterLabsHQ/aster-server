@@ -49,10 +49,12 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	set := func(actor store.Principal, target string, revision int64, pred, kind string) (store.RecordPlanActivityDependencyResult, error) {
 		t.Helper()
 		return repo.UpdateRecordPlanActivityDependencies(ctx, actor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-			TargetID: target, Revision: revision, Set: []store.PlanActivityDependency{{PredecessorID: pred, Kind: kind}},
+			TargetID: target, Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, target), Set: []store.PlanActivityDependency{{PredecessorID: pred, Kind: kind}},
 		})
 	}
 	_, err = set(editor, intakeID, root.Revision, shipID, ff)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+	_, err = set(admin, intakeID, root.Revision, shipID, ff)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
 	_, err = set(editor, "record:"+second.ID, second.Revision, "node:"+outside.ID+":intake", ff)
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
@@ -62,25 +64,29 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, hidden.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: hidden.Revision, Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: ff}},
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+hidden.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: ff}},
 	})
 	must(t, err)
 	rootEdit, err := set(admin, buildID, root.Revision, "record:"+hidden.ID, ff)
 	must(t, err)
-	taskEdit, err := set(editor, "record:"+second.ID, second.Revision, buildID, ff)
+	oldEditorRevision := planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID)
+	taskEdit, err := set(admin, "record:"+second.ID, second.Revision, buildID, ff)
 	must(t, err)
 	if rootEdit.RecordID != root.ID || rootEdit.Revision != root.Revision+1 || taskEdit.RecordID != second.ID || taskEdit.Revision != second.Revision+1 {
 		t.Fatalf("unexpected mixed edit revisions: root=%+v task=%+v", rootEdit, taskEdit)
 	}
-	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, editor, project.ID, root.ID, first.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: first.Revision, Set: []store.TaskDependency{{PredecessorID: second.ID, Kind: ff}},
+	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, first.ID, store.UpdateRecordPlanTaskDependenciesInput{
+		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+first.ID), Set: []store.TaskDependency{{PredecessorID: second.ID, Kind: ff}},
 	})
 	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
-	_, err = set(editor, "record:"+second.ID, second.Revision, buildID, ff)
+	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
+		TargetID: "record:" + second.ID, Revision: oldEditorRevision, Set: []store.PlanActivityDependency{{PredecessorID: buildID, Kind: ff}},
+	})
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	noOp, err := set(editor, "record:"+second.ID, taskEdit.Revision, buildID, ff)
 	must(t, err)
-	if noOp != taskEdit {
+	if noOp.RecordID != taskEdit.RecordID || noOp.Revision != taskEdit.Revision ||
+		noOp.ActivityRevision != planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID) {
 		t.Fatalf("identical patch changed revision: %+v", noOp)
 	}
 	plan, err := repo.RecordPlan(ctx, editor, project.ID, root.ID)
@@ -114,7 +120,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	_, err = set(editor, "record:"+second.ID, progress.Revision, buildID, fs)
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_predecessor_incomplete")
 	removed, err := repo.UpdateRecordPlanActivityDependencies(ctx, editor, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
-		TargetID: "record:" + second.ID, Revision: progress.Revision, Remove: []string{buildID},
+		TargetID: "record:" + second.ID, Revision: planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID), Remove: []string{buildID},
 	})
 	must(t, err)
 	if removed.Revision != progress.Revision+1 {

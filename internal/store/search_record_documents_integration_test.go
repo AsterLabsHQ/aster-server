@@ -141,12 +141,12 @@ func TestRecordNodeSubmissionUpdatesSearchFragmentsOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")
 	must(t, err)
-	flow, err := repo.ActOnRecordNode(ctx, actor, project.ID, record.ID, "intake", store.RecordNodeActionInput{
-		Revision: record.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
+	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, record.ID, "intake", store.RecordNodeActionInput{
+		Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
 	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, record.ID, "verify", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"表单验证说明"`)},
+		Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, record.ID, "verify"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"表单验证说明"`)},
 	})
 	must(t, err)
 	var content string

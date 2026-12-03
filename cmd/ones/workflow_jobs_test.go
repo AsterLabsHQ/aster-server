@@ -49,6 +49,10 @@ func (jobs observedWorkflowJobs) RunNextRecordImport(ctx context.Context) (bool,
 	return jobs.observe(ctx, "record-import")
 }
 
+func (jobs observedWorkflowJobs) RunNextRecordNodeIntent(ctx context.Context) (bool, error) {
+	return jobs.observe(ctx, "node-intent")
+}
+
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -59,11 +63,11 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	jobs := observedWorkflowJobs{started: make(chan string, 5), stopped: make(chan string, 5)}
+	jobs := observedWorkflowJobs{started: make(chan string, 6), stopped: make(chan string, 6)}
 	stop := startWorkflowJobs(ctx, jobs)
 	defer stop()
 	started := map[string]bool{}
-	for range 5 {
+	for range 6 {
 		select {
 		case name := <-jobs.started:
 			started[name] = true
@@ -71,12 +75,12 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 			t.Fatal("timed out starting workflow workers")
 		}
 	}
-	if !started["cross-project"] || !started["cross-space"] || !started["workflow-upgrade"] || !started["type-reuse"] || !started["record-import"] {
+	if !started["cross-project"] || !started["cross-space"] || !started["workflow-upgrade"] || !started["type-reuse"] || !started["record-import"] || !started["node-intent"] {
 		t.Fatalf("unexpected workflow workers: %v", started)
 	}
 
 	stop()
-	if len(jobs.stopped) != 5 {
+	if len(jobs.stopped) != 6 {
 		t.Fatal("stop returned before all workflow workers exited")
 	}
 }

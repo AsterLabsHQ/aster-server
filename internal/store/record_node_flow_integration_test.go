@@ -138,7 +138,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 		t.Fatalf("new record did not start its pinned node flow: %+v", flow)
 	}
 	viewerIntake := requireNodeState(t, flow, "intake", "active")
-	if viewerIntake.CanConfirm || len(viewerIntake.WritableFieldIDs) != 0 || len(viewerIntake.ReturnTargetNodeIDs) != 0 {
+	if viewerIntake.CanSubmit || viewerIntake.SubmissionRevision.Valid() || len(viewerIntake.SubmitFieldIDs) != 0 || len(viewerIntake.ReturnTargetNodeIDs) != 0 {
 		t.Fatalf("viewer was offered a node action: %+v", viewerIntake)
 	}
 	requireNodeState(t, flow, "ship", "inactive")
@@ -152,26 +152,27 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	foreign := store.Principal{TenantID: "node-other-tenant", MemberID: actor.MemberID}
 	_, err = repo.RecordNodeFlow(ctx, foreign, project.ID, item.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	first := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}}
+	first := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}}
 	_, err = repo.ActOnRecordNode(ctx, viewer, project.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.ActOnRecordNode(ctx, actor, otherProject.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.ActOnRecordNode(ctx, foreign, project.ID, item.ID, "intake", first)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm"})
+	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	requireStatus(t, err, http.StatusBadRequest)
 	ownerFlow, err := repo.RecordNodeFlow(ctx, actor, project.ID, item.ID)
 	must(t, err)
 	ownerIntake := requireNodeState(t, ownerFlow, "intake", "active")
-	if !ownerIntake.CanConfirm || !ownerIntake.ConfirmationCompletes || !slices.Equal(ownerIntake.WritableFieldIDs, []string{"extended"}) {
+	if !ownerIntake.CanSubmit || !ownerIntake.SubmissionRevision.Valid() || !slices.Equal(ownerIntake.SubmitFieldIDs, []string{"extended"}) {
 		t.Fatalf("owner did not receive the intake form capability: %+v", ownerIntake)
 	}
+	first.Revision = ownerIntake.ActionRevision
 	assertNodeActionRollback(t, db, repo, actor, project.ID, ownerFlow, first)
 
 	flow, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", first)
 	must(t, err)
-	if flow.Status != "building" || flow.Revision != first.Revision+1 {
+	if flow.Status != "building" || flow.Revision != ownerFlow.Revision+1 {
 		t.Fatalf("first confirmation did not advance the aggregate status and revision: %+v", flow)
 	}
 	requireNodeState(t, flow, "build", "active")
@@ -179,16 +180,16 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	firstReviewerFlow, err := repo.RecordNodeFlow(ctx, qaOne, project.ID, item.ID)
 	must(t, err)
 	firstReviewerNode := requireNodeState(t, firstReviewerFlow, "verify", "active")
-	if !firstReviewerNode.CanConfirm || firstReviewerNode.ConfirmationCompletes || len(firstReviewerNode.WritableFieldIDs) != 0 {
-		t.Fatalf("a partial vote was offered a final form: %+v", firstReviewerNode)
+	if !firstReviewerNode.CanSubmit || !firstReviewerNode.SubmissionRevision.Valid() || !slices.Equal(firstReviewerNode.SubmitFieldIDs, []string{"evidence"}) {
+		t.Fatalf("the assigned reviewer did not receive the writable form: %+v", firstReviewerNode)
 	}
 	requireNodeState(t, flow, "quick", "skipped")
 	requireNodeState(t, flow, "ship", "inactive")
 	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", first)
-	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: verify.Attempt, Action: "confirm"})
+	requireDomainError(t, err, http.StatusConflict, "node_not_active")
+	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: verify.Attempt, Action: "confirm"})
 	requireDomainError(t, err, http.StatusForbidden, "node_role_required")
-	_, err = repo.ActOnRecordNode(ctx, qaOne, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: verify.Attempt,
+	_, err = repo.ActOnRecordNode(ctx, qaOne, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, qaOne, project.ID, item.ID, "verify"), Attempt: verify.Attempt,
 		Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"提前提交的验证记录"`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_values_requires_completion")
 
@@ -210,7 +211,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	}
 
 	beforeVote := flow
-	vote := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: verify.Attempt, Action: "confirm"}
+	vote := store.RecordNodeActionInput{Revision: firstReviewerNode.ActionRevision, Attempt: verify.Attempt, Action: "confirm"}
 	type nodeOutcome struct {
 		flow store.RecordNodeFlow
 		err  error
@@ -225,7 +226,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	for range 2 {
 		result := <-votes
 		if result.err != nil {
-			requireDomainError(t, result.err, http.StatusConflict, "stale_revision")
+			requireDomainError(t, result.err, http.StatusConflict, "node_already_confirmed")
 			continue
 		}
 		if flow.Revision != beforeVote.Revision {
@@ -237,16 +238,13 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	if flow.Revision != beforeVote.Revision+1 || !slices.Equal(verify.ConfirmedMemberIDs, []string{qaOne.MemberID}) {
 		t.Fatalf("first vote went missing or was counted twice: %+v", flow)
 	}
-	if verify.CanConfirm || verify.BlockingReason == "" {
-		t.Fatalf("the first reviewer was offered a second vote: %+v", verify)
-	}
 	lastReviewerFlow, err := repo.RecordNodeFlow(ctx, qaTwo, project.ID, item.ID)
 	must(t, err)
 	lastReviewerNode := requireNodeState(t, lastReviewerFlow, "verify", "active")
-	if !lastReviewerNode.CanConfirm || !lastReviewerNode.ConfirmationCompletes || !slices.Equal(lastReviewerNode.WritableFieldIDs, []string{"evidence"}) {
-		t.Fatalf("the last reviewer was not offered the final form: %+v", lastReviewerNode)
+	if !lastReviewerNode.CanSubmit || !lastReviewerNode.SubmissionRevision.Valid() || !slices.Equal(lastReviewerNode.SubmitFieldIDs, firstReviewerNode.SubmitFieldIDs) {
+		t.Fatalf("form admission depended on the order of the votes: %+v", lastReviewerNode)
 	}
-	vote.Revision = flow.Revision
+	vote.Revision = nodeActionFixtureRevision(t, repo, qaOne, project.ID, item.ID, "verify")
 	_, err = repo.ActOnRecordNode(ctx, qaOne, project.ID, item.ID, "verify", vote)
 	requireDomainError(t, err, http.StatusConflict, "node_already_confirmed")
 
@@ -254,7 +252,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 		t.Helper()
 		current := requireNodeState(t, flow, nodeID, "active")
 		updated, err := repo.ActOnRecordNode(ctx, principal, project.ID, item.ID, nodeID,
-			store.RecordNodeActionInput{Revision: flow.Revision, Attempt: current.Attempt, Action: "confirm", Values: values})
+			store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, principal, project.ID, item.ID, nodeID), Attempt: current.Attempt, Action: "confirm", Values: values})
 		must(t, err)
 		if updated.Revision != flow.Revision+1 {
 			t.Fatalf("node command did not advance one revision: %+v", updated)
@@ -263,7 +261,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	}
 	confirm(developer, "build", nil)
 	requireNodeState(t, flow, "ship", "inactive")
-	_, err = repo.ActOnRecordNode(ctx, qaTwo, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: flow.Revision, Attempt: verify.Attempt, Action: "confirm"})
+	_, err = repo.ActOnRecordNode(ctx, qaTwo, project.ID, item.ID, "verify", store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, qaTwo, project.ID, item.ID, "verify"), Attempt: verify.Attempt, Action: "confirm"})
 	requireStatus(t, err, http.StatusBadRequest)
 	confirm(qaTwo, "verify", map[string]json.RawMessage{"evidence": json.RawMessage(`"第二位验证人"`)})
 	ship := requireNodeState(t, flow, "ship", "active")
@@ -276,7 +274,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 	if flow.NodeFlow.CompletedStatusID != "released" {
 		t.Fatalf("in-flight record adopted a newer node definition: %+v", flow)
 	}
-	returnInput := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: ship.Attempt, Action: "return", TargetNodeID: "quick", Reason: "应改走快速验证"}
+	returnInput := store.RecordNodeActionInput{Revision: ownerShip.ActionRevision, Attempt: ship.Attempt, Action: "return", TargetNodeID: "quick", Reason: "应改走快速验证"}
 	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "ship", returnInput)
 	requireDomainError(t, err, http.StatusConflict, "invalid_node_return")
 	returnInput.TargetNodeID, returnInput.Reason = "intake", " "
@@ -298,7 +296,7 @@ func exerciseRecordNodeFlow(t *testing.T, db *sql.DB, repo *store.Store, actor s
 		t.Fatalf("return erased prior votes or its reason/actor: verify=%+v ship=%+v", oldVerification, returnedShip)
 	}
 	_, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
+		Revision: nodeActionFixtureRevision(t, repo, actor, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 	})
 	requireDomainError(t, err, http.StatusConflict, "node_attempt_conflict")
 	confirm(actor, "intake", map[string]json.RawMessage{"extended": json.RawMessage("false")})
@@ -354,10 +352,10 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, repo *store.Store, own
 	flow, err := repo.RecordNodeFlow(ctx, owner, projectID, recordID)
 	must(t, err)
 	flow, err = repo.ActOnRecordNode(ctx, owner, projectID, recordID, "intake", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
+		Revision: nodeActionFixtureRevision(t, repo, owner, projectID, recordID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")},
 	})
 	must(t, err)
-	vote := store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "confirm"}
+	vote := store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, first, projectID, recordID, "verify"), Attempt: 1, Action: "confirm"}
 	flow, err = repo.ActOnRecordNode(ctx, first, projectID, recordID, "verify", vote)
 	must(t, err)
 	confirmedRevision := flow.Revision
@@ -382,12 +380,12 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, repo *store.Store, own
 	}
 	_, err = repo.SetProjectMember(ctx, owner, projectID, first.MemberID, "editor")
 	must(t, err)
-	vote.Revision = flow.Revision
+	vote.Revision = nodeActionFixtureRevision(t, repo, first, projectID, recordID, "verify")
 	flow, err = repo.ActOnRecordNode(ctx, first, projectID, recordID, "verify", vote)
 	must(t, err)
 	_, err = repo.SetProjectMember(ctx, owner, projectID, second.MemberID, "viewer")
 	must(t, err)
-	vote.Revision = flow.Revision
+	vote.Revision = nodeActionFixtureRevision(t, repo, first, projectID, recordID, "verify")
 	vote.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"剩余验证人完成会签"`)}
 	flow, err = repo.ActOnRecordNode(ctx, first, projectID, recordID, "verify", vote)
 	must(t, err)
@@ -437,8 +435,8 @@ func exerciseBoundedNodeHistory(t *testing.T, db *sql.DB, repo *store.Store, act
 	must(t, err)
 	act := func(nodeID string, command store.RecordNodeActionInput) {
 		t.Helper()
-		command.Revision = flow.Revision
-		command.Attempt = requireNodeState(t, flow, nodeID, "active").Attempt
+		active := requireNodeState(t, flow, nodeID, "active")
+		command.Revision, command.Attempt = active.ActionRevision, active.Attempt
 		flow, err = repo.ActOnRecordNode(ctx, actor, project.ID, item.ID, nodeID, command)
 		must(t, err)
 	}
@@ -504,7 +502,7 @@ func exerciseNodeTaskPredecessors(t *testing.T, repo *store.Store, actor store.P
 	predecessor, successor := application.Items[0], application.Items[1]
 	confirm := func(item store.Record) (store.RecordNodeFlow, error) {
 		return repo.ActOnRecordNode(ctx, actor, projectID, item.ID, "approve", store.RecordNodeActionInput{
-			Revision: item.Revision, Attempt: 1, Action: "confirm",
+			Revision: nodeActionFixtureRevision(t, repo, actor, projectID, item.ID, "approve"), Attempt: 1, Action: "confirm",
 		})
 	}
 	_, err = confirm(successor)

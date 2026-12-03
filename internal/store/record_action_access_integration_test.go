@@ -66,7 +66,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.RecordNodeFlow(ctx, outsider, project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	firstNodeAction := store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"}
+	firstNodeAction := store.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm"}
 	_, err = repo.ActOnRecordNode(ctx, outsider, project.ID, item.ID, "intake", firstNodeAction)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	link := store.Link{RelationID: "visible-delivery", SourceID: visible.ID, TargetID: item.ID}
@@ -92,6 +92,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 	_, err = repo.UpdateRecord(ctx, lead, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision, Values: create.Values})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	firstNodeAction.Values = map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"new-private-value"`)}
+	firstNodeAction.Revision = requireNodeState(t, flow, "intake", "active").ActionRevision
 	_, err = repo.ActOnRecordNode(ctx, lead, project.ID, item.ID, "intake", firstNodeAction)
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 	delete(firstNodeAction.Values, "evidence")
@@ -184,7 +185,7 @@ func exerciseRecordActionAccess(t *testing.T, repo *store.Store, owner store.Pri
 		_, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, current.Revision, newRelease.Revision)
 		must(t, err)
 		_, err = repo.ActOnRecordNode(ctx, lead, project.ID, pinned.ID, "intake", store.RecordNodeActionInput{
-			Revision: pinned.Revision, Attempt: 1, Action: "confirm",
+			Revision: nodeActionFixtureRevision(t, repo, lead, project.ID, pinned.ID, "intake"), Attempt: 1, Action: "confirm",
 			Values: map[string]json.RawMessage{"extended": json.RawMessage("true"), "evidence": json.RawMessage(`"retired-field-write"`)},
 		})
 		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")

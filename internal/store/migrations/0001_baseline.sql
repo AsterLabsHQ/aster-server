@@ -1166,6 +1166,77 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION record_node_attempt_shared_facts(value jsonb) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE STRICT
+    AS $$
+    SELECT jsonb_build_array(value->'state', value->'closedAt', value->'invalidatedAt',
+        value#>'{conclusion,optionId}', value#>'{conclusion,outcome}', value#>'{conclusion,source}', value#>'{conclusion,blocked}',
+        COALESCE((
+            SELECT jsonb_agg(vote->>'memberId' ORDER BY (vote->>'memberId') COLLATE "C")
+            FROM jsonb_array_elements(COALESCE(NULLIF(value->'votes','null'::jsonb),'[]'::jsonb)) vote
+            WHERE vote->>'revokedAt' IS NULL
+        ),'[]'::jsonb));
+$$;
+
+CREATE FUNCTION advance_record_node_attempt_stamps() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    opinions jsonb;
+BEGIN
+    IF record_node_attempt_shared_facts(OLD.snapshot) IS DISTINCT FROM record_node_attempt_shared_facts(NEW.snapshot) THEN
+        NEW.action_stamp := gen_random_uuid();
+    END IF;
+
+    WITH previous AS (
+        SELECT vote->>'memberId' AS member_id, jsonb_build_array(vote->'conclusionId', vote->'comment') AS opinion
+        FROM jsonb_array_elements(COALESCE(NULLIF(OLD.snapshot->'votes','null'::jsonb),'[]'::jsonb)) vote
+        WHERE vote->>'revokedAt' IS NULL
+    ), next_opinions AS (
+        SELECT vote->>'memberId' AS member_id, jsonb_build_array(vote->'conclusionId', vote->'comment') AS opinion
+        FROM jsonb_array_elements(COALESCE(NULLIF(NEW.snapshot->'votes','null'::jsonb),'[]'::jsonb)) vote
+        WHERE vote->>'revokedAt' IS NULL
+    )
+    SELECT COALESCE(jsonb_object_agg(member_id, gen_random_uuid()),'{}'::jsonb) INTO opinions
+    FROM previous FULL JOIN next_opinions USING (member_id)
+    WHERE member_id IS NOT NULL AND previous.opinion IS DISTINCT FROM next_opinions.opinion;
+
+    NEW.opinion_stamps := OLD.opinion_stamps || opinions;
+    RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION advance_record_node_roster_stamp() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed record;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        changed := NEW;
+    ELSE
+        changed := OLD;
+    END IF;
+
+    INSERT INTO record_node_roster_stamps
+        (tenant_id, project_id, record_id, flow_config_revision, flow_key, node_id, member_id)
+    SELECT r.tenant_id, r.project_id, r.id, changed.flow_config_revision, changed.flow_key, changed.node_id, changed.member_id
+    FROM records r WHERE (r.tenant_id,r.project_id,r.id)=(changed.tenant_id,changed.project_id,changed.record_id)
+    ON CONFLICT (tenant_id,project_id,record_id,flow_config_revision,flow_key,node_id,member_id) DO UPDATE
+    SET stamp = EXCLUDED.stamp;
+    RETURN NULL;
+END;
+$$;
+
+CREATE FUNCTION advance_record_node_lifecycle_stamp() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.node_lifecycle_stamp := gen_random_uuid();
+    RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION touch_record_header_clock() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1944,6 +2015,18 @@ ALTER TABLE cross_project_node_start_jobs ALTER COLUMN id ADD GENERATED ALWAYS A
     CACHE 1
 );
 
+CREATE FUNCTION rotate_plan_edge_mutation_stamp() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF (to_jsonb(NEW) - ARRAY['mutation_stamp','predecessor_task_id','target_task_id','source_task_id'])
+        IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['mutation_stamp','predecessor_task_id','target_task_id','source_task_id']) THEN
+        NEW.mutation_stamp := gen_random_uuid();
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 CREATE TABLE cross_project_plan_date_rules (
     tenant_id text NOT NULL,
     id uuid NOT NULL,
@@ -1958,6 +2041,7 @@ CREATE TABLE cross_project_plan_date_rules (
     source_date text NOT NULL,
     target_date text NOT NULL,
     offset_workdays integer NOT NULL,
+    mutation_stamp uuid DEFAULT gen_random_uuid() NOT NULL,
     source_task_id uuid GENERATED ALWAYS AS (
 CASE
     WHEN (source_node_id = ''::text) THEN source_record_id
@@ -1989,6 +2073,7 @@ CREATE TABLE cross_project_plan_dependencies (
     predecessor_node_id text DEFAULT ''::text NOT NULL,
     kind text NOT NULL,
     schedule_linked boolean DEFAULT false NOT NULL,
+    mutation_stamp uuid DEFAULT gen_random_uuid() NOT NULL,
     predecessor_task_id uuid GENERATED ALWAYS AS (
 CASE
     WHEN (predecessor_node_id = ''::text) THEN predecessor_record_id
@@ -2009,8 +2094,7 @@ CREATE TABLE cross_project_plan_schedule_applications (
     tenant_id text NOT NULL,
     id text NOT NULL,
     actor_member_id text NOT NULL,
-    actor_app_id text NOT NULL,
-    actor_installation_id text NOT NULL,
+    initiating_project_id text NOT NULL,
     receipt jsonb NOT NULL,
     undo_result jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -3227,6 +3311,8 @@ CREATE TABLE record_node_attempts (
     attempt integer NOT NULL,
     "position" bigint NOT NULL,
     snapshot jsonb NOT NULL,
+    action_stamp uuid NOT NULL DEFAULT gen_random_uuid(),
+    opinion_stamps jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(opinion_stamps)='object'),
     current_node_id text GENERATED ALWAYS AS (
 CASE
     WHEN ((snapshot ->> 'invalidatedAt'::text) IS NULL) THEN node_id
@@ -3293,6 +3379,18 @@ CREATE TABLE record_node_task_bindings (
     CONSTRAINT record_node_task_bindings_owner_workflow_epoch_check CHECK ((owner_workflow_epoch >= 0))
 );
 
+CREATE TABLE record_node_review_stamps (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    node_id text NOT NULL,
+    attempt integer NOT NULL,
+    member_id text NOT NULL,
+    purpose text NOT NULL CHECK (purpose IN ('review_trim','review_add','review_issue')),
+    stamp uuid NOT NULL DEFAULT gen_random_uuid(),
+    PRIMARY KEY (tenant_id,project_id,record_id,node_id,attempt,member_id,purpose)
+);
+
 CREATE TABLE record_plan_activity_dependencies (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -3303,6 +3401,7 @@ CREATE TABLE record_plan_activity_dependencies (
     predecessor_node_id text DEFAULT ''::text NOT NULL,
     kind text NOT NULL,
     schedule_linked boolean DEFAULT true NOT NULL,
+    mutation_stamp uuid DEFAULT gen_random_uuid() NOT NULL,
     predecessor_task_id uuid GENERATED ALWAYS AS (
 CASE
     WHEN (predecessor_node_id = ''::text) THEN predecessor_record_id
@@ -3442,8 +3541,6 @@ CREATE TABLE record_plan_schedule_applications (
     record_id uuid NOT NULL,
     id text NOT NULL,
     actor_member_id text NOT NULL,
-    actor_app_id text NOT NULL,
-    actor_installation_id text NOT NULL,
     receipt jsonb NOT NULL,
     undo_result jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -3512,6 +3609,7 @@ CREATE TABLE record_workflow_migrations (
 );
 
 CREATE TABLE records (
+    node_lifecycle_stamp uuid NOT NULL DEFAULT gen_random_uuid(),
     record_header_generation bigint DEFAULT 1 NOT NULL CHECK (record_header_generation > 0),
     record_header_changed_at timestamp with time zone,
     record_recycle_stamp uuid,
@@ -3569,6 +3667,29 @@ ALTER TABLE records ALTER COLUMN collection_position ADD GENERATED ALWAYS AS IDE
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+CREATE TABLE record_node_roster_stamps (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    flow_config_revision bigint NOT NULL,
+    flow_key text NOT NULL,
+    node_id text NOT NULL,
+    member_id text NOT NULL,
+    stamp uuid NOT NULL DEFAULT gen_random_uuid(),
+    PRIMARY KEY (tenant_id,project_id,record_id,flow_config_revision,flow_key,node_id,member_id)
+);
+
+CREATE TABLE record_plan_pending_date_rules (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    flow_config_revision bigint NOT NULL CHECK (flow_config_revision > 0),
+    flow_key text NOT NULL,
+    binding_revision bigint NOT NULL CHECK (binding_revision > 0),
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (tenant_id, project_id, record_id)
 );
 
 CREATE TABLE record_assignment_clocks (
@@ -3817,6 +3938,7 @@ CREATE TABLE task_dependencies (
     predecessor_id uuid NOT NULL,
     kind text DEFAULT 'finish_to_start'::text NOT NULL,
     schedule_linked boolean DEFAULT true NOT NULL,
+    mutation_stamp uuid DEFAULT gen_random_uuid() NOT NULL,
     CONSTRAINT task_dependencies_check CHECK ((task_id <> predecessor_id)),
     CONSTRAINT task_dependencies_kind_check CHECK ((kind = ANY (ARRAY['finish_to_start'::text, 'finish_to_finish'::text])))
 );
@@ -3840,6 +3962,7 @@ CREATE TABLE tasks (
     id uuid NOT NULL,
     owner_id uuid,
     base_duration_workdays integer,
+    node_binding_stamp uuid DEFAULT gen_random_uuid() NOT NULL,
     CONSTRAINT tasks_base_duration_workdays_check CHECK (((base_duration_workdays >= 1) AND (base_duration_workdays <= 366))),
     CONSTRAINT tasks_check CHECK ((owner_id <> id))
 );
@@ -4581,6 +4704,10 @@ ALTER TABLE ONLY record_node_attempts
 ALTER TABLE ONLY record_node_attempts
     ADD CONSTRAINT record_node_attempts_pkey PRIMARY KEY (tenant_id, project_id, record_id, node_id, attempt);
 
+ALTER TABLE ONLY record_node_review_stamps
+    ADD CONSTRAINT record_node_review_stamps_attempt_fkey FOREIGN KEY (tenant_id,project_id,record_id,node_id,attempt)
+        REFERENCES record_node_attempts (tenant_id,project_id,record_id,node_id,attempt) ON DELETE CASCADE;
+
 ALTER TABLE ONLY record_node_personal_plan_revisions
     ADD CONSTRAINT record_node_personal_plan_revisions_pkey PRIMARY KEY (tenant_id, project_id, record_id, flow_config_revision, flow_key, workflow_epoch, node_id, revision);
 
@@ -4631,6 +4758,14 @@ ALTER TABLE ONLY records
 
 ALTER TABLE ONLY records
     ADD CONSTRAINT records_tenant_id_project_id_type_id_id_key UNIQUE (tenant_id, project_id, type_id, id);
+
+ALTER TABLE ONLY record_node_roster_stamps
+    ADD CONSTRAINT record_node_roster_stamps_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY record_plan_pending_date_rules
+    ADD CONSTRAINT record_plan_pending_date_rules_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY record_assignment_clocks
     ADD CONSTRAINT record_assignment_clocks_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
@@ -5000,6 +5135,11 @@ CREATE INDEX project_view_group_grants_by_group ON project_view_group_grants USI
 
 CREATE INDEX project_view_member_grants_by_member ON project_view_member_grants USING btree (tenant_id, project_id, member_id, view_id);
 
+CREATE TRIGGER task_dependencies_mutation_stamp BEFORE UPDATE ON task_dependencies FOR EACH ROW EXECUTE FUNCTION rotate_plan_edge_mutation_stamp();
+CREATE TRIGGER record_plan_activity_dependencies_mutation_stamp BEFORE UPDATE ON record_plan_activity_dependencies FOR EACH ROW EXECUTE FUNCTION rotate_plan_edge_mutation_stamp();
+CREATE TRIGGER cross_project_plan_dependencies_mutation_stamp BEFORE UPDATE ON cross_project_plan_dependencies FOR EACH ROW EXECUTE FUNCTION rotate_plan_edge_mutation_stamp();
+CREATE TRIGGER cross_project_plan_date_rules_mutation_stamp BEFORE UPDATE ON cross_project_plan_date_rules FOR EACH ROW EXECUTE FUNCTION rotate_plan_edge_mutation_stamp();
+
 CREATE INDEX project_view_records_by_record ON project_view_records USING btree (tenant_id, project_id, record_id, view_id);
 
 CREATE INDEX project_views_by_deletion ON project_views USING btree (tenant_id, project_id, deleted_at DESC, id DESC) WHERE (deleted_at IS NOT NULL);
@@ -5178,6 +5318,16 @@ CREATE TRIGGER record_role_assignments_sync_assignment_clock AFTER INSERT OR DEL
 
 CREATE TRIGGER records_sync_field_clocks AFTER INSERT OR UPDATE OF attributes ON records
     FOR EACH ROW EXECUTE FUNCTION sync_record_field_clocks();
+
+CREATE TRIGGER record_node_attempts_advance_stamps BEFORE UPDATE OF snapshot ON record_node_attempts
+    FOR EACH ROW WHEN (OLD.snapshot IS DISTINCT FROM NEW.snapshot) EXECUTE FUNCTION advance_record_node_attempt_stamps();
+
+CREATE TRIGGER record_node_assignees_advance_stamp AFTER INSERT OR DELETE ON record_node_assignees
+    FOR EACH ROW EXECUTE FUNCTION advance_record_node_roster_stamp();
+
+CREATE TRIGGER records_advance_node_lifecycle_stamp BEFORE UPDATE OF archived_at, deleted_at ON records
+    FOR EACH ROW WHEN (OLD.archived_at IS DISTINCT FROM NEW.archived_at OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+    EXECUTE FUNCTION advance_record_node_lifecycle_stamp();
 
 CREATE TRIGGER records_touch_header_clock BEFORE UPDATE OF title, type_id, status, flow_key, archived_at, deleted_at,
     business_line_id, business_line_space_id, planned_start_date, planned_due_date, estimate_minutes, number_series_id, record_number ON records
@@ -5392,6 +5542,10 @@ ALTER TABLE ONLY cross_project_plan_dependencies
 
 ALTER TABLE ONLY cross_project_plan_schedule_applications
     ADD CONSTRAINT cross_project_plan_schedule_applications_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE;
+
+
+ALTER TABLE ONLY cross_project_plan_schedule_applications
+    ADD CONSTRAINT cross_project_plan_schedule_applications_initiating_project_fk FOREIGN KEY (tenant_id, initiating_project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY cross_space_event_authorizations
     ADD CONSTRAINT cross_space_event_authorizations_event_id_fkey FOREIGN KEY (event_id) REFERENCES event_outbox(event_id) ON DELETE CASCADE;
@@ -6846,3 +7000,85 @@ CREATE TABLE member_record_import_notifications (
 
 CREATE INDEX member_record_import_notifications_import ON member_record_import_notifications
     (tenant_id, project_id, import_id);
+-- Private execution state for member-confirmed workflow actions. The receipt
+-- is admitted from the member command; its delivery is independent of state.
+CREATE TABLE record_node_intents (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    id uuid NOT NULL CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
+    actor_member_id text NOT NULL,
+    operation text NOT NULL CHECK (operation IN ('node_action', 'notification_node_action', 'batch_node_action')),
+    idempotency_key text NOT NULL CHECK ((idempotency_key COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
+    project_config_revision bigint NOT NULL CHECK (project_config_revision > 0),
+    member_fence bytea NOT NULL CHECK (octet_length(member_fence) = 32),
+    item_count integer NOT NULL CHECK (item_count BETWEEN 1 AND 50),
+    accepted_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (expires_at > accepted_at),
+    state text NOT NULL DEFAULT 'pending'
+        CHECK (state IN ('pending', 'applied', 'revoked', 'expired', 'blocked')),
+    next_attempt_at timestamptz,
+    finished_at timestamptz,
+    failures integer NOT NULL DEFAULT 0 CHECK (failures BETWEEN 0 AND 10),
+    diagnostic_code text,
+    PRIMARY KEY (tenant_id, project_id, id),
+    UNIQUE (tenant_id, project_id, actor_member_id, operation, idempotency_key),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE CASCADE,
+    CHECK (operation = 'batch_node_action' OR item_count = 1),
+    CHECK ((state = 'pending') = (next_attempt_at IS NOT NULL)),
+    CHECK ((state = 'pending') = (finished_at IS NULL)),
+    CHECK (next_attempt_at IS NULL OR next_attempt_at <= expires_at)
+);
+
+CREATE INDEX record_node_intents_due ON record_node_intents
+    (next_attempt_at, tenant_id, project_id, id) WHERE state = 'pending';
+
+CREATE TABLE record_node_intent_items (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    intent_id uuid NOT NULL,
+    record_id uuid NOT NULL,
+    node_id text NOT NULL CHECK ((node_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
+    attempt integer NOT NULL CHECK (attempt > 0),
+    authorization_fence bytea NOT NULL CHECK (octet_length(authorization_fence) = 32),
+    input jsonb NOT NULL CHECK (jsonb_typeof(input) = 'object'),
+    PRIMARY KEY (tenant_id, project_id, intent_id, record_id),
+    FOREIGN KEY (tenant_id, project_id, intent_id)
+        REFERENCES record_node_intents(tenant_id, project_id, id) ON DELETE CASCADE,
+    CHECK (input->>'attempt' IS NOT DISTINCT FROM attempt::text),
+    CHECK ((input->>'action') IS NOT NULL AND input->>'action' IN ('confirm', 'return', 'override_confirm'))
+);
+
+CREATE INDEX record_node_intent_items_attempt ON record_node_intent_items
+    (tenant_id, project_id, record_id, node_id, attempt, intent_id);
+
+-- A removed/regranted project membership and a suspended/reactivated identity
+-- are new authority, even when the current role or active status looks equal.
+ALTER TABLE users ADD COLUMN node_intent_grant_stamp uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE tenant_members ADD COLUMN node_intent_grant_stamp uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE project_members ADD COLUMN node_intent_grant_stamp uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE space_members ADD COLUMN node_intent_grant_stamp uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE records ADD COLUMN node_intent_grant_stamp uuid NOT NULL DEFAULT gen_random_uuid();
+
+CREATE FUNCTION rotate_node_intent_grant_stamp() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.node_intent_grant_stamp := gen_random_uuid();
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER users_rotate_node_intent_grant BEFORE UPDATE OF status ON users
+    FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+CREATE TRIGGER tenant_members_rotate_node_intent_grant BEFORE UPDATE OF disabled_at, left_at, user_id ON tenant_members
+    FOR EACH ROW WHEN ((OLD.disabled_at, OLD.left_at, OLD.user_id) IS DISTINCT FROM (NEW.disabled_at, NEW.left_at, NEW.user_id))
+    EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+CREATE TRIGGER project_members_rotate_node_intent_grant BEFORE UPDATE OF role ON project_members
+    FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role) EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+
+CREATE TRIGGER space_members_rotate_node_intent_grant BEFORE UPDATE OF role ON space_members
+    FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role) EXECUTE FUNCTION rotate_node_intent_grant_stamp();
+CREATE TRIGGER records_rotate_node_intent_grant BEFORE UPDATE OF business_line_id, business_line_space_id, created_by_member_id ON records
+    FOR EACH ROW WHEN ((OLD.business_line_id, OLD.business_line_space_id, OLD.created_by_member_id)
+        IS DISTINCT FROM (NEW.business_line_id, NEW.business_line_space_id, NEW.created_by_member_id))
+    EXECUTE FUNCTION rotate_node_intent_grant_stamp();

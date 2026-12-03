@@ -116,7 +116,7 @@ func TestPanoramaPlanningTeamsOnPostgres(t *testing.T) {
 	createRecord(external, "团队范围外的任务", 800)
 	createRecord(projectOnly, "未取得所在空间访问权的任务", 900)
 	nodeEstimate := 120
-	_, err = repo.UpdateRecordPlan(ctx, admin, local.ID, parent.ID, store.UpdateRecordPlanInput{RecordRevision: parent.Revision,
+	_, err = repo.UpdateRecordPlan(ctx, admin, local.ID, parent.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, local.ID, parent.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, local.ID, parent.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
 			Schedule: store.Schedule{StartDate: workDate, DueDate: workDate, EstimateMinutes: &nodeEstimate}}}},
 	})

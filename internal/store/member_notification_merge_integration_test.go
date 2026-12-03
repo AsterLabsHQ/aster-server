@@ -140,7 +140,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	assignNode := func(node string, revision int64, members ...string) store.RecordNodeFlow {
 		t.Helper()
 		result, err := repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, node, store.SetRecordNodeAssigneesInput{
-			Revision: revision, MemberIDs: members,
+			Revision: nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, node, ""), MemberIDs: members,
 		})
 		must(t, err)
 		return result
@@ -164,8 +164,8 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 		t.Fatalf("node header lost its identity or seed on merge: id=%s count=%d", reusedID, mergedCount)
 	}
 	intake := requireNodeState(t, flow, "intake", "active")
-	flow, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake", store.RecordNodeActionInput{
-		Revision: flow.Revision, Attempt: intake.Attempt, Action: "confirm",
+	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake", store.RecordNodeActionInput{
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: intake.Attempt, Action: "confirm",
 	})
 	must(t, err)
 	assignNode("review", flow.Revision, owner.MemberID)

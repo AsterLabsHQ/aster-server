@@ -25,7 +25,7 @@ type batchNodeActionHTTPTestStore struct {
 	apply   int
 }
 
-func (s *batchNodeActionHTTPTestStore) PreviewRecordBatchNodeAction(_ context.Context, actor store.Principal, projectID string,
+func (s *batchNodeActionHTTPTestStore) PreviewRecordNodeIntentBatch(_ context.Context, actor store.Principal, projectID string,
 	input store.RecordBatchNodeActionInput,
 ) (store.RecordBatchUpdatePreview, error) {
 	s.actor, s.project, s.input = actor, projectID, input
@@ -34,18 +34,18 @@ func (s *batchNodeActionHTTPTestStore) PreviewRecordBatchNodeAction(_ context.Co
 		Items: []store.RecordBatchUpdatePreviewItem{{ID: "issue", Allowed: true}, {ID: "task", Allowed: true}}}, nil
 }
 
-func (s *batchNodeActionHTTPTestStore) ApplyRecordBatchNodeAction(_ context.Context, actor store.Principal, projectID string,
+func (s *batchNodeActionHTTPTestStore) EnqueueRecordNodeIntentBatch(_ context.Context, actor store.Principal, projectID string,
 	input store.RecordBatchNodeActionInput,
-) (store.RecordBatchUpdateResult, error) {
+) (store.RecordNodeIntentReceipt, error) {
 	s.actor, s.project, s.input = actor, projectID, input
 	s.apply++
-	return store.RecordBatchUpdateResult{ConfigRevision: 2, Items: []store.RecordBatchUpdateItem{{ID: "issue", Revision: 4}, {ID: "task", Revision: 8}}}, nil
+	return fixtureNodeIntentReceipt(), nil
 }
 
 func TestBatchNodeActionMemberRoutes(t *testing.T) {
 	data := &batchNodeActionHTTPTestStore{}
 	server := testServer(t, data)
-	const body = `{"expectedConfigRevision":2,"items":[{"id":"issue","nodeId":"verify","revision":3,"attempt":2,"action":"confirm","values":{"answer":"private answer","amount":9007199254740993,"optional":null}},{"id":"task","nodeId":"review","revision":7,"attempt":1,"action":"return","targetNodeId":"prepare","reason":"private return reason"}]`
+	const body = `{"expectedConfigRevision":2,"items":[{"id":"issue","nodeId":"verify","revision":"3333333333333333333333333333333333333333333333333333333333333333","attempt":2,"action":"confirm","values":{"answer":"private answer","amount":9007199254740993,"optional":null}},{"id":"task","nodeId":"review","revision":"7777777777777777777777777777777777777777777777777777777777777777","attempt":1,"action":"return","targetNodeId":"prepare","reason":"private return reason"}]`
 	preview := body + `}`
 	apply := body + `,"previewHash":"` + batchTransitionHash + `"}`
 	verify := func(path, token, body string, status int, code string, keys ...string) string {
@@ -66,15 +66,16 @@ func TestBatchNodeActionMemberRoutes(t *testing.T) {
 	items := data.input.Items
 	if data.preview != 1 || data.project != "project" || data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.actor.RequestID == "" ||
 		data.input.ExpectedConfigRevision != 2 || !strings.Contains(result, batchTransitionHash) || strings.Contains(result, "private") || len(items) != 2 ||
-		items[0].ID != "issue" || items[0].NodeID != "verify" || items[0].Revision != 3 || items[0].Attempt != 2 || items[0].Action != "confirm" ||
+		items[0].ID != "issue" || items[0].NodeID != "verify" || items[0].Revision != "3333333333333333333333333333333333333333333333333333333333333333" || items[0].Attempt != 2 || items[0].Action != "confirm" ||
 		string(items[0].Values["amount"]) != "9007199254740993" || string(items[0].Values["optional"]) != "null" ||
-		items[1].ID != "task" || items[1].NodeID != "review" || items[1].Revision != 7 || items[1].Attempt != 1 ||
+		items[1].ID != "task" || items[1].NodeID != "review" || items[1].Revision != "7777777777777777777777777777777777777777777777777777777777777777" || items[1].Attempt != 1 ||
 		items[1].Action != "return" || items[1].TargetNodeID != "prepare" || items[1].Reason != "private return reason" {
 		t.Fatalf("preview lost its typed commands or exposed private input: actor=%+v input=%+v body=%s", data.actor, data.input, result)
 	}
-	result = verify(batchNodeApplyPath, testToken, apply, http.StatusOK, "", "nodes.once")
+	result = verify(batchNodeApplyPath, testToken, apply, http.StatusAccepted, "", "nodes.once")
 	if data.apply != 1 || data.input.PreviewHash != batchTransitionHash || data.input.IdempotencyKey != "nodes.once" ||
-		!strings.Contains(result, `"revision":8`) || strings.Contains(result, "private") {
+		!strings.Contains(result, `"acceptedAt"`) || !strings.Contains(result, `"expiresAt"`) ||
+		strings.Contains(result, `"state"`) || strings.Contains(result, `"items"`) || strings.Contains(result, "private") {
 		t.Fatalf("apply lost its validation data or exposed private input: input=%+v body=%s", data.input, result)
 	}
 }
@@ -90,7 +91,7 @@ func TestBatchNodeActionRejectsInvalidRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const item = `{"id":"a","nodeId":"check","revision":1,"attempt":1,"action":"confirm"`
+	const item = `{"id":"a","nodeId":"check","revision":"1111111111111111111111111111111111111111111111111111111111111111","attempt":1,"action":"confirm"`
 	body := func(items, extra string) string {
 		return `{"expectedConfigRevision":2,"items":[` + items + `]` + extra + `}`
 	}
@@ -106,6 +107,7 @@ func TestBatchNodeActionRejectsInvalidRequests(t *testing.T) {
 		{"duplicate form key", batchNodePreviewPath, body(item+`,"values":{"answer":null,"answer":"x"}}`, ""), "invalid_json", 400, nil},
 		{"null form", batchNodePreviewPath, body(item+`,"values":null}`, ""), "invalid_json", 400, nil},
 		{"too many form fields", batchNodePreviewPath, body(item+`,"values":`+string(large)+`}`, ""), "invalid_fields", 400, nil},
+		{"numeric revision", batchNodePreviewPath, body(strings.Replace(item, `"1111111111111111111111111111111111111111111111111111111111111111"`, "1", 1)+`}`, ""), "invalid_json", 400, nil},
 		{"invalid attempt", batchNodePreviewPath, body(strings.Replace(item, `"attempt":1`, `"attempt":0`, 1)+`}`, ""), "invalid_node_action", 400, nil},
 		{"missing node", batchNodePreviewPath, body(strings.Replace(item, `"nodeId":"check",`, "", 1)+`}`, ""), "invalid_record_batch_node_action", 400, nil},
 		{"confirm omits return target", batchNodePreviewPath, body(item+`,"targetNodeId":""}`, ""), "invalid_json", 400, nil},

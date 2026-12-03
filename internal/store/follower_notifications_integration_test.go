@@ -204,7 +204,7 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		t.Fatalf("role unrelated to node assignments produced notice: %+v", notices)
 	}
 	flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake",
-		store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"})
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	for _, candidate := range []struct {
 		member store.Principal
@@ -217,14 +217,14 @@ func TestFollowerNotificationNodeEventsRespectRestrictionOnPostgres(t *testing.T
 		}
 	}
 	flow, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, "review", store.SetRecordNodeAssigneesInput{
-		Revision: flow.Revision, MemberIDs: []string{reviewer.MemberID},
+		Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "review", ""), MemberIDs: []string{reviewer.MemberID},
 	})
 	must(t, err)
 	if notices := counts(viewer, "work_item.node_assignees_changed"); len(notices) != 1 {
 		t.Fatalf("manual node assignment did not notify: %+v", notices)
 	}
 	flow, err = repo.ActOnRecordNode(ctx, reviewer, project.ID, item.ID, "review",
-		store.RecordNodeActionInput{Revision: flow.Revision, Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "返工"})
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, reviewer, project.ID, item.ID, "review"), Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "返工"})
 	must(t, err)
 	if notices := counts(viewer, "work_item.node_returned"); len(notices) != 1 || notices[0].Content.Link.NodeID != "review" ||
 		notices[0].Content.Link.NodeAttempt != 1 {
@@ -266,10 +266,10 @@ func TestFollowerNotificationRoleScopeUsesPriorAudienceOnPostgres(t *testing.T) 
 	}, "")
 	must(t, err)
 	flow, err := repo.ActOnRecordNode(ctx, owner, project.ID, item.ID, "intake",
-		store.RecordNodeActionInput{Revision: item.Revision, Attempt: 1, Action: "confirm"})
+		store.RecordNodeActionInput{Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
 	must(t, err)
 	flow, err = repo.SetRecordNodeAssignees(ctx, owner, project.ID, item.ID, "review",
-		store.SetRecordNodeAssigneesInput{Revision: flow.Revision, MemberIDs: []string{removed.MemberID}})
+		store.SetRecordNodeAssigneesInput{Revision: nodeAssigneeFixtureRevision(t, repo, owner, project.ID, item.ID, "review", ""), MemberIDs: []string{removed.MemberID}})
 	must(t, err)
 	if !slices.ContainsFunc(flow.Nodes, func(node store.RecordNode) bool {
 		return node.NodeID == "review" && slices.Equal(node.AssigneeIDs, []string{removed.MemberID})

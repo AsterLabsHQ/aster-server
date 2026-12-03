@@ -57,8 +57,8 @@ func FormatWriteBenchMarkdown(r WriteBenchReport) string {
 		fmt.Fprintf(&sb, "| `event_outbox` 新增数 | %d |\n", rec.OutboxEventsDelta)
 		fmt.Fprintf(&sb, "| 评论 @提及通知 预期 / 实增 | %d / %d |\n", rec.MentionNotificationsExpected, rec.MentionNotificationsDelta)
 		fmt.Fprintf(&sb, "| 自动化执行新增数 / 自动化通知新增数 | %d / %d |\n", rec.AutomationRunsDelta, rec.AutomationNotificationsDelta)
-		fmt.Fprintf(&sb, "| 压测后积压：自动化发件箱 / 渠道投递 / Webhook 投递 | %d / %d / %d |\n",
-			rec.PendingAutomationOutbox, rec.PendingChannelDeliveries, rec.PendingWebhookDeliveries)
+		fmt.Fprintf(&sb, "| 压测后积压：自动化发件箱 / 渠道投递 / Webhook 投递 / 节点提交 | %d / %d / %d / %d |\n",
+			rec.PendingAutomationOutbox, rec.PendingChannelDeliveries, rec.PendingWebhookDeliveries, rec.PendingNodeIntents)
 		fmt.Fprintf(&sb, "| 后台队列排空耗时 | %.2fs |\n", rec.DrainDurationSeconds)
 		fmt.Fprintf(&sb, "| 对账结果 | `%v` |\n\n", rec.Reconciled)
 		if len(rec.Notes) > 0 {

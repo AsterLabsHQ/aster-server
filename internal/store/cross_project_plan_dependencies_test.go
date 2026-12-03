@@ -17,7 +17,7 @@ func TestParseCrossProjectPlanDependencyInput(t *testing.T) {
 		ActivityID: (planActivityEndpoint{recordID: predecessorRoot, nodeID: "review"}).id(),
 	}
 	valid := UpdateCrossProjectPlanDependencyInput{
-		TargetID: recordPlanRowID(targetTask), Predecessor: predecessor, Revision: 1, Kind: taskDependencyFinishToStart,
+		TargetID: recordPlanRowID(targetTask), Predecessor: predecessor, Revision: "1111111111111111111111111111111111111111111111111111111111111111", Kind: taskDependencyFinishToStart,
 	}
 	for _, test := range []struct {
 		name   string
@@ -57,7 +57,7 @@ func TestParseCrossProjectPlanDependencyInput(t *testing.T) {
 			input.Remove = true
 		}},
 		{name: "missing revision", code: "invalid_revision", change: func(input *UpdateCrossProjectPlanDependencyInput) {
-			input.Revision = 0
+			input.Revision = ""
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

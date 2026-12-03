@@ -58,7 +58,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	saveDue := func(due string) {
 		t.Helper()
 		plan := read()
-		settings := plan.Settings
+		settings := plan.Settings.RecordPlanSettings
 		found := false
 		validationFound := false
 		for index, row := range settings.NodeSchedules {
@@ -74,7 +74,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		if !validationFound {
 			settings.NodeSchedules = append(settings.NodeSchedules, store.RecordPlanNodeSchedule{NodeID: "validation", Schedule: store.Schedule{DueDate: "2026-12-15"}})
 		}
-		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: plan.RecordRevision, RecordPlanSettings: settings})
+		_, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{RecordRevision: plan.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(plan), RecordPlanSettings: settings})
 		must(t, err)
 	}
 	saveDue("2026-12-11")
@@ -90,7 +90,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		{SourceRowID: nodeID("prepare"), SourceDate: "finish", TargetRowID: taskID(boundary), TargetDate: "start"},
 	}
 	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-		RecordRevision: before.RecordRevision, Revision: before.Settings.Revision, Rules: &rules,
+		RecordRevision: before.WorkItemRevision, Revision: planSettingsRevisionValueFixture(before), Rules: &rules,
 	})
 	must(t, err)
 	input := store.RecordPlanScheduleInput{MilestoneNodeID: "review",
@@ -125,7 +125,7 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	}
 	before = read()
 	denied, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if len(denied.Items) != 0 || denied.PreviewHash != "" {
 		t.Fatalf("restricted predecessor leaked a preview: %+v", denied)
 	}
@@ -145,10 +145,10 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	assertDates(lockedPreview, taskID(downstream), "after", "2026-12-15", "2026-12-15", true)
 	bind := func(task store.Record, nodeID string) {
 		t.Helper()
-		current, err := repo.Record(ctx, admin, project.ID, task.ID)
+		binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, task.ID)
 		must(t, err)
 		_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, task.ID, store.SetRecordTaskNodeInput{
-			RecordRevision: read().RecordRevision, TaskRevision: current.Revision, NodeID: nodeID,
+			BindingRevision: binding.BindingRevision, NodeID: nodeID,
 		})
 		must(t, err)
 	}
@@ -208,6 +208,9 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 	}
+	must(t, repo.GrantTenantAdmin(ctx, admin.TenantID, editor.MemberID))
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "admin")
+	must(t, err)
 	assignPrepare(editor.MemberID)
 	editorProposal, err := repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
 	must(t, err)
@@ -216,13 +219,14 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	if editorResult.ApplicationID == "" {
-		t.Fatal("the editor's joint schedule did not produce an undo receipt")
+		t.Fatal("the authorized member's joint schedule did not produce an undo receipt")
 	}
-	assignPrepare(admin.MemberID)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "editor")
+	must(t, err)
 	beforeRevokedUndo := read()
 	_, err = repo.UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, editorResult.ApplicationID)
-	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_application")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	if !reflect.DeepEqual(read(), beforeRevokedUndo) {
-		t.Fatal("undo succeeded after access to an affected restricted node was revoked")
+		t.Fatal("undo succeeded after direct project administration was revoked")
 	}
 }

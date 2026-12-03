@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +22,9 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	space, err := repo.CreateSpace(ctx, admin, "个人排期空间")
 	must(t, err)
 	config := nodeFlowConfiguration()
+	config.Fields = append(config.Fields, store.ProjectField{ID: "private-note", Key: "private-note", Name: "仅验证人可见", Kind: "text"})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings,
+		store.ProjectFieldBinding{FieldID: "private-note", ReadRoleIDs: []string{"qa"}, WriteRoleIDs: []string{"qa"}})
 	config.Roles[0].Multiple = true
 	config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = store.NodeScheduleModePerPerson
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
@@ -63,7 +68,10 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		return updated
 	}
 	initial := read(first)
-	if initial.Mode != store.NodeScheduleModePerPerson || initial.ConfiguredMode != initial.Mode || initial.Revision != 0 ||
+	initialSecond := read(second)
+	if initial.Mode != store.NodeScheduleModePerPerson || initial.ConfiguredMode != initial.Mode ||
+		!initial.RecordRevision.Valid() || !initial.Revision.Valid() ||
+		initial.RecordRevision == initialSecond.RecordRevision || initial.Revision == initialSecond.Revision ||
 		!initial.CanEditOwn || !initial.CanChangeMode || initial.Summary != nil || initial.OwnSchedule != nil {
 		t.Fatalf("pinned planning defaults are incorrect: %+v", initial)
 	}
@@ -83,28 +91,56 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		!requireNodeState(t, otherFlow, "intake", "active").CanReadPersonalPlan {
 		t.Fatal("node-flow planning capability did not match the current read boundary")
 	}
+	hidden, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+		Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"hidden correction"`)},
+	})
+	must(t, err)
+	firstRecord, err := repo.Record(ctx, first, project.ID, item.ID)
+	must(t, err)
+	if _, visible := firstRecord.Values["private-note"]; visible || hidden.Revision == item.Revision ||
+		string(hidden.Values["private-note"]) != `"hidden correction"` || !reflect.DeepEqual(read(first), initial) {
+		t.Fatal("editing a hidden field changed the personal plan or either of its public revisions")
+	}
 	minutesA, minutesB := 60, 125
-	scheduleA := &store.Schedule{StartDate: "2026-11-25", EstimateMinutes: &minutesA}
-	scheduleB := &store.Schedule{DueDate: "2026-11-23", EstimateMinutes: &minutesB}
+	scheduleA := &store.Schedule{StartDate: "2026-11-23", DueDate: "2026-11-25", EstimateMinutes: &minutesA}
+	scheduleB := &store.Schedule{DueDate: "2026-11-24", EstimateMinutes: &minutesB}
 	_, err = write(other, initial, scheduleA)
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
 	_, err = write(first, initial, &store.Schedule{})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_node_personal_plan")
 	one, err := write(first, initial, scheduleA)
 	must(t, err)
-	if one.RecordRevision != initial.RecordRevision || one.Revision != 1 || one.ContributorCount != 1 ||
+	if one.RecordRevision != initial.RecordRevision || one.Revision == initial.Revision || one.ContributorCount != 1 ||
 		one.OwnSchedule == nil || *one.OwnSchedule.EstimateMinutes != minutesA || read(second).OwnSchedule != nil {
 		t.Fatalf("first schedule changed the wrong revision or exposed the wrong slot: %+v", one)
 	}
 	_, err = write(second, initial, scheduleB)
+	requireDomainError(t, err, http.StatusConflict, "stale_revision")
+	_, err = write(second, initialSecond, scheduleB)
 	requireDomainError(t, err, http.StatusConflict, "stale_node_personal_plan_revision")
-	two, err := write(second, one, scheduleB)
+	two, err := write(second, read(second), scheduleB)
 	must(t, err)
 	if two.Summary == nil || two.Summary.StartDate != "2026-11-23" || two.Summary.DueDate != "2026-11-25" ||
 		*two.Summary.EstimateMinutes != 185 || two.ContributorCount != 2 || *two.OwnSchedule.EstimateMinutes != minutesB ||
 		read(admin).OwnSchedule != nil || *read(first).OwnSchedule.EstimateMinutes != minutesA {
 		t.Fatalf("combined projection is incorrect: %+v", two)
 	}
+	beforePrivateSchedule := read(first)
+	shifted, err := write(second, two, &store.Schedule{StartDate: "2026-11-24", DueDate: "2026-11-25", EstimateMinutes: &minutesB})
+	must(t, err)
+	if shifted.Revision == two.Revision || !reflect.DeepEqual(shifted.Summary, two.Summary) ||
+		!reflect.DeepEqual(read(first), beforePrivateSchedule) {
+		t.Fatal("a different owner's private dates changed a caller's visible projection or CAS")
+	}
+	scheduleA.StartDate = "2026-11-22"
+	afterWidening, err := write(first, beforePrivateSchedule, scheduleA)
+	must(t, err)
+	if afterWidening.Summary == nil || afterWidening.Summary.StartDate != scheduleA.StartDate ||
+		afterWidening.Revision == beforePrivateSchedule.Revision {
+		t.Fatalf("widening the aggregate did not change the visible plan: %+v", afterWidening)
+	}
+	_, err = write(second, shifted, scheduleB)
+	requireDomainError(t, err, http.StatusConflict, "stale_node_personal_plan_revision")
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	credential := installLinkTestApplication(t, repo, admin, project, "个人排期集成", "editor", scopes)
 	application := issueEventTestPrincipal(t, repo, credential, scopes)
@@ -112,16 +148,16 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	if app.ContributorCount != 2 || app.OwnSchedule != nil || app.CanEditOwn || app.CanChangeMode {
 		t.Fatalf("application read returned invalid scope: %+v", app)
 	}
-	_, err = write(application, two, scheduleB)
+	_, err = write(application, app, scheduleB)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.GetRecordNodePersonalPlan(ctx, application, project.ID, item.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "node_personal_plan_not_found")
-	legacy, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{RecordRevision: two.RecordRevision,
+	legacy, err := repo.UpdateRecordPlan(ctx, admin, project.ID, item.ID, store.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, item.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, item.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake",
 			Schedule: store.Schedule{StartDate: "2026-12-05"}}}},
 	})
 	must(t, err)
-	if legacy.Revision != 1 || read(first).Revision != two.Revision || read(first).ContributorCount != 2 {
+	if legacy.Revision != 1 || !reflect.DeepEqual(read(first), afterWidening) {
 		t.Fatal("the ordinary plan save changed the personal schedule ledger")
 	}
 	manualOff := setMode(admin, read(admin), store.NodeScheduleModeNodeTotal)
@@ -129,7 +165,8 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		t.Fatalf("node-total mode mixed individual schedules into the ordinary plan: %+v", manualOff)
 	}
 	manualOn := setMode(first, read(first), store.NodeScheduleModePerPerson)
-	if manualOn.OwnSchedule == nil || *manualOn.OwnSchedule.EstimateMinutes != minutesA || manualOn.ContributorCount != 2 {
+	if manualOn.OwnSchedule == nil || *manualOn.OwnSchedule.EstimateMinutes != minutesA || manualOn.ContributorCount != 2 ||
+		manualOn.Revision == afterWidening.Revision {
 		t.Fatalf("switching mode lost the retained personal schedules: %+v", manualOn)
 	}
 	unchanged, err := write(first, manualOn, scheduleA)
@@ -137,7 +174,10 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	if unchanged.Revision != manualOn.Revision {
 		t.Fatal("saving identical data advanced the personal plan revision")
 	}
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: manualOn.RecordRevision,
+	secondBeforeRoleChange := read(second)
+	currentRecord, err := repo.Record(ctx, admin, project.ID, item.ID)
+	must(t, err)
+	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: currentRecord.Revision,
 		RoleAssignments: map[string][]string{"lead": {second.MemberID}, "developer": {first.MemberID}},
 	})
 	must(t, err)
@@ -145,7 +185,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		removed.Summary == nil || *removed.Summary.EstimateMinutes != minutesB {
 		t.Fatalf("removed owner still affects current projection: %+v", removed)
 	}
-	_, err = write(second, manualOn, nil)
+	_, err = write(second, secondBeforeRoleChange, nil)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: updated.Revision,
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}},
@@ -156,21 +196,24 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	cleared, err := write(second, read(second), nil)
 	must(t, err)
-	if cleared.OwnSchedule != nil || cleared.ContributorCount != 1 || cleared.Summary.DueDate != "" {
+	if cleared.OwnSchedule != nil || cleared.ContributorCount != 1 || cleared.Summary.DueDate != scheduleA.DueDate {
 		t.Fatalf("explicit clear exposed an older schedule: %+v", cleared)
 	}
 
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
+		beforeMigration := read(first)
+		currentRecord, err := repo.Record(ctx, admin, project.ID, item.ID)
+		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: read(admin).RecordRevision, TargetWorkflowID: workflowID}},
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentRecord.Revision, TargetWorkflowID: workflowID}},
 		}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 		must(t, err)
 		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
 		must(t, err)
-		if migrated := read(first); migrated.Revision != 0 || migrated.ContributorCount != 0 || migrated.OwnSchedule != nil {
+		if migrated := read(first); migrated.Revision == beforeMigration.Revision || migrated.ContributorCount != 0 || migrated.OwnSchedule != nil {
 			t.Fatalf("workflow migration revived a previous node visit: %+v", migrated)
 		}
 	}
@@ -181,10 +224,11 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	must(t, err)
 	failingActor := first
 	failingActor.RequestID = "reject-personal-plan-audit"
-	if _, err := write(failingActor, read(first), scheduleA); err == nil || !strings.Contains(err.Error(), "node_personal_plan_audit_failure_test") {
+	beforeFailure := read(first)
+	if _, err := write(failingActor, beforeFailure, scheduleA); err == nil || !strings.Contains(err.Error(), "node_personal_plan_audit_failure_test") {
 		t.Fatalf("expected the audit constraint to fail the write: %v", err)
 	}
-	if after := read(first); after.Revision != 0 || after.Summary != nil {
+	if after := read(first); !reflect.DeepEqual(after, beforeFailure) || after.Summary != nil {
 		t.Fatalf("failed event left an unreported plan: %+v", after)
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT node_personal_plan_audit_failure_test`)
@@ -218,11 +262,17 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		(SELECT count(*) FROM record_node_personal_plan_revisions WHERE (tenant_id,project_id,record_id)=($1,$2,$3)),
 		(SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,resource_id)=($1,$2,$3::uuid::text)
 			AND event_type='work_item.node_personal_plan_updated'
+			AND to_jsonb(resource_revision)=details->'personalPlanRevision'
+			AND EXISTS (SELECT 1 FROM record_node_personal_plan_revisions p
+				WHERE (p.tenant_id,p.project_id,p.record_id) = ($1,$2,$3)
+				AND p.revision=resource_revision AND to_jsonb(p.record_revision)=details->'recordRevision')
 			AND details - ARRAY['nodeId','personalPlanRevision','recordRevision'] = '{}'::jsonb),
 		(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)
-			AND event_type='work_item.node_personal_plan_updated' AND NOT customer_visible AND customer_payload IS NULL)`,
+			AND event_type='work_item.node_personal_plan_updated' AND NOT customer_visible AND customer_payload IS NULL
+			AND payload#>'{resource,revision}' = payload#>'{data,personalPlanRevision}'
+			AND jsonb_typeof(payload#>'{data,recordRevision}') = 'number')`,
 		admin.TenantID, project.ID, item.ID).Scan(&ledger, &audited, &internal))
-	if ledger != 5 || audited != ledger || internal != ledger {
+	if ledger != 7 || audited != ledger || internal != ledger {
 		t.Fatalf("personal schedule history or internal audit was lost or leaked: ledger=%d audits=%d events=%d", ledger, audited, internal)
 	}
 }

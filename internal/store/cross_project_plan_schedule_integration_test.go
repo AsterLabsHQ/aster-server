@@ -45,7 +45,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	sourceTask := peer(source, upstream)
 	linked := true
 	edit := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: build, Revision: downstream.Revision, Predecessor: sourceTask, Kind: "finish_to_start",
+		TargetID: build, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, build), Predecessor: sourceTask, Kind: "finish_to_start",
 	}
 	updateEdge := func(input store.UpdateCrossProjectPlanDependencyInput) store.RecordPlanActivityDependencyResult {
 		t.Helper()
@@ -57,7 +57,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	localInput := store.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"}
 	local, err := repo.PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
 	must(t, err)
-	edit.Revision, edit.ScheduleLinked = changed.Revision, &linked
+	edit.Revision, edit.ScheduleLinked = changed.ActivityRevision, &linked
 	changed = updateEdge(edit)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, target.ID, downstream.ID, localInput)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
@@ -131,15 +131,11 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, app, input)
-	requireStatus(t, err, http.StatusNotFound)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.SetApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID, "editor")
 	must(t, err)
-	appPreview := preview(app, input)
 	_, err = apply(app, input, forward.PreviewHash)
-	requireDomainError(t, err, http.StatusConflict, "stale_cross_project_plan_schedule_preview")
-	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, target.ID))
-	_, err = apply(app, input, appPreview.PreviewHash)
-	requireStatus(t, err, http.StatusNotFound)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	// The ordered last project fails after the earlier project's writes.
 	lastProject := max(source.ID, target.ID)
@@ -200,10 +196,8 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 	assertSchedule(afterCalendarChange, target.ID, build, "2026-12-10")
 
-	targetRecord, err := repo.Record(ctx, admin, target.ID, downstream.ID)
-	must(t, err)
 	updateEdge(store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: build, Revision: targetRecord.Revision, Predecessor: peer(third, another), Kind: "finish_to_start", ScheduleLinked: &linked,
+		TargetID: build, Revision: planActivityRevisionFixture(t, repo, admin, target.ID, downstream.ID, build), Predecessor: peer(third, another), Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
 	_, err = repo.PreviewCrossProjectPlanSchedule(ctx, admin, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
@@ -222,13 +216,13 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: sibling.Revision, Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
+		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+sibling.ID), Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	external := create(source, "date-task", "另一个跨项目输入")
 	branchBuild := "node:" + branch.ID + ":build"
 	_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, third.ID, branch.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: branchBuild, Revision: branch.Revision, Predecessor: peer(source, external), Kind: "finish_to_start", ScheduleLinked: &linked,
+		TargetID: branchBuild, Revision: planActivityRevisionFixture(t, repo, admin, third.ID, branch.ID, branchBuild), Predecessor: peer(source, external), Kind: "finish_to_start", ScheduleLinked: &linked,
 	})
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, admin, third.ID, sibling.ID, localInput)
@@ -254,7 +248,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, siblingChild.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: siblingChild.Revision, Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
+		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+siblingChild.ID), Set: []store.TaskDependency{{PredecessorID: branch.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
 	assertDiscoveredSiblingScope := func() {
@@ -280,10 +274,8 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 
 	// A child can be the first native activity reached, with its plan root
 	// only discoverable through a later native dependency in that branch.
-	currentSibling, err := repo.Record(ctx, admin, third.ID, sibling.ID)
-	must(t, err)
 	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, third.ID, parent.ID, sibling.ID, store.UpdateRecordPlanTaskDependenciesInput{
-		Revision: currentSibling.Revision, Remove: []string{branch.ID},
+		Revision: planActivityRevisionFixture(t, repo, admin, third.ID, parent.ID, "record:"+sibling.ID), Remove: []string{branch.ID},
 		Set: []store.TaskDependency{{PredecessorID: siblingChild.ID, Kind: "finish_to_start"}},
 	})
 	must(t, err)

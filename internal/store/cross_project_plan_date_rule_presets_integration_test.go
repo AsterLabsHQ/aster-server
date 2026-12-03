@@ -104,11 +104,11 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	localRef := store.CrossProjectPlanReference{ProjectID: main.ID, RecordID: root.ID}
 	peerRef := store.CrossProjectPlanReference{ProjectID: projectB.ID, RecordID: downstream.ID}
 	input := store.ApplyRecordPlanCrossProjectDateRulePresetsInput{
-		Revision: root.Revision,
+		Revision: planRootRevisionFixture(t, repo, admin, main.ID, root.ID),
 		Plans:    []store.CrossProjectPlanReference{localRef, {ProjectID: projectA.ID, RecordID: upstream.ID}, peerRef},
 		Bindings: []store.RecordPlanCrossProjectDateRulePresetBinding{
-			{CrossProjectPlanEndpoint: a, Key: "upstream", Revision: upstream.Revision},
-			{CrossProjectPlanEndpoint: b, Key: "downstream", Revision: downstream.Revision},
+			{CrossProjectPlanEndpoint: a, Key: "upstream", Revision: planActivityRevisionFixture(t, repo, admin, a.ProjectID, a.RootRecordID, a.ActivityID)},
+			{CrossProjectPlanEndpoint: b, Key: "downstream", Revision: planActivityRevisionFixture(t, repo, admin, b.ProjectID, b.RootRecordID, b.ActivityID)},
 		},
 	}
 	apply := func(actor store.Principal, request store.ApplyRecordPlanCrossProjectDateRulePresetsInput) (store.RecordPlanCrossProjectDateRulePresetsResult, error) {
@@ -132,26 +132,26 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 		[]string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = apply(app, input)
-	requireStatus(t, err, http.StatusNotFound)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 
 	manualOffset := 4
-	manual := store.UpdateCrossProjectPlanDateRuleInput{TargetID: b.ActivityID, Source: ship, Revision: downstream.Revision,
+	manual := store.UpdateCrossProjectPlanDateRuleInput{TargetID: b.ActivityID, Source: ship, Revision: planActivityRevisionFixture(t, repo, admin, b.ProjectID, b.RootRecordID, b.ActivityID),
 		SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &manualOffset, Plans: []store.CrossProjectPlanReference{localRef, peerRef},
 	}
 	changed, err := repo.UpdateCrossProjectPlanDateRule(ctx, admin, b.ProjectID, b.RootRecordID, manual)
 	must(t, err)
 	_, err = apply(operator, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	input.Bindings[1].Revision = changed.Revision
+	input.Bindings[1].Revision = changed.ActivityRevision
 	_, err = apply(operator, input)
 	requireDomainError(t, err, http.StatusConflict, "cross_project_date_rule_preset_conflict")
 	if existing := list(); len(existing) != 1 || existing[0].OffsetWorkdays != manualOffset || readPlan(main, root).RecordRevision != root.Revision {
 		t.Fatalf("preset conflict overwrote the manual rule or partially wrote other rules: %+v", existing)
 	}
-	manual.Revision, manual.Remove, manual.OffsetWorkdays, manual.Plans = changed.Revision, true, nil, nil
+	manual.Revision, manual.Remove, manual.OffsetWorkdays, manual.Plans = changed.ActivityRevision, true, nil, nil
 	removed, err := repo.UpdateCrossProjectPlanDateRule(ctx, admin, b.ProjectID, b.RootRecordID, manual)
 	must(t, err)
-	input.Bindings[1].Revision = removed.Revision
+	input.Bindings[1].Revision = removed.ActivityRevision
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_date_preset_events
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
@@ -169,8 +169,8 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	if applied.ChangedCount != 3 || applied.Revision != root.Revision+1 || len(list()) != 3 || readPlan(projectB, downstream).RecordRevision != removed.Revision+1 {
 		t.Fatalf("expected one revision per changed target and all three rules: %+v", applied)
 	}
-	input.Revision = applied.Revision
-	input.Bindings[1].Revision = removed.Revision + 1
+	input.Revision = applied.WorkItemRevision
+	input.Bindings[1].Revision = planActivityRevisionFixture(t, repo, admin, b.ProjectID, b.RootRecordID, b.ActivityID)
 	retry, err := apply(operator, input)
 	must(t, err)
 	if retry.ChangedCount != 0 || retry.Revision != applied.Revision {
@@ -206,8 +206,8 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	peerB := createRecord(projectB, "peer-task", "独立下游")
 	aRef, bRef := store.CrossProjectPlanReference{ProjectID: projectA.ID, RecordID: peerA.ID}, store.CrossProjectPlanReference{ProjectID: projectB.ID, RecordID: peerB.ID}
 	a, b = peer(projectA, peerA), peer(projectB, peerB)
-	protected, err := repo.UpdateCrossProjectPlanDateRule(ctx, admin, main.ID, nested.ID, store.UpdateCrossProjectPlanDateRuleInput{
-		TargetID: "node:" + nested.ID + ":build", Source: a, Revision: nested.Revision,
+	_, err = repo.UpdateCrossProjectPlanDateRule(ctx, admin, main.ID, nested.ID, store.UpdateCrossProjectPlanDateRuleInput{
+		TargetID: "node:" + nested.ID + ":build", Source: a, Revision: planActivityRevisionFixture(t, repo, admin, main.ID, nested.ID, "node:"+nested.ID+":build"),
 		SourceDate: "finish", TargetDate: "start", OffsetWorkdays: &manualOffset, Plans: []store.CrossProjectPlanReference{seed, aRef},
 	})
 	must(t, err)
@@ -221,11 +221,11 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	_, err = repo.Record(ctx, editor, main.ID, secret.ID)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.ApplyRecordPlanCrossProjectDateRulePresets(ctx, editor, main.ID, nested.ID, store.ApplyRecordPlanCrossProjectDateRulePresetsInput{
-		Revision: protected.Revision, Plans: []store.CrossProjectPlanReference{seed, aRef, bRef},
+		Revision: planRootRevisionFixture(t, repo, editor, main.ID, nested.ID), Plans: []store.CrossProjectPlanReference{seed, aRef, bRef},
 		Bindings: []store.RecordPlanCrossProjectDateRulePresetBinding{
-			{CrossProjectPlanEndpoint: a, Key: "upstream", Revision: peerA.Revision},
-			{CrossProjectPlanEndpoint: b, Key: "downstream", Revision: peerB.Revision},
+			{CrossProjectPlanEndpoint: a, Key: "upstream", Revision: planActivityRevisionFixture(t, repo, editor, a.ProjectID, a.RootRecordID, a.ActivityID)},
+			{CrossProjectPlanEndpoint: b, Key: "downstream", Revision: planActivityRevisionFixture(t, repo, editor, b.ProjectID, b.RootRecordID, b.ActivityID)},
 		},
 	})
-	requireDomainError(t, err, http.StatusNotFound, "cross_project_plan_date_rule_not_found")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 }

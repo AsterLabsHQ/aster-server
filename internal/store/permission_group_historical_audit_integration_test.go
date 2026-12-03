@@ -323,7 +323,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	const answer = `"node-only audit evidence"`
 	_, err = repo.ActOnRecordNode(ctx, owner, project.ID, record.ID, "intake", store.RecordNodeActionInput{
-		Revision: record.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(answer)},
+		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, record.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(answer)},
 	})
 	must(t, err)
 	history, err := repo.RecordHistory(ctx, owner, project.ID, record.ID, store.RecordPageQuery{})

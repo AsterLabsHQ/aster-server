@@ -45,7 +45,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	estimate := 0
 	beforeSchedule := store.Schedule{StartDate: "2026-12-08", DueDate: "2026-12-10", EstimateMinutes: &estimate}
 	settings, err := repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: root.Revision,
+		RecordRevision: planRootRevisionFixture(t, repo, admin, project.ID, root.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, project.ID, root.ID),
 		RecordPlanSettings: store.RecordPlanSettings{NodeSchedules: []store.RecordPlanNodeSchedule{{NodeID: "intake", Schedule: beforeSchedule}},
 			Milestones: []store.RecordPlanMilestone{{ID: "handover", Title: "上线", Date: "2026-12-16"}}},
 	})
@@ -58,18 +58,25 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	}
 	input := store.RecordPlanScheduleInput{ContainNodeID: "intake"}
 	preview := func() (store.RecordPlanSchedulePreview, error) {
-		return repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)
+		return repo.PreviewRecordPlanSchedule(ctx, admin, project.ID, root.ID, input)
 	}
 	apply := func(p store.RecordPlanSchedulePreview) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.ApplyRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: p.PreviewHash})
+		return repo.ApplyRecordPlanSchedule(ctx, admin, project.ID, root.ID, store.ApplyRecordPlanScheduleInput{RecordPlanScheduleInput: input, PreviewHash: p.PreviewHash})
 	}
 	undo := func(receipt string) (store.RecordPlanScheduleApplyResult, error) {
-		return repo.UndoRecordPlanSchedule(ctx, editor, project.ID, root.ID, receipt)
+		return repo.UndoRecordPlanSchedule(ctx, admin, project.ID, root.ID, receipt)
 	}
 	before := readPlan()
 	for _, row := range before.Rows {
-		if row.NodeID == "intake" && !row.CanCoverTaskDates || row.NodeID == "build" && row.CanCoverTaskDates {
-			t.Fatalf("incorrect advisory coverage permission: %+v", row)
+		if row.CanCoverTaskDates {
+			t.Fatalf("editor plan advertised complete scheduling: %+v", row)
+		}
+	}
+	adminPlan, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	must(t, err)
+	for _, row := range adminPlan.Rows {
+		if row.NodeID == "intake" && !row.CanCoverTaskDates {
+			t.Fatalf("authorized plan omitted containment capability: %+v", row)
 		}
 	}
 	proposed, err := preview()
@@ -82,7 +89,7 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatalf("wrong or mutating containment preview: %+v", proposed)
 	}
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "build"})
-	requireStatus(t, err, http.StatusNotFound)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 	applied, err := apply(proposed)
 	must(t, err)
 	if applied.ChangedCount != 1 || applied.PlanRevision != settings.Revision+1 || applied.ApplicationID == "" {
@@ -127,8 +134,10 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	}
 	applied, err = apply(fresh)
 	must(t, err)
+	binding, err := repo.GetRecordTaskNodeBinding(ctx, admin, project.ID, root.ID, partial.ID)
+	must(t, err)
 	_, err = repo.SetRecordTaskNode(ctx, admin, project.ID, root.ID, partial.ID, store.SetRecordTaskNodeInput{
-		RecordRevision: root.Revision, TaskRevision: partial.Revision,
+		BindingRevision: binding.BindingRevision,
 	})
 	must(t, err)
 	_, err = undo(applied.ApplicationID)
@@ -137,18 +146,20 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatal("stale withdrawal wrote to the node")
 	}
 
-	latest := readPlan()
+	latest, err := repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanInput{
-		RecordRevision: latest.RecordRevision,
+		RecordRevision: latest.WorkItemRevision, SettingsRevision: planSettingsRevisionValueFixture(latest),
 		RecordPlanSettings: store.RecordPlanSettings{Revision: latest.Settings.Revision,
 			NodeSchedules: before.Settings.NodeSchedules, Milestones: before.Settings.Milestones},
 	})
 	must(t, err)
-	latest = readPlan()
 	fixed := createTask("locked-task", "已有固定前置日期", "", "2026-12-07", "2026-12-07")
+	latest, err = repo.RecordPlan(ctx, admin, project.ID, root.ID)
+	must(t, err)
 	rules := []store.RecordPlanDateRule{{SourceRowID: "record:" + fixed.ID, SourceDate: "finish", TargetRowID: rowID, TargetDate: "start"}}
 	_, err = repo.UpdateRecordPlanDateRules(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanDateRulesInput{
-		RecordRevision: latest.RecordRevision, Revision: latest.Settings.Revision, Rules: &rules,
+		RecordRevision: latest.WorkItemRevision, Revision: planSettingsRevisionValueFixture(latest), Rules: &rules,
 	})
 	must(t, err)
 	_, err = preview()
@@ -157,6 +168,6 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 		t.Fatal("conflicting coverage changed current dates")
 	}
 	createTask("private-task", "调用者不可见的边界", "intake", "2026-12-01", "2026-12-30")
-	_, err = preview()
-	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
+	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, store.RecordPlanScheduleInput{ContainNodeID: "intake"})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
 }

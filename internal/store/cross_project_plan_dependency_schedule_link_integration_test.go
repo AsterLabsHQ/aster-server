@@ -24,7 +24,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	sourceProject, source := createTask("上游日期")
 	targetProject, target := createTask("下游日期")
 	input := store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "record:" + target.ID, Revision: target.Revision, Kind: "finish_to_start",
+		TargetID: "record:" + target.ID, Revision: planActivityRevisionFixture(t, repo, actor, targetProject, target.ID, "record:"+target.ID), Kind: "finish_to_start",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: sourceProject, RootRecordID: source.ID, ActivityID: "record:" + source.ID},
 	}
 	patch := func(input store.UpdateCrossProjectPlanDependencyInput) (store.RecordPlanActivityDependencyResult, error) {
@@ -61,14 +61,17 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 
 	// A scheduling change does not revalidate the runtime boundary after a predecessor has reopened.
 	link := true
-	input.Revision, input.ScheduleLinked = target.Revision, &link
+	input.Revision, input.ScheduleLinked = added.ActivityRevision, &link
+	_, err = patch(input)
+	requireDomainError(t, err, http.StatusConflict, "stale_revision")
+	input.Revision = planActivityRevisionFixture(t, repo, actor, targetProject, target.ID, input.TargetID)
 	linked, err := patch(input)
 	must(t, err)
 	if linked.Revision != target.Revision+1 {
 		t.Fatalf("expected a new dependency revision, got %d", linked.Revision)
 	}
 	assertLinked(true)
-	input.Revision, input.ScheduleLinked = linked.Revision, nil
+	input.Revision, input.ScheduleLinked = linked.ActivityRevision, nil
 	omitted, err := patch(input)
 	must(t, err)
 	if omitted.Revision != linked.Revision {
@@ -84,7 +87,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 		t.Fatalf("expected a new dependency revision, got %d", unlinked.Revision)
 	}
 	assertLinked(false)
-	input.Revision = unlinked.Revision
+	input.Revision = unlinked.ActivityRevision
 	repeated, err := patch(input)
 	must(t, err)
 	if repeated.Revision != unlinked.Revision {
@@ -96,7 +99,7 @@ func TestCrossProjectPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	_, err = changeStatus(targetProject, target, "in_progress")
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_start")
 
-	input.Remove, input.Kind, input.Revision = true, "", target.Revision
+	input.Remove, input.Kind, input.Revision = true, "", unlinked.ActivityRevision
 	_, err = patch(input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_plan_dependency")
 }

@@ -35,13 +35,13 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	underway, complete := "in_progress", "done"
 	task, err = repo.UpdateRecord(ctx, actor, source.ID, task.ID, store.UpdateRecordInput{Revision: task.Revision, Status: &underway})
 	must(t, err)
-	added, err := repo.UpdateCrossProjectPlanDependency(ctx, actor, target.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
-		TargetID: "node:" + root.ID + ":build", Revision: root.Revision, Kind: "finish_to_start",
+	_, err = repo.UpdateCrossProjectPlanDependency(ctx, actor, target.ID, root.ID, store.UpdateCrossProjectPlanDependencyInput{
+		TargetID: "node:" + root.ID + ":build", Revision: planActivityRevisionFixture(t, repo, actor, target.ID, root.ID, "node:"+root.ID+":build"), Kind: "finish_to_start",
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: task.ID, ActivityID: "record:" + task.ID},
 	})
 	must(t, err)
 	waiting, err := repo.ActOnRecordNode(ctx, actor, target.ID, root.ID, "intake", store.RecordNodeActionInput{
-		Revision: added.Revision, Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
+		Revision: nodeActionFixtureRevision(t, repo, actor, target.ID, root.ID, "intake"), Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("false")},
 	})
 	must(t, err)
 	requireNodeState(t, waiting, "build", "waiting")

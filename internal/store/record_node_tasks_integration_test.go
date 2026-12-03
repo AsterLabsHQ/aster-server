@@ -22,6 +22,8 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	config := nodeFlowConfiguration()
 	config.Workflows[0].NodeFlow.Nodes[1].Restricted = true
+	config.Fields = append(config.Fields, store.ProjectField{ID: "private-note", Key: "private-note", Name: "受限备注", Kind: "text"})
+	config.Types[0].FieldBindings = append(config.Types[0].FieldBindings, store.ProjectFieldBinding{FieldID: "private-note", ReadRoleIDs: []string{"qa"}})
 	alternate := config.Workflows[0]
 	alternate.ID, alternate.Key, alternate.Name = "alternate-flow", "alternate-flow", "替代流程"
 	config.Workflows = append(config.Workflows, alternate)
@@ -54,10 +56,19 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		must(t, err)
 		return out
 	}
-	move := func(actor store.Principal, task store.Record, node string) (store.RecordTaskNodeBinding, error) {
+	get := func(actor store.Principal, taskID string) store.RecordTaskNodeBinding {
 		t.Helper()
-		return repo.SetRecordTaskNode(ctx, actor, project.ID, parent.ID, task.ID,
-			store.SetRecordTaskNodeInput{RecordRevision: parent.Revision, TaskRevision: task.Revision, NodeID: node})
+		binding, err := repo.GetRecordTaskNodeBinding(ctx, actor, project.ID, parent.ID, taskID)
+		must(t, err)
+		if binding.TaskID != taskID || !binding.BindingRevision.Valid() {
+			t.Fatalf("invalid binding precondition: %+v", binding)
+		}
+		return binding
+	}
+	move := func(actor store.Principal, taskID, node string, revision store.RecordTaskNodeBindingRevision) (store.RecordTaskNodeBinding, error) {
+		t.Helper()
+		return repo.SetRecordTaskNode(ctx, actor, project.ID, parent.ID, taskID,
+			store.SetRecordTaskNodeInput{BindingRevision: revision, NodeID: node})
 	}
 	_, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "open-task", Title: "缺失所属工作项", OwnerNodeID: "intake"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_task_owner_node")
@@ -72,9 +83,34 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	task := makeTask(owner, "open-task", "节点里的公开任务", "intake", []string{worker.MemberID})
 	ordinary := makeTask(owner, "open-task", "普通子任务", "", nil)
 	base := read(viewer, "intake")
-	if base.RecordRevision != parent.Revision || base.CanManage || base.Truncated || len(base.Items) != 1 || base.Items[0].ID != task.ID ||
-		!reflect.DeepEqual(base.Items[0].AssigneeIDs, []string{worker.MemberID}) || base.Items[0].CanMove {
+	if base.CanManage || base.Truncated || len(base.Items) != 1 || base.Items[0].ID != task.ID ||
+		!reflect.DeepEqual(base.Items[0].AssigneeIDs, []string{worker.MemberID}) || base.Items[0].CanMove || !base.Items[0].BindingRevision.Valid() {
 		t.Fatalf("visible node tasks projection is incorrect: %+v", base)
+	}
+	if got := get(viewer, task.ID); got.NodeID != "intake" || got.BindingRevision != base.Items[0].BindingRevision {
+		t.Fatalf("list and detail returned different revisions for one binding: %+v", got)
+	}
+	original := get(owner, task.ID)
+	unbound := get(owner, ordinary.ID)
+	if unbound.NodeID != "" || original.BindingRevision == unbound.BindingRevision {
+		t.Fatalf("distinct tasks shared a binding token: %+v and %+v", original, unbound)
+	}
+	_, err = move(owner, ordinary.ID, "intake", original.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
+	_, err = move(worker, task.ID, "verify", original.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
+	hiddenWrite, err := repo.UpdateRecord(ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{
+		Revision: parent.Revision, Values: map[string]json.RawMessage{"private-note": json.RawMessage(`"private mutation"`)},
+	})
+	must(t, err)
+	if hiddenWrite.Revision <= parent.Revision {
+		t.Fatal("fixture did not change the parent row revision")
+	}
+	if got := read(viewer, "intake"); !reflect.DeepEqual(got, base) {
+		t.Fatalf("private parent write changed the node task list: %+v", got)
+	}
+	if got := get(owner, task.ID); got != original {
+		t.Fatalf("private parent write changed the task binding precondition: %+v", got)
 	}
 	private := makeTask(admin, "private-task", "只向任务参与者显示", "intake", nil)
 	if got := read(viewer, "intake"); !reflect.DeepEqual(got, base) {
@@ -85,12 +121,12 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	}
 	state, err := repo.RecordNodeFlow(ctx, worker, project.ID, parent.ID)
 	must(t, err)
-	if node := requireNodeState(t, state, "intake", "active"); node.CanConfirm {
+	if node := requireNodeState(t, state, "intake", "active"); node.CanSubmit || node.SubmissionRevision.Valid() {
 		t.Fatalf("task assignee gained authority to confirm the parent node: %+v", node)
 	}
-	_, err = move(viewer, task, "verify")
+	_, err = move(viewer, task.ID, "verify", base.Items[0].BindingRevision)
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = move(worker, private, "verify")
+	_, err = move(worker, private.ID, "verify", get(admin, private.ID).BindingRevision)
 	requireStatus(t, err, http.StatusNotFound)
 	locked := makeTask(owner, "locked-task", "只有创建者可移动", "intake", nil)
 	page := read(worker, "intake")
@@ -98,28 +134,49 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if len(page.Items) != 2 || lockedIndex < 0 || page.Items[lockedIndex].CanMove {
 		t.Fatalf("task update permission is missing from capability hints: %+v", page)
 	}
-	_, err = move(worker, locked, "verify")
+	_, err = move(worker, locked.ID, "verify", get(worker, locked.ID).BindingRevision)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	bound, err := move(owner, task, "build")
+	bound, err := move(owner, task.ID, "build", original.BindingRevision)
 	must(t, err)
-	if bound.TaskID != task.ID || bound.NodeID != "build" || bound.Revision != task.Revision+1 {
-		t.Fatalf("move did not update the task revision and destination: %+v", bound)
+	if bound.TaskID != task.ID || bound.NodeID != "build" || bound.BindingRevision == original.BindingRevision ||
+		get(owner, task.ID) != bound {
+		t.Fatalf("move did not produce the current scoped revision and destination: %+v", bound)
 	}
-	_, err = move(worker, store.Record{ID: task.ID, Revision: bound.Revision}, "")
+	_, err = repo.GetRecordTaskNodeBinding(ctx, worker, project.ID, parent.ID, task.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
-	_, err = move(owner, task, "")
-	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	task.Revision = bound.Revision
-	detached, err := move(owner, task, "")
+	_, err = move(worker, task.ID, "", original.BindingRevision)
+	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
+	_, err = move(owner, task.ID, "", original.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
+	detached, err := move(owner, task.ID, "", bound.BindingRevision)
 	must(t, err)
+	reattached, err := move(owner, task.ID, "build", detached.BindingRevision)
+	must(t, err)
+	if reattached.BindingRevision == bound.BindingRevision {
+		t.Fatal("re-attaching to the same node reused a previous binding revision")
+	}
+	_, err = move(owner, task.ID, "", bound.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
+	detachedAgain, err := move(owner, task.ID, "", reattached.BindingRevision)
+	must(t, err)
+	if detachedAgain.BindingRevision == detached.BindingRevision {
+		t.Fatal("a subsequent detach reused a previous unbound revision")
+	}
+	_, err = move(owner, task.ID, "", detached.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
+	unchanged, err := move(owner, task.ID, "", detachedAgain.BindingRevision)
+	must(t, err)
+	if unchanged != detachedAgain || get(owner, task.ID) != detachedAgain {
+		t.Fatalf("no-op detach advanced the binding stamp: %+v", unchanged)
+	}
 	same, err := repo.Record(ctx, owner, project.ID, task.ID)
 	must(t, err)
 	raw, err := json.Marshal(same)
 	must(t, err)
 	var recordFields map[string]json.RawMessage
 	must(t, json.Unmarshal(raw, &recordFields))
-	if same.OwnerID != parent.ID || same.Revision != detached.Revision || detached.NodeID != "" || recordFields["ownerNodeId"] != nil {
-		t.Fatalf("detach altered work-item ownership or leaked the node association: %s %+v", raw, detached)
+	if same.OwnerID != parent.ID || same.Revision != task.Revision+4 || detachedAgain.NodeID != "" || recordFields["ownerNodeId"] != nil {
+		t.Fatalf("detach altered work-item ownership or leaked the node association: %s %+v", raw, detachedAgain)
 	}
 
 	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
@@ -131,12 +188,26 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ListRecordNodeTasks(ctx, application, project.ID, parent.ID, "build")
 	requireDomainError(t, err, http.StatusNotFound, "record_node_task_not_found")
-	appBound, err := move(application, ordinary, "intake")
+	appUnbound := get(application, ordinary.ID)
+	readOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsRead})
+	writeOnly := issueEventTestPrincipal(t, repo, credential, []string{store.ApplicationScopeWorkItemsWrite})
+	if got := get(readOnly, ordinary.ID); got != appUnbound {
+		t.Fatalf("the same installation did not retain its binding precondition: %+v", got)
+	}
+	_, err = repo.GetRecordTaskNodeBinding(ctx, writeOnly, project.ID, parent.ID, ordinary.ID)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	for _, restricted := range []store.Principal{readOnly, writeOnly} {
+		_, err = move(restricted, ordinary.ID, "intake", appUnbound.BindingRevision)
+		requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	}
+	appBound, err := move(application, ordinary.ID, "intake", appUnbound.BindingRevision)
 	must(t, err)
-	if appBound.NodeID != "intake" || appBound.Revision != ordinary.Revision+1 {
+	currentTask, err := repo.Record(ctx, owner, project.ID, ordinary.ID)
+	must(t, err)
+	if appBound.NodeID != "intake" || appBound.BindingRevision == appUnbound.BindingRevision || currentTask.Revision != ordinary.Revision+1 {
 		t.Fatalf("authorized application did not attach an ordinary task: %+v", appBound)
 	}
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, ordinary.ID, appBound.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, ordinary.ID, currentTask.Revision, true)
 	must(t, err)
 	if got := read(application, "intake"); !reflect.DeepEqual(got, appPage) {
 		t.Fatalf("archived node task remained visible: %+v", got)
@@ -145,8 +216,10 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	for _, workflowID := range []string{alternate.ID, config.Workflows[0].ID} {
+		currentParent, err := repo.Record(ctx, admin, project.ID, parent.ID)
+		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: read(admin, "intake").RecordRevision, TargetWorkflowID: workflowID}},
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.Revision, TargetWorkflowID: workflowID}},
 		}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 		must(t, err)
@@ -156,13 +229,18 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 			t.Fatalf("workflow migration restored a prior binding: %+v", got)
 		}
 	}
+	if got := get(owner, task.ID); got.NodeID != "" || got.BindingRevision == detachedAgain.BindingRevision {
+		t.Fatalf("returning to the original pinned workflow restored its precondition: %+v", got)
+	}
+	_, err = move(owner, task.ID, "", detachedAgain.BindingRevision)
+	requireDomainError(t, err, http.StatusConflict, "stale_task_node_binding_revision")
 	var internalEvents, publicLeak int
 	must(t, db.QueryRowContext(ctx, `SELECT
 		count(*) FILTER (WHERE event_type='work_item.task_node_changed' AND NOT customer_visible AND customer_payload IS NULL
 			AND payload->'data' ?& ARRAY['ownerId','previousNodeId','nodeId','workflowId','workflowRevision','workflowEpoch']),
 		count(*) FILTER (WHERE customer_payload->'data' ? 'ownerNodeId' OR customer_payload->>'type'='work_item.task_node_changed')
 		FROM event_outbox WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID).Scan(&internalEvents, &publicLeak))
-	if internalEvents != 6 || publicLeak != 0 {
+	if internalEvents != 8 || publicLeak != 0 {
 		t.Fatalf("node attachment audit/projection mismatch: internal=%d publicLeak=%d", internalEvents, publicLeak)
 	}
 }

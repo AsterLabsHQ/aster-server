@@ -21,13 +21,13 @@ const WriteTargetP95Ms = 300.0
 
 // WriteBenchOptions configures `ones bench-write`.
 type WriteBenchOptions struct {
-	Scenarios          []string      // "single_project_50w", "multi_project_200w", or empty for both
-	Duration           time.Duration // default 60s
-	DrainTimeout       time.Duration // default 120s
-	SingleWriters      int           // default 50
-	MultiWriters       int           // default 200
-	MultiProjectCount  int           // default 50
-	GitCommit          string
+	Scenarios         []string      // "single_project_50w", "multi_project_200w", or empty for both
+	Duration          time.Duration // default 60s
+	DrainTimeout      time.Duration // default 120s
+	SingleWriters     int           // default 50
+	MultiWriters      int           // default 200
+	MultiProjectCount int           // default 50
+	GitCommit         string
 }
 
 // OpLatencyStats reports latency percentiles and counts for a single write operation type.
@@ -56,18 +56,19 @@ type LockWaitEntry struct {
 
 // ReconciliationResult verifies zero backlog and zero lost audit/outbox/notification events.
 type ReconciliationResult struct {
-	CommittedWrites              int64 `json:"committedWrites"`
-	AuditEventsDelta             int64 `json:"auditEventsDelta"`
-	OutboxEventsDelta            int64 `json:"outboxEventsDelta"`
-	MentionNotificationsExpected int64 `json:"mentionNotificationsExpected"`
-	MentionNotificationsDelta    int64 `json:"mentionNotificationsDelta"`
-	AutomationRunsDelta          int64 `json:"automationRunsDelta"`
-	AutomationNotificationsDelta int64 `json:"automationNotificationsDelta"`
-	PendingAutomationOutbox      int64 `json:"pendingAutomationOutbox"`
-	PendingChannelDeliveries     int64 `json:"pendingChannelDeliveries"`
-	PendingWebhookDeliveries     int64 `json:"pendingWebhookDeliveries"`
-	DrainDurationSeconds         float64 `json:"drainDurationSeconds"`
-	Reconciled                   bool  `json:"reconciled"`
+	CommittedWrites              int64    `json:"committedWrites"`
+	AuditEventsDelta             int64    `json:"auditEventsDelta"`
+	OutboxEventsDelta            int64    `json:"outboxEventsDelta"`
+	MentionNotificationsExpected int64    `json:"mentionNotificationsExpected"`
+	MentionNotificationsDelta    int64    `json:"mentionNotificationsDelta"`
+	AutomationRunsDelta          int64    `json:"automationRunsDelta"`
+	AutomationNotificationsDelta int64    `json:"automationNotificationsDelta"`
+	PendingAutomationOutbox      int64    `json:"pendingAutomationOutbox"`
+	PendingNodeIntents           int64    `json:"pendingNodeIntents"`
+	PendingChannelDeliveries     int64    `json:"pendingChannelDeliveries"`
+	PendingWebhookDeliveries     int64    `json:"pendingWebhookDeliveries"`
+	DrainDurationSeconds         float64  `json:"drainDurationSeconds"`
+	Reconciled                   bool     `json:"reconciled"`
 	Notes                        []string `json:"notes,omitempty"`
 }
 
@@ -222,10 +223,10 @@ func runWriteBenchOnDB(ctx context.Context, db *sql.DB, opts WriteBenchOptions) 
 	}
 
 	type writeSpec struct {
-		name         string
-		label        string
-		writers      int
-		projectIDs   []string
+		name       string
+		label      string
+		writers    int
+		projectIDs []string
 	}
 	multiN := min(opts.MultiProjectCount, len(manifest.ProjectIDs))
 	allSpecs := []writeSpec{
@@ -279,11 +280,11 @@ func runWriteBenchOnDB(ctx context.Context, db *sql.DB, opts WriteBenchOptions) 
 }
 
 type writeCountersSnapshot struct {
-	auditEvents           int64
-	outboxEvents          int64
-	mentionNotifications  int64
-	automationRuns        int64
-	automationNotifs      int64
+	auditEvents          int64
+	outboxEvents         int64
+	mentionNotifications int64
+	automationRuns       int64
+	automationNotifs     int64
 }
 
 func snapshotWriteCounters(ctx context.Context, db *sql.DB, tenantID string, projectIDs []string) (writeCountersSnapshot, error) {
@@ -311,7 +312,7 @@ func snapshotWriteCounters(ctx context.Context, db *sql.DB, tenantID string, pro
 	return snap, nil
 }
 
-func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, projectIDs []string) (pendingAuto, pendingChan, pendingWebhook int64, err error) {
+func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, projectIDs []string) (pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents int64, err error) {
 	err = db.QueryRowContext(ctx, `
 		SELECT count(*)
 		FROM automation_rules rule
@@ -331,16 +332,21 @@ func countPendingBacklog(ctx context.Context, db *sql.DB, tenantID string, proje
 			AND audit.actor_cross_space_sync_job_id IS NULL`,
 		tenantID, projectIDs).Scan(&pendingAuto)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM notification_channel_deliveries WHERE tenant_id = $1 AND status IN ('pending','leased')`,
 		tenantID).Scan(&pendingChan)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM event_webhook_deliveries WHERE tenant_id = $1 AND status IN ('pending','leased')`,
 		tenantID).Scan(&pendingWebhook)
-	return pendingAuto, pendingChan, pendingWebhook, err
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM record_node_intents WHERE tenant_id=$1
+        AND project_id=ANY($2::text[]) AND state='pending'`, tenantID, projectIDs).Scan(&pendingNodeIntents)
+	return pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents, err
 }
 
 type opBucket struct {
@@ -469,7 +475,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	buckets := map[string]*opBucket{
 		"create_record":   {},
 		"update_record":   {},
-		"node_transition": {},
+		"node_submission": {},
 		"comment_mention": {},
 	}
 	var mentionExpected atomic.Int64
@@ -490,7 +496,8 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					continue
 				}
 				advancedJob, _ := repo.RunNextCrossProjectNodeStart(workerCtx)
-				if !advanced && !advancedJob {
+				advancedIntent, _ := repo.RunNextRecordNodeIntent(workerCtx)
+				if !advanced && !advancedJob && !advancedIntent {
 					select {
 					case <-workerCtx.Done():
 					case <-time.After(25 * time.Millisecond):
@@ -652,43 +659,46 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 					}
 					nodeActor := m.Admin
 					nodeInput := store.RecordNodeActionInput{
-						Revision: rec.revision,
-						Attempt:  rec.attempt,
-						Action:   "confirm",
+						Attempt: rec.attempt,
+						Action:  "confirm",
 					}
-					nextNode := "implement"
-					nextAttempt := rec.attempt
 					if rec.nodeID == "implement" {
 						nodeActor = m.RestrictedMember
 						nodeInput.Action = "return"
 						nodeInput.TargetNodeID = "plan"
 						nodeInput.Reason = "bench return"
-						nextNode = "plan"
-						nextAttempt = rec.attempt + 1
 					}
-					t0 := time.Now()
-					flowRes, err := repo.ActOnRecordNode(ctx, nodeActor, pid, rec.id, rec.nodeID, nodeInput)
-					d := time.Since(t0)
+					// The precondition belongs to the acting member, so resolve
+					// the current round for that member outside the write timer.
+					nodeFlow, err := repo.RecordNodeSubmissionFlow(ctx, nodeActor, pid, rec.id)
 					if err != nil {
-						buckets["node_transition"].recordError(err)
-						// Resync active node & revision on 409 conflict
-						if nf, rErr := repo.RecordNodeFlow(ctx, m.Admin, pid, rec.id); rErr == nil {
-							activeNode, activeAtt := "plan", 1
-							for _, a := range nf.Attempts {
-								if a.State == "active" {
-									activeNode, activeAtt = a.NodeID, a.Attempt
-								}
-							}
-							pool.updateRevision(rec.id, nf.Revision, activeNode, activeAtt)
+						buckets["node_submission"].recordError(err)
+						continue
+					}
+					for _, node := range nodeFlow.Nodes {
+						if node.NodeID == rec.nodeID && node.Attempt == rec.attempt {
+							nodeInput.Revision = node.SubmissionRevision
+							break
 						}
+					}
+					if !nodeInput.Revision.Valid() {
+						for _, attempt := range nodeFlow.Attempts {
+							if attempt.InvalidatedAt == nil && attempt.State == "active" {
+								pool.updateRevision(rec.id, nodeFlow.Revision, attempt.NodeID, attempt.Attempt)
+							}
+						}
+						continue
+					}
+					// This bucket measures admission. The workflow worker runs
+					// independently, so the receipt supplies no record revision.
+					t0 := time.Now()
+					_, err = repo.EnqueueRecordNodeIntent(ctx, nodeActor, pid, rec.id, rec.nodeID,
+						rec.id+"."+string(nodeInput.Revision), nodeInput)
+					duration := time.Since(t0)
+					if err != nil {
+						buckets["node_submission"].recordError(err)
 					} else {
-						buckets["node_transition"].recordSuccess(d)
-						for _, a := range flowRes.Attempts {
-							if a.State == "active" {
-								nextNode, nextAttempt = a.NodeID, a.Attempt
-							}
-						}
-						pool.updateRevision(rec.id, flowRes.Revision, nextNode, nextAttempt)
+						buckets["node_submission"].recordSuccess(duration)
 					}
 
 				default:
@@ -723,13 +733,13 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	// Drain background automation and delivery workers until zero pending backlog or drainTimeout.
 	drainStart := time.Now()
 	drainDeadline := drainStart.Add(drainTimeout)
-	var pendingAuto, pendingChan, pendingWebhook int64
+	var pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents int64
 	for time.Now().Before(drainDeadline) && ctx.Err() == nil {
-		pendingAuto, pendingChan, pendingWebhook, err = countPendingBacklog(ctx, db, m.TenantID, projectIDs)
+		pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents, err = countPendingBacklog(ctx, db, m.TenantID, projectIDs)
 		if err != nil {
 			break
 		}
-		if pendingAuto == 0 && pendingChan == 0 && pendingWebhook == 0 {
+		if pendingAuto == 0 && pendingChan == 0 && pendingWebhook == 0 && pendingNodeIntents == 0 {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -743,16 +753,17 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	if err != nil {
 		return WriteScenarioResult{}, fmt.Errorf("snapshot after counters: %w", err)
 	}
-	pendingAuto, pendingChan, pendingWebhook, err = countPendingBacklog(ctx, db, m.TenantID, projectIDs)
+	pendingAuto, pendingChan, pendingWebhook, pendingNodeIntents, err = countPendingBacklog(ctx, db, m.TenantID, projectIDs)
 	if err != nil {
 		return WriteScenarioResult{}, fmt.Errorf("count final pending backlog: %w", err)
 	}
 
 	// Aggregate per-op and overall statistics.
-	opOrder := []string{"create_record", "update_record", "node_transition", "comment_mention"}
+	opOrder := []string{"create_record", "update_record", "node_submission", "comment_mention"}
 	ops := make([]OpLatencyStats, 0, len(opOrder))
 	var allLats []float64
 	var totalOK, totalConflicts, totalDeadlocks, totalUnexpected int64
+	var nodeAdmissions int64
 	var sampleErrs []string
 
 	for _, opName := range opOrder {
@@ -760,6 +771,9 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 		st := b.stats(opName)
 		ops = append(ops, st)
 		totalOK += st.Succeeded
+		if opName == "node_submission" {
+			nodeAdmissions = st.Succeeded
+		}
 		totalConflicts += st.ExpectedConflicts
 		totalDeadlocks += st.Deadlocks
 		totalUnexpected += st.UnexpectedErrors
@@ -788,19 +802,31 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	autoRunsDelta := afterSnap.automationRuns - beforeSnap.automationRuns
 	autoNotifsDelta := afterSnap.automationNotifs - beforeSnap.automationNotifs
 
+	var nodeApplied int64
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM record_node_intents
+        WHERE tenant_id=$1 AND project_id=ANY($2::text[]) AND accepted_at >= $3 AND state='applied'`,
+		m.TenantID, projectIDs, runStarted).Scan(&nodeApplied)
+	if err != nil {
+		return WriteScenarioResult{}, fmt.Errorf("count committed node submissions: %w", err)
+	}
+	expectedCommitted := totalOK - nodeAdmissions + nodeApplied
 	var reconNotes []string
 	reconciled := true
-	if auditDelta < totalOK {
+	if auditDelta < expectedCommitted {
 		reconciled = false
-		reconNotes = append(reconNotes, fmt.Sprintf("audit_events delta (%d) < committed writes (%d)", auditDelta, totalOK))
+		reconNotes = append(reconNotes, fmt.Sprintf("audit_events delta (%d) < committed writes (%d)", auditDelta, expectedCommitted))
 	}
-	if outboxDelta < totalOK {
+	if outboxDelta < expectedCommitted {
 		reconciled = false
-		reconNotes = append(reconNotes, fmt.Sprintf("event_outbox delta (%d) < committed writes (%d)", outboxDelta, totalOK))
+		reconNotes = append(reconNotes, fmt.Sprintf("event_outbox delta (%d) < committed writes (%d)", outboxDelta, expectedCommitted))
 	}
 	if mentionDelta != mentionExpected.Load() {
 		reconciled = false
 		reconNotes = append(reconNotes, fmt.Sprintf("mention notifications delta (%d) != expected (%d)", mentionDelta, mentionExpected.Load()))
+	}
+	if pendingNodeIntents > 0 {
+		reconciled = false
+		reconNotes = append(reconNotes, fmt.Sprintf("pending node submission backlog = %d", pendingNodeIntents))
 	}
 	if pendingAuto > 0 {
 		reconciled = false
@@ -867,6 +893,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 			AutomationRunsDelta:          autoRunsDelta,
 			AutomationNotificationsDelta: autoNotifsDelta,
 			PendingAutomationOutbox:      pendingAuto,
+			PendingNodeIntents:           pendingNodeIntents,
 			PendingChannelDeliveries:     pendingChan,
 			PendingWebhookDeliveries:     pendingWebhook,
 			DrainDurationSeconds:         drainDur.Seconds(),

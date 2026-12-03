@@ -1,0 +1,112 @@
+package store_test
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := store.New(openProjectModelTestDB(t, ctx))
+	owner := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	viewer := store.Principal{TenantID: owner.TenantID, MemberID: "chen"}
+	project, err := createProjectInOwnSpace(repo, ctx, owner, store.CreateProjectInput{Name: "Pinned review issue visibility"})
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+
+	definition := reviewElementConfiguration()
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+		ID: "issue", Key: "issue", Name: "Issue", Visibility: "participants",
+	})
+	definition.Relations = append(definition.Relations, store.Relation{
+		ID: "issue-review", Name: "Review origin", ReverseName: "Review issues", SourceTypeID: "issue", TargetTypeID: "requirement",
+	})
+	review := &definition.Workflows[0].NodeFlow.Nodes[0]
+	review.Restricted = true
+	review.PlanDeliverables = nil
+	review.Issues = &store.ProjectNodeReviewIssues{TypeID: "issue", RelationID: "issue-review"}
+	_, err = publishProjectDefinition(ctx, repo, owner, project.ID, definition)
+	must(t, err)
+
+	create := func() store.Record {
+		t.Helper()
+		record, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{
+			TypeID: "requirement", Title: "Review item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
+		}, "")
+		must(t, err)
+		return record
+	}
+	withoutIssue, withIssue := create(), create()
+	oldFlow, err := repo.RecordNodeFlow(ctx, owner, project.ID, withIssue.ID)
+	must(t, err)
+	oldRound := requireNodeState(t, oldFlow, "review", "active").Attempt
+	issue, err := repo.RaiseRecordReviewIssue(ctx, owner, project.ID, withIssue.ID, "review", store.RaiseRecordReviewIssueInput{
+		Revision: requireNodeState(t, oldFlow, "review", "active").RaiseReviewIssueRevision, Attempt: oldRound, Title: "Issue in the restricted round",
+		AssigneeIDs: []string{viewer.MemberID},
+	})
+	must(t, err)
+	if readable, err := repo.Record(ctx, viewer, project.ID, issue.Issue.RecordID); err != nil || readable.ID != issue.Issue.RecordID {
+		t.Fatalf("fixture must grant the viewer access to the issue work item, separately from its review pin: %+v, %v", readable, err)
+	}
+
+	query := func(actor store.Principal, recordID string, round int) (store.RecordReviewIssuePage, error) {
+		return repo.RecordReviewIssues(ctx, actor, project.ID, recordID, "review", round, store.RecordPageQuery{Limit: 1})
+	}
+	for _, item := range []store.Record{withoutIssue, withIssue} {
+		_, err = query(viewer, item.ID, oldRound)
+		requireDomainError(t, err, http.StatusNotFound, "node_not_found")
+	}
+	release, err := editProjectDefinition(ctx, repo, owner, project.ID, func(draft *store.ProjectDefinition) {
+		draft.Workflows[0].NodeFlow.Nodes[0].Restricted = false
+	})
+	must(t, err)
+	currentRounds := make([]int, 0, 2)
+	for _, item := range []store.Record{withoutIssue, withIssue} {
+		flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
+		must(t, err)
+		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: release.Revision,
+			Records: []store.RecordWorkflowMigrationRecordInput{{
+				RecordID: item.ID, ExpectedRevision: flow.Revision, TargetWorkflowID: "requirement-review",
+			}},
+		}
+		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
+		must(t, err)
+		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
+		must(t, err)
+		current, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
+		must(t, err)
+		active := requireNodeState(t, current, "review", "active")
+		if active.Attempt <= oldRound {
+			t.Fatalf("migration did not open a distinct current attempt: %+v", active)
+		}
+		currentRounds = append(currentRounds, active.Attempt)
+	}
+
+	ownerPage, err := query(owner, withIssue.ID, oldRound)
+	must(t, err)
+	if len(ownerPage.Items) != 1 || ownerPage.Items[0].RecordID != issue.Issue.RecordID || ownerPage.NextCursor != "" {
+		t.Fatalf("authorized owner lost the original issue: %+v", ownerPage)
+	}
+	scopes := []string{store.ApplicationScopeWorkItemsRead}
+	credential := installLinkTestApplication(t, repo, owner, project, "Review issue reader", "viewer", scopes)
+	installation := issueEventTestPrincipal(t, repo, credential, scopes)
+
+	for _, actor := range []store.Principal{viewer, installation} {
+		visible, err := query(actor, withIssue.ID, currentRounds[1])
+		must(t, err)
+		if len(visible.Items) != 0 || visible.NextCursor != "" {
+			t.Fatalf("current public round unexpectedly contains an old issue: %+v", visible)
+		}
+		left, err := query(actor, withoutIssue.ID, oldRound)
+		must(t, err)
+		right, err := query(actor, withIssue.ID, oldRound)
+		must(t, err)
+		if !reflect.DeepEqual(left, right) || len(right.Items) != 0 || right.NextCursor != "" {
+			t.Fatalf("private issue changed the visible response: without=%+v with=%+v", left, right)
+		}
+	}
+}

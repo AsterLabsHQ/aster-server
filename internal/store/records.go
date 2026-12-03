@@ -527,7 +527,7 @@ func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, acce
 			selectorFieldID = template.CreateCondition.FieldID
 		}
 	}
-	if err := applyCreateRecordDateRules(ctx, access, configRevision, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
+	if err := applyCreateRecordDateRules(ctx, access, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
 		return Record{}, "", err
 	}
 	seeds := []string{record.ID}
@@ -554,14 +554,22 @@ func stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordA
 	if err != nil {
 		return recordCreation{}, nil, err
 	}
-	initialLinks, err := createInitialRecordLinks(ctx, access, configRevision, creation.ID, input.InitialLinks)
+	initialLinks, err := stageInitialRecordLinks(ctx, access, configRevision, creation, input.InitialLinks)
 	if err != nil {
 		return recordCreation{}, nil, err
 	}
-	if err := access.requireRecordAudienceAfterWrite(ctx, creation.ID); err != nil {
-		return recordCreation{}, nil, err
-	}
 	return creation, initialLinks, nil
+}
+
+func stageInitialRecordLinks(ctx context.Context, access recordAccess, configRevision int64, creation recordCreation, links []CreateRecordInitialLink) ([]Link, error) {
+	initialLinks, err := createInitialRecordLinks(ctx, access, configRevision, creation.ID, links)
+	if err != nil {
+		return nil, err
+	}
+	if err := access.requireRecordAudienceAfterWrite(ctx, creation.ID); err != nil {
+		return nil, err
+	}
+	return initialLinks, nil
 }
 
 func finishRecordWithInitialLinks(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []Link) error {
@@ -614,6 +622,13 @@ func stageRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, p
 	if err != nil {
 		return recordCreation{}, err
 	}
+	return stagePreparedRecordCreation(ctx, tx, access, principal, projectID, configRevision, input, creation)
+}
+
+func stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, configRevision int64,
+	input CreateRecordInput, creation recordCreation,
+) (recordCreation, error) {
+	var err error
 	creation.ID, err = newSystemID()
 	if err != nil {
 		return recordCreation{}, err

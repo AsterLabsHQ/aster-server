@@ -47,6 +47,23 @@ func (s service) recordPlan(ctx kratoshttp.Context, actor store.Principal) error
 	return ctx.JSON(http.StatusOK, plan)
 }
 
+func (s service) recordPlanActivityRevision(ctx kratoshttp.Context, actor store.Principal) error {
+	projectID, rootID := ctx.Vars().Get("projectId"), ctx.Vars().Get("recordId")
+	if !validIdentifier(projectID) || !store.ValidWorkItemID(rootID) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier")
+	}
+	query := ctx.Request().URL.Query()
+	id := query["activityId"]
+	if len(query) != 1 || len(id) != 1 || !validPlanActivityID(id[0]) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_query", "activityId must be a valid plan activity")
+	}
+	result, err := s.storage.RecordPlanActivityRevision(ctx, actor, projectID, rootID, id[0])
+	if err != nil {
+		return s.storeError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
 func (s service) updateRecordPlan(ctx kratoshttp.Context, actor store.Principal) error {
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
@@ -119,13 +136,13 @@ func validateActivityDependencyPatchJSON(raw []byte) error {
 		return err
 	}
 	var input struct {
-		Revision int64  `json:"revision"`
-		TargetID string `json:"targetId"`
+		Revision store.PlanActivityRevision `json:"revision"`
+		TargetID string                     `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
-	if input.Revision < 1 || !validPlanActivityID(input.TargetID) {
+	if !input.Revision.Valid() || !validPlanActivityID(input.TargetID) {
 		return errors.New("activity row identifier and revision are required")
 	}
 	return validateDependencyPatchArrays(raw, validPlanActivityID)
@@ -136,12 +153,12 @@ func validateTaskDependencyPatchJSON(raw []byte) error {
 		return err
 	}
 	var fields struct {
-		Revision int64 `json:"revision"`
+		Revision store.PlanActivityRevision `json:"revision"`
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if fields.Revision < 1 {
+	if !fields.Revision.Valid() {
 		return errors.New("task revision is required")
 	}
 	return validateDependencyPatchArrays(raw, validIdentifier)
@@ -187,8 +204,9 @@ func validateRecordPlanJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	var recordRevision int64
-	if !nonnegativeJSONRevision(fields["revision"]) || json.Unmarshal(fields["recordRevision"], &recordRevision) != nil || recordRevision < 1 {
+	var recordRevision store.WorkItemRevision
+	var settingsRevision store.PlanSettingsRevision
+	if json.Unmarshal(fields["revision"], &settingsRevision) != nil || !settingsRevision.Valid() || json.Unmarshal(fields["recordRevision"], &recordRevision) != nil || !recordRevision.Valid() {
 		return errors.New("plan and record revisions are required")
 	}
 	if err := validateRecordPlanArray(fields["nodeSchedules"], 50, validateRecordPlanNodeJSON); err != nil {

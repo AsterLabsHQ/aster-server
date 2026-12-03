@@ -29,6 +29,9 @@ type recordPlanScheduleSnapshot struct {
 }
 
 func loadRecordPlanScheduleSnapshot(ctx context.Context, access recordAccess, configRevision int64, rootID string, input RecordPlanScheduleInput) (recordPlanScheduleSnapshot, error) {
+	if err := requirePlanTopology(ctx, access.tx, access.actor.TenantID); err != nil {
+		return recordPlanScheduleSnapshot{}, err
+	}
 	autoContainment := input.MilestoneNodeID != "" || ((input.Direction == "forward" || input.Direction == "backward") && input.Change == nil && input.ContainNodeID == "")
 	snapshot, err := loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, input.ContainNodeID, autoContainment)
 	if err != nil {
