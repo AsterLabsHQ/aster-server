@@ -7,19 +7,12 @@ import (
 )
 
 type viewCatalog struct {
+	definition       *ProjectDefinition
 	types            map[string]Type
 	members          map[string]bool
 	businessLineIDs  map[string]bool
 	workflowStatuses map[string]map[string]bool
 	historical       map[string]map[string]bool
-}
-
-func validateViewReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, view SavedView) error {
-	catalog, err := readViewCatalog(ctx, tx, tenantID, projectID, []SavedView{view})
-	if err != nil {
-		return err
-	}
-	return catalog.validate(view.ViewInput)
 }
 
 func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView) (viewCatalog, error) {
@@ -41,7 +34,9 @@ func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	var definition *ProjectDefinition
 	for _, view := range views {
 		kind, ok := byType[view.TypeID]
-		if !ok || view.StatusID == "" || workflowHasStatus(kind.Workflow, view.StatusID) {
+		needsStatus := ok && view.StatusID != "" && !workflowHasStatus(kind.Workflow, view.StatusID)
+		needsCriteria := view.CriteriaAudience == projectViewCriteriaReaders && len(projectViewExplicitCriteria(view.ViewInput)) != 0
+		if !needsStatus && !needsCriteria {
 			continue
 		}
 		var revision int64
@@ -60,7 +55,7 @@ func readViewCatalogForTypes(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []SavedView, types map[string]Type, definition *ProjectDefinition) (viewCatalog, error) {
-	result := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(definition)}
+	result := viewCatalog{definition: definition, types: types, workflowStatuses: viewWorkflowStatuses(definition)}
 	var withAssignee bool
 	var lineIDs []string
 	var unresolved []string
@@ -210,7 +205,10 @@ func (catalog viewCatalog) validate(input ViewInput) error {
 			}
 		}
 	}
-	return validateViewFieldCriteria(input, fields)
+	if err := validateViewFieldCriteria(input, fields); err != nil {
+		return err
+	}
+	return catalog.validateCriteriaAudience(input)
 }
 
 func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {

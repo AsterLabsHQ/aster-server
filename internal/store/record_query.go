@@ -45,6 +45,7 @@ type RecordQueryItem struct {
 	BusinessLineID        string                     `json:"businessLineId,omitempty"`
 	Title                 string                     `json:"title"`
 	Status                string                     `json:"status"`
+	WorkItemRevision      WorkItemRevision           `json:"-"`
 	Revision              int64                      `json:"revision"`
 	Values                map[string]json.RawMessage `json:"values"`
 	AssigneeIDs           []string                   `json:"assigneeIds"`
@@ -54,10 +55,10 @@ type RecordQueryItem struct {
 }
 
 type RecordQueryPage struct {
-	Items          []RecordQueryItem `json:"items"`
-	NextCursor     string            `json:"nextCursor,omitempty"`
-	ConfigRevision int64             `json:"configRevision"`
-	ViewRevision   int64             `json:"viewRevision,omitempty"`
+	Items          []RecordQueryItem       `json:"items"`
+	NextCursor     string                  `json:"nextCursor,omitempty"`
+	ConfigRevision int64                   `json:"configRevision"`
+	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
 }
 
 const (
@@ -109,8 +110,14 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 		return RecordQueryPage{}, err
 	}
 	scopes := make([]recordHierarchyScope, len(page.Items))
+	ids := make([]string, len(page.Items))
 	for i, item := range page.Items {
 		scopes[i] = access.hierarchyScope(item.ID)
+		ids[i] = item.ID
+	}
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	if err != nil {
+		return RecordQueryPage{}, err
 	}
 	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, actor, scopes)
 	if err != nil {
@@ -119,15 +126,20 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 	for i, summary := range hierarchy {
 		item := &page.Items[i]
 		item.Parent, item.ChildCount = summary.parent, &summary.childCount
+		item.WorkItemRevision = revisions[item.ID]
+		if item.WorkItemRevision == "" {
+			return RecordQueryPage{}, invisibleRecord()
+		}
 	}
 	return page, tx.Commit()
 }
 
 type projectRecordQuery struct {
-	access recordAccess
-	view   SavedView
-	order  recordQueryOrder
-	query  *recordQueryStatement
+	access       recordAccess
+	view         SavedView
+	viewRevision ProjectViewReadRevision
+	order        recordQueryOrder
+	query        *recordQueryStatement
 }
 
 func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input RecordQueryInput) (projectRecordQuery, error) {
@@ -141,15 +153,19 @@ func prepareProjectRecordQuery(ctx context.Context, access recordAccess, input R
 	if err := query.addCriteria(ctx, access, input, view); err != nil {
 		return projectRecordQuery{}, err
 	}
-	return projectRecordQuery{access, view, recordQueryOrderFor(input.Sort, view), query}, nil
+	viewRevision, err := projectViewReadRevision(ctx, access, view)
+	if err != nil {
+		return projectRecordQuery{}, err
+	}
+	return projectRecordQuery{access: access, view: view, viewRevision: viewRevision, order: recordQueryOrderFor(input.Sort, view), query: query}, nil
 }
 
 func (plan projectRecordQuery) page(ctx context.Context, input RecordQueryInput, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
 	query, access, view, sort := plan.query, plan.access, plan.view, plan.order
 	if query.formulaPlan != nil {
-		return query.formulaQueryPage(ctx, access, input, view, sort, scope, configRevision, canEdit)
+		return query.formulaQueryPage(ctx, access, input, view, plan.viewRevision, sort, scope, configRevision, canEdit)
 	}
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, view.Revision, query.businessLineDirectoryRevision, sort)
+	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, query.businessLineDirectoryRevision, sort)
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
@@ -164,11 +180,11 @@ func (plan projectRecordQuery) page(ctx context.Context, input RecordQueryInput,
 		return RecordQueryPage{}, err
 	}
 	page := RecordQueryPage{
-		Items: make([]RecordQueryItem, 0, min(len(rows), input.Limit)), ConfigRevision: configRevision, ViewRevision: view.Revision,
+		Items: make([]RecordQueryItem, 0, min(len(rows), input.Limit)), ConfigRevision: configRevision, ViewRevision: plan.viewRevision,
 	}
 	if len(rows) > input.Limit {
 		rows = rows[:input.Limit]
-		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, view.Revision, query.businessLineDirectoryRevision, sort, rows[len(rows)-1])
+		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, plan.viewRevision, query.businessLineDirectoryRevision, sort, rows[len(rows)-1])
 		if err != nil {
 			return RecordQueryPage{}, err
 		}
@@ -187,14 +203,18 @@ func loadRecordQueryView(ctx context.Context, access recordAccess, id string) (S
 	if id == "" {
 		return SavedView{}, nil
 	}
-	if access.actor.IsApplication() {
-		return SavedView{}, applicationOperationForbidden()
+	scope, err := recordAuthorizationContext(access.tx, access.actor, access.projectID, "project_view.read")
+	if err != nil {
+		return SavedView{}, err
 	}
-	view, err := findView(ctx, access.tx, access.actor, access.projectID, id, access.admin)
+	view, err := findView(ctx, scope.Transaction(), access.actor, scope.ProjectID(), id, access.admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
 	}
-	return view, err
+	if err != nil {
+		return SavedView{}, err
+	}
+	return view, requireProjectViewQueryAudience(view, access.admin)
 }
 
 func normalizeRecordQuerySearch(value string) (string, bool) {

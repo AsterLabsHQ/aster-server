@@ -5630,7 +5630,12 @@ paths:
     get:
       operationId: listSavedViews
       summary: List project shared views and the caller's personal views
-      description: Returns the settings of accessible views, including structured filters and formula ordering when configured. Non-administrators also need current read access to a view's work item type when one is set. Views whose type was removed are omitted for those members. Query the view to read work items using the caller's current permissions. Access grants, fixed membership IDs, and fixed membership counts are omitted from metadata.
+      description: >-
+        Returns the settings of accessible views. Filters, formula ordering, grouping and columns are projected
+        using the caller's current field permissions. Query the view for work items using its saved criteria.
+        Non-administrators also need current read access to a view's work item type when one is set.
+        Views whose type was removed are omitted for those members. Access grants, fixed membership IDs and
+        fixed membership counts are omitted from metadata.
       responses:
         '200':
           description: Visible saved views
@@ -5640,7 +5645,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/SavedView' } }
+                  items: { type: array, items: { $ref: '#/components/schemas/ProjectViewSettings' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -5650,7 +5655,7 @@ paths:
       description: |
         Project members can save personal views. A shared view requires a project administrator.
         A condition view selects work items from saved criteria. A fixed view requires a work item type and can start empty or be seeded with active, visible work items of that type in the project.
-        Filter and formulaSort settings require a selected work item type. Members who can read a shared view can read these settings. Each query applies current record and field permissions.
+        Filter and formulaSort settings require a selected work item type. Metadata reads project settings using the caller's current field permissions. Each query applies current record and field permissions.
         Shared views start with project-wide access unless access settings are supplied at creation. Access settings and the view are committed together.
       requestBody:
         required: true
@@ -5666,7 +5671,7 @@ paths:
               schema: { type: string, format: uri-reference }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SavedView' }
+              schema: { $ref: '#/components/schemas/ProjectViewSettings' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -5682,13 +5687,18 @@ paths:
     get:
       operationId: getSavedView
       summary: Read the metadata of a visible saved project view
-      description: Members can read shared views they can access and their own personal views. For non-administrators, a view whose type was removed or is unreadable returns 404. Use work item query with viewId to read records. Access grants, fixed membership IDs, and fixed membership counts are omitted.
+      description: >-
+        Members can read shared views they can access and their own personal views. The visible settings
+        omit protected fields from filters, formula ordering, grouping and columns. This projection is
+        for display. Use work item query with viewId to read records using saved criteria. For non-administrators,
+        a view whose type was removed or is unreadable returns 404. Access grants, fixed membership IDs
+        and fixed membership counts are omitted.
       responses:
         '200':
           description: Visible saved view metadata
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SavedView' }
+              schema: { $ref: '#/components/schemas/ProjectViewSettings' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -5700,28 +5710,23 @@ paths:
       description: |
         Visibility is fixed when saving the view. Create a separate view to use another visibility.
         Clear any module bindings before changing the type of a module's default view.
-        The PUT request replaces the full settings. Omit filter or formulaSort to clear the corresponding setting.
+        Submit the opaque revision from the caller's current view settings.
+        Collaborators can save readable settings while retaining stored criteria and protected columns.
+        They can replace visible column slots and can omit criteria or echo their visible projection.
+        Project administrators can replace all shared view criteria. A personal view owner can request a full criteria replacement.
         Omitting scope preserves the current scope. The scope and the work item type of a fixed view are immutable.
-        Manage fixed membership through its PATCH endpoint.
-        Collaborators can save settings on shared views they can edit. Manage access settings through the access endpoint.
+        Manage fixed membership and view access through their own endpoints.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              allOf:
-                - $ref: '#/components/schemas/SavedViewInput'
-                - required: [revision]
-                  not:
-                    anyOf:
-                      - required: [recordIds]
-                      - required: [access]
+            schema: { $ref: '#/components/schemas/ProjectViewEditInput' }
       responses:
         '200':
           description: Updated saved view
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SavedView' }
+              schema: { $ref: '#/components/schemas/ProjectViewSettings' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -5736,7 +5741,7 @@ paths:
         - name: revision
           in: query
           required: true
-          schema: { $ref: '#/components/schemas/Revision' }
+          schema: { $ref: '#/components/schemas/ProjectViewLifecycleRevision' }
       responses:
         '204': { description: The saved view is absent from active views. }
         '400': { $ref: '#/components/responses/Error' }
@@ -5757,7 +5762,9 @@ paths:
       summary: Add or remove work items in a fixed view at a known revision
       description: |
         The caller must be able to edit the view and read all supplied work items of its type in this project.
-        The personal view owner or a project administrator or collaborator on a shared view can edit its fixed membership.
+        The personal view owner, project administrator, or shared-view collaborator can remove readable work items.
+        Adding work items requires a current tenant administrator who directly administers the named project.
+        Use membershipRevision from the current fixed view detail.
         Additions require active work items. Readable archived work items may be removed.
         The change is atomic. A repeated add of an existing active member or removal of an unlinked readable item has no effect.
         A fixed view holds up to 5000 work items. Use work item query with viewId to read items by current permissions.
@@ -5768,10 +5775,10 @@ paths:
             schema: { $ref: '#/components/schemas/FixedViewMembershipInput' }
       responses:
         '200':
-          description: Saved view metadata with the resulting revision. Membership IDs and counts are omitted.
+          description: Visible view settings with the current scoped revision and fixed membership proof. Membership IDs and counts are omitted.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SavedView' }
+              schema: { $ref: '#/components/schemas/ProjectViewSettings' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -5808,7 +5815,7 @@ paths:
         Member grants name distinct active project members. Permission group grants may name a tenant-wide group or a group from the project's space. A group must be active when adding or changing its grant.
         Omitting groupGrants keeps the current group grants. Supply an empty array to clear them. The resulting policy permits at most 200 member and group grants combined.
         Restricted access with both rosters empty admits project administrators.
-        An effective collaborator grant allows saving view settings and changing fixed membership, including when a viewer grant also applies. Project administrators keep the authority to delete shared views and manage access.
+        An effective collaborator grant allows saving view settings and removing readable work items from fixed membership, including when a viewer grant also applies. Project administrators keep the authority to delete shared views and manage access.
         View grants work within current project membership, effective permission group membership, and work item, field, and export permissions.
       requestBody:
         required: true
@@ -8179,9 +8186,10 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       summary: Create a work item with optional assignments and task ownership
       description: |
+        Returns the current caller’s scoped work item revision. Retrying the same Idempotency-Key returns the original revision from the creation receipt after current visibility checks.
         An application installation needs an editor grant and a project-visible work item type.
         New creation returns 409 work_item_type_disabled when the current project revision disables the record type or a task type in the selected template. The request is atomic. A successful idempotent creation may still be replayed under current read permissions.
         Explicit assignee and role assignments require a member identity. Explicit field values require field read and write permissions.
@@ -8222,7 +8230,7 @@ paths:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Record' }
+              schema: { $ref: '#/components/schemas/WorkItemSnapshot' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -8970,7 +8978,7 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:read']
       responses:
-        '200': { $ref: '#/components/responses/RecordResult' }
+        '200': { $ref: '#/components/responses/WorkItemResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -8982,15 +8990,17 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       summary: Update a work item using the current revision
       description: |
+        Supply the scoped revision from the current caller’s work item detail or query output.
+        Visible conflicts return 409 stale_revision. An edit outside the caller’s readable state does not stale the token.
         Status changes follow the record's pinned workflow. Explicit role grants and
         submitted form values may be required by the selected transition. A role grant
         change requires a project administrator and a separate request from status changes.
         Both ordinary and transition field values submitted during a status change must respect the pinned form rules.
         The current type policy governs ordinary edits and transitions. A request that does both requires both permissions.
-        Entering a pinned status with archiveOnEnter also requires the current archive permission and satisfies the ordinary archive constraints before any change is committed.
+        Entering a pinned status with archiveOnEnter also requires the current archive permission, live tenant administration, and direct administration of this project. The ordinary archive constraints still apply. Without both administration grants, the operation returns record_lifecycle_topology_authority_required (403).
         The status and archival timestamp are written in one revision. A successful response includes archivedAt and the item appears in the archived list.
         Changes to inputs referenced by the pinned node assignee defaults can fill eligible empty node rosters in the same revision.
         An enabled cross-space prerequisite on the selected transition returns 409 cross_space_flow_prerequisite_unmet until its related items satisfy the condition.
@@ -9009,7 +9019,7 @@ paths:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Record' }
+              schema: { $ref: '#/components/schemas/WorkItemSnapshot' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -10638,7 +10648,7 @@ paths:
                 recordId: { $ref: '#/components/schemas/WorkItemId' }
                 expectedConfigRevision: { type: integer, format: int64, minimum: 1 }
                 expectedFormId: { $ref: '#/components/schemas/Id' }
-                expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
+                expectedAnchorRevision: { $ref: '#/components/schemas/WorkItemRevision' }
       responses:
         '201':
           description: The link was added, or already exists.
@@ -11372,6 +11382,13 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Record' }
+    WorkItemResult:
+      description: Current visible work item and its scoped update revision.
+      headers:
+        X-Request-ID: { $ref: '#/components/headers/RequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WorkItemSnapshot' }
     RecordFormResult:
       description: Ordered field projection for the current caller and project configuration.
       content:
@@ -16639,7 +16656,7 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         context: { type: string, enum: [create, detail] }
         configRevision: { $ref: '#/components/schemas/Revision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         schedulePlanRootId:
           $ref: '#/components/schemas/WorkItemId'
           description: Candidate plan root for linking edits to an editable active task. The ownership path and root must be readable and the root must be editable. Preview rechecks the full plan and schedule permissions.
@@ -18341,21 +18358,62 @@ components:
         properties: { skip: { const: true } }
       then:
         maxProperties: 1
+    ProjectViewReadRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque revision of the caller's readable view settings and active fixed members.
+    ProjectViewMembershipRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque caller-scoped fixed view membership precondition.
+    ProjectViewLifecycleRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque actor-bound precondition for the current active or deleted saved view.
+    ProjectViewSettingsRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Opaque version of the caller's visible saved view settings.
     SavedViewInput:
+      allOf:
+        - $ref: '#/components/schemas/SavedViewWritableFields'
+        - type: object
+          dependentSchemas:
+            recordIds:
+              required: [scope]
+              properties:
+                scope: { const: fixed }
+            access:
+              properties:
+                visibility: { const: shared }
+          properties:
+            access:
+              $ref: '#/components/schemas/ViewAccessSettings'
+              description: Create-only access settings for shared views. Omission uses project-wide access with an empty grant roster.
+            recordIds:
+              type: array
+              maxItems: 500
+              uniqueItems: true
+              items: { $ref: '#/components/schemas/WorkItemId' }
+              description: Create-only seed for a fixed view. IDs must identify active readable work items of the selected type in this project.
+      unevaluatedProperties: false
+    ProjectViewEditInput:
+      allOf:
+        - $ref: '#/components/schemas/SavedViewWritableFields'
+        - type: object
+          required: [revision]
+          properties:
+            revision: { $ref: '#/components/schemas/ProjectViewSettingsRevision' }
+            replaceCriteria:
+              type: boolean
+              description: Explicitly replace query criteria or change a shared view audience. A shared view requires a direct project administrator.
+      unevaluatedProperties: false
+    SavedViewWritableFields:
       type: object
-      additionalProperties: false
       required: [name, visibility, mode]
       dependentRequired:
         filter: [typeId]
         formulaSort: [typeId]
-      dependentSchemas:
-        recordIds:
-          required: [scope]
-          properties:
-            scope: { const: fixed }
-        access:
-          properties:
-            visibility: { const: shared }
       if:
         required: [scope]
         properties:
@@ -18365,20 +18423,15 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         visibility: { type: string, enum: [private, shared] }
+        criteriaAudience:
+          type: string
+          enum: [view_readers, project_administrators]
+          description: Shared views default to view_readers on create. On update, omission preserves the current audience. A direct project administrator can change it with replaceCriteria. The view_readers audience requires readable criteria and dependencies.
         scope:
           type: string
           enum: [condition, fixed]
           description: Defaults to condition on create. On update, omission preserves the stored scope.
-        access:
-          $ref: '#/components/schemas/ViewAccessSettings'
-          description: Create-only access settings for shared views. Omission uses project-wide access with an empty grant roster.
         typeId: { $ref: '#/components/schemas/Id' }
-        recordIds:
-          type: array
-          maxItems: 500
-          uniqueItems: true
-          items: { $ref: '#/components/schemas/WorkItemId' }
-          description: Create-only seed for a fixed view. IDs must identify active readable work items of the selected type in this project.
         mode: { type: string, enum: [list, board, metrics] }
         search: { type: string }
         statusId:
@@ -18402,7 +18455,6 @@ components:
         groupFieldId:
           $ref: '#/components/schemas/Id'
           description: Optional select field to group the board of a single work item type.
-        revision: { $ref: '#/components/schemas/Revision' }
     ViewRecycleBinPage:
       type: object
       additionalProperties: false
@@ -18422,7 +18474,7 @@ components:
         name: { type: string }
         visibility: { type: string, enum: [private, shared] }
         revision:
-          $ref: '#/components/schemas/Revision'
+          $ref: '#/components/schemas/ProjectViewLifecycleRevision'
           description: Current deleted view revision on a list entry, and the new revision on a restoration receipt.
         deletedAt: { type: string, format: date-time }
         deletedByMemberId: { $ref: '#/components/schemas/Id' }
@@ -18431,7 +18483,7 @@ components:
       additionalProperties: false
       required: [revision]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/ProjectViewLifecycleRevision' }
     PanoramaRecycleRevision:
       type: string
       minLength: 64
@@ -18464,9 +18516,22 @@ components:
       required: [revision]
       properties:
         revision: { $ref: '#/components/schemas/PanoramaRecycleRevision' }
-    SavedView:
+    ProjectViewSettings:
+      allOf:
+        - $ref: '#/components/schemas/SavedViewMetadata'
+        - type: object
+          required: [revision, canReplaceCriteria]
+          properties:
+            revision: { $ref: '#/components/schemas/ProjectViewSettingsRevision' }
+            membershipRevision: { $ref: '#/components/schemas/ProjectViewMembershipRevision', description: Current fixed membership proof on the editable view detail and mutation responses. }
+            canAddFixedMembers: { type: boolean, description: The caller can add to this fixed view under the complete authority required by its capacity limit. }
+            lifecycleRevision: { $ref: '#/components/schemas/ProjectViewLifecycleRevision', description: Current deletion precondition for the private owner or a direct shared-view administrator. }
+            canReplaceCriteria:
+              type: boolean
+              description: The caller may request a full replacement of criteria.
+    SavedViewMetadata:
       type: object
-      required: [id, name, visibility, mode, descending, revision, canEdit, canDelete, canManageAccess]
+      required: [id, name, visibility, mode, descending, canEdit, canQuery, canDelete, canManageAccess]
       dependentRequired:
         filter: [typeId]
         formulaSort: [typeId]
@@ -18474,7 +18539,7 @@ components:
         properties:
           visibility: { const: shared }
       then:
-        required: [accessMode]
+        required: [accessMode, criteriaAudience]
       else:
         properties:
           accessMode: false
@@ -18482,6 +18547,10 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string }
         visibility: { type: string, enum: [private, shared] }
+        criteriaAudience:
+          type: string
+          enum: [view_readers, project_administrators]
+          description: Visible query audience for a shared view. Private views omit this field.
         accessMode:
           $ref: '#/components/schemas/ViewAccessMode'
           description: Access mode for a shared view. The access endpoint returns the roster to project administrators.
@@ -18500,8 +18569,10 @@ components:
         filter: { $ref: '#/components/schemas/RecordQueryFilter' }
         formulaSort: { $ref: '#/components/schemas/RecordQueryFormulaSort' }
         businessLineFilter: { $ref: '#/components/schemas/BusinessLineFilter' }
-        revision: { $ref: '#/components/schemas/Revision' }
-        canEdit: { type: boolean, description: The caller can save view settings and manage fixed membership for a fixed view. }
+        canEdit: { type: boolean, description: The caller can save readable view settings and manage fixed membership for a fixed view. }
+        canQuery:
+          type: boolean
+          description: The caller may execute the stored query, including through export and saved charts.
         canDelete: { type: boolean, description: The caller can delete the view subject to existing module bindings. }
         canManageAccess: { type: boolean, description: The caller can read and replace access settings on the shared view. }
         stale:
@@ -18581,7 +18652,7 @@ components:
           properties:
             removeRecordIds: { minItems: 1 }
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/ProjectViewMembershipRevision' }
         addRecordIds:
           type: array
           maxItems: 500
@@ -19070,7 +19141,7 @@ components:
           items: { $ref: '#/components/schemas/RecordRelatedViewColumn' }
         name: { type: string, minLength: 1, maxLength: 120, description: Name resolved for this work item and caller. }
         formId: { $ref: '#/components/schemas/Id' }
-        anchorRevision: { type: integer, format: int64, minimum: 1 }
+        anchorRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         configRevision: { type: integer, format: int64, minimum: 1 }
         defaultsApplied: { type: boolean, description: True when this page used operations configured on the published view. }
         settingsApplied: { type: boolean, description: True when this page used a saved override for the work item. }
@@ -19098,7 +19169,7 @@ components:
         title: { type: string }
         status: { type: string }
         statusLabel: { type: string }
-        revision: { type: integer, format: int64, minimum: 1 }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
         sourceIds:
           type: array
           minItems: 1
@@ -19168,7 +19239,7 @@ components:
           properties:
             expectedConfigRevision: { $ref: '#/components/schemas/Revision' }
             expectedFormId: { $ref: '#/components/schemas/Id' }
-            expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
+            expectedAnchorRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         crossSpaceGuard:
           type: object
           additionalProperties: false
@@ -19251,7 +19322,7 @@ components:
         configRevision: { type: integer, format: int64, minimum: 1 }
         sourceId: { $ref: '#/components/schemas/Id' }
         formId: { $ref: '#/components/schemas/Id' }
-        anchorRevision: { $ref: '#/components/schemas/Revision' }
+        anchorRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         adjustmentSearchAvailable:
           type: boolean
           description: Whether this source supports searching for work items that can become eligible through field changes.
@@ -21917,7 +21988,7 @@ components:
           type: array
           items:
             allOf:
-              - $ref: '#/components/schemas/RecordQueryItem'
+              - $ref: '#/components/schemas/WorkItemQuerySnapshot'
               - type: object
                 required: [projectId]
                 properties:
@@ -21936,14 +22007,28 @@ components:
       required: [configRevision, items]
       properties:
         configRevision: { $ref: '#/components/schemas/Revision' }
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
         nextCursor: { type: string }
         items:
           type: array
-          items: { $ref: '#/components/schemas/RecordQueryItem' }
+          items: { $ref: '#/components/schemas/WorkItemQuerySnapshot' }
     RecordQueryItem:
+      allOf:
+        - $ref: '#/components/schemas/RecordQueryItemFields'
+        - type: object
+          required: [revision]
+          properties:
+            revision: { $ref: '#/components/schemas/Revision' }
+    WorkItemQuerySnapshot:
+      allOf:
+        - $ref: '#/components/schemas/RecordQueryItemFields'
+        - type: object
+          required: [revision]
+          properties:
+            revision: { $ref: '#/components/schemas/WorkItemRevision' }
+    RecordQueryItemFields:
       type: object
-      required: [id, typeId, title, status, revision, values, assigneeIds, createdAt, canEdit]
+      required: [id, typeId, title, status, values, assigneeIds, createdAt, canEdit]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         displayCode:
@@ -21956,7 +22041,6 @@ components:
         businessLineId:
           $ref: '#/components/schemas/Id'
           description: Assigned business line ID, when present.
-        revision: { $ref: '#/components/schemas/Revision' }
         values: { $ref: '#/components/schemas/Values' }
         assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
         createdAt: { type: string, format: date-time }
@@ -23497,8 +23581,22 @@ components:
         dueDate: { type: string, format: date }
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
     Record:
+      allOf:
+        - $ref: '#/components/schemas/RecordFields'
+        - type: object
+          required: [revision]
+          properties:
+            revision: { $ref: '#/components/schemas/Revision' }
+    WorkItemSnapshot:
+      allOf:
+        - $ref: '#/components/schemas/RecordFields'
+        - type: object
+          required: [revision]
+          properties:
+            revision: { $ref: '#/components/schemas/WorkItemRevision' }
+    RecordFields:
       type: object
-      required: [id, typeId, title, status, values, revision, assigneeIds, hasNewWorkflowVersion]
+      required: [id, typeId, title, status, values, assigneeIds, hasNewWorkflowVersion]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
         displayCode:
@@ -23514,7 +23612,6 @@ components:
         values:
           $ref: '#/components/schemas/Values'
           description: Custom field values visible to the current caller. Restricted keys are omitted.
-        revision: { $ref: '#/components/schemas/Revision' }
         schedule: { $ref: '#/components/schemas/Schedule' }
         archivedAt:
           type: string
@@ -24500,7 +24597,11 @@ components:
           description: Optional ordinary related view on the existing work item. Supply its sourceId, expected form and anchor revision, and the creation request's expectedConfigRevision. Applications need both work_items:read and work_items:write.
         sourceId: { $ref: '#/components/schemas/Id' }
         expectedFormId: { $ref: '#/components/schemas/Id' }
-        expectedAnchorRevision: { $ref: '#/components/schemas/Revision' }
+        expectedAnchorRevision: { $ref: '#/components/schemas/WorkItemRevision' }
+    WorkItemRevision:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: An opaque update precondition scoped to the current caller and work item.
     UpdateRecord:
       type: object
       required: [revision]
@@ -24524,7 +24625,7 @@ components:
         expectedConfigRevision:
           $ref: '#/components/schemas/Revision'
           description: Optional configuration revision from the detail form to check before updating the work item.
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
         businessLineId:
           description: Assign an effectively active business line from the project's space. An empty string clears the assignment. Omission preserves the existing assignment.
           anyOf:

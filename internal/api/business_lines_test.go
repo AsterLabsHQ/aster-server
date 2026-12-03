@@ -49,7 +49,7 @@ func (s *businessLineHTTPStore) ProjectBusinessLines(_ context.Context, actor st
 	return store.BusinessLineDirectory{Items: []store.BusinessLine{}}, nil
 }
 
-func (s *businessLineHTTPStore) CreateRecord(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordInput, _ string) (store.Record, error) {
+func (s *businessLineHTTPStore) CreateWorkItem(_ context.Context, _ store.Principal, projectID string, input store.CreateRecordInput, _ string) (store.Record, error) {
 	s.resource, s.assignment = projectID, &input.BusinessLineID
 	s.expectedDirectoryRevision = input.ExpectedBusinessLineDirectoryRevision
 	s.skipDefault = input.SkipBusinessLineDefault
@@ -59,7 +59,7 @@ func (s *businessLineHTTPStore) CreateRecord(_ context.Context, _ store.Principa
 	return store.Record{ID: "item", BusinessLineID: input.BusinessLineID}, nil
 }
 
-func (s *businessLineHTTPStore) UpdateRecord(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateRecordInput) (store.Record, error) {
+func (s *businessLineHTTPStore) UpdateWorkItem(_ context.Context, _ store.Principal, projectID, recordID string, input store.UpdateWorkItemInput) (store.Record, error) {
 	s.resource, s.assignment = projectID+"/"+recordID, input.BusinessLineID
 	s.roleOverrides = input.RoleAppearanceOverrides
 	return store.Record{ID: recordID}, nil
@@ -93,18 +93,18 @@ func TestUpdateRecordRoleAppearanceTransport(t *testing.T) {
 	data := &businessLineHTTPStore{}
 	server := signedInTestServer(t, data)
 	for _, overrides := range []string{`null`, `{}`, `{"qa":"false"}`, `{"qa":null}`, `{"qa":false,"qa":true}`, `{"bad key":false}`} {
-		body := `{"revision":1,"roleAppearanceOverrides":` + overrides + `}`
+		body := `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","roleAppearanceOverrides":` + overrides + `}`
 		res := serveBusinessLineRequest(server, http.MethodPatch, path, "", body)
 		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_json") || data.resource != "" {
 			t.Fatalf("invalid override %s reached storage: %d %s", overrides, res.Code, res.Body)
 		}
 	}
-	folded := `{"revision":1,"roleAppearanceOverride\u017f":{"qa":null}}`
+	folded := `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","roleAppearanceOverride\u017f":{"qa":null}}`
 	res := serveBusinessLineRequest(server, http.MethodPatch, path, "", folded)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_json") || data.resource != "" {
 		t.Fatalf("non-ASCII property reached storage: %d %s", res.Code, res.Body)
 	}
-	body := `{"revision":1,"roleAppearanceOverrides":{"qa":false,"owner":true}}`
+	body := `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","roleAppearanceOverrides":{"qa":false,"owner":true}}`
 	res = serveBusinessLineRequest(server, http.MethodPatch, path, "", body)
 	if res.Code != http.StatusOK || data.resource != "project-a/"+httpTestRecordID || len(data.roleOverrides) != 2 ||
 		data.roleOverrides["qa"] || !data.roleOverrides["owner"] {
@@ -292,10 +292,10 @@ func TestBusinessLineRecordTransport(t *testing.T) {
 		{"create", http.MethodPost, records, `{"typeId":"issue","title":"X","businessLineId":"delivery"}`, "project-a", "delivery", http.StatusCreated, false},
 		{"create empty", http.MethodPost, records, `{"typeId":"issue","title":"X","businessLineId":""}`, "", "", http.StatusBadRequest, true},
 		{"create null", http.MethodPost, records, `{"typeId":"issue","title":"X","businessLineId":null}`, "", "", http.StatusBadRequest, true},
-		{"set", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":2,"businessLineId":"delivery"}`, "project-a/" + httpTestRecordID, "delivery", http.StatusOK, false},
-		{"clear", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":2,"businessLineId":""}`, "project-a/" + httpTestRecordID, "", http.StatusOK, false},
-		{"omit", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":2,"title":"X"}`, "project-a/" + httpTestRecordID, "", http.StatusOK, true},
-		{"null", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":2,"businessLineId":null}`, "", "", http.StatusBadRequest, true},
+		{"set", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","businessLineId":"delivery"}`, "project-a/" + httpTestRecordID, "delivery", http.StatusOK, false},
+		{"clear", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","businessLineId":""}`, "project-a/" + httpTestRecordID, "", http.StatusOK, false},
+		{"omit", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","title":"X"}`, "project-a/" + httpTestRecordID, "", http.StatusOK, true},
+		{"null", http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","businessLineId":null}`, "", "", http.StatusBadRequest, true},
 		{"list", http.MethodGet, records + "?businessLineId=delivery", "", "project-a", "delivery", http.StatusOK, true},
 		{"empty list filter", http.MethodGet, records + "?businessLineId=", "", "", "", http.StatusBadRequest, true},
 		{"duplicate list filter", http.MethodGet, records + "?businessLineId=a&businessLineId=b", "", "", "", http.StatusBadRequest, true},

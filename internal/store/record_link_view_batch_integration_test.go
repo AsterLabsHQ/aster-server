@@ -77,7 +77,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
-		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
 	assertCounts := func(want int) {
 		t.Helper()
 		var links, events int
@@ -119,12 +119,14 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	limitedGuard.SourceID = limitedSourceID
 	_, err = writes(editor, limitedGuard, first)
 	requireDomainError(t, err, http.StatusForbidden, "record_link_capacity_forbidden")
-	_, err = writes(admin, limitedGuard, first, second, third)
+	adminLimitedGuard := limitedGuard
+	adminLimitedGuard.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, admin, project.ID, anchor.ID)
+	_, err = writes(admin, adminLimitedGuard, first, second, third)
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	assertCounts(0)
 
 	stale := guard
-	stale.ExpectedAnchorRevision++
+	stale.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, admin, project.ID, anchor.ID)
 	_, err = writes(editor, stale, first, second)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
 	stale = guard
@@ -149,7 +151,7 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 	t.Run("explicit field adjustment preview and confirmation", func(t *testing.T) {
 		adjustedAnchor, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "request", Title: "明确确认字段调整"}, "")
 		must(t, err)
-		guard.ExpectedAnchorRevision = adjustedAnchor.Revision
+		guard.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, editor, project.ID, adjustedAnchor.ID)
 		selection := []string{filtered, third}
 		read := func(id string) store.Record {
 			t.Helper()
@@ -184,10 +186,11 @@ func TestBatchRecordLinksFromViewOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
 		_, err = previewSelection([]string{filtered, unreadable})
 		requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-		limitedGuard.ExpectedAnchorRevision = adjustedAnchor.Revision
+		limitedGuard.ExpectedAnchorRevision = guard.ExpectedAnchorRevision
 		_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, adjustedAnchor.ID, limitedGuard, selection)
 		requireDomainError(t, err, http.StatusForbidden, "record_link_capacity_forbidden")
-		_, err = repo.PreviewLocalRelatedViewAttach(ctx, admin, project.ID, adjustedAnchor.ID, limitedGuard, []string{filtered, third, second})
+		adminLimitedGuard.ExpectedAnchorRevision = readRelatedViewAnchorRevision(t, repo, admin, project.ID, adjustedAnchor.ID)
+		_, err = repo.PreviewLocalRelatedViewAttach(ctx, admin, project.ID, adjustedAnchor.ID, adminLimitedGuard, []string{filtered, third, second})
 		requireDomainError(t, err, http.StatusConflict, "relation_limit")
 		assertUnchanged(before)
 		updatedEvents(0)

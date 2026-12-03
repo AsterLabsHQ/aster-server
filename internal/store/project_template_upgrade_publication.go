@@ -32,7 +32,11 @@ func (scope configScope) addProjectDefinitionTemplateUpgrade(ctx context.Context
 
 // The caller holds the project lock and commits the batch result.
 func publishStagedProjectTemplateUpgrade(ctx context.Context, scope configScope, actor Principal, draft ProjectDefinitionDraft) (ProjectConfig, error) {
-	return scope.publishProjectDefinitionDraft(ctx, actor, "", draft, PublishProjectDefinitionDraftInput{}, true)
+	_, role, err := manageProjectConfiguration(ctx, scope.tx, actor, scope.project, true)
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	return scope.publishProjectDefinitionDraft(ctx, actor, role, draft, PublishProjectDefinitionDraftInput{}, true)
 }
 
 func readTemplateUpgradeProjectViews(ctx context.Context, scope configScope) ([]SavedView, error) {
@@ -88,6 +92,9 @@ func (scope configScope) checkTemplateUpgradeViews(ctx context.Context, plan pro
 		unchanged := old.ID != "" && sameDefinition(old.ViewInput, view.ViewInput)
 		if old.ID != "" && (old.Scope != view.Scope || (old.Scope == viewScopeFixed && old.TypeID != view.TypeID)) {
 			return conflict("immutable_template_upgrade_view_scope", "模板升级不能改变共享视图的范围方式或固定范围的工作项类型")
+		}
+		if err := nextCatalog.validateCriteriaAudience(view.ViewInput); err != nil {
+			return err
 		}
 		if nextCatalog.validate(view.ViewInput) != nil && (!unchanged || previousCatalog.validate(old.ViewInput) == nil) {
 			return conflict("invalid_template_upgrade_view", "共享视图「"+view.Name+"」与升级后的项目定义不兼容")

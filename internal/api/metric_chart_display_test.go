@@ -81,6 +81,9 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 			Schemas map[string]struct {
 				Required   []string
 				Properties map[string]yaml.Node
+				AllOf      []struct {
+					Ref string `yaml:"$ref"`
+				} `yaml:"allOf"`
 			}
 		}
 	}
@@ -137,7 +140,16 @@ func TestMetricChartOpenAPIPaths(t *testing.T) {
 			t.Errorf("%s does not document the permission filtering flag", name)
 		}
 	}
-	for _, name := range []string{"SavedViewInput", "SavedView", "ProjectTemplateSharedView"} {
+	for schema, fields := range map[string]string{"SavedViewInput": "SavedViewWritableFields", "ProjectViewSettings": "SavedViewMetadata"} {
+		found := false
+		for _, part := range schemas[schema].AllOf {
+			found = found || part.Ref == "#/components/schemas/"+fields
+		}
+		if !found {
+			t.Errorf("%s does not include the shared view fields in %s", schema, fields)
+		}
+	}
+	for _, name := range []string{"SavedViewWritableFields", "SavedViewMetadata", "ProjectTemplateSharedView"} {
 		mode := schemas[name].Properties["mode"]
 		var values struct{ Enum []string }
 		if err := mode.Decode(&values); err != nil || !slices.Contains(values.Enum, "metrics") {

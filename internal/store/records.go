@@ -79,6 +79,14 @@ func normalizeCreateRecordInput(principal Principal, projectID string, input Cre
 }
 
 func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
+	return s.createRecordCommand(ctx, principal, projectID, input, key, false)
+}
+
+func (s *Store) CreateWorkItem(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string) (Record, error) {
+	return s.createRecordCommand(ctx, principal, projectID, input, key, true)
+}
+
+func (s *Store) createRecordCommand(ctx context.Context, principal Principal, projectID string, input CreateRecordInput, key string, public bool) (Record, error) {
 	if len(key) > 128 {
 		return Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
 	}
@@ -132,8 +140,8 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 		if err != nil {
 			return err
 		}
-		if (guardedInitialLinks || input.CrossSpaceRelatedView != nil) && principal.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, principal, ApplicationScopeWorkItemsRead, false); err != nil {
+		if (public || guardedInitialLinks || input.CrossSpaceRelatedView != nil) && principal.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, principal, ApplicationScopeWorkItemsRead, public); err != nil {
 				return err
 			}
 		}
@@ -155,6 +163,12 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 				if !bytes.Equal(previousHash, digest[:]) {
 					return conflict("idempotency_conflict", "该幂等键已用于不同的请求")
 				}
+				if public && !previous.WorkItemRevision.Valid() {
+					return errors.New("create work item receipt has no scoped revision")
+				}
+				// The receipt is an authorized projection of the original result.
+				// Issuing a current token here would authorize its stale values.
+				result.WorkItemRevision = previous.WorkItemRevision
 				return nil
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
@@ -186,8 +200,15 @@ func (s *Store) CreateRecord(ctx context.Context, principal Principal, projectID
 		if err != nil {
 			return err
 		}
+		if public || key != "" {
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, recordLifecycleNotDeleted)
+			if err != nil {
+				return err
+			}
+		}
 		if key != "" {
 			receipt.Record = recordReceipt(result, record.Values)
+			receipt.WorkItemRevision = result.WorkItemRevision
 			response, err := json.Marshal(receipt)
 			if err != nil {
 				return err
@@ -217,7 +238,8 @@ func createRecordIdempotencyIdentity(actor Principal) (string, string) {
 
 type createRecordReceipt struct {
 	Record
-	TaskTemplateSelectorFieldID string `json:"taskTemplateSelectorFieldId,omitempty"`
+	WorkItemRevision            WorkItemRevision `json:"workItemRevision"`
+	TaskTemplateSelectorFieldID string           `json:"taskTemplateSelectorFieldId,omitempty"`
 }
 
 // Keep the authorized snapshot for retries, but persist only source attributes.
@@ -260,6 +282,10 @@ func (s *Store) Record(ctx context.Context, principal Principal, projectID, reco
 	}
 	summary := hierarchy[0]
 	record.Parent, record.ChildCount = summary.parent, &summary.childCount
+	record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordLifecycleActive)
+	if err != nil {
+		return Record{}, err
+	}
 	return record, tx.Commit()
 }
 
@@ -732,6 +758,7 @@ func finishRecordCreation(ctx context.Context, access recordAccess, creation rec
 
 type recordUpdate struct {
 	UpdateRecordInput
+	workItemRevision                WorkItemRevision
 	scheduleProvided                bool
 	batch                           bool
 	batchTransitionAttachmentClaims map[string]string
@@ -741,6 +768,10 @@ type recordUpdate struct {
 }
 
 func normalizeRecordUpdate(principal Principal, input UpdateRecordInput) (recordUpdate, error) {
+	return normalizeRecordUpdateInput(principal, input, input.Revision > 0)
+}
+
+func normalizeRecordUpdateInput(principal Principal, input UpdateRecordInput, validRevision bool) (recordUpdate, error) {
 	if principal.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.Status != nil || input.TransitionValues != nil) {
 		return recordUpdate{}, applicationOperationForbidden()
 	}
@@ -759,7 +790,7 @@ func normalizeRecordUpdate(principal Principal, input UpdateRecordInput) (record
 	if len(input.RoleAppearanceOverrides) > 0 && (input.Status != nil || input.RoleAssignments != nil) {
 		return recordUpdate{}, invalid("role_appearance_update_conflict", "请先更新角色出现状态，再分配人员或流转工作项")
 	}
-	if input.Revision < 1 || (input.Status == nil && input.AssigneeIDs == nil && input.Title == nil && input.Values == nil && input.Schedule == nil && input.RoleAssignments == nil && len(input.RoleAppearanceOverrides) == 0 && input.BusinessLineID == nil) {
+	if !validRevision || (input.Status == nil && input.AssigneeIDs == nil && input.Title == nil && input.Values == nil && input.Schedule == nil && input.RoleAssignments == nil && len(input.RoleAppearanceOverrides) == 0 && input.BusinessLineID == nil) {
 		return recordUpdate{}, invalid("invalid_update", "提交有效修订号和至少一项变更")
 	}
 	if input.BusinessLineID != nil && *input.BusinessLineID != "" && !configIdentifier.MatchString(*input.BusinessLineID) {
@@ -789,13 +820,34 @@ func (s *Store) UpdateRecord(ctx context.Context, principal Principal, projectID
 	if err != nil {
 		return Record{}, err
 	}
+	return s.updateRecordCommand(ctx, principal, projectID, recordID, update)
+}
+
+func (s *Store) UpdateWorkItem(ctx context.Context, principal Principal, projectID, recordID string, input UpdateWorkItemInput) (Record, error) {
+	update, err := normalizeRecordUpdateInput(principal, input.UpdateRecordInput, input.Revision.Valid())
+	if err != nil {
+		return Record{}, err
+	}
+	update.workItemRevision = input.Revision
+	return s.updateRecordCommand(ctx, principal, projectID, recordID, update)
+}
+
+func (s *Store) updateRecordCommand(ctx context.Context, principal Principal, projectID, recordID string, update recordUpdate) (Record, error) {
 	var result Record
-	err = s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
+	err := s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
+		if update.workItemRevision != "" && principal.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, principal, ApplicationScopeWorkItemsRead, true); err != nil {
+				return err
+			}
+		}
 		access, err := loadRecordWriteAccess(ctx, tx, principal, projectID)
 		if err != nil {
 			return err
 		}
 		result, err = updateRecordInTransaction(ctx, access, configRevision, recordID, update, false)
+		if err == nil && update.workItemRevision != "" {
+			result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, recordLifecycleNotDeleted)
+		}
 		return err
 	})
 	if err != nil {
@@ -825,7 +877,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
 		return Record{}, conflict("stale_config_revision", "项目配置已更新，请重新加载详情表单后再提交")
 	}
-	if before.Revision != input.Revision {
+	if input.workItemRevision == "" && before.Revision != input.Revision {
 		return Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	command := automationActionFrom(ctx, principal)
@@ -1067,6 +1119,11 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 		}
 		plannedNodeAssignees, err = planRecordNodeAssigneeRefills(ctx, access, before, result, previousLineKey, nextLineKey)
 		if err != nil {
+			return Record{}, err
+		}
+	}
+	if input.workItemRevision != "" {
+		if err := access.requireWorkItemRevision(ctx, before.ID, input.workItemRevision); err != nil {
 			return Record{}, err
 		}
 	}
@@ -1312,17 +1369,18 @@ func validateAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID stri
 }
 
 func replaceAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, memberIDs []string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM record_assignees WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3`,
-		tenantID, projectID, recordID); err != nil {
-		return err
-	}
-	for _, memberID := range memberIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id)
-			VALUES ($1, $2, $3, $4)`, tenantID, projectID, recordID, memberID); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := tx.ExecContext(ctx, `WITH requested AS MATERIALIZED (
+		SELECT member_id FROM unnest($4::text[]) AS assignment(member_id)
+	), removed AS (
+		DELETE FROM record_assignees current_assignment
+		WHERE (current_assignment.tenant_id,current_assignment.project_id,current_assignment.record_id)=($1,$2,$3)
+			AND NOT EXISTS (SELECT 1 FROM requested w WHERE w.member_id=current_assignment.member_id)
+	)
+	INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id)
+	SELECT $1, $2, $3, member_id FROM requested WHERE true
+	ON CONFLICT (tenant_id, project_id, record_id, member_id) DO NOTHING`,
+		tenantID, projectID, recordID, memberIDs)
+	return err
 }
 
 func validateFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, values, previous map[string]json.RawMessage) error {

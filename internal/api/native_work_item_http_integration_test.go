@@ -149,10 +149,10 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 
 	const rootBody = `{"typeId":"shot","title":"HTTP root shot","values":{"shot_code":"HTTP-001"}}`
 	key := map[string]string{"Idempotency-Key": "native-http-root"}
-	var root, replay, child, peer store.Record
+	var root, replay, child, peer store.WorkItemSnapshot
 	read(send(http.MethodPost, records, member, rootBody, key, http.StatusCreated), &root)
 	read(send(http.MethodPost, records, member, rootBody, key, http.StatusCreated), &replay)
-	if root.ID != replay.ID || root.Revision != replay.Revision {
+	if root.ID != replay.ID || !root.Revision.Valid() || root.Revision != replay.Revision {
 		t.Fatal("HTTP create replay changed identity or revision")
 	}
 	const taskTitle = "private HTTP deletion fixture title"
@@ -160,7 +160,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		TypeID: "task", Title: taskTitle, OwnerID: root.ID,
 	}), nil, http.StatusCreated), &child)
 	read(send(http.MethodPost, records, member, `{"typeId":"shot","title":"HTTP peer shot"}`, nil, http.StatusCreated), &peer)
-	for _, record := range []store.Record{root, child, peer} {
+	for _, record := range []store.WorkItemSnapshot{root, child, peer} {
 		parsed, err := uuid.Parse(record.ID)
 		if err != nil || parsed.Version() != 7 || parsed.Variant() != uuid.RFC4122 || parsed.String() != record.ID {
 			t.Fatalf("noncanonical work item ID %q", record.ID)
@@ -178,20 +178,27 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	problem(send(http.MethodGet, records+"/"+root.ID, "", "", nil, http.StatusUnauthorized), "unauthenticated")
 	problem(send(http.MethodPost, records, member, `{"typeId":"task","title":"Invalid owner","ownerId":"HTTP-001"}`,
 		nil, http.StatusBadRequest), "invalid_identifier")
-	var childDetail store.Record
+	var childDetail store.WorkItemSnapshot
 	read(send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusOK), &childDetail)
 	if childDetail.ID != child.ID || childDetail.OwnerID != root.ID {
 		t.Fatalf("customer lookup returned another task or owner: %q / %q", childDetail.ID, childDetail.OwnerID)
 	}
 
-	var updated store.Record
+	var updated store.WorkItemSnapshot
 	title := "HTTP root updated"
-	read(send(http.MethodPatch, records+"/"+root.ID, member, body(store.UpdateRecordInput{
-		Revision: root.Revision, Title: &title,
-	}), nil, http.StatusOK), &updated)
-	if updated.ID != root.ID || updated.Revision != root.Revision+1 {
+	read(send(http.MethodPatch, records+"/"+root.ID, member, body(store.UpdateWorkItemInput{Revision: root.Revision, UpdateRecordInput: store.UpdateRecordInput{Title: &title}}), nil, http.StatusOK), &updated)
+	if updated.ID != root.ID || !updated.Revision.Valid() || updated.Revision == root.Revision {
 		t.Fatal("HTTP update changed system identity or did not advance revision")
 	}
+	// Retrying the creation after a later edit keeps the creation snapshot and
+	// cannot issue an update token for newer state that this receipt never read.
+	read(send(http.MethodPost, records, member, rootBody, key, http.StatusCreated), &replay)
+	if replay.ID != root.ID || replay.Title != root.Title || replay.Revision != root.Revision || replay.Revision == updated.Revision {
+		t.Fatal("create replay changed the original snapshot or refreshed its precondition")
+	}
+	problem(send(http.MethodPatch, records+"/"+root.ID, member, body(store.UpdateWorkItemInput{
+		Revision: replay.Revision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
+	}), nil, http.StatusConflict), "stale_revision")
 	linksPath := "/open/v1/projects/" + projectID + "/links"
 	problem(send(http.MethodPost, linksPath, member, body(store.CreateLinkInput{
 		RelationID: "shot_reference", SourceID: "HTTP-001", TargetID: peer.ID,
@@ -205,9 +212,18 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatalf("wrong HTTP link result: %+v", links.Items)
 	}
 
+	var memberChild store.WorkItemSnapshot
+	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
+	var childLifecycleRevision int64
+	if err := db.QueryRowContext(ctx, `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		store.DemoTenantID, projectID, child.ID).Scan(&childLifecycleRevision); err != nil {
+		t.Fatal(err)
+	}
+	childRevisionBeforeDelete := childDetail.Revision
+	memberRevisionBeforeDelete := memberChild.Revision
 	const callerRequestID = "untrusted-delete-request-id"
 	deletePath := records + "/" + child.ID
-	_, deleteHeaders := sendResponse(http.MethodDelete, fmt.Sprintf("%s?revision=%d", deletePath, child.Revision), member, "",
+	_, deleteHeaders := sendResponse(http.MethodDelete, deletePath+"?revision="+fmt.Sprint(childLifecycleRevision), member, "",
 		map[string]string{"X-Request-ID": callerRequestID}, http.StatusNoContent)
 	requestID := deleteHeaders.Get("X-Request-ID")
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(requestID) {
@@ -218,19 +234,32 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=(a.tenant_id,a.project_id,a.id)
 		WHERE (a.tenant_id,a.project_id,a.resource_type,a.resource_id,a.resource_revision,a.request_id)=($1,$2,'work_item',$3,$4,$5)
 		AND a.event_type='work_item.deleted' AND o.event_type=a.event_type AND o.customer_visible
-		AND o.customer_payload->>'event_id'=a.id`, store.DemoTenantID, projectID, child.ID, child.Revision+1, requestID).
+		AND o.customer_payload->>'event_id'=a.id`, store.DemoTenantID, projectID, child.ID, childLifecycleRevision+1, requestID).
 		Scan(&deleteEventID, &deleteActor); err != nil || deleteActor != store.DemoMemberID || deleteEventID == "" {
 		t.Fatalf("delete request did not correlate with the durable audit and customer outbox: actor=%q err=%v", deleteActor, err)
 	}
 	send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusNotFound)
 	var restored store.RecordRecycleBinEntry
+	var recycled store.RecordRecycleBinPage
+	read(send(http.MethodGet, "/open/v1/projects/"+projectID+"/record-recycle-bin", member, "", nil, http.StatusOK), &recycled)
+	var recoveryRevision int64
+	for _, item := range recycled.Items {
+		if item.ID == child.ID {
+			recoveryRevision = item.Revision
+			break
+		}
+	}
+	if recoveryRevision != childLifecycleRevision+1 {
+		t.Fatal("recycle bin omitted the eligible work item's recovery precondition")
+	}
 	read(send(http.MethodPost, "/open/v1/projects/"+projectID+"/record-recycle-bin/"+child.ID+":restore",
-		member, body(map[string]int64{"revision": child.Revision + 1}), nil, http.StatusOK), &restored)
-	if restored.ID != child.ID || restored.Revision != child.Revision+2 {
+		member, body(map[string]int64{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
+	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
+	if restored.ID != child.ID || restored.Revision != recoveryRevision+1 || !memberChild.Revision.Valid() || memberChild.Revision == memberRevisionBeforeDelete {
 		t.Fatal("HTTP recycle recovery changed identity or left an incorrect revision")
 	}
 	read(send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusOK), &childDetail)
-	if childDetail.ID != child.ID || childDetail.Revision != restored.Revision || childDetail.OwnerID != root.ID {
+	if childDetail.ID != child.ID || !childDetail.Revision.Valid() || childDetail.Revision == childRevisionBeforeDelete || childDetail.OwnerID != root.ID {
 		t.Fatal("customer lookup did not return the restored task at its original identity")
 	}
 

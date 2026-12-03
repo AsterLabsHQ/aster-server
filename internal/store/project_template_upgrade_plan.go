@@ -17,7 +17,7 @@ func planProjectTemplateUpgrade(ctx context.Context, tx *sql.Tx, actor Principal
 	plan := plannedProjectTemplateUpgrade{entry: ProjectTemplateUpgradeEntry{
 		ProjectID: projectID, Changes: []ProjectTemplateUpgradeChange{}, Issues: []ConfigurationIssue{},
 	}}
-	revision, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, write)
+	revision, projectRole, err := manageProjectConfiguration(ctx, tx, actor, projectID, write)
 	if err != nil {
 		return plan, err
 	}
@@ -125,7 +125,7 @@ func planProjectTemplateUpgrade(ctx context.Context, tx *sql.Tx, actor Principal
 			return plan, err
 		}
 		preview := newProjectDefinitionPublishPreview(candidate)
-		if _, err := planProjectDefinitionPublicationForUpgrade(ctx, scope, candidate, preview, plan.draft); err != nil {
+		if _, err := planProjectDefinitionPublicationForUpgrade(ctx, scope, candidate, preview, plan.draft, projectRole); err != nil {
 			return plan, err
 		}
 		if len(preview.Issues) != 0 {

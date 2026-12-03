@@ -26,7 +26,7 @@ func (s *crossSpaceViewCreateTestStore) ListCrossSpaceRelatedViewCreateOptions(_
 			ExpectedCrossSpaceFieldBindingsRevision: 1, ExpectedRelationRevision: 3}}, nil
 }
 
-func (s *crossSpaceViewCreateTestStore) CreateRecord(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
+func (s *crossSpaceViewCreateTestStore) CreateWorkItem(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
 	s.created, s.project, s.retryKey = input, project, key
 	return store.Record{ID: httpTestRecordID}, nil
 }

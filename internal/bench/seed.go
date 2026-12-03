@@ -409,7 +409,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 			"revision", "config_revision", "created_at", "archived_at",
 			"planned_start_date", "planned_due_date", "estimate_minutes",
 			"flow_key", "created_by_member_id", "status_entered_at", "status_entered_revision",
-			"deleted_at", "deleted_by_member_id", "recovered_revision", "updated_at")
+			"deleted_at", "deleted_by_member_id", "record_recycle_stamp", "recovered_revision", "updated_at")
 		tasksCopy := newCopyTable("tasks", "tenant_id", "project_id", "id", "owner_id", "base_duration_workdays")
 		taskDepsCopy := newCopyTable("task_dependencies", "tenant_id", "project_id", "task_id", "predecessor_id", "kind", "schedule_linked")
 		linksCopy := newCopyTable("record_links", "tenant_id", "project_id", "relation_id", "source_type_id", "target_type_id", "source_id", "target_id", "hierarchy")
@@ -485,7 +485,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 				if err := recordsCopy.add(ctx, pgxConn, tenantID, pid, planRootRecordID, "requirement",
 					"Bench Plan Root Requirement", "development", planRootAttrs, int64(2), int64(1),
 					planRootTs, nil, planStartBase, planEnd, int32(4800),
-					"requirement-node-flow", memberIDs[0], planRootTs, int64(1), nil, nil, int64(0), planRootTs); err != nil {
+					"requirement-node-flow", memberIDs[0], planRootTs, int64(1), nil, nil, nil, int64(0), planRootTs); err != nil {
 					return err
 				}
 				if err := assigneesCopy.add(ctx, pgxConn, tenantID, pid, planRootRecordID, memberIDs[0]); err != nil {
@@ -549,7 +549,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 					dd := sd.AddDate(0, 0, 14)
 					if err := recordsCopy.add(ctx, pgxConn, tenantID, pid, tid, "task",
 						fmt.Sprintf("Plan Phase %03d", i+1), "in_progress", `{"task_estimate":40}`, int64(1), int64(1),
-						ts, nil, sd, dd, int32(2400), "task-flow", memberIDs[0], ts, int64(1), nil, nil, int64(0), ts); err != nil {
+						ts, nil, sd, dd, int32(2400), "task-flow", memberIDs[0], ts, int64(1), nil, nil, nil, int64(0), ts); err != nil {
 						return err
 					}
 					if err := tasksCopy.add(ctx, pgxConn, tenantID, pid, tid, planRootRecordID, int32(10)); err != nil {
@@ -579,7 +579,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 					}
 					if err := recordsCopy.add(ctx, pgxConn, tenantID, pid, tid, "task",
 						fmt.Sprintf("Plan Task %04d", i+1), status, fmt.Sprintf(`{"task_estimate":%d}`, dur*8), int64(1), int64(1),
-						ts, nil, sd, dd, int32(dur*480), "task-flow", memberIDs[0], ts, int64(1), nil, nil, int64(0), ts); err != nil {
+						ts, nil, sd, dd, int32(dur*480), "task-flow", memberIDs[0], ts, int64(1), nil, nil, nil, int64(0), ts); err != nil {
 						return err
 					}
 					if err := tasksCopy.add(ctx, pgxConn, tenantID, pid, tid, phaseIDs[phaseIdx], int32(dur)); err != nil {
@@ -605,7 +605,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 				if err := recordsCopy.add(ctx, pgxConn, tenantID, pid, detailRecordID, "requirement",
 					"Bench Detail Requirement", "development", detailAttrs, int64(25), int64(1),
 					detailTs, nil, planStartBase, planStartBase.AddDate(0, 0, 21), int32(960),
-					"requirement-flow", memberIDs[0], detailTs.Add(24*time.Minute), int64(25), nil, nil, int64(0), detailTs.Add(24*time.Minute)); err != nil {
+					"requirement-flow", memberIDs[0], detailTs.Add(24*time.Minute), int64(25), nil, nil, nil, int64(0), detailTs.Add(24*time.Minute)); err != nil {
 					return err
 				}
 				if err := assigneesCopy.add(ctx, pgxConn, tenantID, pid, detailRecordID, memberIDs[0]); err != nil {
@@ -701,7 +701,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 
 				// Lifecycle distribution: 93% active, 5% archived, 2% deleted (recycle bin)
 				var archivedAt, deletedAt any
-				var deletedBy any
+				var deletedBy, recycleStamp any
 				lifeRoll := rng.float64()
 				// Keep early records active so links, hierarchy, and node flows stay active.
 				if rIdx > 10 && typeID != "iteration" {
@@ -710,6 +710,8 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 					} else if lifeRoll < 0.07 {
 						deletedAt = ts.Add(72 * time.Hour)
 						deletedBy = memberIDs[0]
+						// COPY inserts a deleted record without running the deletion update trigger.
+						recycleStamp = uuid.NewSHA1(recID, []byte("benchmark-recycle-stamp"))
 					}
 				}
 
@@ -736,7 +738,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 				title := fmt.Sprintf("[%s] %s #%d", pid, typeID, rIdx+1)
 				recordsCopy.addBuffered(tenantID, pid, recID, typeID, title, status, attrsJSON,
 					int64(1), int64(1), ts, archivedAt, startDate, dueDate, estMin,
-					flowKey, creator, ts, int64(1), deletedAt, deletedBy, int64(0), ts)
+					flowKey, creator, ts, int64(1), deletedAt, deletedBy, recycleStamp, int64(0), ts)
 
 				if typeID == "iteration" && len(iterIDs) < 64 {
 					iterIDs = append(iterIDs, recID)
@@ -1146,11 +1148,12 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	proj0 := projectIDs[0]
 	pvID := "bench-project-view"
 	pvSettings := map[string]any{
-		"name":       "Bench Requirements Metrics View",
-		"typeId":     "requirement",
-		"mode":       "metrics",
-		"visibility": "shared",
-		"columns":    []string{"requirement_priority", "requirement_category", "requirement_score"},
+		"name":             "Bench Requirements Metrics View",
+		"typeId":           "requirement",
+		"mode":             "metrics",
+		"visibility":       "shared",
+		"criteriaAudience": "view_readers",
+		"columns":          []string{"requirement_priority", "requirement_category", "requirement_score"},
 	}
 	pvSettingsJSON, err := json.Marshal(pvSettings)
 	if err != nil {

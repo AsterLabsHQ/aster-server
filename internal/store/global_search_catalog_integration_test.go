@@ -163,9 +163,9 @@ func TestGlobalSearchCatalogViewsAndProjectsRespectLiveAccessOnPostgres(t *testi
 	assertSearchItemIDs(t, views(reader, restricted.Name), 0)
 	assertSearchItemIDs(t, views(admin, restricted.Name), 1, restricted.ID)
 
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
 	assertSearchItemIDs(t, views(reader, shared.Name), 0)
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
 	must(t, err)
 	assertSearchItemIDs(t, views(reader, shared.Name), 1, shared.ID)
 	must(t, repo.RemoveProjectMember(ctx, admin, project.ID, reader.MemberID))

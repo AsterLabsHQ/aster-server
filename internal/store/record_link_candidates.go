@@ -31,7 +31,7 @@ type RecordLinkCandidatePage struct {
 	NextCursor                string                `json:"nextCursor,omitempty"`
 	SourceID                  string                `json:"sourceId"`
 	FormID                    string                `json:"formId"`
-	AnchorRevision            int64                 `json:"anchorRevision"`
+	AnchorRevision            WorkItemRevision      `json:"anchorRevision"`
 	AdjustmentSearchAvailable bool                  `json:"adjustmentSearchAvailable"`
 }
 
@@ -107,7 +107,7 @@ func (s *Store) ListRecordLinkCandidates(ctx context.Context, actor Principal, p
 	link := RecordLinkQueryInput{ViewID: input.ViewID, SourceID: input.SourceID, RelationID: view.source.RelationID, Direction: view.source.Direction}
 	scopeParts := []string{
 		"link-candidates", recordLinkQueryScope(actor, projectID, recordID, link),
-		view.formID, strconv.FormatInt(view.anchorRevision, 10), input.Search,
+		view.formID, string(view.anchorRevision), input.Search,
 	}
 	if view.anchorOperandState != "" {
 		scopeParts = append(scopeParts, view.anchorOperandState)
@@ -124,7 +124,7 @@ func (s *Store) ListRecordLinkCandidates(ctx context.Context, actor Principal, p
 	}
 	scope := filter.cursorScope(recordQueryChecksum([]byte(strings.Join(scopeParts, "\x00"))))
 	order := recordQueryOrderFor(recordQueryCreatedDesc, SavedView{})
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, revision, 0, nil, order)
+	position, err := decodeRecordQueryCursor(input.Cursor, scope, revision, "", nil, order)
 	if err != nil {
 		return RecordLinkCandidatePage{}, err
 	}
@@ -202,7 +202,7 @@ func (s *Store) ListRecordLinkCandidates(ctx context.Context, actor Principal, p
 	// The lookahead row remains eligible for the next page even if this one is empty.
 	if evaluated < len(rows) {
 		last := rows[evaluated-1]
-		page.NextCursor, err = encodeRecordQueryCursor(scope, revision, 0, nil, order,
+		page.NextCursor, err = encodeRecordQueryCursor(scope, revision, "", nil, order,
 			recordQueryRow{RecordQueryItem: RecordQueryItem{ID: last.ID, CreatedAt: last.createdAt}})
 		if err != nil {
 			return RecordLinkCandidatePage{}, err

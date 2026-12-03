@@ -260,7 +260,7 @@ func recordLinkQueryScope(actor Principal, projectID, recordID string, input Rec
 }
 
 func encodeRecordLinkCursor(position Link, scope string, revision int64, anchorOperandState string) (string, error) {
-	raw, err := json.Marshal(recordLinkCursor{Version: 1, Scope: recordQueryRevisionFingerprint(scope, revision, 0),
+	raw, err := json.Marshal(recordLinkCursor{Version: 1, Scope: recordQueryRevisionFingerprint(scope, revision, ""),
 		ConfigRevision: revision, AnchorOperandState: anchorOperandState, Link: position})
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
@@ -279,7 +279,7 @@ func decodeRecordLinkCursor(input RecordLinkQueryInput, anchorID, scope string, 
 	}
 	var position recordLinkCursor
 	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 || position.ConfigRevision < 1 ||
-		position.Scope != recordQueryRevisionFingerprint(scope, position.ConfigRevision, 0) ||
+		position.Scope != recordQueryRevisionFingerprint(scope, position.ConfigRevision, "") ||
 		!configIdentifier.MatchString(position.RelationID) || !ValidWorkItemID(position.SourceID) ||
 		!ValidWorkItemID(position.TargetID) || position.SourceID == position.TargetID ||
 		(input.RelationID != "" && position.RelationID != input.RelationID) ||

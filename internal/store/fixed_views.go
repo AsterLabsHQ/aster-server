@@ -15,9 +15,9 @@ const (
 )
 
 type FixedViewMembershipInput struct {
-	Revision        int64    `json:"revision"`
-	AddRecordIDs    []string `json:"addRecordIds"`
-	RemoveRecordIDs []string `json:"removeRecordIds"`
+	Revision        ProjectViewMembershipRevision `json:"revision"`
+	AddRecordIDs    []string                      `json:"addRecordIds,omitempty"`
+	RemoveRecordIDs []string                      `json:"removeRecordIds,omitempty"`
 }
 
 func normalizeViewScope(input *ViewInput) error {
@@ -45,7 +45,7 @@ func fixedViewSeed(input ViewInput) ([]string, error) {
 }
 
 func normalizeFixedViewMembership(input FixedViewMembershipInput) (FixedViewMembershipInput, error) {
-	if input.Revision < 1 {
+	if !ValidProjectViewMembershipRevision(input.Revision) {
 		return FixedViewMembershipInput{}, invalid("invalid_view_revision", "请提供视图版本号")
 	}
 	total := len(input.AddRecordIDs) + len(input.RemoveRecordIDs)
@@ -73,7 +73,7 @@ func (s *Store) View(ctx context.Context, actor Principal, projectID, viewID str
 		return SavedView{}, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, false)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.read", false)
 	if err != nil {
 		return SavedView{}, err
 	}
@@ -84,20 +84,23 @@ func (s *Store) View(ctx context.Context, actor Principal, projectID, viewID str
 	if err != nil {
 		return SavedView{}, err
 	}
-	if err := projectViewMetadata(ctx, tx, actor.TenantID, projectID, role, &view); err != nil {
+	access := newRecordAccess(tx, actor, projectID)
+	access.admin = role == "admin"
+	if err := projectViewMetadata(ctx, access, role, &view); err != nil {
+		return SavedView{}, err
+	}
+	if err := projectViewMembershipMetadata(ctx, access, &view); err != nil {
 		return SavedView{}, err
 	}
 	return view, tx.Commit()
 }
 
-func projectViewMetadata(ctx context.Context, tx *sql.Tx, tenantID, projectID, role string, view *SavedView) error {
-	catalog, err := readViewCatalog(ctx, tx, tenantID, projectID, []SavedView{*view})
+func projectViewMetadata(ctx context.Context, access recordAccess, role string, view *SavedView) error {
+	catalog, err := readViewCatalog(ctx, access.tx, access.actor.TenantID, access.projectID, []SavedView{*view})
 	if err != nil {
 		return err
 	}
-	applyProjectViewCapabilities(view, role)
-	view.Stale = catalog.validate(view.ViewInput) != nil
-	return nil
+	return newProjectViewSettingsProjection(access, catalog, role).metadata(ctx, view)
 }
 
 func (s *Store) UpdateFixedViewMembership(ctx context.Context, actor Principal, projectID, viewID string,
@@ -107,16 +110,42 @@ func (s *Store) UpdateFixedViewMembership(ctx context.Context, actor Principal, 
 	if err != nil {
 		return SavedView{}, err
 	}
+	if len(input.AddRecordIDs) != 0 {
+		var result SavedView
+		// The physical membership limit includes rows outside an ordinary
+		// collaborator's scope. Admit complete authority before any lookup.
+		err := s.writeCompleteProject(ctx, actor, projectID, fixedViewAddAuthorityRequired(), func(access recordAccess, _ int64) error {
+			var err error
+			result, err = access.updateFixedViewMembership(ctx, "admin", viewID, input)
+			return err
+		})
+		return result, err
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return SavedView{}, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, true)
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return SavedView{}, err
+	}
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.edit_membership", true)
 	if err != nil {
 		return SavedView{}, err
 	}
-	view, err := findView(ctx, tx, actor, projectID, viewID, role == "admin")
+	access := newRecordAccess(tx, actor, projectID)
+	access.admin, access.writing = role == "admin", true
+	view, err := access.updateFixedViewMembership(ctx, role, viewID, input)
+	if err != nil {
+		return SavedView{}, err
+	}
+	return view, tx.Commit()
+}
+
+func (access recordAccess) updateFixedViewMembership(ctx context.Context, role, viewID string, input FixedViewMembershipInput) (SavedView, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	view, err := findView(ctx, tx, actor, projectID, viewID, access.admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
 	}
@@ -132,22 +161,35 @@ func (s *Store) UpdateFixedViewMembership(ctx context.Context, actor Principal, 
 	if view.Scope != viewScopeFixed {
 		return SavedView{}, conflict("view_not_fixed", "仅固定范围视图可以增删指定工作项")
 	}
-	if view.Revision != input.Revision {
-		return SavedView{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
-	}
 	if err := checkFixedViewRecords(ctx, tx, actor, projectID, view.TypeID, role, input.AddRecordIDs, true); err != nil {
 		return SavedView{}, err
 	}
 	if err := checkFixedViewRecords(ctx, tx, actor, projectID, view.TypeID, role, input.RemoveRecordIDs, false); err != nil {
 		return SavedView{}, err
 	}
+	catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{view})
+	if err != nil {
+		return SavedView{}, err
+	}
+	projection := newProjectViewSettingsProjection(access, catalog, role)
+	visible := view
+	if err := projection.metadata(ctx, &visible); err != nil {
+		return SavedView{}, err
+	}
+	revision, err := projectViewMembershipRevision(ctx, access, visible)
+	if err != nil {
+		return SavedView{}, err
+	}
+	if revision != input.Revision {
+		return SavedView{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
+	}
 	if err := applyFixedViewMembership(ctx, tx, actor, projectID, &view, input); err != nil {
 		return SavedView{}, err
 	}
-	if err := projectViewMetadata(ctx, tx, actor.TenantID, projectID, role, &view); err != nil {
+	if err := projection.commandMetadata(ctx, &view); err != nil {
 		return SavedView{}, err
 	}
-	return view, tx.Commit()
+	return view, nil
 }
 
 func checkFixedViewRecords(ctx context.Context, tx *sql.Tx, actor Principal, projectID, typeID, role string, ids []string, activeOnly bool) error {

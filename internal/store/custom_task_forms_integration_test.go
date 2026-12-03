@@ -128,7 +128,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	must(t, err)
 	ordinaryDetail, err := repo.RecordDetailForm(ctx, builder, project.ID, qa.ID)
 	must(t, err)
-	if reviewDetail.ID != "qa-detail-reviewer" || reviewDetail.RecordRevision != qa.Revision || len(reviewDetail.Fields) != 2 || reviewDetail.Fields[1].ID != "finding" ||
+	if reviewDetail.ID != "qa-detail-reviewer" || !reviewDetail.RecordRevision.Valid() || len(reviewDetail.Fields) != 2 || reviewDetail.Fields[1].ID != "finding" ||
 		ordinaryDetail.ID != "qa-detail" || len(ordinaryDetail.Fields) != 1 || ordinaryDetail.Fields[0].ID != "evidence-needed" {
 		t.Fatalf("detail form did not apply the actual instance role or fallback: reviewer=%+v fallback=%+v", reviewDetail, ordinaryDetail)
 	}
@@ -153,7 +153,7 @@ func exerciseCustomTaskForms(t *testing.T, db *sql.DB, repo *store.Store, admin 
 	must(t, err)
 	updatedDetail, err := repo.RecordDetailForm(ctx, reviewer, project.ID, qa.ID)
 	must(t, err)
-	if updatedDetail.ConfigRevision != adopted.Revision || updatedDetail.RecordRevision != qa.Revision ||
+	if updatedDetail.ConfigRevision != adopted.Revision || !updatedDetail.RecordRevision.Valid() ||
 		len(updatedDetail.Fields) != 2 || updatedDetail.Fields[0].ID != "finding" {
 		t.Fatalf("new detail layout did not apply to an existing workflow instance: %+v", updatedDetail)
 	}

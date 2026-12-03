@@ -214,7 +214,7 @@ func (scope configScope) publishProjectDefinitionDraft(ctx context.Context, acto
 	// Publication runs the same checks as the preview, so a blocked publication reports the
 	// preview's first issue whether or not a preview was confirmed.
 	preview := newProjectDefinitionPublishPreview(draft)
-	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
+	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview, role)
 	if err != nil {
 		return ProjectConfig{}, err
 	}

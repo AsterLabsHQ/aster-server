@@ -37,19 +37,21 @@ func (s *recordLinksHTTPTestStore) CreateRecordLinkFromView(_ context.Context, _
 	return store.Link{RelationID: "relation", SourceID: anchorID, TargetID: input.RecordID}, nil
 }
 
+const testRelatedViewAnchorRevision = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
 func TestRecordLinkViewCommandCarriesAnchorGuard(t *testing.T) {
 	data := &recordLinksHTTPTestStore{}
 	server := signedInTestServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/links"
 	body := `{"viewId":"ordinary","sourceId":"primary","recordId":"` + httpTestPeerRecordID +
-		`","expectedConfigRevision":1,"expectedFormId":"ticket-detail","expectedAnchorRevision":3}`
+		`","expectedConfigRevision":1,"expectedFormId":"ticket-detail","expectedAnchorRevision":"` + testRelatedViewAnchorRevision + `"}`
 	for _, test := range []struct {
 		body   string
 		status int
 	}{
 		{body, http.StatusCreated},
 		{strings.Replace(body, `,"expectedFormId":"ticket-detail"`, "", 1), http.StatusBadRequest},
-		{strings.Replace(body, `"expectedAnchorRevision":3`, `"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
+		{strings.Replace(body, `"expectedAnchorRevision":"`+testRelatedViewAnchorRevision+`"`, `"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
 	} {
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(test.body))
 		request.Header.Set("Content-Type", "application/json")
@@ -59,7 +61,7 @@ func TestRecordLinkViewCommandCarriesAnchorGuard(t *testing.T) {
 			t.Fatalf("expected %d, got %d %s", test.status, response.Code, response.Body)
 		}
 	}
-	if data.guarded.ExpectedFormID != "ticket-detail" || data.guarded.ExpectedAnchorRevision != 3 {
+	if data.guarded.ExpectedFormID != "ticket-detail" || data.guarded.ExpectedAnchorRevision != testRelatedViewAnchorRevision {
 		t.Fatalf("guarded command lost its anchor context: %+v", data.guarded)
 	}
 }

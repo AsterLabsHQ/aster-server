@@ -136,12 +136,12 @@ func exerciseRecordQuery(t *testing.T, repo *store.Store, admin store.Principal)
 	requireStatus(t, err, http.StatusNotFound)
 	viewQuery := store.RecordQueryInput{ViewID: shared.ID, StatusIDs: []string{"open"}, Limit: 1}
 	viewPage := query(editor, viewQuery)
-	if len(viewPage.Items) != 1 || viewPage.ViewRevision != shared.Revision || viewPage.NextCursor == "" ||
+	if len(viewPage.Items) != 1 || !store.ValidProjectViewReadRevision(viewPage.ViewRevision) || viewPage.NextCursor == "" ||
 		len(viewPage.Items[0].Values) != 1 || viewPage.Items[0].Values["priority"] == nil {
 		t.Fatalf("shared view settings did not apply: %+v", viewPage)
 	}
-	viewInput.Name, viewInput.Revision = "新版视图", shared.Revision
-	_, err = repo.UpdateView(ctx, admin, project.ID, shared.ID, viewInput)
+	viewInput.Name = "新版视图"
+	_, err = repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: shared.SettingsRevision})
 	must(t, err)
 	viewQuery.Cursor = viewPage.NextCursor
 	_, err = repo.QueryRecords(ctx, editor, project.ID, viewQuery)

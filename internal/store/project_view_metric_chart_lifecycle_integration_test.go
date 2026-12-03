@@ -127,10 +127,10 @@ func TestProjectViewMetricChartLifecycleOnPostgres(t *testing.T) {
 	}
 	_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, shared.ID, chart.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
 	_, err = repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision+1)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, shared.ID))
 	must(t, err)
 	restored, err := repo.RestoreProjectViewMetricChartFromRecycleBin(ctx, collaborator, project.ID, shared.ID, chart.ID, updated.Revision+1)
 	must(t, err)

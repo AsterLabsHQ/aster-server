@@ -30,7 +30,8 @@ func TestSavedViewFieldCriteriaUseCurrentTypeCatalog(t *testing.T) {
 		{name: "wrong formula type", typeID: "issue", filter: &RecordQueryFilter{FieldID: "total", Operator: "gte", Value: json.RawMessage(`"1000"`)}, want: "invalid_record_filter"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			view := ViewInput{Name: "Criteria", Visibility: "shared", Mode: "list", TypeID: test.typeID, Filter: test.filter, FormulaSort: test.sort}
+			view := ViewInput{Name: "Criteria", Visibility: "shared", Mode: "list", TypeID: test.typeID,
+				Filter: test.filter, FormulaSort: test.sort, CriteriaAudience: projectViewCriteriaReaders}
 			if err := catalog.validate(view); (err != nil && test.want == "") || formulaTestErrCode(err) != test.want {
 				t.Fatalf("validate error %v, want %q", err, test.want)
 			}
@@ -40,7 +41,8 @@ func TestSavedViewFieldCriteriaUseCurrentTypeCatalog(t *testing.T) {
 		})
 	}
 	view := ViewInput{Name: "Criteria", Visibility: "shared", Mode: "list", TypeID: "issue", Filter: validFilter, FormulaSort: validSort, Descending: true}
-	if err := normalizeView(&view); err != nil || string(view.Filter.All[0].Value) != `1e3` || !view.Descending {
+	if err := normalizeView(&view); err != nil || string(view.Filter.All[0].Value) != `1e3` || !view.Descending ||
+		view.CriteriaAudience != projectViewCriteriaReaders {
 		t.Fatalf("normalization did not preserve view ordering and canonicalize the filter: %+v, %v", view, err)
 	}
 }

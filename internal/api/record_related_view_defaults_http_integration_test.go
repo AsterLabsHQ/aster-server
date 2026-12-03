@@ -82,7 +82,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		store.CreateProjectInput{Name: "模板项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: version.Revision}, http.StatusCreated)
 
 	type viewFixture struct {
-		anchor, high, low, other store.Record
+		anchor, high, low, other store.WorkItemSnapshot
 		anchorPath               string
 	}
 	seed := func(projectID string) viewFixture {
@@ -90,14 +90,14 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		path := projects + "/" + projectID
 		h.request(http.MethodPut, path+"/members/"+reader.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
 		h.request(http.MethodPut, path+"/members/"+collaborator.ID, admin, map[string]string{"role": "editor"}, http.StatusOK)
-		create := func(title, phase, lane, rank string, reviewed bool, assignments map[string][]string) store.Record {
+		create := func(title, phase, lane, rank string, reviewed bool, assignments map[string][]string) store.WorkItemSnapshot {
 			t.Helper()
 			values := map[string]json.RawMessage{"phase": json.RawMessage(`"` + phase + `"`),
 				"lane": json.RawMessage(`"` + lane + `"`), "rank": json.RawMessage(rank)}
 			if reviewed {
 				values["private-review"] = json.RawMessage(`"private-ready-marker"`)
 			}
-			return configurationHTTPDecode[store.Record](h, http.MethodPost, path+"/records", admin,
+			return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
 				store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: assignments}, http.StatusCreated)
 		}
 		anchor := create("待处理锚点", "waiting", "b", "5", false, map[string][]string{"reviewer": {collaborator.ID}})
@@ -320,7 +320,7 @@ func assertRelatedViewSettingsHTTP(h configurationHTTP, admin, member, collabora
 	return reset
 }
 
-func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, projectPath, projectID string, anchor store.Record) {
+func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, projectPath, projectID string, anchor store.WorkItemSnapshot) {
 	h.t.Helper()
 	const viewID, sourceID, relationID = "guarded-deliveries", "followups", "delivery-followups"
 	const counterpartType = "delivery-attachment"
@@ -334,11 +334,11 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 			"phase": json.RawMessage(`"` + phase + `"`), "lane": json.RawMessage(`"` + lane + `"`),
 		}}
 	}
-	create := func(title, phase, lane string) store.Record {
+	create := func(title, phase, lane string) store.WorkItemSnapshot {
 		h.t.Helper()
 		input := inputFor(title, phase, lane)
 		input.Values["private-review"] = json.RawMessage(`"guarded-hidden-review-marker"`)
-		return configurationHTTPDecode[store.Record](h, http.MethodPost, projectPath+"/records", admin, input, http.StatusCreated)
+		return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, projectPath+"/records", admin, input, http.StatusCreated)
 	}
 	seed := create("已关联就绪", "ready", "a")
 	good := create("可关联就绪", "ready", "a")
@@ -475,13 +475,13 @@ func assertRelatedViewSettingsWritesHTTP(h configurationHTTP, admin, editor, pro
 		return input
 	}
 	h.expectProblem(http.MethodPost, projectPath+"/records", editor, createInView(deniedTitle, "waiting"), http.StatusConflict, mismatch)
-	denied := configurationHTTPDecode[store.RecordQueryPage](h, http.MethodPost, projectPath+"/records:query", editor,
+	denied := configurationHTTPDecode[store.WorkItemQueryPage](h, http.MethodPost, projectPath+"/records:query", editor,
 		store.RecordQueryInput{TypeIDs: []string{counterpartType}, Search: deniedTitle}, http.StatusOK)
 	if len(denied.Items) != 0 {
 		h.t.Fatalf("rejected guarded create left a persisted work item: %+v", denied.Items)
 	}
 	assertLinks(seed.ID, good.ID)
-	created := configurationHTTPDecode[store.Record](h, http.MethodPost, projectPath+"/records", editor, createInView("guarded ready creation", "ready"), http.StatusCreated)
+	created := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, projectPath+"/records", editor, createInView("guarded ready creation", "ready"), http.StatusCreated)
 	assertItems(readView(), seed.ID, good.ID, created.ID)
 
 	request := payload(previewTarget.ID)

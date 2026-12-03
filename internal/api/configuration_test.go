@@ -17,7 +17,7 @@ type configurationTestStore struct {
 	preview     store.CreateProjectInput
 	newTemplate store.CreateTemplateInput
 	deleted     store.Link
-	updated     store.UpdateRecordInput
+	updated     store.UpdateWorkItemInput
 }
 
 func (s *configurationTestStore) Config(_ context.Context, _ store.Principal, projectID string) (store.ProjectConfig, error) {
@@ -155,9 +155,9 @@ func (s *configurationTestStore) DeleteLink(_ context.Context, _ store.Principal
 	return nil
 }
 
-func (s *configurationTestStore) UpdateRecord(_ context.Context, _ store.Principal, _ string, recordID string, input store.UpdateRecordInput) (store.Record, error) {
+func (s *configurationTestStore) UpdateWorkItem(_ context.Context, _ store.Principal, _ string, recordID string, input store.UpdateWorkItemInput) (store.Record, error) {
 	s.updated = input
-	return store.Record{ID: recordID, Status: *input.Status, Revision: input.Revision + 1}, nil
+	return store.Record{ID: recordID, Status: *input.Status, WorkItemRevision: input.Revision}, nil
 }
 
 func TestConfigurationAndTemplateRoutes(t *testing.T) {
@@ -177,7 +177,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 		{http.MethodGet, "/open/v1/templates", "", http.StatusOK, `"items":[{"id":"software"`},
 		{http.MethodPost, "/open/v1/templates", `{"projectId":"project","name":"交付模板"}`, http.StatusCreated, `"id":"local-template"`},
 		{http.MethodPost, "/open/v1/projects", `{"templateId":"local-template","name":"新项目","spaceId":"space-a"}`, http.StatusCreated, `"id":"new-project"`},
-		{http.MethodPatch, "/open/v1/projects/project/records/" + httpTestRecordID, `{"revision":2,"status":"awaiting-review","values":{"priority":null}}`, http.StatusOK, `"status":"awaiting-review"`},
+		{http.MethodPatch, "/open/v1/projects/project/records/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"awaiting-review","values":{"priority":null}}`, http.StatusOK, `"status":"awaiting-review"`},
 		{http.MethodDelete, "/open/v1/projects/project/links/implements/" + httpTestRecordID + "/" + httpTestPeerRecordID, "", http.StatusNoContent, ""},
 	}
 	for _, tc := range cases {

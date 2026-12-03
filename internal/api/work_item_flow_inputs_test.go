@@ -15,17 +15,17 @@ type workItemFlowTestStore struct {
 	actor   store.Principal
 	project string
 	item    store.CreateRecordInput
-	changed store.UpdateRecordInput
+	changed store.UpdateWorkItemInput
 }
 
-func (s *workItemFlowTestStore) CreateRecord(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
+func (s *workItemFlowTestStore) CreateWorkItem(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
 	s.actor, s.project, s.item = actor, project, input
 	return store.Record{ID: "item", WorkflowID: input.WorkflowID}, nil
 }
 
-func (s *workItemFlowTestStore) UpdateRecord(_ context.Context, actor store.Principal, project, itemID string, input store.UpdateRecordInput) (store.Record, error) {
+func (s *workItemFlowTestStore) UpdateWorkItem(_ context.Context, actor store.Principal, project, itemID string, input store.UpdateWorkItemInput) (store.Record, error) {
 	s.actor, s.project, s.changed = actor, project, input
-	return store.Record{ID: itemID, Revision: input.Revision + 1}, nil
+	return store.Record{ID: itemID, WorkItemRevision: input.Revision}, nil
 }
 
 func TestWorkItemFlowCommandInputs(t *testing.T) {
@@ -40,8 +40,8 @@ func TestWorkItemFlowCommandInputs(t *testing.T) {
 		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"a/b"}`, 400, "invalid_identifier"},
 		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"urgent","roleAssignments":{"qa":null}}`, 400, "invalid_role_assignments"},
 		{http.MethodPost, records, `{"typeId":"bug","title":"Defect","workflowId":"urgent","roleAssignments":{"qa":["qa-member"]}}`, 201, `"workflowId":"urgent"`},
-		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":1,"status":"done","transitionValues":{"bad/id":"value"}}`, 400, "invalid_identifier"},
-		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":1,"status":"done","transitionValues":{"note":"verified"}}`, 200, `"revision":2`},
+		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"done","transitionValues":{"bad/id":"value"}}`, 400, "invalid_identifier"},
+		{http.MethodPatch, records + "/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"done","transitionValues":{"note":"verified"}}`, 200, `"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`},
 	} {
 		request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")

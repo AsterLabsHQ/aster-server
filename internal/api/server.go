@@ -262,15 +262,15 @@ type Store interface {
 	ProjectViewAccess(context.Context, store.Principal, string, string) (store.ViewAccessInput, error)
 	UpdateProjectViewAccess(context.Context, store.Principal, string, string, store.ViewAccessInput) (store.ViewAccessInput, error)
 	CreateView(context.Context, store.Principal, string, store.ViewInput) (store.SavedView, error)
-	UpdateView(context.Context, store.Principal, string, string, store.ViewInput) (store.SavedView, error)
+	UpdateView(context.Context, store.Principal, string, string, store.ProjectViewEditInput) (store.SavedView, error)
 	UpdateFixedViewMembership(context.Context, store.Principal, string, string, store.FixedViewMembershipInput) (store.SavedView, error)
-	DeleteView(context.Context, store.Principal, string, string, int64) error
+	DeleteView(context.Context, store.Principal, string, string, store.ProjectViewLifecycleRevision) error
 	ViewRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.ViewRecycleBinPage, error)
-	RestoreViewFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.ViewRecycleBinEntry, error)
+	RestoreViewFromRecycleBin(context.Context, store.Principal, string, string, store.ProjectViewLifecycleRevision) (store.ViewRecycleBinEntry, error)
 	TaskTemplateCatalog(context.Context, store.Principal, string) (store.TaskTemplateCatalog, error)
 	PreviewTaskTemplateSchedule(context.Context, store.Principal, string, string, string, store.TaskTemplateScheduleInput) (store.TaskTemplateSchedulePreview, error)
 	ApplyTaskTemplate(context.Context, store.Principal, string, string, string, store.ApplyTaskTemplateInput) (store.ApplyTaskTemplateResult, error)
-	CreateRecord(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
+	CreateWorkItem(context.Context, store.Principal, string, store.CreateRecordInput, string) (store.Record, error)
 	ProjectRecordSchema(context.Context, store.Principal, string) (store.ProjectRecordSchema, error)
 	PanoramaWorkloadSourceOptions(context.Context, store.Principal, string) (store.PanoramaWorkloadSourceOptions, error)
 	CreateRecordForm(context.Context, store.Principal, string, string) (store.RecordForm, error)
@@ -305,7 +305,7 @@ type Store interface {
 	QueryRecordDetailMetricChart(context.Context, store.Principal, string, string, string) (store.RecordDetailMetricChartResult, error)
 	DrilldownRecordDetailMetricChart(context.Context, store.Principal, string, string, string, store.RecordDetailMetricChartDrilldownInput) (store.RecordDetailMetricChartDrilldownPage, error)
 	RecordRollups(context.Context, store.Principal, string, string) (store.RecordRollups, error)
-	UpdateRecord(context.Context, store.Principal, string, string, store.UpdateRecordInput) (store.Record, error)
+	UpdateWorkItem(context.Context, store.Principal, string, string, store.UpdateWorkItemInput) (store.Record, error)
 	RecordNodeFlow(context.Context, store.Principal, string, string) (store.RecordNodeFlow, error)
 	RecordPlan(context.Context, store.Principal, string, string) (store.RecordPlan, error)
 	RecordPlanWithOptions(context.Context, store.Principal, string, string, store.RecordPlanOptions) (store.RecordPlan, error)
@@ -614,17 +614,20 @@ func (s service) createRecord(ctx kratoshttp.Context, actor store.Principal) err
 			return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the peer project's expected config revision")
 		}
 	}
-	result, err := s.storage.CreateRecord(ctx, actor, projectID, input, key)
+	result, err := s.storage.CreateWorkItem(ctx, actor, projectID, input, key)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusCreated, result)
+	return ctx.JSON(http.StatusCreated, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
 }
 
 func (s service) updateRecord(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.UpdateRecordInput](ctx, maxRecordValueJSONBody, validateUpdateRecordJSON)
+	input, ok := readJSONWithValidator[store.UpdateWorkItemInput](ctx, maxRecordValueJSONBody, validateUpdateRecordJSON)
 	if !ok {
 		return nil
+	}
+	if !input.Revision.Valid() {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the scoped work item revision")
 	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive expected config revision")
@@ -644,11 +647,11 @@ func (s service) updateRecord(ctx kratoshttp.Context, actor store.Principal) err
 		}
 	}
 	vars := ctx.Vars()
-	result, err := s.storage.UpdateRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	result, err := s.storage.UpdateWorkItem(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
 }
 
 func (s service) record(ctx kratoshttp.Context, actor store.Principal) error {
@@ -657,7 +660,7 @@ func (s service) record(ctx kratoshttp.Context, actor store.Principal) error {
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
 }
 
 func validRoleAssignments(assignments map[string][]string) bool {

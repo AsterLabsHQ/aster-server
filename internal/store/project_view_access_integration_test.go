@@ -123,25 +123,30 @@ func TestProjectViewAccessOnPostgres(t *testing.T) {
 	_, err = repo.UpdateProjectViewAccess(ctx, collaborator, project.ID, view.ID,
 		store.ViewAccessInput{Revision: 1, ViewAccessSettings: store.ViewAccessSettings{Mode: "project", Grants: []store.ViewAccessGrant{}}})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeleteView(ctx, collaborator, project.ID, view.ID, 1), http.StatusForbidden)
+	requireStatus(t, repo.DeleteView(ctx, collaborator, project.ID, view.ID, unmatchedProjectViewLifecycleRevision), http.StatusForbidden)
 
-	operation := store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{unselected.ID}}
+	operation := store.FixedViewMembershipInput{Revision: editable.MembershipRevision, AddRecordIDs: []string{unselected.ID}}
 	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
-	requireStatus(t, err, http.StatusBadRequest)
+	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
 	operation.AddRecordIDs = []string{candidate.ID}
 	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, operation)
 	requireStatus(t, err, http.StatusForbidden)
 	changed := editable.ViewInput
 	changed.Name = "已由协作者维护"
-	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, changed)
+	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: changed, Revision: editable.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != changed.Name || updated.AccessMode != "restricted" {
 		t.Fatalf("delegated settings update lost restricted access: %+v", updated)
 	}
-	operation.Revision = 2
-	added, err := repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	operation.Revision = updated.MembershipRevision
+	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
+	adminView := readView(admin)
+	operation.Revision = adminView.MembershipRevision
+	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
 	must(t, err)
-	if added.Revision != 3 || !added.CanEdit || added.CanManageAccess {
+	added := readView(collaborator)
+	if added.Revision != 3 || !added.CanEdit || added.CanManageAccess || added.CanAddFixedMembers {
 		t.Fatalf("incorrect fixed membership response: %+v", added)
 	}
 	list := store.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}

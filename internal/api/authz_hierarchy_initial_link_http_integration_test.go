@@ -39,10 +39,10 @@ func TestAuthorizationHierarchyInitialLinkHTTPOnPostgres(t *testing.T) {
 	parent, other := makeRoot("可见父项"), makeRoot("另一可见父项")
 	input := store.CreateRecordInput{TypeID: leafType, Title: "管理员新建层级项",
 		InitialLinks: []store.CreateRecordInitialLink{{RelationID: bounded, Direction: "reverse", RecordID: parent.ID}}}
-	child := configurationHTTPDecode[store.Record](world.http, http.MethodPost, recordsPath, world.owner, input, http.StatusCreated)
+	child := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodPost, recordsPath, world.owner, input, http.StatusCreated)
 	assertParent := func(id string) {
 		t.Helper()
-		record := configurationHTTPDecode[store.Record](world.http, http.MethodGet, recordsPath+"/"+child.ID, world.reader, nil, http.StatusOK)
+		record := configurationHTTPDecode[store.WorkItemSnapshot](world.http, http.MethodGet, recordsPath+"/"+child.ID, world.reader, nil, http.StatusOK)
 		if record.Parent == nil || record.Parent.ID != id || record.Parent.RelationID != bounded {
 			t.Fatalf("child has unexpected hierarchy parent: %+v", record.Parent)
 		}

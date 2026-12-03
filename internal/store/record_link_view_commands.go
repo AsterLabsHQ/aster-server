@@ -8,20 +8,20 @@ import (
 )
 
 type RecordLinkViewAttachGuard struct {
-	ViewID                 string `json:"viewId"`
-	SourceID               string `json:"sourceId"`
-	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
-	ExpectedFormID         string `json:"expectedFormId"`
-	ExpectedAnchorRevision int64  `json:"expectedAnchorRevision"`
+	ViewID                 string           `json:"viewId"`
+	SourceID               string           `json:"sourceId"`
+	ExpectedConfigRevision int64            `json:"expectedConfigRevision"`
+	ExpectedFormID         string           `json:"expectedFormId"`
+	ExpectedAnchorRevision WorkItemRevision `json:"expectedAnchorRevision"`
 }
 
 type CreateRecordLinkFromViewInput struct {
-	ViewID                 string `json:"viewId"`
-	SourceID               string `json:"sourceId"`
-	RecordID               string `json:"recordId"`
-	ExpectedConfigRevision int64  `json:"expectedConfigRevision"`
-	ExpectedFormID         string `json:"expectedFormId"`
-	ExpectedAnchorRevision int64  `json:"expectedAnchorRevision"`
+	ViewID                 string           `json:"viewId"`
+	SourceID               string           `json:"sourceId"`
+	RecordID               string           `json:"recordId"`
+	ExpectedConfigRevision int64            `json:"expectedConfigRevision"`
+	ExpectedFormID         string           `json:"expectedFormId"`
+	ExpectedAnchorRevision WorkItemRevision `json:"expectedAnchorRevision"`
 }
 
 func (s *Store) CreateRecordLinkFromView(ctx context.Context, actor Principal, projectID, anchorID string, input CreateRecordLinkFromViewInput) (Link, error) {
@@ -125,11 +125,11 @@ func (view *recordLinkView) link(anchorID, recordID string) Link {
 	return directedInitialLink(view.source.RelationID, direction, anchorID, recordID)
 }
 
-func validRecordLinkAnchorGuard(formID string, anchorRevision int64) bool {
-	return configIdentifier.MatchString(formID) && anchorRevision > 0
+func validRecordLinkAnchorGuard(formID string, anchorRevision WorkItemRevision) bool {
+	return configIdentifier.MatchString(formID) && anchorRevision.Valid()
 }
 
-func (view *recordLinkView) checkAnchorGuard(formID string, anchorRevision int64) error {
+func (view *recordLinkView) checkAnchorGuard(formID string, anchorRevision WorkItemRevision) error {
 	if view.formID != formID || view.anchorRevision != anchorRevision {
 		return conflict("stale_record_link_view", "工作项或详情表单已更新，请重新打开关联视图")
 	}

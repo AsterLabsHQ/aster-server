@@ -40,9 +40,11 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	must(t, err)
 	createView := func(name string, filter *store.RecordQueryFilter, sort *store.RecordFormulaSort) store.SavedView {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, source.ID, store.ViewInput{
-			Name: name, TypeID: "portfolio", Mode: "list", Visibility: "shared", Filter: filter, FormulaSort: sort,
-		})
+		input := store.ViewInput{Name: name, TypeID: "portfolio", Mode: "list", Visibility: "shared", Filter: filter, FormulaSort: sort}
+		if filter != nil && filter.FieldID == "internal-number" {
+			input.CriteriaAudience = "project_administrators"
+		}
+		view, err := repo.CreateView(ctx, admin, source.ID, input)
 		must(t, err)
 		return view
 	}
@@ -135,6 +137,58 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}
 	}
 	checkQuery(top, middle)
+	t.Run("module default view uses candidate rollup", func(t *testing.T) {
+		ctx := t.Context()
+		config, err := repo.Config(ctx, admin, project.ID)
+		must(t, err)
+		for i := range config.Modules {
+			if config.Modules[i].ID == "portfolio-entry" {
+				config.Modules[i].DefaultViewID = copied.ID
+			}
+		}
+		config, err = repo.PublishConfig(ctx, admin, project.ID, projectContent(config))
+		must(t, err)
+		extra, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "work", Title: "另一个公开交付项",
+			Values: map[string]json.RawMessage{"amount": json.RawMessage("0")}}, "")
+		must(t, err)
+		_, err = repo.CreateLink(ctx, admin, project.ID, store.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})
+		must(t, err)
+
+		local, err := repo.ProjectDefinitionDraft(ctx, admin, project.ID)
+		must(t, err)
+		const newRollup = "new-direct-count"
+		local.Configuration.Rollups = append(local.Configuration.Rollups, store.ProjectRollup{ID: newRollup, Name: "直接关联交付项数量",
+			SourceTypeID: "portfolio", Operation: "count", Path: []store.ProjectRollupHop{{RelationID: "portfolio-work", Direction: "forward"}}})
+		for i := range local.Configuration.Fields {
+			if local.Configuration.Fields[i].ID == "score" {
+				local.Configuration.Fields[i].Formula.Expression.RollupID = newRollup
+			}
+		}
+		local, err = repo.SaveProjectDefinitionDraft(ctx, admin, project.ID, store.SaveProjectDefinitionDraftInput{
+			Revision: local.Revision, BaseProjectRevision: config.Revision, Configuration: local.Configuration})
+		must(t, err)
+		preview, err := repo.PreviewProjectDefinitionDraft(ctx, admin, project.ID, store.PreviewProjectDefinitionDraftInput{
+			Revision: local.Revision, BaseProjectRevision: local.BaseProjectRevision})
+		must(t, err)
+		if !preview.CanPublish || len(preview.Issues) != 0 {
+			t.Fatalf("candidate public rollup invalidated the module default view: %+v", preview.Issues)
+		}
+		published, err := repo.PublishProjectDefinitionDraft(ctx, admin, project.ID, store.PublishProjectDefinitionDraftInput{
+			Revision: local.Revision, BaseProjectRevision: local.BaseProjectRevision, PreviewHash: preview.PreviewHash})
+		must(t, err)
+		if !slices.ContainsFunc(published.Modules, func(module store.Module) bool {
+			return module.ID == "portfolio-entry" && module.DefaultViewID == copied.ID
+		}) {
+			t.Fatalf("publication lost the module's default view: %+v", published.Modules)
+		}
+		_, err = repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+		must(t, err)
+		page, err := repo.QueryRecords(ctx, member, project.ID, store.RecordQueryInput{ViewID: copied.ID})
+		must(t, err)
+		if len(page.Items) != 1 || page.Items[0].ID != top {
+			t.Fatalf("the default view did not query by the newly published rollup: %+v", page.Items)
+		}
+	})
 	for i := range draft.SharedViews {
 		if draft.SharedViews[i].SourceID == portable.ID {
 			draft.SharedViews[i].Filter.All[1].Value = json.RawMessage("2.200")

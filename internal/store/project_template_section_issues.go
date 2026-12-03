@@ -16,7 +16,7 @@ func collectProjectTemplateSectionIssues(ctx context.Context, tx *sql.Tx, tenant
 		}
 	}
 
-	catalog := viewCatalog{types: types, workflowStatuses: viewWorkflowStatuses(&contents.definition)}
+	catalog := viewCatalog{definition: &contents.definition, types: types, workflowStatuses: viewWorkflowStatuses(&contents.definition)}
 	views := make(map[string]ViewInput, len(contents.views))
 	viewIDs := make(map[string]bool, len(contents.views))
 	for _, view := range contents.views {

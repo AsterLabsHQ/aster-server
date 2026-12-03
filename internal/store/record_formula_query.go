@@ -173,8 +173,8 @@ func (plan *recordFormulaQueryPlan) formulaOperands(ctx context.Context, access 
 }
 
 func (query *recordQueryStatement) formulaQueryPage(ctx context.Context, access recordAccess, input RecordQueryInput, view SavedView,
-	order recordQueryOrder, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, view.Revision, query.businessLineDirectoryRevision, formulaRecordCursorOrder)
+	viewRevision ProjectViewReadRevision, order recordQueryOrder, scope string, configRevision int64, canEdit bool) (RecordQueryPage, error) {
+	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, viewRevision, query.businessLineDirectoryRevision, formulaRecordCursorOrder)
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
@@ -195,11 +195,11 @@ func (query *recordQueryStatement) formulaQueryPage(ctx context.Context, access 
 	if err != nil {
 		return RecordQueryPage{}, err
 	}
-	page := RecordQueryPage{Items: make([]RecordQueryItem, 0, len(rows)), ConfigRevision: configRevision, ViewRevision: view.Revision}
+	page := RecordQueryPage{Items: make([]RecordQueryItem, 0, len(rows)), ConfigRevision: configRevision, ViewRevision: viewRevision}
 	if len(ids) > input.Limit {
 		last := rows[len(rows)-1]
 		last.titleKey = snapshot
-		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, view.Revision, query.businessLineDirectoryRevision, formulaRecordCursorOrder, last)
+		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, viewRevision, query.businessLineDirectoryRevision, formulaRecordCursorOrder, last)
 		if err != nil {
 			return RecordQueryPage{}, err
 		}

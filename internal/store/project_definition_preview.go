@@ -84,7 +84,7 @@ func (s *Store) PreviewProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectDefinitionPublishPreview{}, staleProjectDefinitionDraft()
 	}
 	preview := newProjectDefinitionPublishPreview(draft)
-	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
+	plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview, role)
 	if err != nil {
 		return ProjectDefinitionPublishPreview{}, err
 	}
@@ -202,16 +202,16 @@ func (preview *ProjectDefinitionPublishPreview) check(err error, location Templa
 }
 
 func (scope configScope) planProjectDefinitionPublication(ctx context.Context, draft ProjectDefinitionDraft,
-	preview *ProjectDefinitionPublishPreview) (projectDefinitionPublication, error) {
+	preview *ProjectDefinitionPublishPreview, projectRole string) (projectDefinitionPublication, error) {
 	upgrade, err := loadProjectTemplateUpgradeDraft(ctx, scope, draft.Revision)
 	if err != nil {
 		return projectDefinitionPublication{}, err
 	}
-	return planProjectDefinitionPublicationForUpgrade(ctx, scope, draft, preview, upgrade)
+	return planProjectDefinitionPublicationForUpgrade(ctx, scope, draft, preview, upgrade, projectRole)
 }
 
 func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope configScope, draft ProjectDefinitionDraft,
-	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft) (projectDefinitionPublication, error) {
+	preview *ProjectDefinitionPublishPreview, upgrade *projectTemplateUpgradeDraft, projectRole string) (projectDefinitionPublication, error) {
 	var plan projectDefinitionPublication
 	if err := preview.check(scope.checkWorkItemTypeReuseClaims(ctx, draft.BaseProjectRevision, draft.Configuration),
 		TemplatePublicationLocation{}); err != nil {
@@ -258,6 +258,11 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	prior, err := loadProjectDefinition(ctx, scope.tx, scope.tenant, scope.project, previous.Revision)
 	if err != nil {
 		return plan, err
+	}
+	if definitionErr == nil {
+		if err := requireProjectViewCriteriaPolicyChange(projectRole, &prior, &draft.Configuration); err != nil {
+			return plan, err
+		}
 	}
 	preview.Changes, preview.AffectedTypes, err = projectDefinitionImpact(ctx, scope, prior, draft.Configuration)
 	if err != nil || definitionErr != nil {
@@ -323,7 +328,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 	} else {
 		// Keep the regular publication checks and their issue order.
 		checks = slices.Insert(checks, 1,
-			func() error { return scope.checkModuleDefaultViews(ctx, previous, next) },
+			func() error { return scope.checkModuleDefaultViews(ctx, previous, next, prior, target) },
 			func() error { return scope.checkDefinitionViews(ctx, previous, next, prior, target) })
 	}
 	for _, check := range checks {
@@ -360,6 +365,9 @@ func (scope configScope) checkDefinitionViews(ctx context.Context, previous, nex
 	for _, view := range views {
 		if oldCatalog.validate(view.ViewInput) == nil && nextCatalog.validate(view.ViewInput) != nil {
 			return conflict("project_view_incompatible_with_definition", "新配置会使项目视图「"+view.Name+"」失效，请先修复该视图")
+		}
+		if err := nextCatalog.validateCriteriaAudience(view.ViewInput); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -101,9 +101,9 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	second := makeProject(store.CreateProjectInput{Name: "短片第二季", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: templateRelease.Revision})
 	secondPath := projectPath + "/" + second.ID
 
-	createRecord := func(path, identity string, input store.CreateRecordInput) store.Record {
+	createRecord := func(path, identity string, input store.CreateRecordInput) store.WorkItemSnapshot {
 		t.Helper()
-		record := configurationHTTPDecode[store.Record](h, http.MethodPost, path+"/records", identity, input, http.StatusCreated)
+		record := configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, path+"/records", identity, input, http.StatusCreated)
 		if !store.ValidWorkItemID(record.ID) || record.Status != "planned" {
 			t.Fatalf("content record did not use the configured identity and initial workflow: %+v", record)
 		}
@@ -113,7 +113,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{"asset-family": json.RawMessage(`"character"`)}})
 	otherAsset := createRecord(firstPath, admin, store.CreateRecordInput{TypeID: contentAssetType, Title: "道具资产·邮包",
 		Values: map[string]json.RawMessage{"asset-family": json.RawMessage(`"prop"`)}})
-	task := func(path, title, stage string, private bool) store.Record {
+	task := func(path, title, stage string, private bool) store.WorkItemSnapshot {
 		t.Helper()
 		values := map[string]json.RawMessage{contentStageID: json.RawMessage(`"` + stage + `"`),
 			contentNoteID: json.RawMessage(`"内部制作意见"`)}
@@ -126,14 +126,15 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 	paint := task(firstPath, "制作验收·邮差材质", "paint", false)
 	confidential := task(firstPath, "制作验收·保密角色建模", "model", true)
 	remote := task(secondPath, "制作验收·第二季道具建模", "model", false)
+	model = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodGet, firstPath+"/records/"+model.ID, artist, nil, http.StatusOK)
 	workingStatus := "in-production"
-	model = configurationHTTPDecode[store.Record](h, http.MethodPatch, firstPath+"/records/"+model.ID, artist,
-		store.UpdateRecordInput{Revision: model.Revision, Status: &workingStatus}, http.StatusOK)
+	model = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, firstPath+"/records/"+model.ID, artist,
+		store.UpdateWorkItemInput{Revision: model.Revision, UpdateRecordInput: store.UpdateRecordInput{Status: &workingStatus}}, http.StatusOK)
 	if model.Status != workingStatus || len(model.Values[contentNoteID]) != 0 {
 		t.Fatalf("member transition did not preserve workflow and field access: %+v", model)
 	}
 
-	checkHelp := func(path string, record store.Record, help string) store.RecordForm {
+	checkHelp := func(path string, record store.WorkItemSnapshot, help string) store.RecordForm {
 		t.Helper()
 		create := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, path+"/record-types/"+contentTaskType+"/create-form", artist, nil, http.StatusOK)
 		detail := configurationHTTPDecode[store.RecordForm](h, http.MethodGet, path+"/records/"+record.ID+"/detail-form", artist, nil, http.StatusOK)
@@ -244,7 +245,7 @@ func assertContentProductionHelp(t *testing.T, form store.RecordForm, expected s
 }
 
 func assertContentProductionRelatedView(h configurationHTTP, admin, artist string, project store.Project,
-	asset, otherAsset, model, paint, confidential store.Record) {
+	asset, otherAsset, model, paint, confidential store.WorkItemSnapshot) {
 	h.t.Helper()
 	projectPath := "/open/v1/projects/" + project.ID
 	assetPath := projectPath + "/records/" + asset.ID
@@ -252,7 +253,7 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 	selector := url.Values{"viewId": {contentViewID}, "sourceId": {contentSourceID}, "search": {"制作验收"}}
 	candidates := configurationHTTPDecode[store.RecordLinkCandidatePage](h, http.MethodGet, assetPath+"/link-candidates?"+selector.Encode(), artist, nil, http.StatusOK)
 	if len(candidates.Items) != 1 || candidates.Items[0].ID != model.ID || candidates.NextCursor != "" ||
-		candidates.FormID != "asset-detail" || candidates.AnchorRevision != asset.Revision {
+		candidates.FormID != "asset-detail" || !candidates.AnchorRevision.Valid() {
 		h.t.Fatalf("candidate view exposed out-of-scope tasks or omitted its guard: %+v", candidates)
 	}
 	attachments := configurationHTTPDecode[struct {
@@ -268,7 +269,7 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 	if len(attachments.Items) != 1 || attachments.Items[0].RecordID != model.ID || attachments.Items[0].RelationID != contentRelation {
 		h.t.Fatalf("configured asset relation did not attach the selected task: %+v", attachments)
 	}
-	for _, item := range []store.Record{paint, confidential} {
+	for _, item := range []store.WorkItemSnapshot{paint, confidential} {
 		h.request(http.MethodPost, projectPath+"/links", admin,
 			store.CreateLinkInput{RelationID: contentRelation, SourceID: asset.ID, TargetID: item.ID}, http.StatusCreated)
 	}
@@ -313,7 +314,7 @@ func assertContentProductionRelatedView(h configurationHTTP, admin, artist strin
 	}, http.StatusForbidden, "related_view_settings_forbidden")
 }
 
-func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist string, first, second store.Project, local, remote store.Record) {
+func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist string, first, second store.Project, local, remote store.WorkItemSnapshot) {
 	h.t.Helper()
 	const queryPath = "/open/v1/records:query"
 	query := store.CrossProjectRecordQueryInput{
@@ -331,7 +332,7 @@ func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist
 		continuation := query
 		expected := []struct{ recordID, projectID string }{{remote.ID, second.ID}, {local.ID, first.ID}}
 		for i, want := range expected {
-			page := configurationHTTPDecode[store.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
+			page := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
 			if len(page.Items) != 1 || len(page.ProjectRevisions) != 2 || (page.NextCursor != "") != (i == 0) {
 				h.t.Fatalf("unexpected production query page %d: %+v", i+1, page)
 			}

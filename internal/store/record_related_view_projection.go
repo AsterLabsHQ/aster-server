@@ -55,7 +55,7 @@ func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkRea
 		recordIDs = append(recordIDs, row.RecordID)
 	}
 	result, err := anchor.access.tx.QueryContext(ctx, `WITH `+projects+` SELECT selected.ordinality, r.project_id, project.name,
-		r.id,r.type_id,kind.name,r.title,r.status,`+recordLinkStatusLabelSQL+`,r.revision
+		r.id,r.type_id,kind.name,r.title,r.status,`+recordLinkStatusLabelSQL+`,project.admin
 		FROM unnest($3::text[],$4::uuid[]) WITH ORDINALITY AS selected(project_id,record_id,ordinality)
 		JOIN accessible_projects project ON project.id = selected.project_id
 		JOIN records r ON (r.tenant_id,r.project_id,r.id) = ($1,selected.project_id,selected.record_id)
@@ -68,22 +68,35 @@ func projectDetailRelatedSummaries(ctx context.Context, anchor crossSpaceLinkRea
 		return nil, err
 	}
 	defer result.Close()
+	targets := make([]workItemRevisionTarget, 0, len(rows))
 	for result.Next() {
 		var position int
 		var item RecordRelatedViewItem
+		var admin bool
 		if err := result.Scan(&position, &item.ProjectID, &item.ProjectName, &item.RecordID, &item.TypeID, &item.TypeName,
-			&item.Title, &item.Status, &item.StatusLabel, &item.Revision); err != nil {
+			&item.Title, &item.Status, &item.StatusLabel, &admin); err != nil {
 			return nil, err
 		}
 		item.SourceIDs = rows[position-1].sourceIDs
 		item.GroupKey, item.GroupLabel = rows[position-1].groupKey, rows[position-1].groupLabel
 		item.Values = make(map[string]json.RawMessage)
 		items[position-1] = item
+		targets = append(targets, workItemRevisionTarget{
+			workItemRevisionKey: workItemRevisionKey{projectID: item.ProjectID, recordID: item.RecordID},
+			admin:               admin,
+		})
 	}
 	if err := result.Err(); err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(items, func(item RecordRelatedViewItem) bool { return item.RecordID == "" }), nil
+	revisions, err := loadWorkItemRevisionScope(ctx, anchor.access.tx, anchor.access.actor, targets, recordLifecycleActive)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Revision = revisions[workItemRevisionKey{projectID: items[i].ProjectID, recordID: items[i].RecordID}]
+	}
+	return slices.DeleteFunc(items, func(item RecordRelatedViewItem) bool { return item.Revision == "" }), nil
 }
 
 type detailRelatedCells struct {

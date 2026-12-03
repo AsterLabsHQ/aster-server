@@ -26,7 +26,7 @@ func (s *Store) ViewRecycleBin(ctx context.Context, actor Principal, projectID s
 		return ViewRecycleBinPage{}, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, false)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.read_deleted", false)
 	if err != nil {
 		return ViewRecycleBinPage{}, err
 	}
@@ -37,6 +37,10 @@ func (s *Store) ViewRecycleBin(ctx context.Context, actor Principal, projectID s
 	if err != nil {
 		return ViewRecycleBinPage{}, err
 	}
+	for i := range items {
+		item := &items[i]
+		item.Revision = projectViewLifecycleRevision(actor, projectID, item.ID, true, item.rowRevision)
+	}
 	page, err := paginateViewRecycleBin(items, limit, position.Scope)
 	if err != nil {
 		return ViewRecycleBinPage{}, err
@@ -44,11 +48,11 @@ func (s *Store) ViewRecycleBin(ctx context.Context, actor Principal, projectID s
 	return page, tx.Commit()
 }
 
-func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, projectID, viewID string, revision int64) (ViewRecycleBinEntry, error) {
+func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, projectID, viewID string, revision ProjectViewLifecycleRevision) (ViewRecycleBinEntry, error) {
 	if actor.IsApplication() {
 		return ViewRecycleBinEntry{}, applicationOperationForbidden()
 	}
-	if revision < 1 || !configIdentifier.MatchString(viewID) {
+	if !ValidProjectViewLifecycleRevision(revision) || !configIdentifier.MatchString(viewID) {
 		return ViewRecycleBinEntry{}, invalid("invalid_view_revision", "请选择有效的视图和当前修订号")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -56,7 +60,7 @@ func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, 
 		return ViewRecycleBinEntry{}, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, true)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.restore", true)
 	if err != nil {
 		return ViewRecycleBinEntry{}, err
 	}
@@ -83,12 +87,26 @@ func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, 
 			return ViewRecycleBinEntry{}, err
 		}
 	}
-	if entry.Revision != revision {
+	if projectViewLifecycleRevision(actor, projectID, entry.ID, true, entry.rowRevision) != revision {
 		return ViewRecycleBinEntry{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE project_views SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1
+	if entry.Visibility == "shared" {
+		view, err := scanView(tx.QueryRowContext(ctx, `SELECT id,revision,settings FROM project_views
+			WHERE (tenant_id,project_id,id)=($1,$2,$3) AND deleted_at IS NOT NULL`, actor.TenantID, projectID, viewID))
+		if err != nil {
+			return ViewRecycleBinEntry{}, err
+		}
+		catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{view})
+		if err != nil {
+			return ViewRecycleBinEntry{}, err
+		}
+		if err := catalog.validateCriteriaAudience(view.ViewInput); err != nil {
+			return ViewRecycleBinEntry{}, err
+		}
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE project_views SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,active_generation=active_generation+1
 		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
-		actor.TenantID, projectID, viewID, revision).Scan(&entry.Revision)
+		actor.TenantID, projectID, viewID, entry.rowRevision).Scan(&entry.rowRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ViewRecycleBinEntry{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
 	}
@@ -98,7 +116,8 @@ func (s *Store) RestoreViewFromRecycleBin(ctx context.Context, actor Principal, 
 	if err := writeCatalogSearchTitle(ctx, tx, actor.TenantID, projectID, "view", entry.ID, entry.Name); err != nil {
 		return ViewRecycleBinEntry{}, err
 	}
-	view := SavedView{ID: entry.ID, ViewInput: ViewInput{Visibility: entry.Visibility, Revision: entry.Revision}}
+	entry.Revision = projectViewLifecycleRevision(actor, projectID, entry.ID, false, entry.rowRevision)
+	view := SavedView{ID: entry.ID, ViewInput: ViewInput{Visibility: entry.Visibility, Revision: entry.rowRevision}}
 	if err := appendSharedViewEvent(ctx, tx, actor, projectID, view, "project.view_restored"); err != nil {
 		return ViewRecycleBinEntry{}, err
 	}

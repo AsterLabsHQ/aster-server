@@ -203,7 +203,8 @@ func (contents *projectTemplateContents) validate() error {
 	if err := validateTaskTemplateCreateForms(contents.definition, config.TaskTemplates); err != nil {
 		return err
 	}
-	catalog := viewCatalog{types: indexBy(config.Types, func(kind Type) string { return kind.ID }), workflowStatuses: viewWorkflowStatuses(definition)}
+	catalog := viewCatalog{definition: definition, types: indexBy(config.Types, func(kind Type) string { return kind.ID }),
+		workflowStatuses: viewWorkflowStatuses(definition)}
 	views := make(map[string]ViewInput, len(contents.views))
 	for i := range contents.views {
 		view := &contents.views[i]

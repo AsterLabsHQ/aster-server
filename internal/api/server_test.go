@@ -37,7 +37,7 @@ func (s *testStore) Projects(_ context.Context, actor store.Principal) ([]store.
 	return nil, nil
 }
 
-func (s *testStore) CreateRecord(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
+func (s *testStore) CreateWorkItem(_ context.Context, _ store.Principal, project string, input store.CreateRecordInput, key string) (store.Record, error) {
 	s.created, s.project, s.key, s.input = true, project, key, input
 	return store.Record{ID: "record-123"}, s.createError
 }
@@ -159,14 +159,14 @@ func TestCreateRecordAcceptsRelatedViewSource(t *testing.T) {
 	server := signedInTestServer(t, data)
 	body := `{"typeId":"ticket","title":"Linked ticket","expectedConfigRevision":1,"initialLinks":[{"relationId":"origin",` +
 		`"direction":"reverse","recordId":"` + httpTestRecordID + `","viewId":"dependencies","sourceId":"primary",` +
-		`"expectedFormId":"ticket-detail","expectedAnchorRevision":3}]}`
+		`"expectedFormId":"ticket-detail","expectedAnchorRevision":"` + testRelatedViewAnchorRevision + `"}]}`
 	for _, test := range []struct {
 		body   string
 		status int
 	}{
 		{body, http.StatusCreated},
-		{strings.Replace(body, `,"expectedAnchorRevision":3`, "", 1), http.StatusBadRequest},
-		{strings.Replace(body, `,"viewId":"dependencies","sourceId":"primary","expectedFormId":"ticket-detail","expectedAnchorRevision":3`, `,"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
+		{strings.Replace(body, `,"expectedAnchorRevision":"`+testRelatedViewAnchorRevision+`"`, "", 1), http.StatusBadRequest},
+		{strings.Replace(body, `,"viewId":"dependencies","sourceId":"primary","expectedFormId":"ticket-detail","expectedAnchorRevision":"`+testRelatedViewAnchorRevision+`"`, `,"expectedAnchorRevision":0`, 1), http.StatusBadRequest},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(test.body))
 		req.Header.Set("Content-Type", "application/json")
@@ -177,7 +177,7 @@ func TestCreateRecordAcceptsRelatedViewSource(t *testing.T) {
 		}
 	}
 	if len(data.input.InitialLinks) != 1 || data.input.InitialLinks[0].SourceID != "primary" ||
-		data.input.InitialLinks[0].ExpectedFormID != "ticket-detail" || data.input.InitialLinks[0].ExpectedAnchorRevision != 3 {
+		data.input.InitialLinks[0].ExpectedFormID != "ticket-detail" || data.input.InitialLinks[0].ExpectedAnchorRevision != testRelatedViewAnchorRevision {
 		t.Fatalf("configured source guard did not reach record creation: %+v", data.input.InitialLinks)
 	}
 }

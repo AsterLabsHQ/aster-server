@@ -20,11 +20,12 @@ func TestFixedViewMembershipShape(t *testing.T) {
 	if _, err := fixedViewSeed(condition); formulaTestErrCode(err) != "invalid_fixed_view_membership" {
 		t.Fatalf("condition accepted explicit membership: %v", err)
 	}
+	const revision = "5555555555555555555555555555555555555555555555555555555555555555"
 	for _, input := range []FixedViewMembershipInput{
-		{Revision: 1},
-		{Revision: 1, AddRecordIDs: []string{recordA, recordA}},
-		{Revision: 1, AddRecordIDs: []string{recordA}, RemoveRecordIDs: []string{recordA}},
-		{Revision: 1, RemoveRecordIDs: []string{"not a system id"}},
+		{Revision: revision},
+		{Revision: revision, AddRecordIDs: []string{recordA, recordA}},
+		{Revision: revision, AddRecordIDs: []string{recordA}, RemoveRecordIDs: []string{recordA}},
+		{Revision: revision, RemoveRecordIDs: []string{"not a system id"}},
 	} {
 		if _, err := normalizeFixedViewMembership(input); formulaTestErrCode(err) != "invalid_fixed_view_membership" {
 			t.Fatalf("invalid membership change accepted: %+v, %v", input, err)

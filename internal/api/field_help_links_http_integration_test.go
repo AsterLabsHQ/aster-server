@@ -173,9 +173,9 @@ func TestFieldHelpLinksHTTPOnPostgres(t *testing.T) {
 		}
 		return form
 	}
-	createRecord := func(path string) store.Record {
+	createRecord := func(path string) store.WorkItemSnapshot {
 		t.Helper()
-		return configurationHTTPDecode[store.Record](h, http.MethodPost, path+"/records", admin,
+		return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, path+"/records", admin,
 			store.CreateRecordInput{TypeID: typeID, Title: "带说明的交付", RoleAssignments: map[string][]string{"reviewer": {reviewer.ID}}}, http.StatusCreated)
 	}
 	createFormSuffix := "/record-types/" + typeID + "/create-form"

@@ -202,23 +202,26 @@ func replaceRecordRoles(ctx context.Context, tx *sql.Tx, tenantID, projectID, re
 	return replaceRecordRoleAssignments(ctx, tx, tenantID, projectID, recordID, "", assignments)
 }
 
-func replaceRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, roleID string, assignments map[string][]string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM record_role_assignments WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3
-		AND ($4 = '' OR role_id = $4)`, tenantID, projectID, recordID, roleID); err != nil {
-		return err
-	}
+func replaceRecordRoleAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roleID string, assignments map[string][]string) error {
 	var roles, members []string
 	for role, ids := range assignments {
 		for _, id := range ids {
 			roles, members = append(roles, role), append(members, id)
 		}
 	}
-	if len(roles) == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO record_role_assignments (tenant_id, project_id, record_id, role_id, member_id)
-		SELECT $1, $2, $3, role_id, member_id FROM unnest($4::text[], $5::text[]) AS assignment(role_id, member_id)`,
-		tenantID, projectID, recordID, roles, members)
+	_, err := tx.ExecContext(ctx, `WITH requested AS MATERIALIZED (
+		SELECT role_id, member_id FROM unnest($5::text[], $6::text[]) AS assignment(role_id, member_id)
+	), removed AS (
+		DELETE FROM record_role_assignments current_assignment
+		WHERE (current_assignment.tenant_id,current_assignment.project_id,current_assignment.record_id)=($1,$2,$3)
+			AND ($4='' OR current_assignment.role_id=$4)
+			AND NOT EXISTS (SELECT 1 FROM requested w
+				WHERE (w.role_id,w.member_id)=(current_assignment.role_id,current_assignment.member_id))
+	)
+	INSERT INTO record_role_assignments (tenant_id, project_id, record_id, role_id, member_id)
+	SELECT $1, $2, $3, role_id, member_id FROM requested WHERE true
+	ON CONFLICT (tenant_id, project_id, record_id, role_id, member_id) DO NOTHING`,
+		tenantID, projectID, recordID, roleID, roles, members)
 	return err
 }
 

@@ -32,6 +32,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 			Formula: &store.FormulaDefinition{ResultKind: kind, Expression: expression}})
 	}
 	addFormula("score", "number", store.FormulaExpression{Op: "rollup", RollupID: "direct-amount"})
+	addField(store.ProjectField{ID: "public-score", Key: "public-score", Name: "公开视图排序基数", Kind: "number"})
+	addFormula("saved-score", "number", store.FormulaExpression{Op: "field", FieldID: "public-score"})
 	for _, field := range []store.ProjectField{
 		{ID: "marker", Key: "marker", Name: "查询标记", Kind: "text"},
 		{ID: "enabled", Key: "enabled", Name: "已启用", Kind: "boolean"},
@@ -79,11 +81,13 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	}
 	low := portfolio("精确金额较低", map[string]json.RawMessage{
 		"marker": json.RawMessage(`"zeta"`), "enabled": json.RawMessage("true"), "target-date": json.RawMessage(`"2026-10-01"`),
+		"public-score": json.RawMessage("9007199254740993.11"),
 	})
 	high := portfolio("精确金额较高", map[string]json.RawMessage{
 		"marker": json.RawMessage(`"alpha"`), "enabled": json.RawMessage("false"), "target-date": json.RawMessage(`"2026-02-01"`),
+		"public-score": json.RawMessage("9007199254740993.12"),
 	})
-	tie := portfolio("金额相同", nil)
+	tie := portfolio("金额相同", map[string]json.RawMessage{"public-score": json.RawMessage("9007199254740993.12")})
 	empty := portfolio("没有关联金额", nil)
 	withheld := portfolio("关联金额不可读", map[string]json.RawMessage{"marker": json.RawMessage(`"chosen"`)})
 	hidden := portfolio("受限根记录", map[string]json.RawMessage{"sealed": json.RawMessage("true")})
@@ -232,7 +236,7 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	_, err = repo.QueryRecords(ctx, reader, sibling.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	viewInput := store.ViewInput{Name: "公式查询共享视图", TypeID: "portfolio", Mode: "list", Visibility: "shared",
-		Filter: leaf("score", "gte", "9007199254740993.11"), FormulaSort: scoreAsc}
+		Filter: leaf("saved-score", "gte", "9007199254740993.11"), FormulaSort: &store.RecordFormulaSort{FieldID: "saved-score", Direction: "asc"}}
 	view, err := repo.CreateView(ctx, admin, project.ID, viewInput)
 	must(t, err)
 	saved := store.RecordQueryInput{ViewID: view.ID, FieldIDs: &scoreOnly}
@@ -268,8 +272,8 @@ func TestRecordFormulaQueryOnPostgres(t *testing.T) {
 	if viewPage.Cursor == "" {
 		t.Fatal("formula view query has no continuation")
 	}
-	viewInput.Name, viewInput.Revision = "已更新的公式查询视图", view.Revision
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, viewInput)
+	viewInput.Name = "已更新的公式查询视图"
+	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = repo.QueryRecords(ctx, reader, project.ID, viewPage)
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")

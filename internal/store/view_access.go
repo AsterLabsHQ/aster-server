@@ -92,7 +92,7 @@ func initialViewAccess(input ViewInput) (ViewAccessSettings, error) {
 }
 
 const accessibleViewColumns = `project_views.id, project_views.revision, project_views.settings, project_views.access_mode,
-	COALESCE(view_grant.role, ''), COALESCE(view_grant.is_direct, false)`
+	COALESCE(view_grant.role, ''), COALESCE(view_grant.is_direct, false), project_views.active_generation`
 
 func projectViewGrantJoinSQL(memberExpression string) string {
 	groupGrant := activePermissionGroupSQL("group_grant.tenant_id", "group_grant.project_id", memberExpression, "ARRAY[group_grant.group_id]")
@@ -120,6 +120,7 @@ func savedViewAccessibleSQL(memberExpression, adminExpression string) string {
 }
 
 func applyProjectViewCapabilities(view *SavedView, projectRole string) {
+	view.CanQuery = projectViewMayQuery(*view, projectRole == "admin")
 	admin := projectRole == "admin"
 	private := view.Visibility == "private"
 	view.CanEdit = private || admin || view.memberGrantRole == viewAccessCollaborator
@@ -260,7 +261,7 @@ func (s *Store) UpdateProjectViewAccess(ctx context.Context, actor Principal, pr
 }
 
 func manageableSharedView(ctx context.Context, tx *sql.Tx, actor Principal, projectID, viewID string, write bool) (SavedView, error) {
-	role, err := projectViewRole(ctx, tx, actor, projectID, write)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.manage_access", write)
 	if err != nil {
 		return SavedView{}, err
 	}

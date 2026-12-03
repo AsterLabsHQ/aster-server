@@ -74,7 +74,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	config, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: config.Revision,
-		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
 	preview, err := repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
 	must(t, err)
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 1 {
@@ -110,7 +110,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	writeMismatch(err)
 	_, err = repo.CreateRecordLinkFromView(ctx, editor, project.ID, anchor.ID, store.CreateRecordLinkFromViewInput{
 		ViewID: viewID, SourceID: sourceID, RecordID: blocked.ID, ExpectedConfigRevision: config.Revision,
-		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision,
+		ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision,
 	})
 	writeMismatch(err)
 	_, err = repo.PreviewLocalRelatedViewAttach(ctx, editor, project.ID, anchor.ID, guard, []string{adjustable.ID})
@@ -125,7 +125,7 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	newIssue := store.CreateRecordInput{TypeID: "issue", Title: "excluded guarded create", ExpectedConfigRevision: &config.Revision,
 		Values: map[string]json.RawMessage{"review": json.RawMessage(`"include"`)}, InitialLinks: []store.CreateRecordInitialLink{
 			{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID,
-				ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision},
+				ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision},
 		},
 	}
 	_, err = repo.CreateRecord(ctx, editor, project.ID, newIssue, createKey)
@@ -164,6 +164,12 @@ func TestLocalRelatedViewSavedFilterWritesOnPostgres(t *testing.T) {
 	mergedGuard.ViewID = mergedViewID
 	before = counts()
 	_, err = repo.BatchCreateRecordLinksFromView(ctx, admin, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
+	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")
+	adminAnchor, err := repo.Record(ctx, admin, project.ID, anchor.ID)
+	must(t, err)
+	adminGuard := mergedGuard
+	adminGuard.ExpectedAnchorRevision = adminAnchor.WorkItemRevision
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, admin, project.ID, anchor.ID, adminGuard, []string{conflicting.ID})
 	writeMismatch(err)
 	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, project.ID, anchor.ID, mergedGuard, []string{conflicting.ID})
 	must(t, err)

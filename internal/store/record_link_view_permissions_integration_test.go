@@ -49,11 +49,12 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	must(t, err)
 	adopted, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
+	editorRevision := readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)
 	linkInput := store.CreateRecordLinkFromViewInput{ViewID: viewID, SourceID: sourceID, RecordID: existing.ID,
-		ExpectedConfigRevision: adopted.Revision, ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: anchor.Revision}
+		ExpectedConfigRevision: adopted.Revision, ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: editorRevision}
 	createInput := store.CreateRecordInput{TypeID: "artifact", Title: "通过视图创建的交付物", ExpectedConfigRevision: &adopted.Revision,
 		InitialLinks: []store.CreateRecordInitialLink{{RecordID: anchor.ID, RelationID: relationID, Direction: "reverse", ViewID: viewID, SourceID: sourceID,
-			ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: anchor.Revision}}}
+			ExpectedFormID: "delivery-detail", ExpectedAnchorRevision: editorRevision}}}
 	const idempotencyKey = "create-plan-deliverable-from-view"
 	counts := func() [4]int {
 		t.Helper()
@@ -85,6 +86,9 @@ func TestRecordLinkViewPlanPublicationOnPostgres(t *testing.T) {
 	if after := counts(); before != after {
 		t.Fatalf("guarded create without a revision committed data: before=%v after=%v", before, after)
 	}
+	publisherRevision := readRelatedViewAnchorRevision(t, repo, publisher, project.ID, anchor.ID)
+	linkInput.ExpectedAnchorRevision = publisherRevision
+	createInput.InitialLinks[0].ExpectedAnchorRevision = publisherRevision
 	_, err = repo.CreateRecordLinkFromView(ctx, publisher, project.ID, anchor.ID, linkInput)
 	must(t, err)
 	created, err := repo.CreateRecord(ctx, publisher, project.ID, createInput, idempotencyKey)

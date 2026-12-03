@@ -286,7 +286,9 @@ func exerciseAdoptedRichFields(t *testing.T, db *sql.DB, repo *store.Store, admi
 	}{{admin, true, 4}, {reader, true, 4}, {writer, false, 2}} {
 		form, err := repo.RecordDetailForm(ctx, check.actor, project.ID, item.ID)
 		must(t, err)
-		if form.ID != "entry-detail" || form.RecordRevision != updated.Revision || len(form.Fields) != check.wantSize {
+		current, err := repo.Record(ctx, check.actor, project.ID, item.ID)
+		must(t, err)
+		if form.ID != "entry-detail" || !form.RecordRevision.Valid() || form.RecordRevision != current.WorkItemRevision || len(form.Fields) != check.wantSize {
 			t.Fatalf("detail form ACL for %s did not project fields correctly: %+v", check.actor.MemberID, form)
 		}
 		history, err := repo.RecordHistory(ctx, check.actor, project.ID, item.ID, store.RecordPageQuery{})

@@ -11,14 +11,14 @@ import (
 )
 
 type recordQueryPosition struct {
-	Version                       int        `json:"v"`
-	Scope                         string     `json:"scope"`
-	ConfigRevision                int64      `json:"configRevision"`
-	ViewRevision                  int64      `json:"viewRevision,omitempty"`
-	BusinessLineDirectoryRevision *int64     `json:"businessLineDirectoryRevision,omitempty"`
-	ID                            string     `json:"id"`
-	At                            *time.Time `json:"at,omitempty"`
-	Title                         *string    `json:"title,omitempty"`
+	Version                       int                     `json:"v"`
+	Scope                         string                  `json:"scope"`
+	ConfigRevision                int64                   `json:"configRevision"`
+	ViewRevision                  ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	BusinessLineDirectoryRevision *int64                  `json:"businessLineDirectoryRevision,omitempty"`
+	ID                            string                  `json:"id"`
+	At                            *time.Time              `json:"at,omitempty"`
+	Title                         *string                 `json:"title,omitempty"`
 }
 
 func recordQueryFingerprint(actor Principal, projectID string, input RecordQueryInput) (string, error) {
@@ -35,8 +35,8 @@ func recordQueryFingerprint(actor Principal, projectID string, input RecordQuery
 	return recordQueryChecksum(raw), nil
 }
 
-func recordQueryRevisionFingerprint(scope string, configRevision, viewRevision int64) string {
-	raw := scope + ":" + strconv.FormatInt(configRevision, 10) + ":" + strconv.FormatInt(viewRevision, 10)
+func recordQueryRevisionFingerprint(scope string, configRevision int64, viewRevision ProjectViewReadRevision) string {
+	raw := scope + ":" + strconv.FormatInt(configRevision, 10) + ":" + string(viewRevision)
 	return recordQueryChecksum([]byte(raw))
 }
 
@@ -53,7 +53,7 @@ func (position recordQueryPosition) fingerprint(scope string) string {
 	return scope
 }
 
-func encodeRecordQueryCursor(scope string, configRevision, viewRevision int64, directoryRevision *int64, order recordQueryOrder, row recordQueryRow) (string, error) {
+func encodeRecordQueryCursor(scope string, configRevision int64, viewRevision ProjectViewReadRevision, directoryRevision *int64, order recordQueryOrder, row recordQueryRow) (string, error) {
 	position := recordQueryPosition{
 		Version: 1, ConfigRevision: configRevision, ViewRevision: viewRevision, ID: row.ID,
 		BusinessLineDirectoryRevision: directoryRevision,
@@ -68,7 +68,7 @@ func encodeRecordQueryCursor(scope string, configRevision, viewRevision int64, d
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
 
-func decodeRecordQueryCursor(cursor, scope string, configRevision, viewRevision int64, directoryRevision *int64, order recordQueryOrder) (recordQueryPosition, error) {
+func decodeRecordQueryCursor(cursor, scope string, configRevision int64, viewRevision ProjectViewReadRevision, directoryRevision *int64, order recordQueryOrder) (recordQueryPosition, error) {
 	if cursor == "" {
 		return recordQueryPosition{}, nil
 	}
@@ -82,7 +82,7 @@ func decodeRecordQueryCursor(cursor, scope string, configRevision, viewRevision 
 	}
 	var position recordQueryPosition
 	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 ||
-		!ValidWorkItemID(position.ID) || position.ConfigRevision < 0 || position.ViewRevision < 0 ||
+		!ValidWorkItemID(position.ID) || position.ConfigRevision < 0 || (position.ViewRevision != "" && !ValidProjectViewReadRevision(position.ViewRevision)) ||
 		(position.BusinessLineDirectoryRevision != nil && *position.BusinessLineDirectoryRevision < 0) ||
 		position.Scope != position.fingerprint(scope) ||
 		(position.At == nil) == (position.Title == nil) {

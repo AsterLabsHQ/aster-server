@@ -69,8 +69,12 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	task("受限节点里的公开工作项", "snapshot-task", root.ID, "build")
 	makeView := func(fieldID string) store.SavedView {
 		t.Helper()
-		view, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: fieldID, TypeID: "delivery", Visibility: "shared", Mode: "metrics",
-			Filter: &store.RecordQueryFilter{FieldID: fieldID, Operator: "eq", Value: json.RawMessage("true")}})
+		input := store.ViewInput{Name: fieldID, TypeID: "delivery", Visibility: "shared", Mode: "metrics",
+			Filter: &store.RecordQueryFilter{FieldID: fieldID, Operator: "eq", Value: json.RawMessage("true")}}
+		if fieldID == "restricted-formula" {
+			input.CriteriaAudience = "project_administrators"
+		}
+		view, err := repo.CreateView(ctx, admin, project.ID, input)
 		must(t, err)
 		return view
 	}

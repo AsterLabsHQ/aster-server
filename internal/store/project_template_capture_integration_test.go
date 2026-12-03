@@ -106,7 +106,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		t.Helper()
 		input := view.ViewInput
 		input.Name = name
-		updated, err := repo.UpdateView(ctx, owner, projectID, view.ID, input)
+		updated, err := repo.UpdateView(ctx, owner, projectID, view.ID, store.ProjectViewEditInput{ViewInput: input, Revision: view.SettingsRevision})
 		must(t, err)
 		return updated
 	}

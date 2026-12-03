@@ -123,6 +123,7 @@ type Record struct {
 	Title                   string                          `json:"title"`
 	Status                  string                          `json:"status"`
 	Values                  map[string]json.RawMessage      `json:"values"`
+	WorkItemRevision        WorkItemRevision                `json:"-"`
 	Revision                int64                           `json:"revision"`
 	OwnerID                 string                          `json:"ownerId,omitempty"`
 	AssigneeIDs             []string                        `json:"assigneeIds"`
@@ -197,13 +198,13 @@ type CreateRecordInput struct {
 }
 
 type CreateRecordInitialLink struct {
-	RelationID             string `json:"relationId"`
-	Direction              string `json:"direction"`
-	RecordID               string `json:"recordId"`
-	ViewID                 string `json:"viewId,omitempty"`
-	SourceID               string `json:"sourceId,omitempty"`
-	ExpectedFormID         string `json:"expectedFormId,omitempty"`
-	ExpectedAnchorRevision int64  `json:"expectedAnchorRevision,omitempty"`
+	RelationID             string           `json:"relationId"`
+	Direction              string           `json:"direction"`
+	RecordID               string           `json:"recordId"`
+	ViewID                 string           `json:"viewId,omitempty"`
+	SourceID               string           `json:"sourceId,omitempty"`
+	ExpectedFormID         string           `json:"expectedFormId,omitempty"`
+	ExpectedAnchorRevision WorkItemRevision `json:"expectedAnchorRevision,omitempty"`
 }
 
 type UpdateRecordInput struct {

@@ -32,6 +32,7 @@ func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		return nil, err
 	}
 	catalog := viewCatalog{
+		definition:       definition,
 		types:            indexBy(config.Types, func(kind Type) string { return kind.ID }),
 		workflowStatuses: viewWorkflowStatuses(definition),
 	}
@@ -47,6 +48,11 @@ func snapshotSharedViews(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 }
 
 func normalizeTemplateViewScope(input *ViewInput) error {
+	if input.Visibility == "shared" {
+		if err := normalizeProjectViewCriteriaAudience(input); err != nil {
+			return err
+		}
+	}
 	if input.Access != nil {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能设置来源项目的访问权限")
 	}
@@ -129,7 +135,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // its preview cannot be mistaken for a wider, unfiltered view.
 func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
-		return view.Filter != nil || view.FormulaSort != nil
+		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil
 	}) {
 		return views
 	}
@@ -150,7 +156,7 @@ func redactRestrictedTemplateViews(views []templateViewSnapshot, config *Project
 		}
 		bound := fields[view.TypeID]
 		canRead := formulaReadabilityWithRollups(bound, func(id string) bool { return !bound[id].hasReadRestrictions() }, readRollup)
-		if slices.ContainsFunc(ids, func(id string) bool { return !canRead(id) }) {
+		if view.CriteriaAudience == projectViewCriteriaAdmins || slices.ContainsFunc(ids, func(id string) bool { return !canRead(id) }) {
 			hidden[view.SourceID] = true
 			return false
 		}

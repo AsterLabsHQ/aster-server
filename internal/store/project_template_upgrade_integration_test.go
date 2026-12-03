@@ -202,7 +202,7 @@ func TestProjectTemplateUpgradeSharedViewOwnershipOnPostgres(t *testing.T) {
 	assertCatalogSearchTitle(t, db, owner.TenantID, project.ID, "view", customized.ID, customized.Name)
 	edit := customized.ViewInput
 	edit.Name = "项目改名后的模板视图"
-	customized, err = repo.UpdateView(ctx, owner, project.ID, customized.ID, edit)
+	customized, err = repo.UpdateView(ctx, owner, project.ID, customized.ID, store.ProjectViewEditInput{ViewInput: edit, Revision: customized.SettingsRevision})
 	must(t, err)
 	local, err := repo.CreateView(ctx, owner, project.ID, store.ViewInput{
 		Name: "项目自己新建的共享视图", Visibility: "shared", TypeID: "issue", Mode: "list", Search: "本地关键词",

@@ -28,7 +28,7 @@ type RecordRelatedViewItem struct {
 	Title         string                     `json:"title"`
 	Status        string                     `json:"status"`
 	StatusLabel   string                     `json:"statusLabel,omitempty"`
-	Revision      int64                      `json:"revision"`
+	Revision      WorkItemRevision           `json:"revision"`
 	SourceIDs     []string                   `json:"sourceIds"`
 	Values        map[string]json.RawMessage `json:"values"`
 	DisplayValues map[string]string          `json:"displayValues,omitempty"`
@@ -42,7 +42,7 @@ type RecordRelatedViewPage struct {
 	Columns          []RecordRelatedViewColumn `json:"columns"`
 	OperationColumns []RecordRelatedViewColumn `json:"operationColumns,omitempty"`
 	FormID           string                    `json:"formId"`
-	AnchorRevision   int64                     `json:"anchorRevision"`
+	AnchorRevision   WorkItemRevision          `json:"anchorRevision"`
 	ConfigRevision   int64                     `json:"configRevision"`
 	DefaultsApplied  bool                      `json:"defaultsApplied,omitempty"`
 	SettingsApplied  bool                      `json:"settingsApplied,omitempty"`
@@ -165,7 +165,7 @@ func (s *Store) readRecordRelatedViewPage(ctx context.Context, actor Principal, 
 	if err != nil {
 		return RecordRelatedViewPage{}, err
 	}
-	page := RecordRelatedViewPage{Name: name, FormID: view.formID, AnchorRevision: anchor.Revision,
+	page := RecordRelatedViewPage{Name: name, FormID: view.formID, AnchorRevision: view.anchorRevision,
 		ConfigRevision: anchor.configRevision, DefaultsApplied: inherited, SettingsApplied: settings.HasOverride}
 	if settings.HasOverride {
 		page.SettingsRevision = settings.Revision
@@ -275,7 +275,7 @@ func decodeDetailRelatedPosition(value, scope, graph string) (detailRelatedPosit
 }
 
 func resolveDetailRelatedSources(ctx context.Context, anchor crossSpaceLinkReadAnchor, view configuredDetailLinkView) ([]detailRelatedSource, string, error) {
-	stamp := []string{view.formID, strconv.FormatInt(anchor.configRevision, 10), strconv.FormatInt(anchor.Revision, 10), strconv.FormatBool(anchor.access.admin)}
+	stamp := []string{view.formID, strconv.FormatInt(anchor.configRevision, 10), string(view.anchorRevision), strconv.FormatBool(anchor.access.admin)}
 	if view.anchorOperandState != "" {
 		stamp = append(stamp, view.anchorOperandState)
 	}

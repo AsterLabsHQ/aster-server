@@ -1166,6 +1166,75 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION touch_record_header_clock() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.record_header_generation := OLD.record_header_generation + 1;
+    IF OLD.deleted_at IS DISTINCT FROM NEW.deleted_at THEN
+        NEW.record_recycle_stamp := CASE WHEN NEW.deleted_at IS NOT NULL THEN gen_random_uuid() ELSE NULL END;
+    END IF;
+    NEW.record_header_changed_at := GREATEST(statement_timestamp(), OLD.record_header_changed_at, NEW.created_at);
+    RETURN NEW;
+END;
+$$;
+
+-- Keep local generations for actually changed coordinates, including clears.
+-- The same record lock that protects attributes serializes these upserts.
+CREATE FUNCTION sync_record_field_clocks() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    previous_attributes jsonb := '{}'::jsonb;
+    changed_at timestamptz := NEW.created_at;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD.attributes IS NOT DISTINCT FROM NEW.attributes THEN
+            RETURN NULL;
+        END IF;
+        previous_attributes := OLD.attributes;
+        changed_at := GREATEST(statement_timestamp(), NEW.created_at);
+    END IF;
+
+    INSERT INTO record_field_clocks AS current_clock (tenant_id, project_id, record_id, field_id, generation, changed_at)
+    SELECT NEW.tenant_id, NEW.project_id, NEW.id, COALESCE(current_field.key, previous_field.key), 1, changed_at
+    FROM jsonb_each(NEW.attributes) AS current_field
+    FULL JOIN jsonb_each(previous_attributes) AS previous_field USING (key)
+    WHERE current_field.value IS DISTINCT FROM previous_field.value
+    ON CONFLICT (tenant_id, project_id, record_id, field_id) DO UPDATE
+    SET generation = current_clock.generation + 1,
+        changed_at = GREATEST(current_clock.changed_at, excluded.changed_at);
+    RETURN NULL;
+END;
+$$;
+
+-- Only actual persisted assignment differences reach this trigger. General
+-- assignees and each workflow role have independent generations.
+CREATE FUNCTION sync_record_assignment_clock() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed record;
+    role_key text := '';
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        changed := NEW;
+    ELSE
+        changed := OLD;
+    END IF;
+    IF TG_TABLE_NAME = 'record_role_assignments' THEN
+        role_key := changed.role_id;
+    END IF;
+
+    INSERT INTO record_assignment_clocks AS current_clock (tenant_id, project_id, record_id, role_id, generation)
+    SELECT r.tenant_id, r.project_id, r.id, role_key, 1 FROM records r
+    WHERE (r.tenant_id, r.project_id, r.id)=(changed.tenant_id, changed.project_id, changed.record_id)
+    ON CONFLICT (tenant_id, project_id, record_id, role_id) DO UPDATE
+    SET generation = current_clock.generation + 1;
+    RETURN NULL;
+END;
+$$;
+
 CREATE FUNCTION set_project_template_draft_updated_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -2960,7 +3029,8 @@ CREATE TABLE project_view_records (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     view_id text NOT NULL,
-    record_id uuid NOT NULL
+    record_id uuid NOT NULL,
+    binding_stamp uuid DEFAULT gen_random_uuid() NOT NULL
 );
 
 CREATE TABLE project_views (
@@ -2970,6 +3040,7 @@ CREATE TABLE project_views (
     created_by_member_id text NOT NULL,
     visibility text NOT NULL,
     revision bigint NOT NULL,
+    active_generation bigint NOT NULL DEFAULT 1 CHECK (active_generation > 0),
     settings jsonb NOT NULL,
     access_mode text DEFAULT 'project'::text NOT NULL,
     deleted_at timestamp with time zone,
@@ -2980,6 +3051,9 @@ CREATE TABLE project_views (
     CONSTRAINT project_view_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT project_views_access_mode CHECK (((access_mode = ANY (ARRAY['project'::text, 'restricted'::text])) AND ((visibility = 'shared'::text) OR (access_mode = 'project'::text)) AND (NOT (settings ? 'access'::text)))),
     CONSTRAINT project_views_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (settings ? 'visibility'::text) AND (NOT ((settings ->> 'visibility'::text) IS DISTINCT FROM visibility)))),
+    CONSTRAINT project_views_criteria_audience CHECK (CASE WHEN visibility = 'shared' THEN
+        COALESCE(jsonb_typeof(settings->'criteriaAudience') = 'string' AND settings->>'criteriaAudience' IN ('view_readers', 'project_administrators'), false)
+        ELSE NOT (settings ? 'criteriaAudience') END),
     CONSTRAINT project_views_fixed_scope_shape CHECK (((NOT (settings ? 'recordIds'::text)) AND ((NOT (settings ? 'scope'::text)) OR (((settings -> 'scope'::text) = '"fixed"'::jsonb) AND (NOT (jsonb_typeof((settings -> 'typeId'::text)) IS DISTINCT FROM 'string'::text)) AND (length((settings ->> 'typeId'::text)) > 0))))),
     CONSTRAINT project_views_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_views_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text])))
@@ -3438,6 +3512,9 @@ CREATE TABLE record_workflow_migrations (
 );
 
 CREATE TABLE records (
+    record_header_generation bigint DEFAULT 1 NOT NULL CHECK (record_header_generation > 0),
+    record_header_changed_at timestamp with time zone,
+    record_recycle_stamp uuid,
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id uuid NOT NULL,
@@ -3469,6 +3546,7 @@ CREATE TABLE records (
     recovered_revision bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now(),
     CONSTRAINT record_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
+    CONSTRAINT records_recycle_stamp_matches_deletion CHECK ((deleted_at IS NULL) = (record_recycle_stamp IS NULL)),
     CONSTRAINT records_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT records_business_line_columns_match CHECK (((business_line_id IS NULL) = (business_line_space_id IS NULL))),
     CONSTRAINT records_collection_position_check CHECK ((collection_position > 0)),
@@ -3491,6 +3569,25 @@ ALTER TABLE records ALTER COLUMN collection_position ADD GENERATED ALWAYS AS IDE
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+CREATE TABLE record_assignment_clocks (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    role_id text NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    PRIMARY KEY (tenant_id, project_id, record_id, role_id)
+);
+
+CREATE TABLE record_field_clocks (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    field_id text NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    changed_at timestamp with time zone NOT NULL,
+    PRIMARY KEY (tenant_id, project_id, record_id, field_id)
 );
 
 CREATE TABLE relation_defs (
@@ -4535,6 +4632,14 @@ ALTER TABLE ONLY records
 ALTER TABLE ONLY records
     ADD CONSTRAINT records_tenant_id_project_id_type_id_id_key UNIQUE (tenant_id, project_id, type_id, id);
 
+ALTER TABLE ONLY record_assignment_clocks
+    ADD CONSTRAINT record_assignment_clocks_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY record_field_clocks
+    ADD CONSTRAINT record_field_clocks_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY relation_defs
     ADD CONSTRAINT relation_defs_pkey PRIMARY KEY (tenant_id, project_id, id);
 
@@ -5064,6 +5169,27 @@ CREATE TRIGGER records_immutable_collection_position BEFORE UPDATE OF collection
 CREATE TRIGGER records_sync_automation_date_values AFTER INSERT OR UPDATE OF attributes, type_id, archived_at, deleted_at ON records FOR EACH ROW EXECUTE FUNCTION sync_automation_record_date_values();
 
 CREATE TRIGGER records_sync_status_dwell_clock BEFORE INSERT OR UPDATE OF status, type_id, flow_key, flow_revision_override, config_revision ON records FOR EACH ROW EXECUTE FUNCTION sync_record_status_dwell_clock();
+
+CREATE TRIGGER record_assignees_sync_assignment_clock AFTER INSERT OR DELETE ON record_assignees
+    FOR EACH ROW EXECUTE FUNCTION sync_record_assignment_clock();
+
+CREATE TRIGGER record_role_assignments_sync_assignment_clock AFTER INSERT OR DELETE ON record_role_assignments
+    FOR EACH ROW EXECUTE FUNCTION sync_record_assignment_clock();
+
+CREATE TRIGGER records_sync_field_clocks AFTER INSERT OR UPDATE OF attributes ON records
+    FOR EACH ROW EXECUTE FUNCTION sync_record_field_clocks();
+
+CREATE TRIGGER records_touch_header_clock BEFORE UPDATE OF title, type_id, status, flow_key, archived_at, deleted_at,
+    business_line_id, business_line_space_id, planned_start_date, planned_due_date, estimate_minutes, number_series_id, record_number ON records
+    FOR EACH ROW WHEN (
+        ROW(OLD.title, OLD.type_id, OLD.status, OLD.flow_key, OLD.archived_at, OLD.deleted_at,
+            OLD.business_line_id, OLD.business_line_space_id, OLD.planned_start_date, OLD.planned_due_date,
+            OLD.estimate_minutes, OLD.number_series_id, OLD.record_number)
+        IS DISTINCT FROM
+        ROW(NEW.title, NEW.type_id, NEW.status, NEW.flow_key, NEW.archived_at, NEW.deleted_at,
+            NEW.business_line_id, NEW.business_line_space_id, NEW.planned_start_date, NEW.planned_due_date,
+            NEW.estimate_minutes, NEW.number_series_id, NEW.record_number)
+    ) EXECUTE FUNCTION touch_record_header_clock();
 
 CREATE TRIGGER records_touch_updated_at BEFORE UPDATE OF revision ON records FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 

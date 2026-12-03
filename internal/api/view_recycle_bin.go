@@ -60,12 +60,23 @@ func readRecycleBinPage(ctx kratoshttp.Context) (store.RecordPageQuery, bool) {
 }
 
 func (s service) restoreViewFromRecycleBin(ctx kratoshttp.Context, actor store.Principal) error {
-	revision, ok := readRecycleBinRestoreRevision(ctx, "view")
+	input, ok := readJSONWithValidator[struct {
+		Revision *store.ProjectViewLifecycleRevision `json:"revision"`
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "revision")
+	})
 	if !ok {
 		return nil
 	}
+	if input.Revision == nil {
+		writeJSONError(ctx, errors.New("revision is required"))
+		return nil
+	}
+	if !store.ValidProjectViewLifecycleRevision(*input.Revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current deleted view revision")
+	}
 	vars := ctx.Vars()
-	entry, err := s.storage.RestoreViewFromRecycleBin(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), revision)
+	entry, err := s.storage.RestoreViewFromRecycleBin(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), *input.Revision)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}

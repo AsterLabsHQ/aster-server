@@ -55,12 +55,12 @@ func TestConfigurationEntityLifecycleOnPostgres(t *testing.T) {
 		checkLifecycle(t, `SELECT created_at,updated_at,revision FROM project_views WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			[]any{actor.TenantID, project.ID, view.ID},
 			func() error {
-				_, err := repo.UpdateView(ctx, actor, project.ID, view.ID, view.ViewInput)
+				_, err := repo.UpdateView(ctx, actor, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: view.ViewInput, Revision: view.SettingsRevision})
 				return err
 			},
-			func() error { return repo.DeleteView(ctx, actor, project.ID, view.ID, view.Revision) },
+			func() error { return repo.DeleteView(ctx, actor, project.ID, view.ID, view.LifecycleRevision) },
 			func() error {
-				_, err := repo.RestoreViewFromRecycleBin(ctx, actor, project.ID, view.ID, view.Revision+1)
+				_, err := repo.RestoreViewFromRecycleBin(ctx, actor, project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, actor, project.ID, view.ID))
 				return err
 			})
 	})

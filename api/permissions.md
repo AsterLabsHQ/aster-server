@@ -46,8 +46,14 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
 | project_definition | publish | project | member | — | Project configuration administrator, including authorized space administrator | draft | forbidden | Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor |
 | project_template | manage | space | member | — | Authorized template or space administrator | active or explicitly trashed | forbidden | Preview and apply recheck source and target independently |
+| project_view | create | project | member | — | Eligible project member for personal settings or direct project administrator for shared settings | new | forbidden | Check current type and initial member and group grants before saving |
+| project_view | delete | project | member | — | Personal owner or direct project administrator for a shared view | active | concealed | Recheck type and active view under the project write guard |
 | project_view | edit | project | member | — | Owner or eligible shared view collaborator | active | forbidden | Access management requires separate authority |
+| project_view | edit_membership | project | member | — | Addition requires active tenant and direct project administration. Removal uses current owner, administrator or collaborator authority on named readable work items | active | forbidden | Check the audience of additions and removals under the write lock |
+| project_view | manage_access | project | member | — | Direct project administrator for a shared view | active | forbidden | Validate live group and member grants before changing access |
 | project_view | read | project | member | — | Personal owner or shared scope with current effective access | active | concealed | — |
+| project_view | read_deleted | project | member | — | Personal owner or authorized shared view administrator | soft deleted | concealed | — |
+| project_view | restore | project | member | — | Personal owner or authorized shared view administrator with current type access | soft deleted | concealed | Recheck role, type and tombstone before restoring |
 | recent_item | mark | tenant | member | — | Current member and current target access | active | concealed | Explicit member command records access |
 | recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
 | record_import | apply | project | member, installation | work_items:write | Project write access and the session initiator | pending, or previously queued for exact replay | concealed | Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution |
@@ -77,13 +83,13 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | webhook_delivery | replay | event_subscription | member, installation | events:manage | Same administrator or current installation authority as subscription management and an eligible event | eligible recent failure | concealed | Refresh route and compare captured and current body |
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
 | work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
-| work_item | create | project | member, installation | work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
+| work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
 | work_item | delete | project | member | — | Explicit delete, readable record and project write intent | active or archived as supported | concealed | — |
 | work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
 | work_item | read | project | member, installation | work_items:read | Project scope, current type and row audience | active, or explicitly archived for eligible members | concealed | — |
 | work_item | recover | project | member | — | Current visibility and explicit recover action | soft deleted | concealed | Identify and lock retained record before recovering |
 | work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload |
-| work_item | update | project | member, installation | work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
+| work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
 | work_item_attachment | upload | project | member, installation | work_items:write | Current project write access and the shared 250 MiB project attachment quota | staged for 24 hours | forbidden | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
@@ -253,7 +259,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | GET | `/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records` | installation | member-session, member-token, installation-token | work_items:read |
-| POST | `/open/v1/projects/{projectId}/records` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/records` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/archived` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-lifecycle:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-lifecycle:preview` | member-only | member-session, member-token | — |
@@ -267,7 +273,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/{projectId}/records/workflow-migrations:preview` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}` | installation | member-session, member-token, installation-token | work_items:read |
-| PATCH | `/open/v1/projects/{projectId}/records/{recordId}` | installation | member-session, member-token, installation-token | work_items:write |
+| PATCH | `/open/v1/projects/{projectId}/records/{recordId}` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}` | installation | member-session, member-token, installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/charts` | installation | member-session, member-token, installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown` | installation | member-session, member-token, installation-token | work_items:read |

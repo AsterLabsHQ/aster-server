@@ -56,7 +56,7 @@ func (s service) createRecordLinkFromView(ctx kratoshttp.Context, actor store.Pr
 	if !ok {
 		return nil
 	}
-	if !validIdentifier(input.ViewID) || !validIdentifier(input.SourceID) || !validIdentifier(input.ExpectedFormID) || input.ExpectedAnchorRevision < 1 {
+	if !validIdentifier(input.ViewID) || !validIdentifier(input.SourceID) || !validIdentifier(input.ExpectedFormID) || !input.ExpectedAnchorRevision.Valid() {
 		return writeError(ctx, http.StatusBadRequest, "invalid_record_link_view", "supply a valid viewId, sourceId, expectedFormId and expectedAnchorRevision")
 	}
 	vars := ctx.Vars()

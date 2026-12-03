@@ -7,12 +7,13 @@ import (
 )
 
 type ViewRecycleBinEntry struct {
-	ID                string    `json:"id"`
-	Name              string    `json:"name"`
-	Visibility        string    `json:"visibility"`
-	Revision          int64     `json:"revision"`
-	DeletedAt         time.Time `json:"deletedAt"`
-	DeletedByMemberID string    `json:"deletedByMemberId,omitempty"`
+	ID                string                       `json:"id"`
+	Name              string                       `json:"name"`
+	Visibility        string                       `json:"visibility"`
+	Revision          ProjectViewLifecycleRevision `json:"revision"`
+	DeletedAt         time.Time                    `json:"deletedAt"`
+	DeletedByMemberID string                       `json:"deletedByMemberId,omitempty"`
+	rowRevision       int64
 }
 
 type ViewRecycleBinPage struct {
@@ -62,7 +63,7 @@ func recycleBinCursor(scope, id string, deletedAt time.Time) (string, error) {
 
 func scanViewRecycleBinEntry(row scanner) (ViewRecycleBinEntry, error) {
 	var entry ViewRecycleBinEntry
-	err := row.Scan(&entry.ID, &entry.Name, &entry.Visibility, &entry.Revision, &entry.DeletedAt, &entry.DeletedByMemberID)
+	err := row.Scan(&entry.ID, &entry.Name, &entry.Visibility, &entry.rowRevision, &entry.DeletedAt, &entry.DeletedByMemberID)
 	entry.DeletedAt = entry.DeletedAt.UTC()
 	return entry, err
 }

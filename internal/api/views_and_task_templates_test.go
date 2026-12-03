@@ -12,18 +12,21 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const savedViewSettingsRevisionFixture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 type viewsAndTemplatesTestStore struct {
 	Store
-	view         store.ViewInput
-	viewID       string
-	viewRevision int64
-	actor        store.Principal
-	project      string
-	parent       string
-	template     string
-	application  store.ApplyTaskTemplateInput
-	creation     store.CreateRecordInput
-	membership   *store.FixedViewMembershipInput
+	view             store.ViewInput
+	settingsRevision store.ProjectViewSettingsRevision
+	viewID           string
+	viewRevision     store.ProjectViewLifecycleRevision
+	actor            store.Principal
+	project          string
+	parent           string
+	template         string
+	application      store.ApplyTaskTemplateInput
+	creation         store.CreateRecordInput
+	membership       *store.FixedViewMembershipInput
 }
 
 func (s *viewsAndTemplatesTestStore) Views(context.Context, store.Principal, string) ([]store.SavedView, error) {
@@ -37,7 +40,8 @@ func (s *viewsAndTemplatesTestStore) viewResponse() store.SavedView {
 	view := s.view
 	view.RecordIDs = nil
 	view.Access = nil
-	result := store.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true}
+	result := store.SavedView{ViewInput: view, ID: s.viewID, CanEdit: true, CanDelete: true,
+		SettingsRevision: savedViewSettingsRevisionFixture}
 	if view.Visibility == "shared" {
 		result.AccessMode, result.CanManageAccess = "project", true
 		if s.view.Access != nil {
@@ -60,15 +64,20 @@ func (s *viewsAndTemplatesTestStore) CreateView(_ context.Context, actor store.P
 	return s.viewResponse(), nil
 }
 
-func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor store.Principal, project, view string, input store.ViewInput) (store.SavedView, error) {
-	s.actor, s.project, s.viewID, s.view = actor, project, view, input
+func (s *viewsAndTemplatesTestStore) UpdateView(_ context.Context, actor store.Principal, project, view string, input store.ProjectViewEditInput) (store.SavedView, error) {
+	s.actor, s.project, s.viewID, s.view = actor, project, view, input.ViewInput
+	s.settingsRevision = input.Revision
 	return s.viewResponse(), nil
 }
 
+const fixedViewMembershipRevisionFixture = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const updatedFixedViewMembershipRevisionFixture = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
 func (s *viewsAndTemplatesTestStore) UpdateFixedViewMembership(_ context.Context, actor store.Principal, project, view string, input store.FixedViewMembershipInput) (store.SavedView, error) {
 	s.actor, s.project, s.viewID, s.membership = actor, project, view, &input
-	s.view.Revision = input.Revision + 1
-	return s.viewResponse(), nil
+	viewResult := s.viewResponse()
+	viewResult.MembershipRevision = updatedFixedViewMembershipRevisionFixture
+	return viewResult, nil
 }
 
 func TestFixedSavedViewTransport(t *testing.T) {
@@ -104,7 +113,7 @@ func TestFixedSavedViewTransport(t *testing.T) {
 	} {
 		send(http.MethodPost, directory, input, testToken, http.StatusBadRequest)
 	}
-	send(http.MethodPut, detail, base+`,"revision":1,"recordIds":[]}`, testToken, http.StatusBadRequest)
+	send(http.MethodPut, detail, base+`,"revision":"`+savedViewSettingsRevisionFixture+`","recordIds":[]}`, testToken, http.StatusBadRequest)
 	if data.viewID != "" {
 		t.Fatal("malformed view metadata reached the store")
 	}
@@ -131,33 +140,36 @@ func TestFixedSavedViewTransport(t *testing.T) {
 
 	for _, invalid := range []string{
 		`{"addRecordIds":["a"]}`,
-		`{"revision":1}`,
-		`{"revision":1,"addRecordIds":[],"removeRecordIds":[]}`,
-		`{"revision":1,"addRecordIds":["a","a"]}`,
-		`{"revision":1,"addRecordIds":["a"],"removeRecordIds":["a"]}`,
-		`{"revision":1,"addRecordIds":null,"removeRecordIds":["a"]}`,
-		`{"revision":1,"addRecordIds":[null]}`,
-		`{"revision":1,"addRecordIds":["a"],"AddRecordIds":["b"]}`,
-		`{"revision":1,"recordIds":["a"]}`,
-		`{"revision":1,"addRecordIds":` + string(requestIDs) + `,"removeRecordIds":["over-limit"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `"}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":[],"removeRecordIds":[]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":["a","a"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":["a"],"removeRecordIds":["a"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":null,"removeRecordIds":["a"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":[null]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":["a"],"AddRecordIds":["b"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","recordIds":["a"]}`,
+		`{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":` + string(requestIDs) + `,"removeRecordIds":["over-limit"]}`,
 	} {
 		send(http.MethodPatch, membership, invalid, testToken, http.StatusBadRequest)
 	}
-	const patch = `{"revision":1,"addRecordIds":["new"],"removeRecordIds":["old"]}`
+	send(http.MethodPatch, membership, `{"revision":1,"removeRecordIds":["old"]}`, testToken, http.StatusBadRequest)
+	const patch = `{"revision":"` + fixedViewMembershipRevisionFixture + `","addRecordIds":["new"],"removeRecordIds":["old"]}`
 	send(http.MethodPatch, membership, patch, oauthTestAccessToken, http.StatusForbidden)
 	send(http.MethodGet, detail, "", oauthTestAccessToken, http.StatusForbidden)
 	if data.membership != nil {
 		t.Fatal("invalid or application fixed membership request reached the store")
 	}
 	updated := send(http.MethodPatch, membership, patch, testToken, http.StatusOK)
-	if data.membership == nil || data.membership.Revision != 1 || len(data.membership.AddRecordIDs) != 1 || data.membership.AddRecordIDs[0] != "new" ||
+	if data.membership == nil || data.membership.Revision != fixedViewMembershipRevisionFixture || len(data.membership.AddRecordIDs) != 1 || data.membership.AddRecordIDs[0] != "new" ||
 		len(data.membership.RemoveRecordIDs) != 1 || data.membership.RemoveRecordIDs[0] != "old" || data.project != "project-a" || data.viewID != "view-a" ||
-		!strings.Contains(updated.Body.String(), `"revision":2`) || strings.Contains(updated.Body.String(), `"recordIds"`) {
+		!strings.Contains(updated.Body.String(), `"membershipRevision":"`+updatedFixedViewMembershipRevisionFixture+`"`) || strings.Contains(updated.Body.String(), `"recordIds"`) {
 		t.Fatalf("fixed membership command or response was dropped: %s", updated.Body)
 	}
 }
 
-func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ store.Principal, _, view string, revision int64) error {
+const testViewLifecycleRevision = "9494949494949494949494949494949494949494949494949494949494949494"
+
+func (s *viewsAndTemplatesTestStore) DeleteView(_ context.Context, _ store.Principal, _, view string, revision store.ProjectViewLifecycleRevision) error {
 	s.viewID, s.viewRevision = view, revision
 	return nil
 }
@@ -176,7 +188,7 @@ func (s *viewsAndTemplatesTestStore) ResolveApplicationToken(ctx context.Context
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *viewsAndTemplatesTestStore) CreateRecord(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
+func (s *viewsAndTemplatesTestStore) CreateWorkItem(_ context.Context, actor store.Principal, project string, input store.CreateRecordInput, _ string) (store.Record, error) {
 	s.actor, s.project, s.creation = actor, project, input
 	return store.Record{ID: httpTestRecordID, TaskTemplateApplication: &store.CreatedTaskTemplateApplication{
 		TemplateID: "pack-a", TaskIDs: []string{"child-a"},
@@ -194,10 +206,11 @@ func TestSavedViewRequests(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"name":"My view","mode":"list","visibility":"private"}`,
-		`{"name":"My view","mode":"list","visibility":"private","revision":1,"ownerId":"another-member"}`,
-		`{"name":"My view","mode":"list","visibility":"private","revision":1,"businessLineFilter":{"lineIds":["local"],"LineIds":["other"]}}`,
-		`{"name":"My view","mode":"list","visibility":"private","revision":1,"businessLineFilter":{"routingKeys":null}}`,
-		`{"name":"My view","mode":"list","visibility":"private","revision":1,"busine\u017fsLineFilter":{"includeUnassigned":true}}`,
+		`{"name":"My view","mode":"list","visibility":"private","revision":1}`,
+		`{"name":"My view","mode":"list","visibility":"private","revision":"` + savedViewSettingsRevisionFixture + `","ownerId":"another-member"}`,
+		`{"name":"My view","mode":"list","visibility":"private","revision":"` + savedViewSettingsRevisionFixture + `","businessLineFilter":{"lineIds":["local"],"LineIds":["other"]}}`,
+		`{"name":"My view","mode":"list","visibility":"private","revision":"` + savedViewSettingsRevisionFixture + `","businessLineFilter":{"routingKeys":null}}`,
+		`{"name":"My view","mode":"list","visibility":"private","revision":"` + savedViewSettingsRevisionFixture + `","busine\u017fsLineFilter":{"includeUnassigned":true}}`,
 	} {
 		req := httptest.NewRequest(http.MethodPut, views+"/view-a", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -208,19 +221,19 @@ func TestSavedViewRequests(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest(http.MethodPut, views+"/view-a", strings.NewReader(
-		`{"name":"My view","mode":"metrics","visibility":"private","revision":3,"columns":[],"businessLineFilter":{"lineIds":["studio"],"includeDescendants":true,"includeUnassigned":true}}`))
+		`{"name":"My view","mode":"metrics","visibility":"private","revision":"`+savedViewSettingsRevisionFixture+`","columns":[],"businessLineFilter":{"lineIds":["studio"],"includeDescendants":true,"includeUnassigned":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
 	if res.Code != http.StatusOK || data.actor.MemberID != "member" || data.project != "project-a" ||
-		data.viewID != "view-a" || data.view.Revision != 3 || data.view.Mode != "metrics" || data.view.Columns == nil || data.view.BusinessLineFilter == nil ||
+		data.viewID != "view-a" || data.settingsRevision != savedViewSettingsRevisionFixture || data.view.Mode != "metrics" || data.view.Columns == nil || data.view.BusinessLineFilter == nil ||
 		len(data.view.BusinessLineFilter.LineIDs) != 1 || data.view.BusinessLineFilter.LineIDs[0] != "studio" ||
 		!data.view.BusinessLineFilter.IncludeDescendants || !data.view.BusinessLineFilter.IncludeUnassigned {
 		t.Fatalf("saved view update got %d: %s, query: %+v", res.Code, res.Body, data)
 	}
 	res = httptest.NewRecorder()
-	server.ServeHTTP(res, httptest.NewRequest(http.MethodDelete, views+"/view-a?revision=4", nil))
-	if res.Code != http.StatusNoContent || data.viewRevision != 4 || res.Body.Len() != 0 {
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodDelete, views+"/view-a?revision="+testViewLifecycleRevision, nil))
+	if res.Code != http.StatusNoContent || data.viewRevision != testViewLifecycleRevision || res.Body.Len() != 0 {
 		t.Fatalf("saved view delete got %d: %s", res.Code, res.Body)
 	}
 }
@@ -268,7 +281,7 @@ func TestSavedViewFormulaSettingsTransport(t *testing.T) {
 	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), `"formulaSort"`) || !strings.Contains(listed.Body.String(), `"filter"`) {
 		t.Fatalf("saved view list dropped structured settings: HTTP %d %s", listed.Code, listed.Body)
 	}
-	updated := send(http.MethodPut, path+"/view-a", base+`,"typeId":"issue","revision":1,"descending":true}`)
+	updated := send(http.MethodPut, path+"/view-a", base+`,"typeId":"issue","revision":"`+savedViewSettingsRevisionFixture+`","descending":true}`)
 	if updated.Code != http.StatusOK || data.view.Filter != nil || data.view.FormulaSort != nil || !data.view.Descending ||
 		strings.Contains(updated.Body.String(), `"formulaSort"`) || strings.Contains(updated.Body.String(), `"filter"`) {
 		t.Fatalf("replacement did not clear omitted settings: HTTP %d %s input=%+v", updated.Code, updated.Body, data.view)

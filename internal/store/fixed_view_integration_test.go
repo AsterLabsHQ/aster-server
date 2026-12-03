@@ -12,6 +12,8 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const unmatchedFixedViewMembershipRevision store.ProjectViewMembershipRevision = "7777777777777777777777777777777777777777777777777777777777777777"
+
 func TestFixedProjectViewOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
@@ -57,16 +59,16 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	}
 	oldCaller := view.ViewInput
 	oldCaller.Scope = ""
-	retained, err := repo.UpdateView(ctx, admin, project.ID, view.ID, oldCaller)
+	retained, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
 	must(t, err)
 	if retained.Scope != "fixed" || retained.Revision != view.Revision {
 		t.Fatalf("updating an existing fixed view without scope changed its behavior: %+v", retained)
 	}
 	oldCaller.Scope = "condition"
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, oldCaller)
+	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "immutable_view_scope")
 	oldCaller.Scope, oldCaller.TypeID = "fixed", "work"
-	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, oldCaller)
+	_, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "immutable_fixed_view_type")
 	query := store.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}
 	assertQuery := func(actor store.Principal, request store.RecordQueryInput, want ...string) store.RecordQueryPage {
@@ -108,18 +110,18 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.View(ctx, admin, project.ID, personal.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, personal.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{extra.ID}})
+	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, personal.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, AddRecordIDs: []string{extra.ID}})
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, personal.ID, store.FixedViewMembershipInput{Revision: 1, RemoveRecordIDs: []string{hidden.ID}})
+	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, personal.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, RemoveRecordIDs: []string{hidden.ID}})
 	requireStatus(t, err, http.StatusBadRequest)
-	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{extra.ID}})
+	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, AddRecordIDs: []string{extra.ID}})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{extra.ID, wrongType.ID}})
+	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, AddRecordIDs: []string{extra.ID, wrongType.ID}})
 	requireStatus(t, err, http.StatusBadRequest)
 	sibling, err := createProjectFromDefinition(ctx, repo, admin, projectInput, release.Revision)
 	must(t, err)
 	foreign := create(sibling.ID, "gate", "其他项目的审批入口")
-	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: 1, AddRecordIDs: []string{foreign.ID}})
+	_, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{Revision: unmatchedFixedViewMembershipRevision, AddRecordIDs: []string{foreign.ID}})
 	requireStatus(t, err, http.StatusBadRequest)
 	assertQuery(reader, query, first.ID, second.ID)
 
@@ -130,7 +132,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 		t.Fatal("fixed view has no continuation")
 	}
 	change := store.FixedViewMembershipInput{
-		Revision: 1, AddRecordIDs: []string{createdLater.ID}, RemoveRecordIDs: []string{first.ID},
+		Revision: view.MembershipRevision, AddRecordIDs: []string{createdLater.ID}, RemoveRecordIDs: []string{first.ID},
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_fixed_view_event_rejected CHECK (event_type <> 'project.view_updated')`)
 	must(t, err)
@@ -155,7 +157,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_query_cursor")
 	assertQuery(reader, query, second.ID, createdLater.ID)
 	noOp, err := repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, store.FixedViewMembershipInput{
-		Revision: 2, AddRecordIDs: []string{createdLater.ID}, RemoveRecordIDs: []string{extra.ID},
+		Revision: updated.MembershipRevision, AddRecordIDs: []string{createdLater.ID}, RemoveRecordIDs: []string{extra.ID},
 	})
 	must(t, err)
 	if noOp.Revision != 2 {
@@ -175,7 +177,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if emitted != 1 {
 		t.Fatalf("expected one metadata-only view update event, found %d", emitted)
 	}
-	must(t, repo.DeleteView(ctx, admin, project.ID, view.ID, updated.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, view.ID, updated.LifecycleRevision))
 	_, err = repo.Record(ctx, reader, project.ID, createdLater.ID)
 	must(t, err)
 	var remaining int
@@ -186,7 +188,7 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	}
 	_, err = repo.QueryRecords(ctx, reader, project.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, view.ID, updated.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, view.ID))
 	must(t, err)
 	assertQuery(reader, query, second.ID, createdLater.ID)
 }

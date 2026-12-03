@@ -40,7 +40,7 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	assertTitle(project.ID, "view", view.ID, view.Name)
 	editView := view.ViewInput
 	editView.Name = "事项速查"
-	view, err = repo.UpdateView(ctx, admin, project.ID, view.ID, editView)
+	view, err = repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: editView, Revision: view.SettingsRevision})
 	must(t, err)
 	assertTitle(project.ID, "view", view.ID, view.Name)
 	_, err = db.ExecContext(ctx, `ALTER TABLE search_documents ADD CONSTRAINT reject_test_view_title
@@ -48,7 +48,7 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	blocked := view.ViewInput
 	blocked.Name = "拒绝索引的标题"
-	if _, err := repo.UpdateView(ctx, admin, project.ID, view.ID, blocked); err == nil {
+	if _, err := repo.UpdateView(ctx, admin, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: blocked, Revision: view.SettingsRevision}); err == nil {
 		t.Fatal("view rename committed after the search title write failed")
 	}
 	current, err := repo.View(ctx, admin, project.ID, view.ID)
@@ -57,9 +57,9 @@ func TestCatalogSearchDocumentsTrackTitlesAndLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("index failure left a partially updated view: %+v", current)
 	}
 	assertTitle(project.ID, "view", view.ID, view.Name)
-	must(t, repo.DeleteView(ctx, admin, project.ID, view.ID, view.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, view.ID, view.LifecycleRevision))
 	assertTitle(project.ID, "view", view.ID, "")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, view.ID, view.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, view.ID, projectViewTombstoneRevisionFixture(t, repo, admin, project.ID, view.ID))
 	must(t, err)
 	assertTitle(project.ID, "view", view.ID, view.Name)
 

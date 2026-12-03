@@ -139,15 +139,20 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	updatedInput := current.ViewInput
 	updatedInput.Name = "评审小组更新视图名称"
-	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, updatedInput)
+	updated, err := repo.UpdateView(ctx, collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: updatedInput, Revision: current.SettingsRevision})
 	must(t, err)
 	if updated.Name != updatedInput.Name || updated.Revision != current.Revision+1 {
 		t.Fatalf("view settings were not saved by group collaborator: %+v", updated)
 	}
-	operation := store.FixedViewMembershipInput{Revision: updated.Revision, AddRecordIDs: []string{addition.ID}}
+	operation := store.FixedViewMembershipInput{Revision: updated.MembershipRevision, AddRecordIDs: []string{addition.ID}}
 	_, err = repo.UpdateFixedViewMembership(ctx, reader, project.ID, view.ID, operation)
 	requireStatus(t, err, http.StatusForbidden)
-	updated, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	_, err = repo.UpdateFixedViewMembership(ctx, collaborator, project.ID, view.ID, operation)
+	requireDomainError(t, err, http.StatusForbidden, "fixed_view_add_authority_required")
+	adminView, err := repo.View(ctx, admin, project.ID, view.ID)
+	must(t, err)
+	operation.Revision = adminView.MembershipRevision
+	updated, err = repo.UpdateFixedViewMembership(ctx, admin, project.ID, view.ID, operation)
 	must(t, err)
 	fields := []string{"private-note"}
 	page, err := repo.QueryRecords(ctx, collaborator, project.ID, store.RecordQueryInput{ViewID: view.ID, FieldIDs: &fields})
@@ -211,7 +216,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 		change.Name = "被撤权后不能写入"
 		result := make(chan error, 1)
 		go func() {
-			_, err := repo.UpdateView(context.WithValue(ctx, viewGroupWriteSpan{}, true), collaborator, project.ID, view.ID, change)
+			_, err := repo.UpdateView(context.WithValue(ctx, viewGroupWriteSpan{}, true), collaborator, project.ID, view.ID, store.ProjectViewEditInput{ViewInput: change, Revision: unchanged.SettingsRevision})
 			result <- err
 		}()
 		var pid int32

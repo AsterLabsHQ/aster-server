@@ -21,7 +21,7 @@ type RecordLinkViewField struct {
 
 type recordLinkView struct {
 	formID             string
-	anchorRevision     int64
+	anchorRevision     WorkItemRevision
 	anchorOperandState string
 	counterpartTypeID  string
 	definition         ProjectDetailRelatedView
@@ -65,7 +65,7 @@ func (view *recordLinkView) fieldFilterPredicateWithReadAccess(bind func(any) st
 
 type configuredDetailLinkView struct {
 	formID             string
-	anchorRevision     int64
+	anchorRevision     WorkItemRevision
 	anchorTitle        string
 	anchorOperandState string
 	definition         ProjectDetailRelatedView
@@ -126,8 +126,12 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
+				anchorRevision, err := access.workItemRevision(ctx, recordID, recordLifecycleActive)
+				if err != nil {
+					return configuredDetailLinkView{}, err
+				}
 				return configuredDetailLinkView{
-					formID: formID, anchorRevision: record.Revision, anchorTitle: record.Title, anchorOperandState: operandState,
+					formID: formID, anchorRevision: anchorRevision, anchorTitle: record.Title, anchorOperandState: operandState,
 					definition: view, config: config, anchorType: kind,
 				}, nil
 			}

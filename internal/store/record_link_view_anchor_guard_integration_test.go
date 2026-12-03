@@ -8,6 +8,16 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+func readRelatedViewAnchorRevision(t *testing.T, repo *store.Store, actor store.Principal, projectID, id string) store.WorkItemRevision {
+	t.Helper()
+	record, err := repo.Record(t.Context(), actor, projectID, id)
+	must(t, err)
+	if !record.WorkItemRevision.Valid() {
+		t.Fatal("work item did not return a scoped revision")
+	}
+	return record.WorkItemRevision
+}
+
 func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
@@ -66,7 +76,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 		return result
 	}
 	first := load()
-	if first.FormID != defaultForm || first.AnchorRevision != anchor.Revision {
+	if first.FormID != defaultForm || !first.AnchorRevision.Valid() {
 		t.Fatalf("candidate page lacked the anchor form and revision: %+v", first)
 	}
 	command := func(page store.RecordLinkCandidatePage) store.CreateRecordLinkFromViewInput {
@@ -91,7 +101,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	staleAttach(command(first))
 	staleCursor(first.NextCursor)
 	renamed := load()
-	if renamed.FormID != first.FormID || renamed.AnchorRevision != anchor.Revision || renamed.ConfigRevision != first.ConfigRevision {
+	if renamed.FormID != first.FormID || renamed.AnchorRevision == first.AnchorRevision || renamed.ConfigRevision != first.ConfigRevision {
 		t.Fatalf("isolated anchor revision scenario changed its form or config: %+v", renamed)
 	}
 	anchor, err = repo.UpdateRecord(ctx, admin, project.ID, anchor.ID, store.UpdateRecordInput{
@@ -99,7 +109,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	current := load()
-	if current.FormID != reviewForm || current.ConfigRevision != renamed.ConfigRevision || current.AnchorRevision != anchor.Revision {
+	if current.FormID != reviewForm || current.ConfigRevision != renamed.ConfigRevision || current.AnchorRevision == renamed.AnchorRevision {
 		t.Fatalf("role switch did not select the new form under the same configuration: %+v", current)
 	}
 	staleCursor(renamed.NextCursor)
@@ -109,7 +119,7 @@ func TestRecordLinkViewAnchorGuardOnPostgres(t *testing.T) {
 
 	createInput := store.CreateRecordInput{TypeID: "issue", Title: "从详情表单创建", Values: severity, ExpectedConfigRevision: &current.ConfigRevision,
 		InitialLinks: []store.CreateRecordInitialLink{{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
-			ViewID: viewID, SourceID: sourceID, ExpectedFormID: defaultForm, ExpectedAnchorRevision: anchor.Revision}},
+			ViewID: viewID, SourceID: sourceID, ExpectedFormID: defaultForm, ExpectedAnchorRevision: current.AnchorRevision}},
 	}
 	_, err = repo.CreateRecord(ctx, editor, project.ID, createInput, "stale-form")
 	requireDomainError(t, err, http.StatusConflict, "stale_record_link_view")

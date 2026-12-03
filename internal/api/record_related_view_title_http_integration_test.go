@@ -95,7 +95,7 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	const projectV1, projectV2, templateV2 = "项目一版 ", "项目二版 ", "模板二版 "
 	definitionDraft.publish(saveTitle(relatedViewDefaultsHTTPConfiguration(0), projectV1))
 	h.request(http.MethodPut, projectPath+"/members/"+viewer.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
-	createAnchor := func(projectID, title, review string) store.Record {
+	createAnchor := func(projectID, title, review string) store.WorkItemSnapshot {
 		t.Helper()
 		values := map[string]json.RawMessage{"phase": json.RawMessage(`"ready"`)}
 		if review != "" {
@@ -105,11 +105,11 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 			}
 			values["private-review"] = raw
 		}
-		return configurationHTTPDecode[store.Record](h, http.MethodPost, projects+"/"+projectID+"/records", admin,
+		return configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPost, projects+"/"+projectID+"/records", admin,
 			store.CreateRecordInput{TypeID: "delivery", Title: title, Values: values, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}},
 			http.StatusCreated)
 	}
-	assertRuntime := func(projectID string, record store.Record, auth, want string, forbidden ...string) store.RecordForm {
+	assertRuntime := func(projectID string, record store.WorkItemSnapshot, auth, want string, forbidden ...string) store.RecordForm {
 		t.Helper()
 		path := projects + "/" + projectID + "/records/" + record.ID
 		viewPath := path + "/related-views/" + viewID
@@ -150,18 +150,13 @@ func TestRecordRelatedViewTitleHTTPOnPostgres(t *testing.T) {
 	assertRuntime(project.ID, anchor, viewerAuth, fallback, marker, `"private-review"`)
 	assertRuntime(project.ID, createAnchor(project.ID, "未填写评审", ""), allowedAuth, fallback)
 	newTitle := "变更后交付"
-	anchor = configurationHTTPDecode[store.Record](h, http.MethodPatch, anchorPath, admin, store.UpdateRecordInput{
-		Revision: anchor.Revision, Title: &newTitle,
+	anchor = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, anchorPath, admin, store.UpdateWorkItemInput{Revision: anchor.Revision, UpdateRecordInput: store.UpdateRecordInput{Title: &newTitle,
 		Values: map[string]json.RawMessage{"phase": json.RawMessage(`"waiting"`), "private-review": json.RawMessage(`"` + changedMarker + `"`)},
-	}, http.StatusOK)
+	}}, http.StatusOK)
 	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)
-	anchor = configurationHTTPDecode[store.Record](h, http.MethodPatch, anchorPath, admin, store.UpdateRecordInput{
-		Revision: anchor.Revision, RoleAssignments: map[string][]string{"review-reader": {}},
-	}, http.StatusOK)
+	anchor = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, anchorPath, admin, store.UpdateWorkItemInput{Revision: anchor.Revision, UpdateRecordInput: store.UpdateRecordInput{RoleAssignments: map[string][]string{"review-reader": {}}}}, http.StatusOK)
 	assertRuntime(project.ID, anchor, allowedAuth, fallback, changedMarker, `"private-review"`)
-	anchor = configurationHTTPDecode[store.Record](h, http.MethodPatch, anchorPath, admin, store.UpdateRecordInput{
-		Revision: anchor.Revision, RoleAssignments: map[string][]string{"review-reader": {allowed.ID}},
-	}, http.StatusOK)
+	anchor = configurationHTTPDecode[store.WorkItemSnapshot](h, http.MethodPatch, anchorPath, admin, store.UpdateWorkItemInput{Revision: anchor.Revision, UpdateRecordInput: store.UpdateRecordInput{RoleAssignments: map[string][]string{"review-reader": {allowed.ID}}}}, http.StatusOK)
 
 	second := saveTitle(definitionDraft.read().Configuration, projectV2)
 	assertRuntime(project.ID, anchor, allowedAuth, projectV1+newTitle+" / 待处理 / "+changedMarker)

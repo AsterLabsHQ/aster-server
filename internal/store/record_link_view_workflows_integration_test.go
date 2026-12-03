@@ -82,11 +82,11 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 	adjustable := issue("候选 可调整", ordinary, "exclude")
 	issue("候选 不得改流程", urgent, "exclude")
 	guard := store.RecordLinkViewAttachGuard{ViewID: viewID, SourceID: sourceID, ExpectedConfigRevision: 1,
-		ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+		ExpectedFormID: formID, ExpectedAnchorRevision: readRelatedViewAnchorRevision(t, repo, editor, project.ID, anchor.ID)}
 	options, err := repo.LocalRelatedViewCreateOptions(ctx, editor, project.ID, anchor.ID, viewID, sourceID)
 	must(t, err)
 	expectedLink := store.CreateRecordInitialLink{RelationID: relationID, Direction: "reverse", RecordID: anchor.ID,
-		ViewID: viewID, SourceID: sourceID, ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}
+		ViewID: viewID, SourceID: sourceID, ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}
 	if options.TypeID != "issue" || options.InitialLink != expectedLink || options.ExpectedConfigRevision != guard.ExpectedConfigRevision || options.DefaultWorkflowID != ordinary ||
 		!slices.Equal(options.Workflows, []store.RecordFormWorkflow{{ID: ordinary, Name: "常规流程"}}) {
 		t.Fatalf("source-scoped create options disclosed extra workflows or omitted the permitted default: %+v", options)
@@ -166,7 +166,7 @@ func TestOrdinaryRelatedViewSourceWorkflowsOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: &guard.ExpectedConfigRevision,
 		Values:                 map[string]json.RawMessage{"review": json.RawMessage(`"include"`), "rush": json.RawMessage(`true`)},
 		InitialLinks: []store.CreateRecordInitialLink{{RecordID: anchor.ID, ViewID: viewID, SourceID: sourceID, RelationID: relationID,
-			Direction: "reverse", ExpectedFormID: formID, ExpectedAnchorRevision: anchor.Revision}},
+			Direction: "reverse", ExpectedFormID: formID, ExpectedAnchorRevision: guard.ExpectedAnchorRevision}},
 	}
 	const retry = "guarded-view-create"
 	_, err = repo.CreateRecord(ctx, editor, project.ID, create, retry)

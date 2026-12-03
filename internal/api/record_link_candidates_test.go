@@ -19,7 +19,7 @@ func (s *recordLinkCandidatesHTTPTestStore) ListRecordLinkCandidates(_ context.C
 	input store.RecordLinkCandidateQuery) (store.RecordLinkCandidatePage, error) {
 	s.actor, s.project, s.record, s.input = actor, project, record, input
 	return store.RecordLinkCandidatePage{Items: []store.RecordLinkCandidate{{ID: httpTestPeerRecordID, Title: "可关联工作项", RequiresAdjustment: input.Adjustable}},
-		ConfigRevision: 1, SourceID: input.SourceID, FormID: "ticket-detail", AnchorRevision: 3, AdjustmentSearchAvailable: true}, nil
+		ConfigRevision: 1, SourceID: input.SourceID, FormID: "ticket-detail", AnchorRevision: testRelatedViewAnchorRevision, AdjustmentSearchAvailable: true}, nil
 }
 
 func TestRecordLinkCandidateRoute(t *testing.T) {
@@ -30,7 +30,7 @@ func TestRecordLinkCandidateRoute(t *testing.T) {
 		query, contains string
 		status          int
 	}{
-		{"?viewId=ordinary&sourceId=primary&search=bug+report&limit=2&cursor=opaque", `"formId":"ticket-detail","anchorRevision":3`, 200},
+		{"?viewId=ordinary&sourceId=primary&search=bug+report&limit=2&cursor=opaque", `"formId":"ticket-detail","anchorRevision":"` + string(testRelatedViewAnchorRevision) + `"`, 200},
 		{"?search=bug", "invalid_record_link_candidate_query", 400},
 		{"?viewId=ordinary&relationId=supplied", "invalid_query", 400},
 		{"?viewId=ordinary&search=a&search=b", "invalid_query", 400},

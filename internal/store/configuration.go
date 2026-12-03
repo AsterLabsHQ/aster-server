@@ -197,7 +197,7 @@ func (s *Store) PublishConfig(ctx context.Context, principal Principal, projectI
 		return ProjectConfig{}, err
 	}
 	scope := configScope{tx: tx, tenant: principal.TenantID, project: projectID}
-	if err := scope.checkModuleDefaultViews(ctx, previous, next); err != nil {
+	if err := scope.checkModuleDefaultViews(ctx, previous, next, &definition, &definition); err != nil {
 		return ProjectConfig{}, err
 	}
 	next.Revision++
@@ -355,7 +355,7 @@ func (s *Store) CreateProject(ctx context.Context, principal Principal, input Cr
 	if err := scope.persist(ctx, ProjectConfig{}, config, *plan.definition, definitionPublication{}); err != nil {
 		return Project{}, err
 	}
-	if err := scope.checkModuleDefaultViews(ctx, ProjectConfig{}, config); err != nil {
+	if err := scope.checkModuleDefaultViews(ctx, ProjectConfig{}, config, nil, plan.definition); err != nil {
 		return Project{}, err
 	}
 	createdData := map[string]any{"spaceId": result.SpaceID}

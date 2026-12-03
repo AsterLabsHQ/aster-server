@@ -60,10 +60,10 @@ func (s *Store) RunNextWorkItemTypeReuse(ctx context.Context) (bool, error) {
 	}
 	actor := Principal{TenantID: tenant, MemberID: item.creator}
 	ctx = withWorkItemTypeReuseAudit(ctx, tx, actor, project, id)
-	current, _, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
+	current, projectRole, authorityErr := manageProjectConfiguration(ctx, tx, actor, project, true)
 	next := item
 	if authorityErr == nil {
-		next, authorityErr = scope.applyWorkItemTypeReuse(ctx, actor, item, current)
+		next, authorityErr = scope.applyWorkItemTypeReuse(ctx, actor, item, current, projectRole)
 	}
 	if authorityErr == nil {
 		next.consecutiveFailures = 0
@@ -116,7 +116,7 @@ func failedWorkItemTypeReuseAttempt(item workItemTypeReuseState) workItemTypeReu
 }
 
 func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Principal, item workItemTypeReuseState,
-	current int64) (workItemTypeReuseState, error) {
+	current int64, projectRole string) (workItemTypeReuseState, error) {
 	if item.sourceApprover != "" {
 		var targetSpace string
 		if err := scope.tx.QueryRowContext(ctx, `SELECT space_id FROM projects WHERE (tenant_id,id)=($1,$2)`,
@@ -157,7 +157,7 @@ func (scope configScope) applyWorkItemTypeReuse(ctx context.Context, actor Princ
 		draft := ProjectDefinitionDraft{ProjectID: scope.project, Revision: revision + 1,
 			BaseProjectRevision: current, Configuration: definition}
 		preview := newProjectDefinitionPublishPreview(draft)
-		plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview)
+		plan, err := scope.planProjectDefinitionPublication(ctx, draft, preview, projectRole)
 		if err != nil {
 			return item, err
 		}

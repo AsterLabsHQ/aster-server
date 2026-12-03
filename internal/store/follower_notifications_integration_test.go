@@ -145,7 +145,14 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	viewerNoticeCount := `SELECT count(*) FROM member_follower_notifications WHERE (tenant_id,project_id,record_id,recipient_member_id)=($1,$2,$3,$4)`
 	must(t, db.QueryRowContext(ctx, viewerNoticeCount, owner.TenantID, project.ID, item.ID, viewer.MemberID).Scan(&before))
 	status = "closed"
-	_, err = repo.UpdateRecord(ctx, owner, project.ID, item.ID, store.UpdateRecordInput{Revision: restoredRecord.Revision, Status: &status})
+	if restoredRecord.Revision < 1 {
+		t.Fatalf("recovery omitted its work item revision: %+v", restoredRecord)
+	}
+	current, err := repo.Record(ctx, owner, project.ID, item.ID)
+	must(t, err)
+	_, err = repo.UpdateWorkItem(ctx, owner, project.ID, item.ID, store.UpdateWorkItemInput{Revision: current.WorkItemRevision,
+		UpdateRecordInput: store.UpdateRecordInput{Status: &status},
+	})
 	must(t, err)
 	must(t, db.QueryRowContext(ctx, viewerNoticeCount, owner.TenantID, project.ID, item.ID, viewer.MemberID).Scan(&after))
 	if before != after {

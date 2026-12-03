@@ -49,12 +49,12 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	_, err = repo.Views(ctx, store.Principal{TenantID: "another-tenant", MemberID: viewer.MemberID}, project.ID)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.UpdateView(ctx, admin, project.ID, personal.ID, personal.ViewInput)
+	_, err = repo.UpdateView(ctx, admin, project.ID, personal.ID, store.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireStatus(t, err, http.StatusNotFound)
-	must(t, repo.DeleteView(ctx, admin, project.ID, personal.ID, personal.Revision))
-	_, err = repo.UpdateView(ctx, viewer, project.ID, shared.ID, shared.ViewInput)
+	must(t, repo.DeleteView(ctx, admin, project.ID, personal.ID, personal.LifecycleRevision))
+	_, err = repo.UpdateView(ctx, viewer, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
 	requireStatus(t, err, http.StatusForbidden)
-	requireStatus(t, repo.DeleteView(ctx, viewer, project.ID, shared.ID, shared.Revision), http.StatusForbidden)
+	requireStatus(t, repo.DeleteView(ctx, viewer, project.ID, shared.ID, shared.LifecycleRevision), http.StatusForbidden)
 
 	invalid := input
 	invalid.GroupFieldID = "requirement_acceptance"
@@ -113,17 +113,17 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	}
 	edited := shared.ViewInput
 	edited.Name = "团队评审看板"
-	updated, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, edited)
+	updated, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != edited.Name {
 		t.Fatalf("expected saved update: %+v", updated)
 	}
-	noOp, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, updated.ViewInput)
+	noOp, err := repo.UpdateView(ctx, admin, project.ID, shared.ID, store.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
 	must(t, err)
 	if noOp.Revision != updated.Revision {
 		t.Fatal("no-op update changed the revision")
 	}
-	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, 1), http.StatusConflict)
+	requireStatus(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, unmatchedProjectViewLifecycleRevision), http.StatusConflict)
 
 	_, err = editProjectDefinition(ctx, repo, admin, project.ID, func(definition *store.ProjectDefinition) {
 		kind := requirementType(definition)
@@ -138,9 +138,9 @@ func exerciseSavedViews(t *testing.T, db *sql.DB, repo *store.Store, admin store
 	if adminViews[0].Stale {
 		t.Fatal("a rejected definition change marked the view stale")
 	}
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.Revision))
-	must(t, repo.DeleteView(ctx, viewer, project.ID, personal.ID, personal.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, updated.LifecycleRevision))
+	must(t, repo.DeleteView(ctx, viewer, project.ID, personal.ID, personal.LifecycleRevision))
 	viewerViews, err = repo.Views(ctx, viewer, project.ID)
 	must(t, err)
 	if len(viewerViews) != 0 {

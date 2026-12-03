@@ -55,7 +55,7 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 	server := testServer(t, data)
 	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/related-views/detail/sources/selected:attach"
 	const target = `{"projectId":"project","recordId":"` + httpTestPeerRecordID + `"}`
-	const local = `"localGuard":{"expectedConfigRevision":2,"expectedFormId":"form","expectedAnchorRevision":4}`
+	const local = `"localGuard":{"expectedConfigRevision":2,"expectedFormId":"form","expectedAnchorRevision":"` + testRelatedViewAnchorRevision + `"}`
 	cross := `"crossSpaceGuard":{"snapshot":"` + strings.Repeat("A", 43) +
 		`","expectedConfigRevision":2,"expectedCrossSpaceFieldBindingsRevision":3,"expectedRelationRevision":5}`
 	requestBody := func(guard, items string) string { return `{"items":[` + items + `],` + guard + `}` }
@@ -71,7 +71,7 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 		{requestBody(local, strings.Replace(target, httpTestPeerRecordID, httpTestRecordID, 1)), "invalid_related_view_attach_targets"},
 		{requestBody(`"localGuard":{"viewId":"body-override"}`, target), "invalid_json"},
 		{requestBody(local, strings.Replace(target, `"recordId"`, `"tenantId":"outside","recordId"`, 1)), "invalid_json"},
-		{requestBody(strings.Replace(local, `"expectedAnchorRevision":4`, `"expectedAnchorRevision":0`, 1), target), "invalid_related_view_attach_guard"},
+		{requestBody(strings.Replace(local, `"expectedAnchorRevision":"`+testRelatedViewAnchorRevision+`"`, `"expectedAnchorRevision":""`, 1), target), "invalid_related_view_attach_guard"},
 	} {
 		response := serveBusinessLineRequest(server, http.MethodPost, path, oauthTestAccessToken, test.body)
 		if response.Code != 400 || !strings.Contains(response.Body.String(), test.code) || data.project != "" {
@@ -87,7 +87,7 @@ func TestRecordRelatedViewAttachRoute(t *testing.T) {
 		len(result.Items) != 2 || result.Items[0].RecordID != httpTestPeerRecordID || result.Items[1].RecordID != secondID ||
 		result.Items[0].RelationID != "related" || result.Items[0].LinkID != "" || data.actor.InstallationID != "installation" ||
 		data.record != httpTestRecordID || data.project != "project" || len(data.ids) != 2 || data.local.ViewID != "detail" ||
-		data.local.SourceID != "selected" || data.local.ExpectedAnchorRevision != 4 {
+		data.local.SourceID != "selected" || data.local.ExpectedAnchorRevision != testRelatedViewAnchorRevision {
 		t.Fatalf("local attachments lost order, scope or guard: %+v / %d %s", data, response.Code, response.Body)
 	}
 

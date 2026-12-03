@@ -100,15 +100,14 @@ type CrossProjectRecordQueryPage struct {
 }
 
 type crossProjectRecordCursor struct {
-	Version        int       `json:"v"`
-	Scope          string    `json:"scope"`
-	Config         string    `json:"config"`
-	Directory      string    `json:"directory"`
-	ProjectID      string    `json:"projectId"`
-	RecordID       string    `json:"id"`
-	CreatedAt      time.Time `json:"at"`
-	RecordRevision int64     `json:"rv,omitempty"`
-	SortHasValue   *bool     `json:"sv,omitempty"`
+	Version      int       `json:"v"`
+	Scope        string    `json:"scope"`
+	Config       string    `json:"config"`
+	Directory    string    `json:"directory"`
+	ProjectID    string    `json:"projectId"`
+	RecordID     string    `json:"id"`
+	CreatedAt    time.Time `json:"at"`
+	SortRevision string    `json:"sr,omitempty"`
 }
 
 type crossProjectRecordSource struct {
@@ -193,8 +192,15 @@ func (s *Store) QueryRecordsAcrossProjects(ctx context.Context, actor Principal,
 		admins[project.access.projectID] = project.access.admin
 	}
 	scopes := make([]recordHierarchyScope, len(page.Items))
+	targets := make([]workItemRevisionTarget, len(page.Items))
 	for i, item := range page.Items {
-		scopes[i] = recordHierarchyScope{projectID: item.ProjectID, recordID: item.ID, admin: admins[item.ProjectID]}
+		admin := admins[item.ProjectID]
+		scopes[i] = recordHierarchyScope{projectID: item.ProjectID, recordID: item.ID, admin: admin}
+		targets[i] = workItemRevisionTarget{workItemRevisionKey{item.ProjectID, item.ID}, admin}
+	}
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	if err != nil {
+		return CrossProjectRecordQueryPage{}, err
 	}
 	hierarchy, err := loadRecordHierarchySummaries(ctx, tx, actor, scopes)
 	if err != nil {
@@ -203,6 +209,10 @@ func (s *Store) QueryRecordsAcrossProjects(ctx context.Context, actor Principal,
 	for i, summary := range hierarchy {
 		item := &page.Items[i]
 		item.Parent, item.ChildCount = summary.parent, &summary.childCount
+		item.WorkItemRevision = revisions[workItemRevisionKey{item.ProjectID, item.ID}]
+		if item.WorkItemRevision == "" {
+			return CrossProjectRecordQueryPage{}, invisibleRecord()
+		}
 	}
 	return page, tx.Commit()
 }
@@ -592,13 +602,13 @@ func decodeCrossProjectRecordCursor(input CrossProjectRecordQueryInput, scope st
 		return crossProjectRecordCursor{}, badCursor
 	}
 	var position crossProjectRecordCursor
-	if json.Unmarshal(raw, &position) != nil || position.Version != 1 || position.Scope != scope || position.Config == "" || position.Directory == "" ||
+	if json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.Config == "" || position.Directory == "" ||
 		!ValidWorkItemID(position.RecordID) || position.CreatedAt.IsZero() ||
 		!slices.ContainsFunc(input.Projects, func(project CrossRecordProjectQuery) bool { return project.ProjectID == position.ProjectID }) {
 		return crossProjectRecordCursor{}, badCursor
 	}
-	if input.Sort == nil && (position.RecordRevision != 0 || position.SortHasValue != nil) ||
-		input.Sort != nil && (position.RecordRevision < 1 || position.SortHasValue == nil) {
+	if input.Sort == nil && (position.Version != 1 || position.SortRevision != "") ||
+		input.Sort != nil && (position.Version != 2 || !WorkItemRevision(position.SortRevision).Valid()) {
 		return crossProjectRecordCursor{}, badCursor
 	}
 	return position, nil

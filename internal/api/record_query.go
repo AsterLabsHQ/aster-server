@@ -203,5 +203,9 @@ func (s service) respondRecordQuery(ctx kratoshttp.Context, actor store.Principa
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	items := make([]store.WorkItemQuerySnapshot, 0, len(result.Items))
+	for _, item := range result.Items {
+		items = append(items, store.WorkItemQuerySnapshot{RecordQueryItem: item, Revision: item.WorkItemRevision})
+	}
+	return ctx.JSON(http.StatusOK, store.WorkItemQueryPage{RecordQueryPage: result, Items: items})
 }

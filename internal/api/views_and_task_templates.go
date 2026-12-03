@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -17,10 +16,11 @@ func (s service) views(ctx kratoshttp.Context, actor store.Principal) error {
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	if items == nil {
-		items = []store.SavedView{}
+	settings := make([]store.ProjectViewSettings, 0, len(items))
+	for _, item := range items {
+		settings = append(settings, item.Settings())
 	}
-	return ctx.JSON(http.StatusOK, itemList[store.SavedView]{Items: items})
+	return ctx.JSON(http.StatusOK, itemList[store.ProjectViewSettings]{Items: settings})
 }
 
 func (s service) view(ctx kratoshttp.Context, actor store.Principal) error {
@@ -29,7 +29,7 @@ func (s service) view(ctx kratoshttp.Context, actor store.Principal) error {
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return ctx.JSON(http.StatusOK, result.Settings())
 }
 
 func (s service) createView(ctx kratoshttp.Context, actor store.Principal) error {
@@ -45,25 +45,25 @@ func (s service) createView(ctx kratoshttp.Context, actor store.Principal) error
 		return s.storeError(ctx, actor.RequestID, err)
 	}
 	ctx.Response().Header().Set("Location", "/open/v1/projects/"+url.PathEscape(projectID)+"/views/"+url.PathEscape(result.ID))
-	return ctx.JSON(http.StatusCreated, result)
+	return ctx.JSON(http.StatusCreated, result.Settings())
 }
 
 func (s service) updateView(ctx kratoshttp.Context, actor store.Principal) error {
-	input, ok := readJSONWithValidator[store.ViewInput](ctx, maxJSONBody, func(raw []byte) error {
+	input, ok := readJSONWithValidator[store.ProjectViewEditInput](ctx, maxJSONBody, func(raw []byte) error {
 		return validateSavedViewJSON(raw, savedViewUpdate)
 	})
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
+	if !store.ValidProjectViewSettingsRevision(input.Revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view settings revision")
 	}
 	vars := ctx.Vars()
 	result, err := s.storage.UpdateView(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), input)
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return ctx.JSON(http.StatusOK, result.Settings())
 }
 
 func (s service) updateFixedViewMembership(ctx kratoshttp.Context, actor store.Principal) error {
@@ -73,8 +73,8 @@ func (s service) updateFixedViewMembership(ctx kratoshttp.Context, actor store.P
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current view revision")
+	if !store.ValidProjectViewMembershipRevision(input.Revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current fixed membership revision")
 	}
 	if len(input.AddRecordIDs)+len(input.RemoveRecordIDs) == 0 || !validFixedViewRecordIDs(input.AddRecordIDs, input.RemoveRecordIDs) {
 		return writeError(ctx, http.StatusBadRequest, "invalid_fixed_view_membership", "supply 1 to 500 distinct work item identifiers across addRecordIds and removeRecordIds")
@@ -84,7 +84,7 @@ func (s service) updateFixedViewMembership(ctx kratoshttp.Context, actor store.P
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	return ctx.JSON(http.StatusOK, result.Settings())
 }
 
 type savedViewJSONOperation uint8
@@ -108,6 +108,18 @@ func validateSavedViewJSON(raw []byte, operation savedViewJSONOperation) error {
 	requiresType := false
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch {
+		case strings.EqualFold(name, "revision"):
+			if name != "revision" || operation != savedViewUpdate {
+				return errors.New("revision can only be specified when updating project view settings")
+			}
+			var revision store.ProjectViewSettingsRevision
+			if json.Unmarshal(value, &revision) != nil || !store.ValidProjectViewSettingsRevision(revision) {
+				return errors.New("invalid project view settings revision")
+			}
+		case strings.EqualFold(name, "replaceCriteria"):
+			if name != "replaceCriteria" || operation != savedViewUpdate || (string(value) != "true" && string(value) != "false") {
+				return errors.New("replaceCriteria can only be specified as a boolean when updating view settings")
+			}
 		case strings.EqualFold(name, "typeId"):
 			typeID = value
 		case strings.EqualFold(name, "visibility"):
@@ -200,9 +212,9 @@ func (s service) deleteView(ctx kratoshttp.Context, actor store.Principal) error
 	if len(values) != 1 {
 		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}
-	revision, err := strconv.ParseInt(values[0], 10, 64)
-	if err != nil || revision < 1 {
-		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "invalid view revision")
+	revision := store.ProjectViewLifecycleRevision(values[0])
+	if !store.ValidProjectViewLifecycleRevision(revision) {
+		return writeError(ctx, http.StatusBadRequest, "invalid_revision", "invalid view lifecycle revision")
 	}
 	vars := ctx.Vars()
 	if err := s.storage.DeleteView(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), revision); err != nil {

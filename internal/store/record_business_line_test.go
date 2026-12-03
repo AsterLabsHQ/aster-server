@@ -43,11 +43,11 @@ func TestRecordQueryBusinessLineCursorScope(t *testing.T) {
 	}
 	order := recordQueryOrderFor(input.Sort, SavedView{})
 	row := recordQueryRow{RecordQueryItem: RecordQueryItem{ID: "018fa000-0000-7000-8000-000000000001", CreatedAt: time.Now().UTC()}}
-	cursor, err := encodeRecordQueryCursor(firstScope, 1, 0, nil, order, row)
+	cursor, err := encodeRecordQueryCursor(firstScope, 1, "", nil, order, row)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeRecordQueryCursor(cursor, firstScope, 1, 0, nil, order); err != nil {
+	if _, err := decodeRecordQueryCursor(cursor, firstScope, 1, "", nil, order); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"operations", ""} {
@@ -56,7 +56,7 @@ func TestRecordQueryBusinessLineCursorScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := decodeRecordQueryCursor(cursor, scope, 1, 0, nil, order); err == nil {
+		if _, err := decodeRecordQueryCursor(cursor, scope, 1, "", nil, order); err == nil {
 			t.Fatalf("cursor accepted a different business line filter %q", id)
 		}
 	}

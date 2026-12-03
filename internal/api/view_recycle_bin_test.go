@@ -16,7 +16,7 @@ type viewRecycleBinHTTPStore struct {
 	actor                  store.Principal
 	kind, targetID, viewID string
 	query                  store.RecordPageQuery
-	revision               int64
+	revision               store.ProjectViewLifecycleRevision
 	panoramaRevision       store.PanoramaRecycleRevision
 	calls                  int
 	page                   store.ViewRecycleBinPage
@@ -52,7 +52,7 @@ func (s *viewRecycleBinHTTPStore) PanoramaViewRecycleBin(_ context.Context, acto
 }
 
 func (s *viewRecycleBinHTTPStore) RestoreViewFromRecycleBin(_ context.Context, actor store.Principal, projectID, viewID string,
-	revision int64,
+	revision store.ProjectViewLifecycleRevision,
 ) (store.ViewRecycleBinEntry, error) {
 	s.capture(actor, "project", projectID)
 	s.viewID, s.revision = viewID, revision
@@ -78,18 +78,11 @@ func TestViewRecycleBinTransport(t *testing.T) {
 		t.Run(scope.kind, func(t *testing.T) {
 			const tombstoneRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 			panorama := scope.kind == "panorama"
-			body, invalidRevision := `{"revision":7}`, `{"revision":0}`
+			body, invalidRevision := `{"revision":"`+tombstoneRevision+`"}`, `{"revision":"invalid"}`
 			invalidShapes := []string{
-				`{}`, `{"revision":null}`, `{"revision":"7"}`, `{"revision":7.1}`,
-				`{"revision":7,"revision":8}`, `{"revision":7,"visibility":"shared"}`,
-			}
-			if panorama {
-				body, invalidRevision = `{"revision":"`+tombstoneRevision+`"}`, `{"revision":"invalid"}`
-				invalidShapes = []string{
-					`{}`, `{"revision":null}`, `{"revision":7}`,
-					`{"revision":"` + tombstoneRevision + `","revision":"` + tombstoneRevision + `"}`,
-					`{"revision":"` + tombstoneRevision + `","visibility":"shared"}`,
-				}
+				`{}`, `{"revision":null}`, `{"revision":7}`,
+				`{"revision":"` + tombstoneRevision + `","revision":"` + tombstoneRevision + `"}`,
+				`{"revision":"` + tombstoneRevision + `","visibility":"shared"}`,
 			}
 			restore := scope.list + "/saved-view:restore"
 			data := &viewRecycleBinHTTPStore{}
@@ -118,7 +111,7 @@ func TestViewRecycleBinTransport(t *testing.T) {
 				data.kind != scope.kind || data.targetID != scope.targetID {
 				t.Fatalf("recycle bin list lost caller, scope, default paging or empty items: %s", response.Body)
 			}
-			deleted := store.ViewRecycleBinEntry{ID: "saved-view", Name: "Release", Visibility: "shared", Revision: 7,
+			deleted := store.ViewRecycleBinEntry{ID: "saved-view", Name: "Release", Visibility: "shared", Revision: tombstoneRevision,
 				DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC), DeletedByMemberID: "member"}
 			tombstone := store.PanoramaViewRecycleBinEntry{ID: deleted.ID, Name: deleted.Name, Visibility: deleted.Visibility,
 				Revision: tombstoneRevision, DeletedAt: deleted.DeletedAt, DeletedByMemberID: deleted.DeletedByMemberID}
@@ -149,7 +142,7 @@ func TestViewRecycleBinTransport(t *testing.T) {
 
 			data.err = nil
 			data.entry = deleted
-			data.entry.Revision++
+			data.entry.Revision = testViewLifecycleRevision
 			data.panoramaEntry = store.PanoramaView{ID: tombstone.ID, Revision: testPanoramaSettingsToken, CanEdit: true,
 				PanoramaViewInput: store.PanoramaViewInput{Name: tombstone.Name, Visibility: tombstone.Visibility, SpaceID: scope.targetID}}
 			response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, testToken, http.StatusOK)

@@ -65,7 +65,11 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	}
 
 	title := "新版配置发布后修改的标题"
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, oldTask.ID, store.UpdateRecordInput{Revision: oldTask.Revision, Title: &title})
+	currentTask, err := repo.Record(ctx, admin, project.ID, oldTask.ID)
+	must(t, err)
+	updated, err := repo.UpdateWorkItem(ctx, admin, project.ID, oldTask.ID, store.UpdateWorkItemInput{
+		Revision: currentTask.WorkItemRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &title},
+	})
 	must(t, err)
 	assertBaseline := func(taskID string, expected sql.NullInt64) {
 		t.Helper()

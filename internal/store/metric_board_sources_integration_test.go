@@ -167,8 +167,8 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 	foreignCursor.SourceRevision = appAggregate.SourceRevision
 	_, err = repo.DrilldownMetricBoardChart(ctx, app, board.ID, viewChart.ID, foreignCursor)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	viewInput.Name, viewInput.RecordIDs, viewInput.Revision = "重命名关联视图", nil, view.Revision
-	_, err = repo.UpdateView(ctx, admin, home.ID, view.ID, viewInput)
+	viewInput.Name, viewInput.RecordIDs = "重命名关联视图", nil
+	_, err = repo.UpdateView(ctx, admin, home.ID, view.ID, store.ProjectViewEditInput{ViewInput: viewInput, Revision: view.SettingsRevision})
 	must(t, err)
 	_, err = repo.DrilldownMetricBoardChart(ctx, reader, board.ID, viewChart.ID, continuation)
 	requireDomainError(t, err, http.StatusConflict, "stale_metric_board_source")

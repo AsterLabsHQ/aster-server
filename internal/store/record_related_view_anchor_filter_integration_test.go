@@ -181,9 +181,11 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	if len(preview.Items) != 1 || len(preview.Items[0].Changes) != 0 {
 		t.Fatalf("matching candidate needed adjustments: %+v", preview)
 	}
-	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, localGuard, []string{local.candidateA.ID})
+	deniedGuard := localGuard
+	deniedGuard.ExpectedAnchorRevision = deniedLocal.AnchorRevision
+	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, deniedGuard, []string{local.candidateA.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
-	unavailableGuard := localGuard
+	unavailableGuard := deniedGuard
 	unavailableGuard.SourceID = "local-anchor-only"
 	_, err = repo.BatchCreateRecordLinksFromView(ctx, editor, left.ID, anchor.ID, unavailableGuard, []string{local.candidateA.ID})
 	requireDomainError(t, err, http.StatusConflict, "record_link_view_filter_mismatch")
@@ -194,7 +196,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 		return err
 	}
 	requireDomainError(t, crossWrite(editor, deniedCross.ViewGuard, remote.candidateA.ID), http.StatusConflict, "cross_space_related_view_filter_mismatch")
-	updated, err := repo.UpdateRecord(ctx, admin, left.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision,
+	_, err = repo.UpdateRecord(ctx, admin, left.ID, anchor.ID, store.UpdateRecordInput{Revision: anchor.Revision,
 		Values: map[string]json.RawMessage{anchorField: stringValue(beta)}})
 	must(t, err)
 	_, err = repo.ConfirmLocalRelatedViewAttach(ctx, reviewer, left.ID, anchor.ID, localGuard, []string{local.candidateA.ID}, preview.PreviewHash)
@@ -218,7 +220,7 @@ func TestRelatedViewAnchorFilterOnPostgres(t *testing.T) {
 	if len(localPage.Items) != 1 || localPage.Items[0].ID != local.next.ID || len(crossPage.Items) != 1 || crossPage.Items[0].ID != remote.next.ID || crossPage.ViewGuard == nil {
 		t.Fatalf("candidate scope did not reflect the changed anchor field: %+v / %+v", localPage, crossPage)
 	}
-	localGuard.ExpectedAnchorRevision = updated.Revision
+	localGuard.ExpectedAnchorRevision = localPage.AnchorRevision
 	_, err = repo.BatchCreateRecordLinksFromView(ctx, reviewer, left.ID, anchor.ID, localGuard, []string{local.next.ID})
 	must(t, err)
 	must(t, crossWrite(reviewer, crossPage.ViewGuard, remote.next.ID))

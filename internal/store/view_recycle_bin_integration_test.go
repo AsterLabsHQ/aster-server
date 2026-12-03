@@ -7,6 +7,21 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const unmatchedProjectViewLifecycleRevision store.ProjectViewLifecycleRevision = "9898989898989898989898989898989898989898989898989898989898989898"
+
+func projectViewTombstoneRevisionFixture(t *testing.T, repo *store.Store, actor store.Principal, projectID, viewID string) store.ProjectViewLifecycleRevision {
+	t.Helper()
+	page, err := repo.ViewRecycleBin(t.Context(), actor, projectID, store.RecordPageQuery{Limit: 100})
+	must(t, err)
+	for _, entry := range page.Items {
+		if entry.ID == viewID && store.ValidProjectViewLifecycleRevision(entry.Revision) {
+			return entry.Revision
+		}
+	}
+	t.Fatalf("deleted view %s did not have a lifecycle proof", viewID)
+	return ""
+}
+
 func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openProjectModelTestDB(t, ctx)
@@ -32,10 +47,10 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	}
 	record, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "固定清单条目"}, "")
 	must(t, err)
-	assertEntry := func(entry store.ViewRecycleBinEntry, id, name, visibility, by string, revision int64) {
+	assertEntry := func(entry store.ViewRecycleBinEntry, id, name, visibility, by string) {
 		t.Helper()
 		if entry.ID != id || entry.Name != name || entry.Visibility != visibility || entry.DeletedAt.IsZero() ||
-			entry.DeletedByMemberID != by || entry.Revision != revision {
+			entry.DeletedByMemberID != by || !store.ValidProjectViewLifecycleRevision(entry.Revision) {
 			t.Fatalf("wrong recycle entry: %+v", entry)
 		}
 	}
@@ -54,9 +69,9 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	must(t, err)
 	second, err := repo.CreateView(ctx, admin, project.ID, store.ViewInput{Name: "另一个共享清单", Mode: "list", TypeID: "delivery", Visibility: "shared"})
 	must(t, err)
-	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.Revision))
-	must(t, repo.DeleteView(ctx, admin, project.ID, second.ID, second.Revision))
-	must(t, repo.DeleteView(ctx, reader, project.ID, personal.ID, personal.Revision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision))
+	must(t, repo.DeleteView(ctx, admin, project.ID, second.ID, second.LifecycleRevision))
+	must(t, repo.DeleteView(ctx, reader, project.ID, personal.ID, personal.LifecycleRevision))
 	_, err = repo.View(ctx, reader, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 	_, err = repo.QueryRecords(ctx, admin, project.ID, store.RecordQueryInput{ViewID: shared.ID})
@@ -71,7 +86,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("project recycle bin did not page: %+v", page)
 	}
-	assertEntry(page.Items[0], second.ID, second.Name, "shared", admin.MemberID, second.Revision+1)
+	assertEntry(page.Items[0], second.ID, second.Name, "shared", admin.MemberID)
 	_, err = repo.ViewRecycleBin(ctx, other, project.ID, store.RecordPageQuery{Cursor: page.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	next, err := repo.ViewRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})
@@ -79,20 +94,26 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	if len(next.Items) != 1 || next.NextCursor != "" {
 		t.Fatalf("unstable recycle pagination: %+v", next)
 	}
-	assertEntry(next.Items[0], shared.ID, shared.Name, "shared", admin.MemberID, shared.Revision+1)
+	assertEntry(next.Items[0], shared.ID, shared.Name, "shared", admin.MemberID)
 	mine, err := repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(mine.Items) != 1 {
 		t.Fatalf("project recycle bin leaked another owner's entry: %+v", mine)
 	}
-	assertEntry(mine.Items[0], personal.ID, personal.Name, "private", reader.MemberID, personal.Revision+1)
-	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, shared.ID, shared.Revision+1)
+	assertEntry(mine.Items[0], personal.ID, personal.Name, "private", reader.MemberID)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, shared.ID, next.Items[0].Revision)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.LifecycleRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_view_revision")
-	restored, err := repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, shared.Revision+1)
+	restored, err := repo.RestoreViewFromRecycleBin(ctx, admin, project.ID, shared.ID, next.Items[0].Revision)
 	must(t, err)
-	assertEntry(restored, shared.ID, shared.Name, "shared", admin.MemberID, shared.Revision+2)
+	assertEntry(restored, shared.ID, shared.Name, "shared", admin.MemberID)
+	restoredView, err := repo.View(ctx, admin, project.ID, shared.ID)
+	must(t, err)
+	if restored.Revision != restoredView.LifecycleRevision || restored.Revision == shared.LifecycleRevision ||
+		restored.Revision == next.Items[0].Revision {
+		t.Fatal("restored active token did not match the new lifecycle or fenced stale tokens")
+	}
 	fixed, err := repo.QueryRecords(ctx, reader, project.ID, store.RecordQueryInput{ViewID: shared.ID})
 	must(t, err)
 	if len(fixed.Items) != 1 || fixed.Items[0].ID != record.ID {
@@ -100,7 +121,7 @@ func TestViewRecycleBinsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.View(ctx, other, project.ID, shared.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
-	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, personal.ID, personal.Revision+1)
+	_, err = repo.RestoreViewFromRecycleBin(ctx, reader, project.ID, personal.ID, mine.Items[0].Revision)
 	must(t, err)
 	mine, err = repo.ViewRecycleBin(ctx, reader, project.ID, store.RecordPageQuery{})
 	must(t, err)

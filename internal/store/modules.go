@@ -190,7 +190,7 @@ func moduleDefaultViewIDs(modules []Module) []string {
 	return ids
 }
 
-func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, next ProjectConfig) error {
+func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, next ProjectConfig, prior, target *ProjectDefinition) error {
 	ids := moduleDefaultViewIDs(next.Modules)
 	if len(ids) == 0 {
 		return nil
@@ -207,7 +207,8 @@ func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, 
 			return invalid("invalid_module_default_view", fmt.Sprintf("模块「%s」的默认视图须为本项目内同类型的共享视图", module.Name))
 		}
 	}
-	nextCatalog, err := readViewCatalogForTypes(ctx, scope.tx, scope.tenant, scope.project, views, next.Types)
+	nextCatalog, err := readViewCatalogAtRelease(ctx, scope.tx, scope.tenant, scope.project, views,
+		indexBy(next.Types, func(kind Type) string { return kind.ID }), target)
 	if err != nil {
 		return err
 	}
@@ -225,7 +226,8 @@ func (scope configScope) checkModuleDefaultViews(ctx context.Context, previous, 
 		if old.TypeID == module.TypeID && old.DefaultViewID == module.DefaultViewID {
 			// An earlier edit or membership change may already have invalidated this view.
 			if oldCatalog == nil {
-				catalog, err := readViewCatalogForTypes(ctx, scope.tx, scope.tenant, scope.project, views, previous.Types)
+				catalog, err := readViewCatalogAtRelease(ctx, scope.tx, scope.tenant, scope.project, views,
+					indexBy(previous.Types, func(kind Type) string { return kind.ID }), prior)
 				if err != nil {
 					return err
 				}

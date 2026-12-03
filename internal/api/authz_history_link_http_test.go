@@ -71,7 +71,7 @@ func TestAuthorizationRecordHistoryRestrictedRelationSelectorOnPostgres(t *testi
 
 	before := make(map[string][]testworld.Response)
 	for _, id := range []string{source.ID, target.ID} {
-		item := authzImportDecode[store.Record](t, world.get(world.reader, path(id)), http.StatusOK)
+		item := authzImportDecode[store.WorkItemSnapshot](t, world.get(world.reader, path(id)), http.StatusOK)
 		if item.ID != id || item.Values[selector] != nil {
 			t.Fatalf("record or selector fixture is incorrect: %+v", item)
 		}

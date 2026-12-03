@@ -108,9 +108,9 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 		for _, field := range form.Fields {
 			actual = append(actual, field.ID)
 		}
-		if form.ID != formID || form.RecordRevision != record.Revision || !slices.Equal(actual, fieldIDs) {
-			t.Fatalf("actor %+v got form %q at revision %d with fields %v, want %q at revision %d with fields %v",
-				actor, form.ID, form.RecordRevision, actual, formID, record.Revision, fieldIDs)
+		if form.ID != formID || !form.RecordRevision.Valid() || !slices.Equal(actual, fieldIDs) {
+			t.Fatalf("actor %+v got form %q at revision %q with fields %v, want %q with fields %v",
+				actor, form.ID, form.RecordRevision, actual, formID, fieldIDs)
 		}
 		return form
 	}

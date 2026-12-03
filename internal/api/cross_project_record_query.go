@@ -21,7 +21,11 @@ func (s service) queryRecordsAcrossProjects(ctx kratoshttp.Context, actor store.
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	items := make([]store.CrossProjectWorkItemSnapshot, 0, len(result.Items))
+	for _, item := range result.Items {
+		items = append(items, store.CrossProjectWorkItemSnapshot{CrossProjectRecordQueryItem: item, Revision: item.WorkItemRevision})
+	}
+	return ctx.JSON(http.StatusOK, store.CrossProjectWorkItemQueryPage{CrossProjectRecordQueryPage: result, Items: items})
 }
 
 func validateCrossProjectRecordQueryJSON(raw []byte) error {

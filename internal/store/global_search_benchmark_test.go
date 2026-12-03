@@ -209,7 +209,7 @@ func seedRoughSearchProject(t *testing.T, ctx context.Context, db *sql.DB, admin
 			FROM generate_series($5::int,$6::int) AS seed(n)
 		), inserted AS (
 			INSERT INTO records (tenant_id,project_id,id,type_id,title,status,attributes,config_revision,flow_key,
-				created_by_member_id,created_at,updated_at,archived_at,deleted_at,deleted_by_member_id,revision)
+				created_by_member_id,created_at,updated_at,archived_at,deleted_at,deleted_by_member_id,record_recycle_stamp,revision)
 			SELECT $1,$2,fixture.id,CASE WHEN fixture.n%10=0 THEN 'private-case' ELSE 'case' END,
 				(CASE WHEN fixture.n%250=1 THEN '接口评审' WHEN fixture.n%10 IN (2,3) THEN '容量密集' ELSE '日常任务' END)
 					|| ' #' || fixture.code,
@@ -223,6 +223,7 @@ func seedRoughSearchProject(t *testing.T, ctx context.Context, db *sql.DB, admin
 				CASE WHEN fixture.n%31=0 AND fixture.n%53<>0 THEN fixture.created + interval '8 hours' END,
 				CASE WHEN fixture.n%53=0 THEN fixture.created + interval '8 hours' END,
 				CASE WHEN fixture.n%53=0 THEN $3 END,
+				CASE WHEN fixture.n%53=0 THEN gen_random_uuid() END,
 				CASE WHEN fixture.n%31=0 OR fixture.n%53=0 THEN 2 ELSE 1 END
 			FROM fixture
 			RETURNING tenant_id,project_id,id,created_at,deleted_at

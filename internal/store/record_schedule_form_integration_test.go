@@ -66,14 +66,19 @@ func TestRecordScheduleFormTargetAndExactDraftOnPostgres(t *testing.T) {
 	}
 
 	stale := form(editor, child)
+	staleRecord, err := repo.Record(ctx, editor, project.ID, child.ID)
+	must(t, err)
+	if stale.RecordRevision != staleRecord.WorkItemRevision {
+		t.Fatal("task detail did not issue the same scoped revision as the work item")
+	}
 	editedTitle := "同步修改任务"
-	changed, err := repo.UpdateRecord(ctx, editor, project.ID, child.ID, store.UpdateRecordInput{
-		Revision: stale.RecordRevision, Title: &editedTitle,
+	changed, err := repo.UpdateWorkItem(ctx, editor, project.ID, child.ID, store.UpdateWorkItemInput{
+		Revision: stale.RecordRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &editedTitle},
 	})
 	must(t, err)
 	estimate := 0
 	input := store.RecordPlanScheduleInput{Direction: "forward", Change: &store.RecordPlanScheduleChange{
-		RowID: "record:" + child.ID, ExpectedRecordRevision: &stale.RecordRevision,
+		RowID: "record:" + child.ID, ExpectedRecordRevision: &staleRecord.Revision,
 		Schedule: &store.Schedule{StartDate: "2026-12-04", DueDate: "2026-12-08", EstimateMinutes: &estimate},
 	}}
 	_, err = repo.PreviewRecordPlanSchedule(ctx, editor, project.ID, root.ID, input)

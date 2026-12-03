@@ -15,7 +15,7 @@ type RecordForm struct {
 	TypeID                          string                          `json:"typeId"`
 	Context                         string                          `json:"context"`
 	ConfigRevision                  int64                           `json:"configRevision"`
-	RecordRevision                  int64                           `json:"recordRevision,omitempty"`
+	RecordRevision                  WorkItemRevision                `json:"recordRevision,omitempty"`
 	SchedulePlanRootID              string                          `json:"schedulePlanRootId,omitempty"`
 	Fields                          []RecordFormField               `json:"fields"`
 	DetailLayout                    *RecordDetailLayout             `json:"detailLayout,omitempty"`
@@ -121,6 +121,10 @@ func (s *Store) RecordDetailForm(ctx context.Context, actor Principal, projectID
 		}
 	}
 	form, err := projectRecordForm(ctx, access, record, revision, false, canEdit)
+	if err != nil {
+		return RecordForm{}, err
+	}
+	form.RecordRevision, err = access.workItemRevision(ctx, record.ID, recordReadLifecycle(actor.IsApplication()))
 	if err != nil {
 		return RecordForm{}, err
 	}
@@ -269,7 +273,7 @@ func definitionRecordForm(config ProjectDefinition, formID string) *ProjectForm 
 }
 
 func projectRecordForm(ctx context.Context, access recordAccess, record Record, revision int64, create, canEdit bool) (RecordForm, error) {
-	result := RecordForm{TypeID: record.TypeID, ConfigRevision: revision, RecordRevision: record.Revision,
+	result := RecordForm{TypeID: record.TypeID, ConfigRevision: revision,
 		Context: "detail", Fields: []RecordFormField{}, RequiredRoleIDs: []string{}, ConditionValues: map[string]json.RawMessage{}}
 	if create {
 		result.Context = "create"

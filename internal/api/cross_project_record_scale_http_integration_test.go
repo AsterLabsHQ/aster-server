@@ -133,7 +133,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		continuation := query
 		for pageIndex := range 2 {
 			start := time.Now()
-			page := configurationHTTPDecode[store.CrossProjectRecordQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
+			page := configurationHTTPDecode[store.CrossProjectWorkItemQueryPage](h, http.MethodPost, queryPath, auth, input, http.StatusOK)
 			t.Logf("%s query across %d projects, page %d: %v", identity, projectCount, pageIndex+1, time.Since(start))
 			if len(page.Items) != query.Limit || (page.NextCursor != "") != (pageIndex == 0) ||
 				len(page.ProjectRevisions) != projectCount {
@@ -151,7 +151,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 			}
 			for offset, item := range page.Items {
 				i := pageIndex*query.Limit + offset
-				if item.ID != records[i] || item.ProjectID != query.Projects[i].ProjectID || item.TypeID != typeID || item.CanEdit ||
+				if item.ID != records[i] || item.ProjectID != query.Projects[i].ProjectID || item.TypeID != typeID || item.CanEdit || !item.Revision.Valid() ||
 					len(item.Values) != 1 || string(item.Values[rankFieldID]) != strconv.Itoa(i+1) {
 					t.Fatalf("%s row %d did not match its expected project, rank, projection or permissions: %+v", identity, i+1, item)
 				}

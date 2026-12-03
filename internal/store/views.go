@@ -16,6 +16,7 @@ import (
 type ViewInput struct {
 	Name               string              `json:"name"`
 	Visibility         string              `json:"visibility"`
+	CriteriaAudience   string              `json:"criteriaAudience,omitempty"`
 	Scope              string              `json:"scope,omitempty"`
 	TypeID             string              `json:"typeId,omitempty"`
 	Mode               string              `json:"mode"`
@@ -35,14 +36,20 @@ type ViewInput struct {
 
 type SavedView struct {
 	ViewInput
-	ID                string `json:"id"`
-	AccessMode        string `json:"accessMode,omitempty"`
-	CanEdit           bool   `json:"canEdit"`
-	CanDelete         bool   `json:"canDelete"`
-	CanManageAccess   bool   `json:"canManageAccess"`
-	Stale             bool   `json:"stale,omitempty"`
-	memberGrantRole   string
-	memberGrantDirect bool
+	ID                 string `json:"id"`
+	AccessMode         string `json:"accessMode,omitempty"`
+	CanEdit            bool   `json:"canEdit"`
+	CanQuery           bool   `json:"canQuery"`
+	CanDelete          bool   `json:"canDelete"`
+	CanManageAccess    bool   `json:"canManageAccess"`
+	Stale              bool   `json:"stale,omitempty"`
+	memberGrantRole    string
+	memberGrantDirect  bool
+	activeGeneration   int64
+	SettingsRevision   ProjectViewSettingsRevision   `json:"-"`
+	MembershipRevision ProjectViewMembershipRevision `json:"-"`
+	LifecycleRevision  ProjectViewLifecycleRevision  `json:"-"`
+	CanAddFixedMembers bool                          `json:"-"`
 }
 
 func (s *Store) Views(ctx context.Context, actor Principal, projectID string) ([]SavedView, error) {
@@ -51,7 +58,7 @@ func (s *Store) Views(ctx context.Context, actor Principal, projectID string) ([
 		return nil, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, false)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.read", false)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +74,11 @@ func (s *Store) Views(ctx context.Context, actor Principal, projectID string) ([
 		if err != nil {
 			return nil, err
 		}
+		projection := newProjectViewSettingsProjection(newRecordAccess(tx, actor, projectID), catalog, role)
 		for i := range views {
-			view := &views[i]
-			applyProjectViewCapabilities(view, role)
-			view.Stale = catalog.validate(view.ViewInput) != nil
+			if err := projection.metadata(ctx, &views[i]); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return views, tx.Commit()
@@ -94,19 +102,16 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	if err != nil {
 		return SavedView{}, err
 	}
-	withAccess := input.Access != nil
 	input.RecordIDs, input.Access = nil, nil
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return SavedView{}, err
 	}
 	defer tx.Rollback()
-	if withAccess {
-		if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-			return SavedView{}, err
-		}
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return SavedView{}, err
 	}
-	role, err := projectViewRole(ctx, tx, actor, projectID, true)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.create", true)
 	if err != nil {
 		return SavedView{}, err
 	}
@@ -116,9 +121,18 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, input.TypeID, role); err != nil {
 		return SavedView{}, err
 	}
-	view := SavedView{ViewInput: input, ID: uuid.NewString(), AccessMode: access.Mode}
-	applyProjectViewCapabilities(&view, role)
-	if err := validateViewReferences(ctx, tx, actor.TenantID, projectID, view); err != nil {
+	view := SavedView{ViewInput: input, ID: uuid.NewString(), AccessMode: access.Mode, activeGeneration: 1}
+	catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{view})
+	if err != nil {
+		return SavedView{}, err
+	}
+	viewAccess := newRecordAccess(tx, actor, projectID)
+	viewAccess.writing = true
+	projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
+	if err := projection.validateSubmittedFields(ctx, view.ViewInput); err != nil {
+		return SavedView{}, err
+	}
+	if err := catalog.validate(view.ViewInput); err != nil {
 		return SavedView{}, err
 	}
 	if len(seed) != 0 {
@@ -159,13 +173,18 @@ func (s *Store) CreateView(ctx context.Context, actor Principal, projectID strin
 	if err := appendSharedViewEvent(ctx, tx, actor, projectID, view, "project.view_created"); err != nil {
 		return SavedView{}, err
 	}
+	if err := projection.commandMetadata(ctx, &view); err != nil {
+		return SavedView{}, err
+	}
 	return view, tx.Commit()
 }
 
-func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, viewID string, input ViewInput) (SavedView, error) {
-	if input.Revision < 1 {
-		return SavedView{}, invalid("invalid_view_revision", "请提供视图版本号")
+func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, viewID string, edit ProjectViewEditInput) (SavedView, error) {
+	if !ValidProjectViewSettingsRevision(edit.Revision) {
+		return SavedView{}, invalid("invalid_view_revision", "请提供当前可编辑视图设置的版本")
 	}
+	input := edit.ViewInput
+	input.Revision = 0
 	if input.RecordIDs != nil {
 		return SavedView{}, invalidFixedViewMembership()
 	}
@@ -173,6 +192,7 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		return SavedView{}, invalidViewAccess("请通过视图权限接口修改授权")
 	}
 	scopeSpecified := input.Scope != ""
+	requestedAudience := input.CriteriaAudience
 	if err := normalizeView(&input); err != nil {
 		return SavedView{}, err
 	}
@@ -181,7 +201,10 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 		return SavedView{}, err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, true)
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return SavedView{}, err
+	}
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.edit", true)
 	if err != nil {
 		return SavedView{}, err
 	}
@@ -201,9 +224,6 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 	if item.Visibility != input.Visibility {
 		return SavedView{}, invalid("immutable_view_visibility", "可见范围不可修改，可另存为新视图")
 	}
-	if item.Revision != input.Revision {
-		return SavedView{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
-	}
 	if scopeSpecified && item.Scope != input.Scope {
 		return SavedView{}, conflict("immutable_view_scope", "不能修改已保存视图的范围方式，请另存为新视图")
 	}
@@ -211,23 +231,85 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 	if input.Scope == viewScopeFixed && item.TypeID != input.TypeID {
 		return SavedView{}, conflict("immutable_fixed_view_type", "不能修改固定范围视图的工作项类型")
 	}
+	if requestedAudience == "" {
+		input.CriteriaAudience = item.CriteriaAudience
+	}
+	audienceChanged := item.CriteriaAudience != input.CriteriaAudience
+	if audienceChanged && (role != "admin" || !edit.ReplaceCriteria) {
+		return SavedView{}, projectViewCriteriaForbidden()
+	}
+	fullCriteria := role == "admin" || (item.Visibility == "private" && edit.ReplaceCriteria)
+	if edit.ReplaceCriteria && !fullCriteria {
+		return SavedView{}, projectViewCriteriaForbidden()
+	}
+	if !fullCriteria && (item.TypeID != input.TypeID || item.Mode != input.Mode) {
+		return SavedView{}, projectViewCriteriaForbidden()
+	}
 	if item.TypeID != input.TypeID {
 		if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, input.TypeID, role); err != nil {
 			return SavedView{}, err
 		}
+	}
+	candidate := item
+	candidate.ViewInput = input
+	catalog, err := readViewCatalog(ctx, tx, actor.TenantID, projectID, []SavedView{item, candidate})
+	if err != nil {
+		return SavedView{}, err
+	}
+	viewAccess := newRecordAccess(tx, actor, projectID)
+	viewAccess.writing = true
+	projection := newProjectViewSettingsProjection(viewAccess, catalog, role)
+	visible := item
+	if err := projection.metadata(ctx, &visible); err != nil {
+		return SavedView{}, err
+	}
+	if visible.SettingsRevision != edit.Revision {
+		return SavedView{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
+	}
+	if item.TypeID != input.TypeID {
 		scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
 		if err := scope.requireViewUnbound(ctx, viewID); err != nil {
 			return SavedView{}, err
 		}
 	}
-	candidate := SavedView{ViewInput: input, ID: viewID, AccessMode: item.AccessMode, memberGrantRole: item.memberGrantRole, memberGrantDirect: item.memberGrantDirect}
-	applyProjectViewCapabilities(&candidate, role)
-	if err := validateViewReferences(ctx, tx, actor.TenantID, projectID, candidate); err != nil {
+	if err := projection.validateSubmittedFields(ctx, input); err != nil {
 		return SavedView{}, err
 	}
-	if reflect.DeepEqual(item.ViewInput, input) {
-		return candidate, tx.Commit()
+	if item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria {
+		// An unrelated edit retains this audience's query. An administrator
+		// explicitly confirms a replacement, including clearing a criterion.
+		input.Search, input.StatusID, input.AssigneeID = item.Search, item.StatusID, item.AssigneeID
+		input.BusinessLineFilter, input.Descending = item.BusinessLineFilter, item.Descending
+		if fullCriteria {
+			input.Filter, input.FormulaSort, input.GroupFieldID = item.Filter, item.FormulaSort, item.GroupFieldID
+		}
 	}
+	validation := input
+	if !fullCriteria {
+		fields, err := projection.readableFields(ctx, item.TypeID)
+		if err != nil {
+			return SavedView{}, err
+		}
+		input, err = mergeScopedProjectViewSettings(item.ViewInput, visible.ViewInput, input, fields)
+		if err != nil {
+			return SavedView{}, err
+		}
+		// Existing fields can become stale after a configuration release.
+		// Unrelated changes must not be rejected based on retained private settings.
+		validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
+	}
+	if err := catalog.validate(validation); err != nil {
+		return SavedView{}, err
+	}
+
+	input.Revision = item.Revision
+	if reflect.DeepEqual(item.ViewInput, input) {
+		if err := projectViewMembershipMetadata(ctx, projection.access, &visible); err != nil {
+			return SavedView{}, err
+		}
+		return visible, tx.Commit()
+	}
+	candidate.ViewInput = input
 	input.Revision = 0
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -247,11 +329,14 @@ func (s *Store) UpdateView(ctx context.Context, actor Principal, projectID, view
 	if err := appendSharedViewEvent(ctx, tx, actor, projectID, candidate, "project.view_updated"); err != nil {
 		return SavedView{}, err
 	}
+	if err := projection.commandMetadata(ctx, &candidate); err != nil {
+		return SavedView{}, err
+	}
 	return candidate, tx.Commit()
 }
 
-func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, viewID string, revision int64) error {
-	if revision < 1 {
+func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, viewID string, revision ProjectViewLifecycleRevision) error {
+	if !ValidProjectViewLifecycleRevision(revision) {
 		return invalid("invalid_view_revision", "请提供视图版本号")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -259,7 +344,7 @@ func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, view
 		return err
 	}
 	defer tx.Rollback()
-	role, err := projectViewRole(ctx, tx, actor, projectID, true)
+	role, err := projectViewRole(ctx, tx, actor, projectID, "project_view.delete", true)
 	if err != nil {
 		return err
 	}
@@ -276,7 +361,7 @@ func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, view
 	if err := requireViewTypeWriteAccess(ctx, tx, actor, projectID, item.TypeID, role); err != nil {
 		return err
 	}
-	if item.Revision != revision {
+	if projectViewLifecycleRevision(actor, projectID, item.ID, false, item.Revision) != revision {
 		return conflict("stale_view_revision", "视图已更改，请刷新后重试")
 	}
 	scope := configScope{tx: tx, tenant: actor.TenantID, project: projectID}
@@ -289,8 +374,12 @@ func (s *Store) DeleteView(ctx context.Context, actor Principal, projectID, view
 	return tx.Commit()
 }
 
-func projectViewRole(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, lock bool) (string, error) {
-	_, _, role, err := projectRoleAccess(ctx, tx, actor, projectID, lock)
+func projectViewRole(ctx context.Context, tx *sql.Tx, actor Principal, projectID, permissionID string, lock bool) (string, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
+	if err != nil {
+		return "", err
+	}
+	_, _, role, err := projectRoleAccess(ctx, scope.Transaction(), actor, scope.ProjectID(), lock)
 	return role, err
 }
 
@@ -355,7 +444,7 @@ func scanProjectView(row scanner, withMode, withGrant bool) (SavedView, error) {
 		targets = append(targets, &item.AccessMode)
 	}
 	if withGrant {
-		targets = append(targets, &item.memberGrantRole, &item.memberGrantDirect)
+		targets = append(targets, &item.memberGrantRole, &item.memberGrantDirect, &item.activeGeneration)
 	}
 	if err := row.Scan(targets...); err != nil {
 		return SavedView{}, err
@@ -391,6 +480,9 @@ func normalizeView(input *ViewInput) error {
 		if id != "" && !configIdentifier.MatchString(id) {
 			return invalid("invalid_view_filter", "视图筛选标识无效")
 		}
+	}
+	if err := normalizeProjectViewCriteriaAudience(input); err != nil {
+		return err
 	}
 	if err := normalizeViewScope(input); err != nil {
 		return err

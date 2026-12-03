@@ -107,7 +107,7 @@ func resolveConfiguredCrossSpaceRelatedView(ctx context.Context, anchor crossSpa
 func (view crossSpaceResolvedRelatedView) scope(anchor crossSpaceLinkReadAnchor, operation, search string) string {
 	scope := crossSpaceCursorScope(anchor.access.actor, anchor.ProjectID, anchor.ID, view.relation.ID, search,
 		operation, view.configured.formID, view.configured.definition.ID, view.source.ID, strconv.FormatInt(anchor.configRevision, 10),
-		strconv.FormatInt(anchor.Revision, 10), strconv.FormatInt(view.bindingRevision, 10), strconv.FormatInt(view.relation.Revision, 10))
+		string(view.configured.anchorRevision), strconv.FormatInt(view.bindingRevision, 10), strconv.FormatInt(view.relation.Revision, 10))
 	if view.configured.anchorOperandState != "" {
 		scope = recordQueryChecksum([]byte(scope + "\x00" + view.configured.anchorOperandState))
 	}

@@ -8,7 +8,7 @@ import (
 
 func TestSavedViewBusinessLineReferencesAreSpaceScoped(t *testing.T) {
 	catalog := viewCatalog{businessLineIDs: map[string]bool{"retired-local": true}}
-	view := ViewInput{Name: "Design", Visibility: "shared", Mode: "list"}
+	view := ViewInput{Name: "Design", Visibility: "shared", Mode: "list", CriteriaAudience: projectViewCriteriaReaders}
 	view.BusinessLineFilter = &BusinessLineFilter{LineIDs: []string{"retired-local"}}
 	if err := catalog.validate(view); err != nil {
 		t.Fatalf("an existing retired line must remain usable: %v", err)

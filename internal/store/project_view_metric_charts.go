@@ -111,7 +111,11 @@ func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal
 		}
 		return view, err
 	}
-	role, err := projectViewRole(ctx, tx, actor, projectID, write)
+	permissionID := "project_view.read"
+	if write {
+		permissionID = "project_view.edit"
+	}
+	role, err := projectViewRole(ctx, tx, actor, projectID, permissionID, write)
 	if err != nil {
 		return SavedView{}, err
 	}

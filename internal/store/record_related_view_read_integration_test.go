@@ -133,7 +133,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	}
 	wantColumns, wantPositions := []string{"title", "project", "status", "priority"}, []int{0, 1, 2, 5}
 	for _, page := range []store.RecordRelatedViewPage{first, second, third} {
-		if page.FormID != "details" || page.AnchorRevision != anchor.Revision || page.ConfigRevision != first.ConfigRevision {
+		if page.FormID != "details" || page.AnchorRevision != first.AnchorRevision || !page.AnchorRevision.Valid() || page.ConfigRevision != first.ConfigRevision {
 			t.Fatalf("resolved detail form and anchor revisions were lost on a projected page: %+v", page)
 		}
 		if len(page.Columns) != len(wantColumns) {
@@ -148,6 +148,9 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 			}
 		}
 		item := page.Items[0]
+		if !item.Revision.Valid() {
+			t.Fatalf("related item lacks a scoped revision: %+v", item)
+		}
 		if item.ProjectID == localProject.ID {
 			if !slices.Equal(item.SourceIDs, []string{"local-a", "local-b"}) || string(item.Values["priority"]) != `"p0-local"` || item.DisplayValues["priority"] != "本地 P0" {
 				t.Fatalf("deduplicated work item lost its local source provenance or column: %+v", item)

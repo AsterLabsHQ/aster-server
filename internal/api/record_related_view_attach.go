@@ -61,7 +61,7 @@ func (s service) processRecordRelatedViewAttachments(ctx kratoshttp.Context, act
 	result := recordRelatedViewAttachments{ViewID: view, SourceID: source, Items: make([]recordRelatedViewAttachment, len(input.Items))}
 	if guard := input.LocalGuard; guard != nil {
 		guard.ViewID, guard.SourceID = view, source
-		if guard.ExpectedConfigRevision < 1 || guard.ExpectedAnchorRevision < 1 || !validIdentifier(guard.ExpectedFormID) {
+		if guard.ExpectedConfigRevision < 1 || !guard.ExpectedAnchorRevision.Valid() || !validIdentifier(guard.ExpectedFormID) {
 			return writeError(ctx, http.StatusBadRequest, "invalid_related_view_attach_guard", "supply current configuration, form and record revisions")
 		}
 		if preview {

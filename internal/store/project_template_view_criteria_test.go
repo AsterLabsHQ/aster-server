@@ -67,6 +67,11 @@ func TestTemplateViewComponentRewritesNestedCriteria(t *testing.T) {
 	if err := validateProjectPublication(merged.definition); err != nil {
 		t.Fatalf("imported definitions are invalid: %v", err)
 	}
+	if err := collectProjectTemplateSectionIssues(t.Context(), nil, "", "", merged, func(err error, location TemplatePublicationLocation) {
+		t.Errorf("publication preview rejected the remapped view at %+v: %v", location, err)
+	}); err != nil {
+		t.Fatalf("publication preview could not check the remapped view: %v", err)
+	}
 	if err := merged.validate(); err != nil {
 		t.Fatalf("remapped view is invalid: %v", err)
 	}

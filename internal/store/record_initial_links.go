@@ -26,7 +26,7 @@ func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]Creat
 			if !validRecordLinkAnchorGuard(link.ExpectedFormID, link.ExpectedAnchorRevision) {
 				return nil, invalid("invalid_record_initial_links", "从关联视图创建工作项须指定预期详情表单和关联工作项修订号")
 			}
-		} else if link.ExpectedFormID != "" || link.ExpectedAnchorRevision != 0 {
+		} else if link.ExpectedFormID != "" || link.ExpectedAnchorRevision != "" {
 			return nil, invalid("invalid_record_initial_links", "直接关联不得指定关联视图保护条件")
 		}
 		seen[key] = true

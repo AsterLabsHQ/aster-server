@@ -24,7 +24,7 @@ func (s *recordRelatedViewHTTPTestStore) LocalRelatedViewCreateOptions(_ context
 	project, record, view, source string) (store.RecordLinkViewCreateOptions, error) {
 	s.actor, s.project, s.record, s.view, s.source = actor, project, record, view, source
 	link := store.CreateRecordInitialLink{RelationID: "fixes", Direction: "reverse", RecordID: record,
-		ViewID: view, SourceID: source, ExpectedFormID: "details", ExpectedAnchorRevision: 4}
+		ViewID: view, SourceID: source, ExpectedFormID: "details", ExpectedAnchorRevision: testRelatedViewAnchorRevision}
 	return store.RecordLinkViewCreateOptions{TypeID: "bug", Workflows: []store.RecordFormWorkflow{{ID: "triage", Name: "缺陷分诊"}},
 		ExpectedConfigRevision: 2, InitialLink: link}, nil
 }
@@ -57,7 +57,7 @@ func (s *recordRelatedViewHTTPTestStore) ReadRecordRelatedView(_ context.Context
 	s.actor, s.project, s.record, s.view, s.query = actor, project, record, view, input
 	columns := []store.RecordRelatedViewColumn{{ID: "title", Kind: "title", Name: "工作项名称"}}
 	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: columns,
-		FormID: "details", AnchorRevision: 4, ConfigRevision: 2}, nil
+		FormID: "details", AnchorRevision: testRelatedViewAnchorRevision, ConfigRevision: 2}, nil
 }
 
 func (s *recordRelatedViewHTTPTestStore) QueryRecordRelatedView(_ context.Context, actor store.Principal, project, record, view string,
@@ -65,7 +65,7 @@ func (s *recordRelatedViewHTTPTestStore) QueryRecordRelatedView(_ context.Contex
 	s.actor, s.project, s.record, s.view, s.ops = actor, project, record, view, &input
 	return store.RecordRelatedViewPage{Name: resolvedRelatedViewTestName, Items: []store.RecordRelatedViewItem{}, Columns: []store.RecordRelatedViewColumn{},
 		OperationColumns: []store.RecordRelatedViewColumn{{ID: "priority", Kind: "field", Name: "优先级", Position: 1, FieldKind: "number"}},
-		FormID:           "details", AnchorRevision: 4, ConfigRevision: 2}, nil
+		FormID:           "details", AnchorRevision: testRelatedViewAnchorRevision, ConfigRevision: 2}, nil
 }
 
 func TestRecordRelatedViewReadRoute(t *testing.T) {
@@ -76,7 +76,7 @@ func TestRecordRelatedViewReadRoute(t *testing.T) {
 		query, body string
 		status      int
 	}{
-		{"?limit=3&cursor=opaque", `"formId":"details","anchorRevision":4,"configRevision":2`, 200},
+		{"?limit=3&cursor=opaque", `"formId":"details","anchorRevision":"` + testRelatedViewAnchorRevision + `","configRevision":2`, 200},
 		{"?limit=101", "invalid_limit", 400},
 		{"?limit=3&limit=4", "invalid_query", 400},
 		{"?sourceId=outside", "invalid_query", 400},
