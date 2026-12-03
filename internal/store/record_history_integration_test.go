@@ -36,10 +36,17 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	created, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{})
 	must(t, err)
-	if len(created.Items) != 1 || created.Items[0].Type != "work_item.created" || created.Items[0].Revision != 1 ||
+	if len(created.Items) != 1 || created.Items[0].Type != "work_item.created" ||
 		created.Items[0].Actor.ID != admin.MemberID || created.Items[0].Actor.Name == "" || created.Items[0].OccurredAt.IsZero() ||
 		len(created.Items[0].Changes) != 3 {
 		t.Fatalf("unexpected creation history: %+v", created.Items)
+	}
+	body, err := json.Marshal(created.Items[0])
+	must(t, err)
+	var exposed map[string]json.RawMessage
+	must(t, json.Unmarshal(body, &exposed))
+	if _, present := exposed["revision"]; present {
+		t.Fatalf("history exposed the internal record revision: %s", body)
 	}
 	assertHistoryChange(t, created.Items[0].Changes[0], "title", "", "null", `"`+originalTitle+`"`)
 	assertHistoryChange(t, created.Items[0].Changes[1], "value", "requirement_acceptance", "null", beforeValue)
@@ -73,7 +80,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	archivePage, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
-	if len(archivePage.Items) != 1 || archivePage.Items[0].Type != "work_item.archived" || archivePage.Items[0].Revision != archived.Revision ||
+	if len(archivePage.Items) != 1 || archivePage.Items[0].Type != "work_item.archived" ||
 		!strings.Contains(string(archivePage.Items[0].Data), `"archivedAt"`) || archivePage.NextCursor == "" {
 		t.Fatalf("archived work item history is missing lifecycle details: %+v", archivePage)
 	}
@@ -106,7 +113,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	var linkedID, unlinkedID string
 	for _, event := range all.Items {
 		if event.Type == "work_item.updated" && event.ID != "history-legacy-updated" {
-			if event.Actor.ID != editor.MemberID || event.Actor.Name == "" || len(event.Changes) != 3 || event.Revision != updated.Revision {
+			if event.Actor.ID != editor.MemberID || event.Actor.Name == "" || len(event.Changes) != 3 {
 				t.Fatalf("failed to read edit by former project member: %+v", event)
 			}
 			assertHistoryChange(t, event.Changes[0], "title", "", `"`+originalTitle+`"`, `"`+changedTitle+`"`)
@@ -121,11 +128,11 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 		case "work_item.unlinked":
 			unlinkedID = event.ID
 		case "work_item.restored":
-			if event.Revision != restored.Revision || !strings.Contains(string(event.Data), `"previousArchivedAt"`) {
+			if !strings.Contains(string(event.Data), `"previousArchivedAt"`) {
 				t.Fatalf("restore metadata missing: %+v", event)
 			}
 		case "work_item.assignees_changed", "work_item.schedule_changed", "work_item.status_changed":
-			if len(event.Changes) != 0 || event.Revision != updated.Revision || event.Actor.ID != editor.MemberID {
+			if len(event.Changes) != 0 || event.Actor.ID != editor.MemberID {
 				t.Fatalf("wrong change metadata: %+v", event)
 			}
 		}

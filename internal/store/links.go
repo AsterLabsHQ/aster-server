@@ -152,13 +152,9 @@ func (s *Store) DeleteLink(ctx context.Context, principal Principal, projectID s
 }
 
 func deleteLinkInTransaction(ctx context.Context, access recordAccess, link Link, revision int64) error {
-	if access.actor.IsApplication() {
-		// Check visibility and selector permissions even when the edge is absent.
+	if !access.admin {
+		// Authorize both endpoints and the selector before looking for this edge.
 		if _, err := validateLink(ctx, access, link, false); err != nil {
-			return err
-		}
-	} else if !access.admin {
-		if err := requireLinkEndpoints(ctx, access, link); err != nil {
 			return err
 		}
 	}
@@ -216,11 +212,17 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link Link,
 	if err != nil {
 		return Relation{}, err
 	}
-	source, err := findRecord(ctx, tx, tenantID, projectID, link.SourceID)
+	findEndpoint := findRecord
+	if !creating {
+		// Members can read archived endpoints. The delete command checks
+		// whether an existing edge must be restored after authorizing it.
+		findEndpoint = findRecordIncludingArchived
+	}
+	source, err := findEndpoint(ctx, tx, tenantID, projectID, link.SourceID)
 	if err != nil {
 		return Relation{}, err
 	}
-	target, err := findRecord(ctx, tx, tenantID, projectID, link.TargetID)
+	target, err := findEndpoint(ctx, tx, tenantID, projectID, link.TargetID)
 	if err != nil {
 		return Relation{}, err
 	}

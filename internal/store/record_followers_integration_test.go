@@ -130,6 +130,28 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 		t.Fatalf("archived readable work item was excluded or lost metadata: %+v", archivedPage)
 	}
 
+	foreign := otherTenantAdmin(t, db)
+	foreignFollows, err := repo.FollowedRecords(ctx, foreign, store.FollowedRecordQuery{ProjectID: otherProject.ID})
+	must(t, err)
+	if len(foreignFollows.Items) != 0 || foreignFollows.NextCursor != "" {
+		t.Fatalf("personal follows crossed the caller's tenant: %+v", foreignFollows)
+	}
+	mixed := viewer
+	mixed.AppID = "unexpected-application"
+	_, err = repo.FollowedRecords(ctx, mixed, store.FollowedRecordQuery{})
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, false)
+	must(t, err)
+	_, err = repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{})
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	_, err = repo.SetTenantMemberActive(ctx, admin, viewer.MemberID, true)
+	must(t, err)
+	resumed, err := repo.FollowedRecords(ctx, viewer, store.FollowedRecordQuery{ProjectID: otherProject.ID})
+	must(t, err)
+	if len(resumed.Items) != 1 || resumed.Items[0].RecordID != archived.ID {
+		t.Fatalf("resuming the member did not recover their visible follows: %+v", resumed)
+	}
+
 	definition.Types[0].Visibility = "participants"
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
 	must(t, err)

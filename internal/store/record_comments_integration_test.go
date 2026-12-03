@@ -134,8 +134,11 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	assertItems(list(viewer, item.ID, store.RecordPageQuery{}), comment)
 	_, err = repo.CreateRecordComment(ctx, author, project.ID, item.ID, store.CreateRecordCommentInput{Body: changedBody}, key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	_, err = repo.CreateRecordComment(ctx, author, project.ID, other.ID, input, key)
-	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
+	otherComment, err := repo.CreateRecordComment(ctx, author, project.ID, other.ID, input, key)
+	must(t, err)
+	if otherComment.ID == comment.ID || otherComment.RecordID != other.ID {
+		t.Fatalf("the same key in a different work item did not create a distinct comment: %+v", otherComment)
+	}
 	second := newComment(peer, item.ID, "同一个幂等键由另一个成员使用", key)
 	if second.ID == comment.ID || second.AuthorMemberID != peer.MemberID {
 		t.Fatalf("the original member's key was reused by another member: %+v", second)
@@ -296,7 +299,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 		var projected map[string]json.RawMessage
 		must(t, json.Unmarshal(wire, &projected))
 		if len(data) != 3 || string(data["recordId"]) != `"`+item.ID+`"` || wantRevisions[entry.Type] != commentRevision ||
-			entry.Revision != 0 || len(entry.Changes) != 0 || projected["revision"] != nil {
+			len(entry.Changes) != 0 || projected["revision"] != nil {
 			t.Fatalf("comment history leaked a body or used the work item revision: %s", wire)
 		}
 		delete(wantRevisions, entry.Type)

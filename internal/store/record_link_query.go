@@ -198,18 +198,23 @@ func parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn stri
 	if linkTable == "" {
 		linkTable = "record_links"
 	}
-	return fmt.Sprintf(` FROM %[12]s l
+	return fmt.Sprintf(` FROM %[11]s l
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
-		JOIN %[10]s %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
-		JOIN %[11]s %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
+		JOIN %[9]s %[1]s ON (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id, %[1]s.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
+		JOIN %[10]s %[2]s ON (%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[2]s.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
 		WHERE l.tenant_id = %[6]s AND l.project_id = %[7]s AND l.%[3]s = %[8]s AND anchor.archived_at IS NULL AND r.archived_at IS NULL
 		AND %[4]s
-		AND (definition.target_field_id IS NULL OR %[9]s::boolean OR EXISTS (
-			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
-				(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, definition.target_field_id)
-			AND %[5]s))`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", params.member, params.admin),
-		recordFieldReadableSQL(targetAlias, "selector", params.member, params.admin), params.tenant, params.project, params.anchor, params.admin,
+		AND %[5]s`, sourceAlias, targetAlias, anchorColumn, recordVisibilitySQL("r", params.member, params.admin),
+		recordLinkSelectorReadableSQL("definition", targetAlias, params.member, params.admin), params.tenant, params.project, params.anchor,
 		sourceTable, targetTable, linkTable)
+}
+
+func recordLinkSelectorReadableSQL(definitionAlias, targetAlias, memberExpression, adminExpression string) string {
+	return fmt.Sprintf(`(%[1]s.target_field_id IS NULL OR %[3]s::boolean OR EXISTS (
+		SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
+			(%[2]s.tenant_id, %[2]s.project_id, %[2]s.type_id, %[1]s.target_field_id)
+		AND %[4]s))`, definitionAlias, targetAlias, adminExpression,
+		recordFieldReadableSQL(targetAlias, "selector", memberExpression, adminExpression))
 }
 
 func recordLinkKeysetSQL(anchorID string, position Link, outbound bool, bind func(any) string) string {

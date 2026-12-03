@@ -28,11 +28,11 @@ type RecordHistoryActor struct {
 }
 
 type RecordHistoryEntry struct {
-	ID         string                `json:"id"`
-	Type       string                `json:"type"`
-	OccurredAt time.Time             `json:"occurredAt"`
-	Actor      RecordHistoryActor    `json:"actor"`
-	Revision   int64                 `json:"revision,omitempty"`
+	ID         string             `json:"id"`
+	Type       string             `json:"type"`
+	OccurredAt time.Time          `json:"occurredAt"`
+	Actor      RecordHistoryActor `json:"actor"`
+	revision   int64
 	Data       json.RawMessage       `json:"data"`
 	Changes    []RecordHistoryChange `json:"changes,omitempty"`
 }
@@ -64,11 +64,7 @@ func (s *Store) RecordHistory(ctx context.Context, actor Principal, projectID, r
 		return RecordHistoryPage{}, err
 	}
 	defer tx.Rollback()
-	_, _, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
-	if err != nil {
-		return RecordHistoryPage{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item_history.read")
 	if err != nil {
 		return RecordHistoryPage{}, err
 	}
@@ -90,7 +86,7 @@ func (s *Store) RecordHistory(ctx context.Context, actor Principal, projectID, r
 		}
 	}
 	items, err := queryRows(ctx, tx, scanRecordHistoryEntry, recordHistoryQuery,
-		actor.TenantID, projectID, recordID, position.At, position.ID, limit+1, actor.MemberID, role == "admin", readable == nil, readableIDs)
+		actor.TenantID, projectID, recordID, position.At, position.ID, limit+1, actor.MemberID, access.admin, readable == nil, readableIDs)
 	if err != nil {
 		return RecordHistoryPage{}, err
 	}
@@ -112,7 +108,7 @@ func (s *Store) RecordHistory(ctx context.Context, actor Principal, projectID, r
 		}
 	}
 	for i := range page.Items {
-		if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision], &page.Items[i]); err != nil {
+		if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].revision], &page.Items[i]); err != nil {
 			return RecordHistoryPage{}, err
 		}
 	}
@@ -122,9 +118,29 @@ func (s *Store) RecordHistory(ctx context.Context, actor Principal, projectID, r
 // Audit details are JSON strings. Reject an invalid endpoint before casting it
 // so a malformed historical row cannot make the whole history page fail.
 func recordHistoryEndpointUUIDSQL(key string) string {
-	endpoint := "(details->>'" + key + "')"
+	endpoint := "(audit_events.details->>'" + key + "')"
 	return `CASE WHEN ` + endpoint + ` COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 		THEN ` + endpoint + `::uuid END`
+}
+
+// The link itself might have been removed. Read the two current endpoint rows
+// and apply the same selector permission as the live link list.
+func recordHistoryLinkVisibleSQL(peerAlias string) string {
+	return `EXISTS (
+		SELECT 1 FROM records source
+		JOIN records target ON (target.tenant_id, target.project_id) = (source.tenant_id, source.project_id)
+		WHERE (source.tenant_id, source.project_id) = (audit_events.tenant_id, audit_events.project_id)
+		AND source.id = ` + recordHistoryEndpointUUIDSQL("sourceId") + `
+		AND target.id = ` + recordHistoryEndpointUUIDSQL("targetId") + `
+		AND ` + recordVisibilitySQL(peerAlias, "$7", "$8") + `
+		AND ($8::boolean OR EXISTS (
+			SELECT 1 FROM relation_defs definition
+			WHERE (definition.tenant_id, definition.project_id, definition.id) =
+				(source.tenant_id, source.project_id, audit_events.details->>'relationId')
+			AND definition.source_type_id = source.type_id AND definition.target_type_id = target.type_id
+			AND ` + recordLinkSelectorReadableSQL("definition", "target", "$7", "false") + `
+		))
+	)`
 }
 
 // Each branch can use a separate history index and returns enough rows to fill the page.
@@ -150,8 +166,7 @@ var recordHistoryQuery = `WITH candidates AS (
 	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_link'
 	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'sourceId' = $3
 	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
-	   AND EXISTS (SELECT 1 FROM records peer WHERE (peer.tenant_id, peer.project_id) = (audit_events.tenant_id, audit_events.project_id)
-	     AND peer.id = ` + recordHistoryEndpointUUIDSQL("targetId") + ` AND ` + recordVisibilitySQL("peer", "$7", "$8") + `)
+	   AND ` + recordHistoryLinkVisibleSQL("target") + `
 	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
 	UNION ALL
 	(SELECT id, occurred_at FROM audit_events
@@ -159,8 +174,7 @@ var recordHistoryQuery = `WITH candidates AS (
 	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'targetId' = $3
 	   AND (details->>'sourceId') IS DISTINCT FROM $3
 	   AND (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5)
-	   AND EXISTS (SELECT 1 FROM records peer WHERE (peer.tenant_id, peer.project_id) = (audit_events.tenant_id, audit_events.project_id)
-	     AND peer.id = ` + recordHistoryEndpointUUIDSQL("sourceId") + ` AND ` + recordVisibilitySQL("peer", "$7", "$8") + `)
+	   AND ` + recordHistoryLinkVisibleSQL("source") + `
 	 ORDER BY occurred_at DESC, id DESC LIMIT $6)
 ), page AS (
 	SELECT id, occurred_at FROM candidates ORDER BY occurred_at DESC, id DESC LIMIT $6
@@ -192,7 +206,7 @@ func recordHistoryPinnedHiddenFields(ctx context.Context, access recordAccess, r
 	var revisions []int64
 	for _, entry := range items {
 		if (entry.Type == "work_item.status_changed" || entry.Type == "work_item.node_completed") && len(entry.Changes) != 0 {
-			revisions = append(revisions, entry.Revision)
+			revisions = append(revisions, entry.revision)
 		}
 	}
 	if len(revisions) == 0 {
@@ -383,7 +397,7 @@ func scanRecordHistoryEntry(row scanner) (RecordHistoryEntry, error) {
 	var changes []byte
 	if err := row.Scan(&entry.ID, &entry.Type, &entry.OccurredAt, &entry.Actor.ID, &entry.Actor.Name,
 		&entry.Actor.Kind, &entry.Actor.ApplicationID, &entry.Actor.InstallationID, &entry.Actor.AutomationRunID,
-		&entry.Revision, &entry.Data, &changes); err != nil {
+		&entry.revision, &entry.Data, &changes); err != nil {
 		return RecordHistoryEntry{}, err
 	}
 	entry.OccurredAt = entry.OccurredAt.UTC()

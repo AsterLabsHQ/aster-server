@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
 
 type RecordFollower struct {
@@ -58,12 +60,16 @@ func (s *Store) SetRecordFollower(ctx context.Context, actor Principal, projectI
 		return err
 	}
 	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "follower.write")
+	if err != nil {
+		return err
+	}
+	if err := lockTenantDirectory(ctx, scope.Transaction(), actor.TenantID, false); err != nil {
 		return err
 	}
 	// Following is a personal action available to viewers. Take the normal
 	// project write lock without requiring a role that edits work items.
-	_, _, role, err := projectRoleAccess(ctx, tx, actor, projectID, true)
+	_, _, role, err := projectRoleAccess(ctx, scope.Transaction(), actor, scope.ProjectID(), true)
 	if err != nil {
 		return err
 	}
@@ -150,7 +156,7 @@ func (s *Store) RecordFollowers(ctx context.Context, actor Principal, projectID,
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return RecordFollowerPage{}, err
 	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "follower.read")
 	if err != nil {
 		return RecordFollowerPage{}, err
 	}
@@ -223,7 +229,15 @@ func (s *Store) FollowedRecords(ctx context.Context, actor Principal, query Foll
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return FollowedRecordPage{}, err
 	}
-	items, err := queryRows(ctx, tx, scanFollowedRecord, `SELECT p.id,p.name,r.id,r.title,kind.id,kind.name,r.status,
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		return FollowedRecordPage{}, err
+	}
+	scope, err := authz.NewTenantContext(tx, subject, actor.TenantID, "follower.list_personal")
+	if err != nil {
+		return FollowedRecordPage{}, err
+	}
+	items, err := queryRows(ctx, scope.Transaction(), scanFollowedRecord, `SELECT p.id,p.name,r.id,r.title,kind.id,kind.name,r.status,
 		`+recordDisplayCodeSQL+`,follower.created_at,r.archived_at
 		FROM record_followers follower
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(follower.tenant_id,follower.project_id,follower.record_id)
@@ -235,7 +249,7 @@ func (s *Store) FollowedRecords(ctx context.Context, actor Principal, query Foll
 			AND ($3='' OR follower.project_id=$3)
 			AND ($5::uuid IS NULL OR (follower.project_id,follower.record_id)>($4,$5::uuid))
 			AND `+recordVisibilitySQL("r", "$2", "membership.role='admin'")+`
-		ORDER BY follower.project_id,follower.record_id LIMIT $6`, actor.TenantID, actor.MemberID, query.ProjectID, projectID,
+		ORDER BY follower.project_id,follower.record_id LIMIT $6`, scope.TenantID(), scope.Subject().MemberID(), query.ProjectID, projectID,
 		sql.NullString{String: recordID, Valid: recordID != ""}, limit+1)
 	if err != nil {
 		return FollowedRecordPage{}, err

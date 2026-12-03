@@ -9054,7 +9054,9 @@ paths:
       description: |
         The caller needs project edit access. An application installation needs an editor grant and the work_items:write scope.
         Supply the returned attachment ID in an attachment field within 24 hours. The staged ID can be bound only by the member or installation that uploaded it.
-        A successful bind fixes the attachment to one record and field. A staged file counts toward the project's 250 MiB attachment quota.
+        A successful bind fixes the attachment to one record and field.
+        All uploads in the project share a 250 MiB quota. Mounted files and unexpired staged uploads count toward it.
+        An upload that does not fit returns attachment_quota_exceeded (409).
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -10101,7 +10103,7 @@ paths:
         - name: Idempotency-Key
           in: header
           schema: { $ref: '#/components/schemas/Id' }
-          description: Retry the same comment body and mention set under the current permissions.
+          description: Retry the same comment body and mention set on the same work item under the current permissions. Each work item has a separate key scope.
       requestBody:
         required: true
         content:
@@ -11095,10 +11097,15 @@ paths:
         - memberSessionCookie: []
         - applicationOAuth: ['work_items:write']
       summary: Remove a relationship between two records
-      description: Restore both endpoints before removing an existing relationship. Applications need an editor grant and must be allowed to read both endpoints and the target selector field, including on a repeated removal.
+      description: |
+        Restore both endpoints before removing an existing relationship.
+        Project editors and authorized applications must be able to read both
+        endpoints and the configured target selector, including on a repeated
+        removal. Applications need an editor grant and active endpoints.
+        Authorized removal is available even when the target's current value no longer matches the selector.
       responses:
         '204':
-          description: The relationship is absent. Repeating this request returns the same result.
+          description: The relationship is absent. Repeated removal returns the same result while authorization is retained.
           headers:
             X-Request-ID: { $ref: '#/components/headers/RequestId' }
         '400': { $ref: '#/components/responses/Error' }
@@ -24338,10 +24345,9 @@ components:
           description: Event type, such as work_item.updated or work_item.linked. Future event types may be added.
         occurredAt: { type: string, format: date-time }
         actor: { $ref: '#/components/schemas/RecordHistoryActor' }
-        revision: { $ref: '#/components/schemas/Revision' }
         data:
           type: object
-          description: Event-specific details, such as the previous and new status or the linked record IDs. Review history hides inaccessible deliverable and issue IDs. It omits all identifiers for a restricted node the caller cannot access.
+          description: Event-specific details, such as the previous and new status or the linked record IDs. Link history includes events for a visible peer only when the caller can read the current relation selector. Review history hides inaccessible deliverable and issue IDs. It omits all identifiers for a restricted node the caller cannot access.
           additionalProperties: true
         changes:
           type: array

@@ -37,7 +37,10 @@ func (s *Store) UploadWorkItemAttachment(ctx context.Context, actor Principal, p
 	}
 	digest := sha256.Sum256(content)
 	result := WorkItemAttachment{ID: uuid.NewString(), FileName: fileName, SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:])}
-	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, _ int64) error {
+	// All uploaders take the existing project write lock before checking
+	// committed usage. A writer that waited for the lock needs a fresh snapshot.
+	options := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	err := s.writeProjectWithTenantGuardOptions(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, false, options, func(tx *sql.Tx, _ int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM project_attachments WHERE tenant_id = $1 AND project_id = $2
 			AND record_id IS NULL AND expires_at <= statement_timestamp()`, actor.TenantID, projectID); err != nil {
 			return err
@@ -47,8 +50,8 @@ func (s *Store) UploadWorkItemAttachment(ctx context.Context, actor Principal, p
 			WHERE tenant_id = $1 AND project_id = $2`, actor.TenantID, projectID).Scan(&used); err != nil {
 			return err
 		}
-		if used+result.SizeBytes > maxProjectAttachmentBytes {
-			return conflict("attachment_quota_exceeded", "项目附件已达到 250 MiB 容量上限")
+		if result.SizeBytes > maxProjectAttachmentBytes-used {
+			return conflict("attachment_quota_exceeded", "项目附件剩余容量不足")
 		}
 		return tx.QueryRowContext(ctx, `INSERT INTO project_attachments
 			(tenant_id, project_id, id, file_name, size_bytes, sha256, content, uploader_member_id, uploader_installation_id, expires_at)
@@ -72,11 +75,13 @@ func (s *Store) DownloadWorkItemAttachment(ctx context.Context, actor Principal,
 		return WorkItemAttachment{}, nil, err
 	}
 	defer tx.Rollback()
-	_, admin, err := projectRecordReadAccess(ctx, tx, actor, projectID)
+	access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item_attachment.download")
 	if err != nil {
 		return WorkItemAttachment{}, nil, err
 	}
-	access := recordAccess{actor: actor, admin: admin}
+	if revision == 0 {
+		return WorkItemAttachment{}, nil, conflict("project_unpublished", "项目尚未发布工作项配置")
+	}
 	var result WorkItemAttachment
 	var digest, content []byte
 	err = tx.QueryRowContext(ctx, `SELECT attachment.id, attachment.file_name, attachment.size_bytes,

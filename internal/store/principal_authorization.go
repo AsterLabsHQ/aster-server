@@ -48,17 +48,22 @@ func recordAuthorizationContext(tx *sql.Tx, actor Principal, projectID, permissi
 }
 
 func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (recordAccess, error) {
-	scope, err := recordAuthorizationContext(tx, actor, projectID, "work_item.read")
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
+	return access, err
+}
+
+func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor Principal, projectID, permissionID string) (recordAccess, int64, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
 	if err != nil {
-		return recordAccess{}, err
+		return recordAccess{}, 0, err
 	}
 	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
 	if scope.Subject().Kind() == authz.Installation {
-		_, err := applicationProjectRevision(ctx, tx, actor, projectID, scope.Permission().InstallationScope, false)
-		return access, err
+		revision, err := applicationProjectRevision(ctx, tx, actor, projectID, scope.Permission().InstallationScope, false)
+		return access, revision, err
 	}
-	_, _, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
+	_, revision, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
 	access.admin = role == "admin"
 	access.projectEditor = role == "editor"
-	return access, err
+	return access, revision, err
 }

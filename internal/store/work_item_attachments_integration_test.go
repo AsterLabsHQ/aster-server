@@ -529,8 +529,12 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					for _, event := range history.Items {
 						if event.Type == "work_item.recovered" {
 							recoveredEvents++
-							if event.Revision != recovered.Revision {
-								t.Fatalf("unexpected recovery event revision: %+v", event)
+							body, err := json.Marshal(event)
+							must(t, err)
+							var projected map[string]json.RawMessage
+							must(t, json.Unmarshal(body, &projected))
+							if _, exists := projected["revision"]; exists {
+								t.Fatalf("history exposed the internal recovery revision: %s", body)
 							}
 						}
 					}

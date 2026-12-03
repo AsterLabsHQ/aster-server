@@ -20,6 +20,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
 | event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
+| follower | list_personal | tenant | member | — | An active member reads their own follows under current project and work item access | active or eligible archived | omitted | — |
+| follower | read | work_item | member | — | Current readable work item and active eligible followers | retained | omitted | — |
 | follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
 | global_search | query | project | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
 | global_search | suggest | project | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
@@ -83,6 +85,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload |
 | work_item | update | project | member, installation | work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
+| work_item_attachment | upload | project | member, installation | work_items:write | Current project write access and the shared 250 MiB project attachment quota | staged for 24 hours | forbidden | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
 | work_item_field | write | work_item | member, installation | work_items:write | Field is readable and field write policy permits this patch | current or flow pinned | forbidden | Pinned field restrictions compose with current restrictions |
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |

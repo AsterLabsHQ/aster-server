@@ -2411,6 +2411,13 @@ CREATE TABLE idempotency_keys (
     response jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     installation_id text,
+    record_id uuid,
+    CONSTRAINT idempotency_keys_record_scope CHECK (
+        CASE WHEN operation = 'create_record_comment'
+            THEN record_id IS NOT NULL AND member_id IS NOT NULL
+            ELSE record_id IS NULL
+        END
+    ),
     CONSTRAINT idempotency_keys_actor_identity CHECK (((member_id IS NULL) <> (installation_id IS NULL))),
     CONSTRAINT idempotency_keys_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
 );
@@ -4806,7 +4813,7 @@ CREATE INDEX event_webhook_due ON event_webhook_deliveries USING btree (COALESCE
 
 CREATE UNIQUE INDEX idempotency_keys_installations ON idempotency_keys USING btree (tenant_id, project_id, installation_id, operation, key) WHERE (installation_id IS NOT NULL);
 
-CREATE UNIQUE INDEX idempotency_keys_members ON idempotency_keys USING btree (tenant_id, project_id, member_id, operation, key) WHERE (member_id IS NOT NULL);
+CREATE UNIQUE INDEX idempotency_keys_members ON idempotency_keys USING btree (tenant_id, project_id, member_id, operation, key, record_id) NULLS NOT DISTINCT WHERE (member_id IS NOT NULL);
 
 CREATE INDEX member_access_tokens_by_member ON member_access_tokens USING btree (tenant_id, member_id, created_at);
 
@@ -5343,6 +5350,9 @@ ALTER TABLE ONLY idempotency_keys
 
 ALTER TABLE ONLY idempotency_keys
     ADD CONSTRAINT idempotency_keys_tenant_id_project_id_fkey FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id);
+
+ALTER TABLE ONLY idempotency_keys
+    ADD CONSTRAINT idempotency_keys_record_fkey FOREIGN KEY (tenant_id, project_id, record_id) REFERENCES records(tenant_id, project_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY member_automation_notifications
     ADD CONSTRAINT member_automation_notificatio_tenant_id_notification_id_re_fkey FOREIGN KEY (tenant_id, notification_id, recipient_member_id, kind) REFERENCES member_notifications(tenant_id, id, recipient_member_id, kind);

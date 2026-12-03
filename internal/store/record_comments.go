@@ -148,7 +148,7 @@ func (s *Store) readRecordComments(ctx context.Context, actor Principal, project
 		return err
 	}
 	defer tx.Rollback()
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "comment.read")
 	if err != nil {
 		return err
 	}

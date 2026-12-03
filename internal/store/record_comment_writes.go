@@ -34,8 +34,8 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 			var hash []byte
 			var commentID string
 			err := tx.QueryRowContext(ctx, `SELECT request_hash,response->>'commentId' FROM idempotency_keys
-				WHERE (tenant_id,project_id,member_id,operation,key)=($1,$2,$3,$4,$5)`,
-				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey).Scan(&hash, &commentID)
+				WHERE (tenant_id,project_id,member_id,operation,key,record_id)=($1,$2,$3,$4,$5,$6::uuid)`,
+				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey, recordID).Scan(&hash, &commentID)
 			if err == nil {
 				if !bytes.Equal(hash, digest[:]) {
 					return conflict("idempotency_conflict", "该幂等键已用于不同的请求")
@@ -74,9 +74,9 @@ func (s *Store) CreateRecordComment(ctx context.Context, actor Principal, projec
 		}
 		if idempotencyKey != "" {
 			_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-				(tenant_id,project_id,member_id,operation,key,request_hash,response)
-				VALUES ($1,$2,$3,$4,$5,$6,jsonb_build_object('commentId',$7::text))`,
-				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey, digest[:], result.ID)
+				(tenant_id,project_id,member_id,operation,key,record_id,request_hash,response)
+				VALUES ($1,$2,$3,$4,$5,$6::uuid,$7,jsonb_build_object('commentId',$8::text))`,
+				actor.TenantID, projectID, actor.MemberID, createRecordCommentOperation, idempotencyKey, recordID, digest[:], result.ID)
 		}
 		return err
 	})
@@ -197,7 +197,11 @@ func (s *Store) writeRecordComment(ctx context.Context, actor Principal, project
 		return invalid("invalid_identifier", "请选择有效的项目与工作项标识")
 	}
 	return s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		scope, err := recordAuthorizationContext(tx, actor, projectID, "comment.write")
+		if err != nil {
+			return err
+		}
+		access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
 		if err != nil {
 			return err
 		}
