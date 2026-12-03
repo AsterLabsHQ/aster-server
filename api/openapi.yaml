@@ -9304,7 +9304,7 @@ paths:
       summary: Read work items contributing to one detail chart bucket
       description: |
         The server reapplies the saved source, chart query, selected measure and the caller's permissions.
-        Pass the bucket keys and all three revisions from the aggregate response. Continue with nextCursor against the same anchor, chart, bucket and measure.
+        Pass the bucket keys and all three revisions from the aggregate response. The anchor work item revision reflects the caller's readable fields. Continue with nextCursor against the same revisions, anchor, chart, bucket and measure.
         Applications require work_items:read and a current project grant. Their rows identify the source project using projectId.
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
       security:
@@ -19996,7 +19996,7 @@ components:
           type: string
           description: A grouping value when grouped, including a normalized decimal for number and percentage or the option label for a choice. Omitted for missing values or ungrouped queries.
         record:
-          $ref: '#/components/schemas/RecordQueryItem'
+          $ref: '#/components/schemas/WorkItemQuerySnapshot'
           description: Visible record summary. Values use panorama column IDs. Open the source project to edit.
     PanoramaViewOperations:
       type: object
@@ -20378,7 +20378,7 @@ components:
         recordTypeId: { $ref: '#/components/schemas/Id' }
         title: { type: string }
         status: { type: string }
-        revision: { type: integer, format: int64, minimum: 1 }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
         scheduleStatus: { type: string, enum: [scheduled, incomplete] }
         plannedStartDate: { type: string, format: date }
         plannedDueDate: { type: string, format: date }
@@ -20618,7 +20618,7 @@ components:
       additionalProperties: false
       required: [viewRevision, buckets]
       properties:
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
         chartRevision:
           $ref: '#/components/schemas/Revision'
           description: Present when running a saved metric chart.
@@ -20695,7 +20695,7 @@ components:
           description: Full ordered bucket keys from the aggregate. Wrap a single key in an array, including a null key for an empty mapped value. Supply an empty array for an ungrouped grand total. Text keys are nonempty and at most 4096 bytes each.
           items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
         measureId: { $ref: '#/components/schemas/Id' }
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
         cursor:
@@ -20728,7 +20728,7 @@ components:
       additionalProperties: false
       required: [items, viewRevision]
       properties:
-        viewRevision: { $ref: '#/components/schemas/Revision' }
+        viewRevision: { $ref: '#/components/schemas/ProjectViewReadRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
@@ -21182,7 +21182,7 @@ components:
       required: [definitionRevision, recordRevision, chartRevision, buckets]
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean
@@ -21202,7 +21202,7 @@ components:
           items: { type: [string, 'null'], minLength: 1, maxLength: 4096 }
         measureId: { $ref: '#/components/schemas/Id' }
         definitionRevision: { $ref: '#/components/schemas/Revision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
         cursor: { type: string, maxLength: 4096 }
@@ -21212,7 +21212,7 @@ components:
       required: [items, definitionRevision, recordRevision, chartRevision]
       properties:
         definitionRevision: { $ref: '#/components/schemas/Revision' }
-        recordRevision: { $ref: '#/components/schemas/Revision' }
+        recordRevision: { $ref: '#/components/schemas/WorkItemRevision' }
         chartRevision: { $ref: '#/components/schemas/Revision' }
         permissionFiltered:
           type: boolean

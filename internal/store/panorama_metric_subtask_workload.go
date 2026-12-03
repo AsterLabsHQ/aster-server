@@ -104,7 +104,7 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 		hasSchedule = `(` + hasSchedule + ` OR ` + panoramaRecordWorkloadOpenStatusSQL + `)`
 	}
 	// Explicitly selected children take precedence over expanded direct subtasks.
-	statement := `SELECT owner.id,r.type_id,kind.name,r.title,r.status,r.revision,r.created_at,r.id,` +
+	statement := `SELECT owner.id,r.type_id,kind.name,r.title,r.status,r.created_at,r.id,` +
 		panoramaTaskWorkloadScheduleSQL + `,` + unscheduled + panoramaRecordWorkloadActionSQL(team) + `
 	FROM records owner
 	JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=(owner.tenant_id,owner.project_id,owner.id)
@@ -128,7 +128,7 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 		item.ProjectID = access.projectID
 		var err error
 		candidate.schedule, err = scanPanoramaRecordWorkloadSchedule(row, &item.ParentRecordID, &item.RecordTypeID, &item.RecordTypeName,
-			&item.RecordTitle, &item.RecordStatus, &item.RecordRevision, &item.RecordCreatedAt)
+			&item.RecordTitle, &item.RecordStatus, &item.RecordCreatedAt)
 		item.RecordID, item.RecordCreatedAt = candidate.schedule.id, item.RecordCreatedAt.UTC()
 		return candidate, err
 	}, statement, query.args...)

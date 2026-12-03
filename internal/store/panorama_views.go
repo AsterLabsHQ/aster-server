@@ -109,13 +109,14 @@ func scanPanoramaView(row scanner) (PanoramaView, error) {
 
 // Query callers receive the authorized raw definition inside their own read snapshot.
 func findPanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, viewID string) (PanoramaView, error) {
-	if actor.IsApplication() {
-		return PanoramaView{}, applicationOperationForbidden()
+	authorization, err := panoramaMemberReadScope(tx, actor)
+	if err != nil {
+		return PanoramaView{}, err
 	}
-	view, err := scanPanoramaView(tx.QueryRowContext(ctx, panoramaViewSelect+" AND v.id = $3",
-		actor.TenantID, actor.MemberID, viewID))
+	view, err := scanPanoramaView(authorization.Transaction().QueryRowContext(ctx, panoramaViewSelect+" AND v.id = $3",
+		authorization.TenantID(), authorization.Subject().MemberID(), viewID))
 	if errors.Is(err, sql.ErrNoRows) {
-		err = missing("panorama_view_not_found", "全景视图不存在或无法访问")
+		err = panoramaViewMissing()
 	}
 	return view, err
 }
@@ -129,7 +130,12 @@ func (s *Store) PanoramaViews(ctx context.Context, actor Principal) ([]PanoramaV
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	views, err := queryRows(ctx, tx, scanPanoramaView, panoramaViewSelect+" ORDER BY v.settings->>'name', v.id", actor.TenantID, actor.MemberID)
+	authorization, err := panoramaMemberReadScope(tx, actor)
+	if err != nil {
+		return nil, err
+	}
+	views, err := queryRows(ctx, authorization.Transaction(), scanPanoramaView, panoramaViewSelect+" ORDER BY v.settings->>'name', v.id",
+		authorization.TenantID(), authorization.Subject().MemberID())
 	if err != nil {
 		return nil, err
 	}
@@ -387,11 +393,15 @@ func lockPanoramaTenant(ctx context.Context, tx *sql.Tx, actor Principal) error 
 }
 
 func panoramaViewSpaceWriteAccess(ctx context.Context, tx *sql.Tx, actor Principal, input PanoramaViewInput, lock bool) error {
-	if input.Visibility == "shared" {
-		_, err := requireSpaceAdmin(ctx, tx, actor, input.SpaceID, lock)
+	authorization, err := panoramaSpaceScope(tx, actor, input.SpaceID, "panorama_view.edit")
+	if err != nil {
 		return err
 	}
-	_, err := spaceAccess(ctx, tx, actor, input.SpaceID, lock)
+	if input.Visibility == "shared" {
+		_, err := requireSpaceAdmin(ctx, authorization.Transaction(), actor, authorization.SpaceID(), lock)
+		return err
+	}
+	_, err = spaceAccess(ctx, authorization.Transaction(), actor, authorization.SpaceID(), lock)
 	return err
 }
 

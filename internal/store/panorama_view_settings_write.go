@@ -62,7 +62,7 @@ func (s *Store) UpdatePanoramaView(ctx context.Context, actor Principal, viewID 
 	if err := lockPanoramaProjectsForWrite(ctx, tx, actor, visibleSources, submitted); err != nil {
 		return PanoramaView{}, err
 	}
-	if _, err := spaceAccess(ctx, tx, actor, before.SpaceID, true); err != nil {
+	if _, err := panoramaSpaceAccess(ctx, tx, actor, before.SpaceID, "panorama_view.edit", true); err != nil {
 		return PanoramaView{}, err
 	}
 	before, err = loadEditablePanoramaView(ctx, tx, actor, viewID)

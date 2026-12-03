@@ -11,22 +11,22 @@ import (
 // Refresh callers use one repeatable-read transaction for the public plan,
 // aggregate rows and evidence. The evidence and aggregate share the same
 // candidate parts, including the chart's global predicate.
-func capturePublicMetricResult(ctx context.Context, tx *sql.Tx, plan panoramaMetricPlan) (ProjectViewMetricResult, metricSnapshotProof, error) {
+func capturePublicMetricResult(ctx context.Context, tx *sql.Tx, plan panoramaMetricPlan) (metricResult[int64], metricSnapshotProof, error) {
 	bound := plan.publicMetricScope
 	if bound == nil || !bound.prepared {
-		return ProjectViewMetricResult{}, metricSnapshotProof{}, metricSnapshotRequiresPublicQuery()
+		return metricResult[int64]{}, metricSnapshotProof{}, metricSnapshotRequiresPublicQuery()
 	}
 	objects, err := plan.loadMetricCandidateObjects(ctx, tx, Principal{TenantID: bound.tenantID})
 	if err != nil {
-		return ProjectViewMetricResult{}, metricSnapshotProof{}, err
+		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
 	proof, err := captureMetricSnapshotProof(ctx, tx, plan, objects)
 	if err != nil {
-		return ProjectViewMetricResult{}, metricSnapshotProof{}, err
+		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
 	result, err := queryMetricCandidateBuckets(ctx, tx, int64(0), plan, objects)
 	if err != nil {
-		return ProjectViewMetricResult{}, metricSnapshotProof{}, err
+		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
 	return result, proof, nil
 }

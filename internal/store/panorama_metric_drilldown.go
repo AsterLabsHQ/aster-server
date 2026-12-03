@@ -12,7 +12,7 @@ import (
 )
 
 type PanoramaMetricDrilldownInput = metricDrilldownInput[PanoramaReadRevision]
-type ProjectViewMetricDrilldownInput = metricDrilldownInput[int64]
+type ProjectViewMetricDrilldownInput = metricDrilldownInput[ProjectViewReadRevision]
 
 type metricDrilldownInput[V metricViewRevision] struct {
 	Query         *PanoramaMetricQueryInput `json:"query,omitempty"`
@@ -32,7 +32,7 @@ type PanoramaMetricDrilldownItem struct {
 }
 
 type PanoramaMetricDrilldownPage = metricDrilldownPage[PanoramaReadRevision]
-type ProjectViewMetricDrilldownPage = metricDrilldownPage[int64]
+type ProjectViewMetricDrilldownPage = metricDrilldownPage[ProjectViewReadRevision]
 
 type metricDrilldownPage[V metricViewRevision] struct {
 	Items              []PanoramaMetricDrilldownItem `json:"items"`
@@ -121,7 +121,11 @@ func normalizePanoramaMetricDrilldown(input *PanoramaMetricDrilldownInput, viewI
 }
 
 func normalizeProjectViewMetricDrilldown(input *ProjectViewMetricDrilldownInput, viewID string, saved bool) error {
-	return normalizeMetricDrilldown(input, viewID, saved, input.ViewRevision > 0)
+	return normalizeMetricDrilldown(input, viewID, saved, ValidProjectViewReadRevision(input.ViewRevision))
+}
+
+func normalizeNumericMetricDrilldown(input *metricDrilldownInput[int64], id string, saved bool) error {
+	return normalizeMetricDrilldown(input, id, saved, input.ViewRevision > 0)
 }
 
 func normalizeMetricDrilldown[V metricViewRevision](input *metricDrilldownInput[V], viewID string, saved, validRevision bool) error {
@@ -199,7 +203,8 @@ type numericMetricDrilldownHost struct {
 	Revision int64
 }
 
-func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal, view numericMetricDrilldownHost, plan panoramaMetricPlan,
+func metricDrilldownSourceState[V metricViewRevision](ctx context.Context, tx *sql.Tx, actor Principal,
+	revision V, sort string, plan panoramaMetricPlan,
 ) (string, TenantWorkCalendar, error) {
 	type sourceRevision struct {
 		ProjectID, TypeID string
@@ -217,7 +222,7 @@ func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal
 		}
 		return strings.Compare(a.TypeID, b.TypeID)
 	})
-	raw, err := json.Marshal([]any{view.Revision, view.Sort, revisions})
+	raw, err := json.Marshal([]any{revision, sort, revisions})
 	if err != nil {
 		return "", TenantWorkCalendar{}, err
 	}
@@ -240,11 +245,11 @@ func metricDrilldownSourceState(ctx context.Context, tx *sql.Tx, actor Principal
 }
 
 func queryNumericMetricDrilldown(ctx context.Context, tx *sql.Tx, actor Principal, view numericMetricDrilldownHost, chartID string,
-	plan panoramaMetricPlan, input ProjectViewMetricDrilldownInput,
-) (ProjectViewMetricDrilldownPage, error) {
-	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, view, plan)
+	plan panoramaMetricPlan, input metricDrilldownInput[int64],
+) (metricDrilldownPage[int64], error) {
+	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, view.Revision, view.Sort, plan)
 	if err != nil {
-		return ProjectViewMetricDrilldownPage{}, err
+		return metricDrilldownPage[int64]{}, err
 	}
 	return queryMetricDrilldown(ctx, tx, actor, view.ID, view.Sort, chartID, state, calendar, plan, input)
 }
@@ -266,7 +271,7 @@ func queryMetricDrilldown[V metricViewRevision](ctx context.Context, tx *sql.Tx,
 		scopeParts = append(scopeParts, "metric_board", actor.AppID, actor.InstallationID, plan.boardScope)
 	} else if plan.detailMetricScope != nil {
 		scopeParts = append(scopeParts, metricChartDetailOwner, actor.AppID, actor.InstallationID,
-			plan.detailMetricScope.ProjectID, plan.detailMetricScope.TypeID, plan.detailMetricScope.RecordRevision)
+			plan.detailMetricScope.ProjectID, plan.detailMetricScope.TypeID)
 	} else if plan.sourceState != "" {
 		scopeParts = append(scopeParts, "project_view", actor.AppID, actor.InstallationID)
 	} else if actor.IsApplication() {
@@ -321,11 +326,15 @@ func queryMetricDrilldown[V metricViewRevision](ctx context.Context, tx *sql.Tx,
 	if err := populatePanoramaQueryStatuses(ctx, tx, actor.TenantID, plan.sources, candidates); err != nil {
 		return metricDrilldownPage[V]{}, err
 	}
+	items, err := projectPanoramaWorkItemSnapshots(ctx, tx, actor, plan.sources, candidates)
+	if err != nil {
+		return metricDrilldownPage[V]{}, err
+	}
 	for i, row := range candidates {
 		source := plan.sources[row.source]
 		item := source.metricDrilldownViewItem()
 		item.TypeName, item.StatusName, item.StatusCategory = source.typeName, row.statusName, row.statusCategory
-		item.Record, item.DisplayValues = row.RecordQueryItem, row.displayValues
+		item.Record, item.DisplayValues = items[i], row.displayValues
 		page.Items[i].PanoramaViewItem = item
 	}
 	return page, nil

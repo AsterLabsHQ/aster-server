@@ -71,7 +71,7 @@ func (s *Store) PanoramaViewRecycleBin(ctx context.Context, actor Principal, spa
 		return PanoramaViewRecycleBinPage{}, err
 	}
 	defer tx.Rollback()
-	space, err := spaceAccess(ctx, tx, actor, spaceID, false)
+	space, err := panoramaSpaceAccess(ctx, tx, actor, spaceID, "panorama_view.read_deleted", false)
 	if err != nil {
 		return PanoramaViewRecycleBinPage{}, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) RestorePanoramaViewFromRecycleBin(ctx context.Context, actor Pri
 	if err := lockPanoramaTenant(ctx, tx, actor); err != nil {
 		return PanoramaView{}, err
 	}
-	space, err := spaceAccess(ctx, tx, actor, spaceID, true)
+	space, err := panoramaSpaceAccess(ctx, tx, actor, spaceID, "panorama_view.restore", true)
 	if err != nil {
 		return PanoramaView{}, err
 	}

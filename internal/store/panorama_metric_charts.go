@@ -136,16 +136,20 @@ func findPanoramaMetricReadView(ctx context.Context, tx *sql.Tx, actor Principal
 	if !actor.IsApplication() {
 		return findPanoramaView(ctx, tx, actor, viewID)
 	}
-	if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+	authorization, err := metricTenantLookup(tx, actor, "metric_chart.read_panorama_host")
+	if err != nil {
 		return PanoramaView{}, err
 	}
-	view, err := scanPanoramaView(tx.QueryRowContext(ctx, `SELECT `+panoramaViewRowColumns+`,
+	if err := appInstallationAccess(ctx, authorization.Transaction(), actor, authorization.Permission().InstallationScope, false); err != nil {
+		return PanoramaView{}, err
+	}
+	view, err := scanPanoramaView(authorization.Transaction().QueryRowContext(ctx, `SELECT `+panoramaViewRowColumns+`,
 		v.access_mode,false,false,false,false FROM panorama_views v
 		JOIN active_spaces s ON (s.tenant_id,s.id)=(v.tenant_id,v.space_id)
 		WHERE (v.tenant_id,v.id)=($1,$2) AND `+applicationPanoramaMetricVisibilitySQL,
-		actor.TenantID, viewID))
+		authorization.TenantID(), viewID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return PanoramaView{}, missing("panorama_view_not_found", "全景视图不存在或无法访问")
+		return PanoramaView{}, panoramaViewMissing()
 	}
 	if err != nil {
 		return PanoramaView{}, err
@@ -264,7 +268,7 @@ func lockPanoramaMetricChartView(ctx context.Context, tx *sql.Tx, actor Principa
 			return PanoramaView{}, err
 		}
 	}
-	if _, err := spaceAccess(ctx, tx, actor, before.SpaceID, true); err != nil {
+	if _, err := panoramaSpaceAccess(ctx, tx, actor, before.SpaceID, "panorama_view.edit", true); err != nil {
 		return PanoramaView{}, err
 	}
 	view, err := findPanoramaView(ctx, tx, actor, viewID)

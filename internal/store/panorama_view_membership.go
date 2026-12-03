@@ -108,7 +108,7 @@ func (s *Store) UpdatePanoramaViewMembership(ctx context.Context, actor Principa
 	if err != nil {
 		return PanoramaView{}, err
 	}
-	if _, err := spaceAccess(ctx, tx, actor, view.SpaceID, true); err != nil {
+	if _, err := panoramaSpaceAccess(ctx, tx, actor, view.SpaceID, "panorama_view.edit", true); err != nil {
 		return PanoramaView{}, err
 	}
 	view, err = panoramaViewForMembership(ctx, tx, actor, viewID)

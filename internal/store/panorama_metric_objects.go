@@ -32,7 +32,6 @@ type panoramaMetricObjectRow struct {
 	RecordTypeName                    string    `json:"record_type_name"`
 	RecordTitle                       string    `json:"record_title"`
 	RecordStatus                      string    `json:"record_status"`
-	RecordRevision                    int64     `json:"record_revision"`
 	RecordCreatedAt                   time.Time `json:"record_created_at"`
 	actualTimeEligible                bool
 	personalPlanScope                 string
@@ -151,12 +150,12 @@ func queryPanoramaMetricObjectParents(ctx context.Context, tx *sql.Tx, source pa
 	if err := source.addRecordCriteria(ctx, query, RecordQueryInput{Search: search}); err != nil {
 		return nil, err
 	}
-	statement := `SELECT r.id, r.title, r.status, r.revision, r.created_at FROM records r WHERE ` +
+	statement := `SELECT r.id, r.title, r.status, r.created_at FROM records r WHERE ` +
 		strings.Join(query.predicates, " AND ") + " LIMIT " + query.bind(remaining+1)
 	return queryRows(ctx, tx, func(row scanner) (panoramaMetricObjectRow, error) {
 		parent := panoramaMetricObjectRow{ProjectID: source.source.ProjectID, SourceIndex: sourceIndex,
 			RecordTypeID: source.source.TypeID, RecordTypeName: source.typeName}
-		err := row.Scan(&parent.RecordID, &parent.RecordTitle, &parent.RecordStatus, &parent.RecordRevision, &parent.RecordCreatedAt)
+		err := row.Scan(&parent.RecordID, &parent.RecordTitle, &parent.RecordStatus, &parent.RecordCreatedAt)
 		parent.ParentRecordID, parent.RecordCreatedAt = parent.RecordID, parent.RecordCreatedAt.UTC()
 		return parent, err
 	}, statement, query.args...)
@@ -229,7 +228,7 @@ func queryPanoramaMetricSubtasks(ctx context.Context, tx *sql.Tx, actor Principa
 	}
 	// Direct ownership and the current child ACL are independent of any node binding.
 	statement := `SELECT child.id, parent.id, child.type_id, COALESCE(kind.name,''), child.title, child.status,
-		child.revision, child.created_at, child.estimate_minutes,
+		child.created_at, child.estimate_minutes,
 		COALESCE(to_char(child.planned_start_date, 'YYYY-MM-DD'), ''), COALESCE(to_char(child.planned_due_date, 'YYYY-MM-DD'), '')
 		FROM unnest($3::uuid[]) AS picked(id)
 		JOIN records parent ON (parent.tenant_id,parent.project_id,parent.id)=($1,$2,picked.id)
@@ -240,7 +239,7 @@ func queryPanoramaMetricSubtasks(ctx context.Context, tx *sql.Tx, actor Principa
 	return queryRows(ctx, tx, func(row scanner) (panoramaMetricObjectRow, error) {
 		task := panoramaMetricObjectRow{ProjectID: source.source.ProjectID, SourceIndex: sourceIndex, actualTimeEligible: true}
 		err := row.Scan(&task.RecordID, &task.ParentRecordID, &task.RecordTypeID, &task.RecordTypeName, &task.Name, &task.Status,
-			&task.RecordRevision, &task.RecordCreatedAt, &task.EstimateMinutes, &task.PlannedStartDate, &task.PlannedDueDate)
+			&task.RecordCreatedAt, &task.EstimateMinutes, &task.PlannedStartDate, &task.PlannedDueDate)
 		task.RecordTitle, task.RecordStatus, task.RecordCreatedAt = task.Name, task.Status, task.RecordCreatedAt.UTC()
 		return task, err
 	}, statement, query.args...)

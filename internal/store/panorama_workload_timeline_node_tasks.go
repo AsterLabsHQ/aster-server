@@ -49,6 +49,9 @@ func loadPanoramaWorkloadTimelineNodeTasks(ctx context.Context, sources []panora
 		}
 		children = append(children, rows...)
 	}
+	if err := projectPanoramaTimelineNodeTaskRevisions(ctx, items, access, children); err != nil {
+		return err
+	}
 	if err := allocatePanoramaTimelineNodeTasks(ctx, calendar, children, input.DateRange); err != nil {
 		return err
 	}
@@ -60,6 +63,39 @@ func loadPanoramaWorkloadTimelineNodeTasks(ctx context.Context, sources []panora
 		slices.SortFunc(items[i].NodeTasks, func(a, b PanoramaWorkloadTimelineNodeTask) int {
 			return cmp.Compare(a.RecordID, b.RecordID)
 		})
+	}
+	return nil
+}
+
+func projectPanoramaTimelineNodeTaskRevisions(ctx context.Context, items []panoramaWorkloadTimelineItem,
+	accessByProject map[string]recordAccess, rows []panoramaTimelineNodeTaskRow,
+) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	scope := accessByProject[items[rows[0].itemIndex].ProjectID]
+	seen := make(map[workItemRevisionKey]bool, len(rows))
+	targets := make([]workItemRevisionTarget, 0, len(rows))
+	for _, row := range rows {
+		item := items[row.itemIndex]
+		key := workItemRevisionKey{projectID: item.ProjectID, recordID: row.task.RecordID}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		targets = append(targets, workItemRevisionTarget{workItemRevisionKey: key, admin: accessByProject[item.ProjectID].admin})
+	}
+	revisions, err := loadWorkItemRevisionScope(ctx, scope.tx, scope.actor, targets, recordLifecycleActive)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		row := &rows[i]
+		key := workItemRevisionKey{projectID: items[row.itemIndex].ProjectID, recordID: row.task.RecordID}
+		row.task.Revision = revisions[key]
+		if row.task.Revision == "" {
+			return invisibleRecord()
+		}
 	}
 	return nil
 }
@@ -76,7 +112,7 @@ func queryPanoramaTimelineNodeTasks(ctx context.Context, access recordAccess, it
 		var result panoramaTimelineNodeTaskRow
 		var ordinal, assigneePosition, assigneeCount int
 		task := &result.task
-		if err := row.Scan(&ordinal, &task.RecordID, &task.RecordTypeID, &task.Title, &task.Status, &task.Revision,
+		if err := row.Scan(&ordinal, &task.RecordID, &task.RecordTypeID, &task.Title, &task.Status,
 			&task.PlannedStartDate, &task.PlannedDueDate, &task.TaskEstimatedMinutes, &assigneePosition, &assigneeCount); err != nil {
 			return result, err
 		}
@@ -91,7 +127,7 @@ func queryPanoramaTimelineNodeTasks(ctx context.Context, access recordAccess, it
 	), selected_nodes AS (
 		SELECT DISTINCT parent_id,node_id FROM picks
 	)
-	SELECT picked.item_number,task.id,task.type_id,task.title,task.status,task.revision,
+	SELECT picked.item_number,task.id,task.type_id,task.title,task.status,
 		COALESCE(to_char(task.planned_start_date,'YYYY-MM-DD'),''),COALESCE(to_char(task.planned_due_date,'YYYY-MM-DD'),''),
 		task.estimate_minutes,assignee.position,assignee.total
 	FROM selected_nodes selected

@@ -120,12 +120,13 @@ func (filters MetricBoardFilters) addRecordCriteria(source PanoramaViewSource, q
 }
 
 type metricBoardResolvedSource struct {
-	spaceID            string
-	viewRevision       int64
-	panoramaState      PanoramaReadRevision
-	sources            []panoramaQuerySource
-	kinds              map[string]string
-	permissionFiltered bool
+	projectViewCriteriaAudience string
+	spaceID                     string
+	projectViewRevision         ProjectViewReadRevision
+	panoramaState               PanoramaReadRevision
+	sources                     []panoramaQuerySource
+	kinds                       map[string]string
+	permissionFiltered          bool
 }
 
 type metricBoardDrilldownScope struct {
@@ -157,9 +158,10 @@ func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, actor Principa
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
+	plan.projectViewCriteriaAudience = resolved.projectViewCriteriaAudience
 	plan.boardScope = &metricBoardDrilldownScope{SpaceID: board.SpaceID, ProjectID: board.ProjectID, Filters: filters}
 	plan.permissionFiltered = resolved.permissionFiltered || actor.IsApplication()
-	state := []any{source.Kind, source.ProjectID, source.ViewID, resolved.viewRevision, resolved.panoramaState}
+	state := []any{source.Kind, source.ProjectID, source.ViewID, resolved.projectViewRevision, resolved.panoramaState}
 	plan.boardPanoramaSource = resolved.panoramaState != ""
 	for i := range plan.sources {
 		item := &plan.sources[i]
@@ -226,14 +228,18 @@ func resolveMetricBoardProjectSource(ctx context.Context, tx *sql.Tx, actor Prin
 	if err != nil {
 		return metricBoardResolvedSource{}, err
 	}
+	viewRevision, err := projectViewReadRevision(ctx, access, view)
+	if err != nil {
+		return metricBoardResolvedSource{}, err
+	}
 	if view.ID != "" {
 		view.FormulaSort = nil
 		for i := range sources {
 			sources[i].projectViewCriteria = &projectViewMetricCriteria{view: view}
 		}
 	}
-	return metricBoardResolvedSource{spaceID: project.SpaceID, viewRevision: view.Revision, sources: sources, kinds: kinds,
-		permissionFiltered: !admin}, nil
+	return metricBoardResolvedSource{spaceID: project.SpaceID, projectViewRevision: viewRevision, sources: sources, kinds: kinds,
+		projectViewCriteriaAudience: view.CriteriaAudience, permissionFiltered: !admin}, nil
 }
 
 func resolveMetricBoardCrossProjectSource(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard,

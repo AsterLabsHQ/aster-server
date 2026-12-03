@@ -100,12 +100,24 @@ func drilldownMetricObjects[V metricViewRevision](plan panoramaMetricPlan, ctx c
 			return metricDrilldownPage[V]{}, err
 		}
 	}
-	for _, match := range matches {
+	targets := make([]workItemRevisionTarget, len(matches))
+	for i, match := range matches {
 		object, exists := byKey[match.key]
 		if !exists {
 			return metricDrilldownPage[V]{}, errors.New("unknown authorized panorama metric object")
 		}
-		item := plan.projectDrilldownObject(object)
+		targets[i] = plan.sources[object.SourceIndex].workItemRevisionTarget(object.RecordID)
+	}
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	if err != nil {
+		return metricDrilldownPage[V]{}, err
+	}
+	for i, match := range matches {
+		revision := revisions[targets[i].workItemRevisionKey]
+		if revision == "" {
+			return metricDrilldownPage[V]{}, invisibleRecord()
+		}
+		item := plan.projectDrilldownObject(byKey[match.key], revision)
 		if err := item.setContribution(match.contributions, formula); err != nil {
 			return metricDrilldownPage[V]{}, err
 		}
@@ -183,7 +195,7 @@ func panoramaMetricWorkloadAnchorSchedules(schedules []Schedule) []Schedule {
 	return known
 }
 
-func (plan panoramaMetricPlan) projectDrilldownObject(object panoramaMetricObjectRow) PanoramaMetricDrilldownItem {
+func (plan panoramaMetricPlan) projectDrilldownObject(object panoramaMetricObjectRow, revision WorkItemRevision) PanoramaMetricDrilldownItem {
 	source := plan.sources[object.SourceIndex]
 	id := object.NodeID
 	if plan.input.Object == panoramaMetricObjectSubtask || plan.input.Object == panoramaMetricObjectSubtaskContributor || panoramaMetricIsWorkItemWorkload(plan.input.Object) {
@@ -191,9 +203,10 @@ func (plan panoramaMetricPlan) projectDrilldownObject(object panoramaMetricObjec
 	}
 	item := source.metricDrilldownViewItem()
 	item.TypeName = object.RecordTypeName
-	item.Record = RecordQueryItem{ID: object.RecordID, TypeID: object.RecordTypeID, Title: object.RecordTitle,
-		Status: object.RecordStatus, Revision: object.RecordRevision, CreatedAt: object.RecordCreatedAt,
-		Values: map[string]json.RawMessage{}, AssigneeIDs: []string{}}
+	item.Record = WorkItemQuerySnapshot{Revision: revision,
+		RecordQueryItem: RecordQueryItem{ID: object.RecordID, TypeID: object.RecordTypeID, Title: object.RecordTitle,
+			Status: object.RecordStatus, CreatedAt: object.RecordCreatedAt,
+			Values: map[string]json.RawMessage{}, AssigneeIDs: []string{}}}
 	return PanoramaMetricDrilldownItem{
 		PanoramaViewItem: item,
 		Object: &PanoramaMetricObjectItem{Kind: plan.input.Object, ID: id, ParentRecordID: object.ParentRecordID,

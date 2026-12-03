@@ -75,7 +75,7 @@ func metricSnapshotRecordVisibilitySQL(record string) string {
 func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoramaMetricPlan) (panoramaMetricPlan, error) {
 	bound := authorized.publicMetricScope
 	input := authorized.input
-	if bound == nil || bound.tenantID == "" ||
+	if bound == nil || bound.tenantID == "" || authorized.projectViewCriteriaAudience == projectViewCriteriaAdmins ||
 		(input.Object != "" && input.Object != panoramaMetricObjectNode && input.Object != panoramaMetricObjectSubtask) ||
 		len(input.TeamIDs) != 0 || input.ActualDateRange != nil ||
 		(input.Object != "" && slices.Contains(authorized.columnIDs, panoramaMetricActualMinutes)) {

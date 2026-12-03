@@ -15,6 +15,8 @@ import (
 const testDetailChartRecordID = "019951e3-2c18-7000-8000-000000000041"
 const testRecordDetailChartsPath = "/open/v1/projects/delivery/records/" + testDetailChartRecordID + "/charts"
 const testDetailChartDraftFields = `"key":"delivery-total","name":"Delivery total","query":` + testPanoramaCountQuery + `,"display":{"type":"table"}`
+const testDetailChartRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const staleDetailChartRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type recordDetailChartsHTTPStore struct {
 	panoramaMetricsHTTPStore
@@ -41,7 +43,7 @@ func (s *recordDetailChartsHTTPStore) RecordDetailMetricCharts(_ context.Context
 
 func (s *recordDetailChartsHTTPStore) QueryRecordDetailMetricChart(_ context.Context, actor store.Principal, projectID, recordID, chartID string) (store.RecordDetailMetricChartResult, error) {
 	s.captureDetailChart(actor, projectID, recordID, chartID)
-	return store.RecordDetailMetricChartResult{DefinitionRevision: 7, RecordRevision: 4, ChartRevision: 2, PermissionFiltered: true,
+	return store.RecordDetailMetricChartResult{DefinitionRevision: 7, RecordRevision: testDetailChartRevision, ChartRevision: 2, PermissionFiltered: true,
 		Buckets: samplePanoramaMetricResult().Buckets}, nil
 }
 
@@ -50,7 +52,7 @@ func (s *recordDetailChartsHTTPStore) DrilldownRecordDetailMetricChart(_ context
 ) (store.RecordDetailMetricChartDrilldownPage, error) {
 	s.captureDetailChart(actor, projectID, recordID, chartID)
 	s.drilldown = input
-	if input.RecordRevision != 4 {
+	if input.RecordRevision != testDetailChartRevision {
 		return store.RecordDetailMetricChartDrilldownPage{}, &store.Error{Status: http.StatusConflict, Code: "stale_revision"}
 	}
 	return store.RecordDetailMetricChartDrilldownPage{DefinitionRevision: input.DefinitionRevision, RecordRevision: input.RecordRevision,
@@ -63,6 +65,7 @@ func TestRecordDetailMetricChartTransport(t *testing.T) {
 	const query = testRecordDetailChartsPath + "/" + testMetricChartID + ":query"
 	const drilldown = testRecordDetailChartsPath + "/" + testMetricChartID + ":drilldown"
 	const input = `{"keys":[],"measureId":"count","definitionRevision":7,"chartRevision":2`
+	const recordRevision = `"recordRevision":"` + testDetailChartRevision + `"`
 	send := func(method, path, body, token string, status int) string {
 		t.Helper()
 		return sendPanoramaMetricRequest(t, server, method, path, body, token, status).Body.String()
@@ -72,11 +75,12 @@ func TestRecordDetailMetricChartTransport(t *testing.T) {
 		{query, `{"filter":{"fieldId":"priority","operator":"is_set"}}`},
 		{query + "?search=override", ""},
 		{drilldown, input + `}`},
-		{drilldown, input + `,"recordRevision":0}`},
-		{drilldown, input + `,"recordRevision":4,"RecordRevision":5}`},
-		{drilldown, input + `,"recordRevision":4,"viewRevision":7}`},
-		{drilldown, input + `,"recordRevision":4,"query":` + testPanoramaCountQuery + `}`},
-		{drilldown, `{"keys":[],"measureId":"count","recordRevision":4,"chartRevision":2}`},
+		{drilldown, input + `,"recordRevision":4}`},
+		{drilldown, input + `,"recordRevision":"4"}`},
+		{drilldown, input + `,` + recordRevision + `,"RecordRevision":"` + staleDetailChartRevision + `"}`},
+		{drilldown, input + `,` + recordRevision + `,"viewRevision":7}`},
+		{drilldown, input + `,` + recordRevision + `,"query":` + testPanoramaCountQuery + `}`},
+		{drilldown, `{"keys":[],"measureId":"count",` + recordRevision + `,"chartRevision":2}`},
 	} {
 		send(http.MethodPost, test.path, test.body, testToken, http.StatusBadRequest)
 	}
@@ -94,10 +98,10 @@ func TestRecordDetailMetricChartTransport(t *testing.T) {
 	for _, path := range []string{query, drilldown} {
 		body := ""
 		if path == drilldown {
-			body = input + `,"recordRevision":4,"limit":2,"cursor":"anchor"}`
+			body = input + `,` + recordRevision + `,"limit":2,"cursor":"anchor"}`
 		}
 		result := send(http.MethodPost, path, body, oauthTestAccessToken, http.StatusOK)
-		for _, fragment := range []string{`"definitionRevision":7`, `"recordRevision":4`, `"chartRevision":2`, `"permissionFiltered":true`} {
+		for _, fragment := range []string{`"definitionRevision":7`, recordRevision, `"chartRevision":2`, `"permissionFiltered":true`} {
 			if !strings.Contains(result, fragment) {
 				t.Fatalf("detail chart result lost %s: %s", fragment, result)
 			}
@@ -107,11 +111,11 @@ func TestRecordDetailMetricChartTransport(t *testing.T) {
 			t.Fatalf("detail chart result used the wrong anchor, chart, or caller: %s", result)
 		}
 	}
-	if data.drilldown.Keys == nil || data.drilldown.RecordRevision != 4 || data.drilldown.DefinitionRevision != 7 ||
+	if data.drilldown.Keys == nil || data.drilldown.RecordRevision != testDetailChartRevision || data.drilldown.DefinitionRevision != 7 ||
 		data.drilldown.ChartRevision != 2 || data.drilldown.Limit != 2 || data.drilldown.Cursor != "anchor" {
 		t.Fatalf("detail chart drilldown lost its exact request: %+v", data.drilldown)
 	}
-	stale := send(http.MethodPost, drilldown, input+`,"recordRevision":3}`, testToken, http.StatusConflict)
+	stale := send(http.MethodPost, drilldown, input+`,"recordRevision":"`+staleDetailChartRevision+`"}`, testToken, http.StatusConflict)
 	if !strings.Contains(stale, `"stale_revision"`) {
 		t.Fatalf("stale detail anchor did not return its domain conflict: %s", stale)
 	}
@@ -215,6 +219,13 @@ func TestRecordDetailMetricChartOpenAPI(t *testing.T) {
 			if !slices.Contains(schema.Required, revision) {
 				t.Errorf("%s is missing required %s", name, revision)
 			}
+		}
+		property := schema.Properties["recordRevision"]
+		var revision struct {
+			Ref string `yaml:"$ref"`
+		}
+		if err := property.Decode(&revision); err != nil || revision.Ref != "#/components/schemas/WorkItemRevision" {
+			t.Errorf("%s must use the scoped work item revision: %q, %v", name, revision.Ref, err)
 		}
 		if _, ok := schema.Properties["viewRevision"]; ok {
 			t.Errorf("%s includes a view revision", name)

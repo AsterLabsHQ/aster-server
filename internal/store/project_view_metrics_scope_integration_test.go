@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"ones.local/backend/internal/store"
@@ -212,7 +213,7 @@ func TestProjectViewMetricsCombineOwnerFiltersAndReaderScopeOnPostgres(t *testin
 		_, err = repo.QueryProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID)
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 		_, err = repo.DrilldownProjectViewMetricChart(ctx, app, project.ID, view.ID, saved.ID, store.ProjectViewMetricDrilldownInput{
-			ViewRevision: view.Revision, ChartRevision: saved.Revision, Keys: []*string{}, MeasureID: test.measure.ID,
+			ViewRevision: store.ProjectViewReadRevision(strings.Repeat("7", 64)), ChartRevision: saved.Revision, Keys: []*string{}, MeasureID: test.measure.ID,
 		})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	}

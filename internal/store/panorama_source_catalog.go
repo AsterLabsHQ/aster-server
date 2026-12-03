@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+
+	"ones.local/backend/internal/authz"
 )
 
 type panoramaSourceCatalogEntry struct {
@@ -23,31 +25,42 @@ func loadPanoramaSourceCatalog(ctx context.Context, tx *sql.Tx, actor Principal,
 	if actor.IsApplication() {
 		return nil, applicationOperationForbidden()
 	}
-	return loadPanoramaSourceCatalogForPrincipal(ctx, tx, actor, sources, includeProject)
+	return loadAuthorizedPanoramaSourceCatalog(ctx, tx, actor, "panorama_view.read", sources, includeProject)
 }
 
 func loadPanoramaSourceCatalogForPrincipal(ctx context.Context, tx *sql.Tx, actor Principal, sources []PanoramaViewSource,
 	includeProject bool,
 ) ([]panoramaSourceCatalogEntry, error) {
+	return loadAuthorizedPanoramaSourceCatalog(ctx, tx, actor, "metric_chart.read_sources", sources, includeProject)
+}
+
+func loadAuthorizedPanoramaSourceCatalog(ctx context.Context, tx *sql.Tx, actor Principal, permissionID string,
+	sources []PanoramaViewSource, includeProject bool,
+) ([]panoramaSourceCatalogEntry, error) {
 	if len(sources) == 0 {
 		return nil, nil
+	}
+	authorization, err := metricTenantLookup(tx, actor, permissionID)
+	if err != nil {
+		return nil, err
 	}
 	projectIDs, typeIDs := make([]string, 0, len(sources)), make([]string, 0, len(sources))
 	for _, source := range sources {
 		projectIDs, typeIDs = append(projectIDs, source.ProjectID), append(typeIDs, source.TypeID)
 	}
-	args := []any{actor.TenantID, actor.MemberID, projectIDs, typeIDs, includeProject}
+	args := []any{authorization.TenantID(), authorization.Subject().MemberID(), projectIDs, typeIDs, includeProject}
 	role, grant, visibility := "grant_row.role", `
 		JOIN project_members grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.member_id)=(p.tenant_id,p.id,$2)`,
 		tenantMemberActiveSQL+` AND (grant_row.role='admin' OR cardinality(t.read_group_ids)=0 OR `+
 			activePermissionGroupSQL("t.tenant_id", "t.project_id", "$2", "t.read_group_ids")+`)`
-	if actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+	if authorization.Subject().Kind() == authz.Installation {
+		installationScope := authorization.Permission().InstallationScope
+		if err := appInstallationAccess(ctx, authorization.Transaction(), actor, installationScope, false); err != nil {
 			return nil, err
 		}
 		if read := metricDigestChartReadFrom(ctx); read != nil {
 			for _, projectID := range projectIDs {
-				if err := read.requireProject(tx, actor, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
+				if err := read.requireProject(authorization.Transaction(), actor, projectID, installationScope, false); err != nil {
 					return nil, err
 				}
 			}
@@ -55,10 +68,10 @@ func loadPanoramaSourceCatalogForPrincipal(ctx context.Context, tx *sql.Tx, acto
 		role, grant, visibility = `'application'::text`, `
 			JOIN application_project_grants grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.installation_id)=
 			(p.tenant_id,p.id,$6)`, `cardinality(t.read_group_ids)=0`
-		args = append(args, actor.InstallationID)
+		args = append(args, authorization.Subject().InstallationID())
 	}
 	accessByProject := make(map[string]recordAccess)
-	entries, err := queryRows(ctx, tx, func(row scanner) (panoramaSourceCatalogEntry, error) {
+	entries, err := queryRows(ctx, authorization.Transaction(), func(row scanner) (panoramaSourceCatalogEntry, error) {
 		var entry panoramaSourceCatalogEntry
 		var project projectRow
 		var position int
@@ -70,7 +83,7 @@ func loadPanoramaSourceCatalogForPrincipal(ctx context.Context, tx *sql.Tx, acto
 		entry.source, entry.kind, entry.project = sources[position-1], kind, project.value()
 		access, found := accessByProject[entry.project.ID]
 		if !found {
-			access = newRecordAccess(tx, actor, entry.project.ID)
+			access = newRecordAccess(authorization.Transaction(), actor, entry.project.ID)
 			access.admin, access.projectEditor = role == "admin", role == "editor"
 			accessByProject[entry.project.ID] = access
 		}

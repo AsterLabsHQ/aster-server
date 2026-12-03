@@ -56,11 +56,11 @@ type PanoramaMetricMeasure struct {
 }
 
 type metricViewRevision interface {
-	int64 | PanoramaReadRevision
+	int64 | PanoramaReadRevision | ProjectViewReadRevision
 }
 
 type PanoramaMetricResult = metricResult[PanoramaReadRevision]
-type ProjectViewMetricResult = metricResult[int64]
+type ProjectViewMetricResult = metricResult[ProjectViewReadRevision]
 
 type metricResult[V metricViewRevision] struct {
 	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
@@ -355,22 +355,23 @@ func panoramaMetricFilter(filter *RecordQueryFilter, columns map[string]panorama
 }
 
 type panoramaMetricPlan struct {
-	input                  PanoramaMetricQueryInput
-	sources                []panoramaQuerySource
-	columnIDs              []string
-	columns                map[string]panoramaOperationColumn
-	baseMeasures           []PanoramaMetricMeasure
-	formulas               []panoramaMetricFormulaStep
-	teamMembers            panoramaWorkloadTeamScope
-	teamRosterFingerprint  string
-	panoramaReadSources    []panoramaRecordReadSource
-	panoramaDisplaySources []panoramaQuerySource
-	permissionFiltered     bool
-	sourceState            string
-	boardScope             *metricBoardDrilldownScope
-	boardPanoramaSource    bool
-	detailMetricScope      *recordDetailMetricScope
-	publicMetricScope      *metricSnapshotPlanScope
+	projectViewCriteriaAudience string
+	input                       PanoramaMetricQueryInput
+	sources                     []panoramaQuerySource
+	columnIDs                   []string
+	columns                     map[string]panoramaOperationColumn
+	baseMeasures                []PanoramaMetricMeasure
+	formulas                    []panoramaMetricFormulaStep
+	teamMembers                 panoramaWorkloadTeamScope
+	teamRosterFingerprint       string
+	panoramaReadSources         []panoramaRecordReadSource
+	panoramaDisplaySources      []panoramaQuerySource
+	permissionFiltered          bool
+	sourceState                 string
+	boardScope                  *metricBoardDrilldownScope
+	boardPanoramaSource         bool
+	detailMetricScope           *recordDetailMetricScope
+	publicMetricScope           *metricSnapshotPlanScope
 }
 
 type panoramaMetricViewFilter struct {

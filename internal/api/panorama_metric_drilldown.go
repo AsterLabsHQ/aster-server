@@ -48,7 +48,10 @@ func readPanoramaMetricDrilldown(ctx kratoshttp.Context, saved bool) (store.Pano
 
 func readProjectViewMetricDrilldown(ctx kratoshttp.Context) (store.ProjectViewMetricDrilldownInput, bool) {
 	return readMetricDrilldown[store.ProjectViewMetricDrilldownInput](ctx, func(raw []byte) error {
-		return validateMetricDrilldownJSON(raw, "viewRevision", true)
+		return validateMetricDrilldownPayload(raw, "viewRevision", true, func(value json.RawMessage) bool {
+			var revision store.ProjectViewReadRevision
+			return json.Unmarshal(value, &revision) == nil && store.ValidProjectViewReadRevision(revision)
+		})
 	})
 }
 

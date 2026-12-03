@@ -54,12 +54,12 @@ func validateRecordDetailMetricDrilldownJSON(raw []byte) error {
 		return err
 	}
 	var input struct {
-		RecordRevision int64 `json:"recordRevision"`
+		RecordRevision store.WorkItemRevision `json:"recordRevision"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return err
 	}
-	if input.RecordRevision < 1 {
+	if !input.RecordRevision.Valid() {
 		return errors.New("supply the work item revision returned by the detail chart query")
 	}
 	return nil

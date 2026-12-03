@@ -11,7 +11,7 @@ import (
 type RecordDetailMetricChartResult struct {
 	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
 	DefinitionRevision int64                       `json:"definitionRevision"`
-	RecordRevision     int64                       `json:"recordRevision"`
+	RecordRevision     WorkItemRevision            `json:"recordRevision"`
 	ChartRevision      int64                       `json:"chartRevision"`
 	Buckets            []PanoramaMetricBucket      `json:"buckets"`
 	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`
@@ -19,19 +19,19 @@ type RecordDetailMetricChartResult struct {
 }
 
 type RecordDetailMetricChartDrilldownInput struct {
-	Keys               []*string `json:"keys"`
-	MeasureID          string    `json:"measureId"`
-	DefinitionRevision int64     `json:"definitionRevision"`
-	RecordRevision     int64     `json:"recordRevision"`
-	ChartRevision      int64     `json:"chartRevision"`
-	Limit              int       `json:"limit,omitempty"`
-	Cursor             string    `json:"cursor,omitempty"`
+	Keys               []*string        `json:"keys"`
+	MeasureID          string           `json:"measureId"`
+	DefinitionRevision int64            `json:"definitionRevision"`
+	RecordRevision     WorkItemRevision `json:"recordRevision"`
+	ChartRevision      int64            `json:"chartRevision"`
+	Limit              int              `json:"limit,omitempty"`
+	Cursor             string           `json:"cursor,omitempty"`
 }
 
 type RecordDetailMetricChartDrilldownPage struct {
 	Items              []PanoramaMetricDrilldownItem `json:"items"`
 	DefinitionRevision int64                         `json:"definitionRevision"`
-	RecordRevision     int64                         `json:"recordRevision"`
+	RecordRevision     WorkItemRevision              `json:"recordRevision"`
 	ChartRevision      int64                         `json:"chartRevision"`
 	NextCursor         string                        `json:"nextCursor,omitempty"`
 	PermissionFiltered bool                          `json:"permissionFiltered,omitempty"`
@@ -50,7 +50,6 @@ type recordDetailMetricContext struct {
 
 type recordDetailMetricScope struct {
 	ProjectID, RecordID, TypeID string
-	RecordRevision              int64
 	Source                      ProjectDetailMetricSource
 	FlowRevision, WorkflowEpoch int64
 }
@@ -113,13 +112,17 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 }
 
 func (detail recordDetailMetricContext) evaluateChart(ctx context.Context, chartID string, chart ProjectDetailMetricChart) (RecordDetailMetricChartResult, error) {
+	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, recordLifecycleActive)
+	if err != nil {
+		return RecordDetailMetricChartResult{}, err
+	}
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, detail.access.tx, detail.access.actor,
 			MetricChartRef{Kind: metricChartDetailOwner, ProjectID: detail.project.ID, RecordID: detail.record.ID, ChartID: chartID})
 		if err != nil {
 			return RecordDetailMetricChartResult{}, err
 		}
-		return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
+		return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: revision,
 			ChartRevision: detail.definitionRevision, Buckets: snapshot.Result.Buckets, Pivot: snapshot.Result.Pivot,
 			Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, nil
 	}
@@ -134,19 +137,19 @@ func (detail recordDetailMetricContext) evaluateChart(ctx context.Context, chart
 	if err := applyMetricChartDisplay(display, &metric); err != nil {
 		return RecordDetailMetricChartResult{}, recordDetailMetricChartQueryError(err)
 	}
-	return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
+	return RecordDetailMetricChartResult{DefinitionRevision: detail.definitionRevision, RecordRevision: revision,
 		ChartRevision: detail.definitionRevision, Buckets: metric.Buckets, Pivot: metric.Pivot, PermissionFiltered: metric.PermissionFiltered}, nil
 }
 
 func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Principal, projectID, recordID, chartID string,
 	input RecordDetailMetricChartDrilldownInput,
 ) (RecordDetailMetricChartDrilldownPage, error) {
-	if !ValidMetricChartID(chartID) || input.RecordRevision < 1 {
+	if !ValidMetricChartID(chartID) || !input.RecordRevision.Valid() {
 		return RecordDetailMetricChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请选择有效的图表和工作项修订号")
 	}
-	query := ProjectViewMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.DefinitionRevision,
+	query := metricDrilldownInput[int64]{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.DefinitionRevision,
 		ChartRevision: input.ChartRevision, Limit: input.Limit, Cursor: input.Cursor}
-	if err := normalizeProjectViewMetricDrilldown(&query, recordID, true); err != nil {
+	if err := normalizeNumericMetricDrilldown(&query, recordID, true); err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -165,7 +168,11 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	if input.DefinitionRevision != detail.definitionRevision {
 		return RecordDetailMetricChartDrilldownPage{}, conflict("stale_definition_revision", "项目定义已更新，请重新查询图表")
 	}
-	if input.RecordRevision != detail.record.Revision {
+	revision, err := detail.access.workItemRevision(ctx, detail.record.ID, recordLifecycleActive)
+	if err != nil {
+		return RecordDetailMetricChartDrilldownPage{}, err
+	}
+	if input.RecordRevision != revision {
 		return RecordDetailMetricChartDrilldownPage{}, conflict("stale_revision", "工作项已更新，请重新查询图表")
 	}
 	if input.ChartRevision != detail.definitionRevision {
@@ -178,12 +185,13 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
+	plan.sourceState = recordQueryChecksum([]byte(plan.sourceState + ":" + string(revision)))
 	owner := numericMetricDrilldownHost{ID: detail.record.ID, Revision: detail.definitionRevision, Sort: recordQueryCreatedDesc}
 	page, err := queryNumericMetricDrilldown(ctx, tx, actor, owner, chartID, plan, query)
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, recordDetailMetricChartQueryError(err)
 	}
-	return RecordDetailMetricChartDrilldownPage{Items: page.Items, DefinitionRevision: detail.definitionRevision, RecordRevision: detail.record.Revision,
+	return RecordDetailMetricChartDrilldownPage{Items: page.Items, DefinitionRevision: detail.definitionRevision, RecordRevision: revision,
 		ChartRevision: detail.definitionRevision, NextCursor: page.NextCursor, PermissionFiltered: page.PermissionFiltered}, tx.Commit()
 }
 
@@ -280,7 +288,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 
 func (detail recordDetailMetricContext) sourceScope(ctx context.Context, source ProjectDetailMetricSource) (recordDetailMetricScope, error) {
 	scope := recordDetailMetricScope{ProjectID: detail.project.ID, RecordID: detail.record.ID,
-		TypeID: detail.kind.ID, RecordRevision: detail.record.Revision, Source: source}
+		TypeID: detail.kind.ID, Source: source}
 	if source.Kind != projectDetailMetricNodeSubtasks {
 		return scope, nil
 	}

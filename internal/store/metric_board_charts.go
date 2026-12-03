@@ -155,9 +155,9 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(input.SourceRevision); err != nil || len(decoded) != 32 {
 		return MetricBoardChartDrilldownPage{}, invalidPanoramaMetricDrilldown("请提供图表查询返回的数据源版本")
 	}
-	drilldown := ProjectViewMetricDrilldownInput{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.BoardRevision,
+	drilldown := metricDrilldownInput[int64]{Keys: input.Keys, MeasureID: input.MeasureID, ViewRevision: input.BoardRevision,
 		ChartRevision: input.ChartRevision, Limit: input.Limit, Cursor: input.Cursor}
-	if err := normalizeProjectViewMetricDrilldown(&drilldown, boardID, true); err != nil {
+	if err := normalizeNumericMetricDrilldown(&drilldown, boardID, true); err != nil {
 		return MetricBoardChartDrilldownPage{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -205,7 +205,8 @@ func metricBoardChartDrilldownView(board MetricBoard) numericMetricDrilldownHost
 func metricBoardChartSourceRevision(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart,
 	plan panoramaMetricPlan,
 ) (string, error) {
-	state, _, err := metricDrilldownSourceState(ctx, tx, actor, metricBoardChartDrilldownView(board), plan)
+	view := metricBoardChartDrilldownView(board)
+	state, _, err := metricDrilldownSourceState(ctx, tx, actor, view.Revision, view.Sort, plan)
 	if err != nil {
 		return "", err
 	}

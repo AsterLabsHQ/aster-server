@@ -24,15 +24,15 @@ type PanoramaViewQueryInput struct {
 }
 
 type PanoramaViewItem struct {
-	Project        *Project          `json:"project,omitempty"`
-	ProjectID      string            `json:"projectId,omitempty"`
-	SpaceName      string            `json:"spaceName"`
-	TypeName       string            `json:"typeName"`
-	StatusName     string            `json:"statusName,omitempty"`
-	StatusCategory string            `json:"statusCategory,omitempty"`
-	GroupValue     *string           `json:"groupValue,omitempty"`
-	Record         RecordQueryItem   `json:"record"`
-	DisplayValues  map[string]string `json:"displayValues,omitempty"`
+	Project        *Project              `json:"project,omitempty"`
+	ProjectID      string                `json:"projectId,omitempty"`
+	SpaceName      string                `json:"spaceName"`
+	TypeName       string                `json:"typeName"`
+	StatusName     string                `json:"statusName,omitempty"`
+	StatusCategory string                `json:"statusCategory,omitempty"`
+	GroupValue     *string               `json:"groupValue,omitempty"`
+	Record         WorkItemQuerySnapshot `json:"record"`
+	DisplayValues  map[string]string     `json:"displayValues,omitempty"`
 }
 
 type PanoramaViewPage struct {
@@ -168,13 +168,43 @@ func (s *Store) QueryPanoramaView(ctx context.Context, actor Principal, viewID s
 	if err := populatePanoramaQueryStatuses(ctx, tx, actor.TenantID, sources, candidates); err != nil {
 		return PanoramaViewPage{}, err
 	}
-	for _, row := range candidates {
+	items, err := projectPanoramaWorkItemSnapshots(ctx, tx, actor, sources, candidates)
+	if err != nil {
+		return PanoramaViewPage{}, err
+	}
+	for i, row := range candidates {
 		source := sources[row.source]
 		page.Items = append(page.Items, PanoramaViewItem{Project: &source.project, SpaceName: source.spaceName,
 			TypeName: source.typeName, StatusName: row.statusName, StatusCategory: row.statusCategory,
-			GroupValue: row.groupValue, Record: row.RecordQueryItem, DisplayValues: row.displayValues})
+			GroupValue: row.groupValue, Record: items[i], DisplayValues: row.displayValues})
 	}
 	return page, tx.Commit()
+}
+
+func projectPanoramaWorkItemSnapshots(ctx context.Context, tx *sql.Tx, actor Principal,
+	sources []panoramaQuerySource, rows []panoramaQueryRow,
+) ([]WorkItemQuerySnapshot, error) {
+	targets := make([]workItemRevisionTarget, len(rows))
+	for i, row := range rows {
+		targets[i] = sources[row.source].workItemRevisionTarget(row.ID)
+	}
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]WorkItemQuerySnapshot, len(rows))
+	for i, row := range rows {
+		revision := revisions[targets[i].workItemRevisionKey]
+		if revision == "" {
+			return nil, invisibleRecord()
+		}
+		items[i] = WorkItemQuerySnapshot{RecordQueryItem: row.RecordQueryItem, Revision: revision}
+	}
+	return items, nil
+}
+
+func (source panoramaQuerySource) workItemRevisionTarget(recordID string) workItemRevisionTarget {
+	return workItemRevisionTarget{workItemRevisionKey{source.source.ProjectID, recordID}, source.access.admin}
 }
 
 func loadPanoramaQuerySources(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, includeProject bool) ([]panoramaQuerySource, error) {

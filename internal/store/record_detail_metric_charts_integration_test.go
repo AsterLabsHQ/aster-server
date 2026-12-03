@@ -155,7 +155,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("query detail metric %s: %v", name, err)
 		}
-		if len(result.Buckets) != 1 || result.Buckets[0].RowCount != int64(len(ids)) || result.PermissionFiltered != (actor != admin) {
+		if !result.RecordRevision.Valid() || len(result.Buckets) != 1 || result.Buckets[0].RowCount != int64(len(ids)) || result.PermissionFiltered != (actor != admin) {
 			t.Fatalf("detail aggregate %s mismatch: %+v, candidates %v", name, result, ids)
 		}
 		input := store.RecordDetailMetricChartDrilldownInput{Keys: []*string{}, MeasureID: count.ID, DefinitionRevision: result.DefinitionRevision,
@@ -172,6 +172,9 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 				t.Fatalf("detail drilldown did not retain revision and permission scope: %+v", page)
 			}
 			for _, record := range page.Items {
+				if !record.Record.Revision.Valid() {
+					t.Fatalf("detail drilldown returned an invalid work item revision: %+v", record.Record)
+				}
 				found = append(found, record.Record.ID)
 			}
 			input.Cursor = page.NextCursor
@@ -203,7 +206,7 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 		t.Fatal("an unreadable child changed the detail metric continuation")
 	}
 	verify(admin, "children", childOne.ID, childTwo.ID, hiddenChild.ID)
-	verify(app, "children", childOne.ID, childTwo.ID)
+	appChildrenPage := verify(app, "children", childOne.ID, childTwo.ID)
 	verify(app, "linked", linked.ID)
 	verify(reader, "reverse", reversed.ID)
 	verify(owner, "guarded", guarded.ID)
@@ -212,9 +215,14 @@ func TestRecordDetailMetricScopesOnPostgres(t *testing.T) {
 	verify(owner, "build", build.ID)
 	intakePage := verify(app, "intake", intakeOne.ID, intakeTwo.ID)
 	verify(admin, "intake", intakeOne.ID, intakeTwo.ID, hiddenIntake.ID)
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, app, project.ID, anchor.ID, adminCharts["children"].ID, childrenPage)
+	appChildrenPage.Cursor = childrenPage.Cursor
+	_, err = repo.DrilldownRecordDetailMetricChart(ctx, app, project.ID, anchor.ID, adminCharts["children"].ID, appChildrenPage)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
-	_, err = repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID, childrenPage)
+	otherResult, err := repo.QueryRecordDetailMetricChart(ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID)
+	must(t, err)
+	otherPage := childrenPage
+	otherPage.RecordRevision = otherResult.RecordRevision
+	_, err = repo.DrilldownRecordDetailMetricChart(ctx, reader, project.ID, otherAnchor.ID, adminCharts["children"].ID, otherPage)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = repo.QueryRecordDetailMetricChart(ctx, app, project.ID, childOne.ID, adminCharts["children"].ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_chart_not_found")

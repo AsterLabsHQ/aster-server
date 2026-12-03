@@ -81,19 +81,19 @@ type PanoramaWorkloadTimelineItem struct {
 }
 
 type PanoramaWorkloadTimelineNodeTask struct {
-	RecordID               string  `json:"recordId"`
-	RecordTypeID           string  `json:"recordTypeId"`
-	Title                  string  `json:"title"`
-	Status                 string  `json:"status"`
-	Revision               int64   `json:"revision"`
-	ScheduleStatus         string  `json:"scheduleStatus"`
-	PlannedStartDate       string  `json:"plannedStartDate,omitempty"`
-	PlannedDueDate         string  `json:"plannedDueDate,omitempty"`
-	DisplayStartDate       string  `json:"displayStartDate,omitempty"`
-	DisplayDueDate         string  `json:"displayDueDate,omitempty"`
-	TaskEstimatedMinutes   *int    `json:"taskEstimatedMinutes,omitempty"`
-	MemberEstimatedMinutes *int    `json:"memberEstimatedMinutes,omitempty"`
-	AllocatedMinutes       *string `json:"allocatedMinutes,omitempty"`
+	RecordID               string           `json:"recordId"`
+	RecordTypeID           string           `json:"recordTypeId"`
+	Title                  string           `json:"title"`
+	Status                 string           `json:"status"`
+	Revision               WorkItemRevision `json:"revision"`
+	ScheduleStatus         string           `json:"scheduleStatus"`
+	PlannedStartDate       string           `json:"plannedStartDate,omitempty"`
+	PlannedDueDate         string           `json:"plannedDueDate,omitempty"`
+	DisplayStartDate       string           `json:"displayStartDate,omitempty"`
+	DisplayDueDate         string           `json:"displayDueDate,omitempty"`
+	TaskEstimatedMinutes   *int             `json:"taskEstimatedMinutes,omitempty"`
+	MemberEstimatedMinutes *int             `json:"memberEstimatedMinutes,omitempty"`
+	AllocatedMinutes       *string          `json:"allocatedMinutes,omitempty"`
 }
 
 type PanoramaWorkloadTimelineSegment struct {

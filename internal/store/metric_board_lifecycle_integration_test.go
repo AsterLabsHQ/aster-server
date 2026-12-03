@@ -132,6 +132,15 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	}
 	_, err = repo.MetricBoard(ctx, app, board.ID)
 	requireDomainError(t, err, http.StatusNotFound, "metric_board_not_found")
+
+	_, err = repo.MetricBoards(ctx, app, spaceScope)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	mixed := app
+	mixed.MemberID = admin.MemberID
+	_, err = repo.MetricBoard(ctx, mixed, projectBoard.ID)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+	_, err = repo.MetricBoards(ctx, mixed, projectScope)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	projectAccess, err := repo.UpdateMetricBoardAccess(ctx, admin, projectBoard.ID, store.ViewAccessInput{
 		Revision: projectBoard.Revision, ViewAccessSettings: store.ViewAccessSettings{
 			Mode: "project", Grants: []store.ViewAccessGrant{{MemberID: reader.MemberID, Role: "collaborator"}},

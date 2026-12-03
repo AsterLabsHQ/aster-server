@@ -150,7 +150,10 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			checkCount(captured, 2)
 			result, err := repo.QueryRecordDetailMetricChart(ctx, admin, project.ID, root.ID, chart.ID)
 			must(t, err)
-			if result.Snapshot == nil || result.Snapshot.ID != captured.ID || result.RecordRevision != root.Revision || chart.UpdateMode != "snapshot" {
+			current, err := repo.Record(ctx, admin, project.ID, root.ID)
+			must(t, err)
+			if result.Snapshot == nil || result.Snapshot.ID != captured.ID || !result.RecordRevision.Valid() ||
+				result.RecordRevision != current.WorkItemRevision || chart.UpdateMode != "snapshot" {
 				t.Fatalf("detail chart lost snapshot mode or anchor context: %+v, %+v", chart, result)
 			}
 			export, err := repo.ExportMetricChartCSV(ctx, admin, ref)

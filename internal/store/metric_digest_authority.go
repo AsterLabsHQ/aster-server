@@ -154,16 +154,20 @@ func (read *metricDigestChartRead) requireProject(tx *sql.Tx, actor Principal, p
 }
 
 func (read *metricDigestChartRead) findSpaceBoard(ctx context.Context, tx *sql.Tx, actor Principal, boardID, spaceID string) (MetricBoard, error) {
-	if err := read.requireInstallation(tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+	authorization, err := authz.NewSpaceContext(tx, read.installation.subject, actor.TenantID, spaceID, "metric_digest.read_space_board")
+	if err != nil {
+		return MetricBoard{}, automationAuthorityUnavailable()
+	}
+	if err := read.requireInstallation(authorization.Transaction(), actor, authorization.Permission().InstallationScope, false); err != nil {
 		return MetricBoard{}, err
 	}
-	if read.ref.Kind != metricChartBoardOwner || read.ref.BoardID != boardID || read.spaceID != spaceID {
+	if read.ref.Kind != metricChartBoardOwner || read.ref.BoardID != boardID || read.spaceID != authorization.SpaceID() {
 		return MetricBoard{}, metricBoardMissing()
 	}
-	board, err := scanMetricBoard(tx.QueryRowContext(ctx, `SELECT b.id,b.space_id,''::text,b.name,b.filters,b.revision,b.access_mode,
+	board, err := scanMetricBoard(authorization.Transaction().QueryRowContext(ctx, `SELECT b.id,b.space_id,''::text,b.name,b.filters,b.revision,b.access_mode,
 		false,false,false,false FROM metric_boards b JOIN active_spaces space ON (space.tenant_id,space.id)=(b.tenant_id,b.space_id)
 		WHERE (b.tenant_id,b.space_id,b.id)=($1,$2,$3) AND b.project_id IS NULL AND b.access_mode='space' AND b.deleted_at IS NULL`,
-		actor.TenantID, spaceID, boardID))
+		authorization.TenantID(), authorization.SpaceID(), boardID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricBoard{}, metricBoardMissing()
 	}

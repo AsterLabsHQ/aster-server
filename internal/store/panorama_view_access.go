@@ -194,10 +194,14 @@ func manageablePanoramaView(ctx context.Context, tx *sql.Tx, actor Principal, vi
 	if !view.CanManageAccess {
 		return PanoramaView{}, &Error{Code: "space_admin_required", Message: "需要空间管理员权限", Status: 403}
 	}
+	authorization, err := panoramaSpaceScope(tx, actor, view.SpaceID, "panorama_view.manage_access")
+	if err != nil {
+		return PanoramaView{}, err
+	}
 	if !write {
 		return view, nil
 	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, view.SpaceID, true); err != nil {
+	if _, err := requireSpaceAdmin(ctx, authorization.Transaction(), actor, authorization.SpaceID(), true); err != nil {
 		return PanoramaView{}, err
 	}
 	return findPanoramaView(ctx, tx, actor, viewID)

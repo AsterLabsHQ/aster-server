@@ -14,6 +14,8 @@ const testProjectViewChartProjectID = "release"
 const testProjectViewChartViewID = "delivery"
 const testProjectViewChartsPath = "/open/v1/projects/" + testProjectViewChartProjectID + "/views/" + testProjectViewChartViewID + "/charts"
 
+const projectViewChartTestReadRevision = "7272727272727272727272727272727272727272727272727272727272727272"
+
 type projectViewChartsHTTPStore struct {
 	panoramaMetricsHTTPStore
 	projectID string
@@ -80,7 +82,7 @@ func (s *projectViewChartsHTTPStore) RestoreProjectViewMetricChartFromRecycleBin
 func (s *projectViewChartsHTTPStore) QueryProjectViewMetricChart(ctx context.Context, actor store.Principal, projectID, viewID, chartID string) (store.ProjectViewMetricResult, error) {
 	s.captureProjectChart(actor, projectID, viewID, chartID)
 	result, err := s.QueryPanoramaMetricChart(ctx, actor, viewID, chartID)
-	return store.ProjectViewMetricResult{ViewRevision: 7, ChartRevision: result.ChartRevision,
+	return store.ProjectViewMetricResult{ViewRevision: projectViewChartTestReadRevision, ChartRevision: result.ChartRevision,
 		Snapshot: result.Snapshot, Buckets: result.Buckets, Pivot: result.Pivot, PermissionFiltered: true}, err
 }
 
@@ -99,7 +101,7 @@ func TestProjectViewMetricChartTransport(t *testing.T) {
 	const chartPath = testProjectViewChartsPath + "/" + testMetricChartID
 	const chartInput = `{"name":"Review","query":` + testPanoramaCountQuery + `,"display":{"type":"table"}`
 	const owner = `"owner":{"kind":"project_view","id":"delivery","projectId":"release"}`
-	const drilldown = `{"measureId":"count","keys":[],"viewRevision":7,"chartRevision":2}`
+	const drilldown = `{"measureId":"count","keys":[],"viewRevision":"` + projectViewChartTestReadRevision + `","chartRevision":2}`
 	send := func(method, path, body, token string, status int) string {
 		t.Helper()
 		return sendPanoramaMetricRequest(t, server, method, path, body, token, status).Body.String()
@@ -160,7 +162,7 @@ func TestProjectViewMetricChartTransport(t *testing.T) {
 		}
 		assertScope(true, id)
 	}
-	if data.drilldown.ChartRevision != 2 || data.drilldown.ViewRevision != 7 || data.drilldown.Query != nil || data.drilldown.Keys == nil {
+	if data.drilldown.ChartRevision != 2 || data.drilldown.ViewRevision != projectViewChartTestReadRevision || data.drilldown.Query != nil || data.drilldown.Keys == nil {
 		t.Fatalf("saved project drilldown lost its exact input: %+v", data.drilldown)
 	}
 	data.readError = &store.Error{Code: "view_not_found", Status: http.StatusNotFound}

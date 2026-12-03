@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
 
 type MetricBoardScope struct {
@@ -68,22 +70,45 @@ func (scope MetricBoardScope) adminError(collaboratorAllowed bool) error {
 }
 
 func resolveMetricBoardScope(ctx context.Context, tx *sql.Tx, actor Principal, scope MetricBoardScope, write bool) (MetricBoardScope, string, error) {
-	if scope.ProjectID == "" {
-		space, err := spaceAccess(ctx, tx, actor, scope.SpaceID, write)
-		return scope, space.Role, err
+	if actor.IsApplication() && (write || scope.ProjectID == "") {
+		return MetricBoardScope{}, "", applicationOperationForbidden()
 	}
-	if actor.IsApplication() {
-		if write {
-			return MetricBoardScope{}, "", applicationOperationForbidden()
+	subject, err := recordAuthorizationSubject(actor)
+	if err != nil {
+		if !actor.IsApplication() && scope.ProjectID == "" {
+			err = missing("space_not_found", "空间不存在或无法访问")
 		}
-		if _, err := applicationProjectRevision(ctx, tx, actor, scope.ProjectID, ApplicationScopeWorkItemsRead, false); err != nil {
+		return MetricBoardScope{}, "", err
+	}
+	if scope.ProjectID == "" {
+		permissionID := "metric_board.read_space"
+		if write {
+			permissionID = "metric_board.edit_space"
+		}
+		authorization, err := authz.NewSpaceContext(tx, subject, actor.TenantID, scope.SpaceID, permissionID)
+		if err != nil {
 			return MetricBoardScope{}, "", err
 		}
-		err := tx.QueryRowContext(ctx, `SELECT space_id FROM active_projects WHERE (tenant_id,id)=($1,$2)`,
-			actor.TenantID, scope.ProjectID).Scan(&scope.SpaceID)
+		space, err := spaceAccess(ctx, authorization.Transaction(), actor, authorization.SpaceID(), write)
+		return scope, space.Role, err
+	}
+	permissionID := "metric_board.read"
+	if write {
+		permissionID = "metric_board.edit"
+	}
+	authorization, err := authz.NewProjectContext(tx, subject, actor.TenantID, scope.ProjectID, permissionID)
+	if err != nil {
+		return MetricBoardScope{}, "", err
+	}
+	if authorization.Subject().Kind() == authz.Installation {
+		if _, err := applicationProjectRevision(ctx, authorization.Transaction(), actor, authorization.ProjectID(), authorization.Permission().InstallationScope, false); err != nil {
+			return MetricBoardScope{}, "", err
+		}
+		err := authorization.Transaction().QueryRowContext(ctx, `SELECT space_id FROM active_projects WHERE (tenant_id,id)=($1,$2)`,
+			authorization.TenantID(), authorization.ProjectID()).Scan(&scope.SpaceID)
 		return scope, "", err
 	}
-	project, _, role, err := projectRoleAccess(ctx, tx, actor, scope.ProjectID, write)
+	project, _, role, err := projectRoleAccess(ctx, authorization.Transaction(), actor, authorization.ProjectID(), write)
 	if err != nil {
 		return MetricBoardScope{}, "", err
 	}
@@ -152,11 +177,16 @@ func findMetricBoard(ctx context.Context, tx *sql.Tx, actor Principal, id string
 	if !ValidMetricBoardID(id) {
 		return MetricBoard{}, invalid("invalid_metric_board", "请选择有效的度量看板")
 	}
-	if actor.IsApplication() {
-		if write {
-			return MetricBoard{}, applicationOperationForbidden()
-		}
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+	if write && actor.IsApplication() {
+		return MetricBoard{}, applicationOperationForbidden()
+	}
+	authorization, err := metricTenantLookup(tx, actor, "metric_board.lookup")
+	if err != nil {
+		return MetricBoard{}, metricBoardScopeError(err)
+	}
+	installation := authorization.Subject().Kind() == authz.Installation
+	if installation {
+		if err := appInstallationAccess(ctx, authorization.Transaction(), actor, authorization.Permission().InstallationScope, false); err != nil {
 			return MetricBoard{}, err
 		}
 	}
@@ -165,11 +195,11 @@ func findMetricBoard(ctx context.Context, tx *sql.Tx, actor Principal, id string
 			return MetricBoard{}, err
 		}
 	}
-	scope, err := readMetricBoardScope(ctx, tx, actor.TenantID, id, false)
+	scope, err := readMetricBoardScope(ctx, authorization.Transaction(), authorization.TenantID(), id, false)
 	if err != nil {
 		return MetricBoard{}, err
 	}
-	if actor.IsApplication() && scope.ProjectID == "" {
+	if installation && scope.ProjectID == "" {
 		if read := metricDigestChartReadFrom(ctx); read != nil {
 			return read.findSpaceBoard(ctx, tx, actor, id, scope.SpaceID)
 		}
@@ -184,7 +214,7 @@ func findMetricBoard(ctx context.Context, tx *sql.Tx, actor Principal, id string
 		query += ` FOR UPDATE OF b`
 	}
 	board, err := scanMetricBoard(tx.QueryRowContext(ctx, query,
-		actor.TenantID, metricBoardActorMember(actor), role == "admin", id, scope.SpaceID, scope.ProjectID))
+		authorization.TenantID(), authorization.Subject().MemberID(), role == "admin", id, scope.SpaceID, scope.ProjectID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return MetricBoard{}, metricBoardMissing()
 	}

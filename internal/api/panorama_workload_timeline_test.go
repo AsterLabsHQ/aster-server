@@ -34,6 +34,7 @@ func (s *panoramaWorkloadTimelineHTTPStore) QueryPanoramaWorkloadTimeline(_ cont
 
 func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 	const readRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const taskRevision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const monday, tuesday, wednesday = "2026-11-30", "2026-12-01", "2026-12-02"
 	estimate, memberEstimate, allocated, taskAllocation := 60, 30, "40", "20"
 	data := &panoramaWorkloadTimelineHTTPStore{page: store.PanoramaWorkloadTimelinePage{
@@ -117,7 +118,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 		RecordTitle: "Release", RecordTypeID: "release", Kind: "node", NodeID: "verify", Name: "Verify", Status: "active",
 		ScheduleStatus: "scheduled", Segments: []store.PanoramaWorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03"}},
 		NodeTasks: []store.PanoramaWorkloadTimelineNodeTask{{
-			RecordID: "bound", RecordTypeID: "task", Title: "Bound task", Status: "todo", Revision: 14, ScheduleStatus: "scheduled",
+			RecordID: "bound", RecordTypeID: "task", Title: "Bound task", Status: "todo", Revision: taskRevision, ScheduleStatus: "scheduled",
 			PlannedStartDate: monday, PlannedDueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday,
 			TaskEstimatedMinutes: &estimate, MemberEstimatedMinutes: &memberEstimate, AllocatedMinutes: &taskAllocation,
 		}},
@@ -164,7 +165,7 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 		}
 	}
 	tasks := page.Items[2].NodeTasks
-	if len(tasks) != 1 || tasks[0].RecordID != "bound" || tasks[0].Revision != 14 ||
+	if len(tasks) != 1 || tasks[0].RecordID != "bound" || tasks[0].Revision != taskRevision ||
 		tasks[0].TaskEstimatedMinutes == nil || *tasks[0].TaskEstimatedMinutes != 60 ||
 		tasks[0].MemberEstimatedMinutes == nil || *tasks[0].MemberEstimatedMinutes != 30 ||
 		tasks[0].AllocatedMinutes == nil || *tasks[0].AllocatedMinutes != "20" ||

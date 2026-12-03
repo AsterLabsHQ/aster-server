@@ -29,12 +29,16 @@ func validateProjectViewMetricQuery(ctx context.Context, tx *sql.Tx, actor Princ
 func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, chart MetricChart,
 ) (ProjectViewMetricResult, error) {
+	revision, err := projectViewMetricReadRevision(ctx, tx, actor, projectID, view)
+	if err != nil {
+		return ProjectViewMetricResult{}, err
+	}
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartProjectViewOwner, ProjectID: projectID, ViewID: view.ID, ChartID: chart.ID})
 		if err != nil {
 			return ProjectViewMetricResult{}, err
 		}
-		return snapshotMetricResult(snapshot, view.Revision, chart.Revision), nil
+		return snapshotMetricResult(snapshot, revision, chart.Revision), nil
 	}
 	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
 	if err != nil {
@@ -44,7 +48,7 @@ func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Princ
 	if err != nil {
 		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
-	result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, view.Revision, plan)
+	result, err := queryPreparedPanoramaMetrics(ctx, tx, actor, revision, plan)
 	if err != nil {
 		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
@@ -61,12 +65,6 @@ func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Prin
 	if err := normalizeProjectViewMetricDrilldown(&input, view.ID, true); err != nil {
 		return ProjectViewMetricDrilldownPage{}, err
 	}
-	if input.ViewRevision != view.Revision {
-		return ProjectViewMetricDrilldownPage{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
-	}
-	if input.ChartRevision != chart.Revision {
-		return ProjectViewMetricDrilldownPage{}, staleMetricChartRevision()
-	}
 	if chart.UpdateMode == metricChartSnapshotMode {
 		return ProjectViewMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
@@ -77,13 +75,34 @@ func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Prin
 	if _, err := normalizeMetricChartDisplay(*chart.Display, plan.input); err != nil {
 		return ProjectViewMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
 	}
+	revision, err := projectViewMetricReadRevision(ctx, tx, actor, projectID, view)
+	if err != nil {
+		return ProjectViewMetricDrilldownPage{}, err
+	}
+	if input.ViewRevision != revision {
+		return ProjectViewMetricDrilldownPage{}, conflict("stale_view_revision", "视图已更改，请刷新后重试")
+	}
+	if input.ChartRevision != chart.Revision {
+		return ProjectViewMetricDrilldownPage{}, staleMetricChartRevision()
+	}
 	order := recordQueryTitleAsc
 	if view.Descending {
 		order = recordQueryTitleDesc
 	}
-	page, err := queryNumericMetricDrilldown(ctx, tx, actor,
-		numericMetricDrilldownHost{ID: view.ID, Revision: view.Revision, Sort: order}, chart.ID, plan, input)
+	state, calendar, err := metricDrilldownSourceState(ctx, tx, actor, revision, order, plan)
+	if err != nil {
+		return ProjectViewMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
+	}
+	page, err := queryMetricDrilldown(ctx, tx, actor, view.ID, order, chart.ID, state, calendar, plan, input)
 	return page, projectViewMetricChartQueryError(err)
+}
+
+func projectViewMetricReadRevision(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, view SavedView) (ProjectViewReadRevision, error) {
+	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	if err != nil {
+		return "", err
+	}
+	return projectViewReadRevision(ctx, access, view)
 }
 
 func projectViewMetricChartQueryError(err error) error {
@@ -114,6 +133,7 @@ func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Princip
 	access := newRecordAccess(tx, actor, projectID)
 	access.admin = admin
 	plan.permissionFiltered = !admin
+	plan.projectViewCriteriaAudience = view.CriteriaAudience
 	project, spaceName, editor, err := projectViewMetricProject(ctx, access)
 	if err != nil {
 		return panoramaMetricPlan{}, err

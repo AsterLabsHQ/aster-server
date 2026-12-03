@@ -103,13 +103,16 @@ func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal
 		if _, err := applicationProjectRevision(ctx, tx, actor, projectID, ApplicationScopeWorkItemsRead, false); err != nil {
 			return SavedView{}, err
 		}
-		view, err := scanProjectView(tx.QueryRowContext(ctx, `SELECT id,revision,settings,access_mode FROM project_views
+		view, err := scanAccessibleView(tx.QueryRowContext(ctx, `SELECT id,revision,settings,access_mode,''::text,false,active_generation FROM project_views
 			WHERE (project_views.tenant_id,project_views.project_id,project_views.id)=($1,$2,$3) AND `+applicationProjectViewVisibilitySQL,
-			actor.TenantID, projectID, viewID), true, false)
+			actor.TenantID, projectID, viewID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
 		}
-		return view, err
+		if err != nil {
+			return SavedView{}, err
+		}
+		return view, requireProjectViewQueryAudience(view, false)
 	}
 	permissionID := "project_view.read"
 	if write {
@@ -124,6 +127,9 @@ func findProjectViewMetricOwner(ctx context.Context, tx *sql.Tx, actor Principal
 		return SavedView{}, missing("view_not_found", "视图不存在或无法访问")
 	}
 	if err != nil {
+		return SavedView{}, err
+	}
+	if err := requireProjectViewQueryAudience(view, role == "admin"); err != nil {
 		return SavedView{}, err
 	}
 	applyProjectViewCapabilities(&view, role)

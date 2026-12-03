@@ -21,6 +21,10 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		Name: "团队任务明细", MemberIDs: []string{viewer.MemberID},
 	})
 	must(t, err)
+	privateFieldGroup, err := repo.CreateTenantPermissionGroup(ctx, admin, store.CreateTenantPermissionGroupInput{
+		Name: "协作者看不到的任务字段", MemberIDs: []string{admin.MemberID},
+	})
+	must(t, err)
 	space, err := repo.CreateSpace(ctx, admin, "节点任务时间轴")
 	must(t, err)
 	policy := &store.WorkItemActionPolicy{TeamWorkload: &store.WorkItemActionRule{GroupIDs: []string{group.ID}}}
@@ -30,8 +34,11 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	nodes := config.Workflows[0].NodeFlow.Nodes
 	nodes[0].DefaultScheduleMode = store.NodeScheduleModeDynamic
 	nodes[1].DefaultScheduleMode, nodes[1].Restricted = store.NodeScheduleModeDynamic, true
+	const privateField = "timeline-private-note"
+	config.Fields = append(config.Fields, store.ProjectField{ID: privateField, Key: privateField, Name: "仅管理员可见的备注", Kind: "text"})
 	config.Types = append(config.Types,
-		store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy},
+		store.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "普通任务", IsTask: true, ActionPolicy: policy,
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: privateField, ReadGroupIDs: []string{privateFieldGroup.ID}}}},
 		store.ProjectWorkItemType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "受限任务", IsTask: true, Visibility: "participants", ActionPolicy: policy})
 	release := publishDefinitionFixture(t, repo, admin, space.ID, config)
 	project, err := createProjectFromDefinition(ctx, repo, admin, store.CreateProjectInput{
@@ -151,8 +158,13 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	}
 	assertSharedEstimate := func(detail store.PanoramaWorkloadTimelineNodeTask, task store.Record, full, memberMinutes int, allocated string) {
 		t.Helper()
+		workItem, err := repo.Record(ctx, viewer, project.ID, task.ID)
+		must(t, err)
+		if !detail.Revision.Valid() || detail.Revision != workItem.WorkItemRevision {
+			t.Fatalf("timeline did not return the caller's work item revision: timeline=%s detail=%s", detail.Revision, workItem.WorkItemRevision)
+		}
 		if detail.RecordID != task.ID || detail.RecordTypeID != task.TypeID || detail.Title != task.Title || detail.Status != task.Status ||
-			detail.Revision != task.Revision || detail.ScheduleStatus != "scheduled" || detail.TaskEstimatedMinutes == nil || *detail.TaskEstimatedMinutes != full ||
+			detail.ScheduleStatus != "scheduled" || detail.TaskEstimatedMinutes == nil || *detail.TaskEstimatedMinutes != full ||
 			detail.MemberEstimatedMinutes == nil || *detail.MemberEstimatedMinutes != memberMinutes || detail.AllocatedMinutes == nil || *detail.AllocatedMinutes != allocated ||
 			detail.PlannedStartDate != monday || detail.PlannedDueDate != tuesday || detail.DisplayStartDate != tuesday || detail.DisplayDueDate != tuesday {
 			t.Fatalf("wrong member share, task identity or clipping: %+v", detail)
@@ -215,6 +227,25 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 		return updated
 	}
 	rename(hidden, "隐藏标题改动")
+	beforePrivateEdit, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	must(t, err)
+	beforeOwnerEdit, err := repo.Record(ctx, admin, project.ID, shared.ID)
+	must(t, err)
+	shared, err = repo.UpdateRecord(ctx, admin, project.ID, shared.ID, store.UpdateRecordInput{
+		Revision: shared.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"only administrators see this"`)},
+	})
+	must(t, err)
+	afterPrivateEdit, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	must(t, err)
+	afterOwnerEdit, err := repo.Record(ctx, admin, project.ID, shared.ID)
+	must(t, err)
+	if afterPrivateEdit.Values[privateField] != nil || beforePrivateEdit.WorkItemRevision != afterPrivateEdit.WorkItemRevision ||
+		beforeOwnerEdit.WorkItemRevision == afterOwnerEdit.WorkItemRevision || afterOwnerEdit.Revision == beforeOwnerEdit.Revision {
+		t.Fatal("fixture did not create a real work item revision visible only to the administrator")
+	}
+	if after := query(viewer, expand); !reflect.DeepEqual(firstPage, after) {
+		t.Fatalf("a hidden field edit on a visible node task changed the timeline or its cursor: before=%+v after=%+v", firstPage, after)
+	}
 	if stable := query(viewer, next); len(stable.Items) != 1 || stable.NextCursor != "" {
 		t.Fatalf("editing a hidden task changed the authorized detail page: %+v", stable)
 	}
@@ -240,7 +271,9 @@ func TestPanoramaWorkloadTimelineNodeTasksOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 	intake = nodeItem(query(viewer, detailed), "intake")
 	changed := taskDetail(intake, shared.ID)
-	if changed.Revision != updated.Revision || changed.PlannedStartDate != tuesday || changed.PlannedDueDate != wednesday ||
+	current, err := repo.Record(ctx, viewer, project.ID, shared.ID)
+	must(t, err)
+	if !changed.Revision.Valid() || changed.Revision != current.WorkItemRevision || changed.Revision == beforePrivateEdit.WorkItemRevision || changed.PlannedStartDate != tuesday || changed.PlannedDueDate != wednesday ||
 		changed.DisplayStartDate != tuesday || changed.DisplayDueDate != tuesday ||
 		changed.TaskEstimatedMinutes == nil || *changed.TaskEstimatedMinutes != 100 ||
 		changed.MemberEstimatedMinutes == nil || *changed.MemberEstimatedMinutes != 50 || changed.AllocatedMinutes == nil || *changed.AllocatedMinutes != "25" {

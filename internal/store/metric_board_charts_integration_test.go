@@ -264,6 +264,12 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 
 	_, err = repo.QueryPanoramaMetrics(ctx, app, view.ID, input.Query)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	mixed := app
+	mixed.MemberID = admin.MemberID
+	_, err = repo.QueryPanoramaMetricChart(ctx, mixed, view.ID, chart.ID)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+	_, err = repo.PanoramaView(ctx, app, view.ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, credential.Installation.ID, projectB.ID))
 	_, err = repo.MetricChartSnapshot(ctx, app, captured.ID)
 	requireStatus(t, err, http.StatusNotFound)
