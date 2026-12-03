@@ -414,3 +414,185 @@ func measureRoughSearch(t *testing.T, ctx context.Context, repo *store.Store, re
 func roughSearchMilliseconds(elapsed time.Duration) float64 {
 	return float64(elapsed) / float64(time.Millisecond)
 }
+
+func TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
+	defer cancel()
+	var planTrace *roughSearchPlanTrace
+	var tracer pgx.QueryTracer
+	if os.Getenv("ONES_SEARCH_BENCH_EXPLAIN") == "1" {
+		planTrace = &roughSearchPlanTrace{}
+		tracer = planTrace
+	}
+	db := openBlankSearchBenchmarkDB(t, ctx, tracer)
+	repo := store.New(db)
+
+	reader, _, _ := seedRoughSearchBenchmark(t, ctx, db, repo)
+
+	rows, err := db.QueryContext(ctx, `SELECT id FROM projects WHERE tenant_id=$1 ORDER BY id`, reader.TenantID)
+	must(t, err)
+	var allProjectIDs []string
+	for rows.Next() {
+		var id string
+		must(t, rows.Scan(&id))
+		allProjectIDs = append(allProjectIDs, id)
+	}
+	must(t, rows.Err())
+	must(t, rows.Close())
+	if len(allProjectIDs) != roughSearchProjectCount {
+		t.Fatalf("expected %d projects, got %d", roughSearchProjectCount, len(allProjectIDs))
+	}
+	auth5 := allProjectIDs[2:7]
+	auth20 := allProjectIDs[2:22]
+	auth50 := allProjectIDs[2:52]
+	unauth148 := allProjectIDs[52:]
+
+	setupReader := func(memberID string, projectIDs []string) store.Principal {
+		p := store.Principal{TenantID: reader.TenantID, MemberID: memberID}
+		_, err := db.ExecContext(ctx, `DELETE FROM project_members WHERE tenant_id=$1 AND member_id=$2`, reader.TenantID, memberID)
+		must(t, err)
+		for _, pid := range projectIDs {
+			_, err = db.ExecContext(ctx, `INSERT INTO project_members (tenant_id,project_id,member_id,role) VALUES ($1,$2,$3,'viewer')`,
+				reader.TenantID, pid, memberID)
+			must(t, err)
+		}
+		return p
+	}
+	r5 := setupReader("search-member-0002", auth5)
+	r20 := setupReader("search-member-0003", auth20)
+	r50 := setupReader("search-member-0004", auth50)
+
+	// 50 authorized hits (10 in each of the 5 shared authorized projects) for both
+	// prefix ("隔离*") and non-prefix substring ("中段*") markers.
+	_, err = db.ExecContext(ctx, `WITH ranked AS (
+		SELECT tenant_id, project_id, id,
+			row_number() OVER (PARTITION BY project_id ORDER BY id) AS rn
+		FROM records
+		WHERE tenant_id=$1 AND deleted_at IS NULL AND archived_at IS NULL AND type_id='case' AND status<>'done'
+			AND project_id = ANY($2::text[])
+	)
+	UPDATE records r
+	SET title = '隔离低干扰 隔离高干扰 中段低干扰 中段高干扰 ' || r.title
+	FROM ranked
+	WHERE (r.tenant_id, r.project_id, r.id) = (ranked.tenant_id, ranked.project_id, ranked.id) AND ranked.rn <= 10`,
+		reader.TenantID, auth5)
+	must(t, err)
+
+	// ~20.5k unauthorized hits across the 148 projects invisible to r5/r20/r50.
+	_, err = db.ExecContext(ctx, `WITH target_unauth AS (
+		SELECT tenant_id, project_id, id
+		FROM records
+		WHERE tenant_id=$1 AND deleted_at IS NULL AND project_id = ANY($2::text[])
+			AND title LIKE '容量密集%'
+	)
+	UPDATE records r
+	SET title = '隔离高干扰 前缀中段高干扰 ' || r.title
+	FROM target_unauth u
+	WHERE (r.tenant_id, r.project_id, r.id) = (u.tenant_id, u.project_id, u.id)`,
+		reader.TenantID, unauth148)
+	must(t, err)
+
+	// ~24.5k authorized Tier-3 non-prefix substring hits for reader across all 200 projects.
+	_, err = db.ExecContext(ctx, `UPDATE records
+		SET title = title || ' 密集中段词'
+		WHERE tenant_id=$1 AND deleted_at IS NULL AND title LIKE '容量密集%'`, reader.TenantID)
+	must(t, err)
+
+	_, err = repo.ReindexSearch(ctx, "")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `ANALYZE`)
+	must(t, err)
+
+	if planTrace != nil {
+		for _, probe := range []struct {
+			label string
+			actor store.Principal
+			query string
+		}{
+			{"dense_substring", reader, "密集中段词"},
+			{"unauth_sub_high_50proj", r50, "中段高干扰"},
+		} {
+			planTrace.queries = nil
+			planTrace.capture = true
+			_, err := repo.GlobalSearch(ctx, probe.actor, store.GlobalSearchInput{
+				Query: probe.query, Categories: []string{store.SearchWorkItems},
+			})
+			planTrace.capture = false
+			must(t, err)
+			for idx, captured := range planTrace.queries {
+				logRoughSearchProfile(t, ctx, db, captured, fmt.Sprintf("%s_stmt%d_default", probe.label, idx), "")
+			}
+		}
+	}
+
+	measure := func(name string, actor store.Principal, query string, samples int, expectZero bool) {
+		const warmups = 5
+		latencies := make([]time.Duration, 0, samples)
+		timeouts := 0
+		var items, totalVal int
+		var lower bool
+		for i := range warmups + samples {
+			start := time.Now()
+			res, err := repo.GlobalSearch(ctx, actor, store.GlobalSearchInput{
+				Query: query, Categories: []string{store.SearchWorkItems},
+			})
+			elapsed := time.Since(start)
+			if err != nil {
+				var failure *store.Error
+				if !errors.As(err, &failure) || failure.Code != "search_timeout" {
+					t.Fatalf("%s returned unexpected error: %v", name, err)
+				}
+				if i >= warmups {
+					timeouts++
+					latencies = append(latencies, elapsed)
+				}
+				continue
+			}
+			group := searchWorkItemGroup(t, res)
+			if expectZero && len(group.Items) != 0 {
+				t.Fatalf("%s expected 0 hits, got %d", name, len(group.Items))
+			}
+			if !expectZero && len(group.Items) == 0 {
+				t.Fatalf("%s matched no records", name)
+			}
+			if i == warmups+samples-1 {
+				items = len(group.Items)
+				if group.Total != nil {
+					totalVal = *group.Total
+				}
+				lower = group.TotalIsLowerBound
+			}
+			if i >= warmups {
+				latencies = append(latencies, elapsed)
+			}
+		}
+		slices.Sort(latencies)
+		pct := func(p int) float64 { return roughSearchMilliseconds(latencies[(len(latencies)*p+99)/100-1]) }
+		t.Logf("search_benchmark_isolation scenario=%s query=%q n=%d p50_ms=%.2f p95_ms=%.2f p99_ms=%.2f timeouts=%d items=%d total=%d lower=%t",
+			name, query, samples, pct(50), pct(95), pct(99), timeouts, items, totalVal, lower)
+	}
+
+	measure("dense_substring_tier3", reader, "密集中段词", 25, false)
+
+	for _, readerCase := range []struct {
+		name  string
+		actor store.Principal
+	}{{"5proj", r5}, {"20proj", r20}, {"50proj", r50}} {
+		measure("unauth_prefix_low_"+readerCase.name, readerCase.actor, "隔离低干扰", 25, false)
+		measure("unauth_prefix_high_"+readerCase.name, readerCase.actor, "隔离高干扰", 25, false)
+		measure("unauth_sub_low_"+readerCase.name, readerCase.actor, "中段低干扰", 25, false)
+		measure("unauth_sub_high_"+readerCase.name, readerCase.actor, "中段高干扰", 25, false)
+	}
+
+	for _, pinyinCase := range []struct {
+		name, query string
+		expectZero  bool
+	}{
+		{"pinyin_jkps", "jkps", false},
+		{"pinyin_spaced_4", "j k p s", false},
+		{"pinyin_spaced_2_jk", "j k", true},
+		{"pinyin_spaced_2_rc", "r c", true},
+	} {
+		measure(pinyinCase.name, reader, pinyinCase.query, 25, pinyinCase.expectZero)
+	}
+}
