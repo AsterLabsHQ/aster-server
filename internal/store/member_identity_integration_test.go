@@ -239,6 +239,15 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, false)
 	must(t, err)
 	rejectToken(agentToken.Token)
+	_, err = repo.MemberAccessTokens(ctx, principal(agent), agent.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	err = repo.RevokeMemberAccessToken(ctx, principal(agent), agent.ID, agentToken.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	pausedTokens, err := repo.MemberAccessTokens(ctx, admin, agent.ID)
+	must(t, err)
+	if len(pausedTokens) != 1 || pausedTokens[0].ID != agentToken.ID || pausedTokens[0].RevokedAt != nil {
+		t.Fatalf("the administrator cannot inspect the paused agent's unchanged token: %+v", pausedTokens)
+	}
 	_, err = repo.IssueMemberAccessToken(ctx, admin, agent.ID, store.IssueMemberAccessTokenInput{Name: "停用后"})
 	requireDomainError(t, err, http.StatusConflict, "tenant_member_inactive")
 	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, true)
@@ -253,6 +262,12 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	must(t, err)
 	rejectSession(recovered.Token)
 	rejectToken(personToken.Token)
+	_, err = repo.MemberAccessTokens(ctx, principal(person), person.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	err = repo.RevokeMemberAccessToken(ctx, principal(person), person.ID, personToken.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	_, err = repo.IssueMemberAccessToken(ctx, principal(person), person.ID, store.IssueMemberAccessTokenInput{Name: "停用账号"})
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 	_, err = login("lin.chen", password, "")
 	requireDomainError(t, err, http.StatusForbidden, "member_identity_not_bound")
 	_, err = db.ExecContext(ctx, `UPDATE users SET status = 'active', suspended_at = NULL
@@ -277,8 +292,12 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	rejectToken(newPersonToken.Token)
 
 	// Revocation is final and idempotent; expiry needs no action.
-	must(t, repo.RevokeMemberAccessToken(ctx, principal(agent), agent.ID, agentToken.ID))
+	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, false)
+	must(t, err)
 	must(t, repo.RevokeMemberAccessToken(ctx, admin, agent.ID, agentToken.ID))
+	_, err = repo.SetTenantMemberActive(ctx, admin, agent.ID, true)
+	must(t, err)
+	must(t, repo.RevokeMemberAccessToken(ctx, principal(agent), agent.ID, agentToken.ID))
 	rejectToken(agentToken.Token)
 	err = repo.RevokeMemberAccessToken(ctx, admin, agent.ID, personToken.ID)
 	requireDomainError(t, err, http.StatusNotFound, "member_access_token_not_found")

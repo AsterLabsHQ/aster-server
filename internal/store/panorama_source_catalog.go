@@ -38,10 +38,9 @@ func loadPanoramaSourceCatalogForPrincipal(ctx context.Context, tx *sql.Tx, acto
 	}
 	args := []any{actor.TenantID, actor.MemberID, projectIDs, typeIDs, includeProject}
 	role, grant, visibility := "grant_row.role", `
-		JOIN project_members grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.member_id)=(p.tenant_id,p.id,$2)
-		JOIN tenant_members member ON (member.tenant_id,member.id)=(grant_row.tenant_id,grant_row.member_id)`, `
-		member.disabled_at IS NULL AND (grant_row.role='admin' OR cardinality(t.read_group_ids)=0 OR `+
-		activePermissionGroupSQL("t.tenant_id", "t.project_id", "$2", "t.read_group_ids")+`)`
+		JOIN project_members grant_row ON (grant_row.tenant_id,grant_row.project_id,grant_row.member_id)=(p.tenant_id,p.id,$2)`,
+		tenantMemberActiveSQL+` AND (grant_row.role='admin' OR cardinality(t.read_group_ids)=0 OR `+
+			activePermissionGroupSQL("t.tenant_id", "t.project_id", "$2", "t.read_group_ids")+`)`
 	if actor.IsApplication() {
 		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
 			return nil, err

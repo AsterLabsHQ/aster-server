@@ -71,7 +71,11 @@ func (s *Store) PreviewProjectPermissions(ctx context.Context, admin Principal, 
 		return ProjectPermissionPreview{}, err
 	}
 	defer tx.Rollback()
-	revision, err := requireConfigAdmin(ctx, tx, admin, projectID, false)
+	authorization, err := recordAuthorizationContext(tx, admin, projectID, "permission_preview.explain")
+	if err != nil {
+		return ProjectPermissionPreview{}, err
+	}
+	revision, err := requireConfigAdmin(ctx, authorization.Transaction(), admin, authorization.ProjectID(), false)
 	if err != nil {
 		return ProjectPermissionPreview{}, err
 	}
@@ -135,10 +139,10 @@ func (s *Store) PreviewProjectPermissions(ctx context.Context, admin Principal, 
 
 func permissionPreviewMember(ctx context.Context, tx *sql.Tx, subject Principal, projectID string) (role, denied string, err error) {
 	var disabled bool
-	err = tx.QueryRowContext(ctx, `SELECT tm.disabled_at IS NOT NULL, COALESCE(pm.role, '')
+	err = tx.QueryRowContext(ctx, `SELECT NOT (`+tenantMemberActiveSQL+`), COALESCE(pm.role, '')
 		FROM tenant_members tm LEFT JOIN project_members pm ON
-		(pm.tenant_id, pm.project_id, pm.member_id) = (tm.tenant_id, $2, tm.id)
-		WHERE (tm.tenant_id, tm.id) = ($1, $3)`, subject.TenantID, projectID, subject.MemberID).Scan(&disabled, &role)
+		(pm.tenant_id, pm.project_id, pm.member_id) = (tm.tenant_id, $3, tm.id)
+		WHERE (tm.tenant_id, tm.id) = ($1, $2)`, subject.TenantID, subject.MemberID, projectID).Scan(&disabled, &role)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "", missing("tenant_member_not_found", "组织成员不存在或无法访问")

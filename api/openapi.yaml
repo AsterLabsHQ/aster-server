@@ -574,7 +574,7 @@ paths:
       operationId: listMemberAccessTokens
       tags: [Member Identity]
       summary: List the member's access token metadata
-      description: The member and current tenant administrators can read the history, including expired or revoked credentials.
+      description: Active members can read their own history. Active tenant administrators can also read the history of inactive members, including expired or revoked credentials.
       responses:
         '200':
           description: Metadata for this member's access tokens, newest first.
@@ -593,7 +593,7 @@ paths:
       operationId: issueMemberAccessToken
       tags: [Member Identity]
       summary: Issue a personal or agent member access token
-      description: An active human member issues their own personal token. A tenant administrator issues tokens for active agent memberships.
+      description: An active human member issues their own personal token. An active tenant administrator issues tokens for active agent memberships.
       security:
         - memberSessionCookie: []
       parameters:
@@ -638,7 +638,7 @@ paths:
       operationId: revokeMemberAccessToken
       tags: [Member Identity]
       summary: Revoke a member's access token
-      description: The member and current tenant administrators can revoke this token. Repeated revocation of the same token succeeds.
+      description: Active members can revoke their own tokens. Active tenant administrators can also revoke tokens of inactive members. Repeated revocation of the same token succeeds for authorized callers.
       responses:
         '204': { description: The token is revoked. }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1433,6 +1433,7 @@ paths:
       operationId: listApplicationProjectGrants
       tags: [Applications]
       summary: List projects granted to this installation
+      description: A current tenant administrator can list grants to active projects in the installation's tenant.
       responses:
         '200':
           description: Current project grants
@@ -1452,6 +1453,7 @@ paths:
       operationId: setApplicationProjectGrant
       tags: [Applications]
       summary: Set the installation's role in a project that the tenant administrator also administers
+      description: Rechecks the caller's current tenant and direct project authority under the write locks.
       requestBody:
         required: true
         content:
@@ -1473,6 +1475,7 @@ paths:
       operationId: removeApplicationProjectGrant
       tags: [Applications]
       summary: Revoke the application's access to this project
+      description: Requires current tenant administrator and direct project administrator authority under the write locks.
       responses:
         '204': { description: The project grant is absent. }
         default: { $ref: '#/components/responses/Error' }
@@ -17116,7 +17119,7 @@ components:
             draftRevision: { $ref: '#/components/schemas/Revision' }
             projectId:
               $ref: '#/components/schemas/Id'
-              description: Project last captured as the draft source. Visible to members who administer the source project.
+              description: Project last captured as the draft source. Visible to its direct project administrators while the source is active.
             sourceProjectConfigRevision:
               $ref: '#/components/schemas/Revision'
               description: Published project configuration revision recorded at capture, with the same access requirements as projectId.
@@ -17397,7 +17400,7 @@ components:
             autoUpgradeUnfinished: { type: boolean }
             sourceProjectId:
               $ref: '#/components/schemas/Id'
-              description: Captured source project, visible with permission to manage the template and administer the source project.
+              description: Captured source project, visible to direct administrators of the active source who can also manage the template.
             sourceProjectConfigRevision:
               $ref: '#/components/schemas/Revision'
               description: Published source project configuration revision captured by this release, with the same access requirements as sourceProjectId.

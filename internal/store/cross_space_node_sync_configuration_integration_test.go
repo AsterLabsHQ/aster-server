@@ -95,7 +95,8 @@ func TestCrossSpaceNodeSyncConfigurationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ListCrossSpaceNodeSync(ctx, member, targetSpace.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.ListCrossSpaceNodeSync(ctx, store.Principal{TenantID: sender.TenantID, AppID: "app"}, targetSpace.ID, relation.ID)
+	app := installConfigurationTestApp(t, repo, sender, "节点联动权限应用")
+	_, err = repo.ListCrossSpaceNodeSync(ctx, app, targetSpace.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	initial := state(receiver, targetSpace.ID, forward)
 	if len(initial.SourceNodes)+len(initial.Grant.Nodes)+len(initial.Rule.Rules) != 0 || initial.Effective {

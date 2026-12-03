@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/authz"
 )
 
 type Space struct {
@@ -58,7 +59,28 @@ func spaceAccess(ctx context.Context, tx *sql.Tx, actor Principal, spaceID strin
 }
 
 func requireSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Principal, spaceID string, write bool) (Space, error) {
-	space, err := spaceAccess(ctx, tx, actor, spaceID, write)
+	return requireScopedSpaceAdmin(ctx, tx, actor, spaceID, "space.manage", write)
+}
+
+func requireScopedSpaceAdmin(ctx context.Context, tx *sql.Tx, actor Principal, spaceID, permissionID string, write bool) (Space, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		if actor.IsApplication() {
+			return Space{}, invalidApplicationToken()
+		}
+		return Space{}, missing("space_not_found", "空间不存在或无法访问")
+	}
+	if !configIdentifier.MatchString(spaceID) {
+		return Space{}, missing("space_not_found", "空间不存在或无法访问")
+	}
+	scope, err := authz.NewSpaceContext(tx, subject, actor.TenantID, spaceID, permissionID)
+	if errors.Is(err, authz.ErrSubjectNotAllowed) {
+		return Space{}, applicationOperationForbidden()
+	}
+	if err != nil {
+		return Space{}, err
+	}
+	space, err := spaceAccess(ctx, scope.Transaction(), actor, scope.SpaceID(), write)
 	if err != nil {
 		return Space{}, err
 	}
@@ -163,8 +185,10 @@ func (s *Store) SpaceMembers(ctx context.Context, actor Principal, spaceID strin
 			SELECT member_id, role FROM space_effective_members WHERE (tenant_id,space_id)=($1,$2)
 			UNION ALL
 			SELECT direct.member_id, direct.role FROM space_members direct
-			JOIN tenant_members disabled ON (disabled.tenant_id,disabled.id)=(direct.tenant_id,direct.member_id)
-			WHERE (direct.tenant_id,direct.space_id)=($1,$2) AND disabled.disabled_at IS NOT NULL
+			JOIN tenant_members member ON (member.tenant_id,member.id)=(direct.tenant_id,direct.member_id)
+			LEFT JOIN users account ON account.id=member.user_id
+			WHERE (direct.tenant_id,direct.space_id)=($1,$2)
+			AND (member.disabled_at IS NOT NULL OR account.status <> 'active')
 		) roster JOIN tenant_members tm ON (tm.tenant_id,tm.id)=($1,roster.member_id)
 		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.name, u.nickname, u.name), roster.member_id`, actor.TenantID, spaceID)
 	if err != nil {

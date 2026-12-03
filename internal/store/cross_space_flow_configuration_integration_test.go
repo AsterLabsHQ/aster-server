@@ -59,8 +59,13 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.ListCrossSpaceFlows(ctx, member, target.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.ListCrossSpaceFlows(ctx, store.Principal{TenantID: sender.TenantID, AppID: "app"}, target.ID, relation.ID)
+	app := installConfigurationTestApp(t, repo, sender, "流程联动权限应用")
+	_, err = repo.ListCrossSpaceFlows(ctx, app, target.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	incompleteApp := app
+	incompleteApp.InstallationID = ""
+	_, err = repo.ListCrossSpaceFlows(ctx, incompleteApp, target.ID, relation.ID)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	state := func(actor store.Principal, spaceID, direction string) store.CrossSpaceFlowDirection {
 		t.Helper()
 		views, err := repo.ListCrossSpaceFlows(ctx, actor, spaceID, relation.ID)

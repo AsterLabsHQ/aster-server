@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/authz"
 )
 
 const MemberAccessTokenPrefix = "ones_pat_"
@@ -60,27 +61,52 @@ func scanMemberAccessToken(row scanner) (MemberAccessToken, error) {
 	return token, nil
 }
 
-// A member sees and revokes their own tokens; a tenant administrator sees and revokes anyone's.
+type memberAccessTokenAction uint8
+
+const (
+	memberAccessTokenList memberAccessTokenAction = iota
+	memberAccessTokenIssue
+	memberAccessTokenRevoke
+)
+
+// Active members may see and revoke their own tokens. Active tenant administrators may also manage another member's tokens.
 // Issuing is narrower: a person's token is created only by that person, so an administrator can never
 // mint a credential that acts as someone else, while an agent's token is created only by an administrator.
-func authorizeMemberAccessTokens(ctx context.Context, tx *sql.Tx, actor Principal, memberID string, issuing bool) error {
-	if actor.MemberID == "" || actor.IsApplication() {
+func authorizeMemberAccessTokens(ctx context.Context, tx *sql.Tx, actor Principal, memberID string, action memberAccessTokenAction) error {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil || subject.Kind() != authz.Member {
 		return applicationOperationForbidden()
 	}
-	self := actor.MemberID == memberID
-	if !self {
-		if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	scope, err := authz.NewTenantContext(tx, subject, actor.TenantID, memberAccessTokenManagePermission)
+	if err != nil {
+		return err
+	}
+	if action != memberAccessTokenList {
+		// Serialize writes with tenant member deactivation before locking the linked
+		// account or touching a credential row.
+		if err := lockTenantDirectory(ctx, scope.Transaction(), scope.TenantID(), false); err != nil {
+			return err
+		}
+		if err := lockMemberAccessTokenActorAccount(ctx, scope); err != nil {
 			return err
 		}
 	}
+	self := scope.Subject().MemberID() == memberID
+	if self {
+		if err := requireTenantMember(ctx, scope.Transaction(), actor); err != nil {
+			return err
+		}
+	} else if err := requireTenantAdmin(ctx, scope.Transaction(), actor); err != nil {
+		return err
+	}
 	var kind string
 	var active bool
-	err := tx.QueryRowContext(ctx, `SELECT kind, disabled_at IS NULL FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
-		actor.TenantID, memberID).Scan(&kind, &active)
+	err = scope.Transaction().QueryRowContext(ctx, `SELECT kind, disabled_at IS NULL FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
+		scope.TenantID(), memberID).Scan(&kind, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return missing("tenant_member_not_found", "组织成员不存在或无法访问")
 	}
-	if err != nil || !issuing {
+	if err != nil || action != memberAccessTokenIssue {
 		return err
 	}
 	switch {
@@ -92,6 +118,20 @@ func authorizeMemberAccessTokens(ctx context.Context, tx *sql.Tx, actor Principa
 		return &Error{Code: "agent_token_admin_only", Message: "智能体的访问令牌由租户管理员签发", Status: 403}
 	}
 	return nil
+}
+
+// A global account suspension updates the account before revoking its credentials.
+// Lock the current caller's account in that same order, then verify its live status.
+func lockMemberAccessTokenActorAccount(ctx context.Context, scope authz.Context) error {
+	var id uuid.UUID
+	err := scope.Transaction().QueryRowContext(ctx, `SELECT account.id
+		FROM tenant_members member JOIN users account ON account.id = member.user_id
+		WHERE (member.tenant_id, member.id) = ($1, $2) FOR NO KEY UPDATE OF account`,
+		scope.TenantID(), scope.Subject().MemberID()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) IssueMemberAccessToken(ctx context.Context, actor Principal, memberID string, input IssueMemberAccessTokenInput) (IssuedMemberAccessToken, error) {
@@ -107,11 +147,7 @@ func (s *Store) IssueMemberAccessToken(ctx context.Context, actor Principal, mem
 		return IssuedMemberAccessToken{}, err
 	}
 	defer tx.Rollback()
-	// Deactivation takes the exclusive lock, so a token is never issued to a member being suspended.
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return IssuedMemberAccessToken{}, err
-	}
-	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, true); err != nil {
+	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, memberAccessTokenIssue); err != nil {
 		return IssuedMemberAccessToken{}, err
 	}
 	var accountID uuid.NullUUID
@@ -146,7 +182,7 @@ func (s *Store) MemberAccessTokens(ctx context.Context, actor Principal, memberI
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, false); err != nil {
+	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, memberAccessTokenList); err != nil {
 		return nil, err
 	}
 	tokens, err := queryRows(ctx, tx, scanMemberAccessToken, `SELECT `+memberAccessTokenColumns+` FROM member_access_tokens
@@ -168,7 +204,7 @@ func (s *Store) RevokeMemberAccessToken(ctx context.Context, actor Principal, me
 		return err
 	}
 	defer tx.Rollback()
-	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, false); err != nil {
+	if err := authorizeMemberAccessTokens(ctx, tx, actor, memberID, memberAccessTokenRevoke); err != nil {
 		return err
 	}
 	var found bool

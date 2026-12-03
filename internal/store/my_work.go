@@ -82,10 +82,9 @@ func (s *Store) MyWork(ctx context.Context, principal Principal, input MyWorkQue
 		JOIN project_members member
 			ON (member.tenant_id, member.project_id, member.member_id) =
 				(r.tenant_id, r.project_id, $2)
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (member.tenant_id, member.member_id)
 		JOIN active_projects p ON (p.tenant_id, p.id) = (r.tenant_id, r.project_id)
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		WHERE r.tenant_id = $1 AND r.archived_at IS NULL AND tm.disabled_at IS NULL
+		WHERE r.tenant_id = $1 AND r.archived_at IS NULL AND `+tenantMemberActiveSQL+`
 			AND `+recordVisibilitySQL("r", "$2", "member.role = 'admin'")+`
 			AND ($4::uuid IS NULL OR (assigned.project_id, assigned.record_id) > ($3, $4::uuid))
 		ORDER BY assigned.project_id, assigned.record_id LIMIT $5`,

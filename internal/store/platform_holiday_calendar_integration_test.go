@@ -39,6 +39,24 @@ func TestPlatformHolidayCalendarAndPreviewOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusForbidden, "platform_admin_required")
 	}
 
+	person, err := repo.CreateTenantMember(ctx, tenantAdmin, store.CreateTenantMemberInput{
+		Kind: store.MemberKindHuman, Name: "Platform calendar administrator", Login: "platform.calendar",
+	})
+	must(t, err)
+	platformOnly := store.Principal{TenantID: person.TenantID, MemberID: person.ID}
+	must(t, repo.GrantPlatformAdmin(ctx, platformOnly.TenantID, platformOnly.MemberID))
+	_, err = repo.ReplaceHolidayCalendar(ctx, platformOnly, "ZZ", 2028, sample)
+	must(t, err)
+	must(t, repo.DeleteHolidayCalendar(ctx, platformOnly, "ZZ", 2028))
+	_, err = repo.TenantMembers(ctx, platformOnly)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.Applications(ctx, platformOnly)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	mixed := app
+	mixed.MemberID = platformOnly.MemberID
+	_, err = repo.ReplaceHolidayCalendar(ctx, mixed, "ZZ", 2028, sample)
+	requireDomainError(t, err, http.StatusForbidden, "platform_admin_required")
+
 	// Grant platform admin to tenantAdmin and verify import validation.
 	must(t, repo.GrantPlatformAdmin(ctx, tenantAdmin.TenantID, tenantAdmin.MemberID))
 	_, err = repo.ReplaceHolidayCalendar(ctx, tenantAdmin, "cn", 2028, sample)

@@ -89,7 +89,8 @@ func TestCrossSpaceSyncConfigurationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.ListCrossSpaceSync(ctx, sender, outside.ID, relation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_relation_not_found")
-	_, err = repo.ListCrossSpaceSync(ctx, store.Principal{TenantID: sender.TenantID, AppID: "application"}, source.ID, relation.ID)
+	app := installConfigurationTestApp(t, repo, sender, "字段联动权限应用")
+	_, err = repo.ListCrossSpaceSync(ctx, app, source.ID, relation.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	grant := store.CrossSpaceSyncGrantInput{Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"priority", "evidence"}}
 	_, err = repo.SetCrossSpaceSyncGrant(ctx, receiver, target.ID, relation.ID, outbound, grant)

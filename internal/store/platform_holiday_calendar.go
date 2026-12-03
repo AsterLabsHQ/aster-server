@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/authz"
 )
 
 //go:embed builtin_holidays/*.json
@@ -127,16 +128,21 @@ func normalizeHolidayCalendarInput(region string, year int, input ReplaceHoliday
 
 func requirePlatformAdmin(ctx context.Context, tx *sql.Tx, actor Principal) (uuid.UUID, error) {
 	denied := &Error{Code: "platform_admin_required", Message: "需要平台管理员权限", Status: 403}
-	if actor.MemberID == "" || actor.IsApplication() {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil || subject.Kind() != authz.Member {
 		return uuid.Nil, denied
 	}
+	scope, err := authz.NewPlatformContext(tx, subject, platformManagePermission)
+	if err != nil {
+		return uuid.Nil, err
+	}
 	var userID uuid.UUID
-	err := tx.QueryRowContext(ctx, `SELECT u.id
+	err = scope.Transaction().QueryRowContext(ctx, `SELECT u.id
 		FROM tenant_members m
 		JOIN users u ON u.id = m.user_id
 		JOIN platform_admins pa ON pa.user_id = u.id
 		WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND u.status = 'active'`,
-		actor.TenantID, actor.MemberID).Scan(&userID)
+		scope.TenantID(), scope.Subject().MemberID()).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, denied
 	}

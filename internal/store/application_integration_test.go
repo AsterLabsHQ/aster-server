@@ -168,7 +168,19 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 	_, err = repo.CreateRecord(ctx, secondActor, otherProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = repo.CreateApplication(ctx, firstActor, sharedInput)
-	requireStatus(t, err, http.StatusForbidden)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	mixed := firstActor
+	mixed.MemberID = owner.MemberID
+	_, err = repo.Applications(ctx, mixed)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.TenantMembers(ctx, mixed)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.RotateApplicationSecret(ctx, mixed, first.Installation.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	err = repo.RemoveApplicationProjectGrant(ctx, mixed, first.Installation.ID, project.ID)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
+	_, err = repo.MemberAccessTokens(ctx, mixed, owner.MemberID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	creation := store.CreateRecordInput{TypeID: "delivery", Title: "应用创建的工作项", WorkflowID: "delivery-flow",
 		Values: map[string]json.RawMessage{"extended": json.RawMessage("false")}}

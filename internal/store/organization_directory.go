@@ -63,7 +63,7 @@ func (s *Store) OrganizationDirectory(ctx context.Context, actor Principal) (Org
 		return OrganizationDirectory{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return OrganizationDirectory{}, err
 	}
 	directory, err := readOrganizationDirectory(ctx, tx, actor.TenantID)
@@ -106,7 +106,7 @@ func (s *Store) replaceOrganizationDirectory(ctx context.Context, actor Principa
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return OrganizationDirectory{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return OrganizationDirectory{}, err
 	}
 	current, err := readOrganizationDirectory(ctx, tx, actor.TenantID)

@@ -21,8 +21,7 @@ func authorizeCrossProjectRecordSources(ctx context.Context, tx *sql.Tx, actor P
 		FROM unnest($3::text[]) WITH ORDINALITY requested(id, position)
 		JOIN active_projects p ON (p.tenant_id, p.id) = ($1, requested.id) `
 	const memberGrants = `JOIN project_members grant_row ON (grant_row.tenant_id, grant_row.project_id, grant_row.member_id) = (p.tenant_id, p.id, $2)
-		JOIN tenant_members member ON (member.tenant_id, member.id) = (grant_row.tenant_id, grant_row.member_id)
-		WHERE member.disabled_at IS NULL`
+		WHERE ` + tenantMemberActiveSQL
 	const applicationGrants = `JOIN application_project_grants grant_row
 		ON (grant_row.tenant_id, grant_row.project_id, grant_row.installation_id) = (p.tenant_id, p.id, $2)`
 	grants, subjectID := memberGrants, actor.MemberID

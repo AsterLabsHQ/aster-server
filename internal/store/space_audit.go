@@ -73,7 +73,7 @@ func (s *Store) SpaceAudit(ctx context.Context, actor Principal, spaceID string,
 		return SpaceAuditPage{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
+	if _, err := requireScopedSpaceAdmin(ctx, tx, actor, spaceID, "configuration_audit.read_space", false); err != nil {
 		return SpaceAuditPage{}, err
 	}
 	sqlQuery, args := spaceAuditListSQL(actor.TenantID, spaceID, query, position)
@@ -107,7 +107,7 @@ func (s *Store) SpaceAuditEvent(ctx context.Context, actor Principal, spaceID, e
 		return SpaceAuditDetail{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
+	if _, err := requireScopedSpaceAdmin(ctx, tx, actor, spaceID, "configuration_audit.read_space", false); err != nil {
 		return SpaceAuditDetail{}, err
 	}
 	if !configIdentifier.MatchString(eventID) {

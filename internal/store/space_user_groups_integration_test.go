@@ -44,7 +44,7 @@ func TestSpaceUserGroupDirectoryOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SpaceUserGroups(ctx, member, first.ID)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	app := store.Principal{TenantID: admin.TenantID, MemberID: admin.MemberID, AppID: "application"}
+	app := installConfigurationTestApp(t, repo, tenantAdmin, "空间用户组权限应用")
 	_, err = repo.SpaceUserGroups(ctx, app, first.ID)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 

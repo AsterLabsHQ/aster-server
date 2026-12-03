@@ -47,7 +47,7 @@ func (s *Store) TenantPermissionGroups(ctx context.Context, actor Principal) ([]
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return nil, err
 	}
 	groups, err := listPermissionGroups(ctx, tx, actor.TenantID, "", true)
@@ -113,7 +113,7 @@ func (s *Store) TenantPermissionGroup(ctx context.Context, actor Principal, grou
 		return TenantPermissionGroup{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	group, err := loadPermissionGroup(ctx, tx, actor.TenantID, "", groupID, false)
@@ -168,7 +168,7 @@ func (s *Store) CreateTenantPermissionGroup(ctx context.Context, actor Principal
 		return TenantPermissionGroup{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	if err := requireTenantManagementWrite(ctx, tx, actor); err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	group, err := createPermissionGroup(ctx, tx, actor, "", name, members, departments)
@@ -195,7 +195,7 @@ func (s *Store) UpdateTenantPermissionGroup(ctx context.Context, actor Principal
 		return TenantPermissionGroup{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	if err := requireTenantManagementWrite(ctx, tx, actor); err != nil {
 		return TenantPermissionGroup{}, err
 	}
 	group, err := loadPermissionGroup(ctx, tx, actor.TenantID, "", groupID, true)

@@ -84,7 +84,7 @@ func (s *Store) UpdateTenantMemberProfile(ctx context.Context, actor Principal, 
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return TenantMember{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
 	member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID, memberID)

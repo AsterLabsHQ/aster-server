@@ -8,12 +8,14 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 | Resource | Action | Parent | Subjects | Installation scope | Default policy | Lifecycle | Denial | Preview, apply and replay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| application | manage | tenant | member | — | Tenant administrator and installation approval | active | forbidden | Registration, approval, grant and uninstall each validate current state |
+| application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
+| application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
 | automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution |
 | comment | read | work_item | member | — | Reader can read parent work item | not deleted | omitted | — |
 | comment | write | work_item | member | — | Current readable work item, project comment write access and authorship or applicable moderation | active | forbidden | — |
-| configuration_audit | read | project or space | member | — | Current administrator of the applicable scope | current or retained history | concealed | — |
+| configuration_audit | read_project | project | member | — | Current direct project administrator | current or retained history | concealed | — |
+| configuration_audit | read_space | space | member | — | Current effective space administrator | current or retained history | concealed | — |
 | deliverable | publish | node_attempt | member, installation | work_items:write | Node, target and field or relation publication policy | current active attempt | forbidden | — |
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
@@ -21,6 +23,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
 | global_search | query | project | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
 | global_search | suggest | project | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
+| member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
 | metric_board | read | project or space | member, installation | work_items:read | Current eligible owner or public or restricted access. Installation reads require an authorized project board | active | concealed | — |
@@ -35,9 +38,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | panorama_view | edit | space | member | — | Current container edit access and separate source operation authority | active | forbidden | Save and remove validate source scope and current revision |
 | panorama_view | read | space | member | — | View access and distinct current permissions on each source | active | omitted | — |
 | permission_preview | explain | project | member | — | Direct project administrator | active | forbidden | Explicit administrator preview of a specified member |
-| platform | manage | — | member | — | Explicit platform administrator | active | forbidden | — |
+| platform | manage | — | member | — | Active member and explicit platform administrator of their global account | active | forbidden | — |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
+| project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
 | project_definition | publish | project | member | — | Project configuration administrator, including authorized space administrator | draft | forbidden | Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor |
 | project_template | manage | space | member | — | Authorized template or space administrator | active or explicitly trashed | forbidden | Preview and apply recheck source and target independently |
 | project_view | edit | project | member | — | Owner or eligible shared view collaborator | active | forbidden | Access management requires separate authority |

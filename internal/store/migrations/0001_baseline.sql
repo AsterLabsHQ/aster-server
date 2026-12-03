@@ -3706,31 +3706,6 @@ END) STORED,
 
 COMMENT ON COLUMN tenant_members.name IS 'Name within this tenant. Optional for human members and required for agents.';
 
-CREATE VIEW space_effective_members AS
- SELECT membership.tenant_id,
-    membership.space_id,
-    membership.member_id,
-        CASE
-            WHEN bool_or((membership.role = 'admin'::text)) THEN 'admin'::text
-            ELSE 'member'::text
-        END AS role
-   FROM (( SELECT space_members.tenant_id,
-            space_members.space_id,
-            space_members.member_id,
-            space_members.role
-           FROM space_members
-        UNION ALL
-         SELECT grant_rule.tenant_id,
-            grant_rule.space_id,
-            department_member.member_id,
-            grant_rule.role
-           FROM ((space_department_grants grant_rule
-             JOIN tenant_department_ancestors lineage ON (((lineage.tenant_id = grant_rule.tenant_id) AND (lineage.ancestor_id = grant_rule.department_id))))
-             JOIN tenant_department_members department_member ON (((department_member.tenant_id = lineage.tenant_id) AND (department_member.department_id = lineage.descendant_id))))) membership
-     JOIN tenant_members member ON (((member.tenant_id = membership.tenant_id) AND (member.id = membership.member_id))))
-  WHERE (member.disabled_at IS NULL)
-  GROUP BY membership.tenant_id, membership.space_id, membership.member_id;
-
 CREATE TABLE task_dependencies (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -4066,6 +4041,25 @@ CREATE TABLE users (
 
 COMMENT ON COLUMN users.name IS 'Full account name.';
 COMMENT ON COLUMN users.nickname IS 'Optional nickname chosen separately from the full account name.';
+
+CREATE VIEW space_effective_members AS
+SELECT membership.tenant_id, membership.space_id, membership.member_id,
+    CASE WHEN bool_or(membership.role = 'admin') THEN 'admin' ELSE 'member' END AS role
+FROM (
+    SELECT tenant_id, space_id, member_id, role
+    FROM space_members
+    UNION ALL
+    SELECT grant_rule.tenant_id, grant_rule.space_id, department_member.member_id, grant_rule.role
+    FROM space_department_grants grant_rule
+    JOIN tenant_department_ancestors lineage
+        ON (lineage.tenant_id, lineage.ancestor_id) = (grant_rule.tenant_id, grant_rule.department_id)
+    JOIN tenant_department_members department_member
+        ON (department_member.tenant_id, department_member.department_id) = (lineage.tenant_id, lineage.descendant_id)
+) membership
+JOIN tenant_members member ON (member.tenant_id, member.id) = (membership.tenant_id, membership.member_id)
+LEFT JOIN users account ON account.id = member.user_id
+WHERE member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status = 'active')
+GROUP BY membership.tenant_id, membership.space_id, membership.member_id;
 
 CREATE TABLE user_account_audit_events (
     user_id uuid NOT NULL,

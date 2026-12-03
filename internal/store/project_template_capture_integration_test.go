@@ -286,6 +286,64 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		t.Fatalf("template with no source project reported provenance: %+v", builtin)
 	}
 
+	t.Run("source project deletion conceals provenance until restoration", func(t *testing.T) {
+		ctx := t.Context()
+		source, config, _ := newSource("可恢复的来源项目", "独立缺陷定义", "模板保留的共享视图")
+		_, err := repo.SetProjectMember(ctx, owner, source.ID, otherAdmin.MemberID, "admin")
+		must(t, err)
+		template, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{
+			ProjectID: source.ID, Name: "来源可恢复的模板", DraftOnly: true,
+		})
+		must(t, err)
+		release, err := repo.PublishTemplateDraft(ctx, otherAdmin, template.ID, store.PublishProjectTemplateDraftInput{DraftRevision: 1})
+		must(t, err)
+
+		type captureProjection struct {
+			draft   store.ProjectTemplateDraft
+			release store.ProjectTemplateRelease
+			summary store.ProjectTemplateDraftSummary
+		}
+		read := func() captureProjection {
+			t.Helper()
+			draft, err := repo.TemplateDraft(ctx, otherAdmin, template.ID)
+			must(t, err)
+			preview, err := repo.TemplateRelease(ctx, otherAdmin, template.ID, release.Revision)
+			must(t, err)
+			catalog, err := repo.TemplateDrafts(ctx, otherAdmin)
+			must(t, err)
+			for _, summary := range catalog {
+				if summary.ID == template.ID {
+					return captureProjection{draft: draft, release: preview, summary: summary}
+				}
+			}
+			t.Fatal("the draft catalog omitted the independently managed template")
+			return captureProjection{}
+		}
+		before := read()
+		if before.draft.ProjectID != source.ID || before.draft.SourceProjectConfigRevision != config.Revision ||
+			before.release.SourceProjectID != source.ID || before.release.SourceProjectConfigRevision != config.Revision ||
+			before.summary.ProjectID != source.ID || before.summary.SourceProjectConfigRevision != config.Revision ||
+			before.draft.Definition == nil || before.release.Definition == nil || len(before.release.SharedViews) != 1 {
+			t.Fatalf("active source provenance or portable template contents are missing: %+v", before)
+		}
+
+		deleted, err := repo.DeleteProject(ctx, owner, source.ID, source.LifecycleRevision)
+		must(t, err)
+		concealed := before
+		concealed.draft.ProjectID, concealed.draft.SourceProjectConfigRevision = "", 0
+		concealed.release.SourceProjectID, concealed.release.SourceProjectConfigRevision = "", 0
+		concealed.summary.ProjectID, concealed.summary.SourceProjectConfigRevision = "", 0
+		if after := read(); !reflect.DeepEqual(after, concealed) {
+			t.Fatalf("deleting the source disclosed provenance or changed portable template settings: %+v", after)
+		}
+
+		_, err = repo.RestoreProjectFromRecycleBin(ctx, owner, source.ID, deleted.Revision)
+		must(t, err)
+		if restored := read(); !reflect.DeepEqual(restored, before) {
+			t.Fatalf("restoring the source did not restore its authorized capture provenance: %+v", restored)
+		}
+	})
+
 	t.Run("source project demotion redacts independent capture history", func(t *testing.T) {
 		ctx := t.Context()
 		independent, err := repo.CreateTemplate(ctx, otherAdmin, store.CreateTemplateInput{

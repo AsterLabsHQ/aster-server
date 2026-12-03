@@ -86,7 +86,7 @@ func (s *Store) TenantMembers(ctx context.Context, actor Principal) ([]TenantMem
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return nil, err
 	}
 	members, err := queryRows(ctx, tx, scanTenantDirectoryMember, tenantDirectoryQuery+` ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, actor.TenantID)
@@ -102,7 +102,7 @@ func (s *Store) TenantMember(ctx context.Context, actor Principal, memberID stri
 		return TenantMember{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
 	member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID, memberID)
@@ -157,7 +157,7 @@ func (s *Store) CreateTenantMember(ctx context.Context, actor Principal, input C
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return TenantMember{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
 	memberID, err := newSystemID()
@@ -272,7 +272,7 @@ func (s *Store) setTenantMemberActive(ctx context.Context, actor Principal, memb
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return TenantMember{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
 	member, err := loadTenantDirectoryMember(ctx, tx, actor.TenantID, memberID)

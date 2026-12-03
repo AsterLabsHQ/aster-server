@@ -163,7 +163,7 @@ const (
 // and the installation's captured grant are checked separately after binding.
 func authorizeEventActor(ctx context.Context, tx *sql.Tx, actor Principal, permissionID string) (authz.Subject, error) {
 	if !actor.IsApplication() {
-		if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+		if err := requireTenantAdmin(ctx, tx, actor); err != nil {
 			return authz.Subject{}, err
 		}
 	}

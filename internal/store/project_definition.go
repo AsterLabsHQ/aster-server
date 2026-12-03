@@ -163,7 +163,11 @@ func (s *Store) PublishProjectDefinitionDraft(ctx context.Context, actor Princip
 		return ProjectConfig{}, err
 	}
 	defer tx.Rollback()
-	current, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, true)
+	authorization, err := recordAuthorizationContext(tx, actor, projectID, "project_definition.publish")
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	current, role, err := manageProjectConfiguration(ctx, authorization.Transaction(), actor, authorization.ProjectID(), true)
 	if err != nil {
 		return ProjectConfig{}, err
 	}

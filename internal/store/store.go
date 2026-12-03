@@ -52,14 +52,13 @@ func projectRoleAccess(ctx context.Context, tx *sql.Tx, principal Principal, pro
 	query := `SELECT ` + projectRowColumns + `, COALESCE(p.current_config_revision, 0), m.role
 		FROM projects p
 		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (m.tenant_id, m.member_id)
-		WHERE p.tenant_id = $1 AND p.id = $2 AND project_scope_is_active(p.tenant_id,p.id)
-		AND m.member_id = $3 AND tm.disabled_at IS NULL`
+		WHERE p.tenant_id = $1 AND p.id = $3 AND project_scope_is_active(p.tenant_id,p.id)
+		AND m.member_id = $2 AND ` + tenantMemberActiveSQL
 	if lock {
 		// All writes take the project lock before checking mutable constraints or allocating outbox positions.
 		query += " FOR UPDATE OF p, m"
 	}
-	err := tx.QueryRowContext(ctx, query, principal.TenantID, projectID, principal.MemberID).
+	err := tx.QueryRowContext(ctx, query, principal.TenantID, principal.MemberID, projectID).
 		Scan(append(project.targets(), &revision, &role)...)
 	if err == nil && lock {
 		// The lock might have waited for a member or space lifecycle change after taking its statement snapshot.
@@ -82,8 +81,7 @@ func (s *Store) Projects(ctx context.Context, principal Principal) ([]Project, e
 	}
 	return queryRows(ctx, s.db, scanProject, `SELECT `+projectRowColumns+` FROM active_projects p
 		JOIN project_members m ON (m.tenant_id, m.project_id) = (p.tenant_id, p.id)
-		JOIN tenant_members tm ON (tm.tenant_id, tm.id) = (m.tenant_id, m.member_id)
-		WHERE p.tenant_id = $1 AND m.member_id = $2 AND tm.disabled_at IS NULL
+		WHERE p.tenant_id = $1 AND m.member_id = $2 AND `+tenantMemberActiveSQL+`
 		ORDER BY p.name, p.id`, principal.TenantID, principal.MemberID)
 }
 

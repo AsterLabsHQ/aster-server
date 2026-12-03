@@ -44,7 +44,7 @@ func (s *Store) CreateTemplate(ctx context.Context, actor Principal, input Creat
 	var template Template
 	var contents projectTemplateContents
 	if spaceAuthored {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, input.SpaceID, true); err != nil {
+		if _, err := requireScopedSpaceAdmin(ctx, tx, actor, input.SpaceID, "project_template.manage", true); err != nil {
 			return Template{}, err
 		}
 		if derived {
@@ -144,7 +144,7 @@ func captureProjectTemplate(ctx context.Context, tx *sql.Tx, actor Principal, pr
 		actor.TenantID, projectID).Scan(&template.SpaceID); err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, template.SpaceID, write); err != nil {
+	if _, err := requireScopedSpaceAdmin(ctx, tx, actor, template.SpaceID, "project_template.manage", write); err != nil {
 		return Template{}, projectTemplateContents{}, err
 	}
 	definition, err := loadProjectDefinition(ctx, tx, actor.TenantID, projectID, revision)
@@ -194,7 +194,7 @@ func (s *Store) TemplateDrafts(ctx context.Context, actor Principal) ([]ProjectT
 		t.lifecycle_revision
 		FROM project_template_drafts d JOIN project_templates t ON (t.tenant_id, t.id) = (d.tenant_id, d.template_id)
 		LEFT JOIN project_members source_admin ON (source_admin.tenant_id,source_admin.project_id,source_admin.member_id)=
-			(d.tenant_id,d.source_project_id,$2) AND source_admin.role='admin'
+			(d.tenant_id,d.source_project_id,$2) AND `+projectTemplateCaptureSourceAdminSQL+`
 		WHERE t.tenant_id = $1 AND t.deleted_at IS NULL AND `+templateHomeActiveSQL+` AND (`+templateManageableToMember+`)
 		ORDER BY t.created_at DESC, t.id`, actor.TenantID, actor.MemberID)
 	if err != nil {
@@ -274,7 +274,7 @@ func (s *Store) SaveTemplateDraft(ctx context.Context, actor Principal, template
 		}
 		draft.ProjectID, draft.SourceProjectConfigRevision = input.ProjectID, contents.sourceProjectConfigRevision
 	} else {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, draft.SpaceID, true); err != nil {
+		if _, err := requireScopedSpaceAdmin(ctx, tx, actor, draft.SpaceID, "project_template.manage", true); err != nil {
 			return ProjectTemplateDraft{}, err
 		}
 		contents, err = decodeProjectTemplateSnapshot(draft.snapshot)
@@ -324,7 +324,7 @@ func (s *Store) PublishTemplateDraft(ctx context.Context, actor Principal, templ
 	if err != nil {
 		return ProjectTemplateRelease{}, err
 	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, root.SpaceID, true); err != nil {
+	if _, err := requireScopedSpaceAdmin(ctx, tx, actor, root.SpaceID, "project_template.manage", true); err != nil {
 		return ProjectTemplateRelease{}, err
 	}
 	prior, err := scanProjectTemplateRelease(tx.QueryRowContext(ctx, projectTemplateReleaseQuery+` AND draft_revision = $3`, actor.TenantID, templateID, draftRevision))

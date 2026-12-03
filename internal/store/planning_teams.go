@@ -69,7 +69,7 @@ func (s *Store) PlanningTeams(ctx context.Context, actor Principal, spaceID stri
 	statement := `SELECT ` + planningTeamColumns + ` FROM tenant_planning_teams team WHERE team.tenant_id=$1`
 	args := []any{actor.TenantID}
 	if spaceID == "" {
-		if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+		if err := requireTenantManagement(ctx, tx, actor); err != nil {
 			return nil, err
 		}
 	} else {
@@ -92,7 +92,7 @@ func (s *Store) PlanningTeam(ctx context.Context, actor Principal, teamID string
 		return PlanningTeam{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return PlanningTeam{}, err
 	}
 	team, err := loadPlanningTeam(ctx, tx, actor.TenantID, teamID, false)
@@ -112,7 +112,7 @@ func (s *Store) CreatePlanningTeam(ctx context.Context, actor Principal, input C
 		return PlanningTeam{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	if err := requireTenantManagementWrite(ctx, tx, actor); err != nil {
 		return PlanningTeam{}, err
 	}
 	if err := validatePlanningTeamReferences(ctx, tx, actor.TenantID, input, PlanningTeam{}); err != nil {
@@ -145,7 +145,7 @@ func (s *Store) UpdatePlanningTeam(ctx context.Context, actor Principal, teamID 
 		return PlanningTeam{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	if err := requireTenantManagementWrite(ctx, tx, actor); err != nil {
 		return PlanningTeam{}, err
 	}
 	current, err := loadPlanningTeam(ctx, tx, actor.TenantID, teamID, true)

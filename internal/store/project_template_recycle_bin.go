@@ -109,7 +109,7 @@ func (s *Store) changeTemplateLifecycle(ctx context.Context, actor Principal, te
 		return TemplateRecycleBinEntry{}, err
 	}
 	if entry.SpaceID != "" {
-		if _, err := requireSpaceAdmin(ctx, tx, actor, entry.SpaceID, true); err != nil {
+		if _, err := requireScopedSpaceAdmin(ctx, tx, actor, entry.SpaceID, "project_template.manage", true); err != nil {
 			return TemplateRecycleBinEntry{}, err
 		}
 	}

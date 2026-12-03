@@ -14,7 +14,7 @@ type projectTemplateDraftState struct {
 func (draft projectTemplateDraftState) preview(ctx context.Context, tx *sql.Tx, actor Principal,
 	contents *projectTemplateContents,
 ) (ProjectTemplateDraft, error) {
-	// Capture provenance is visible to administrators of the source project.
+	// Only direct administrators of an active source project can see its capture provenance.
 	if draft.ProjectID != "" {
 		visible, err := projectTemplateCaptureSourceVisible(ctx, tx, actor, draft.ProjectID)
 		if err != nil {
@@ -64,12 +64,16 @@ func (stored storedProjectTemplateRelease) addCaptureSource(ctx context.Context,
 	return nil
 }
 
+// Both the draft catalog and draft/release details require the same live source grant.
+const projectTemplateCaptureSourceAdminSQL = `source_admin.role='admin'
+	AND project_scope_is_active(source_admin.tenant_id,source_admin.project_id)`
+
 func projectTemplateCaptureSourceVisible(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (bool, error) {
 	var visible bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members source_admin
 		JOIN tenant_members member ON (member.tenant_id,member.id)=(source_admin.tenant_id,source_admin.member_id)
 		WHERE (source_admin.tenant_id,source_admin.project_id,source_admin.member_id)=($1,$2,$3)
-		AND source_admin.role='admin' AND member.disabled_at IS NULL)`, actor.TenantID, projectID, actor.MemberID).Scan(&visible)
+		AND `+projectTemplateCaptureSourceAdminSQL+` AND member.disabled_at IS NULL)`, actor.TenantID, projectID, actor.MemberID).Scan(&visible)
 	return visible, err
 }
 
@@ -97,7 +101,7 @@ func loadProjectTemplateRoot(ctx context.Context, tx *sql.Tx, actor Principal, t
 	if err != nil || !edit {
 		return root, err
 	}
-	_, err = requireSpaceAdmin(ctx, tx, actor, root.SpaceID, false)
+	_, err = requireScopedSpaceAdmin(ctx, tx, actor, root.SpaceID, "project_template.manage", false)
 	return root, err
 }
 

@@ -44,11 +44,15 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 	foreign := store.Principal{TenantID: "another-tenant", MemberID: admin.MemberID}
 	_, err = repo.SpaceSettings(ctx, foreign, space.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	app := store.Principal{TenantID: admin.TenantID, MemberID: admin.MemberID, AppID: "example"}
+	app := installConfigurationTestApp(t, repo, admin, "空间设置权限应用")
 	_, err = repo.SpaceSettings(ctx, app, space.ID)
-	requireStatus(t, err, http.StatusForbidden)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	_, err = repo.UpdateSpaceSettings(ctx, app, space.ID, change)
-	requireStatus(t, err, http.StatusForbidden)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	mixed := app
+	mixed.MemberID = admin.MemberID
+	_, err = repo.UpdateSpaceSettings(ctx, mixed, space.ID, change)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	for _, zone := range []string{"Local", "+08:00", "Asia/DoesNotExist"} {
 		bad := change
 		bad.BaseTimeZone = zone

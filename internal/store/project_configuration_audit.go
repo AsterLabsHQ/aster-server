@@ -52,7 +52,11 @@ func (s *Store) ProjectConfigurationAudit(ctx context.Context, actor Principal, 
 		return ProjectConfigurationAuditPage{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	authorization, err := recordAuthorizationContext(tx, actor, projectID, "configuration_audit.read_project")
+	if err != nil {
+		return ProjectConfigurationAuditPage{}, err
+	}
+	if _, err := requireConfigAdmin(ctx, authorization.Transaction(), actor, authorization.ProjectID(), false); err != nil {
 		return ProjectConfigurationAuditPage{}, err
 	}
 	sqlQuery, args := projectConfigurationAuditListSQL(actor.TenantID, projectID, query, position)
@@ -86,7 +90,11 @@ func (s *Store) ProjectConfigurationAuditEvent(ctx context.Context, actor Princi
 		return ProjectConfigurationAuditDetail{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "configuration_audit.read_project")
+	if err != nil {
+		return ProjectConfigurationAuditDetail{}, err
+	}
+	if _, err := requireConfigAdmin(ctx, scope.Transaction(), actor, scope.ProjectID(), false); err != nil {
 		return ProjectConfigurationAuditDetail{}, err
 	}
 	if !configIdentifier.MatchString(eventID) {

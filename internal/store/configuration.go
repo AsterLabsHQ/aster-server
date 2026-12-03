@@ -10,13 +10,7 @@ import (
 // requireConfigAdmin requires a direct project administrator for commands
 // such as membership, application grants and cross-space operations.
 func requireConfigAdmin(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (int64, error) {
-	_, revision, err := projectAccess(ctx, tx, principal, projectID, write)
-	if err != nil {
-		return 0, err
-	}
-	var role string
-	err = tx.QueryRowContext(ctx, `SELECT role FROM project_members
-		WHERE tenant_id = $1 AND project_id = $2 AND member_id = $3`, principal.TenantID, projectID, principal.MemberID).Scan(&role)
+	_, revision, role, err := projectAccessWithRole(ctx, tx, principal, projectID, write)
 	if err != nil {
 		return 0, err
 	}
@@ -30,8 +24,9 @@ func requireConfigAdmin(ctx context.Context, tx *sql.Tx, principal Principal, pr
 // over this project's configuration. memberRole remains the actor's actual
 // project role for callers that also need to enforce work item access.
 func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Principal, projectID string, write bool) (revision int64, memberRole string, err error) {
-	if principal.IsApplication() {
-		return 0, "", applicationOperationForbidden()
+	scope, err := recordAuthorizationContext(tx, principal, projectID, "project_definition.manage")
+	if err != nil {
+		return 0, "", err
 	}
 	if write {
 		if err := lockTenantDirectory(ctx, tx, principal.TenantID, false); err != nil {
@@ -40,18 +35,18 @@ func manageProjectConfiguration(ctx context.Context, tx *sql.Tx, principal Princ
 	}
 	const query = `SELECT COALESCE(p.current_config_revision, 0), p.space_id, COALESCE(m.role, ''), COALESCE(s.role, '')
 		FROM projects p
-		JOIN tenant_members tm ON (tm.tenant_id,tm.id)=(p.tenant_id,$3) AND tm.disabled_at IS NULL
+		JOIN tenant_members tm ON (tm.tenant_id,tm.id)=(p.tenant_id,$2)
 		LEFT JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(p.tenant_id,p.id,tm.id)
 		LEFT JOIN space_effective_members s ON (s.tenant_id,s.space_id,s.member_id)=(p.tenant_id,p.space_id,tm.id)
-		WHERE (p.tenant_id,p.id)=($1,$2) AND project_scope_is_active(p.tenant_id,p.id)
-		AND (m.role IS NOT NULL OR s.role = 'admin')`
+		WHERE (p.tenant_id,p.id)=($1,$3) AND project_scope_is_active(p.tenant_id,p.id)
+		AND (m.role IS NOT NULL OR s.role = 'admin') AND ` + tenantMemberActiveSQL
 	var spaceID, projectRole string
 	read := func(lock bool) error {
 		statement := query
 		if lock {
 			statement += " FOR UPDATE OF p"
 		}
-		err := tx.QueryRowContext(ctx, statement, principal.TenantID, projectID, principal.MemberID).
+		err := scope.Transaction().QueryRowContext(ctx, statement, scope.Subject().TenantID(), scope.Subject().MemberID(), scope.ProjectID()).
 			Scan(&revision, &spaceID, &memberRole, &projectRole)
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing("project_not_found", "项目不存在或无法访问")

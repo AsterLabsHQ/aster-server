@@ -86,32 +86,6 @@ func allowsApplicationScopes(approved, requested []string) bool {
 	return true
 }
 
-func requireApplicationTenantAdmin(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	denied := &Error{Code: "tenant_admin_required", Message: "需要租户管理员权限", Status: 403}
-	if actor.MemberID == "" || actor.IsApplication() {
-		return denied
-	}
-	var allowed bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_admins a
-		JOIN tenant_members m ON (m.tenant_id, m.id) = (a.tenant_id, a.member_id)
-		LEFT JOIN users u ON u.id = m.user_id
-		WHERE a.tenant_id = $1 AND a.member_id = $2 AND m.disabled_at IS NULL
-		AND (m.user_id IS NULL OR u.status = 'active'))`,
-		actor.TenantID, actor.MemberID).Scan(&allowed)
-	if err == nil && !allowed {
-		return denied
-	}
-	return err
-}
-
-func requireApplicationTenantAdminWrite(ctx context.Context, tx *sql.Tx, actor Principal) error {
-	// Tenant-only mutations have no project lock to serialize against deactivation.
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return err
-	}
-	return requireApplicationTenantAdmin(ctx, tx, actor)
-}
-
 // GrantTenantAdmin is a trusted operator command; it is not reachable via the application API.
 func (s *Store) GrantTenantAdmin(ctx context.Context, tenantID, memberID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -163,11 +137,12 @@ func (s *Store) Applications(ctx context.Context, actor Principal) ([]Applicatio
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, false)
+	if err != nil {
 		return nil, err
 	}
-	apps, err := queryRows(ctx, tx, scanApplication, `SELECT `+applicationColumns+`
-		FROM applications WHERE tenant_id = $1 ORDER BY created_at, id`, actor.TenantID)
+	apps, err := queryRows(ctx, scope.Transaction(), scanApplication, `SELECT `+applicationColumns+`
+		FROM applications WHERE tenant_id = $1 ORDER BY created_at, id`, scope.TenantID())
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +169,13 @@ func (s *Store) CreateApplication(ctx context.Context, actor Principal, input Cr
 		return Application{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, true)
+	if err != nil {
 		return Application{}, err
 	}
 	app, err := scanApplication(tx.QueryRowContext(ctx, `INSERT INTO applications (id, tenant_id, name, visibility, scopes)
 		VALUES ($1, $2, $3, $4, $5) RETURNING `+applicationColumns,
-		uuid.NewString(), actor.TenantID, input.Name, input.Visibility, scopes))
+		uuid.NewString(), scope.TenantID(), input.Name, input.Visibility, scopes))
 	if err != nil {
 		return Application{}, err
 	}
@@ -233,12 +209,13 @@ func (s *Store) ApplicationInstallations(ctx context.Context, actor Principal) (
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, false)
+	if err != nil {
 		return nil, err
 	}
-	installations, err := queryRows(ctx, tx, scanApplicationInstallation, `SELECT `+applicationInstallationColumns+`
+	installations, err := queryRows(ctx, scope.Transaction(), scanApplicationInstallation, `SELECT `+applicationInstallationColumns+`
 		FROM application_installations i JOIN applications a ON a.id = i.application_id
-		WHERE i.tenant_id = $1 ORDER BY i.created_at, i.id`, actor.TenantID)
+		WHERE i.tenant_id = $1 ORDER BY i.created_at, i.id`, scope.TenantID())
 	if err != nil {
 		return nil, err
 	}
@@ -255,11 +232,12 @@ func (s *Store) InstallApplication(ctx context.Context, actor Principal, input I
 		return ApplicationInstallationCredential{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, true)
+	if err != nil {
 		return ApplicationInstallationCredential{}, err
 	}
 	app, err := scanApplication(tx.QueryRowContext(ctx, `SELECT `+applicationColumns+`
-		FROM applications WHERE id = $1 AND (tenant_id = $2 OR visibility = 'shared')`, input.ApplicationID, actor.TenantID))
+		FROM applications WHERE id = $1 AND (tenant_id = $2 OR visibility = 'shared')`, input.ApplicationID, scope.TenantID()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ApplicationInstallationCredential{}, missing("application_not_found", "应用不存在或无法安装")
 	}
@@ -269,7 +247,7 @@ func (s *Store) InstallApplication(ctx context.Context, actor Principal, input I
 	if !allowsApplicationScopes(app.Scopes, scopes) {
 		return ApplicationInstallationCredential{}, invalid("invalid_application_scopes", "安装批准的权限范围须由应用声明")
 	}
-	install := ApplicationInstallation{ID: uuid.NewString(), ApplicationID: app.ID, Name: app.Name, TenantID: actor.TenantID,
+	install := ApplicationInstallation{ID: uuid.NewString(), ApplicationID: app.ID, Name: app.Name, TenantID: scope.TenantID(),
 		AuthorizedScopes: scopes, CredentialRevision: 1}
 	secret := newOpaqueCredential(applicationSecretPrefix)
 	digest := applicationSecretDigest(install.ID, install.CredentialRevision, secret)
@@ -316,10 +294,11 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actor Principal, in
 		return ApplicationInstallationCredential{}, err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, true)
+	if err != nil {
 		return ApplicationInstallationCredential{}, err
 	}
-	install, err := findApplicationInstallation(ctx, tx, actor.TenantID, installationID, true, false)
+	install, err := findApplicationInstallation(ctx, scope.Transaction(), scope.TenantID(), installationID, true, false)
 	if err != nil {
 		return ApplicationInstallationCredential{}, err
 	}
@@ -327,10 +306,10 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actor Principal, in
 	secret := newOpaqueCredential(applicationSecretPrefix)
 	digest := applicationSecretDigest(install.ID, install.CredentialRevision, secret)
 	if _, err := tx.ExecContext(ctx, `UPDATE application_installations SET credential_revision = $3, secret_digest = $4
-		WHERE tenant_id = $1 AND id = $2`, actor.TenantID, install.ID, install.CredentialRevision, digest[:]); err != nil {
+		WHERE tenant_id = $1 AND id = $2`, scope.TenantID(), install.ID, install.CredentialRevision, digest[:]); err != nil {
 		return ApplicationInstallationCredential{}, err
 	}
-	if err := deleteApplicationTokens(ctx, tx, actor.TenantID, install.ID); err != nil {
+	if err := deleteApplicationTokens(ctx, tx, scope.TenantID(), install.ID); err != nil {
 		return ApplicationInstallationCredential{}, err
 	}
 	if err := appendApplicationManagementAudit(ctx, tx, actor, "application.secret_rotated", install.ApplicationID, install.ID, "", map[string]any{
@@ -350,10 +329,11 @@ func (s *Store) UninstallApplication(ctx context.Context, actor Principal, insta
 		return err
 	}
 	defer tx.Rollback()
-	if err := requireApplicationTenantAdminWrite(ctx, tx, actor); err != nil {
+	scope, err := authorizeApplicationManagement(ctx, tx, actor, true)
+	if err != nil {
 		return err
 	}
-	install, err := findApplicationInstallation(ctx, tx, actor.TenantID, installationID, true, true)
+	install, err := findApplicationInstallation(ctx, scope.Transaction(), scope.TenantID(), installationID, true, true)
 	if err != nil {
 		return err
 	}
@@ -361,17 +341,17 @@ func (s *Store) UninstallApplication(ctx context.Context, actor Principal, insta
 		return tx.Commit()
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE application_installations SET revoked_at = clock_timestamp()
-		WHERE tenant_id = $1 AND id = $2`, actor.TenantID, install.ID); err != nil {
+		WHERE tenant_id = $1 AND id = $2`, scope.TenantID(), install.ID); err != nil {
 		return err
 	}
-	if err := deleteApplicationTokens(ctx, tx, actor.TenantID, install.ID); err != nil {
+	if err := deleteApplicationTokens(ctx, tx, scope.TenantID(), install.ID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM application_project_grants WHERE tenant_id = $1 AND installation_id = $2`,
-		actor.TenantID, install.ID); err != nil {
+		scope.TenantID(), install.ID); err != nil {
 		return err
 	}
-	if err := revokeEventSubscriptionsForGrant(ctx, tx, actor.TenantID, install.ID, ""); err != nil {
+	if err := revokeEventSubscriptionsForGrant(ctx, tx, scope.TenantID(), install.ID, ""); err != nil {
 		return err
 	}
 	if err := appendApplicationManagementAudit(ctx, tx, actor, "application.uninstalled", install.ApplicationID, install.ID, "", nil); err != nil {

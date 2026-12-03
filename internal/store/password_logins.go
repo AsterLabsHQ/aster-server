@@ -118,7 +118,7 @@ func (s *Store) SetTenantMemberLogin(ctx context.Context, actor Principal, membe
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return TenantMember{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantMember{}, err
 	}
 	userID, _, err := passwordLoginMember(ctx, tx, actor.TenantID, memberID)
@@ -201,7 +201,7 @@ func (s *Store) IssuePasswordSetup(ctx context.Context, actor Principal, memberI
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return PasswordSetup{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return PasswordSetup{}, err
 	}
 	userID, member, err := passwordLoginMember(ctx, tx, actor.TenantID, memberID)

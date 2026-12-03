@@ -156,7 +156,7 @@ func (s *Store) UpdateTenantWorkCalendar(ctx context.Context, actor Principal, i
 	if err := lockTenantDirectory(ctx, tx, actor.TenantID, true); err != nil {
 		return TenantWorkCalendar{}, err
 	}
-	if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantWorkCalendar{}, err
 	}
 	current, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
@@ -225,7 +225,7 @@ func (s *Store) PreviewTenantWorkCalendar(ctx context.Context, actor Principal, 
 	}
 	preview := WorkCalendarPreview{Revision: calendar.Revision, Days: make([]WorkCalendarDay, 0, count)}
 	if input.Calendar != nil {
-		if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+		if err := requireTenantManagement(ctx, tx, actor); err != nil {
 			return WorkCalendarPreview{}, err
 		}
 		calendar, err = normalizeTenantWorkCalendar(*input.Calendar)
