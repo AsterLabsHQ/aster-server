@@ -20,11 +20,11 @@ func capturePublicMetricResult(ctx context.Context, tx *sql.Tx, plan panoramaMet
 	if err != nil {
 		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
-	proof, err := captureMetricSnapshotProof(ctx, tx, plan, objects)
+	result, err := queryMetricCandidateBuckets(ctx, tx, int64(0), plan, objects)
 	if err != nil {
 		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
-	result, err := queryMetricCandidateBuckets(ctx, tx, int64(0), plan, objects)
+	proof, err := captureMetricSnapshotProof(ctx, tx, plan, objects)
 	if err != nil {
 		return metricResult[int64]{}, metricSnapshotProof{}, err
 	}
@@ -36,6 +36,51 @@ type metricSnapshotCandidate struct {
 	parentID    string
 	nodeID      string
 	sourceIndex int
+}
+
+type metricSnapshotRollupRecord struct {
+	projectID string
+	recordID  string
+}
+
+func (scope *metricSnapshotPlanScope) captureRollupRecords(projectID string, result calculatedRecordRollup) error {
+	if result.overflow || result.evidenceOverflow {
+		return metricSnapshotProofLimit()
+	}
+	if result.withheld || result.traversedIDs == nil {
+		return metricSnapshotRequiresPublicQuery()
+	}
+	// The origin is evidence even when the rollup is empty or the resulting
+	// formula excludes it from the chart.
+	scope.rollupRecords[metricSnapshotRollupRecord{projectID, result.id}] = true
+	for _, id := range result.traversedIDs {
+		scope.rollupRecords[metricSnapshotRollupRecord{projectID, id}] = true
+	}
+	if len(scope.rollupRecords) > maxMetricSnapshotRecords {
+		return metricSnapshotProofLimit()
+	}
+	return nil
+}
+
+func readMetricSnapshotRollupRecords(ctx context.Context, tx *sql.Tx, scope *metricSnapshotPlanScope) ([]metricSnapshotRecord, error) {
+	if len(scope.rollupRecords) == 0 {
+		return nil, nil
+	}
+	projects, ids := make([]string, 0, len(scope.rollupRecords)), make([]string, 0, len(scope.rollupRecords))
+	for record := range scope.rollupRecords {
+		projects, ids = append(projects, record.projectID), append(ids, record.recordID)
+	}
+	records, err := queryRows(ctx, tx, func(row scanner) (metricSnapshotRecord, error) {
+		var record metricSnapshotRecord
+		err := row.Scan(&record.ProjectID, &record.TypeID, &record.RecordID)
+		return record, err
+	}, `SELECT r.project_id,r.type_id,r.id FROM unnest($2::text[],$3::uuid[]) picked(project_id,record_id)
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,picked.project_id,picked.record_id)
+		WHERE `+metricPublicRecordVisibilitySQL("r"), scope.tenantID, projects, ids)
+	if err == nil && len(records) != len(scope.rollupRecords) {
+		return nil, metricSnapshotRequiresPublicQuery()
+	}
+	return records, err
 }
 
 func captureMetricSnapshotProof(ctx context.Context, tx *sql.Tx, plan panoramaMetricPlan, objects []panoramaMetricObjectRow) (metricSnapshotProof, error) {
@@ -71,10 +116,19 @@ func captureMetricSnapshotProof(ctx context.Context, tx *sql.Tx, plan panoramaMe
 			}
 		}
 	}
+	// Candidate expansion and aggregation can both prepare formula operands.
+	// Read the collected coordinates only after both queries have finished.
+	rollupRecords, err := readMetricSnapshotRollupRecords(ctx, tx, bound)
+	if err != nil {
+		return metricSnapshotProof{}, err
+	}
+	for _, record := range rollupRecords {
+		records[record] = true
+	}
 	if len(records) > maxMetricSnapshotRecords {
 		return metricSnapshotProof{}, metricSnapshotProofLimit()
 	}
-	nodes, err := pinMetricSnapshotNodes(ctx, tx, bound.tenantID, nodes)
+	nodes, err = pinMetricSnapshotNodes(ctx, tx, bound.tenantID, nodes)
 	if err != nil {
 		return metricSnapshotProof{}, err
 	}
@@ -180,6 +234,12 @@ func validateMetricSnapshotPublicProof(ctx context.Context, tx *sql.Tx, tenantID
 			return false, err
 		}
 	}
+	if len(proof.Relations) != 0 {
+		allowed, err := validateMetricSnapshotRelations(ctx, tx, tenantID, proof.Relations)
+		if !allowed || err != nil {
+			return false, err
+		}
+	}
 	if len(proof.Records) != 0 {
 		allowed, err := validateMetricSnapshotRecords(ctx, tx, tenantID, proof.Records)
 		if !allowed || err != nil {
@@ -192,7 +252,30 @@ func validateMetricSnapshotPublicProof(ctx context.Context, tx *sql.Tx, tenantID
 	return true, nil
 }
 
+func validateMetricSnapshotRelations(ctx context.Context, tx *sql.Tx, tenantID string, relations []metricSnapshotRelation) (bool, error) {
+	projects := make([]string, len(relations))
+	ids := make([]string, len(relations))
+	sources := make([]string, len(relations))
+	targets := make([]string, len(relations))
+	selectors := make([]string, len(relations))
+	for i, relation := range relations {
+		projects[i], ids[i] = relation.ProjectID, relation.RelationID
+		sources[i], targets[i], selectors[i] = relation.SourceTypeID, relation.TargetTypeID, relation.SelectorFieldID
+	}
+	var allowed bool
+	err := tx.QueryRowContext(ctx, `SELECT count(*)=cardinality($3::text[])
+		FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[]) picked(project_id,id,source_type_id,target_type_id,selector_id)
+		JOIN active_projects p ON (p.tenant_id,p.id)=($1,picked.project_id)
+		JOIN relation_defs relation ON (relation.tenant_id,relation.project_id,relation.id)=(p.tenant_id,p.id,picked.id)
+		WHERE (relation.source_type_id,relation.target_type_id,COALESCE(relation.target_field_id,''))=
+			(picked.source_type_id,picked.target_type_id,picked.selector_id)`, tenantID, projects, ids, sources, targets, selectors).Scan(&allowed)
+	return allowed, err
+}
+
 func validateMetricSnapshotFields(ctx context.Context, tx *sql.Tx, tenantID string, fields []metricSnapshotField) (bool, error) {
+	if len(fields) == 0 {
+		return true, nil
+	}
 	projects := make([]string, len(fields))
 	types := make([]string, len(fields))
 	ids := make([]string, len(fields))

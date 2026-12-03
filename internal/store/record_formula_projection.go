@@ -326,7 +326,15 @@ func (access recordAccess) projectedFormulaRollups(ctx context.Context, rows []r
 			if err != nil {
 				return nil, err
 			}
+			if access.rollupProof != nil && len(results) != len(ids) {
+				return nil, metricSnapshotRequiresPublicQuery()
+			}
 			for _, result := range results {
+				if access.rollupProof != nil {
+					if err := access.rollupProof(definition, result); err != nil {
+						return nil, err
+					}
+				}
 				if result.overflow || result.withheld {
 					continue
 				}

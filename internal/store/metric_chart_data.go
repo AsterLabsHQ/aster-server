@@ -127,7 +127,7 @@ func readPublicMetricDigestChart(ctx context.Context, tx *sql.Tx, tenantID strin
 		data.buckets, data.snapshot = snapshot.Result.Buckets, &snapshot.MetricChartSnapshotSummary
 		return data, nil
 	}
-	plan, err := preparePublicMetricPlan(ctx, tx, chart.plan)
+	plan, err := preparePublicMetricPlan(ctx, tx, chart.plan, false)
 	if err != nil {
 		return savedMetricChartData{}, err
 	}

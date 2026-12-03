@@ -1,6 +1,9 @@
 package store
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type ProjectRollup struct {
 	ID           string             `json:"id"`
@@ -12,10 +15,11 @@ type ProjectRollup struct {
 }
 
 type ProjectRollupHop struct {
-	Kind       string `json:"kind,omitempty"`
-	RelationID string `json:"relationId,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	TypeID     string `json:"typeId,omitempty"`
+	Kind        string   `json:"kind,omitempty"`
+	RelationID  string   `json:"relationId,omitempty"`
+	RelationIDs []string `json:"relationIds,omitempty"`
+	Direction   string   `json:"direction,omitempty"`
+	TypeID      string   `json:"typeId,omitempty"`
 }
 
 const (
@@ -23,10 +27,12 @@ const (
 	rollupSum            = "sum"
 	rollupStatusCount    = "status_counts"
 	rollupChildrenHop    = "children"
+	rollupDescendantsHop = "descendants"
 	rollupForward        = "forward"
 	rollupReverse        = "reverse"
 	maxProjectRollups    = 40
 	maxProjectRollupHops = 4
+	maxRollupRelations   = 150
 )
 
 func normalizeProjectRollups(rollups []ProjectRollup) error {
@@ -58,56 +64,108 @@ func normalizeProjectRollups(rollups []ProjectRollup) error {
 			hop := &rollup.Path[j]
 			switch hop.Kind {
 			case rollupChildrenHop:
-				if !configIdentifier.MatchString(hop.TypeID) || hop.RelationID != "" || hop.Direction != "" {
+				if !configIdentifier.MatchString(hop.TypeID) || hop.RelationID != "" || hop.RelationIDs != nil || hop.Direction != "" {
 					return invalid("invalid_project_rollup_path", "子任务路径只可指定子任务类型")
 				}
+			case rollupDescendantsHop:
+				if hop.RelationID != "" || hop.Direction != "" || hop.TypeID != "" ||
+					len(hop.RelationIDs) == 0 || !validDefinitionIDs(hop.RelationIDs, maxRollupRelations) {
+					return invalid("invalid_project_rollup_path", "后代路径须指定 1 至 150 个不重复的层级关系")
+				}
+				hop.RelationIDs = slices.Sorted(slices.Values(hop.RelationIDs))
 			case "", "relation":
-				if !configIdentifier.MatchString(hop.RelationID) || (hop.Direction != rollupForward && hop.Direction != rollupReverse) || hop.TypeID != "" {
+				if !configIdentifier.MatchString(hop.RelationID) || (hop.Direction != rollupForward && hop.Direction != rollupReverse) ||
+					hop.TypeID != "" || hop.RelationIDs != nil {
 					return invalid("invalid_project_rollup_path", "关联路径须指定关系和正向或反向")
 				}
 				hop.Kind = ""
 			default:
-				return invalid("invalid_project_rollup_path", "路径只支持关系和子任务")
+				return invalid("invalid_project_rollup_path", "路径只支持关系、子任务和后代")
 			}
 		}
 	}
 	return nil
 }
 
-func rollupTerminalType(rollup ProjectRollup, types map[string]ProjectWorkItemType, relations map[string]Relation) (string, error) {
-	current := rollup.SourceTypeID
-	if types[current].ID == "" {
-		return "", invalid("invalid_project_rollup_path", "汇总起始工作项类型不存在")
+func rollupTerminalTypes(rollup ProjectRollup, types map[string]ProjectWorkItemType, relations map[string]Relation) (map[string]bool, error) {
+	if types[rollup.SourceTypeID].ID == "" {
+		return nil, invalid("invalid_project_rollup_path", "汇总起始工作项类型不存在")
 	}
+	current := map[string]bool{rollup.SourceTypeID: true}
 	for _, hop := range rollup.Path {
-		if hop.Kind == rollupChildrenHop {
+		switch hop.Kind {
+		case rollupChildrenHop:
 			if !types[hop.TypeID].IsTask {
-				return "", invalid("invalid_project_rollup_path", "子任务路径的目标须为已定义的子任务类型")
+				return nil, invalid("invalid_project_rollup_path", "子任务路径的目标须为已定义的子任务类型")
 			}
-			current = hop.TypeID
-			continue
+			current = map[string]bool{hop.TypeID: true}
+		case rollupDescendantsHop:
+			var err error
+			current, err = rollupDescendantTypes(current, hop.RelationIDs, types, relations)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			relation := relations[hop.RelationID]
+			from, to := relation.SourceTypeID, relation.TargetTypeID
+			if hop.Direction == rollupReverse {
+				from, to = to, from
+			}
+			if relation.ID == "" || !current[from] || types[to].ID == "" {
+				return nil, invalid("invalid_project_rollup_path", "汇总路径须使用已定义的关系，且前后类型连续")
+			}
+			current = map[string]bool{to: true}
 		}
-		relation := relations[hop.RelationID]
-		from, to := relation.SourceTypeID, relation.TargetTypeID
-		if hop.Direction == rollupReverse {
-			from, to = to, from
-		}
-		if relation.ID == "" || from != current || types[to].ID == "" {
-			return "", invalid("invalid_project_rollup_path", "汇总路径须使用已定义的关系，且前后类型连续")
-		}
-		current = to
 	}
 	return current, nil
 }
 
+func rollupDescendantTypes(start map[string]bool, relationIDs []string, types map[string]ProjectWorkItemType, relations map[string]Relation) (map[string]bool, error) {
+	bySource := make(map[string][]Relation)
+	for _, id := range relationIDs {
+		relation := relations[id]
+		source, target := types[relation.SourceTypeID], types[relation.TargetTypeID]
+		if relation.ID == "" || !relation.Hierarchy || source.ID == "" || source.Disabled || target.ID == "" || target.Disabled {
+			return nil, invalid("invalid_project_rollup_path", "后代路径只能引用连接已启用工作项类型的层级关系")
+		}
+		bySource[source.ID] = append(bySource[source.ID], relation)
+	}
+
+	// A start type is a possible result only when a selected relation reaches it.
+	// Expanding each reached type at its shortest distance is sufficient even when types form cycles.
+	terminal := make(map[string]bool)
+	reachedRelations := make(map[string]bool)
+	frontier := start
+	for depth := 0; depth < maxRecordHierarchyDepth && len(frontier) != 0; depth++ {
+		next := make(map[string]bool)
+		for source := range frontier {
+			for _, relation := range bySource[source] {
+				reachedRelations[relation.ID] = true
+				target := relation.TargetTypeID
+				if !terminal[target] {
+					terminal[target] = true
+					next[target] = true
+				}
+			}
+		}
+		frontier = next
+	}
+	if len(terminal) == 0 || len(reachedRelations) != len(relationIDs) {
+		return nil, invalid("invalid_project_rollup_path", "后代路径的全部关系须能从前一跳在 10 层深度内到达")
+	}
+	return terminal, nil
+}
+
 func validateProjectRollup(rollup ProjectRollup, types map[string]ProjectWorkItemType, fields map[string]ProjectField,
 	bindings map[string]map[string]bool, relations map[string]Relation) error {
-	terminal, err := rollupTerminalType(rollup, types, relations)
-	if err != nil {
+	terminals, err := rollupTerminalTypes(rollup, types, relations)
+	if err != nil || rollup.Operation != rollupSum {
 		return err
 	}
-	if rollup.Operation == rollupSum && (!bindings[terminal][rollup.FieldID] || fields[rollup.FieldID].Kind != "number") {
-		return invalid("invalid_project_rollup_field", "求和字段须为路径终点类型绑定的数字字段")
+	for terminal := range terminals {
+		if !bindings[terminal][rollup.FieldID] || fields[rollup.FieldID].Kind != "number" {
+			return invalid("invalid_project_rollup_field", "求和字段须为路径每个终点类型绑定的数字字段")
+		}
 	}
 	return nil
 }

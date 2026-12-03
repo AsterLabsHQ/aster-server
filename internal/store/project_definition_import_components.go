@@ -347,6 +347,8 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		for i := range value.Path {
 			hop := &value.Path[i]
 			hop.RelationID = rewrite(projectDefinitionRelation, hop.RelationID)
+			hop.RelationIDs = rewriteProjectImportReferences(hop.RelationIDs, projectDefinitionRelation, rewrite)
+			slices.Sort(hop.RelationIDs)
 			hop.TypeID = rewrite(projectDefinitionType, hop.TypeID)
 		}
 		return value

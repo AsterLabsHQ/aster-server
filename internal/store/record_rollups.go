@@ -32,11 +32,7 @@ func (s *Store) RecordRollups(ctx context.Context, actor Principal, projectID, r
 		return RecordRollups{}, err
 	}
 	defer tx.Rollback()
-	revision, err := projectRevisionForScope(ctx, tx, actor, projectID, ApplicationScopeWorkItemsRead, false)
-	if err != nil {
-		return RecordRollups{}, err
-	}
-	access, err := loadRecordAccess(ctx, tx, actor, projectID)
+	access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
 	if err != nil {
 		return RecordRollups{}, err
 	}
@@ -83,10 +79,13 @@ func (s *Store) RecordRollups(ctx context.Context, actor Principal, projectID, r
 }
 
 type recordRollupQuery struct {
-	path     strings.Builder
-	args     []any
-	terminal string
-	overflow []string
+	path            strings.Builder
+	args            []any
+	terminal        string
+	hops            []string
+	public          bool
+	memberParameter string
+	adminParameter  string
 }
 
 func (query *recordRollupQuery) bind(value any) string {
@@ -96,15 +95,26 @@ func (query *recordRollupQuery) bind(value any) string {
 
 func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []ProjectRollupHop) *recordRollupQuery {
 	query := &recordRollupQuery{
-		args:     []any{access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin},
+		args:     []any{access.actor.TenantID, access.projectID, recordIDs},
 		terminal: "rollup_origin",
-		overflow: make([]string, 0, len(hops)),
+		hops:     make([]string, 0, len(hops)),
+		public:   access.publicMetricRead,
+	}
+	if !query.public {
+		query.memberParameter, query.adminParameter = query.bind(access.memberID()), query.bind(access.admin)
 	}
 	query.path.WriteString(`WITH rollup_origin AS (SELECT origin.id)`)
 	limit := query.bind(maxRollupHopRecords + 1)
 	for i, hop := range hops {
 		next := "rollup_hop_" + strconv.Itoa(i+1)
-		fmt.Fprintf(&query.path, ", %s AS MATERIALIZED (SELECT r.id FROM (", next)
+		fmt.Fprintf(&query.path, ", %s AS MATERIALIZED (", next)
+		if hop.Kind == rollupDescendantsHop {
+			query.writeDescendants(hop.RelationIDs, limit)
+			query.terminal = next
+			query.hops = append(query.hops, next)
+			continue
+		}
+		query.path.WriteString("SELECT r.id FROM (")
 		destinationType := "reachable.type_id"
 		if hop.Kind == rollupChildrenHop {
 			fmt.Fprintf(&query.path, `SELECT DISTINCT edge.id FROM %s previous
@@ -119,19 +129,85 @@ func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []Proje
 				JOIN record_links edge ON (edge.tenant_id, edge.project_id, edge.relation_id, edge.%[3]s_id) = ($1, $2, %[4]s, previous.id)`,
 				to, query.terminal, from, query.bind(hop.RelationID))
 		}
-		// The lateral limit keeps a keyed record lookup for each distinct candidate even when
-		// PostgreSQL has stale estimates for the number of edges beneath an owner.
-		fmt.Fprintf(&query.path, `) reachable JOIN LATERAL (
-			SELECT candidate.id, candidate.tenant_id, candidate.project_id, candidate.type_id,
-				candidate.archived_at, candidate.deleted_at, candidate.created_by_member_id, candidate.attributes
-			FROM records candidate WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, %s, reachable.id)
-			LIMIT 1) r ON true
-			WHERE r.archived_at IS NULL AND %s LIMIT %s)`,
-			destinationType, recordVisibilitySQL("r", "$4", "$5"), limit)
+		fmt.Fprintf(&query.path, `) reachable %s WHERE %s LIMIT %s)`,
+			rollupCandidateJoinSQL(destinationType, "reachable.id"), query.visible("r"), limit)
 		query.terminal = next
-		query.overflow = append(query.overflow, fmt.Sprintf("(SELECT count(*) FROM %s) = %s", next, limit))
+		query.hops = append(query.hops, next)
 	}
 	return query
+}
+
+func (query *recordRollupQuery) visible(alias string) string {
+	if query.public {
+		return publicRecordVisibilitySQL(alias, recordLifecycleActive)
+	}
+	return recordVisibilityInLifecycleSQL(alias, query.memberParameter, query.adminParameter, recordLifecycleActive)
+}
+
+const rollupCandidateColumns = `candidate.id, candidate.tenant_id, candidate.project_id, candidate.type_id,
+		candidate.archived_at, candidate.deleted_at, candidate.created_by_member_id, candidate.attributes`
+
+func rollupCandidateJoinSQL(typeID, recordID string) string {
+	// Keep a keyed record lookup even when PostgreSQL has stale edge estimates.
+	return fmt.Sprintf(`JOIN LATERAL (
+		SELECT %s
+		FROM records candidate WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, %s, %s)
+		LIMIT 1) r ON true`, rollupCandidateColumns, typeID, recordID)
+}
+
+func (query *recordRollupQuery) writeDescendants(relationIDs []string, limit string) {
+	// A hierarchy target has one parent across all relations. The frontier is
+	// unique within a level, and a target may repeat across levels when one
+	// starting record descends from another. Only reached records enter seen.
+	// Match the whole frontier together to avoid one scoped edge scan per
+	// parent under stale statistics. Materialize the new array once per level.
+	fmt.Fprintf(&query.path, `WITH RECURSIVE walk(frontier, seen, depth) AS (
+		SELECT ARRAY(SELECT id FROM %[1]s), ARRAY[]::uuid[], 0
+		UNION ALL
+		SELECT next.ids, walk.seen || next.ids, walk.depth + 1
+		FROM walk CROSS JOIN LATERAL (
+			SELECT ARRAY(
+				SELECT r.id FROM record_links edge
+				JOIN LATERAL (
+					SELECT %[3]s FROM records candidate
+					WHERE (candidate.tenant_id, candidate.project_id) = ($1, $2)
+						-- Seek in primary-key order. An equality estimate of one row
+						-- allowed PostgreSQL to filter IDs after a wide scope scan.
+						AND candidate.id >= edge.target_id
+					ORDER BY candidate.id
+					LIMIT 1
+				) r ON (r.id, r.type_id) = (edge.target_id, edge.target_type_id)
+				LEFT JOIN unnest(walk.seen) visited(id) ON visited.id = r.id
+				WHERE (edge.tenant_id, edge.project_id) = ($1, $2)
+					AND edge.hierarchy AND edge.source_id = ANY(walk.frontier)
+					AND edge.relation_id COLLATE "C" = ANY(%[2]s::text[])
+					AND visited.id IS NULL AND %[4]s
+				LIMIT (%[5]s::integer - cardinality(walk.seen))
+			) AS ids OFFSET 0
+		) next
+		WHERE walk.depth < %[6]d AND cardinality(walk.seen) < %[5]s AND cardinality(next.ids) > 0
+	)
+	SELECT unnest(deepest.seen) AS id FROM (SELECT seen FROM walk ORDER BY depth DESC LIMIT 1) deepest)`,
+		query.terminal, query.bind(relationIDs), rollupCandidateColumns,
+		query.visible("r"), limit, maxRecordHierarchyDepth)
+}
+
+func (query *recordRollupQuery) bounds() string {
+	checks := make([]string, 0, len(query.hops))
+	for _, hop := range query.hops {
+		checks = append(checks, fmt.Sprintf("(SELECT count(*) FROM %s) = %d", hop, maxRollupHopRecords+1))
+	}
+	return strings.Join(checks, ` OR `)
+}
+
+func (query *recordRollupQuery) proof() string {
+	hops := make([]string, 0, len(query.hops))
+	for _, hop := range query.hops {
+		hops = append(hops, `SELECT id FROM `+hop)
+	}
+	return `, CASE WHEN NOT bounds.overflow AND NOT COALESCE(aggregate.withheld, false) THEN to_jsonb(ARRAY(
+		SELECT DISTINCT reached.id FROM (` + strings.Join(hops, ` UNION ALL `) + `) reached
+		WHERE reached.id <> origin.id LIMIT ` + strconv.Itoa(maxMetricSnapshotRecords+1) + `)) END AS evidence`
 }
 
 func calculateRecordRollup(ctx context.Context, access recordAccess, recordID string, definition ProjectRollup) (json.RawMessage, error) {
@@ -150,10 +226,12 @@ func calculateRecordRollup(ctx context.Context, access recordAccess, recordID st
 }
 
 type calculatedRecordRollup struct {
-	id       string
-	value    json.RawMessage
-	overflow bool
-	withheld bool
+	id               string
+	value            json.RawMessage
+	overflow         bool
+	withheld         bool
+	traversedIDs     []string
+	evidenceOverflow bool
 }
 
 func calculateRecordRollups(ctx context.Context, access recordAccess, recordIDs []string, definition ProjectRollup, strictMeasure bool) ([]calculatedRecordRollup, error) {
@@ -163,25 +241,41 @@ func calculateRecordRollups(ctx context.Context, access recordAccess, recordIDs 
 		return nil, err
 	}
 	typeID := query.bind(definition.SourceTypeID)
+	withProof := access.publicMetricRead && access.rollupProof != nil
+	var proofColumn, proofCalculation string
+	if withProof {
+		proofColumn, proofCalculation = `, calculation.evidence`, query.proof()
+	}
 	// Each root keeps its own distinct, authorized sets and traversal limits.
 	// No capped or unauthorized aggregate is returned to the caller as a value.
 	statement := `WITH origins AS MATERIALIZED (
 		SELECT r.id FROM unnest($3::uuid[]) requested(id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = ($1, $2, ` + typeID + `, requested.id)
-		WHERE r.archived_at IS NULL AND ` + recordVisibilitySQL("r", "$4", "$5") + `
+		WHERE ` + query.visible("r") + `
 	)
-	SELECT origin.id, calculation.overflow, COALESCE(calculation.withheld, false), calculation.value
+	SELECT origin.id, calculation.overflow, COALESCE(calculation.withheld, false), calculation.value` + proofColumn + `
 	FROM origins origin CROSS JOIN LATERAL (` + query.path.String() + `
 		SELECT bounds.overflow, aggregate.withheld,
-			CASE WHEN NOT aggregate.withheld THEN aggregate.value::text END AS value
-		FROM (SELECT (` + strings.Join(query.overflow, ` OR `) + `) AS overflow) bounds
+			CASE WHEN NOT aggregate.withheld THEN aggregate.value::text END AS value` + proofCalculation + `
+		FROM (SELECT (` + query.bounds() + `) AS overflow) bounds
 		LEFT JOIN LATERAL (` + aggregate + `) aggregate ON NOT bounds.overflow
 	) calculation`
 	return queryRows(ctx, access.tx, func(row scanner) (calculatedRecordRollup, error) {
 		var result calculatedRecordRollup
 		var value sql.NullString
-		if err := row.Scan(&result.id, &result.overflow, &result.withheld, &value); err != nil {
+		var evidence []byte
+		destinations := []any{&result.id, &result.overflow, &result.withheld, &value}
+		if withProof {
+			destinations = append(destinations, &evidence)
+		}
+		if err := row.Scan(destinations...); err != nil {
 			return calculatedRecordRollup{}, err
+		}
+		if len(evidence) != 0 {
+			if err := json.Unmarshal(evidence, &result.traversedIDs); err != nil {
+				return calculatedRecordRollup{}, err
+			}
+			result.evidenceOverflow = len(result.traversedIDs) > maxMetricSnapshotRecords
 		}
 		if !result.overflow && !result.withheld {
 			result.value = json.RawMessage("null")
@@ -205,11 +299,15 @@ func (query *recordRollupQuery) aggregate(definition ProjectRollup, strictMeasur
 		if strictMeasure {
 			withheld = `COALESCE(bool_or(NOT grant_check.readable), false)`
 		}
+		readable := "project_public_field_allows(measure.read_role_ids, measure.read_group_ids)"
+		if !query.public {
+			readable = recordFieldReadableSQL("r", "measure", query.memberParameter, query.adminParameter)
+		}
 		return `SELECT to_jsonb(sum(CASE WHEN grant_check.readable AND jsonb_typeof(r.attributes->` + field + `::text) = 'number'
 			THEN (r.attributes->>` + field + `::text)::numeric END)) AS value, ` + withheld + ` AS withheld` + terminalRecords + `
 			LEFT JOIN field_defs measure ON (measure.tenant_id, measure.project_id, measure.type_id, measure.id)
 				= (r.tenant_id, r.project_id, r.type_id, ` + field + `::text) AND measure.kind = 'number'
-			CROSS JOIN LATERAL (SELECT measure.id IS NOT NULL AND ` + recordFieldReadableSQL("r", "measure", "$4", "$5") + ` AS readable) grant_check`, nil
+			CROSS JOIN LATERAL (SELECT measure.id IS NOT NULL AND ` + readable + ` AS readable) grant_check`, nil
 	case rollupStatusCount:
 		return `SELECT jsonb_build_object('todo', count(*) FILTER (WHERE pinned_status.category = 'todo'),
 			'inProgress', count(*) FILTER (WHERE pinned_status.category = 'in_progress'),

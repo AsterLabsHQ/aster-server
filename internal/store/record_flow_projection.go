@@ -88,7 +88,7 @@ func projectRuntimeDefinition(definition *ProjectDefinition, types []Type) *Proj
 		typesByID := indexBy(config.Types, func(kind ProjectWorkItemType) string { return kind.ID })
 		relationsByID := indexBy(config.Relations, func(relation Relation) string { return relation.ID })
 		config.Rollups = filterReleaseItems(config.Rollups, func(rollup ProjectRollup) bool {
-			_, err := rollupTerminalType(rollup, typesByID, relationsByID)
+			_, err := rollupTerminalTypes(rollup, typesByID, relationsByID)
 			return err == nil
 		})
 	}

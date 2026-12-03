@@ -186,12 +186,21 @@ func templateViewRollupReadability(definition *ProjectDefinition, types map[stri
 		}
 		relations := indexBy(definition.Relations, func(relation Relation) string { return relation.ID })
 		for _, rollup := range definition.Rollups {
-			terminal, err := rollupTerminalType(rollup, readableTypes, relations)
+			terminals, err := rollupTerminalTypes(rollup, readableTypes, relations)
 			if err != nil {
 				continue
 			}
-			field, exists := fields[terminal][rollup.FieldID]
-			readable[rollup.ID] = rollup.FieldID == "" || exists && !field.hasReadRestrictions()
+			readable[rollup.ID] = true
+			if rollup.FieldID == "" {
+				continue
+			}
+			for terminal := range terminals {
+				field, exists := fields[terminal][rollup.FieldID]
+				if !exists || field.hasReadRestrictions() {
+					readable[rollup.ID] = false
+					break
+				}
+			}
 		}
 	}
 	return func(ref formulaRollupRef) bool { return readable[ref.ID] }

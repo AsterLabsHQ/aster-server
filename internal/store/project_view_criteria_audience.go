@@ -126,14 +126,24 @@ func (catalog viewCatalog) sharedCriteriaRollups(sourceTypeID string) map[string
 		if rollup.SourceTypeID != sourceTypeID {
 			continue
 		}
-		terminal, err := rollupTerminalType(rollup, types, relations)
+		terminals, err := rollupTerminalTypes(rollup, types, relations)
 		if err != nil || slices.ContainsFunc(rollup.Path, func(hop ProjectRollupHop) bool {
+			if hop.Kind == rollupDescendantsHop {
+				// Hierarchy relations cannot define a field selector.
+				return false
+			}
 			relation := relations[hop.RelationID]
 			return hop.Kind == rollupChildrenHop || !catalog.publicCriteriaField(relation.TargetTypeID, relation.TargetFieldID)
 		}) {
 			continue
 		}
-		readable[rollup.ID] = catalog.publicCriteriaField(terminal, rollup.FieldID)
+		readable[rollup.ID] = true
+		for terminal := range terminals {
+			if !catalog.publicCriteriaField(terminal, rollup.FieldID) {
+				readable[rollup.ID] = false
+				break
+			}
+		}
 	}
 	return readable
 }

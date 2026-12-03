@@ -51,7 +51,7 @@ func (s *Store) refreshMetricChartSnapshot(ctx context.Context, actor Principal,
 	if chart.sourceError != nil {
 		return MetricChartSnapshot{}, chart.sourceError
 	}
-	plan, err := preparePublicMetricPlan(ctx, tx, chart.plan)
+	plan, err := preparePublicMetricPlan(ctx, tx, chart.plan, true)
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}

@@ -14163,10 +14163,22 @@ components:
                 properties:
                   kind: { const: children }
                   typeId: { $ref: '#/components/schemas/Id' }
+              - type: object
+                additionalProperties: false
+                required: [kind, relationIds]
+                properties:
+                  kind: { const: descendants }
+                  relationIds:
+                    type: array
+                    minItems: 1
+                    maxItems: 150
+                    uniqueItems: true
+                    items: { $ref: '#/components/schemas/Id' }
+                    description: Hierarchy relations to follow from parent to child. Each relation must be reachable within ten links from the preceding hop. The result contains distinct visible descendants.
         operation: { enum: [count, sum, status_counts] }
         fieldId:
           $ref: '#/components/schemas/Id'
-          description: Numeric field bound to the terminal type for sum.
+          description: Numeric field bound to every possible terminal type for sum.
       if:
         properties:
           operation: { const: sum }

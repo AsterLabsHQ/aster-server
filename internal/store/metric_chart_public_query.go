@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"maps"
 	"slices"
 )
@@ -11,17 +10,26 @@ import (
 const maxMetricSnapshotRecords = 10000
 
 type metricSnapshotProof struct {
-	ProjectIDs   []string                `json:"projectIds"`
-	Fields       []metricSnapshotField   `json:"fields"`
-	Records      []metricSnapshotRecord  `json:"records"`
-	Nodes        []metricSnapshotNode    `json:"nodes"`
-	FixedMembers []PanoramaViewRecordRef `json:"fixedMembers"`
+	ProjectIDs   []string                 `json:"projectIds"`
+	Fields       []metricSnapshotField    `json:"fields"`
+	Relations    []metricSnapshotRelation `json:"relations,omitempty"`
+	Records      []metricSnapshotRecord   `json:"records"`
+	Nodes        []metricSnapshotNode     `json:"nodes"`
+	FixedMembers []PanoramaViewRecordRef  `json:"fixedMembers"`
 }
 
 type metricSnapshotField struct {
 	ProjectID string `json:"projectId"`
 	TypeID    string `json:"typeId"`
 	FieldID   string `json:"fieldId"`
+}
+
+type metricSnapshotRelation struct {
+	ProjectID       string `json:"projectId"`
+	RelationID      string `json:"relationId"`
+	SourceTypeID    string `json:"sourceTypeId"`
+	TargetTypeID    string `json:"targetTypeId"`
+	SelectorFieldID string `json:"selectorFieldId"`
 }
 
 type metricSnapshotRecord struct {
@@ -40,9 +48,10 @@ type metricSnapshotNode struct {
 }
 
 type metricSnapshotPlanScope struct {
-	tenantID string
-	proof    metricSnapshotProof
-	prepared bool
+	tenantID      string
+	proof         metricSnapshotProof
+	rollupRecords map[metricSnapshotRollupRecord]bool
+	prepared      bool
 }
 
 func authorizeMetricSnapshotPlan(plan *panoramaMetricPlan, tenantID string, projectIDs []string) {
@@ -72,7 +81,7 @@ func metricSnapshotRecordVisibilitySQL(record string) string {
 	return publicRecordVisibilitySQL(record, recordLifecycleNotDeleted)
 }
 
-func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoramaMetricPlan) (panoramaMetricPlan, error) {
+func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoramaMetricPlan, captureProof bool) (panoramaMetricPlan, error) {
 	bound := authorized.publicMetricScope
 	input := authorized.input
 	if bound == nil || bound.tenantID == "" || authorized.projectViewCriteriaAudience == projectViewCriteriaAdmins ||
@@ -82,23 +91,32 @@ func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoram
 		return panoramaMetricPlan{}, metricSnapshotRequiresPublicQuery()
 	}
 	actor := Principal{TenantID: bound.tenantID}
-	proof := metricSnapshotProof{ProjectIDs: slices.Clone(bound.proof.ProjectIDs)}
+	scope := &metricSnapshotPlanScope{tenantID: actor.TenantID, proof: metricSnapshotProof{ProjectIDs: slices.Clone(bound.proof.ProjectIDs)}}
+	if captureProof {
+		scope.rollupRecords = make(map[metricSnapshotRollupRecord]bool)
+	}
 	fields := make(map[metricSnapshotField]bool)
+	relations := make(map[metricSnapshotRelation]bool)
 	plan := authorized
 	plan.sources = slices.Clone(authorized.sources)
 	for i := range plan.sources {
 		source := &plan.sources[i]
 		projectID := source.source.ProjectID
-		if source.access.actor.TenantID != actor.TenantID || !slices.Contains(proof.ProjectIDs, projectID) {
+		if source.access.actor.TenantID != actor.TenantID || !slices.Contains(scope.proof.ProjectIDs, projectID) {
 			return panoramaMetricPlan{}, metricSnapshotRequiresPublicQuery()
 		}
-		if err := provePublicMetricSourceFields(ctx, tx, actor.TenantID, *source, plan, fields); err != nil {
+		if err := provePublicMetricSourceFields(ctx, tx, actor.TenantID, *source, plan, fields, relations); err != nil {
 			return panoramaMetricPlan{}, err
 		}
 		source.access = newRecordAccess(tx, actor, projectID)
 		source.access.publicMetricRead = true
+		if captureProof {
+			source.access.rollupProof = func(_ ProjectRollup, result calculatedRecordRollup) error {
+				return scope.captureRollupRecords(projectID, result)
+			}
+		}
 	}
-	if err := provePublicMetricDetailScope(ctx, tx, actor.TenantID, plan.detailMetricScope, &proof, fields); err != nil {
+	if err := provePublicMetricDetailScope(ctx, tx, actor.TenantID, plan.detailMetricScope, &scope.proof, fields, relations); err != nil {
 		return panoramaMetricPlan{}, err
 	}
 	for i := range plan.sources {
@@ -110,14 +128,18 @@ func preparePublicMetricPlan(ctx context.Context, tx *sql.Tx, authorized panoram
 			}
 		}
 	}
-	proof.Fields = sortedMetricSnapshotFields(fields)
-	plan.publicMetricScope = &metricSnapshotPlanScope{tenantID: actor.TenantID, proof: proof, prepared: true}
+	scope.proof.Fields = sortedMetricSnapshotFields(fields)
+	scope.proof.Relations = slices.SortedFunc(maps.Keys(relations), func(a, b metricSnapshotRelation) int {
+		return slices.Compare([]string{a.ProjectID, a.RelationID}, []string{b.ProjectID, b.RelationID})
+	})
+	scope.prepared = true
+	plan.publicMetricScope = scope
 	plan.permissionFiltered = true
 	return plan, nil
 }
 
 func provePublicMetricSourceFields(ctx context.Context, tx *sql.Tx, tenantID string, source panoramaQuerySource,
-	plan panoramaMetricPlan, proof map[metricSnapshotField]bool,
+	plan panoramaMetricPlan, fields map[metricSnapshotField]bool, relations map[metricSnapshotRelation]bool,
 ) error {
 	var requested []string
 	if source.source.Filter != nil {
@@ -139,60 +161,30 @@ func provePublicMetricSourceFields(ctx context.Context, tx *sql.Tx, tenantID str
 	if len(requested) == 0 && !viewSearch {
 		return nil
 	}
-	return provePublicMetricFields(ctx, tx, tenantID, source.source.ProjectID, source.source.TypeID, requested, viewSearch, proof)
+	return provePublicMetricFields(ctx, tx, tenantID, source.source.ProjectID, source.source.TypeID, requested, viewSearch, fields, relations)
 }
 
 func provePublicMetricFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, requested []string,
-	viewSearch bool, proof map[metricSnapshotField]bool,
+	viewSearch bool, fieldEvidence map[metricSnapshotField]bool, relationEvidence map[metricSnapshotRelation]bool,
 ) error {
-	fields, err := queryRows(ctx, tx, func(row scanner) (Field, error) {
-		var field Field
-		var formula, roles, groups []byte
-		if err := row.Scan(&field.ID, &field.Kind, &formula, &roles, &groups); err != nil {
-			return Field{}, err
-		}
-		if len(formula) != 0 {
-			if err := json.Unmarshal(formula, &field.Formula); err != nil {
-				return Field{}, err
-			}
-		}
-		if err := json.Unmarshal(roles, &field.ReadRoleIDs); err != nil {
-			return Field{}, err
-		}
-		return field, json.Unmarshal(groups, &field.ReadGroupIDs)
-	}, `SELECT id,kind,formula,to_jsonb(read_role_ids),to_jsonb(read_group_ids) FROM field_defs
-		WHERE (tenant_id,project_id,type_id)=($1,$2,$3)`, tenantID, projectID, typeID)
+	fields, proofs, err := loadPublicFormulaFieldProofs(ctx, tx, tenantID, projectID, typeID, requested)
 	if err != nil {
 		return err
 	}
-	byID := indexBy(fields, func(field Field) string { return field.ID })
-	readable := formulaReadabilityWithRollups(byID, func(id string) bool {
-		return !byID[id].hasReadRestrictions()
-	}, func(formulaRollupRef) bool { return false })
 	for _, id := range requested {
-		if !readable(id) {
+		proof, allowed := proofs[id]
+		if !allowed {
 			return metricSnapshotRequiresPublicQuery()
 		}
-	}
-	var register func(string) bool
-	register = func(id string) bool {
-		key := metricSnapshotField{ProjectID: projectID, TypeID: typeID, FieldID: id}
-		if proof[key] {
-			return true
-		}
-		proof[key] = true
-		field := byID[id]
-		return field.Formula == nil || walkFormulaFields(field.Formula.Expression, register)
-	}
-	for _, id := range requested {
-		register(id)
+		maps.Copy(fieldEvidence, proof.fields)
+		maps.Copy(relationEvidence, proof.relations)
 	}
 	if viewSearch {
 		// A native view search examines all otherwise-readable stored fields.
 		// Keep their access proofs so a later ACL change cannot expose the old search result.
 		for _, field := range fields {
 			if !field.hasReadRestrictions() && field.Kind != "attachment" && field.Kind != formulaFieldKind {
-				register(field.ID)
+				fieldEvidence[metricSnapshotField{ProjectID: projectID, TypeID: typeID, FieldID: field.ID}] = true
 			}
 		}
 	}
@@ -200,7 +192,7 @@ func provePublicMetricFields(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func provePublicMetricDetailScope(ctx context.Context, tx *sql.Tx, tenantID string, scope *recordDetailMetricScope,
-	proof *metricSnapshotProof, fields map[metricSnapshotField]bool,
+	proof *metricSnapshotProof, fields map[metricSnapshotField]bool, relations map[metricSnapshotRelation]bool,
 ) error {
 	if scope == nil {
 		return nil
@@ -218,7 +210,7 @@ func provePublicMetricDetailScope(ctx context.Context, tx *sql.Tx, tenantID stri
 			return err
 		}
 		if fieldID != "" {
-			if err := provePublicMetricFields(ctx, tx, tenantID, scope.ProjectID, typeID, []string{fieldID}, false, fields); err != nil {
+			if err := provePublicMetricFields(ctx, tx, tenantID, scope.ProjectID, typeID, []string{fieldID}, false, fields, relations); err != nil {
 				return err
 			}
 		}

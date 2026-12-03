@@ -134,6 +134,7 @@ type recordAccess struct {
 	projectEditor    bool
 	writing          bool
 	publicMetricRead bool
+	rollupProof      func(ProjectRollup, calculatedRecordRollup) error
 	fieldAccess      map[string]map[string]recordFieldAccess
 	groupAccess      *recordGroupAccess
 	formulaAccess    *recordFormulaAccess

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
 
 const maxNotificationChannelAttempts = 10
@@ -191,10 +193,7 @@ type notificationChannelDispatch struct {
 }
 
 func (s *Store) prepareNotificationChannelDelivery(ctx context.Context, job notificationChannelDeliveryLease) (*notificationChannelDispatch, error) {
-	if job.originKind != metricDigestNotificationKind {
-		return s.prepareNotificationChannelDeliveryOnce(ctx, job, nil)
-	}
-	// All digest sections share one authorization and data snapshot. Retry
+	// All rendered fields and charts share one authorization and data snapshot. Retry
 	// serialization conflicts under the same lease, before contacting the sender.
 	options := &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
 	for attempts := 1; ; attempts++ {
@@ -335,7 +334,11 @@ func (s *Store) renderNotificationChannelDelivery(ctx context.Context, tx *sql.T
 		return NotificationContent{}, err
 	}
 	link := notificationWorkItemURL(s.channels.workItemURL, job.projectID, job.recordID)
-	return renderChannelNotification(ctx, tx, job.tenantID, job.projectID, job.recordID, job.runID, template, link)
+	audience, err := authz.NewProjectPublicAudience(job.tenantID, []string{job.projectID})
+	if err != nil {
+		return NotificationContent{}, err
+	}
+	return renderChannelNotification(ctx, tx, job.tenantID, job.projectID, job.recordID, job.runID, audience, template, link)
 }
 
 func (s *Store) notificationDeliveryEndpoint(job notificationChannelDeliveryLease,
