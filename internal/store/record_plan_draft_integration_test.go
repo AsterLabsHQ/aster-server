@@ -218,7 +218,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 		Revision: editorEmpty.Revision, Changes: []store.RecordPlanDraftEdit{{RowID: task(untouched.ID), Estimate: &store.RecordPlanDraftEstimate{Minutes: &work}}},
 	})
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, untouched.ID, row(after, task(untouched.ID)).RecordRevision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, untouched.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, untouched.ID), true)
 	must(t, err)
 	hidden, err := repo.RecordPlanDraft(ctx, editor, project.ID, root.ID)
 	must(t, err)

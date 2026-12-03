@@ -25,13 +25,13 @@ var recordRecoveryGrantSQL = `EXISTS (
 	AND jsonb_typeof(policy.rule)='object'
 	AND ` + recordMemberActionGrantWithGroupsSQL("r", "policy.rule", "$6", "true", `(policy.rule->'groupIds') ?| $8::text[]`) + `)`
 
-func loadRecordRecycleAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID, action string, write bool) (recordAccess, int64, error) {
+func loadRecordRecycleAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, write bool) (recordAccess, int64, error) {
 	_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, write)
 	if err != nil {
 		return recordAccess{}, 0, err
 	}
 	access := recordAccess{tx: tx, actor: actor, projectID: projectID, admin: role == "admin", projectEditor: role == "editor", writing: write}
-	if err := access.requireRecordRecyclePolicy(ctx, action); err != nil {
+	if err := access.requireRecordRecycleRole(); err != nil {
 		return recordAccess{}, 0, err
 	}
 	if revision == 0 && write {
@@ -40,22 +40,13 @@ func loadRecordRecycleAccess(ctx context.Context, tx *sql.Tx, actor Principal, p
 	return access, revision, nil
 }
 
-func (access recordAccess) requireRecordRecyclePolicy(ctx context.Context, action string) error {
-	if access.admin {
+// Recycle admission depends only on the caller's project role.
+// Read and mutation callers still check the named record's current action rule.
+func (access recordAccess) requireRecordRecycleRole() error {
+	if access.admin || access.projectEditor {
 		return nil
 	}
-	adminRequired := &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
-	if !access.projectEditor {
-		return adminRequired
-	}
-	var configured bool
-	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM entity_types
-		WHERE (tenant_id,project_id)=($1,$2) AND jsonb_typeof(action_policy->$3::text)='object')`,
-		access.actor.TenantID, access.projectID, action).Scan(&configured)
-	if err == nil && !configured {
-		return adminRequired
-	}
-	return err
+	return &Error{Code: "project_admin_required", Message: "需要项目管理员权限", Status: 403}
 }
 
 func (access recordAccess) loadRecordRecycleTarget(ctx context.Context, recordID string, deleted bool) (Record, error) {
@@ -124,7 +115,10 @@ func (access recordAccess) authorizeRecordRecycleReplay(ctx context.Context, rec
 	if err != nil {
 		return err
 	}
-	return access.requireRecordRecycleAction(ctx, record, action, true)
+	if err := access.requireRecordRecycleAction(ctx, record, action, true); err != nil {
+		return err
+	}
+	return access.requireRecordLifecycleTopology(ctx, record, action)
 }
 
 // A member delegated the command may have no authority on the other endpoint.

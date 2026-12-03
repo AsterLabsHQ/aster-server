@@ -15,7 +15,7 @@ type lifecycleTestStore struct {
 	actor    store.Principal
 	project  string
 	record   string
-	revision int64
+	revision store.WorkItemRevision
 	archived bool
 	query    store.RecordPageQuery
 }
@@ -25,10 +25,10 @@ func (s *lifecycleTestStore) ArchivedRecords(_ context.Context, actor store.Prin
 	return store.ArchivedRecordPage{NextCursor: "next-page"}, nil
 }
 
-func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Principal, project, record string, revision int64, archived bool) (store.Record, error) {
+func (s *lifecycleTestStore) SetRecordArchived(_ context.Context, actor store.Principal, project, record string, revision store.WorkItemRevision, archived bool) (store.Record, error) {
 	s.actor, s.project, s.record = actor, project, record
 	s.revision, s.archived = revision, archived
-	return store.Record{ID: record, Revision: revision + 1}, nil
+	return store.Record{ID: record, WorkItemRevision: "4444444444444444444444444444444444444444444444444444444444444444"}, nil
 }
 
 func (s *lifecycleTestStore) RecordHistory(_ context.Context, actor store.Principal, project, record string, query store.RecordPageQuery) (store.RecordHistoryPage, error) {
@@ -50,13 +50,13 @@ func TestWorkItemArchiveCommands(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{"archive", "restore"} {
-		req := httptest.NewRequest(http.MethodPost, record+":"+cmd, strings.NewReader(`{"revision":3}`))
+		req := httptest.NewRequest(http.MethodPost, record+":"+cmd, strings.NewReader(`{"revision":"3333333333333333333333333333333333333333333333333333333333333333"}`))
 		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, req)
 		if res.Code != http.StatusOK || data.actor.MemberID != "member" || data.project != "project" ||
-			data.record != httpTestRecordID || data.revision != 3 || data.archived != (cmd == "archive") ||
-			!strings.Contains(res.Body.String(), `"revision":4`) {
+			data.record != httpTestRecordID || data.revision != "3333333333333333333333333333333333333333333333333333333333333333" || data.archived != (cmd == "archive") ||
+			!strings.Contains(res.Body.String(), `"revision":"4444444444444444444444444444444444444444444444444444444444444444"`) {
 			t.Fatalf("%s got %d: %s, store call: %+v", cmd, res.Code, res.Body, data)
 		}
 	}

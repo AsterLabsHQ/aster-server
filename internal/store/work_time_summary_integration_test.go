@@ -188,7 +188,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 
 	restrictedWindow := window
 	restrictedWindow.NodeID = "intake"
-	updated, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	})
 	must(t, err)
@@ -200,7 +200,7 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	current, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: current.Revision,
-		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: updated.Revision, TargetWorkflowID: otherFlow.ID}}}
+		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: otherFlow.ID}}}
 	migrationPreview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 	must(t, err)
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, migrationPreview.PreviewHash)
@@ -211,9 +211,9 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}
 	register(peer, item, "intake", firstDate, 18, "migrated-node")
 	for _, target := range []store.Record{task, item} {
-		active, err := repo.Record(ctx, admin, project.ID, target.ID)
+		_, err = repo.Record(ctx, admin, project.ID, target.ID)
 		must(t, err)
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, target.ID, active.Revision, true)
+		_, err = repo.SetRecordArchived(ctx, admin, project.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, target.ID), true)
 		must(t, err)
 	}
 	if value := summary(admin, item, restrictedWindow); value.TotalMinutes != 18 || value.EntryCount != 1 {

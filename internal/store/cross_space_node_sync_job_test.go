@@ -47,7 +47,7 @@ func TestCrossSpaceNodeSyncAuditAuthority(t *testing.T) {
 	audit.revoked = []recordNodeAttemptRef{attempt}
 	check := func(eventType string, resource eventResource, data any, want bool) {
 		t.Helper()
-		if got := audit.matches(tx, actor, "target", eventType, resource, data, nil); got != want {
+		if got := audit.matches(tx, actor, "target", eventType, resource, data, nil, automationCause{}); got != want {
 			t.Errorf("%s scope allowed = %v, want %v", eventType, got, want)
 		}
 	}

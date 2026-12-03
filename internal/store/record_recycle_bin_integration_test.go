@@ -41,7 +41,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	assetInput.Title = "准备删除的已归档素材"
 	archived, err := repo.CreateRecord(ctx, admin, project.ID, assetInput, "")
 	must(t, err)
-	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	shot, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
 	must(t, err)
@@ -49,31 +49,38 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 
 	app := store.Principal{TenantID: admin.TenantID, AppID: "fixture-app", InstallationID: "fixture-installation"}
-	foreign := store.Principal{TenantID: "other-tenant", MemberID: admin.MemberID}
+	foreign := otherTenantAdmin(t, db)
 	for _, denied := range []struct {
 		actor  store.Principal
 		status int
 		code   string
 	}{
 		{viewer, http.StatusForbidden, "project_admin_required"},
-		{editor, http.StatusForbidden, "project_admin_required"},
 		{app, http.StatusForbidden, "application_operation_forbidden"},
 		{foreign, http.StatusNotFound, "project_not_found"},
 	} {
-		requireDomainError(t, repo.DeleteRecord(ctx, denied.actor, project.ID, asset.ID, asset.Revision), denied.status, denied.code)
+		requireDomainError(t, repo.DeleteRecord(ctx, denied.actor, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, denied.actor, project.ID, asset.ID)), denied.status, denied.code)
 		_, err = repo.RecordRecycleBin(ctx, denied.actor, project.ID, store.RecordPageQuery{})
 		requireDomainError(t, err, denied.status, denied.code)
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, denied.actor, project.ID, asset.ID, asset.Revision)
+		_, err = repo.RestoreRecordFromRecycleBin(ctx, denied.actor, project.ID, asset.ID, unmatchedWorkItemRevision)
 		requireDomainError(t, err, denied.status, denied.code)
 	}
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, asset.Revision+1), http.StatusConflict, "stale_revision")
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, otherProject.ID, asset.ID, asset.Revision), http.StatusNotFound, "record_not_found")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, asset.Revision)
+	editorPage, err := repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
+	must(t, err)
+	if len(editorPage.Items) != 0 || editorPage.NextCursor != "" {
+		t.Fatalf("editor unexpectedly sees recycle entries: %+v", editorPage)
+	}
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, asset.ID)), http.StatusForbidden, "record_action_forbidden")
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, asset.ID, unmatchedWorkItemRevision)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, unmatchedWorkItemRevision), http.StatusConflict, "stale_revision")
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, otherProject.ID, asset.ID, lifecycleFixtureRevision(t, repo, admin, otherProject.ID, asset.ID)), http.StatusNotFound, "record_not_found")
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, unmatchedWorkItemRevision)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, asset.Revision))
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, archived.ID, archived.Revision))
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, asset.Revision+1), http.StatusNotFound, "record_not_found")
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, asset.ID)))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID)))
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, unmatchedWorkItemRevision), http.StatusNotFound, "record_not_found")
 	_, err = repo.Record(ctx, admin, project.ID, asset.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	archivePage, err := repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
@@ -87,10 +94,13 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		t.Fatalf("ordinary link exposed a deleted endpoint: %+v", links.Items)
 	}
 
-	assertEntry := func(entry store.RecordRecycleBinEntry, record store.Record, revision int64) {
+	assertEntry := func(t *testing.T, projectID string, entry store.RecordRecycleBinEntry, record store.Record, revision int64) {
 		t.Helper()
-		if entry.ID != record.ID || entry.TypeID != record.TypeID || entry.Title != record.Title || entry.DisplayCode != record.DisplayCode ||
-			entry.Revision != revision || entry.DeletedAt.IsZero() || entry.DeletedByMemberID != admin.MemberID ||
+		var storedRevision int64
+		must(t, db.QueryRowContext(t.Context(), `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+			admin.TenantID, projectID, record.ID).Scan(&storedRevision))
+		if storedRevision != revision || entry.ID != record.ID || entry.TypeID != record.TypeID || entry.Title != record.Title || entry.DisplayCode != record.DisplayCode ||
+			!entry.Revision.Valid() || entry.DeletedAt.IsZero() || entry.DeletedByMemberID != admin.MemberID ||
 			(entry.ArchivedAt == nil) != (record.ArchivedAt == nil) ||
 			(entry.ArchivedAt != nil && !entry.ArchivedAt.Equal(*record.ArchivedAt)) {
 			t.Fatalf("incorrect recycle entry for %s revision %d: %+v", record.ID, revision, entry)
@@ -101,13 +111,13 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	if len(first.Items) != 1 || first.NextCursor == "" {
 		t.Fatalf("recycle list did not paginate: %+v", first)
 	}
-	assertEntry(first.Items[0], archived, archived.Revision+1)
+	assertEntry(t, project.ID, first.Items[0], archived, archived.Revision+1)
 	second, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
 	must(t, err)
 	if len(second.Items) != 1 || second.NextCursor != "" {
 		t.Fatalf("unexpected second recycle page: %+v", second)
 	}
-	assertEntry(second.Items[0], asset, asset.Revision+1)
+	assertEntry(t, project.ID, second.Items[0], asset, asset.Revision+1)
 	for _, denied := range []struct {
 		actor     store.Principal
 		projectID string
@@ -117,14 +127,14 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	}
 	_, err = repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{Limit: 101})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_limit")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, asset.Revision)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, unmatchedWorkItemRevision)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, otherProject.ID, asset.ID, asset.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, otherProject.ID, asset.ID, recycleFixtureRevision(t, repo, admin, otherProject.ID, asset.ID))
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 
-	recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, asset.Revision+1)
+	recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, recycleFixtureRevision(t, repo, admin, project.ID, asset.ID))
 	must(t, err)
-	assertEntry(recovered, asset, asset.Revision+2)
+	assertEntry(t, project.ID, recovered, asset, asset.Revision+2)
 	if !recovered.DeletedAt.Equal(second.Items[0].DeletedAt) {
 		t.Fatalf("recovery changed the receipt's deletion timestamp: %+v", recovered)
 	}
@@ -135,15 +145,15 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 	}
 	active, err := repo.Record(ctx, editor, project.ID, asset.ID)
 	must(t, err)
-	if active.ID != asset.ID || active.DisplayCode != asset.DisplayCode || active.ArchivedAt != nil || active.Revision != recovered.Revision ||
+	if active.ID != asset.ID || active.DisplayCode != asset.DisplayCode || active.ArchivedAt != nil || active.Revision != asset.Revision+2 ||
 		active.Status != asset.Status || active.WorkflowID != asset.WorkflowID || !slices.Equal(active.AssigneeIDs, asset.AssigneeIDs) ||
 		string(active.Values["asset_class"]) != `"character"` || active.Schedule == nil || active.Schedule.StartDate != "2026-12-01" ||
 		active.Schedule.EstimateMinutes == nil || *active.Schedule.EstimateMinutes != assetMinutes {
 		t.Fatalf("recovery did not preserve the original work item: %+v", active)
 	}
-	backToArchive, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, archived.ID, archived.Revision+1)
+	backToArchive, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, archived.ID, recycleFixtureRevision(t, repo, admin, project.ID, archived.ID))
 	must(t, err)
-	assertEntry(backToArchive, archived, archived.Revision+2)
+	assertEntry(t, project.ID, backToArchive, archived, archived.Revision+2)
 	archivePage, err = repo.ArchivedRecords(ctx, admin, project.ID, store.RecordPageQuery{})
 	must(t, err)
 	if len(archivePage.Items) != 1 || archivePage.Items[0].ID != archived.ID || archivePage.Items[0].ArchivedAt == nil ||
@@ -178,7 +188,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 				mutationErr = repo.DeleteRecord(ctx, admin, project.ID, asset.ID, recovered.Revision)
 			} else {
 				must(t, repo.DeleteRecord(ctx, admin, project.ID, asset.ID, recovered.Revision))
-				_, mutationErr = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, recovered.Revision+1)
+				_, mutationErr = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, asset.ID, recycleFixtureRevision(t, repo, admin, project.ID, asset.ID))
 			}
 			_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT `+constraint)
 			must(t, err)
@@ -189,7 +199,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 			var marked bool
 			must(t, db.QueryRowContext(ctx, `SELECT revision,deleted_at IS NOT NULL FROM records
 				WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, asset.ID).Scan(&revision, &marked))
-			wantRevision, wantMarked := recovered.Revision, event == "work_item.recovered"
+			wantRevision, wantMarked := asset.Revision+2, event == "work_item.recovered"
 			if wantMarked {
 				wantRevision++
 			}
@@ -219,24 +229,26 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		input.AssigneeIDs = []string{editor.MemberID, otherAdmin.MemberID}
 		item, err := repo.CreateRecord(ctx, admin, project.ID, input, "")
 		must(t, err)
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, item.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
+		tombstone := recycleFixtureRevision(t, repo, admin, project.ID, item.ID)
 		must(t, repo.RemoveProjectMember(ctx, admin, project.ID, editor.MemberID))
 
 		_, err = repo.Record(ctx, admin, project.ID, item.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, item.Revision+1)
-		requireDomainError(t, err, http.StatusConflict, "stale_revision")
 		page, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
 		must(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("membership cleanup must retain the tombstone: %+v", page.Items)
 		}
-		assertEntry(page.Items[0], item, item.Revision+2)
-		recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, page.Items[0].Revision)
+		assertEntry(t, project.ID, page.Items[0], item, item.Revision+2)
+		if page.Items[0].Revision != tombstone {
+			t.Fatal("an assignee cleanup invalidated an unchanged tombstone")
+		}
+		recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, item.ID, tombstone)
 		must(t, err)
 		active, err := repo.Record(ctx, otherAdmin, project.ID, item.ID)
 		must(t, err)
-		if active.Revision != recovered.Revision || !slices.Equal(active.AssigneeIDs, []string{otherAdmin.MemberID}) {
+		if active.Revision != item.Revision+3 || recovered.Revision != lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID) || !slices.Equal(active.AssigneeIDs, []string{otherAdmin.MemberID}) {
 			t.Fatalf("recovery must preserve only the remaining project member's assignment: %+v", active)
 		}
 		_, err = repo.Record(ctx, editor, project.ID, item.ID)
@@ -258,15 +270,15 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	predecessor, successor := pack.Items[0], pack.Items[1]
 	assertBlocked := func(record store.Record) {
 		t.Helper()
-		requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, record.Revision), http.StatusConflict, "record_delete_blocked")
+		requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)), http.StatusConflict, "record_delete_blocked")
 	}
 	assertBlocked(parent)
 	assertBlocked(predecessor)
 
-	successor, err = repo.SetRecordArchived(ctx, admin, project.ID, successor.ID, successor.Revision, true)
+	successor, err = repo.SetRecordArchived(ctx, admin, project.ID, successor.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, successor.ID), true)
 	must(t, err)
 	assertBlocked(predecessor)
-	predecessor, err = repo.SetRecordArchived(ctx, admin, project.ID, predecessor.ID, predecessor.Revision, true)
+	predecessor, err = repo.SetRecordArchived(ctx, admin, project.ID, predecessor.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, predecessor.ID), true)
 	must(t, err)
 	assertBlocked(parent)
 	page, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
@@ -275,18 +287,18 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		t.Fatalf("blocked deletion wrote tombstones: %+v", page.Items)
 	}
 	for _, record := range []store.Record{successor, predecessor, parent} {
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, record.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
 	}
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, successor.ID, successor.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, successor.ID, recycleFixtureRevision(t, repo, admin, project.ID, successor.ID))
 	requireDomainError(t, err, http.StatusConflict, "record_restore_blocked")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, predecessor.ID, predecessor.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, predecessor.ID, recycleFixtureRevision(t, repo, admin, project.ID, predecessor.ID))
 	requireDomainError(t, err, http.StatusConflict, "record_restore_blocked")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, parent.ID, parent.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, parent.ID, recycleFixtureRevision(t, repo, admin, project.ID, parent.ID))
 	must(t, err)
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, successor.ID, successor.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, successor.ID, recycleFixtureRevision(t, repo, admin, project.ID, successor.ID))
 	requireDomainError(t, err, http.StatusConflict, "record_restore_blocked")
 	for _, record := range []store.Record{predecessor, successor} {
-		recoverEntry, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, record.Revision+1)
+		recoverEntry, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
 		must(t, err)
 		if recoverEntry.ArchivedAt == nil || !recoverEntry.ArchivedAt.Equal(*record.ArchivedAt) {
 			t.Fatalf("dependency-safe recovery did not return %s to its archive: %+v", record.ID, recoverEntry)
@@ -326,20 +338,20 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		}
 		added, err := repo.UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
 		must(t, err)
-		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, source.Revision), http.StatusConflict, "record_delete_blocked")
-		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, added.Revision), http.StatusConflict, "record_delete_blocked")
+		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)), http.StatusConflict, "record_delete_blocked")
+		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, target.ID)), http.StatusConflict, "record_delete_blocked")
 		dependency.Kind, dependency.Revision, dependency.Remove = "", added.ActivityRevision, true
 		_, err = repo.UpdateCrossProjectPlanDependency(ctx, admin, targetProject.ID, target.ID, dependency)
 		must(t, err)
 
-		must(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, source.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)))
 		_, err = repo.RecordNodeFlow(ctx, admin, sourceProject.ID, source.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, sourceProject.ID, source.ID, source.Revision+1)
+		recovered, err := repo.RestoreRecordFromRecycleBin(ctx, admin, sourceProject.ID, source.ID, recycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID))
 		must(t, err)
 		afterFlow, err := repo.RecordNodeFlow(ctx, admin, sourceProject.ID, source.ID)
 		must(t, err)
-		if afterFlow.Revision != recovered.Revision || afterFlow.WorkflowID != beforeFlow.WorkflowID || !reflect.DeepEqual(afterFlow.Attempts, beforeFlow.Attempts) {
+		if afterFlow.Revision != source.Revision+2 || !recovered.Revision.Valid() || afterFlow.WorkflowID != beforeFlow.WorkflowID || !reflect.DeepEqual(afterFlow.Attempts, beforeFlow.Attempts) {
 			t.Fatalf("recovery changed the pinned workflow or its attempts: before=%+v after=%+v", beforeFlow, afterFlow)
 		}
 	})
@@ -364,9 +376,9 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 			RelationID: relation.ID, TargetProjectID: targetProject.ID, TargetRecordID: target.ID,
 		})
 		must(t, err)
-		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, source.Revision), http.StatusConflict, "record_delete_blocked")
-		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, target.Revision), http.StatusConflict, "record_delete_blocked")
+		requireDomainError(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)), http.StatusConflict, "record_delete_blocked")
+		requireDomainError(t, repo.DeleteRecord(ctx, admin, targetProject.ID, target.ID, lifecycleFixtureRevision(t, repo, admin, targetProject.ID, target.ID)), http.StatusConflict, "record_delete_blocked")
 		must(t, repo.DeleteCrossSpaceRecordLink(ctx, admin, sourceProject.ID, source.ID, link.ID))
-		must(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, source.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, sourceProject.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, sourceProject.ID, source.ID)))
 	})
 }

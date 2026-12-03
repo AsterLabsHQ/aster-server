@@ -85,12 +85,12 @@ func (audit crossSpaceNodeAssignmentAudit) append(ctx context.Context, actor Pri
 }
 
 func (audit crossSpaceNodeAssignmentAudit) matches(tx *sql.Tx, actor Principal, projectID, eventType string,
-	resource eventResource, data any, changes []RecordHistoryChange,
+	resource eventResource, data any, changes []RecordHistoryChange, cause automationCause,
 ) bool {
 	command := audit.command
 	job := command.job
 	if tx == nil || tx != command.tx || job.ID == "" || job.TenantID == "" || actor != (Principal{TenantID: job.TenantID}) ||
-		projectID != job.TargetProjectID || resource.ID != job.TargetRecordID || resource.ID == "" || len(changes) != 0 {
+		cause != (automationCause{}) || projectID != job.TargetProjectID || resource.ID != job.TargetRecordID || resource.ID == "" || len(changes) != 0 {
 		return false
 	}
 	if eventType == "work_item.plan_updated" {

@@ -69,7 +69,7 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = move(finishTask, "closed")
 	requireDomainError(t, err, http.StatusConflict, "plan_activity_predecessors_incomplete_for_finish")
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, finishTask.ID, finishTask.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, finishTask.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, finishTask.ID), true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_plan_activity_dependencies")
 
 	flow, err := act(owner, root, "intake", 1, false)
@@ -127,8 +127,8 @@ func TestRecordPlanActivityRuntimeOnPostgres(t *testing.T) {
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{
-			{RecordID: root.ID, ExpectedRevision: flow.Revision},
-			{RecordID: finishTask.ID, ExpectedRevision: finishTask.Revision, TargetStatusID: "closed"},
+			{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, root.ID)},
+			{RecordID: finishTask.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, finishTask.ID), TargetStatusID: "closed"},
 		},
 	})
 	must(t, err)

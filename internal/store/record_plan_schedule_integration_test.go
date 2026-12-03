@@ -66,11 +66,11 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	removed := create("public-task", root.ID, "移入回收站的后续任务", nil)
-	removedLink, err := repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, removed.ID, store.UpdateRecordPlanTaskDependenciesInput{
+	_, err = repo.UpdateRecordPlanTaskDependencies(ctx, admin, project.ID, root.ID, removed.ID, store.UpdateRecordPlanTaskDependenciesInput{
 		Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+removed.ID), Set: []store.TaskDependency{{PredecessorID: first.ID, Kind: "finish_to_finish"}},
 	})
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, removed.ID, removedLink.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, removed.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, removed.ID)))
 
 	input := store.RecordPlanScheduleInput{
 		AnchorDate: "2026-12-07", Direction: "forward",
@@ -167,7 +167,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, outside.ID, outside.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, outside.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, outside.ID), true)
 	must(t, err)
 	_, err = repo.PreviewRecordPlanSchedule(ctx, scheduler, project.ID, root.ID, input)
 	must(t, err)

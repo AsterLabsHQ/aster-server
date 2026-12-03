@@ -38,9 +38,9 @@ func newCrossSpaceNodeCompletion(tx *sql.Tx, job crossSpaceSyncJob, target Cross
 	}, nil
 }
 
-func (command crossSpaceNodeCompletion) matches(access recordAccess) bool {
+func (command crossSpaceNodeCompletion) matches(ctx context.Context, access recordAccess) bool {
 	return command.tx != nil && command.tx == access.tx && command.job.ID != "" && command.job.TenantID != "" &&
-		crossSpaceStatusSystemActor(access.actor, command.job.TenantID) && access.actor.automationCause == command.cause &&
+		crossSpaceStatusSystemActor(access.actor, command.job.TenantID) && automationCauseFrom(ctx, access.tx, access.actor.TenantID) == command.cause &&
 		access.projectID == command.job.TargetProjectID && access.writing && !access.admin && !access.projectEditor
 }
 
@@ -84,7 +84,7 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after Record, st
 func (audit crossSpaceNodeCompletionAudit) syncJobID() string { return audit.command.job.ID }
 
 func (audit crossSpaceNodeCompletionAudit) matches(tx *sql.Tx, actor Principal, projectID, eventType string,
-	resource eventResource, data any, changes []RecordHistoryChange,
+	resource eventResource, data any, changes []RecordHistoryChange, cause automationCause,
 ) bool {
 	job := audit.command.job
 	fields, ok := data.(map[string]any)
@@ -97,15 +97,15 @@ func (audit crossSpaceNodeCompletionAudit) matches(tx *sql.Tx, actor Principal, 
 	case "work_item.node_completed":
 		successors, ok := fields["selectedSuccessorIds"].([]string)
 		return ok && len(fields) == 4 && fields["workflowId"] == audit.command.workflowID && fields["nodeId"] == audit.command.node.NodeID &&
-			fields["attempt"] == audit.command.node.Attempt && slices.Equal(successors, audit.successors) && actor.automationCause == audit.cause
+			fields["attempt"] == audit.command.node.Attempt && slices.Equal(successors, audit.successors) && cause == audit.cause
 	case "work_item.node_activated":
 		nodeID, _ := fields["nodeId"].(string)
 		attempt, _ := fields["attempt"].(int)
-		cause, known := audit.activated[recordNodeAttemptRef{NodeID: nodeID, Attempt: attempt}]
-		return known && len(fields) == 3 && fields["workflowId"] == audit.command.workflowID && actor.automationCause == cause
+		expectedCause, known := audit.activated[recordNodeAttemptRef{NodeID: nodeID, Attempt: attempt}]
+		return known && len(fields) == 3 && fields["workflowId"] == audit.command.workflowID && cause == expectedCause
 	case "work_item.status_changed":
 		return len(fields) == 2 && audit.from != audit.to && fields["previousStatus"] == audit.from && fields["status"] == audit.to &&
-			actor.automationCause == audit.cause
+			cause == audit.cause
 	default:
 		return false
 	}
@@ -114,18 +114,18 @@ func (audit crossSpaceNodeCompletionAudit) matches(tx *sql.Tx, actor Principal, 
 func (audit crossSpaceNodeCompletionAudit) appendEvents(ctx context.Context, actor Principal, attempts []RecordNodeAttempt,
 	completion map[string]any,
 ) error {
-	appendEvent := func(actor Principal, eventType string, data map[string]any) error {
+	appendEvent := func(ctx context.Context, eventType string, data map[string]any) error {
 		return appendProjectEventWithChanges(ctx, audit.command.tx, actor, audit.command.job.TargetProjectID, eventType,
 			audit.record, data, nil, audit)
 	}
-	if err := appendEvent(actor, "work_item.node_completed", completion); err != nil {
+	if err := appendEvent(ctx, "work_item.node_completed", completion); err != nil {
 		return err
 	}
 	for _, attempt := range attempts {
 		if attempt.State == nodeActive {
-			activationActor := actor
-			activationActor.automationCause = mergeAutomationCause(actor.automationCause, attempt.automationCause)
-			if err := appendEvent(activationActor, "work_item.node_activated", map[string]any{
+			cause := mergeAutomationCause(automationCauseFrom(ctx, audit.command.tx, actor.TenantID), attempt.automationCause)
+			activationContext := withAutomationCause(ctx, audit.command.tx, actor.TenantID, cause)
+			if err := appendEvent(activationContext, "work_item.node_activated", map[string]any{
 				"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": audit.command.workflowID,
 			}); err != nil {
 				return err
@@ -133,7 +133,7 @@ func (audit crossSpaceNodeCompletionAudit) appendEvents(ctx context.Context, act
 		}
 	}
 	if audit.from != audit.to {
-		return appendEvent(actor, "work_item.status_changed", map[string]any{"previousStatus": audit.from, "status": audit.to})
+		return appendEvent(ctx, "work_item.status_changed", map[string]any{"previousStatus": audit.from, "status": audit.to})
 	}
 	return nil
 }

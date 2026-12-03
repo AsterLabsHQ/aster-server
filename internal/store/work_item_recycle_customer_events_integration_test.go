@@ -156,18 +156,18 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	becomesPublic := create(project.ID, privateType, false)
 	other := create(sibling.ID, publicType, false)
 	for _, record := range []store.Record{public, private, conditional, becomesPublic} {
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, record.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
 		assertSnapshot(record, deletedEvent, record.ID == public.ID)
 	}
-	must(t, repo.DeleteRecord(ctx, admin, sibling.ID, other.ID, other.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, sibling.ID, other.ID, lifecycleFixtureRevision(t, repo, admin, sibling.ID, other.ID)))
 	for _, record := range []store.Record{private, conditional} {
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, record.Revision+1)
+		_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
 		must(t, err)
 		assertSnapshot(record, recoveredEvent, false)
 	}
 	legacy := create(project.ID, publicType, false)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, legacy.ID, legacy.Revision))
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, legacy.ID, legacy.Revision+1)
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, legacy.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, legacy.ID)))
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, legacy.ID, recycleFixtureRevision(t, repo, admin, project.ID, legacy.ID))
 	must(t, err)
 	changed, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true,customer_payload=NULL
 		WHERE (tenant_id,project_id)=($1,$2) AND payload #>> '{resource,id}'=$3 AND event_type=ANY($4::text[])`,
@@ -197,7 +197,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		t.Fatalf("webhook fell back to an internal or legacy lifecycle envelope: %+v", unexpected.Event)
 	}
 
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, public.ID, public.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, public.ID, recycleFixtureRevision(t, repo, admin, project.ID, public.ID))
 	must(t, err)
 	assertSnapshot(public, recoveredEvent, true)
 	second := page(first.NextCursor)
@@ -211,7 +211,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	}
 
 	revocable := create(project.ID, publicType, false)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, revocable.ID, revocable.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, revocable.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, revocable.ID)))
 	beforeTightening := page(second.NextCursor)
 	if len(beforeTightening.Items) != 1 || beforeTightening.Items[0].Resource.ID != revocable.ID || beforeTightening.Items[0].Type != deletedEvent {
 		t.Fatalf("expected another public tombstone event before policy changes: %+v", beforeTightening.Items)
@@ -241,7 +241,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	finish(leased)
 	assertSnapshot(revocable, deletedEvent, true)
 
-	newPublic, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, becomesPublic.ID, becomesPublic.Revision+1)
+	newPublic, err := repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, becomesPublic.ID, recycleFixtureRevision(t, repo, admin, project.ID, becomesPublic.ID))
 	must(t, err)
 	final := page("")
 	if len(final.Items) != 1 {

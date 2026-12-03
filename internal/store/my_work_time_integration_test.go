@@ -100,7 +100,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, admin, first.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{}})
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, second.ID, secondItem.ID, secondItem.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, second.ID, secondItem.ID, lifecycleFixtureRevision(t, repo, admin, second.ID, secondItem.ID), true)
 	must(t, err)
 
 	input := store.WorkTimeEntryListInput{StartDate: monday, EndDate: sunday, Limit: 1}

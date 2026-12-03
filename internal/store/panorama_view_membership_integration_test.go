@@ -185,9 +185,9 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 	assertQuery(collaborator, base, secondItem, replacement)
 	assertQuery(reader, store.PanoramaViewQueryInput{Search: "not selected"})
 
-	item, err := repo.Record(ctx, owner, second.ID, secondItem.RecordID)
+	_, err = repo.Record(ctx, owner, second.ID, secondItem.RecordID)
 	must(t, err)
-	archived, err := repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, item.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), true)
 	must(t, err)
 	assertQuery(reader, base, replacement)
 	ownerAfterArchive, err := repo.PanoramaView(ctx, owner, view.ID)
@@ -196,7 +196,7 @@ func TestFixedPanoramaViewOnPostgres(t *testing.T) {
 		Revision: ownerAfterArchive.Revision, AddRecords: []store.PanoramaViewRecordRef{secondItem},
 	})
 	requireStatus(t, err, http.StatusBadRequest)
-	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, archived.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, owner, second.ID, secondItem.RecordID, lifecycleFixtureRevision(t, repo, owner, second.ID, secondItem.RecordID), false)
 	must(t, err)
 	assertQuery(reader, base, secondItem, replacement)
 	must(t, repo.RemoveProjectMember(ctx, owner, second.ID, reader.MemberID))

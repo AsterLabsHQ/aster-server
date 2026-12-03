@@ -253,7 +253,7 @@ func checkRecordNodeCompletionStart(ctx context.Context, access recordAccess, be
 // The worker already holds the project lock and has revalidated the bilateral rule.
 // The exact automatic attempt still passes the normal record and dependency gates.
 func (command crossSpaceNodeCompletion) complete(ctx context.Context, access recordAccess) (bool, error) {
-	if !command.matches(access) {
+	if !command.matches(ctx, access) {
 		return false, crossSpaceSyncWriteDenied()
 	}
 	tx, actor, projectID, recordID := access.tx, access.actor, access.projectID, command.job.TargetRecordID
@@ -318,10 +318,11 @@ func (command crossSpaceNodeCompletion) complete(ctx context.Context, access rec
 	if err != nil {
 		return false, err
 	}
+	eventCause := automationCauseFrom(ctx, tx, actor.TenantID)
 	for _, cause := range []automationCause{startCause, finishCause, spaceCause, proofCause, activationCause} {
-		actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
+		eventCause = mergeAutomationCause(eventCause, cause)
 	}
-	access.actor = actor
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, eventCause)
 	graph := compileRecordNodeGraph(*flow.NodeFlow)
 	mutation := recordNodeMutation{
 		record: before, openedFrom: len(state.Attempts), collectAutomationCause: true, crossSpaceCompletion: &command,
@@ -335,7 +336,8 @@ func (command crossSpaceNodeCompletion) complete(ctx context.Context, access rec
 	if err := commitRecordNodeMutation(ctx, access, before, flow, state, current, &mutation, true); err != nil {
 		return false, err
 	}
-	actor = Principal{TenantID: actor.TenantID, automationCause: mutation.automationCause}
+	actor = Principal{TenantID: actor.TenantID}
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, mutation.automationCause)
 	evidence := deliverableCauseEvidence{
 		collectPrerequisiteCauses: true,
 		inherited:                 completedRecordCause{tx: tx, tenantID: actor.TenantID, projectID: projectID, recordID: recordID, cause: mutation.automationCause},
@@ -352,8 +354,7 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 	if err != nil {
 		return err
 	}
-	actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
-	access.actor = actor
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, mergeAutomationCause(automationCauseFrom(ctx, tx, actor.TenantID), cause))
 	wakeActor := actor
 	evidence := nodeStartEvidence{collectCause: mutation.collectAutomationCause}
 	if mutation.crossSpaceCompletion != nil {
@@ -367,7 +368,7 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 		return err
 	}
 	if evidence.internal {
-		wakeActor.automationCause = mutation.automationCause
+		ctx = withAutomationCause(ctx, tx, wakeActor.TenantID, mutation.automationCause)
 	}
 	return wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, mutation.record, evidence)
 }
@@ -671,6 +672,7 @@ func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, 
 	if err := saveRecordNodeState(ctx, tx, actor.TenantID, projectID, record.ID, state); err != nil {
 		return err
 	}
+	eventCause := automationCauseFrom(ctx, tx, actor.TenantID)
 	// The final node can itself be the task's prerequisite. Check against the
 	// candidate ledger inside the same transaction, before emitting events.
 	if recordNodeMutationFinishesActivity(before, *mutation) {
@@ -678,9 +680,9 @@ func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, 
 		if err != nil {
 			return err
 		}
-		actor.automationCause = mergeAutomationCause(actor.automationCause, cause)
+		eventCause = mergeAutomationCause(eventCause, cause)
 	}
-	mutation.automationCause = actor.automationCause
+	mutation.automationCause = eventCause
 	if command := mutation.crossSpaceCompletion; command != nil {
 		if mutation.event != "" || len(fieldIDs) != 0 || len(mutation.completionChanges) != 0 {
 			return crossSpaceSyncWriteDenied()
@@ -689,17 +691,21 @@ func persistRecordNodeLedgerAndEvents(ctx context.Context, access recordAccess, 
 		if err != nil {
 			return err
 		}
-		return receipt.appendEvents(ctx, actor, state.Attempts[mutation.openedFrom:], mutation.completionData)
+		return receipt.appendEvents(withAutomationCause(ctx, tx, actor.TenantID, eventCause), actor, state.Attempts[mutation.openedFrom:], mutation.completionData)
 	}
 	resource := recordResource(*record)
-	if len(mutation.admittedConsents) != 0 && mutation.completionData == nil {
-		return errors.New("cannot persist private node consents without a completed node")
-	}
-	for _, consent := range mutation.admittedConsents {
-		if err := appendEventWithChanges(ctx, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes); err != nil {
-			return err
+	if len(mutation.admittedConsents) != 0 {
+		if mutation.completionData == nil {
+			return errors.New("cannot persist private node consents without a completed node")
+		}
+		consentContext := withAutomationCause(ctx, tx, actor.TenantID, automationCause{})
+		for _, consent := range mutation.admittedConsents {
+			if err := appendEventWithChanges(consentContext, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes); err != nil {
+				return err
+			}
 		}
 	}
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, eventCause)
 	if mutation.event != "" {
 		if err := appendEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges); err != nil {
 			return err

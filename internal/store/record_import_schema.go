@@ -149,6 +149,11 @@ func loadRecordImportSchemaContext(ctx context.Context, access recordAccess, rev
 	if err != nil {
 		return recordImportSchemaContext{}, err
 	}
+	return buildRecordImportSchemaContext(ctx, access, definition, kind)
+}
+
+func buildRecordImportSchemaContext(ctx context.Context, access recordAccess, definition ProjectDefinition, kind ProjectWorkItemType) (recordImportSchemaContext, error) {
+	typeID := kind.ID
 	schema := recordImportSchemaContext{
 		typeID:     typeID,
 		kind:       kind,

@@ -50,7 +50,9 @@ func TestPermissionCatalogDraftAndSearchScopeForms(t *testing.T) {
 	}
 	for _, id := range []string{"global_search.query", "global_search.suggest"} {
 		search, ok := authz.PermissionByID(id)
+		projects, workItems := search.SearchInstallationScopes()
 		if !ok || search.InstallationScope != "" || search.AdditionalInstallationScope != "" ||
+			projects != "projects:read" || workItems != "work_items:read" ||
 			search.InstallationScopeLabel() != "projects:read or work_items:read" {
 			t.Fatalf("%s must authorize categories individually: %+v", id, search)
 		}

@@ -36,8 +36,8 @@ func (s service) recordBatchTransition(ctx kratoshttp.Context, actor store.Princ
 	}
 	ids := make(map[string]struct{}, len(input.Items))
 	for _, item := range input.Items {
-		if _, duplicate := ids[item.ID]; duplicate || !validIdentifier(item.ID) || item.Revision < 1 || !validIdentifier(item.Status) {
-			return writeError(ctx, http.StatusBadRequest, "invalid_record_batch_transition", "supply distinct work item identifiers with positive revisions and valid target statuses")
+		if _, duplicate := ids[item.ID]; duplicate || !validIdentifier(item.ID) || !item.Revision.Valid() || !validIdentifier(item.Status) {
+			return writeError(ctx, http.StatusBadRequest, "invalid_record_batch_transition", "supply distinct work item identifiers with current work item revisions and valid target statuses")
 		}
 		if len(item.TransitionValues) > 80 {
 			return writeError(ctx, http.StatusBadRequest, "invalid_fields", "supply at most 80 transition fields per work item")

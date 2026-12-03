@@ -126,12 +126,12 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 	if fresh := create(project.ID, "bug", "关闭编号后的工作项", ""); fresh.DisplayCode != "" {
 		t.Fatalf("disabled series kept allocating %q", fresh.DisplayCode)
 	}
-	archived, err := repo.SetRecordArchived(ctx, actor, project.ID, afterFailure.ID, afterFailure.Revision, true)
+	archived, err := repo.SetRecordArchived(ctx, actor, project.ID, afterFailure.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, afterFailure.ID), true)
 	must(t, err)
 	if archived.DisplayCode != "REQ-4" || len(query(project.ID, "REQ-4").Items) != 0 {
 		t.Fatalf("archive changed numbering or exposed an archived result: %+v", archived)
 	}
-	restored, err := repo.SetRecordArchived(ctx, actor, project.ID, afterFailure.ID, archived.Revision, false)
+	restored, err := repo.SetRecordArchived(ctx, actor, project.ID, afterFailure.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, afterFailure.ID), false)
 	must(t, err)
 	if restored.DisplayCode != "REQ-4" {
 		t.Fatalf("restore changed the historical business number: %+v", restored)

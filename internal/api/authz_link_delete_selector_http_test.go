@@ -106,10 +106,11 @@ func TestAuthorizationRecordLinkDeleteSelectorOnPostgres(t *testing.T) {
 	authzWorldResult(world.repo.UpdateTenantPermissionGroup(world.ctx, world.admin, group.ID,
 		store.UpdateTenantPermissionGroupInput{Name: group.Name, Revision: group.Revision, Active: true,
 			MemberIDs: []string{world.admin.MemberID, world.editor.MemberID}})).require(t)
-	archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, target.Revision, true)).require(t)
+	current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, target.ID)).require(t)
+	archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, current.WorkItemRevision, true)).require(t)
 	authzImportProblem(t, remove(world.reader, restricted), http.StatusConflict, "record_link_archived")
 	authzImportProblem(t, remove(appWriter, restricted), http.StatusNotFound, "record_not_found")
-	authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, archived.Revision, false)).require(t)
+	authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID, target.ID, archived.WorkItemRevision, false)).require(t)
 
 	// Exercise deletion of a retained edge whose selector no longer matches.
 	// The normal field write rejects this state, so keep it local to this fixture.

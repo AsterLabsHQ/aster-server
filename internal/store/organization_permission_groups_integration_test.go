@@ -180,10 +180,17 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
 	fieldRow, err = repo.UpdateRecord(ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
 	must(t, err)
-	archived, err := repo.SetRecordArchived(ctx, inherited, project.ID, archiveRow.ID, archiveRow.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, inherited, project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
+	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	archived, err := repo.SetRecordArchived(ctx, owner, project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archiveRow.ID), true)
 	must(t, err)
 	if archived.ArchivedAt == nil {
-		t.Fatal("inherited group failed to authorize archive")
+		t.Fatal("administrator failed to archive the authorized work item")
+	}
+	archiveReplay, err := repo.SetRecordArchived(ctx, inherited, project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
+	must(t, err)
+	if archiveReplay.ArchivedAt == nil || !archiveReplay.ArchivedAt.Equal(*archived.ArchivedAt) || archiveReplay.Revision != archived.Revision {
+		t.Fatal("inherited archive action changed an already archived work item")
 	}
 
 	app := issueEventTestPrincipal(t, repo, installLinkTestApplication(t, repo, owner, project, "组织权限事件隔离", "viewer",
@@ -209,7 +216,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	assertAccess(explicit, true, false)
 	_, err = repo.UpdateRecord(ctx, inherited, project.ID, fieldRow.ID, store.UpdateRecordInput{Revision: fieldRow.Revision, Values: values})
 	requireStatus(t, err, http.StatusForbidden)
-	_, err = repo.SetRecordArchived(ctx, inherited, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, inherited, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archived.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
 	emptyGrants := []string{}

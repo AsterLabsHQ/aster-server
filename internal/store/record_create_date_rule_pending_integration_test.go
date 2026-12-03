@@ -300,14 +300,13 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 		return *failure
 	}
 	activePeerError := applyWithIncompleteScope()
-	privateBeforeArchive, err := repo.Record(ctx, admin, privateProject.ID, privateTask.ID)
-	must(t, err)
-	archivedPeer, err := repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID, privateBeforeArchive.Revision, true)
+	archivedPeer, err := repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID,
+		planRootRevisionFixture(t, repo, admin, privateProject.ID, privateTask.ID), true)
 	must(t, err)
 	if archivedPeerError := applyWithIncompleteScope(); !reflect.DeepEqual(archivedPeerError, activePeerError) {
 		t.Fatalf("hidden peer lifecycle changed the administrator's error: %+v and %+v", activePeerError, archivedPeerError)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID, archivedPeer.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, admin, privateProject.ID, privateTask.ID, archivedPeer.WorkItemRevision, false)
 	must(t, err)
 	must(t, repo.ApplyRecordPlanPendingDateRules(ctx, admin, project.ID, second.ID, pending.Revision))
 	updated := read(admin, second.ID)

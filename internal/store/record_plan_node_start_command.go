@@ -40,7 +40,9 @@ func (command nodeStartReconciliation) appendActivations(ctx context.Context, re
 		proof := nodeStartEventProof{command: command, revision: record.Revision,
 			workflowID: record.WorkflowID, nodeID: attempt.NodeID, attempt: attempt.Attempt}
 		eventContext := context.WithValue(ctx, nodeStartEventKey{}, proof)
-		actor := Principal{TenantID: command.tenantID, automationCause: mergeAutomationCause(command.cause, attempt.automationCause)}
+		cause := mergeAutomationCause(command.cause, attempt.automationCause)
+		eventContext = withAutomationCause(eventContext, command.tx, command.tenantID, cause)
+		actor := Principal{TenantID: command.tenantID}
 		if err := appendRecordNodeActivated(eventContext, command.tx, actor, command.projectID, record, attempt); err != nil {
 			return err
 		}

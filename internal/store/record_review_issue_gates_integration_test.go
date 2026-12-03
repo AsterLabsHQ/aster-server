@@ -139,15 +139,11 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 			switch closeBy {
 			case "status":
 				transition(t, issue.RecordID, "resolved")
-			case "archive", "recycle":
-				issueRecord, err := repo.Record(ctx, admin, project.ID, issue.RecordID)
+			case "archive":
+				_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID), true)
 				must(t, err)
-				if closeBy == "archive" {
-					_, err = repo.SetRecordArchived(ctx, admin, project.ID, issueRecord.ID, issueRecord.Revision, true)
-				} else {
-					err = repo.DeleteRecord(ctx, admin, project.ID, issueRecord.ID, issueRecord.Revision)
-				}
-				must(t, err)
+			case "recycle":
+				must(t, repo.DeleteRecord(ctx, admin, project.ID, issue.RecordID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.RecordID)))
 			}
 			requireNodeState(t, flow(t, record.ID), "review", "completed")
 		})
@@ -195,7 +191,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 		must(t, err)
 		carry := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: wasCompleted.ID,
-				ExpectedRevision: flow(t, wasCompleted.ID).Revision, TargetWorkflowID: "manual-flow"}}}
+				ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, wasCompleted.ID), TargetWorkflowID: "manual-flow"}}}
 		carryPreview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, carry)
 		must(t, err)
 		if len(carryPreview.Items) != 1 || !slices.ContainsFunc(carryPreview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
@@ -207,7 +203,7 @@ func TestReviewIssuesBlockPreviousRoundsAndWakeAutomaticNodesOnPostgres(t *testi
 			t.Run(scenario.name, func(t *testing.T) {
 				record := records[i]
 				input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: upgrade.Revision,
-					Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: flow(t, record.ID).Revision,
+					Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID),
 						TargetWorkflowID: scenario.workflowID, NodeMappings: scenario.mappings}}}
 				preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 				must(t, err)

@@ -231,9 +231,9 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	assertEmpty(zhou)
 	_, err = repo.MarkMemberNotificationRead(ctx, zhou, notificationID)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
-	latest, err := repo.Record(ctx, admin, project.ID, source.ID)
+	_, err = repo.Record(ctx, admin, project.ID, source.ID)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, source.ID, latest.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, source.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, source.ID), true)
 	must(t, err)
 	assertEmpty(chen)
 }

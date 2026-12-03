@@ -33,12 +33,21 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 
 	const workflow, target = "hotfix", "closed"
 	const privateOld, privateNew = "private-batch-evidence-old", "private-batch-evidence-new"
+	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	privateReaders, err := repo.CreateTenantPermissionGroup(ctx, owner, store.CreateTenantPermissionGroupInput{
+		Name: "Private transition field readers", MemberIDs: []string{owner.MemberID},
+	})
+	must(t, err)
+	const privateField = "private-transition-note"
 	definition := sampleProjectDefinition()
+	definition.Fields = append(definition.Fields, store.ProjectField{ID: privateField, Key: privateField, Name: "Private note", Kind: "text"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
+		store.ProjectFieldBinding{FieldID: privateField, ReadGroupIDs: []string{privateReaders.ID}})
 	definition.Types[0].ActionPolicy = &store.WorkItemActionPolicy{
 		BatchUpdate: &store.WorkItemActionRule{RoleIDs: []string{"developer"}},
 		Transition:  &store.WorkItemActionRule{Assignees: true},
 	}
-	definition.Workflows[1].Statuses[1].ArchiveOnEnter = true
+	definition.Workflows[1].Statuses[1].Name = "旧版已通过"
 	definition.Types = append(definition.Types, store.ProjectWorkItemType{ID: "delivery", Key: "delivery", Name: "节点交付",
 		RoleIDs: []string{"qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
 	definition.Workflows = append(definition.Workflows, store.ProjectWorkflow{
@@ -77,7 +86,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	}
 	item := func(row store.Record, status, evidence string) store.RecordBatchTransitionItem {
 		t.Helper()
-		entry := store.RecordBatchTransitionItem{ID: row.ID, Revision: row.Revision, Status: status}
+		entry := store.RecordBatchTransitionItem{ID: row.ID, Revision: currentWorkItemRevision(t, repo, editor, project.ID, row.ID), Status: status}
 		if evidence != "" {
 			raw, err := json.Marshal(evidence)
 			must(t, err)
@@ -86,7 +95,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		return entry
 	}
 	oldConfig := publish()
-	old := validBug("旧定义下完成即归档")
+	old := validBug("旧定义下完成")
 	oldIntent := store.RecordBatchTransitionInput{ExpectedConfigRevision: oldConfig.Revision,
 		Items: []store.RecordBatchTransitionItem{item(old, target, privateOld)}}
 	oldPreview, err := repo.PreviewRecordBatchTransition(ctx, editor, project.ID, oldIntent)
@@ -95,9 +104,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("could not create a valid preview before configuration changed: %+v", oldPreview)
 	}
 	oldIntent.PreviewHash = oldPreview.PreviewHash
-	definition.Workflows[1].Statuses[1].ArchiveOnEnter = false
+	definition.Workflows[1].Statuses[1].Name = "新版已通过"
 	config := publish()
-	fresh := validBug("新定义下完成后保留为活跃")
+	fresh := validBug("新定义下完成")
 	missingValue := validBug("缺少必填表单值")
 	batchDenied := createBug("没有批量权限", editor.MemberID, editor.MemberID, other.MemberID)
 	transitionDenied := createBug("没有流转操作权限", other.MemberID, editor.MemberID, editor.MemberID)
@@ -185,9 +194,18 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	assertHTTPError(viewerServer, "preview", input, "", http.StatusForbidden, "project_read_only")
 	confirmation := preview(input, true)
 	for _, row := range confirmation.Items {
-		if !row.Allowed || row.Code != "" || row.WillArchive != (row.ID == old.ID) {
-			t.Fatalf("preview incorrectly reported whether the pinned status archives: %+v", row)
+		if !row.Allowed || row.Code != "" || row.WillArchive {
+			t.Fatalf("ordinary transition preview unexpectedly reports archive: %+v", row)
 		}
+	}
+	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
+		Revision: fresh.Revision, Values: map[string]json.RawMessage{privateField: json.RawMessage(`"hidden after preview"`)},
+	})
+	must(t, err)
+	visible, err := repo.Record(ctx, editor, project.ID, fresh.ID)
+	must(t, err)
+	if _, exposed := visible.Values[privateField]; exposed || !reflect.DeepEqual(confirmation, preview(input, true)) {
+		t.Fatal("an unreadable field edit changed the editor's confirmed transition preview")
 	}
 	input.PreviewHash = confirmation.PreviewHash
 	_, err = repo.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "viewer")
@@ -210,8 +228,13 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	staleConfig.PreviewHash = ""
 	assertHTTPError(editorServer, "preview", staleConfig, "", http.StatusConflict, "stale_config_revision")
 	assertHTTPError(editorServer, "apply", oldIntent, key, http.StatusConflict, "stale_config_revision")
+	originalTitle := fresh.Title
 	updatedTitle := "预览后修改过标题"
 	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{Revision: fresh.Revision, Title: &updatedTitle})
+	must(t, err)
+	fresh, err = repo.UpdateRecord(ctx, owner, project.ID, fresh.ID, store.UpdateRecordInput{
+		Revision: fresh.Revision, Title: &originalTitle,
+	})
 	must(t, err)
 	assertHTTPError(editorServer, "apply", input, key, http.StatusConflict, "stale_revision")
 	input.Items[0] = item(fresh, target, privateNew)
@@ -238,32 +261,35 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		}
 	}
 
-	var receipt store.RecordBatchUpdateResult
+	var receipt store.WorkItemBatchResult
 	send(editorServer, "apply", input, key, http.StatusOK, &receipt)
 	if receipt.ConfigRevision != config.Revision || len(receipt.Items) != 2 || receipt.Items[0].ID != orderedIDs[0] || receipt.Items[1].ID != orderedIDs[1] {
 		t.Fatalf("unexpected batch transition receipt: %+v", receipt)
 	}
-	assertBatchLifecycleRevisions(t, receipt.Items, old, fresh)
-	archive, err := repo.ArchivedRecords(ctx, owner, project.ID, store.RecordPageQuery{})
+	oldCurrent, err := repo.Record(ctx, owner, project.ID, old.ID)
 	must(t, err)
 	current, err := repo.Record(ctx, owner, project.ID, fresh.ID)
 	must(t, err)
-	if len(archive.Items) != 1 || archive.Items[0].ID != old.ID || archive.Items[0].ArchivedAt == nil || current.ArchivedAt != nil {
-		t.Fatalf("batch ignored pinned auto-archive behaviour: active=%+v archive=%+v", current, archive.Items)
+	if oldCurrent.ArchivedAt != nil || current.ArchivedAt != nil ||
+		oldCurrent.Revision != old.Revision+1 || current.Revision != fresh.Revision+1 {
+		t.Fatalf("ordinary batch transitions did not revise both active items: old=%+v current=%+v", oldCurrent, current)
 	}
-	archived := archive.Items[0]
+	for _, item := range receipt.Items {
+		if !item.Revision.Valid() || (item.ID == fresh.ID && item.Revision != currentWorkItemRevision(t, repo, editor, project.ID, fresh.ID)) {
+			t.Fatalf("transition receipt did not return the caller's current revision: %+v", item)
+		}
+	}
 	for _, result := range []struct {
 		row      store.Record
 		revision int64
 		evidence string
-	}{{archived, oldConfig.Revision, privateOld}, {current, config.Revision, privateNew}} {
+	}{{oldCurrent, oldConfig.Revision, privateOld}, {current, config.Revision, privateNew}} {
 		var evidence string
 		must(t, json.Unmarshal(result.row.Values["evidence"], &evidence))
 		if result.row.Status != target || result.row.WorkflowID != workflow || evidence != result.evidence {
 			t.Fatalf("batch lost row-specific form value or workflow pin: %+v", result.row)
 		}
 	}
-	assertArchiveTransitionEvents(t, db, owner, project.ID, archived, "open", editor.MemberID)
 	var eventOrder string
 	var publicEvents int
 	must(t, db.QueryRowContext(ctx, `SELECT COALESCE(string_agg(event.payload #>> '{resource,id}', ',' ORDER BY event.position), ''),
@@ -276,7 +302,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		t.Fatalf("batch status events lost order, projection, or privacy: order=%q public=%d", eventOrder, publicEvents)
 	}
 	after := counts()
-	var replay store.RecordBatchUpdateResult
+	var replay store.WorkItemBatchResult
 	send(editorServer, "apply", input, key, http.StatusOK, &replay)
 	if !reflect.DeepEqual(replay, receipt) || counts() != after || after[2] != beforeFailure[2]+1 {
 		t.Fatalf("retry emitted extra events or did not return the original receipt: receipt=%+v replay=%+v", receipt, replay)

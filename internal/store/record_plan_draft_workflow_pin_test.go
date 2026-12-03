@@ -213,7 +213,7 @@ func migratePlanDraftRecord(t *testing.T, repo *store.Store, admin store.Princip
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{
-			RecordID: record.ID, ExpectedRevision: record.Revision,
+			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, projectID, record.ID),
 		}},
 	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, projectID, input)

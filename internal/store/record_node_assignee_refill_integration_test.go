@@ -261,13 +261,13 @@ func TestRecordNodeAssigneeRefillOnPostgres(t *testing.T) {
 
 	archived := create("已归档的工作项", "routine", "", false)
 	archived = setRoster(archived, "intake")
-	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, true)
+	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = repo.UpdateRecord(ctx, owner, project.ID, archived.ID, store.UpdateRecordInput{
 		Revision: archived.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	})
 	requireStatus(t, err, http.StatusNotFound)
-	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, false)
+	archived, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), false)
 	must(t, err)
 	assertRoster(archived, "intake", "active")
 }
@@ -313,7 +313,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	item, err := repo.CreateRecord(ctx, owner, project.ID, store.CreateRecordInput{TypeID: "delivery", Title: "待补填"}, "")
 	must(t, err)
 	batch := store.RecordBatchUpdateInput{ExpectedConfigRevision: saved.ConfigRevision,
-		Items:  []store.RecordBatchUpdateItem{{ID: item.ID, Revision: item.Revision}},
+		Items:  []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	}
 	preview, err := repo.PreviewRecordBatchUpdate(ctx, owner, project.ID, batch)
@@ -347,7 +347,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	assignees := requireNodeState(t, flow, "intake", "active").AssigneeIDs
 	current, err = repo.Record(ctx, owner, project.ID, item.ID)
 	must(t, err)
-	if current.Revision != item.Revision+1 || len(result.Items) != 1 || result.Items[0].Revision != current.Revision || len(assignees) != 50 {
+	if current.Revision != item.Revision+1 || len(result.Items) != 1 || result.Items[0].Revision != current.WorkItemRevision || len(assignees) != 50 {
 		t.Fatalf("batch apply did not commit an exact-limit roster in one revision: %+v, %d assignees", result, len(assignees))
 	}
 }

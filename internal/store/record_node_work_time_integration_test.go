@@ -153,9 +153,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 	nextRelease := publishDefinitionFixture(t, repo, admin, space.ID, next)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
-	current, err := repo.Record(ctx, admin, project.ID, item.ID)
-	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, current.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, projectConfig.Revision, nextRelease.Revision)
 	requireDomainError(t, err, http.StatusConflict, "work_time_tracking_required_by_pinned_flow")
@@ -190,7 +188,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	must(t, err)
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
-			RecordID: item.ID, ExpectedRevision: item.Revision, TargetWorkflowID: newFlow.ID,
+			RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: newFlow.ID,
 		}},
 	})
 	must(t, err)

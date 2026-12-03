@@ -50,7 +50,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	hiddenNested := create("public-task", hidden.ID, "不可读分支")
 	outside := create("public-task", "", "计划之外")
 	archived := create("public-task", root.ID, "已归档")
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4), ($1,$2,$3,$5)`, admin.TenantID, project.ID, target.ID, hidden.ID, outside.ID)

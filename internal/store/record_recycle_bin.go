@@ -8,14 +8,15 @@ import (
 )
 
 type RecordRecycleBinEntry struct {
-	ID                string     `json:"id"`
-	TypeID            string     `json:"typeId"`
-	Title             string     `json:"title"`
-	DisplayCode       string     `json:"displayCode,omitempty"`
-	Revision          int64      `json:"revision"`
-	DeletedAt         time.Time  `json:"deletedAt"`
-	DeletedByMemberID string     `json:"deletedByMemberId,omitempty"`
-	ArchivedAt        *time.Time `json:"archivedAt,omitempty"`
+	ID                string           `json:"id"`
+	TypeID            string           `json:"typeId"`
+	Title             string           `json:"title"`
+	DisplayCode       string           `json:"displayCode,omitempty"`
+	Revision          WorkItemRevision `json:"revision"`
+	DeletedAt         time.Time        `json:"deletedAt"`
+	DeletedByMemberID string           `json:"deletedByMemberId,omitempty"`
+	ArchivedAt        *time.Time       `json:"archivedAt,omitempty"`
+	stamp             string
 }
 
 type RecordRecycleBinPage struct {
@@ -24,11 +25,11 @@ type RecordRecycleBinPage struct {
 }
 
 const recordRecycleBinColumns = `r.id,r.type_id,r.title,` + recordDisplayCodeSQL + `,
-	r.revision,r.deleted_at,COALESCE(r.deleted_by_member_id,''),r.archived_at`
+	r.record_recycle_stamp::text,r.deleted_at,COALESCE(r.deleted_by_member_id,''),r.archived_at`
 
 func scanRecordRecycleBinEntry(row scanner) (RecordRecycleBinEntry, error) {
 	var entry RecordRecycleBinEntry
-	err := row.Scan(&entry.ID, &entry.TypeID, &entry.Title, &entry.DisplayCode, &entry.Revision,
+	err := row.Scan(&entry.ID, &entry.TypeID, &entry.Title, &entry.DisplayCode, &entry.stamp,
 		&entry.DeletedAt, &entry.DeletedByMemberID, &entry.ArchivedAt)
 	entry.DeletedAt = entry.DeletedAt.UTC()
 	if entry.ArchivedAt != nil {
@@ -54,7 +55,7 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 		return RecordRecycleBinPage{}, err
 	}
 	defer tx.Rollback()
-	access, _, err := loadRecordRecycleAccess(ctx, tx, actor, projectID, recordRecoverAction, false)
+	access, _, err := loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
 	if err != nil {
 		return RecordRecycleBinPage{}, err
 	}
@@ -83,11 +84,15 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 			return RecordRecycleBinPage{}, err
 		}
 	}
+	for i := range page.Items {
+		entry := &page.Items[i]
+		entry.Revision = access.workItemRecycleRevision(entry.ID, entry.stamp)
+	}
 	return page, tx.Commit()
 }
 
-func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, recordID string, revision int64) error {
-	return s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, recordDeleteAction, func(access recordAccess) error {
+func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) error {
+	return s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, false)
 		if err != nil {
 			return err
@@ -95,8 +100,11 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 		if err := access.requireRecordRecycleAction(ctx, record, recordDeleteAction, false); err != nil {
 			return err
 		}
-		if record.Revision != revision {
-			return staleRecordRecycleRevision()
+		if err := access.requireLifecycleRevision(ctx, recordID, recordDeleteAction, revision); err != nil {
+			return err
+		}
+		if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+			return err
 		}
 		if err := access.checkRecordRecycleChange(ctx, record, recordDeleteAction, nil, nil); err != nil {
 			return err
@@ -108,9 +116,9 @@ func (s *Store) DeleteRecord(ctx context.Context, actor Principal, projectID, re
 	})
 }
 
-func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision int64) (RecordRecycleBinEntry, error) {
+func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision) (RecordRecycleBinEntry, error) {
 	var entry RecordRecycleBinEntry
-	err := s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, recordRecoverAction, func(access recordAccess) error {
+	err := s.writeRecordRecycleBin(ctx, actor, projectID, recordID, revision, func(access recordAccess) error {
 		record, err := access.loadRecordRecycleTarget(ctx, recordID, true)
 		if err != nil {
 			return err
@@ -118,13 +126,20 @@ func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal
 		if err := access.requireRecordRecycleAction(ctx, record, recordRecoverAction, false); err != nil {
 			return err
 		}
-		if record.Revision != revision {
-			return staleRecordRecycleRevision()
+		if err := access.requireLifecycleRevision(ctx, recordID, recordRecoverAction, revision); err != nil {
+			return err
+		}
+		if err := access.requireRecordLifecycleTopology(ctx, record, recordRecoverAction); err != nil {
+			return err
 		}
 		if err := access.checkRecordRecycleChange(ctx, record, recordRecoverAction, nil, nil); err != nil {
 			return err
 		}
 		entry, err = access.writeRecordRecovered(ctx, record)
+		if err != nil {
+			return err
+		}
+		entry.Revision, err = access.workItemRevision(ctx, recordID, recordLifecycleNotDeleted)
 		return err
 	})
 	if err != nil {
@@ -195,7 +210,7 @@ func (access recordAccess) writeRecordRecovered(ctx context.Context, record Reco
 	err = tx.QueryRowContext(ctx, `UPDATE records
 		SET deleted_at=NULL,deleted_by_member_id=NULL,revision=revision+1,recovered_revision=revision+1
 		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND deleted_at IS NOT NULL RETURNING revision`,
-		actor.TenantID, projectID, record.ID, record.Revision).Scan(&entry.Revision)
+		actor.TenantID, projectID, record.ID, record.Revision).Scan(&record.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordRecycleBinEntry{}, staleRecordRecycleRevision()
 	}
@@ -205,15 +220,14 @@ func (access recordAccess) writeRecordRecovered(ctx context.Context, record Reco
 	if err := syncRecordSearchDocumentsBatch(ctx, tx, actor.TenantID, projectID, []string{record.ID}); err != nil {
 		return RecordRecycleBinEntry{}, err
 	}
-	record.Revision = entry.Revision
 	if err := appendEvent(ctx, tx, actor, projectID, recordRecoveredEvent, recordResource(record), map[string]time.Time{"previousDeletedAt": entry.DeletedAt}); err != nil {
 		return RecordRecycleBinEntry{}, err
 	}
 	return entry, access.recoverTrimmedRecordReviewElement(ctx, record.ID)
 }
 
-func (s *Store) writeRecordRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision int64,
-	action string, write func(recordAccess) error,
+func (s *Store) writeRecordRecycleBin(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision,
+	write func(recordAccess) error,
 ) error {
 	if actor.IsApplication() {
 		return applicationOperationForbidden()
@@ -221,15 +235,15 @@ func (s *Store) writeRecordRecycleBin(ctx context.Context, actor Principal, proj
 	if !ValidWorkItemID(recordID) {
 		return invalid("invalid_record_id", "请提供有效的工作项标识")
 	}
-	if revision < 1 {
+	if !revision.Valid() {
 		return invalid("invalid_revision", "请提供有效的工作项修订号")
 	}
-	return s.writeRecordRecycleTransaction(ctx, actor, projectID, action, func(access recordAccess, _ int64) error {
+	return s.writeRecordRecycleTransaction(ctx, actor, projectID, func(access recordAccess, _ int64) error {
 		return write(access)
 	})
 }
 
-func (s *Store) writeRecordRecycleTransaction(ctx context.Context, actor Principal, projectID, action string,
+func (s *Store) writeRecordRecycleTransaction(ctx context.Context, actor Principal, projectID string,
 	write func(recordAccess, int64) error,
 ) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -237,7 +251,10 @@ func (s *Store) writeRecordRecycleTransaction(ctx context.Context, actor Princip
 		return err
 	}
 	defer tx.Rollback()
-	access, revision, err := loadRecordRecycleAccess(ctx, tx, actor, projectID, action, true)
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return err
+	}
+	access, revision, err := loadRecordRecycleAccess(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return err
 	}

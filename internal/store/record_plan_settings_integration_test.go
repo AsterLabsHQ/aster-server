@@ -78,7 +78,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	}
 	migration := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: record.Revision}},
+		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID)}},
 	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 	must(t, err)
@@ -110,9 +110,7 @@ func TestRecordPlanSettingsOnPostgres(t *testing.T) {
 	if preserved != 2 || audited != 1 || emitted != 1 {
 		t.Fatalf("plan history, internal audit or outbox inconsistent: %d, %d, %d", preserved, audited, emitted)
 	}
-	archiveBase, err := repo.Record(ctx, admin, project.ID, record.ID)
-	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, archiveBase.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID), true)
 	must(t, err)
 	_, err = repo.UpdateRecordPlan(ctx, admin, project.ID, record.ID, input)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")

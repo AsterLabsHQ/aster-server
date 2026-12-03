@@ -136,9 +136,17 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	scopes := []string{store.ApplicationScopeWorkItemsRead}
 	credential := installLinkTestApplication(t, repo, admin, project, "最近访问应用", "viewer", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
-	requireStatus(t, repo.RecordRecentSearchItem(ctx, app, recordRef), http.StatusForbidden)
-	_, err = repo.RecentSearchItems(ctx, app)
-	requireStatus(t, err, http.StatusForbidden)
+	mixed := app
+	mixed.MemberID = member.MemberID
+	for _, actor := range []store.Principal{app, mixed} {
+		requireDomainError(t, repo.RecordRecentSearchItem(ctx, actor, recordRef), http.StatusForbidden, "application_operation_forbidden")
+		_, err = repo.RecentSearchItems(ctx, actor)
+		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	}
+	missingMember := store.Principal{TenantID: member.TenantID}
+	requireDomainError(t, repo.RecordRecentSearchItem(ctx, missingMember, recordRef), http.StatusForbidden, "tenant_membership_required")
+	_, err = repo.RecentSearchItems(ctx, missingMember)
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
 	suggest, err = repo.SuggestSearch(ctx, app, "")
 	must(t, err)
 	if len(suggest.Groups) != 0 || suggest.RecentItems != nil {
@@ -155,10 +163,10 @@ func TestRecentSearchItemsExplicitMarksAndCurrentPermissionsOnPostgres(t *testin
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)
 	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, restrictedRef), http.StatusNotFound)
 
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, record.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, record.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)))
 	assertRecentSearchIDs(t, recent(member), board.ID, private.ID)
 	requireStatus(t, repo.RecordRecentSearchItem(ctx, member, recordRef), http.StatusNotFound)
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, record.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, admin, project.ID, record.ID, recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
 	must(t, err)
 	mark(recordRef)
 	assertRecentSearchIDs(t, recent(member), record.ID, board.ID, private.ID)

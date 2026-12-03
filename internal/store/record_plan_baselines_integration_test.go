@@ -216,13 +216,13 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	// Archive preserves baselines; delete removes baselines.
 	openNow, err := repo.Record(ctx, admin, project.ID, openTask.ID)
 	must(t, err)
-	archivedOpen, err := repo.SetRecordArchived(ctx, admin, project.ID, openNow.ID, openNow.Revision, true)
+	archivedOpen, err := repo.SetRecordArchived(ctx, admin, project.ID, openNow.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, openNow.ID), true)
 	must(t, err)
-	archivedSecret, err := repo.SetRecordArchived(ctx, admin, project.ID, secretTask.ID, secretTask.Revision, true)
+	archivedSecret, err := repo.SetRecordArchived(ctx, admin, project.ID, secretTask.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, secretTask.ID), true)
 	must(t, err)
 	rootNow, err := repo.Record(ctx, admin, project.ID, root.ID)
 	must(t, err)
-	archivedRoot, err := repo.SetRecordArchived(ctx, admin, project.ID, rootNow.ID, rootNow.Revision, true)
+	archivedRoot, err := repo.SetRecordArchived(ctx, admin, project.ID, rootNow.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, rootNow.ID), true)
 	must(t, err)
 	var afterArchive int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_plan_baselines WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`,
@@ -231,11 +231,11 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("archiving record must retain baselines, got %d", afterArchive)
 	}
 	// Restore and delete tasks + root -> baselines must be deleted!
-	restoredRoot, err := repo.SetRecordArchived(ctx, admin, project.ID, archivedRoot.ID, archivedRoot.Revision, false)
+	restoredRoot, err := repo.SetRecordArchived(ctx, admin, project.ID, archivedRoot.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedRoot.ID), false)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, archivedOpen.ID, archivedOpen.Revision))
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, archivedSecret.ID, archivedSecret.Revision))
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, restoredRoot.ID, restoredRoot.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, archivedOpen.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedOpen.ID)))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, archivedSecret.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archivedSecret.ID)))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, restoredRoot.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restoredRoot.ID)))
 	var afterDelete int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_plan_baselines WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`,
 		admin.TenantID, project.ID, root.ID).Scan(&afterDelete))

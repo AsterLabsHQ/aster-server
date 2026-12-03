@@ -44,29 +44,28 @@ func (s service) archivedRecords(ctx kratoshttp.Context, actor store.Principal) 
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	if page.Items == nil {
-		page.Items = []store.Record{}
+	items := make([]store.WorkItemSnapshot, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, store.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision})
 	}
-	return ctx.JSON(http.StatusOK, page)
+	return ctx.JSON(http.StatusOK, struct {
+		Items      []store.WorkItemSnapshot `json:"items"`
+		NextCursor string                   `json:"nextCursor,omitempty"`
+	}{Items: items, NextCursor: page.NextCursor})
 }
 
 func (s service) setRecordArchived(archived bool) func(kratoshttp.Context, store.Principal) error {
 	return func(ctx kratoshttp.Context, actor store.Principal) error {
-		input, ok := readJSON[struct {
-			Revision int64 `json:"revision"`
-		}](ctx)
+		revision, ok := readWorkItemLifecycleRevision(ctx)
 		if !ok {
 			return nil
 		}
-		if input.Revision < 1 {
-			return writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current record revision")
-		}
 		vars := ctx.Vars()
-		record, err := s.storage.SetRecordArchived(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input.Revision, archived)
+		record, err := s.storage.SetRecordArchived(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), revision, archived)
 		if err != nil {
 			return s.storeError(ctx, actor.RequestID, err)
 		}
-		return ctx.JSON(http.StatusOK, record)
+		return ctx.JSON(http.StatusOK, store.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
 	}
 }
 
@@ -84,4 +83,20 @@ func (s service) recordHistory(ctx kratoshttp.Context, actor store.Principal) er
 		page.Items = []store.RecordHistoryEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+func readWorkItemLifecycleRevision(ctx kratoshttp.Context) (store.WorkItemRevision, bool) {
+	input, ok := readJSONWithValidator[struct {
+		Revision store.WorkItemRevision `json:"revision"`
+	}](ctx, maxJSONBody, func(raw []byte) error {
+		return validateObjectProperties(raw, "revision")
+	})
+	if !ok {
+		return "", false
+	}
+	if !input.Revision.Valid() {
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+		return "", false
+	}
+	return input.Revision, true
 }

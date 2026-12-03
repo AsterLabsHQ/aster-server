@@ -28,7 +28,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		t.Fatalf("fixture failed to create sibling dependency: %+v", pack.Items)
 	}
 	predecessor, successor := pack.Items[0], pack.Items[1]
-	successor, err = repo.SetRecordArchived(ctx, admin, project.ID, successor.ID, successor.Revision, true)
+	successor, err = repo.SetRecordArchived(ctx, admin, project.ID, successor.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, successor.ID), true)
 	must(t, err)
 	app := store.Principal{TenantID: admin.TenantID, AppID: "batch-recycle-app", InstallationID: "batch-recycle-install"}
 
@@ -97,9 +97,9 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	}
 
 	for _, missing := range []store.Record{parent, predecessor} {
-		assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput("delete", config.Revision, missing), missing.ID, "record_delete_blocked")
+		assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, missing), missing.ID, "record_delete_blocked")
 	}
-	input := ready(batchRecycleInput("delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
+	input := ready(batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
 	input.IdempotencyKey = "recycle-batch-delete"
 	assertState(false, parent, predecessor, successor)
 	_, err = repo.PreviewRecordBatchLifecycle(ctx, app, project.ID, input)
@@ -115,7 +115,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, admin, project.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
-	input = ready(batchRecycleInput("delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
+	input = ready(batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
 	title := "预检后更新的母工作项"
 	parent, err = repo.UpdateRecord(ctx, admin, project.ID, parent.ID, store.UpdateRecordInput{Revision: parent.Revision, Title: &title})
 	must(t, err)
@@ -127,7 +127,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	if counts() != beforeFailure {
 		t.Fatal("stale third entry wrote batch side effects")
 	}
-	input = ready(batchRecycleInput("delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
+	input = ready(batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, parent, predecessor, successor), successor.ID, predecessor.ID, parent.ID)
 	input.IdempotencyKey = "recycle-batch-delete"
 	assertFaultRollback(input, "work_item.deleted", predecessor.ID, false, parent, predecessor, successor)
 	removed, err := repo.ApplyRecordBatchLifecycle(ctx, admin, project.ID, input)
@@ -146,9 +146,9 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
 	assertState(true, parent, predecessor, successor)
-	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput("delete", config.Revision, successor), successor.ID, "record_not_found")
-	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput("recover", config.Revision, successor), successor.ID, "record_restore_blocked")
-	input = ready(batchRecycleInput("recover", config.Revision, successor, predecessor, parent), parent.ID, predecessor.ID, successor.ID)
+	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput(t, repo, admin, project.ID, "delete", config.Revision, successor), successor.ID, "record_not_found")
+	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput(t, repo, admin, project.ID, "recover", config.Revision, successor), successor.ID, "record_restore_blocked")
+	input = ready(batchRecycleInput(t, repo, admin, project.ID, "recover", config.Revision, successor, predecessor, parent), parent.ID, predecessor.ID, successor.ID)
 	input.IdempotencyKey = "recycle-batch-delete"
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, admin, project.ID, input)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
@@ -182,7 +182,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		}
 	}
 	assertState(false, parent, predecessor, successor)
-	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput("recover", config.Revision, successor), successor.ID, "record_not_found")
+	assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput(t, repo, admin, project.ID, "recover", config.Revision, successor), successor.ID, "record_not_found")
 
 	t.Run("an owner returns to its archive before an active child can recover", func(t *testing.T) {
 		ctx := t.Context()
@@ -190,14 +190,14 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		must(t, err)
 		child, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "task", Title: "原本活跃的子任务", OwnerID: owner.ID}, "")
 		must(t, err)
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, child.ID, child.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID)))
 		child.Revision++
-		owner, err = repo.SetRecordArchived(ctx, admin, project.ID, owner.ID, owner.Revision, true)
+		owner, err = repo.SetRecordArchived(ctx, admin, project.ID, owner.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, owner.ID), true)
 		must(t, err)
-		must(t, repo.DeleteRecord(ctx, admin, project.ID, owner.ID, owner.Revision))
+		must(t, repo.DeleteRecord(ctx, admin, project.ID, owner.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, owner.ID)))
 		owner.Revision++
 		before := counts()
-		assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput("recover", config.Revision, child, owner), child.ID, "record_owner_archived")
+		assertBatchRecycleBlock(t, repo, admin, project.ID, batchRecycleInput(t, repo, admin, project.ID, "recover", config.Revision, child, owner), child.ID, "record_owner_archived")
 		assertState(true, child, owner)
 		if counts() != before {
 			t.Fatal("blocked recovery preview updated an archived owner")
@@ -205,10 +205,16 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	})
 }
 
-func batchRecycleInput(action string, configRevision int64, records ...store.Record) store.RecordBatchLifecycleInput {
+func batchRecycleInput(t *testing.T, repo *store.Store, actor store.Principal, projectID, action string, configRevision int64, records ...store.Record) store.RecordBatchLifecycleInput {
 	input := store.RecordBatchLifecycleInput{Action: action, ExpectedConfigRevision: configRevision}
 	for _, item := range records {
-		input.Items = append(input.Items, store.RecordBatchUpdateItem{ID: item.ID, Revision: item.Revision})
+		revision := unmatchedWorkItemRevision
+		if action == "recover" {
+			revision = recycleFixtureRevision(t, repo, actor, projectID, item.ID)
+		} else {
+			revision = lifecycleFixtureRevision(t, repo, actor, projectID, item.ID)
+		}
+		input.Items = append(input.Items, store.WorkItemBatchItem{ID: item.ID, Revision: revision})
 	}
 	return input
 }
@@ -288,19 +294,19 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 		item  store.Record
 		code  string
 	}{{hiddenParent, hiddenChild, "record_not_found"}, {singleParent, singleChild, "record_action_forbidden"}} {
-		input := batchRecycleInput("delete", config.Revision, child.owner, child.item)
+		input := batchRecycleInput(t, repo, editor, project.ID, "delete", config.Revision, child.owner, child.item)
 		previewWithPolicy(input, child.item.ID, child.code)
-		previewWithPolicy(input, child.owner.ID, "record_delete_blocked")
+		previewWithPolicy(input, child.owner.ID, "record_lifecycle_topology_authority_required")
 	}
 	batchOnly := create("batch-only", "只给批量操作的工作项", "")
-	previewWithPolicy(batchRecycleInput("delete", config.Revision, batchOnly), batchOnly.ID, "record_action_forbidden")
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, batchOnly.ID, batchOnly.Revision))
+	previewWithPolicy(batchRecycleInput(t, repo, editor, project.ID, "delete", config.Revision, batchOnly), batchOnly.ID, "record_action_forbidden")
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, batchOnly.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, batchOnly.ID)))
 	batchOnly.Revision++
-	previewWithPolicy(batchRecycleInput("recover", config.Revision, batchOnly), batchOnly.ID, "record_not_found")
+	previewWithPolicy(batchRecycleInput(t, repo, editor, project.ID, "recover", config.Revision, batchOnly), batchOnly.ID, "record_not_found")
 	// Independent single-record permissions alone cannot authorize batch recovery.
-	must(t, repo.DeleteRecord(ctx, editor, project.ID, singleChild.ID, singleChild.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, singleChild.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, singleChild.ID)))
 	singleChild.Revision++
-	previewWithPolicy(batchRecycleInput("recover", config.Revision, singleChild), singleChild.ID, "record_not_found")
+	previewWithPolicy(batchRecycleInput(t, repo, editor, project.ID, "recover", config.Revision, singleChild), singleChild.ID, "record_not_found")
 
 	grouped := create("grouped", "授权会撤回的工作项", "")
 	setGroup := func(group *store.TenantPermissionGroup, active bool) {
@@ -317,7 +323,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	prepare := func(op string, record store.Record) store.RecordBatchLifecycleInput {
 		t.Helper()
-		input := batchRecycleInput(op, config.Revision, record)
+		input := batchRecycleInput(t, repo, editor, project.ID, op, config.Revision, record)
 		preview, err := repo.PreviewRecordBatchLifecycle(ctx, editor, project.ID, input)
 		must(t, err)
 		if !preview.CanApply || len(preview.PreviewHash) != 64 {
@@ -326,34 +332,19 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 		input.PreviewHash, input.IdempotencyKey = preview.PreviewHash, "grouped-batch-"+op
 		return input
 	}
-	deletion := prepare("delete", grouped)
+	deletion := batchRecycleInput(t, repo, editor, project.ID, "delete", config.Revision, grouped)
+	previewWithPolicy(deletion, grouped.ID, "record_lifecycle_topology_authority_required")
 	setGroup(&recycleGroup, false)
-	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, deletion)
-	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	unchanged, err := repo.Record(ctx, admin, project.ID, grouped.ID)
-	must(t, err)
-	if unchanged.Revision != grouped.Revision {
-		t.Fatalf("revocation between preview and apply changed the work item: %+v", unchanged)
-	}
+	previewWithPolicy(deletion, grouped.ID, "record_action_forbidden")
 	setGroup(&recycleGroup, true)
-	removed, err := repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, deletion)
-	must(t, err)
-	assertBatchLifecycleRevisions(t, removed.Items, grouped)
-	for _, grant := range []struct {
-		group  *store.TenantPermissionGroup
-		status int
-		code   string
-	}{
-		{&batchGroup, http.StatusForbidden, "record_action_forbidden"},
-		{&recycleGroup, http.StatusForbidden, "record_action_forbidden"},
-		{&readGroup, http.StatusNotFound, "record_not_found"},
-	} {
-		setGroup(grant.group, false)
-		_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, deletion)
-		requireDomainError(t, err, grant.status, grant.code)
-		setGroup(grant.group, true)
-	}
-	grouped.Revision++
+	setGroup(&batchGroup, false)
+	previewWithPolicy(deletion, grouped.ID, "record_action_forbidden")
+	setGroup(&batchGroup, true)
+	setGroup(&readGroup, false)
+	previewWithPolicy(deletion, grouped.ID, "record_not_found")
+	setGroup(&readGroup, true)
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, grouped.ID,
+		lifecycleFixtureRevision(t, repo, admin, project.ID, grouped.ID)))
 	recovery := prepare("recover", grouped)
 	setGroup(&readGroup, false)
 	_, err = repo.ApplyRecordBatchLifecycle(ctx, editor, project.ID, recovery)

@@ -1166,6 +1166,21 @@ BEGIN
 END;
 $$;
 
+-- Catalog entries have independent clocks for their searchable metadata.
+-- Creation is the initial position. The per-table triggers below advance this
+-- clock when the title, direct ownership or deletion state changes.
+CREATE FUNCTION set_search_metadata_changed_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.search_metadata_changed_at := GREATEST(statement_timestamp(), OLD.search_metadata_changed_at, NEW.created_at);
+    RETURN NEW;
+END;
+$$;
+
+-- A direct, observable header change has its own clock. Whole-row revision and
+-- updated_at remain internal and also advance for private or child mutations.
+
 CREATE FUNCTION record_node_attempt_shared_facts(value jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
     AS $$
@@ -1629,6 +1644,7 @@ CREATE TABLE projects (
     template_revision bigint,
     created_at timestamp with time zone DEFAULT statement_timestamp(),
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    search_metadata_changed_at timestamptz,
     lifecycle_revision bigint DEFAULT 1 NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
@@ -1650,7 +1666,8 @@ CREATE VIEW active_projects WITH (security_invoker='true') AS
     project.template_revision,
     project.created_at,
     project.updated_at,
-    project.lifecycle_revision
+    project.lifecycle_revision,
+    project.search_metadata_changed_at
    FROM (projects project
      JOIN active_spaces space ON (((space.tenant_id = project.tenant_id) AND (space.id = project.space_id))))
   WHERE (project.deleted_at IS NULL);
@@ -2802,6 +2819,7 @@ CREATE TABLE metric_charts (
     deleted_by_member_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    search_metadata_changed_at timestamptz,
     CONSTRAINT metric_charts_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT metric_charts_owner_check CHECK (
         (owner_kind = 'panorama_view' AND panorama_view_id IS NOT NULL AND project_id IS NULL AND project_view_id IS NULL AND metric_board_id IS NULL)
@@ -2859,6 +2877,7 @@ CREATE TABLE panorama_views (
     deleted_by_member_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp(),
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    search_metadata_changed_at timestamptz,
     CONSTRAINT panorama_views_active_generation_check CHECK ((active_generation > 0)),
     CONSTRAINT panorama_view_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
     CONSTRAINT panorama_view_timestamp_order CHECK ((updated_at >= created_at)),
@@ -3131,14 +3150,15 @@ CREATE TABLE project_views (
     deleted_by_member_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp(),
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    search_metadata_changed_at timestamptz,
     CONSTRAINT project_view_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
     CONSTRAINT project_view_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT project_views_access_mode CHECK (((access_mode = ANY (ARRAY['project'::text, 'restricted'::text])) AND ((visibility = 'shared'::text) OR (access_mode = 'project'::text)) AND (NOT (settings ? 'access'::text)))),
     CONSTRAINT project_views_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (settings ? 'visibility'::text) AND (NOT ((settings ->> 'visibility'::text) IS DISTINCT FROM visibility)))),
+    CONSTRAINT project_views_fixed_scope_shape CHECK (((NOT (settings ? 'recordIds'::text)) AND ((NOT (settings ? 'scope'::text)) OR (((settings -> 'scope'::text) = '"fixed"'::jsonb) AND (NOT (jsonb_typeof((settings -> 'typeId'::text)) IS DISTINCT FROM 'string'::text)) AND (length((settings ->> 'typeId'::text)) > 0))))),
     CONSTRAINT project_views_criteria_audience CHECK (CASE WHEN visibility = 'shared' THEN
         COALESCE(jsonb_typeof(settings->'criteriaAudience') = 'string' AND settings->>'criteriaAudience' IN ('view_readers', 'project_administrators'), false)
         ELSE NOT (settings ? 'criteriaAudience') END),
-    CONSTRAINT project_views_fixed_scope_shape CHECK (((NOT (settings ? 'recordIds'::text)) AND ((NOT (settings ? 'scope'::text)) OR (((settings -> 'scope'::text) = '"fixed"'::jsonb) AND (NOT (jsonb_typeof((settings -> 'typeId'::text)) IS DISTINCT FROM 'string'::text)) AND (length((settings ->> 'typeId'::text)) > 0))))),
     CONSTRAINT project_views_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_views_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text])))
 );
@@ -3609,10 +3629,6 @@ CREATE TABLE record_workflow_migrations (
 );
 
 CREATE TABLE records (
-    node_lifecycle_stamp uuid NOT NULL DEFAULT gen_random_uuid(),
-    record_header_generation bigint DEFAULT 1 NOT NULL CHECK (record_header_generation > 0),
-    record_header_changed_at timestamp with time zone,
-    record_recycle_stamp uuid,
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id uuid NOT NULL,
@@ -3636,6 +3652,7 @@ CREATE TABLE records (
     inactive_role_ids jsonb,
     number_series_id text,
     record_number bigint,
+    node_lifecycle_stamp uuid NOT NULL DEFAULT gen_random_uuid(),
     status_entered_at timestamp with time zone,
     status_entered_revision bigint,
     collection_position bigint NOT NULL,
@@ -3643,8 +3660,11 @@ CREATE TABLE records (
     deleted_by_member_id text,
     recovered_revision bigint DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now(),
-    CONSTRAINT record_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
+    record_header_generation bigint DEFAULT 1 NOT NULL CHECK (record_header_generation > 0),
+    record_recycle_stamp uuid,
     CONSTRAINT records_recycle_stamp_matches_deletion CHECK ((deleted_at IS NULL) = (record_recycle_stamp IS NULL)),
+    record_header_changed_at timestamp with time zone,
+    CONSTRAINT record_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
     CONSTRAINT records_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT records_business_line_columns_match CHECK (((business_line_id IS NULL) = (business_line_space_id IS NULL))),
     CONSTRAINT records_collection_position_check CHECK ((collection_position > 0)),
@@ -5280,9 +5300,23 @@ CREATE TRIGGER member_oidc_identities_touch BEFORE UPDATE ON member_oidc_identit
 
 CREATE TRIGGER metric_charts_touch_updated_at BEFORE UPDATE OF revision ON metric_charts FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
+CREATE TRIGGER metric_charts_touch_search_metadata BEFORE UPDATE OF name, owner_kind, project_id, project_view_id, panorama_view_id, metric_board_id, deleted_at ON metric_charts
+    FOR EACH ROW WHEN (
+        old.name IS DISTINCT FROM new.name OR old.owner_kind IS DISTINCT FROM new.owner_kind
+        OR old.project_id IS DISTINCT FROM new.project_id OR old.project_view_id IS DISTINCT FROM new.project_view_id
+        OR old.panorama_view_id IS DISTINCT FROM new.panorama_view_id OR old.metric_board_id IS DISTINCT FROM new.metric_board_id
+        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
+    ) EXECUTE FUNCTION set_search_metadata_changed_at();
+
 CREATE TRIGGER panorama_views_preserve_scope BEFORE UPDATE OF settings ON panorama_views FOR EACH ROW EXECUTE FUNCTION preserve_panorama_view_scope();
 
 CREATE TRIGGER panorama_views_touch_updated_at BEFORE UPDATE OF revision ON panorama_views FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
+
+CREATE TRIGGER panorama_views_touch_search_metadata BEFORE UPDATE OF settings, space_id, deleted_at ON panorama_views
+    FOR EACH ROW WHEN (
+        (old.settings->>'name') IS DISTINCT FROM (new.settings->>'name') OR old.space_id IS DISTINCT FROM new.space_id
+        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
+    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TRIGGER produce_space_access_result_notification AFTER UPDATE OF status ON space_access_requests FOR EACH ROW WHEN (((old.status = 'pending'::text) AND (new.status = ANY (ARRAY['approved'::text, 'rejected'::text])))) EXECUTE FUNCTION produce_space_access_result_notification();
 
@@ -5298,7 +5332,19 @@ CREATE TRIGGER project_views_preserve_scope BEFORE UPDATE OF settings ON project
 
 CREATE TRIGGER project_views_touch_updated_at BEFORE UPDATE OF revision ON project_views FOR EACH ROW WHEN ((old.revision IS DISTINCT FROM new.revision)) EXECUTE FUNCTION set_core_entity_updated_at();
 
+CREATE TRIGGER project_views_touch_search_metadata BEFORE UPDATE OF settings, project_id, deleted_at ON project_views
+    FOR EACH ROW WHEN (
+        (old.settings->>'name') IS DISTINCT FROM (new.settings->>'name') OR old.project_id IS DISTINCT FROM new.project_id
+        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
+    ) EXECUTE FUNCTION set_search_metadata_changed_at();
+
 CREATE TRIGGER projects_touch_updated_at BEFORE UPDATE OF name, space_id, current_config_revision, template_id, template_revision ON projects FOR EACH ROW WHEN (((old.name IS DISTINCT FROM new.name) OR (old.space_id IS DISTINCT FROM new.space_id) OR (old.current_config_revision IS DISTINCT FROM new.current_config_revision) OR (old.template_id IS DISTINCT FROM new.template_id) OR (old.template_revision IS DISTINCT FROM new.template_revision))) EXECUTE FUNCTION set_core_entity_updated_at();
+
+CREATE TRIGGER projects_touch_search_metadata BEFORE UPDATE OF name, space_id, deleted_at ON projects
+    FOR EACH ROW WHEN (
+        old.name IS DISTINCT FROM new.name OR old.space_id IS DISTINCT FROM new.space_id
+        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
+    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TRIGGER record_node_attempts_sync_dwell_clock BEFORE INSERT OR UPDATE OF snapshot ON record_node_attempts FOR EACH ROW EXECUTE FUNCTION sync_record_node_dwell_clock();
 
@@ -6504,6 +6550,7 @@ CREATE TABLE metric_boards (
     revision bigint NOT NULL DEFAULT 1,
     created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    search_metadata_changed_at timestamptz,
     created_by_member_id text,
     updated_by_member_id text,
     deleted_at timestamptz,
@@ -6534,6 +6581,12 @@ CREATE INDEX metric_boards_deleted_by_scope ON metric_boards (tenant_id, space_i
 
 CREATE TRIGGER metric_boards_touch_updated_at BEFORE UPDATE OF revision ON metric_boards
     FOR EACH ROW WHEN (old.revision IS DISTINCT FROM new.revision) EXECUTE FUNCTION set_core_entity_updated_at();
+
+CREATE TRIGGER metric_boards_touch_search_metadata BEFORE UPDATE OF name, project_id, space_id, deleted_at ON metric_boards
+    FOR EACH ROW WHEN (
+        old.name IS DISTINCT FROM new.name OR old.project_id IS DISTINCT FROM new.project_id OR old.space_id IS DISTINCT FROM new.space_id
+        OR (old.deleted_at IS NULL) IS DISTINCT FROM (new.deleted_at IS NULL)
+    ) EXECUTE FUNCTION set_search_metadata_changed_at();
 
 CREATE TABLE metric_board_member_grants (
     tenant_id text NOT NULL,
@@ -7000,6 +7053,7 @@ CREATE TABLE member_record_import_notifications (
 
 CREATE INDEX member_record_import_notifications_import ON member_record_import_notifications
     (tenant_id, project_id, import_id);
+
 -- Private execution state for member-confirmed workflow actions. The receipt
 -- is admitted from the member command; its delivery is independent of state.
 CREATE TABLE record_node_intents (

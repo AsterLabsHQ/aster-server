@@ -97,7 +97,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	archived, err := create("public-task", "待归档的里程碑工序", "ship", "2026-12-15")
 	must(t, err)
-	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = create("public-task", "其他节点的工序", "build", "2026-12-15")
 	must(t, err)
@@ -179,7 +179,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	if leaked {
 		t.Fatal("rejected binding became visible")
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), false)
 	conflict(err)
 	var stillArchived bool
 	var revision int64

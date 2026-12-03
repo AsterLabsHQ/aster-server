@@ -228,14 +228,18 @@ func workTimeTrackingForbidden() error {
 }
 
 func authorizeWorkTimeEntryWrite(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string) (recordAccess, error) {
-	access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "work_time.write_own")
+	if err != nil {
+		return recordAccess{}, err
+	}
+	access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
 	if err != nil {
 		return recordAccess{}, err
 	}
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return recordAccess{}, err
 	}
-	record, err := findRecord(ctx, tx, actor.TenantID, projectID, recordID)
+	record, err := findRecord(ctx, scope.Transaction(), scope.TenantID(), scope.ProjectID(), recordID)
 	if err != nil {
 		return recordAccess{}, err
 	}

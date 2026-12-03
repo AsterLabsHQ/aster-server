@@ -125,7 +125,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	_, err = repo.ListWorkTimeEntries(ctx, author, project.ID, item.ID, query)
 	requireStatus(t, err, http.StatusBadRequest)
 
-	updatedItem, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: item.Revision,
 		RoleAssignments: map[string][]string{"lead": {peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}}})
 	must(t, err)
 	prior, err := repo.CreateWorkTimeEntry(ctx, author, project.ID, item.ID, input, "retry-first")
@@ -138,7 +138,7 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	projectConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: updatedItem.Revision, TargetWorkflowID: alternate.ID}}}
+		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID), TargetWorkflowID: alternate.ID}}}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 	must(t, err)
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, migration, preview.PreviewHash)
@@ -220,9 +220,9 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	_, err = repo.VoidWorkTimeEntry(ctx, author, project.ID, child.ID, taskEntry.ID, taskEntry.Revision)
 	requireStatus(t, err, http.StatusForbidden)
 	for _, about := range []store.Record{child, item} {
-		current, err := repo.Record(ctx, admin, project.ID, about.ID)
+		_, err = repo.Record(ctx, admin, project.ID, about.ID)
 		must(t, err)
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, about.ID, current.Revision, true)
+		_, err = repo.SetRecordArchived(ctx, admin, project.ID, about.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, about.ID), true)
 		must(t, err)
 	}
 	if got := list(author, item.ID, store.WorkTimeEntryListInput{}).Items; len(got) != 1 || got[0].ID != plain.ID {

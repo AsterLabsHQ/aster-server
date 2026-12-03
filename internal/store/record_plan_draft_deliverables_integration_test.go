@@ -130,7 +130,7 @@ func TestPlanDraftDeliverablesOnPostgres(t *testing.T) {
 	if len(staged.Changes) != 1 || staged.Revision == empty.Revision {
 		t.Fatalf("staged visible relation did not change the editor's draft: %+v", staged)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, stagedTarget.ID, stagedTarget.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, stagedTarget.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, stagedTarget.ID), true)
 	must(t, err)
 	hidden := getDraft(editor)
 	if !hidden.CanEdit || hidden.CanPublish || hidden.CanReset || len(hidden.Changes) != 0 || hidden.Revision != empty.Revision {

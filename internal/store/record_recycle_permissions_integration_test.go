@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"testing"
@@ -56,11 +55,11 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	remove := func(actor store.Principal, item store.Record) {
 		t.Helper()
-		must(t, repo.DeleteRecord(ctx, actor, project.ID, item.ID, item.Revision))
+		must(t, repo.DeleteRecord(ctx, actor, project.ID, item.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, item.ID)))
 	}
 	recover := func(actor store.Principal, item store.Record) store.RecordRecycleBinEntry {
 		t.Helper()
-		entry, err := repo.RestoreRecordFromRecycleBin(ctx, actor, project.ID, item.ID, item.Revision+1)
+		entry, err := repo.RestoreRecordFromRecycleBin(ctx, actor, project.ID, item.ID, recycleFixtureRevision(t, repo, actor, project.ID, item.ID))
 		must(t, err)
 		return entry
 	}
@@ -76,7 +75,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected recycle entries: %+v", page)
 		}
 		for i, item := range page.Items {
-			if item.ID != records[i].ID || item.Title != records[i].Title || item.Revision != records[i].Revision+1 {
+			if item.ID != records[i].ID || item.Title != records[i].Title || !item.Revision.Valid() {
 				t.Fatalf("incorrect recycle entry or hidden row leaked: %+v", page)
 			}
 		}
@@ -84,18 +83,17 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	legacy := create(admin, store.CreateRecordInput{TypeID: legacyType, Title: "旧配置默认只让管理员处理"})
 	mine := create(editor, store.CreateRecordInput{TypeID: creatorType, Title: "我创建的旧工作项"})
 	archived := create(editor, store.CreateRecordInput{TypeID: creatorType, Title: "我创建且已归档的旧工作项"})
-	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	roleItem := create(admin, store.CreateRecordInput{
 		TypeID: "delivery", Title: "由当前流程负责人管理旧实例",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	})
 	remove(admin, legacy)
-	_, err = repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
-	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
-	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, mine.ID, mine.Revision), http.StatusForbidden, "project_admin_required")
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, legacy.ID, legacy.Revision+1)
-	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
+	assertItems(list(editor, store.RecordPageQuery{}))
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, mine.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, mine.ID)), http.StatusForbidden, "record_action_forbidden")
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, legacy.ID, recycleFixtureRevision(t, repo, editor, project.ID, legacy.ID))
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	assertItems(list(admin, store.RecordPageQuery{}), legacy)
 
 	draft, err = definitionFixtureDraft(ctx, repo, admin, space.ID)
@@ -126,22 +124,22 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	_, err = publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, 1, second.Revision)
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}))
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, mine.ID, mine.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, editor, project.ID, mine.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, mine.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, archived.ID, archived.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, editor, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, archived.ID), false)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 
 	other := create(admin, store.CreateRecordInput{TypeID: creatorType, Title: "其他创建人的可读工作项"})
-	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, other.ID, other.Revision), http.StatusForbidden, "record_action_forbidden")
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, other.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, other.ID)), http.StatusForbidden, "record_action_forbidden")
 	groupItem := create(admin, store.CreateRecordInput{
 		TypeID: groupType, Title: "由指派成员删除、由权限组恢复", AssigneeIDs: []string{editor.MemberID},
 	})
-	requireDomainError(t, repo.DeleteRecord(ctx, otherEditor, project.ID, groupItem.ID, groupItem.Revision), http.StatusForbidden, "record_action_forbidden")
+	requireDomainError(t, repo.DeleteRecord(ctx, otherEditor, project.ID, groupItem.ID, lifecycleFixtureRevision(t, repo, otherEditor, project.ID, groupItem.ID)), http.StatusForbidden, "record_action_forbidden")
 	for _, expected := range []struct {
 		actor   store.Principal
 		allowed bool
 		reason  string
-	}{{editor, true, ""}, {otherEditor, false, "record_action_forbidden"}} {
+	}{{editor, false, "record_lifecycle_topology_authority_required"}, {otherEditor, false, "record_action_forbidden"}} {
 		preview, err := repo.PreviewProjectPermissions(ctx, admin, project.ID, store.ProjectPermissionPreviewInput{
 			MemberID: expected.actor.MemberID, TypeID: groupType, RecordID: groupItem.ID,
 		})
@@ -151,17 +149,21 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		}
 	}
 	private := create(admin, store.CreateRecordInput{TypeID: hiddenType, Title: "宽动作授权不可替代行可见性"})
-	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, private.ID, private.Revision), http.StatusNotFound, "record_not_found")
-	requireDomainError(t, repo.DeleteRecord(ctx, viewer, project.ID, groupItem.ID, groupItem.Revision), http.StatusForbidden, "project_admin_required")
-	requireDomainError(t, repo.DeleteRecord(ctx, app, project.ID, groupItem.ID, groupItem.Revision), http.StatusForbidden, "application_operation_forbidden")
-	remove(editor, mine)
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, private.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, private.ID)), http.StatusNotFound, "record_not_found")
+	requireDomainError(t, repo.DeleteRecord(ctx, viewer, project.ID, groupItem.ID, lifecycleFixtureRevision(t, repo, viewer, project.ID, groupItem.ID)), http.StatusForbidden, "project_admin_required")
+	requireDomainError(t, repo.DeleteRecord(ctx, app, project.ID, groupItem.ID, lifecycleFixtureRevision(t, repo, app, project.ID, groupItem.ID)), http.StatusForbidden, "application_operation_forbidden")
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, mine.ID,
+		lifecycleFixtureRevision(t, repo, editor, project.ID, mine.ID)), http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	requireDomainError(t, repo.DeleteRecord(ctx, editor, project.ID, groupItem.ID,
+		lifecycleFixtureRevision(t, repo, editor, project.ID, groupItem.ID)), http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	remove(admin, mine)
 	remove(admin, other)
-	remove(editor, groupItem)
+	remove(admin, groupItem)
 	remove(admin, private)
 
 	first := list(editor, store.RecordPageQuery{Limit: 1})
 	assertItems(first, groupItem)
-	if first.NextCursor == "" || first.Items[0].DeletedByMemberID != editor.MemberID {
+	if first.NextCursor == "" || first.Items[0].DeletedByMemberID != admin.MemberID {
 		t.Fatalf("first authorized row lost cursor or its deletion author: %+v", first)
 	}
 	last := list(editor, store.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
@@ -173,7 +175,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	assertItems(list(otherEditor, store.RecordPageQuery{Limit: 1}))
 	for _, item := range []store.Record{private, other, legacy} {
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, item.ID, item.Revision+1)
+		_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, item.ID, recycleFixtureRevision(t, repo, editor, project.ID, item.ID))
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
 	for _, denied := range []struct {
@@ -182,7 +184,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}{{viewer, "project_admin_required"}, {app, "application_operation_forbidden"}} {
 		_, err = repo.RecordRecycleBin(ctx, denied.actor, project.ID, store.RecordPageQuery{})
 		requireDomainError(t, err, http.StatusForbidden, denied.code)
-		_, err = repo.RestoreRecordFromRecycleBin(ctx, denied.actor, project.ID, groupItem.ID, groupItem.Revision+1)
+		_, err = repo.RestoreRecordFromRecycleBin(ctx, denied.actor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, denied.actor, project.ID, groupItem.ID))
 		requireDomainError(t, err, http.StatusForbidden, denied.code)
 	}
 	group, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
@@ -190,7 +192,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}), mine)
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, groupItem.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, editor, project.ID, groupItem.ID))
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	group, err = repo.UpdateSpaceUserGroup(ctx, admin, space.ID, group.ID, store.UpdateTenantPermissionGroupInput{
 		Name: group.Name, Active: true, Revision: group.Revision, MemberIDs: []string{editor.MemberID, viewer.MemberID},
@@ -198,7 +200,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}), groupItem, mine)
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, group.ID, http.StatusNotFound, "record_not_found", func(ctx context.Context) error {
-		_, err := repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, groupItem.Revision+1)
+		_, err := repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, groupItem.ID, recycleFixtureRevision(t, repo, editor, project.ID, groupItem.ID))
 		return err
 	})
 	_, err = repo.Record(ctx, admin, project.ID, groupItem.ID)
@@ -209,10 +211,10 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	assertItems(list(editor, store.RecordPageQuery{}), groupItem, mine)
-	if entry := recover(editor, groupItem); entry.Revision != groupItem.Revision+2 || entry.ArchivedAt != nil {
+	if entry := recover(editor, groupItem); !entry.Revision.Valid() || entry.ArchivedAt != nil {
 		t.Fatalf("group authorization did not recover the original active item: %+v", entry)
 	}
-	remove(editor, archived)
+	remove(admin, archived)
 	if entry := recover(editor, archived); entry.ArchivedAt == nil || !entry.ArchivedAt.Equal(*archived.ArchivedAt) {
 		t.Fatalf("recover authorization changed ordinary archive state: %+v", entry)
 	}
@@ -221,9 +223,9 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	if !slices.ContainsFunc(archivePage.Items, func(item store.Record) bool { return item.ID == archived.ID }) {
 		t.Fatalf("recover authorization did not return the work item to the archive: %+v", archivePage.Items)
 	}
-	remove(editor, roleItem)
+	remove(admin, roleItem)
 	assertItems(list(editor, store.RecordPageQuery{}), roleItem, mine)
-	if entry := recover(editor, roleItem); entry.Revision != roleItem.Revision+2 {
+	if entry := recover(editor, roleItem); !entry.Revision.Valid() {
 		t.Fatalf("current workflow role did not recover the original workflow instance: %+v", entry)
 	}
 	flow, err := repo.RecordNodeFlow(ctx, editor, project.ID, roleItem.ID)
@@ -233,7 +235,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	_, err = repo.SetProjectMember(ctx, admin, project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, mine.ID, mine.Revision+1)
+	_, err = repo.RestoreRecordFromRecycleBin(ctx, editor, project.ID, mine.ID, recycleFixtureRevision(t, repo, editor, project.ID, mine.ID))
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = repo.RecordRecycleBin(ctx, editor, project.ID, store.RecordPageQuery{})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
@@ -246,10 +248,6 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	child := create(admin, store.CreateRecordInput{TypeID: "private-child", OwnerID: parent.ID, Title: "编辑者不可见的子任务"})
 	_, err = repo.Record(ctx, editor, project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	err = repo.DeleteRecord(ctx, editor, project.ID, parent.ID, parent.Revision)
-	requireDomainError(t, err, http.StatusConflict, "record_delete_blocked")
-	var blocked *store.Error
-	if !errors.As(err, &blocked) || blocked.Message != "此工作项仍有依赖，暂时无法删除" {
-		t.Fatalf("delegated deletion exposed the hidden dependency's type: %v", err)
-	}
+	err = repo.DeleteRecord(ctx, editor, project.ID, parent.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, parent.ID))
+	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
 }

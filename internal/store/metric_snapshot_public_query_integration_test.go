@@ -177,17 +177,17 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 			requireDomainError(t, err, http.StatusBadRequest, "metric_snapshot_requires_public_query")
 		}
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, nonContributor.ID, nonContributor.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, nonContributor.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, nonContributor.ID), true)
 	must(t, err)
 	checkAvailability(subtaskSnapshot, true)
-	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, contributor.ID, contributor.Revision, true)
+	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, contributor.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, contributor.ID), true)
 	must(t, err)
 	checkAvailability(subtaskSnapshot, true)
 	checkCount(refresh(subtaskRef, subtaskRevision), 0)
 	checkAvailability(nodeSnapshot, true)
-	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, false)
+	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), false)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, restored.ID, restored.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, restored.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, restored.ID)))
 	checkAvailability(subtaskSnapshot, false)
 
 	config, err := repo.Config(ctx, admin, project.ID)
@@ -196,7 +196,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 		current, err := repo.Record(ctx, admin, project.ID, root.ID)
 		must(t, err)
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: current.ID, ExpectedRevision: current.Revision, TargetWorkflowID: workflowID}}}
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: current.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, current.ID), TargetWorkflowID: workflowID}}}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 		must(t, err)
 		_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, project.ID, input, preview.PreviewHash)

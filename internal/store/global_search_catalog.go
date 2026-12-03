@@ -34,8 +34,8 @@ type searchCatalogObject struct {
 }
 
 func (q *globalSearchSQL) selectCatalogRows(object searchCatalogObject, joinsAndWhere string) string {
-	created := "COALESCE(" + object.table + ".created_at," + object.table + ".updated_at,'epoch'::timestamptz)"
-	updated := "COALESCE(" + object.table + ".updated_at," + object.table + ".created_at,'epoch'::timestamptz)"
+	created := "COALESCE(" + object.table + ".created_at,'epoch'::timestamptz)"
+	updated := "COALESCE(" + object.table + ".search_metadata_changed_at," + created + ")"
 	return `SELECT hit.object_kind,hit.object_id,` + object.projectID + `,` + object.spaceID + `,` +
 		object.ownerKind + `::text,` + object.ownerID + `::text,` + object.title + `,
 		''::text,''::text,''::text,false,` + created + `,` + updated + `,

@@ -133,7 +133,7 @@ func TestPanoramaWorkItemWorkloadMetricsOnPostgres(t *testing.T) {
 	createTask("ordinary-task", "intake", 999, first.MemberID, second.MemberID)
 	createTask("unshared-task", "", 30, first.MemberID)
 	archived := createTask("ordinary-task", "", 900, first.MemberID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	refs := []store.PanoramaViewRecordRef{{ProjectID: project.ID, RecordID: show.ID}, {ProjectID: project.ID, RecordID: task.ID},
 		{ProjectID: project.ID, RecordID: invalid.ID}}

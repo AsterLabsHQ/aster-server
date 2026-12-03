@@ -96,21 +96,37 @@ func (s *Store) ArchivedRecords(ctx context.Context, actor Principal, projectID 
 		}
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
+	ids := make([]string, 0, len(page.Items))
+	for _, record := range page.Items {
+		ids = append(ids, record.ID)
+	}
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleNotDeleted)
+	if err != nil {
+		return ArchivedRecordPage{}, err
+	}
 	for i, record := range page.Items {
 		page.Items[i], err = access.projectRecord(ctx, record)
 		if err != nil {
 			return ArchivedRecordPage{}, err
 		}
+		if revision, ok := revisions[record.ID]; ok {
+			page.Items[i].WorkItemRevision = revision
+		} else {
+			return ArchivedRecordPage{}, invisibleRecord()
+		}
 	}
 	return page, tx.Commit()
 }
 
-func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectID, recordID string, revision int64, archived bool) (Record, error) {
-	if revision < 1 {
+func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectID, recordID string, revision WorkItemRevision, archived bool) (Record, error) {
+	if actor.IsApplication() {
+		return Record{}, applicationOperationForbidden()
+	}
+	if !revision.Valid() {
 		return Record{}, invalid("invalid_revision", "请提供有效的工作项修订号")
 	}
 	var result Record
-	err := s.write(ctx, actor, projectID, func(tx *sql.Tx, _ int64) error {
+	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
@@ -119,15 +135,22 @@ func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectI
 		if err != nil {
 			return err
 		}
-		if record.Revision != revision {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
-		}
 		if err := access.requireLifecycleAction(ctx, record, archived, false); err != nil {
+			return err
+		}
+		if err := access.requireLifecycleRevision(ctx, recordID, "", revision); err != nil {
 			return err
 		}
 		result = record
 		if (record.ArchivedAt != nil) == archived {
-			result, err = access.projectRecord(ctx, result)
+			result, err = access.projectLifecycleResult(ctx, result)
+			return err
+		}
+		action := "restore"
+		if archived {
+			action = "archive"
+		}
+		if err := access.requireRecordLifecycleTopology(ctx, record, action); err != nil {
 			return err
 		}
 		if err := access.checkLifecycleChange(ctx, record, archived, nil); err != nil {
@@ -153,7 +176,7 @@ func (s *Store) SetRecordArchived(ctx context.Context, actor Principal, projectI
 				}
 			}
 		}
-		result, err = access.projectRecord(ctx, result)
+		result, err = access.projectLifecycleResult(ctx, result)
 		return err
 	})
 	if err != nil {
@@ -324,4 +347,13 @@ func checkRecordRestore(ctx context.Context, tx *sql.Tx, tenantID, projectID str
 		}
 	}
 	return nil
+}
+
+func (access recordAccess) projectLifecycleResult(ctx context.Context, record Record) (Record, error) {
+	result, err := access.projectRecord(ctx, record)
+	if err != nil {
+		return Record{}, err
+	}
+	result.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordLifecycleNotDeleted)
+	return result, err
 }

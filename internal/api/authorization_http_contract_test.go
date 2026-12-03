@@ -101,6 +101,41 @@ func TestOpenAPIMatchesRegisteredRoutes(t *testing.T) {
 	}
 }
 
+func TestOpenAPIComponentSchemaReferencesResolve(t *testing.T) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
+		t.Fatalf("parse OpenAPI: %v", err)
+	}
+	var components struct {
+		Components struct {
+			Schemas map[string]yaml.Node
+		}
+	}
+	if err := document.Decode(&components); err != nil {
+		t.Fatalf("read OpenAPI components: %v", err)
+	}
+	var inspect func(*yaml.Node)
+	inspect = func(node *yaml.Node) {
+		if node.Kind == yaml.MappingNode {
+			for index := 0; index < len(node.Content); index += 2 {
+				key, value := node.Content[index], node.Content[index+1]
+				if key.Value != "$ref" {
+					continue
+				}
+				name, local := strings.CutPrefix(value.Value, "#/components/schemas/")
+				name, _, _ = strings.Cut(name, "/")
+				if _, found := components.Components.Schemas[name]; local && !found {
+					t.Errorf("OpenAPI line %d references undefined schema %q", value.Line, name)
+				}
+			}
+		}
+		for _, child := range node.Content {
+			inspect(child)
+		}
+	}
+	inspect(&document)
+}
+
 func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorization, requirements []map[string][]string) (authz.CredentialSet, [][]string) {
 	t.Helper()
 	if len(requirements) == 0 {
@@ -239,39 +274,4 @@ func TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestOpenAPIComponentSchemaReferencesResolve(t *testing.T) {
-	var document yaml.Node
-	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
-		t.Fatalf("parse OpenAPI: %v", err)
-	}
-	var components struct {
-		Components struct {
-			Schemas map[string]yaml.Node
-		}
-	}
-	if err := document.Decode(&components); err != nil {
-		t.Fatalf("read OpenAPI components: %v", err)
-	}
-	var inspect func(*yaml.Node)
-	inspect = func(node *yaml.Node) {
-		if node.Kind == yaml.MappingNode {
-			for index := 0; index < len(node.Content); index += 2 {
-				key, value := node.Content[index], node.Content[index+1]
-				if key.Value != "$ref" {
-					continue
-				}
-				name, local := strings.CutPrefix(value.Value, "#/components/schemas/")
-				name, _, _ = strings.Cut(name, "/")
-				if _, found := components.Components.Schemas[name]; local && !found {
-					t.Errorf("OpenAPI line %d references undefined schema %q", value.Line, name)
-				}
-			}
-		}
-		for _, child := range node.Content {
-			inspect(child)
-		}
-	}
-	inspect(&document)
 }

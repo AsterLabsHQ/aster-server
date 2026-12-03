@@ -97,19 +97,19 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		t.Fatalf("deleted comment retained an active link: %+v", commentNotice)
 	}
 
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, item.Revision, true)
+	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
 	must(t, err)
 	archived := findNotice(inbox(viewer), "work_item.archived")
 	if archived.Content.Link == nil || !archived.Content.Link.Archived || archived.Content.Link.RecycleBin {
 		t.Fatalf("archive notice lacks archive navigation: %+v", archived)
 	}
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, item.Revision, false)
+	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), false)
 	must(t, err)
 	restored := findNotice(inbox(viewer), "work_item.restored")
 	if restored.Content.Link == nil || restored.Content.Link.Archived {
 		t.Fatalf("restored notice lacks active navigation: %+v", restored)
 	}
-	must(t, repo.DeleteRecord(ctx, owner, project.ID, item.ID, item.Revision))
+	must(t, repo.DeleteRecord(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID)))
 	page = inbox(viewer)
 	deleted := findNotice(page, "work_item.deleted")
 	if len(page.Items) != 1 || page.UnreadCount != 1 || deleted.RecordID != "" || deleted.Content.Link != nil ||
@@ -126,7 +126,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 		adminDeletion.RecordID != item.ID || !strings.Contains(adminDeletion.Content.Title, title) {
 		t.Fatalf("recycle-capable follower lost its target: %+v", adminDeletion)
 	}
-	restoredRecord, err := repo.RestoreRecordFromRecycleBin(ctx, owner, project.ID, item.ID, item.Revision+1)
+	restoredRecord, err := repo.RestoreRecordFromRecycleBin(ctx, owner, project.ID, item.ID, recycleFixtureRevision(t, repo, owner, project.ID, item.ID))
 	must(t, err)
 	findNotice(inbox(viewer), "work_item.recovered")
 	if page := inbox(owner); len(page.Items) != 0 {
@@ -145,8 +145,8 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	viewerNoticeCount := `SELECT count(*) FROM member_follower_notifications WHERE (tenant_id,project_id,record_id,recipient_member_id)=($1,$2,$3,$4)`
 	must(t, db.QueryRowContext(ctx, viewerNoticeCount, owner.TenantID, project.ID, item.ID, viewer.MemberID).Scan(&before))
 	status = "closed"
-	if restoredRecord.Revision < 1 {
-		t.Fatalf("recovery omitted its work item revision: %+v", restoredRecord)
+	if !restoredRecord.Revision.Valid() {
+		t.Fatalf("recovery omitted its scoped work item revision: %+v", restoredRecord)
 	}
 	current, err := repo.Record(ctx, owner, project.ID, item.ID)
 	must(t, err)

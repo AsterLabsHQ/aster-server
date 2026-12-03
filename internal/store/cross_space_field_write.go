@@ -171,10 +171,10 @@ func (audit crossSpaceFieldAudit) append(ctx context.Context, eventType string, 
 }
 
 func (audit crossSpaceFieldAudit) matches(tx *sql.Tx, principal Principal, projectID, eventType string,
-	resource eventResource, data any, changes []RecordHistoryChange,
+	resource eventResource, data any, changes []RecordHistoryChange, cause automationCause,
 ) bool {
 	if tx == nil || audit.tx != tx || audit.jobID == "" || audit.tenantID == "" ||
-		principal != (Principal{TenantID: audit.tenantID}) || audit.projectID != projectID ||
+		principal != (Principal{TenantID: audit.tenantID}) || cause != (automationCause{}) || audit.projectID != projectID ||
 		resource != audit.record || resource.Type != "work_item" || resource.ID == "" || resource.Revision < 1 {
 		return false
 	}

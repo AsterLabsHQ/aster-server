@@ -132,8 +132,8 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 	must(t, err)
 	held = confirmStart(migrationRoot, linked.Revision)
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision, Records: []store.RecordWorkflowMigrationRecordInput{
-		{RecordID: migrationRoot.ID, ExpectedRevision: held.Revision},
-		{RecordID: migrationTask.ID, ExpectedRevision: migrationTask.Revision, TargetWorkflowID: "alternate-issue", TargetStatusID: "closed"},
+		{RecordID: migrationRoot.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationRoot.ID)},
+		{RecordID: migrationTask.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrationTask.ID), TargetWorkflowID: "alternate-issue", TargetStatusID: "closed"},
 	}}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 	must(t, err)

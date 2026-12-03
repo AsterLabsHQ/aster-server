@@ -16,7 +16,7 @@ const (
 	batchTransitionPreviewPath = "/open/v1/projects/project/records/batch-transition:preview"
 	batchTransitionApplyPath   = "/open/v1/projects/project/records/batch-transition:apply"
 	batchTransitionHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":3,"status":"ready","transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":7,"status":"done","transitionValues":{"files":["upload-id"]}}]`
+	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333","status":"ready","transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":"7777777777777777777777777777777777777777777777777777777777777777","status":"done","transitionValues":{"files":["upload-id"]}}]`
 )
 
 type batchTransitionHTTPTestStore struct {
@@ -37,10 +37,10 @@ func (s *batchTransitionHTTPTestStore) PreviewRecordBatchTransition(_ context.Co
 	}, nil
 }
 
-func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.RecordBatchUpdateResult, error) {
+func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Context, actor store.Principal, projectID string, input store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error) {
 	s.actor, s.project, s.input = actor, projectID, input
 	s.apply++
-	return store.RecordBatchUpdateResult{ConfigRevision: 2, Items: []store.RecordBatchUpdateItem{{ID: "issue", Revision: 4}, {ID: "work", Revision: 8}}}, nil
+	return store.WorkItemBatchResult{ConfigRevision: 2, Items: []store.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}, {ID: "work", Revision: "8888888888888888888888888888888888888888888888888888888888888888"}}}, nil
 }
 
 func serveBatchTransitionRequest(server http.Handler, path, token, body string, keys ...string) *httptest.ResponseRecorder {
@@ -87,15 +87,15 @@ func TestBatchTransitionMemberRoutes(t *testing.T) {
 		t.Fatalf("preview lost principal or input: %+v %s %+v", data.actor, data.project, data.input)
 	}
 	items := data.input.Items
-	if len(items) != 2 || items[0].ID != "issue" || items[0].Revision != 3 || items[0].Status != "ready" ||
+	if len(items) != 2 || items[0].ID != "issue" || items[0].Revision != "3333333333333333333333333333333333333333333333333333333333333333" || items[0].Status != "ready" ||
 		string(items[0].TransitionValues["amount"]) != "9007199254740993" || string(items[0].TransitionValues["optional"]) != "null" ||
-		items[1].ID != "work" || items[1].Revision != 7 || items[1].Status != "done" || string(items[1].TransitionValues["files"]) != `["upload-id"]` ||
+		items[1].ID != "work" || items[1].Revision != "7777777777777777777777777777777777777777777777777777777777777777" || items[1].Status != "done" || string(items[1].TransitionValues["files"]) != `["upload-id"]` ||
 		strings.Contains(response.Body.String(), "private answer") || strings.Contains(response.Body.String(), "upload-id") {
 		t.Fatalf("incorrect item inputs or preview projection: %+v, %s", items, response.Body)
 	}
 	response = serveBatchTransitionRequest(server, batchTransitionApplyPath, testToken, apply, "confirm.once")
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
-		!strings.Contains(response.Body.String(), `"revision":8`) || strings.Contains(response.Body.String(), "private answer") ||
+		!strings.Contains(response.Body.String(), `"revision":"8888888888888888888888888888888888888888888888888888888888888888"`) || strings.Contains(response.Body.String(), "private answer") ||
 		data.apply != 1 || data.input.PreviewHash != batchTransitionHash || data.input.IdempotencyKey != "confirm.once" {
 		t.Fatalf("apply returned HTTP %d %s with input %+v", response.Code, response.Body, data.input)
 	}
@@ -120,19 +120,19 @@ func TestBatchTransitionRejectsInvalidRequests(t *testing.T) {
 		keys                   []string
 	}{
 		{"hash on preview", batchTransitionPreviewPath, apply, "invalid_json", 400, nil},
-		{"unknown item property", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","values":{}}`), "invalid_json", 400, nil},
-		{"duplicate status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"open","status":"done"}`), "invalid_json", 400, nil},
-		{"null field map", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":null}`), "invalid_json", 400, nil},
-		{"duplicate field key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"note":null,"note":"different"}}`), "invalid_json", 400, nil},
-		{"ambiguous nested key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"group":[{"choice":"a","Choice":"b"}]}}`), "invalid_json", 400, nil},
-		{"missing status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1}`), "invalid_record_batch_transition", 400, nil},
-		{"invalid status identifier", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"ready now"}`), "invalid_record_batch_transition", 400, nil},
-		{"invalid item revision", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":0,"status":"done"}`), "invalid_record_batch_transition", 400, nil},
-		{"missing configuration revision", batchTransitionPreviewPath, `{"items":[{"id":"a","revision":1,"status":"done"}]}`, "invalid_record_batch_transition", 400, nil},
-		{"duplicate item", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done"},{"id":"a","revision":2,"status":"ready"}`), "invalid_record_batch_transition", 400, nil},
-		{"too many items", batchTransitionPreviewPath, bodyForItem(strings.Repeat(`{"id":"a","revision":1,"status":"done"},`, 50) + `{"id":"b","revision":1,"status":"done"}`), "invalid_record_batch_transition", 400, nil},
-		{"too many form fields", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":` + string(tooManyFields) + `}`), "invalid_fields", 400, nil},
-		{"oversized body", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":1,"status":"done","transitionValues":{"note":"` + strings.Repeat("x", maxRecordValueJSONBody) + `"}}`), "body_too_large", 413, nil},
+		{"unknown item property", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","values":{}}`), "invalid_json", 400, nil},
+		{"duplicate status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"open","status":"done"}`), "invalid_json", 400, nil},
+		{"null field map", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":null}`), "invalid_json", 400, nil},
+		{"duplicate field key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":{"note":null,"note":"different"}}`), "invalid_json", 400, nil},
+		{"ambiguous nested key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":{"group":[{"choice":"a","Choice":"b"}]}}`), "invalid_json", 400, nil},
+		{"missing status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111"}`), "invalid_record_batch_transition", 400, nil},
+		{"invalid status identifier", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"ready now"}`), "invalid_record_batch_transition", 400, nil},
+		{"invalid item revision", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":0,"status":"done"}`), "invalid_json", 400, nil},
+		{"missing configuration revision", batchTransitionPreviewPath, `{"items":[{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done"}]}`, "invalid_record_batch_transition", 400, nil},
+		{"duplicate item", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done"},{"id":"a","revision":"2222222222222222222222222222222222222222222222222222222222222222","status":"ready"}`), "invalid_record_batch_transition", 400, nil},
+		{"too many items", batchTransitionPreviewPath, bodyForItem(strings.Repeat(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done"},`, 50) + `{"id":"b","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done"}`), "invalid_record_batch_transition", 400, nil},
+		{"too many form fields", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":` + string(tooManyFields) + `}`), "invalid_fields", 400, nil},
+		{"oversized body", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":{"note":"` + strings.Repeat("x", maxRecordValueJSONBody) + `"}}`), "body_too_large", 413, nil},
 		{"missing confirmation", batchTransitionApplyPath, batchTransitionBody + `}`, "invalid_record_batch_preview", 409, nil},
 		{"invalid confirmation", batchTransitionApplyPath, strings.Replace(apply, batchTransitionHash, strings.ToUpper(batchTransitionHash), 1), "invalid_record_batch_preview", 409, nil},
 		{"duplicate idempotency header", batchTransitionApplyPath, apply, "invalid_idempotency_key", 400, []string{"one", "two"}},

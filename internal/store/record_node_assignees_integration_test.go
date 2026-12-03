@@ -193,7 +193,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	must(t, err)
 	for _, targetWorkflow := range []string{alt.ID, "delivery-flow"} {
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: read(owner).Revision, TargetWorkflowID: targetWorkflow}}}
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID), TargetWorkflowID: targetWorkflow}}}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 		must(t, err)
 		_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)

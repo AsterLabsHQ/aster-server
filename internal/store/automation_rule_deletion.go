@@ -13,7 +13,7 @@ func (s *Store) DeleteAutomationRule(ctx context.Context, actor Principal, proje
 		return err
 	}
 	defer tx.Rollback()
-	configRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	configRevision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
 	if err != nil {
 		return err
 	}

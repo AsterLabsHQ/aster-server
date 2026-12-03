@@ -23,8 +23,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | follower | list_personal | tenant | member | — | An active member reads their own follows under current project and work item access | active or eligible archived | omitted | — |
 | follower | read | work_item | member | — | Current readable work item and active eligible followers | retained | omitted | — |
 | follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
-| global_search | query | project | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
-| global_search | suggest | project | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
+| global_search | query | tenant | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
+| global_search | suggest | tenant | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
@@ -105,11 +105,11 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
 | work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
 | work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
-| work_item | delete | project | member | — | Explicit delete, readable record and project write intent | active or archived as supported | concealed | — |
+| work_item | delete | project | member | — | Readable record, current delete policy, live tenant administration and direct project administration before evaluating dependencies | active or archived as supported | concealed | — |
 | work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
 | work_item | read | project | member, installation | work_items:read | Project scope, current type and row audience | active, or explicitly archived for eligible members | concealed | — |
-| work_item | recover | project | member | — | Current visibility and explicit recover action | soft deleted | concealed | Identify and lock retained record before recovering |
-| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload |
+| work_item | recover | project | member | — | Current visibility and recover policy; tasks require live tenant administration and direct project administration before evaluating dependencies | soft deleted | concealed | Identify and lock retained record before recovering |
+| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive requires live tenant administration and direct project administration |
 | work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
 | work_item_attachment | upload | project | member, installation | work_items:write | Current project write access and the shared 250 MiB project attachment quota | staged for 24 hours | forbidden | — |
@@ -118,7 +118,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
 | work_item_link | read | work_item on both ends | member, installation | work_items:read | Check both endpoints, definition and any authorized cross-scope path | active | omitted | — |
 | work_item_link | write | work_item on both ends | member, installation | work_items:write | Authorized scope and exact endpoints under current relation rules | active | forbidden | Apply cardinality and concurrency rules. Ordinary capped positions require complete authority from a direct project administrator, an endpoint created in this transaction or the known singleton being replaced. A scoped hierarchy write requires an active and readable exact replay or a wholly staged hierarchy. Application replay, replacement and initial hierarchy links require work_items:read |
-| work_time | write_own | work_item | member | — | Own entry, visible item and eligible time-tracking workflow | active | forbidden | — |
+| work_time | write_own | work_item | member | — | Own entry on a visible, editable work item. New entries also require current type and node tracking eligibility | active | forbidden | — |
 
 ## HTTP entries
 
@@ -289,8 +289,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | POST | `/open/v1/projects/{projectId}/records/batch-node-action:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:preview` | member-only | member-session, member-token | — |
-| POST | `/open/v1/projects/{projectId}/records/batch-update:apply` | installation | member-session, member-token, installation-token | work_items:write |
-| POST | `/open/v1/projects/{projectId}/records/batch-update:preview` | installation | member-session, member-token, installation-token | work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/batch-update:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/batch-update:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/workflow-migrations:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/workflow-migrations:preview` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}` | member-only | member-session, member-token | — |
@@ -540,7 +540,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
-| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse and member node submissions from queue coordinates. |
+| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
 | `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |

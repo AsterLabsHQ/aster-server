@@ -221,9 +221,13 @@ func requireTenantMember(ctx context.Context, tx *sql.Tx, principal Principal) e
 	}
 	active, err := tenantMemberActive(ctx, tx, principal.TenantID, principal.MemberID)
 	if err == nil && !active {
-		return &Error{Code: "tenant_membership_required", Message: "需要组织成员权限", Status: 403}
+		return tenantMembershipRequired()
 	}
 	return err
+}
+
+func tenantMembershipRequired() error {
+	return &Error{Code: "tenant_membership_required", Message: "需要组织成员权限", Status: 403}
 }
 
 func (s *Store) Templates(ctx context.Context, principal Principal) ([]Template, error) {

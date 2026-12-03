@@ -122,10 +122,10 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	setPrivacy(`"private"`)
 	blocked() // Even a project administrator cannot satisfy the gate from a private peer.
 	setPrivacy(`null`)
-	archived, err := repo.SetRecordArchived(ctx, owner, source.ID, second.ID, read(source.ID, second.ID).Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, source.ID, second.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, second.ID), true)
 	must(t, err)
 	blocked()
-	_, err = repo.SetRecordArchived(ctx, owner, source.ID, second.ID, archived.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, owner, source.ID, second.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, second.ID), false)
 	must(t, err)
 	must(t, transition(target.ID, receiver.ID, "closed"))
 	must(t, transition(target.ID, receiver.ID, "open"))

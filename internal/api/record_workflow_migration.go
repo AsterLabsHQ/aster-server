@@ -34,7 +34,14 @@ func (s service) applyRecordWorkflowMigration(ctx kratoshttp.Context, actor stor
 	if err != nil {
 		return s.storeError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, result)
+	items := make([]store.WorkItemSnapshot, 0, len(result.Items))
+	for _, item := range result.Items {
+		items = append(items, store.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision})
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		Items    []store.WorkItemSnapshot               `json:"items"`
+		Outcomes []store.RecordWorkflowMigrationOutcome `json:"outcomes"`
+	}{Items: items, Outcomes: result.Outcomes})
 }
 
 func readRecordWorkflowMigration(ctx kratoshttp.Context, apply bool) (recordWorkflowMigrationRequest, bool) {
@@ -83,6 +90,12 @@ func readRecordWorkflowMigration(ctx kratoshttp.Context, apply bool) (recordWork
 	if input.ExpectedConfigRevision < 1 {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current project configuration revision")
 		return input, false
+	}
+	for _, record := range input.Records {
+		if (apply || record.ExpectedRevision != "") && !record.ExpectedRevision.Valid() {
+			_ = writeError(ctx, http.StatusBadRequest, "invalid_workflow_migration_record", "supply a valid current work item revision")
+			return input, false
+		}
 	}
 	return input, true
 }

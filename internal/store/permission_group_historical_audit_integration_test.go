@@ -119,7 +119,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	migrate := func(record store.Record, configRevision int64) store.Record {
 		t.Helper()
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: configRevision, Records: []store.RecordWorkflowMigrationRecordInput{{
-			RecordID: record.ID, ExpectedRevision: record.Revision, TargetWorkflowID: "hotfix",
+			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID), TargetWorkflowID: "hotfix",
 		}}}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 		must(t, err)
@@ -151,7 +151,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	newer = finish(newer, map[string]json.RawMessage{"proof": json.RawMessage("18"), "handoff": json.RawMessage("22")})
 	active, archived, newer = migrate(active, current.Revision), migrate(archived, current.Revision), migrate(newer, current.Revision)
 	untouched := create(nil)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archived.ID), true)
 	must(t, err)
 	for _, member := range []store.Principal{reviewer, editor} {
 		history, err := repo.RecordHistory(ctx, member, project.ID, active.ID, store.RecordPageQuery{})

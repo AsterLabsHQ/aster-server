@@ -15,11 +15,11 @@ import (
 const recordBatchLifecycleOperation = "batch_record_lifecycle"
 
 type RecordBatchLifecycleInput struct {
-	Action                 string                  `json:"action"`
-	ExpectedConfigRevision int64                   `json:"expectedConfigRevision"`
-	Items                  []RecordBatchUpdateItem `json:"items"`
-	PreviewHash            string                  `json:"previewHash,omitempty"`
-	IdempotencyKey         string                  `json:"-"`
+	Action                 string              `json:"action"`
+	ExpectedConfigRevision int64               `json:"expectedConfigRevision"`
+	Items                  []WorkItemBatchItem `json:"items"`
+	PreviewHash            string              `json:"previewHash,omitempty"`
+	IdempotencyKey         string              `json:"-"`
 }
 
 type RecordBatchLifecyclePreviewItem struct {
@@ -40,9 +40,9 @@ type RecordBatchLifecyclePreview struct {
 }
 
 type RecordBatchLifecycleResult struct {
-	Action         string                  `json:"action"`
-	ConfigRevision int64                   `json:"configRevision"`
-	Items          []RecordBatchUpdateItem `json:"items"`
+	Action         string              `json:"action"`
+	ConfigRevision int64               `json:"configRevision"`
+	Items          []WorkItemBatchItem `json:"items"`
 }
 
 func normalizeRecordBatchLifecycle(input RecordBatchLifecycleInput) (RecordBatchLifecycleInput, error) {
@@ -51,10 +51,10 @@ func normalizeRecordBatchLifecycle(input RecordBatchLifecycleInput) (RecordBatch
 		return RecordBatchLifecycleInput{}, invalid("invalid_record_batch_lifecycle", "请选择有效操作，并提供配置修订号及 1 至 50 条工作项")
 	}
 	input.Items = slices.Clone(input.Items)
-	slices.SortFunc(input.Items, func(a, b RecordBatchUpdateItem) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(input.Items, func(a, b WorkItemBatchItem) int { return strings.Compare(a.ID, b.ID) })
 	for i, item := range input.Items {
-		if item.Revision < 1 || !configIdentifier.MatchString(item.ID) || (i > 0 && input.Items[i-1].ID == item.ID) {
-			return RecordBatchLifecycleInput{}, invalid("invalid_record_batch_lifecycle", "工作项标识须有效且不重复，修订号须为正数")
+		if !item.Revision.Valid() || !configIdentifier.MatchString(item.ID) || (i > 0 && input.Items[i-1].ID == item.ID) {
+			return RecordBatchLifecycleInput{}, invalid("invalid_record_batch_lifecycle", "工作项标识须有效且不重复，修订号须有效")
 		}
 	}
 	return input, nil
@@ -64,7 +64,7 @@ func recordBatchLifecycleHash(actor Principal, projectID string, input RecordBat
 	encoded, err := json.Marshal(struct {
 		TenantID, ProjectID, MemberID, Action string
 		ConfigRevision                        int64
-		Items                                 []RecordBatchUpdateItem
+		Items                                 []WorkItemBatchItem
 		ExecutionOrder                        []string
 		ConfirmedPreview                      string
 	}{actor.TenantID, projectID, actor.MemberID, input.Action, input.ExpectedConfigRevision, input.Items, order, confirmedPreview})
@@ -94,7 +94,7 @@ func (s *Store) PreviewRecordBatchLifecycle(ctx context.Context, actor Principal
 	var access recordAccess
 	var revision int64
 	if isRecordRecycleAction(input.Action) {
-		access, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, input.Action, false)
+		access, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
 	} else {
 		revision, _, err = authorizeRecordForm(ctx, tx, actor, projectID, true)
 		if err == nil && revision == input.ExpectedConfigRevision {
@@ -135,7 +135,6 @@ func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, 
 	}
 	var result RecordBatchLifecycleResult
 	err = s.writeRecordBatchLifecycle(ctx, actor, projectID, input.Action, func(access recordAccess, revision int64) error {
-		tx := access.tx
 		if input.IdempotencyKey != "" {
 			replayed, err := access.replayRecordBatchLifecycle(ctx, input.IdempotencyKey, requestDigest, &result)
 			if err != nil || replayed {
@@ -158,18 +157,24 @@ func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, 
 		if err := access.applyRecordBatchLifecycleChanges(ctx, input.Action, plan); err != nil {
 			return err
 		}
-		result = RecordBatchLifecycleResult{Action: input.Action, ConfigRevision: revision, Items: make([]RecordBatchUpdateItem, 0, len(input.Items))}
+		ids := make([]string, 0, len(input.Items))
 		for _, item := range input.Items {
-			// The original graph authorized these IDs. Return only their final
-			// revisions, including changes made by restore reconciliation.
-			if err := tx.QueryRowContext(ctx, `SELECT revision FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-				actor.TenantID, projectID, item.ID).Scan(&item.Revision); err != nil {
-				return err
-			}
-			result.Items = append(result.Items, item)
+			ids = append(ids, item.ID)
 		}
+		var revisions []WorkItemBatchItem
+		if input.Action == recordDeleteAction {
+			// These work items passed the delete action on the original graph.
+			// Only their tombstone stamps enter the receipt after deletion.
+			revisions, err = access.workItemRecycleBatchRevisions(ctx, ids)
+		} else {
+			revisions, err = access.lifecycleResultRevisions(ctx, ids)
+		}
+		if err != nil {
+			return err
+		}
+		result = RecordBatchLifecycleResult{Action: input.Action, ConfigRevision: revision, Items: revisions}
 		if input.IdempotencyKey != "" {
-			return access.storeRecordBatchLifecycleReceipt(ctx, input.IdempotencyKey, requestDigest, result)
+			return access.storeRecordBatchLifecycleReceipt(ctx, input.IdempotencyKey, requestDigest, result, plan.preview.ExecutionOrder)
 		}
 		return nil
 	})
@@ -183,9 +188,9 @@ func (s *Store) writeRecordBatchLifecycle(ctx context.Context, actor Principal, 
 	write func(recordAccess, int64) error,
 ) error {
 	if isRecordRecycleAction(action) {
-		return s.writeRecordRecycleTransaction(ctx, actor, projectID, action, write)
+		return s.writeRecordRecycleTransaction(ctx, actor, projectID, write)
 	}
-	return s.write(ctx, actor, projectID, func(tx *sql.Tx, revision int64) error {
+	return s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, revision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
@@ -254,11 +259,15 @@ func (access recordAccess) planRecordBatchLifecycle(ctx context.Context, input R
 		if err == nil && recycle {
 			err = access.requireRecordRecycleAction(ctx, record, input.Action, true)
 		}
-		if err == nil && record.Revision != item.Revision {
-			err = conflict("stale_revision", "工作项已更新，请刷新后重试")
-		}
 		if err == nil && !recycle {
 			err = access.requireLifecycleAction(ctx, record, archived, true)
+		}
+		if err == nil {
+			err = access.requireLifecycleRevision(ctx, record.ID, input.Action, item.Revision)
+		}
+		changes := recycle || (record.ArchivedAt != nil) != archived
+		if err == nil && changes {
+			err = access.requireRecordLifecycleTopology(ctx, record, input.Action)
 		}
 		if err != nil {
 			if err := plan.blockItem(index, err); err != nil {
@@ -266,7 +275,7 @@ func (access recordAccess) planRecordBatchLifecycle(ctx context.Context, input R
 			}
 			continue
 		}
-		if recycle || (record.ArchivedAt != nil) != archived {
+		if changes {
 			plan.changes[record.ID] = record
 		}
 	}
@@ -305,12 +314,11 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, key s
 	if err != nil {
 		return false, err
 	}
-	if !bytes.Equal(hash, digest[:]) {
-		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
-	}
-	if err := json.Unmarshal(payload, result); err != nil {
+	var receipt recordBatchLifecycleReceipt
+	if err := json.Unmarshal(payload, &receipt); err != nil {
 		return false, err
 	}
+	*result = receipt.RecordBatchLifecycleResult
 	for _, row := range result.Items {
 		if isRecordRecycleAction(result.Action) {
 			if err := access.authorizeRecordRecycleReplay(ctx, row.ID, result.Action); err != nil {
@@ -325,12 +333,27 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, key s
 		if err := access.requireLifecycleAction(ctx, record, result.Action == "archive", true); err != nil {
 			return false, err
 		}
+		if slices.Contains(receipt.ChangedIDs, row.ID) {
+			if err := access.requireRecordLifecycleTopology(ctx, record, result.Action); err != nil {
+				return false, err
+			}
+		}
+	}
+	if !bytes.Equal(hash, digest[:]) {
+		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
 	}
 	return true, nil
 }
 
-func (access recordAccess) storeRecordBatchLifecycleReceipt(ctx context.Context, key string, digest [sha256.Size]byte, result RecordBatchLifecycleResult) error {
-	payload, err := json.Marshal(result)
+type recordBatchLifecycleReceipt struct {
+	RecordBatchLifecycleResult
+	ChangedIDs []string `json:"changedIds,omitempty"`
+}
+
+func (access recordAccess) storeRecordBatchLifecycleReceipt(ctx context.Context, key string, digest [sha256.Size]byte,
+	result RecordBatchLifecycleResult, changedIDs []string,
+) error {
+	payload, err := json.Marshal(recordBatchLifecycleReceipt{RecordBatchLifecycleResult: result, ChangedIDs: changedIDs})
 	if err != nil {
 		return err
 	}

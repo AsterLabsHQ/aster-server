@@ -105,14 +105,14 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	if got := requireNodeState(t, currentFlow, "review", "waiting"); got.Attempt != 0 {
 		t.Fatalf("blocked review has an attempt: %+v", got)
 	}
-	archived, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, currentFlow.Revision, true)
+	archived, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), true)
 	must(t, err)
 	if archived.ArchivedAt == nil {
 		t.Fatalf("preset-only record did not archive: %+v", archived)
 	}
 	_, err = confirm(current.ID, "finance", unrelatedNodeFixtureRevision, 1)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, archived.Revision, false)
+	restored, err := repo.SetRecordArchived(ctx, owner, project.ID, current.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, current.ID), false)
 	must(t, err)
 	assertPlanEdge(current.ID, "review", "finance", "finish_to_start", false)
 	assertPlanEdge(current.ID, "release", "review", "finish_to_finish", true)
@@ -145,11 +145,11 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 		t.Fatalf("instance override did not release the preset gate: %+v", overrideFlow)
 	}
 	assertPlanEdge(current.ID, "review", "finance", "finish_to_start", false)
-	migration := func(recordID string, revision int64) store.RecordWorkflowMigrationInput {
+	migration := func(recordID string) store.RecordWorkflowMigrationInput {
 		return store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: recordID, ExpectedRevision: revision}}}
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: recordID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, recordID)}}}
 	}
-	blocked, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration(oldActive.ID, started.Revision))
+	blocked, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration(oldActive.ID))
 	must(t, err)
 	if blocked.CanApply || !slices.ContainsFunc(blocked.Items[0].Issues, func(issue store.ConfigurationIssue) bool {
 		return issue.Code == "workflow_migration_plan_dependency_incomplete"
@@ -158,7 +158,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	started, err = confirm(oldActive.ID, "finance", requireNodeState(t, started, "finance", "active").ActionRevision, 1)
 	must(t, err)
-	waitingInput := migration(oldActive.ID, started.Revision)
+	waitingInput := migration(oldActive.ID)
 	waitingPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, waitingInput)
 	must(t, err)
 	if !waitingPreview.CanApply || !slices.ContainsFunc(waitingPreview.Items[0].NodeChanges, func(change store.RecordWorkflowMigrationNodeChange) bool {
@@ -175,7 +175,7 @@ func TestRecordNodePresetsOnPostgres(t *testing.T) {
 	}
 	assertPlanEdge(oldActive.ID, "handoff", "release", "finish_to_start", true)
 
-	input := migration(oldIdle.ID, oldIdle.Revision)
+	input := migration(oldIdle.ID)
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)
 	must(t, err)
 	if !preview.CanApply {

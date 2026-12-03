@@ -496,7 +496,8 @@ func (s *Store) RecordImport(ctx context.Context, actor Principal, projectID, im
 	}
 	defer tx.Rollback()
 
-	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true); err != nil {
+	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
+	if err != nil {
 		return RecordImportSession{}, err
 	}
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
@@ -510,7 +511,11 @@ func (s *Store) RecordImport(ctx context.Context, actor Principal, projectID, im
 	if !access.admin && !sessionActorMatches(actor, row.actorMemberID, row.actorInstallationID) {
 		return RecordImportSession{}, recordImportNotFound()
 	}
-	return row.session, tx.Commit()
+	session, _, err := projectRecordImportSession(ctx, access, revision, row.session)
+	if err != nil {
+		return RecordImportSession{}, err
+	}
+	return session, tx.Commit()
 }
 
 func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, projectID, importID string, input UpdateRecordImportMappingInput) (RecordImportSession, error) {
@@ -592,6 +597,7 @@ func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, 
 	}
 
 	updatedCols := slices.Clone(row.session.Columns)
+	requestedTargets := make(map[int]bool, len(input.Columns))
 	for _, item := range input.Columns {
 		col := &updatedCols[item.Index]
 		if item.Ignored {
@@ -600,6 +606,7 @@ func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, 
 		} else {
 			col.Ignored = false
 			col.Target = strings.TrimSpace(item.Target)
+			requestedTargets[item.Index] = true
 		}
 	}
 	source, err := resolveRecordImportSource(row.session.SourceFormat)
@@ -640,7 +647,7 @@ func (s *Store) UpdateRecordImportMapping(ctx context.Context, actor Principal, 
 	}
 
 	session := row.session
-	session.Columns = evaluated
+	session.Columns = projectRecordImportColumns(source, schema, row.session.HeaderMode, evaluated, requestedTargets)
 	session.MappingRevision = nextMappingRevision
 	session.ValidRows = 0
 	session.ErrorRows = 0
@@ -1370,6 +1377,8 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 		return RecordImportPreviewResult{}, err
 	}
 
+	visibleColumns := projectRecordImportColumns(source, schema, row.session.HeaderMode, columns, nil)
+	columnErrors = recordImportColumnErrors(visibleColumns)
 	return RecordImportPreviewResult{
 		ImportID:        importID,
 		ConfigRevision:  revision,
@@ -1377,7 +1386,7 @@ func (s *Store) PreviewRecordImport(ctx context.Context, actor Principal, projec
 		TotalRows:       len(rowNumbers),
 		CreatableRows:   validRows,
 		ErrorRows:       errorRows,
-		Columns:         columns,
+		Columns:         visibleColumns,
 		ColumnErrors:    columnErrors,
 		RowErrors:       allRowErrors,
 		PreviewHash:     previewHash,

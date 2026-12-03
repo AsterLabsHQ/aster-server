@@ -58,9 +58,9 @@ func TestCrossSpaceNodeAssignmentWriteOwnsItsCheckedRosterAndSchedule(t *testing
 	receipt := command.audit()
 	resource := eventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision}
 	planData := map[string]any{"planRevision": int64(3), "recordRevision": int64(6)}
-	if !receipt.matches(tx, actor, "target", "work_item.plan_updated", resource, planData, nil) ||
-		receipt.matches(&sql.Tx{}, actor, "target", "work_item.plan_updated", resource, planData, nil) ||
-		receipt.matches(tx, actor, "source", "work_item.plan_updated", resource, planData, nil) {
+	if !receipt.matches(tx, actor, "target", "work_item.plan_updated", resource, planData, nil, automationCause{}) ||
+		receipt.matches(&sql.Tx{}, actor, "target", "work_item.plan_updated", resource, planData, nil, automationCause{}) ||
+		receipt.matches(tx, actor, "source", "work_item.plan_updated", resource, planData, nil, automationCause{}) {
 		t.Fatal("plan receipt did not enforce the checked transaction and project")
 	}
 }

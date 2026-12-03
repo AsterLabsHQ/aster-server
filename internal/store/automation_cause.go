@@ -14,6 +14,27 @@ type automationCause struct {
 	RunID     string
 }
 
+type automationCauseKey struct{}
+
+type automationCauseScope struct {
+	tx       *sql.Tx
+	tenantID string
+	cause    automationCause
+}
+
+// The cause carries audit provenance for one transaction and conveys no authority.
+func withAutomationCause(ctx context.Context, tx *sql.Tx, tenantID string, cause automationCause) context.Context {
+	return context.WithValue(ctx, automationCauseKey{}, automationCauseScope{tx: tx, tenantID: tenantID, cause: cause})
+}
+
+func automationCauseFrom(ctx context.Context, tx *sql.Tx, tenantID string) automationCause {
+	scope, ok := ctx.Value(automationCauseKey{}).(automationCauseScope)
+	if !ok || tx == nil || scope.tx != tx || tenantID == "" || scope.tenantID != tenantID {
+		return automationCause{}
+	}
+	return scope.cause
+}
+
 func mergeAutomationCause(a, b automationCause) automationCause {
 	if b.RunID == "" {
 		return a

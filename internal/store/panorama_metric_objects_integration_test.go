@@ -89,7 +89,7 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	})
 	createTask(first, firstParent, "private-task", "另一成员的内部任务", "", estimateOnly(900))
 	archived := createTask(first, firstParent, "open-task", "已归档任务", "", estimateOnly(88))
-	_, err = repo.SetRecordArchived(ctx, admin, first.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, first.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, first.ID, archived.ID), true)
 	must(t, err)
 	createTask(first, ordinary, "open-task", "非直接的后代任务", "", estimateOnly(777))
 	secondTask := createTask(second, secondParent, "open-task", "另一来源的公开任务", "", estimateOnly(10))

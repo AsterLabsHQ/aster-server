@@ -849,7 +849,8 @@ func (s *Store) UpdateWorkItem(ctx context.Context, principal Principal, project
 
 func (s *Store) updateRecordCommand(ctx context.Context, principal Principal, projectID, recordID string, update recordUpdate) (Record, error) {
 	var result Record
-	err := s.writeProject(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
+	guardTenant := update.Status != nil && !principal.IsApplication()
+	err := s.writeProjectWithTenantGuard(ctx, principal, projectID, ApplicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, configRevision int64) error {
 		if update.workItemRevision != "" && principal.IsApplication() {
 			if err := appInstallationAccess(ctx, tx, principal, ApplicationScopeWorkItemsRead, true); err != nil {
 				return err
@@ -879,9 +880,10 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 	dryRun bool, crossSpaceStatus *crossSpaceStatusWrite,
 ) (Record, error) {
 	tx, principal, projectID := access.tx, access.actor, access.projectID
-	if crossSpaceStatus != nil && !crossSpaceStatus.matches(access, configRevision, recordID, input, dryRun) {
+	if crossSpaceStatus != nil && !crossSpaceStatus.matches(ctx, access, configRevision, recordID, input, dryRun) {
 		return Record{}, crossSpaceSyncWriteDenied()
 	}
+	eventCause := automationCauseFrom(ctx, tx, principal.TenantID)
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return Record{}, err
 	}
@@ -1017,6 +1019,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 		return Record{}, err
 	}
 	statusChanged := result.Status != before.Status
+	archiveOnEnter := statusChanged && statusArchivesOnEnter(before.Workflow, result.Status)
 	var form *RecordTransitionForm
 	if statusChanged {
 		if before.HasNodeFlow {
@@ -1037,11 +1040,19 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 		if err := access.checkPinnedFieldWrites(ctx, before, form, input.TransitionValues); err != nil {
 			return Record{}, err
 		}
+		if archiveOnEnter {
+			if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
+				return Record{}, err
+			}
+			if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+				return Record{}, err
+			}
+		}
 		cause, err := checkRecordTransitionPredecessors(ctx, tx, principal.TenantID, projectID, before, result.Status, crossSpaceStatus != nil)
 		if err != nil {
 			return Record{}, err
 		}
-		principal.automationCause = mergeAutomationCause(principal.automationCause, cause)
+		eventCause = mergeAutomationCause(eventCause, cause)
 	} else if input.TransitionValues != nil {
 		return Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
 	}
@@ -1057,22 +1068,17 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 			if err != nil {
 				return Record{}, err
 			}
-			principal.automationCause = mergeAutomationCause(principal.automationCause, cause)
+			eventCause = mergeAutomationCause(eventCause, cause)
 		}
 		cause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
 			CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
 		if err != nil {
 			return Record{}, err
 		}
-		principal.automationCause = mergeAutomationCause(principal.automationCause, cause)
+		eventCause = mergeAutomationCause(eventCause, cause)
 	}
-	archiveOnEnter := statusChanged && statusArchivesOnEnter(before.Workflow, result.Status)
 	if archiveOnEnter {
-		// Archive uses the current policy on the existing record. Its lifecycle
-		// checks use the candidate status reached by this same transition.
-		if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
-			return Record{}, err
-		}
+		// Graph checks use the candidate status reached by this transition.
 		if err := checkRecordArchive(ctx, tx, principal.TenantID, projectID, result); err != nil {
 			return Record{}, err
 		}
@@ -1213,6 +1219,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 			return Record{}, err
 		}
 	}
+	ctx = withAutomationCause(ctx, tx, principal.TenantID, eventCause)
 	if scheduleChanged {
 		if err := appendEvent(ctx, tx, principal, projectID, "work_item.schedule_changed", recordResource(result),
 			map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}); err != nil {
@@ -1259,7 +1266,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 	if statusChanged {
 		var audit crossSpaceEventAudit
 		if crossSpaceStatus != nil {
-			audit = crossSpaceStatus.audit(result.ArchivedAt, archiveOnEnter, principal.automationCause)
+			audit = crossSpaceStatus.audit(result.ArchivedAt, archiveOnEnter, eventCause)
 		}
 		if err := appendProjectEventWithChanges(ctx, tx, principal, projectID, "work_item.status_changed", recordResource(result),
 			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission, audit); err != nil {
@@ -1293,11 +1300,11 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 		var deliverableEvidence deliverableCauseEvidence
 		if crossSpaceStatus != nil {
 			// These rechecks have their own system origin and carry the validated transition's cause.
-			wakeActor = Principal{TenantID: principal.TenantID, automationCause: principal.automationCause}
+			wakeActor = Principal{TenantID: principal.TenantID}
 			startEvidence = nodeStartEvidence{collectCause: true, internal: true}
 			deliverableEvidence = deliverableCauseEvidence{
 				collectPrerequisiteCauses: true,
-				inherited:                 completedRecordCause{tx: tx, tenantID: principal.TenantID, projectID: projectID, recordID: result.ID, cause: principal.automationCause},
+				inherited:                 completedRecordCause{tx: tx, tenantID: principal.TenantID, projectID: projectID, recordID: result.ID, cause: eventCause},
 			}
 		}
 		if err := wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, result, startEvidence); err != nil {

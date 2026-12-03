@@ -21,9 +21,9 @@ func (s *recordBatchTestStore) PreviewRecordBatchUpdate(_ context.Context, _ sto
 	return store.RecordBatchUpdatePreview{ConfigRevision: 2, CanApply: true, PreviewHash: strings.Repeat("a", 64)}, nil
 }
 
-func (s *recordBatchTestStore) ApplyRecordBatchUpdate(_ context.Context, _ store.Principal, _ string, input store.RecordBatchUpdateInput) (store.RecordBatchUpdateResult, error) {
+func (s *recordBatchTestStore) ApplyRecordBatchUpdate(_ context.Context, _ store.Principal, _ string, input store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error) {
 	s.applied = input
-	return store.RecordBatchUpdateResult{ConfigRevision: 2}, nil
+	return store.WorkItemBatchResult{ConfigRevision: 2}, nil
 }
 
 func (s *recordBatchTestStore) ExportRecords(_ context.Context, _ store.Principal, _ string, input store.RecordExportInput) (store.RecordExportResult, error) {
@@ -38,7 +38,7 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 	const preview = recordPath + "/batch-update:preview"
 	const apply = recordPath + "/batch-update:apply"
 	const export = recordPath + ":export"
-	const change = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":3}],"schedule":{},"values":{"notes":null},"assigneeIds":[]`
+	const change = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333"}],"schedule":{},"values":{"notes":null},"assigneeIds":[]`
 	for _, trial := range []struct {
 		path, body, contains string
 		status               int
@@ -46,8 +46,8 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 		{preview, change + `}`, `"canApply":true`, http.StatusOK},
 		{apply, change + `,"previewHash":"` + strings.Repeat("a", 64) + `"}`, `"configRevision":2`, http.StatusOK},
 		{preview, change + `,"previewHash":"unused"}`, `invalid_json`, http.StatusBadRequest},
-		{preview, `{"items":[{"id":"a","revision":3,"status":"done"}],"schedule":{}}`, `invalid_json`, http.StatusBadRequest},
-		{preview, `{"items":[{"id":"a","revision":3}],"values":{"notes":null,"notes":"ignored"}}`, `invalid_json`, http.StatusBadRequest},
+		{preview, `{"items":[{"id":"a","revision":"3333333333333333333333333333333333333333333333333333333333333333","status":"done"}],"schedule":{}}`, `invalid_json`, http.StatusBadRequest},
+		{preview, `{"items":[{"id":"a","revision":"3333333333333333333333333333333333333333333333333333333333333333"}],"values":{"notes":null,"notes":"ignored"}}`, `invalid_json`, http.StatusBadRequest},
 		{export, `{"recordIds":["issue"],"omitUnavailable":true,"columns":["__title"]}`, "名称\n评审\n", http.StatusOK},
 		{export, `{"recordIds":[]}`, `invalid_json`, http.StatusBadRequest},
 		{export, `{"recordIds":["issue"],"query":{}}`, `invalid_json`, http.StatusBadRequest},
@@ -72,7 +72,7 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 			t.Fatalf("unexpected export response headers: %v", response.Header())
 		}
 	}
-	if len(data.preview.Items) != 1 || data.preview.Items[0].Revision != 3 || data.preview.AssigneeIDs == nil ||
+	if len(data.preview.Items) != 1 || data.preview.Items[0].Revision != "3333333333333333333333333333333333333333333333333333333333333333" || data.preview.AssigneeIDs == nil ||
 		data.preview.Schedule == nil || string(data.preview.Values["notes"]) != "null" || data.preview.IdempotencyKey != "" || data.applied.IdempotencyKey != "once" {
 		t.Fatalf("batch inputs lost: preview %+v, apply %+v", data.preview, data.applied)
 	}

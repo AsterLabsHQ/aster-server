@@ -169,7 +169,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 	upgrade := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: cfg.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{
-			RecordID: manual.ID, ExpectedRevision: manual.Revision, TargetWorkflowID: "hotfix", TargetStatusID: "triage",
+			RecordID: manual.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, manual.ID), TargetWorkflowID: "hotfix", TargetStatusID: "triage",
 			RoleMappings: []store.RecordWorkflowMigrationRoleMapping{{SourceRoleID: "developer", TargetRoleID: roleID}},
 		}},
 	}

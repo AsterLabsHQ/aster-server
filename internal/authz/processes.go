@@ -17,7 +17,7 @@ const (
 
 var processEntries = []ProcessEntry{
 	{"serve", serviceProcess, "Runtime database role and HTTP credential registry. Inline workflow workers are optional."},
-	{"run-workflow-jobs", workerProcess, "Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse and member node submissions from queue coordinates."},
+	{"run-workflow-jobs", workerProcess, "Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates."},
 	{"run-automation", workerProcess, "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."},
 	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery."},
 	{"relay-events", workerProcess, "Runtime database role and Kafka produce authority over the configured internal topic."},
@@ -55,7 +55,7 @@ func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 		{"RunNextCrossSpaceSync", "Run approved cross-space synchronization against current grants and queue proof"},
 		{"RunNextProjectWorkflowUpgrade", "Apply eligible published workflow upgrades using current project state"},
 		{"RunNextRecordImport", "Recheck the originating member or installation, captured application scopes and current project grants for every batch"},
-		{"RunNextWorkItemTypeReuse", "Retry pending reuse under current source, target and approval state"},
 		{"RunNextRecordNodeIntent", "Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private."},
+		{"RunNextWorkItemTypeReuse", "Retry pending reuse under current source, target and approval state"},
 	}
 }

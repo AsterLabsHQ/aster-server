@@ -156,17 +156,17 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	}
 
 	// Losing visibility of either endpoint suppresses both sides, despite keeping both grants.
-	archivedAnchor, err := repo.SetRecordArchived(ctx, owner, source.ID, anchor.ID, anchor.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, source.ID, anchor.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, anchor.ID), true)
 	must(t, err)
 	pull(customer, sourceFeed.ID, 0)
 	pull(customer, targetFeed.ID, 0)
-	_, err = repo.SetRecordArchived(ctx, owner, source.ID, anchor.ID, archivedAnchor.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, owner, source.ID, anchor.ID, lifecycleFixtureRevision(t, repo, owner, source.ID, anchor.ID), false)
 	must(t, err)
-	archivedPeer, err := repo.SetRecordArchived(ctx, owner, target.ID, peer.ID, peer.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, target.ID, peer.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, peer.ID), true)
 	must(t, err)
 	pull(customer, sourceFeed.ID, 0)
 	pull(customer, targetFeed.ID, 0)
-	_, err = repo.SetRecordArchived(ctx, owner, target.ID, peer.ID, archivedPeer.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, owner, target.ID, peer.ID, lifecycleFixtureRevision(t, repo, owner, target.ID, peer.ID), false)
 	must(t, err)
 	setVisibility := func(project store.Project, bugVisibility string) {
 		t.Helper()

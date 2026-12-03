@@ -180,7 +180,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	currentConfig, err := repo.Config(ctx, admin, project.ID)
 	must(t, err)
 	batch, err := repo.PreviewRecordBatchUpdate(ctx, admin, project.ID, store.RecordBatchUpdateInput{
-		ExpectedConfigRevision: currentConfig.Revision, Items: []store.RecordBatchUpdateItem{{ID: item.ID, Revision: item.Revision}},
+		ExpectedConfigRevision: currentConfig.Revision, Items: []store.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`"10"`)},
 	})
 	must(t, err)
@@ -198,7 +198,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 		t.Fatal("formula materialization was written to work item attributes")
 	}
 
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, updated.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	draft.Fields[4] = formula("subtotal", operation("add", ref("amount"), number("3")))
 	second := publish()

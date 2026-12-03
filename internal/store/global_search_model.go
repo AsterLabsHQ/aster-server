@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authz"
 )
 
 const (
@@ -198,12 +200,12 @@ type searchPosition struct {
 	ID        string    `json:"i"`
 }
 
-func searchCursorScope(actor Principal, input GlobalSearchInput, category string) (string, error) {
+func searchCursorScope(subject authz.Subject, input GlobalSearchInput, category string) (string, error) {
 	input.Categories, input.Cursors, input.Limit = nil, nil, 0
 	value := struct {
 		Tenant, Member, Installation, Category string
 		Input                                  GlobalSearchInput
-	}{actor.TenantID, actor.MemberID, actor.InstallationID, category, input}
+	}{subject.TenantID(), subject.MemberID(), subject.InstallationID(), category, input}
 	body, err := json.Marshal(value)
 	if err != nil {
 		return "", err

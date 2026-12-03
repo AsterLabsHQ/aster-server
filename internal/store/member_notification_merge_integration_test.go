@@ -137,7 +137,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 	must(t, err)
 	must(t, repo.SetRecordFollower(ctx, follower, project.ID, item.ID, "", true))
 
-	assignNode := func(node string, revision int64, members ...string) store.RecordNodeFlow {
+	assignNode := func(node string, members ...string) store.RecordNodeFlow {
 		t.Helper()
 		result, err := repo.SetRecordNodeAssignees(ctx, admin, project.ID, item.ID, node, store.SetRecordNodeAssigneesInput{
 			Revision: nodeAssigneeFixtureRevision(t, repo, admin, project.ID, item.ID, node, ""), MemberIDs: members,
@@ -153,12 +153,12 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 			admin.TenantID, project.ID, item.ID, follower.MemberID).Scan(&id, &seed, &count))
 		return
 	}
-	flow := assignNode("intake", item.Revision, admin.MemberID)
+	assignNode("intake", admin.MemberID)
 	id, seed, count := intakeHeader()
 	if len(seed) != 32 || count != 1 {
 		t.Fatalf("first node-linked header did not have its own random action seed: bytes=%d count=%d", len(seed), count)
 	}
-	flow = assignNode("intake", flow.Revision, owner.MemberID)
+	flow := assignNode("intake", owner.MemberID)
 	reusedID, reusedSeed, mergedCount := intakeHeader()
 	if reusedID != id || !bytes.Equal(seed, reusedSeed) || mergedCount != 2 {
 		t.Fatalf("node header lost its identity or seed on merge: id=%s count=%d", reusedID, mergedCount)
@@ -168,7 +168,7 @@ func TestMemberNotificationMergeSeparatesNodeScopesAndKeepsSeedOnPostgres(t *tes
 		Revision: nodeActionFixtureRevision(t, repo, owner, project.ID, item.ID, "intake"), Attempt: intake.Attempt, Action: "confirm",
 	})
 	must(t, err)
-	assignNode("review", flow.Revision, owner.MemberID)
+	assignNode("review", owner.MemberID)
 	_, err = repo.CreateRecordComment(ctx, admin, project.ID, item.ID, store.CreateRecordCommentInput{Body: "普通工作项通知"}, "")
 	must(t, err)
 

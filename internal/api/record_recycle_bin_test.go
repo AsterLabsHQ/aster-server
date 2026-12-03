@@ -17,7 +17,7 @@ type recordRecycleBinHTTPStore struct {
 	actor               store.Principal
 	method              string
 	projectID, recordID string
-	revision            int64
+	revision            store.WorkItemRevision
 	query               store.RecordPageQuery
 	calls               int
 	page                store.RecordRecycleBinPage
@@ -29,24 +29,24 @@ func (s *recordRecycleBinHTTPStore) ResolveApplicationToken(ctx context.Context,
 	return (&applicationHTTPTestStore{}).ResolveApplicationToken(ctx, token)
 }
 
-func (s *recordRecycleBinHTTPStore) capture(actor store.Principal, method, projectID, recordID string, revision int64) {
+func (s *recordRecycleBinHTTPStore) capture(actor store.Principal, method, projectID, recordID string, revision store.WorkItemRevision) {
 	s.actor, s.method = actor, method
 	s.projectID, s.recordID, s.revision = projectID, recordID, revision
 	s.calls++
 }
 
-func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor store.Principal, projectID, recordID string, revision int64) error {
+func (s *recordRecycleBinHTTPStore) DeleteRecord(_ context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) error {
 	s.capture(actor, http.MethodDelete, projectID, recordID, revision)
 	return s.err
 }
 
 func (s *recordRecycleBinHTTPStore) RecordRecycleBin(_ context.Context, actor store.Principal, projectID string, query store.RecordPageQuery) (store.RecordRecycleBinPage, error) {
-	s.capture(actor, http.MethodGet, projectID, "", 0)
+	s.capture(actor, http.MethodGet, projectID, "", "")
 	s.query = query
 	return s.page, s.err
 }
 
-func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor store.Principal, projectID, recordID string, revision int64) (store.RecordRecycleBinEntry, error) {
+func (s *recordRecycleBinHTTPStore) RestoreRecordFromRecycleBin(_ context.Context, actor store.Principal, projectID, recordID string, revision store.WorkItemRevision) (store.RecordRecycleBinEntry, error) {
 	s.capture(actor, http.MethodPost, projectID, recordID, revision)
 	return s.entry, s.err
 }
@@ -56,12 +56,12 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		list    = "/open/v1/projects/delivery/record-recycle-bin"
 		restore = list + "/" + httpTestRecordID + ":restore"
 		record  = "/open/v1/projects/delivery/records/" + httpTestRecordID
-		body    = `{"revision":7}`
+		body    = `{"revision":"7777777777777777777777777777777777777777777777777777777777777777"}`
 	)
 	data := &recordRecycleBinHTTPStore{}
 	server := testServer(t, data)
 	for _, request := range []struct{ method, path, body string }{
-		{http.MethodDelete, record + "?revision=7", ""},
+		{http.MethodDelete, record + "?revision=7777777777777777777777777777777777777777777777777777777777777777", ""},
 		{http.MethodGet, list, ""},
 		{http.MethodPost, restore, body},
 	} {
@@ -75,7 +75,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 			t.Fatalf("invalid deletion revision returned the wrong code: %s", response.Body)
 		}
 	}
-	response := sendPanoramaMetricRequest(t, server, http.MethodDelete, record+"?revision=7", body, testToken, http.StatusBadRequest)
+	response := sendPanoramaMetricRequest(t, server, http.MethodDelete, record+"?revision=7777777777777777777777777777777777777777777777777777777777777777", body, testToken, http.StatusBadRequest)
 	if !strings.Contains(response.Body.String(), `"code":"unexpected_request_body"`) {
 		t.Fatalf("unexpected deletion body returned the wrong code: %s", response.Body)
 	}
@@ -83,21 +83,21 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		"cursor=" + strings.Repeat("x", 513)} {
 		sendPanoramaMetricRequest(t, server, http.MethodGet, list+"?"+query, "", testToken, http.StatusBadRequest)
 	}
-	for _, invalid := range []string{`{}`, `{"revision":null}`, `{"revision":"7"}`, `{"revision":7.1}`,
+	for _, invalid := range []string{`{"revision":7.1}`,
 		`{"revision":7,"revision":8}`, `{"revision":7,"title":"other"}`} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPost, restore, invalid, testToken, http.StatusBadRequest)
 		if !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 			t.Fatalf("invalid restore body returned the wrong code: %s", response.Body)
 		}
 	}
-	response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, `{"revision":0}`, testToken, http.StatusBadRequest)
+	response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, `{"revision":"0"}`, testToken, http.StatusBadRequest)
 	if !strings.Contains(response.Body.String(), `"code":"invalid_revision"`) || data.calls != 0 {
 		t.Fatalf("invalid or unauthorized request reached the store: %s", response.Body)
 	}
 
-	response = sendPanoramaMetricRequest(t, server, http.MethodDelete, record+"?revision=6", "", testToken, http.StatusNoContent)
+	response = sendPanoramaMetricRequest(t, server, http.MethodDelete, record+"?revision=6666666666666666666666666666666666666666666666666666666666666666", "", testToken, http.StatusNoContent)
 	if response.Body.Len() != 0 || data.method != http.MethodDelete || data.actor.MemberID != "member" ||
-		data.projectID != "delivery" || data.recordID != httpTestRecordID || data.revision != 6 {
+		data.projectID != "delivery" || data.recordID != httpTestRecordID || data.revision != "6666666666666666666666666666666666666666666666666666666666666666" {
 		t.Fatalf("delete lost caller, scope, revision or empty response: %s", response.Body)
 	}
 	response = sendPanoramaMetricRequest(t, server, http.MethodGet, list, "", testToken, http.StatusOK)
@@ -107,7 +107,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 	}
 	archived := time.Date(2026, time.November, 27, 9, 30, 0, 0, time.UTC)
 	deleted := store.RecordRecycleBinEntry{
-		ID: httpTestRecordID, TypeID: "task", Title: "Assigned work", DisplayCode: "DEL-1", Revision: 7,
+		ID: httpTestRecordID, TypeID: "task", Title: "Assigned work", DisplayCode: "DEL-1", Revision: "7777777777777777777777777777777777777777777777777777777777777777",
 		DeletedAt: time.Date(2026, time.November, 28, 9, 30, 0, 0, time.UTC), DeletedByMemberID: "member", ArchivedAt: &archived,
 	}
 	data.page = store.RecordRecycleBinPage{Items: []store.RecordRecycleBinEntry{deleted}, NextCursor: "next-page"}
@@ -118,7 +118,7 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		t.Fatalf("recycle bin lost paging or deletion metadata: %v %s", err, response.Body)
 	}
 	data.entry = deleted
-	data.entry.Revision++
+	data.entry.Revision = "8888888888888888888888888888888888888888888888888888888888888888"
 	response = sendPanoramaMetricRequest(t, server, http.MethodPost, restore, body, testToken, http.StatusOK)
 	var entry store.RecordRecycleBinEntry
 	if err := json.Unmarshal(response.Body.Bytes(), &entry); err != nil || !reflect.DeepEqual(entry, data.entry) || data.method != http.MethodPost ||
@@ -130,11 +130,11 @@ func TestRecordRecycleBinTransport(t *testing.T) {
 		method, path, body, code string
 		status                   int
 	}{
-		{http.MethodDelete, record + "?revision=6", "", "project_admin_required", http.StatusForbidden},
+		{http.MethodDelete, record + "?revision=6666666666666666666666666666666666666666666666666666666666666666", "", "project_admin_required", http.StatusForbidden},
 		{http.MethodGet, list, "", "project_admin_required", http.StatusForbidden},
 		{http.MethodPost, restore, body, "project_admin_required", http.StatusForbidden},
-		{http.MethodDelete, record + "?revision=6", "", "record_delete_blocked", http.StatusConflict},
-		{http.MethodDelete, record + "?revision=5", "", "stale_revision", http.StatusConflict},
+		{http.MethodDelete, record + "?revision=6666666666666666666666666666666666666666666666666666666666666666", "", "record_delete_blocked", http.StatusConflict},
+		{http.MethodDelete, record + "?revision=5555555555555555555555555555555555555555555555555555555555555555", "", "stale_revision", http.StatusConflict},
 		{http.MethodGet, list + "?cursor=foreign", "", "invalid_cursor", http.StatusBadRequest},
 		{http.MethodPost, restore, body, "record_not_found", http.StatusNotFound},
 		{http.MethodPost, restore, body, "record_restore_blocked", http.StatusConflict},

@@ -8328,7 +8328,7 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       requestBody:
         required: true
         content:
@@ -8355,7 +8355,7 @@ paths:
       security:
         - bearerAuth: []
         - memberSessionCookie: []
-        - applicationOAuth: ['work_items:write']
+        - applicationOAuth: ['work_items:read', 'work_items:write']
       parameters:
         - name: Idempotency-Key
           in: header
@@ -8374,7 +8374,7 @@ paths:
           description: Committed revisions of the selected records.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RecordBatchUpdateResult' }
+              schema: { $ref: '#/components/schemas/WorkItemBatchResult' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/projects/{projectId}/records/batch-transition:preview:
     parameters:
@@ -8384,7 +8384,7 @@ paths:
       tags: [Records]
       summary: Preview status transitions for selected work items
       description: |
-        Checks each item against the project's current configuration and the original state of the work items and their dependencies. Each item requires visibility, BatchUpdate permission, and permission for the requested transition on its pinned status workflow. Each transition must change the item's status through a configured edge. Node workflows use their own node commands. The preview checks any transition form and upload references, including archive-on-enter permissions and dependencies where applicable. One upload cannot be used on multiple items in the same request. The preview makes no changes, claims no uploads, and returns no form answers. The confirmation hash is available when every item passes. Browser session requests require the current CSRF token.
+        Checks each item against the project's current configuration and the original state of the work items and their dependencies. Each item requires visibility, BatchUpdate permission, and permission for the requested transition on its pinned status workflow. Each transition must change the item's status through a configured edge. Node workflows use their own node commands. The preview checks any transition form and upload references, including archive-on-enter permissions and dependencies where applicable. A transition into an automatic archive status needs live tenant administration and direct administration of the named project. One upload cannot be used on multiple items in the same request. The preview makes no changes, claims no uploads, and returns no form answers. The confirmation hash is available when every item passes. Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8425,7 +8425,7 @@ paths:
       tags: [Records]
       summary: Confirm and commit a batch of status transitions
       description: |
-        Send the same work item IDs, revisions, target statuses, and transition form answers as the preview, along with the returned hash. The order of items does not affect confirmation or idempotent retries. The project transaction rechecks the transitions and commits their changes, upload claims, and events together. Any failure rolls back the batch. The result contains the resulting item revisions and no form answers. Browser session requests require the current CSRF token.
+        Send the same work item IDs, revisions, target statuses, and transition form answers as the preview, along with the returned hash. The order of items does not affect confirmation or idempotent retries. The project transaction rechecks the transitions, including complete lifecycle topology authority for automatic archive, and commits their changes, upload claims, and events together. Any failure rolls back the batch. The result contains the resulting item revisions and no form answers. Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -8450,7 +8450,7 @@ paths:
               schema: { type: string, const: no-store }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RecordBatchUpdateResult' }
+              schema: { $ref: '#/components/schemas/WorkItemBatchResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -8560,7 +8560,7 @@ paths:
       summary: Preview batch work item lifecycle changes
       description: |
         Checks selected work items against current permissions and dependencies without making changes. Each item requires visibility, BatchUpdate permission, and authorization for the requested archive, restore, delete, or recover action. Restore returns archived items to active state. Recover returns deleted work items from the recycle bin to their prior archive state.
-        The preview supplies the order of changes. Archiving puts children before their parents. Restoring from archive puts parents before their children. Deletion puts selected children and successors before their owners and predecessors. Recovery puts selected owners and predecessors before their children and successors. Other lifecycle dependencies still apply.
+        The preview supplies the order of changes. Archiving puts children before their parents. Restoring from archive puts parents before their children. Deletion puts selected children and successors before their owners and predecessors. Recovery puts selected owners and predecessors before their children and successors. Other lifecycle dependencies still apply. A changing archive or deletion, and restoring or recovering a task, require live tenant administration and direct administration of the named project. A denied item returns record_lifecycle_topology_authority_required without evaluating its dependencies.
         A valid selection has a confirmation hash bound to the member and project. For archive and restore, a fully authorized selection already in the desired state has a hash and no execution order. Deletion requires a visible active or archived item. Recovery requires a visible and recoverable deleted item. Unavailable items return the per-item code record_not_found. Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
@@ -8604,7 +8604,7 @@ paths:
       tags: [Records]
       summary: Commit batch work item lifecycle changes
       description: |
-        Resend the preview request's action, expected configuration revision, and item IDs and revisions with the returned preview hash. The project transaction rechecks permissions, revisions, and lifecycle dependencies, then applies changes in dependency order. Any failure rolls back all item changes and events.
+        Resend the preview request's action, expected configuration revision, and item IDs and revisions with the returned preview hash. The project transaction rechecks permissions, revisions, and lifecycle topology authority before evaluating dependencies, then applies changes in dependency order. Any failure rolls back all item changes and events.
         For archive and restore, items already in the desired state still require authorization and receive no direct update. Resulting revisions include any workflow changes triggered by restoring archived items. Browser session requests require the current CSRF token.
       security:
         - bearerAuth: []
@@ -8613,7 +8613,7 @@ paths:
         - name: Idempotency-Key
           in: header
           schema: { $ref: '#/components/schemas/Id' }
-          description: Retry the same confirmed batch and receive its original result if current project, item visibility, and action policies still authorize all items.
+          description: Retry the same confirmed batch and receive its original result if current project, item visibility, action policies and any complete lifecycle topology grant still authorize all items.
       requestBody:
         required: true
         content:
@@ -9097,10 +9097,10 @@ paths:
       tags: [Records]
       summary: Move a work item to the project recycle bin
       description: |
-        A current project administrator can delete a work item using its current revision. A project editor needs work item visibility and an explicit delete rule on the work item's current type that grants the action.
+        Deleting a work item requires its current scoped revision, live tenant administration, and direct administration of this project. The complete lifecycle topology check returns record_lifecycle_topology_authority_required (403) before checking dependencies.
         Deleted work items are hidden from ordinary work item operations, including archived lists.
         A revision mismatch returns stale_revision (409). Blocking task, planning, generated-record or cross-space dependencies return record_delete_blocked (409).
-        An inaccessible or missing work item returns record_not_found (404). An editor who can see the work item but lacks its delete permission receives record_action_forbidden (403) when the project has a delete rule. Viewers receive project_admin_required (403), as do editors when the project has no delete rule.
+        An inaccessible or missing work item returns record_not_found (404). An editor who can see the work item but lacks its delete permission receives record_action_forbidden (403). Viewers receive project_admin_required (403).
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9108,7 +9108,7 @@ paths:
         - name: revision
           in: query
           required: true
-          schema: { $ref: '#/components/schemas/Revision' }
+          schema: { $ref: '#/components/schemas/WorkItemRevision' }
       responses:
         '204':
           description: The work item was moved to the project recycle bin.
@@ -9701,8 +9701,8 @@ paths:
       tags: [Records]
       summary: List deleted work items in the project recycle bin
       description: |
-        A current project administrator can read all deletion metadata in the project. A project editor can list entries in a project with a configured recover rule, filtered by current work item visibility and that work item's recover permission before pagination.
-        Entries are ordered by descending deletion time and ID. Use a cursor from the same project and caller. Viewers receive project_admin_required (403), as do editors when the project has no recover rule.
+        A current project administrator can read all deletion metadata in the project. A project editor can list entries filtered by current work item visibility and each work item's recover permission before pagination. No eligible entries returns an empty page.
+        Entries are ordered by descending deletion time and ID. Use a cursor from the same project and caller. Viewers receive project_admin_required (403).
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9729,10 +9729,10 @@ paths:
       tags: [Records]
       summary: Restore a deleted work item from the project recycle bin
       description: |
-        A current project administrator can restore the work item using its deleted revision. A project editor needs current visibility for the deleted work item and an explicit recover rule on its current type that grants the action.
+        Use the tombstone revision from the recycle bin. A project editor needs current visibility for the deleted work item and an explicit recover rule on its current type. Recovering a task also requires live tenant administration and direct administration of this project before checking dependencies.
         Restoration retains the work item's ID and prior archive state. A revision mismatch returns stale_revision (409).
         A deleted parent or predecessor blocks restoration with record_restore_blocked (409). Restoring an active item also checks its current lifecycle constraints.
-        A missing or inaccessible recycle bin entry returns record_not_found (404), including an entry without a matching recover grant when an editor has access to the project recycle bin. Viewers receive project_admin_required (403), as do editors when the project has no recover rule.
+        A missing or inaccessible recycle bin entry returns record_not_found (404), including an entry without a matching recover grant when an editor has access to the project recycle bin. Viewers receive project_admin_required (403).
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -9743,7 +9743,7 @@ paths:
             schema: { $ref: '#/components/schemas/RecordRecycleBinRestoreInput' }
       responses:
         '200':
-          description: Previous deletion metadata with the restored work item revision.
+          description: Previous deletion metadata with the current live work item revision.
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -9765,15 +9765,15 @@ paths:
     post:
       operationId: archiveRecord
       tags: [Records]
-      summary: Archive a work item using its current revision
+      summary: Archive a work item using its current scoped revision
       description: |
-        Project write access and the current type's archive permission are required. An active child prevents
+        A changing archive requires project write access, the current type's archive permission, live tenant administration, and direct administration of this project. The complete lifecycle topology check returns record_lifecycle_topology_authority_required (403) before checking dependencies. An active child prevents
         archiving its parent, and an active successor prevents archiving an incomplete
-        predecessor. With the current revision, an already archived item returns its
+        predecessor. With the current scoped revision, an already archived item returns its
         current state without another revision or event.
-      requestBody: { $ref: '#/components/requestBodies/RecordRevision' }
+      requestBody: { $ref: '#/components/requestBodies/ScopedWorkItemRevision' }
       responses:
-        '200': { $ref: '#/components/responses/RecordResult' }
+        '200': { $ref: '#/components/responses/WorkItemResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -9789,15 +9789,15 @@ paths:
     post:
       operationId: restoreRecord
       tags: [Records]
-      summary: Restore an archived work item using its current revision
+      summary: Restore an archived work item using its current scoped revision
       description: |
-        Project write access and the current type's restore permission are required. Restore an archived parent before
+        Project write access and the current type's restore permission are required. Changing the archive state of a task also requires live tenant administration and direct administration of this project before checking dependencies. Restore an archived parent before
         restoring its child. Restoration retains the work item's ID, current status and pinned workflow. A later
         transition into an automatic archive status applies its usual rules.
-        With the current revision, an already active item returns its current state.
-      requestBody: { $ref: '#/components/requestBodies/RecordRevision' }
+        With the current scoped revision, an already active item returns its current state.
+      requestBody: { $ref: '#/components/requestBodies/ScopedWorkItemRevision' }
       responses:
-        '200': { $ref: '#/components/responses/RecordResult' }
+        '200': { $ref: '#/components/responses/WorkItemResult' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -11492,6 +11492,14 @@ components:
             properties:
               error: { type: string }
               error_description: { type: string }
+    RecordNodeIntentAccepted:
+      description: The member's immutable submission receipt.
+      headers:
+        Cache-Control:
+          schema: { type: string, const: no-store }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RecordNodeIntentReceipt' }
     RecordNodeFlowResult:
       description: Pinned node definition, active state and recent attempts.
       content:
@@ -11545,6 +11553,16 @@ components:
             required: [expectedRevision]
             properties:
               expectedRevision: { $ref: '#/components/schemas/Revision' }
+    ScopedWorkItemRevision:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [revision]
+            properties:
+              revision: { $ref: '#/components/schemas/WorkItemRevision' }
     RecordRevision:
       required: true
       content:
@@ -12518,19 +12536,18 @@ components:
       additionalProperties: false
       required: [action, nodeId, attempt, revision, token, expiresAt]
       description: |
-        Submit the action with this node ID, attempt, and work item revision
-        through actOnRecordNode. Supply the action's required form, conclusion,
-        or reason fields when applicable. The node command evaluates current permissions.
+        Send the action coordinates and this token through actOnRecordNodeFromNotification.
+        Supply the operation's form values, conclusion or reason in the request body.
       properties:
         action: { type: string, enum: [confirm, return, override_confirm] }
         nodeId: { $ref: '#/components/schemas/Id' }
         attempt: { type: integer, minimum: 1 }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/RecordNodeRevision' }
         targetNodeId: { $ref: '#/components/schemas/Id' }
         token:
           type: string
           minLength: 1
-          description: Signed action context with a five-minute lifetime for future integrations.
+          description: Version 3 signed submission context for the same current member and node attempt. A fresh submission has a five-minute token lifetime.
         expiresAt: { type: string, format: date-time }
       if:
         properties:
@@ -13096,7 +13113,13 @@ components:
         statusCategory: { type: string }
         archived: { type: boolean }
         createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
+        updatedAt:
+          type: string
+          format: date-time
+          description: |
+            For work items, the latest change visible to the caller.
+            For catalog results, the latest change to the name, direct ownership or lifecycle,
+            or the creation time if those details have stayed the same.
         matchedScopes:
           type: array
           items: { $ref: '#/components/schemas/SearchMatchScope' }
@@ -17760,6 +17783,10 @@ components:
           description: Stable key used by the template's module defaultViewId. An instantiated view receives a new project-local ID.
         name: { type: string, minLength: 1 }
         visibility: { const: shared }
+        criteriaAudience:
+          type: string
+          enum: [view_readers, project_administrators]
+          description: Stored query audience carried into the destination project. Omission defaults to view_readers for new views.
         scope: { const: condition }
         typeId: { $ref: '#/components/schemas/Id' }
         mode: { type: string, enum: [list, board, metrics] }
@@ -21604,7 +21631,7 @@ components:
           minItems: 1
           maxItems: 50
           description: Each record ID may occur only once.
-          items: { $ref: '#/components/schemas/RecordBatchUpdateItem' }
+          items: { $ref: '#/components/schemas/WorkItemBatchItem' }
         values:
           type: object
           maxProperties: 80
@@ -21619,13 +21646,21 @@ components:
           $ref: '#/components/schemas/Schedule'
           description: Replace the schedule on each record. An empty object clears it.
         previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
-    RecordBatchUpdateItem:
+    WorkItemBatchItem:
       type: object
       required: [id, revision]
       additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
+    WorkItemBatchResult:
+      type: object
+      required: [configRevision, items]
+      properties:
+        configRevision: { $ref: '#/components/schemas/Revision' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/WorkItemBatchItem' }
     RecordBatchTransitionInput:
       type: object
       additionalProperties: false
@@ -21645,7 +21680,7 @@ components:
       required: [id, revision, status]
       properties:
         id: { $ref: '#/components/schemas/WorkItemId' }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
         status: { $ref: '#/components/schemas/RecordStatus' }
         transitionValues:
           type: object
@@ -21723,14 +21758,6 @@ components:
                 description: Present when an allowed status transition will archive the work item on entry.
               code: { type: string }
               message: { type: string }
-    RecordBatchUpdateResult:
-      type: object
-      required: [configRevision, items]
-      properties:
-        configRevision: { $ref: '#/components/schemas/Revision' }
-        items:
-          type: array
-          items: { $ref: '#/components/schemas/RecordBatchUpdateItem' }
     RecordNodeIntentReceipt:
       type: object
       additionalProperties: false
@@ -21751,7 +21778,7 @@ components:
           minItems: 1
           maxItems: 50
           description: Each work item ID may occur once.
-          items: { $ref: '#/components/schemas/RecordBatchUpdateItem' }
+          items: { $ref: '#/components/schemas/WorkItemBatchItem' }
         previewHash: { type: string, pattern: '^[0-9a-f]{64}$' }
     RecordBatchLifecyclePreview:
       type: object
@@ -21793,7 +21820,16 @@ components:
         configRevision: { $ref: '#/components/schemas/Revision' }
         items:
           type: array
-          items: { $ref: '#/components/schemas/RecordBatchUpdateItem' }
+          items: { $ref: '#/components/schemas/WorkItemBatchLifecycleItem' }
+    WorkItemBatchLifecycleItem:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/WorkItemId' }
+        revision:
+          allOf: [{ $ref: '#/components/schemas/WorkItemRevision' }]
+          description: Current scoped revision after the operation. Omitted when the caller loses current visibility of the selected work item.
     RecordExportInput:
       type: object
       additionalProperties: false
@@ -24069,10 +24105,12 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [recordId, expectedRevision]
+            required: [recordId]
             properties:
               recordId: { $ref: '#/components/schemas/WorkItemId' }
-              expectedRevision: { $ref: '#/components/schemas/Revision' }
+              expectedRevision:
+                $ref: '#/components/schemas/WorkItemRevision'
+                description: Current revision for this caller. In a preview, omit it to retrieve the revision of an accessible item before previewing its migration.
               targetWorkflowId:
                 $ref: '#/components/schemas/Id'
                 description: Defaults to the existing workflow if available in the project release, otherwise the type's default workflow.
@@ -24138,6 +24176,10 @@ components:
         - type: object
           required: [previewHash]
           properties:
+            records:
+              type: array
+              items:
+                required: [expectedRevision]
             previewHash:
               $ref: '#/components/schemas/RecordWorkflowMigrationPreviewHash'
       unevaluatedProperties: false
@@ -24187,7 +24229,7 @@ components:
       properties:
         items:
           type: array
-          items: { $ref: '#/components/schemas/Record' }
+          items: { $ref: '#/components/schemas/WorkItemSnapshot' }
         outcomes:
           type: array
           items:
@@ -24215,11 +24257,13 @@ components:
           type: array
           items:
             type: object
-            required: [recordId, title, recordRevision, sourceStatusId, availableWorkflows, availableStatuses, availableRoles, sourceNodes, targetNodes, nodeChanges, roleChanges, issues, action]
+            required: [recordId, title, sourceStatusId, availableWorkflows, availableStatuses, availableRoles, sourceNodes, targetNodes, nodeChanges, roleChanges, issues, action]
             properties:
               recordId: { $ref: '#/components/schemas/WorkItemId' }
               title: { type: string }
-              recordRevision: { type: integer, minimum: 0 }
+              recordRevision:
+                $ref: '#/components/schemas/WorkItemRevision'
+                description: Omitted when the work item is unavailable to the caller.
               sourceWorkflowId: { $ref: '#/components/schemas/Id' }
               targetWorkflowId: { $ref: '#/components/schemas/Id' }
               sourceConfigRevision:
@@ -24333,7 +24377,7 @@ components:
           type: array
           items:
             allOf:
-              - $ref: '#/components/schemas/Record'
+              - $ref: '#/components/schemas/WorkItemSnapshot'
               - required: [archivedAt]
         nextCursor: { type: string, maxLength: 512 }
     RecordRecycleBinPage:
@@ -24353,7 +24397,9 @@ components:
         typeId: { $ref: '#/components/schemas/Id' }
         title: { type: string }
         displayCode: { type: string }
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision:
+          allOf: [{ $ref: '#/components/schemas/WorkItemRevision' }]
+          description: A tombstone revision in the recycle-bin list, or a live work item revision in the restore response.
         deletedAt: { type: string, format: date-time }
         deletedByMemberId: { $ref: '#/components/schemas/Id' }
         archivedAt: { type: string, format: date-time }
@@ -24362,7 +24408,7 @@ components:
       additionalProperties: false
       required: [revision]
       properties:
-        revision: { $ref: '#/components/schemas/Revision' }
+        revision: { $ref: '#/components/schemas/WorkItemRevision' }
     RecordCommentId:
       type: string
       format: uuid

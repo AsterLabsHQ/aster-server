@@ -225,9 +225,9 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	config, err = publishDefinitionFixtureToProject(ctx, repo, owner, project.ID, config.Revision, newRelease.Revision)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision, Records: []store.RecordWorkflowMigrationRecordInput{{
-		RecordID: migrating.ID, ExpectedRevision: read(migrating.ID).Revision, TargetWorkflowID: "delivery-flow",
+		RecordID: migrating.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, migrating.ID), TargetWorkflowID: "delivery-flow",
 	}, {
-		RecordID: record.ID, ExpectedRevision: read(record.ID).Revision, TargetWorkflowID: "delivery-flow",
+		RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID), TargetWorkflowID: "delivery-flow",
 	}}}
 	migrationPreview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, migration)
 	must(t, err)

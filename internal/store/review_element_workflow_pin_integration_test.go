@@ -89,7 +89,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 		record, err := repo.Record(ctx, admin, project.ID, id)
 		must(t, err)
 		return store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: id, ExpectedRevision: record.Revision, TargetWorkflowID: workflowID}}}
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: id, ExpectedRevision: record.WorkItemRevision, TargetWorkflowID: workflowID}}}
 	}
 	assertBlocked := func(input store.RecordWorkflowMigrationInput) {
 		t.Helper()

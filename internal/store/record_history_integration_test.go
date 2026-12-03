@@ -55,7 +55,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	target, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: "关联缺陷"}, "")
 	must(t, err)
 	status, title := "review", changedTitle
-	updated, err := repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{
+	_, err = repo.UpdateRecord(ctx, editor, project.ID, item.ID, store.UpdateRecordInput{
 		Revision: item.Revision, Title: &title, Status: &status, AssigneeIDs: []string{viewer.MemberID},
 		Schedule: &store.Schedule{StartDate: "2026-12-15"},
 		Values: map[string]json.RawMessage{
@@ -76,7 +76,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	must(t, err)
 	_, err = repo.CreateLink(ctx, admin, project.ID, link)
 	must(t, err)
-	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, updated.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	archivePage, err := repo.RecordHistory(ctx, viewer, project.ID, item.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
@@ -90,7 +90,7 @@ func exerciseRecordHistory(t *testing.T, db *sql.DB, repo *store.Store, admin st
 	absent := link
 	absent.TargetID = missingTarget.String()
 	must(t, repo.DeleteLink(ctx, admin, project.ID, absent))
-	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, archived.Revision, false)
+	restored, err := repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	must(t, repo.DeleteLink(ctx, admin, project.ID, link))
 	must(t, repo.DeleteLink(ctx, admin, project.ID, link))

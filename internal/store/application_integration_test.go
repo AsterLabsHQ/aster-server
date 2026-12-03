@@ -159,11 +159,11 @@ func exerciseApplicationIdentity(t *testing.T, db *sql.DB, repo *store.Store, ow
 		slices.ContainsFunc(detailForm.Fields, func(field store.RecordFormField) bool { return !field.ReadOnly }) {
 		t.Fatalf("read-only app received edit capabilities: %+v", detailForm)
 	}
-	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, otherHuman.Revision, true)
+	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, repo, otherOwner, otherProject.ID, otherHuman.ID), true)
 	must(t, err)
 	_, err = repo.RecordDetailForm(ctx, secondActor, otherProject.ID, otherHuman.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, otherHuman.Revision, false)
+	otherHuman, err = repo.SetRecordArchived(ctx, otherOwner, otherProject.ID, otherHuman.ID, lifecycleFixtureRevision(t, repo, otherOwner, otherProject.ID, otherHuman.ID), false)
 	must(t, err)
 	_, err = repo.CreateRecord(ctx, secondActor, otherProject.ID, store.CreateRecordInput{TypeID: "delivery", Title: "令牌不能新增"}, "app-replay")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")

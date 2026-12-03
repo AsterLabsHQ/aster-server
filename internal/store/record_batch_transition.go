@@ -19,7 +19,7 @@ type RecordBatchTransitionInput struct {
 
 type RecordBatchTransitionItem struct {
 	ID               string                     `json:"id"`
-	Revision         int64                      `json:"revision"`
+	Revision         WorkItemRevision           `json:"revision"`
 	Status           string                     `json:"status"`
 	TransitionValues map[string]json.RawMessage `json:"transitionValues,omitempty"`
 }
@@ -33,8 +33,8 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 	entries := make([]recordBatchUpdateEntry, 0, len(items))
 	for i := range items {
 		item := &items[i]
-		if item.Revision < 1 || !configIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
-			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "工作项标识须有效且不重复，修订号须为正数")
+		if !item.Revision.Valid() || !configIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
+			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "工作项标识须有效且不重复，须提供有效的工作项修订号")
 		}
 		if !configIdentifier.MatchString(item.Status) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "请选择有效的目标状态")
@@ -50,16 +50,16 @@ func prepareRecordBatchTransition(actor Principal, projectID string, input Recor
 		if len(item.TransitionValues) == 0 {
 			item.TransitionValues = nil
 		}
-		update, err := normalizeRecordUpdate(actor, UpdateRecordInput{
+		update, err := normalizeRecordUpdateInput(actor, UpdateRecordInput{
 			ExpectedConfigRevision: &input.ExpectedConfigRevision,
-			Revision:               item.Revision,
 			Status:                 &item.Status,
 			TransitionValues:       item.TransitionValues,
-		})
+		}, true)
 		if err != nil {
 			return recordBatchUpdatePlan{}, err
 		}
 		update.batch = true
+		update.workItemRevision = item.Revision
 		entries = append(entries, recordBatchUpdateEntry{id: item.ID, update: update})
 	}
 	payload, err := json.Marshal(struct {
@@ -85,13 +85,13 @@ func (s *Store) PreviewRecordBatchTransition(ctx context.Context, actor Principa
 	return s.previewRecordBatchUpdate(ctx, actor, projectID, plan)
 }
 
-func (s *Store) ApplyRecordBatchTransition(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (RecordBatchUpdateResult, error) {
+func (s *Store) ApplyRecordBatchTransition(ctx context.Context, actor Principal, projectID string, input RecordBatchTransitionInput) (WorkItemBatchResult, error) {
 	if actor.IsApplication() {
-		return RecordBatchUpdateResult{}, applicationOperationForbidden()
+		return WorkItemBatchResult{}, applicationOperationForbidden()
 	}
 	plan, err := prepareRecordBatchTransition(actor, projectID, input)
 	if err != nil {
-		return RecordBatchUpdateResult{}, err
+		return WorkItemBatchResult{}, err
 	}
 	return s.applyRecordBatchUpdate(ctx, actor, projectID, plan, input.PreviewHash, input.IdempotencyKey)
 }

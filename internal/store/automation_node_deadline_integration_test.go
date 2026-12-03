@@ -147,7 +147,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	plan := setPlan(record.ID, 0, nodePlan("intake", day, due), nodePlan("review", day, due))
 	archived := newRecord("归档后的节点没有定时执行")
 	setPlan(archived.ID, 0, nodePlan("intake", day, due))
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	finishedNode := newRecord("流程继续时已完成的节点")
 	setPlan(finishedNode.ID, 0, nodePlan("intake", day, due))
@@ -289,7 +289,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
-		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: pinned.ID, ExpectedRevision: pinned.Revision}},
+		Records:                []store.RecordWorkflowMigrationRecordInput{{RecordID: pinned.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, pinned.ID)}},
 	}
 	migrating, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 	must(t, err)

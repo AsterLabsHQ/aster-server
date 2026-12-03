@@ -46,8 +46,8 @@ func TestRecordBatchTransitionAttachmentClaimsOnPostgres(t *testing.T) {
 	input := func(leftAttachment, rightAttachment string) store.RecordBatchTransitionInput {
 		t.Helper()
 		return store.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision, Items: []store.RecordBatchTransitionItem{
-			{ID: left.ID, Revision: left.Revision, Status: status, TransitionValues: map[string]json.RawMessage{field: attachmentFieldValue(t, leftAttachment)}},
-			{ID: right.ID, Revision: right.Revision, Status: status, TransitionValues: map[string]json.RawMessage{field: attachmentFieldValue(t, rightAttachment)}},
+			{ID: left.ID, Revision: currentWorkItemRevision(t, repo, qa, project.ID, left.ID), Status: status, TransitionValues: map[string]json.RawMessage{field: attachmentFieldValue(t, leftAttachment)}},
+			{ID: right.ID, Revision: currentWorkItemRevision(t, repo, qa, project.ID, right.ID), Status: status, TransitionValues: map[string]json.RawMessage{field: attachmentFieldValue(t, rightAttachment)}},
 		}}
 	}
 	assertUnchanged := func() {

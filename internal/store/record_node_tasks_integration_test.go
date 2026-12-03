@@ -207,7 +207,9 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if appBound.NodeID != "intake" || appBound.BindingRevision == appUnbound.BindingRevision || currentTask.Revision != ordinary.Revision+1 {
 		t.Fatalf("authorized application did not attach an ordinary task: %+v", appBound)
 	}
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, ordinary.ID, currentTask.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, ordinary.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, ordinary.ID), true)
+	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, ordinary.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, ordinary.ID), true)
 	must(t, err)
 	if got := read(application, "intake"); !reflect.DeepEqual(got, appPage) {
 		t.Fatalf("archived node task remained visible: %+v", got)
@@ -219,7 +221,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		currentParent, err := repo.Record(ctx, admin, project.ID, parent.ID)
 		must(t, err)
 		migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: projectConfig.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.Revision, TargetWorkflowID: workflowID}},
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: parent.ID, ExpectedRevision: currentParent.WorkItemRevision, TargetWorkflowID: workflowID}},
 		}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, migration)
 		must(t, err)

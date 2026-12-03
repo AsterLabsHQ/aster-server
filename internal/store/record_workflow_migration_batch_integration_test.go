@@ -73,9 +73,9 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{
-			{RecordID: nodeRecord.ID, ExpectedRevision: oldFlow.Revision, CompleteNodeIDs: []string{"validate-evidence"},
+			{RecordID: nodeRecord.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, nodeRecord.ID), CompleteNodeIDs: []string{"validate-evidence"},
 				NodeMappings: []store.RecordWorkflowMigrationNodeMapping{{SourceNodeID: "review", TargetNodeID: "quality-review"}}},
-			{RecordID: statusRecord.ID, ExpectedRevision: statusRecord.Revision},
+			{RecordID: statusRecord.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, statusRecord.ID)},
 		},
 	}
 	_, err = repo.PreviewRecordWorkflowMigration(ctx, editor, project.ID, input)
@@ -91,7 +91,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 
 	withPeer := input
 	withPeer.Records = append(slices.Clone(input.Records), store.RecordWorkflowMigrationRecordInput{
-		RecordID: statusPeer.ID, ExpectedRevision: statusPeer.Revision,
+		RecordID: statusPeer.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, statusPeer.ID),
 	})
 	grouped, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, withPeer)
 	must(t, err)
@@ -120,7 +120,7 @@ func exerciseRecordWorkflowMigrationBatch(t *testing.T, db *sql.DB, repo *store.
 		Revision: statusRecord.Revision, Title: &updatedTitle,
 	})
 	must(t, err)
-	input.Records[1].ExpectedRevision = edited.Revision
+	input.Records[1].ExpectedRevision = currentWorkItemRevision(t, repo, owner, project.ID, statusRecord.ID)
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, owner, project.ID, input, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_workflow_migration_preview")
 
@@ -271,7 +271,7 @@ func TestWorkflowMigrationGroupsOnPostgres(t *testing.T) {
 				t.Fatalf("completed fixture did not finish: %+v", flow)
 			}
 		}
-		records = append(records, store.RecordWorkflowMigrationRecordInput{RecordID: record.ID, ExpectedRevision: flow.Revision})
+		records = append(records, store.RecordWorkflowMigrationRecordInput{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, record.ID)})
 	}
 
 	graph := definition.Workflows[0].NodeFlow

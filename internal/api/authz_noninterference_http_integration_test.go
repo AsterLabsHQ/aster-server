@@ -120,7 +120,8 @@ func (world authzWorkItemWorld) ticket(title, note, rank string, hidden bool) st
 
 func (world authzWorkItemWorld) delete(record store.Record) {
 	world.http.t.Helper()
-	if err := world.repo.DeleteRecord(world.ctx, world.admin, world.project.ID, record.ID, record.Revision); err != nil {
+	current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, record.ID)).require(world.http.t)
+	if err := world.repo.DeleteRecord(world.ctx, world.admin, world.project.ID, record.ID, current.WorkItemRevision); err != nil {
 		world.http.t.Fatal(err)
 	}
 }

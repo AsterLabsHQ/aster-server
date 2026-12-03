@@ -28,7 +28,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	root, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{Title: "可升级工作项", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"extended": json.RawMessage(`false`)}}, "")
 	must(t, err)
-	originalFlow, err := repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", store.RecordNodeActionInput{
+	_, err = repo.ActOnRecordNode(ctx, admin, project.ID, root.ID, "intake", store.RecordNodeActionInput{
 		Revision: nodeActionFixtureRevision(t, repo, admin, project.ID, root.ID, "intake"), Attempt: 1, Action: "confirm",
 	})
 	must(t, err)
@@ -56,7 +56,7 @@ func TestWorkflowMigrationGeneratesRequiredDeliverablesOnPostgres(t *testing.T) 
 	must(t, err)
 
 	input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: adopted.Revision,
-		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: originalFlow.Revision, CompleteNodeIDs: []string{"intake"}}}}
+		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: root.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, root.ID), CompleteNodeIDs: []string{"intake"}}}}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 	must(t, err)
 	if preview.CanApply || !slices.ContainsFunc(preview.Items[0].Issues, func(issue store.ConfigurationIssue) bool {

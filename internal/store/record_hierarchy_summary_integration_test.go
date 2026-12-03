@@ -52,9 +52,9 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 	storeReplacementTestLink(t, repo, admin, project.ID, "bug_children", root.ID, archived.ID)
 	storeReplacementTestLink(t, repo, admin, project.ID, "bug_children", root.ID, deleted.ID)
 	storeReplacementTestLink(t, repo, admin, project.ID, "related_bug", root.ID, related.ID)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, deleted.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 
 	assertSummary := func(id string, parent *store.RecordHierarchyParent, count *int64, wantParent *store.RecordHierarchyParent, wantCount int64) {
 		t.Helper()
@@ -141,7 +141,7 @@ func TestRecordHierarchyReadVisibilityOnPostgres(t *testing.T) {
 		}
 		assertSummary(item.ID, item.Parent, item.ChildCount, nil, 1)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, root.ID, root.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, root.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, root.ID), true)
 	must(t, err)
 	item, err := repo.Record(ctx, admin, project.ID, child.ID)
 	must(t, err)

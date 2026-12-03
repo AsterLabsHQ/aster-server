@@ -41,8 +41,8 @@ func (s service) recordBatchLifecycle(ctx kratoshttp.Context, actor store.Princi
 	}
 	ids := make(map[string]struct{}, len(input.Items))
 	for _, item := range input.Items {
-		if _, duplicate := ids[item.ID]; duplicate || !validIdentifier(item.ID) || item.Revision < 1 {
-			return writeError(ctx, http.StatusBadRequest, "invalid_record_batch_lifecycle", "supply distinct work item identifiers with positive revisions")
+		if _, duplicate := ids[item.ID]; duplicate || !validIdentifier(item.ID) || !item.Revision.Valid() {
+			return writeError(ctx, http.StatusBadRequest, "invalid_record_batch_lifecycle", "supply distinct work item identifiers with current work item revisions")
 		}
 		ids[item.ID] = struct{}{}
 	}

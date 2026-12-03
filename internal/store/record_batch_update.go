@@ -19,7 +19,7 @@ const (
 
 type RecordBatchUpdateInput struct {
 	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
-	Items                  []RecordBatchUpdateItem    `json:"items"`
+	Items                  []WorkItemBatchItem        `json:"items"`
 	Values                 map[string]json.RawMessage `json:"values,omitempty"`
 	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
 	Schedule               *Schedule                  `json:"schedule,omitempty"`
@@ -27,9 +27,14 @@ type RecordBatchUpdateInput struct {
 	IdempotencyKey         string                     `json:"-"`
 }
 
-type RecordBatchUpdateItem struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision"`
+type WorkItemBatchItem struct {
+	ID       string           `json:"id"`
+	Revision WorkItemRevision `json:"revision,omitempty"`
+}
+
+type WorkItemBatchResult struct {
+	ConfigRevision int64               `json:"configRevision"`
+	Items          []WorkItemBatchItem `json:"items"`
 }
 
 type RecordBatchUpdatePreviewItem struct {
@@ -45,11 +50,6 @@ type RecordBatchUpdatePreview struct {
 	CanApply       bool                           `json:"canApply"`
 	Items          []RecordBatchUpdatePreviewItem `json:"items"`
 	PreviewHash    string                         `json:"previewHash,omitempty"`
-}
-
-type RecordBatchUpdateResult struct {
-	ConfigRevision int64                   `json:"configRevision"`
-	Items          []RecordBatchUpdateItem `json:"items"`
 }
 
 type recordBatchUpdatePlan struct {
@@ -84,22 +84,21 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 		}
 	}
 	items := slices.Clone(input.Items)
-	slices.SortFunc(items, func(a, b RecordBatchUpdateItem) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(items, func(a, b WorkItemBatchItem) int { return strings.Compare(a.ID, b.ID) })
 	for i, item := range items {
-		if item.Revision < 1 || !configIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
-			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "工作项标识须有效且不重复，修订号须为正数")
+		if !item.Revision.Valid() || !configIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
+			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "工作项标识须有效且不重复，须提供有效的工作项修订号")
 		}
 	}
 	if len(input.Values) == 0 {
 		input.Values = nil
 	}
-	update, err := normalizeRecordUpdate(actor, UpdateRecordInput{
+	update, err := normalizeRecordUpdateInput(actor, UpdateRecordInput{
 		ExpectedConfigRevision: &input.ExpectedConfigRevision,
-		Revision:               items[0].Revision,
 		Values:                 input.Values,
 		AssigneeIDs:            input.AssigneeIDs,
 		Schedule:               input.Schedule,
-	})
+	}, true)
 	if err != nil {
 		return recordBatchUpdatePlan{}, err
 	}
@@ -108,7 +107,7 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 	payload, err := json.Marshal(struct {
 		TenantID, ProjectID, MemberID, InstallationID string
 		ConfigRevision                                int64
-		Items                                         []RecordBatchUpdateItem
+		Items                                         []WorkItemBatchItem
 		Values                                        map[string]json.RawMessage
 		AssigneeIDs                                   []string
 		Schedule                                      *Schedule
@@ -120,7 +119,7 @@ func prepareRecordBatchUpdate(actor Principal, projectID string, input RecordBat
 	}
 	entries := make([]recordBatchUpdateEntry, 0, len(items))
 	for _, item := range items {
-		update.Revision = item.Revision
+		update.workItemRevision = item.Revision
 		entries = append(entries, recordBatchUpdateEntry{id: item.ID, update: update})
 	}
 	return recordBatchUpdatePlan{items: entries, configRevision: input.ExpectedConfigRevision,
@@ -144,6 +143,11 @@ func (s *Store) previewRecordBatchUpdate(ctx context.Context, actor Principal, p
 	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
 	if err != nil {
 		return RecordBatchUpdatePreview{}, err
+	}
+	if actor.IsApplication() {
+		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, false); err != nil {
+			return RecordBatchUpdatePreview{}, err
+		}
 	}
 	if revision != plan.configRevision {
 		return RecordBatchUpdatePreview{}, staleRecordBatchConfig()
@@ -177,29 +181,35 @@ func (s *Store) previewRecordBatchUpdate(ctx context.Context, actor Principal, p
 	return preview, tx.Commit()
 }
 
-func (s *Store) ApplyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (RecordBatchUpdateResult, error) {
+func (s *Store) ApplyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, input RecordBatchUpdateInput) (WorkItemBatchResult, error) {
 	plan, err := prepareRecordBatchUpdate(actor, projectID, input)
 	if err != nil {
-		return RecordBatchUpdateResult{}, err
+		return WorkItemBatchResult{}, err
 	}
 	return s.applyRecordBatchUpdate(ctx, actor, projectID, plan, input.PreviewHash, input.IdempotencyKey)
 }
 
-func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, plan recordBatchUpdatePlan, previewHash, idempotencyKey string) (RecordBatchUpdateResult, error) {
+func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, projectID string, plan recordBatchUpdatePlan, previewHash, idempotencyKey string) (WorkItemBatchResult, error) {
 	if previewHash != hex.EncodeToString(plan.digest[:]) {
-		return RecordBatchUpdateResult{}, conflict("invalid_record_batch_preview", "批量修改内容或修订号已变化，请重新预检")
+		return WorkItemBatchResult{}, conflict("invalid_record_batch_preview", "批量修改内容或修订号已变化，请重新预检")
 	}
 	if idempotencyKey != "" && !configIdentifier.MatchString(idempotencyKey) {
-		return RecordBatchUpdateResult{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
+		return WorkItemBatchResult{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
-	var result RecordBatchUpdateResult
-	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
+	var result WorkItemBatchResult
+	guardTenant := plan.operation == recordBatchTransitionOperation && !actor.IsApplication()
+	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, revision int64) error {
+		if actor.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeWorkItemsRead, true); err != nil {
+				return err
+			}
+		}
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
 		if idempotencyKey != "" {
-			replayed, err := access.replayRecordBatchUpdate(ctx, plan.operation, idempotencyKey, plan.digest, &result)
+			replayed, err := access.replayWorkItemBatch(ctx, plan.operation, idempotencyKey, plan.digest, &result)
 			if err != nil || replayed {
 				return err
 			}
@@ -217,25 +227,34 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 				return err
 			}
 		}
-		result = RecordBatchUpdateResult{ConfigRevision: revision, Items: make([]RecordBatchUpdateItem, 0, len(plan.items))}
+		ids := make([]string, 0, len(plan.items))
+		var usedArchiveTopology bool
 		for _, row := range plan.items {
-			record, err := updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
+			updated, err := updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
 			if err != nil {
 				return err
 			}
-			result.Items = append(result.Items, RecordBatchUpdateItem{ID: row.id, Revision: record.Revision})
+			usedArchiveTopology = usedArchiveTopology || updated.ArchivedAt != nil
+			ids = append(ids, row.id)
 		}
-		// A later row can change the audience of an earlier, related row.
-		if err := access.requireRecordBatchUpdateVisibility(ctx, plan.operation, result.Items); err != nil {
+		// A later row can change the audience or contents of an earlier row.
+		lifecycle := recordLifecycleActive
+		if plan.operation == recordBatchTransitionOperation {
+			lifecycle = recordLifecycleNotDeleted
+		}
+		items, err := access.workItemBatchRevisions(ctx, ids, lifecycle)
+		if err != nil {
 			return err
 		}
+		result = WorkItemBatchResult{ConfigRevision: revision, Items: items}
 		if idempotencyKey != "" {
-			return access.storeRecordBatchUpdateReceipt(ctx, plan.operation, idempotencyKey, plan.digest, result)
+			return access.storeRecordBatchUpdateReceipt(ctx, plan.operation, idempotencyKey, plan.digest,
+				recordBatchUpdateReceipt{WorkItemBatchResult: result, UsedArchiveTopology: usedArchiveTopology})
 		}
 		return nil
 	})
 	if err != nil {
-		return RecordBatchUpdateResult{}, err
+		return WorkItemBatchResult{}, err
 	}
 	return result, nil
 }
@@ -244,44 +263,7 @@ func staleRecordBatchConfig() error {
 	return conflict("stale_config_revision", "项目配置已更新，请刷新后重新预检")
 }
 
-func (access recordAccess) requireRecordBatchUpdateVisibility(ctx context.Context, operation string, items []RecordBatchUpdateItem) error {
-	// A successful transition may archive its work item. Its receipt remains
-	// available to callers who can currently see that work item, even when archived.
-	activeOnly := operation != recordBatchTransitionOperation
-	for _, item := range items {
-		if err := access.requireRecordVisibility(ctx, item.ID, activeOnly); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (access recordAccess) replayRecordBatchUpdate(ctx context.Context, operation, key string, digest [sha256.Size]byte, result *RecordBatchUpdateResult) (bool, error) {
-	actor := access.actor
-	var hash, payload []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_keys
-		WHERE tenant_id = $1 AND project_id = $2 AND operation = $6 AND key = $3
-		AND member_id IS NOT DISTINCT FROM NULLIF($4, '') AND installation_id IS NOT DISTINCT FROM NULLIF($5, '')`,
-		actor.TenantID, access.projectID, key, actor.MemberID, actor.InstallationID, operation).Scan(&hash, &payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if err := json.Unmarshal(payload, result); err != nil {
-		return false, err
-	}
-	if err := access.requireRecordBatchUpdateVisibility(ctx, operation, result.Items); err != nil {
-		return false, err
-	}
-	if !bytes.Equal(hash, digest[:]) {
-		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
-	}
-	return true, nil
-}
-
-func (access recordAccess) storeRecordBatchUpdateReceipt(ctx context.Context, operation, key string, digest [sha256.Size]byte, result RecordBatchUpdateResult) error {
+func (access recordAccess) storeRecordBatchUpdateReceipt(ctx context.Context, operation, key string, digest [sha256.Size]byte, result any) error {
 	actor := access.actor
 	payload, err := json.Marshal(result)
 	if err != nil {
@@ -355,4 +337,70 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 		return recordAudienceForbidden()
 	}
 	return err
+}
+
+func (access recordAccess) loadRecordBatchUpdateReceipt(ctx context.Context, operation, key string) ([]byte, []byte, error) {
+	actor := access.actor
+	var hash, payload []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_keys
+		WHERE tenant_id = $1 AND project_id = $2 AND operation = $6 AND key = $3
+		AND member_id IS NOT DISTINCT FROM NULLIF($4, '') AND installation_id IS NOT DISTINCT FROM NULLIF($5, '')`,
+		actor.TenantID, access.projectID, key, actor.MemberID, actor.InstallationID, operation).Scan(&hash, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	return hash, payload, err
+}
+
+type recordBatchUpdateReceipt struct {
+	WorkItemBatchResult
+	UsedArchiveTopology bool `json:"usedArchiveTopology,omitempty"`
+}
+
+func (access recordAccess) replayWorkItemBatch(ctx context.Context, operation, key string, digest [sha256.Size]byte,
+	result *WorkItemBatchResult,
+) (bool, error) {
+	hash, payload, err := access.loadRecordBatchUpdateReceipt(ctx, operation, key)
+	if err != nil || payload == nil {
+		return false, err
+	}
+	var receipt recordBatchUpdateReceipt
+	if err := json.Unmarshal(payload, &receipt); err != nil {
+		return false, err
+	}
+	*result = receipt.WorkItemBatchResult
+	// The transition already ran. Recheck the current row and action policy
+	// without asking whether the already-applied transition can run again.
+	for _, item := range result.Items {
+		if err := access.requireRecordVisibility(ctx, item.ID, operation != recordBatchTransitionOperation); err != nil {
+			return false, err
+		}
+		record, err := findRecordIncludingArchived(ctx, access.tx, access.actor.TenantID, access.projectID, item.ID)
+		if err != nil {
+			return false, err
+		}
+		action, err := access.loadRecordActionAccess(ctx, record.ID)
+		if err != nil {
+			return false, err
+		}
+		if err := action.require(ctx, access, record, action.policy.BatchUpdate, access.writing); err != nil {
+			return false, err
+		}
+		rule := action.policy.Update
+		if operation == recordBatchTransitionOperation {
+			rule = action.policy.Transition
+		}
+		if err := action.require(ctx, access, record, rule, access.writing); err != nil {
+			return false, err
+		}
+	}
+	if receipt.UsedArchiveTopology {
+		if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+			return false, err
+		}
+	}
+	if !bytes.Equal(hash, digest[:]) {
+		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
+	}
+	return true, nil
 }

@@ -18,7 +18,7 @@ type RecordWorkflowMigrationInput struct {
 
 type RecordWorkflowMigrationRecordInput struct {
 	RecordID         string                               `json:"recordId"`
-	ExpectedRevision int64                                `json:"expectedRevision"`
+	ExpectedRevision WorkItemRevision                     `json:"expectedRevision,omitempty"`
 	TargetWorkflowID string                               `json:"targetWorkflowId,omitempty"`
 	TargetStatusID   string                               `json:"targetStatusId,omitempty"`
 	NodeMappings     []RecordWorkflowMigrationNodeMapping `json:"nodeMappings,omitempty"`
@@ -46,11 +46,11 @@ type RecordWorkflowMigrationRoleChange struct {
 }
 
 type RecordWorkflowMigrationItem struct {
-	RecordID         string `json:"recordId"`
-	Title            string `json:"title"`
-	RecordRevision   int64  `json:"recordRevision"`
-	SourceWorkflowID string `json:"sourceWorkflowId,omitempty"`
-	TargetWorkflowID string `json:"targetWorkflowId,omitempty"`
+	RecordID         string           `json:"recordId"`
+	Title            string           `json:"title"`
+	RecordRevision   WorkItemRevision `json:"recordRevision,omitempty"`
+	SourceWorkflowID string           `json:"sourceWorkflowId,omitempty"`
+	TargetWorkflowID string           `json:"targetWorkflowId,omitempty"`
 	// SourceConfigRevision is the project configuration revision whose flow the item runs on.
 	SourceConfigRevision int64                               `json:"sourceConfigRevision,omitempty"`
 	SourceStatusID       string                              `json:"sourceStatusId"`
@@ -115,7 +115,7 @@ func (s *Store) PreviewRecordWorkflowMigration(ctx context.Context, actor Princi
 }
 
 func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principal, projectID string, input RecordWorkflowMigrationInput, previewHash string) (RecordWorkflowMigrationResult, error) {
-	if err := validateRecordWorkflowMigrationInput(input); err != nil {
+	if err := validateRecordWorkflowMigrationInput(input, true); err != nil {
 		return RecordWorkflowMigrationResult{}, err
 	}
 	itemHashes, err := parseWorkflowMigrationPreviewHash(previewHash, len(input.Records))
@@ -149,7 +149,7 @@ func (s *Store) ApplyRecordWorkflowMigration(ctx context.Context, actor Principa
 }
 
 func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, input RecordWorkflowMigrationInput, write bool) (recordWorkflowMigrationScope, error) {
-	if err := validateRecordWorkflowMigrationInput(input); err != nil {
+	if err := validateRecordWorkflowMigrationInput(input, write); err != nil {
 		return recordWorkflowMigrationScope{}, err
 	}
 	revision, role, err := manageProjectConfiguration(ctx, tx, actor, projectID, write)
@@ -172,7 +172,7 @@ func prepareRecordWorkflowMigration(ctx context.Context, tx *sql.Tx, actor Princ
 		flows: indexBy(definition.Workflows, func(flow ProjectWorkflow) string { return flow.ID })}, nil
 }
 
-func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) error {
+func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput, requireRevisions bool) error {
 	if input.ExpectedConfigRevision < 1 {
 		return invalid("invalid_revision", "请提供当前项目配置修订号")
 	}
@@ -181,7 +181,8 @@ func validateRecordWorkflowMigrationInput(input RecordWorkflowMigrationInput) er
 	}
 	seen := make(map[string]bool, len(input.Records))
 	for _, item := range input.Records {
-		if !ValidWorkItemID(item.RecordID) || seen[item.RecordID] || item.ExpectedRevision < 1 ||
+		if !ValidWorkItemID(item.RecordID) || seen[item.RecordID] ||
+			((requireRevisions || item.ExpectedRevision != "") && !item.ExpectedRevision.Valid()) ||
 			(item.TargetWorkflowID != "" && !configIdentifier.MatchString(item.TargetWorkflowID)) ||
 			(item.TargetStatusID != "" && !configIdentifier.MatchString(item.TargetStatusID)) ||
 			len(item.NodeMappings) > 50 || len(item.CompleteNodeIDs) > 50 || len(item.RoleMappings) > 80 {
@@ -337,11 +338,15 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	if err != nil {
 		return entry, err
 	}
+	revision, err := scope.access.workItemRevision(ctx, before.ID, recordLifecycleActive)
+	if err != nil {
+		return entry, err
+	}
 	entry.before, entry.after = before, before
-	entry.item.Title, entry.item.RecordRevision = before.Title, before.Revision
+	entry.item.Title, entry.item.RecordRevision = before.Title, revision
 	entry.item.SourceWorkflowID = before.WorkflowID
 	entry.item.SourceStatusID = before.Status
-	if input.ExpectedRevision != before.Revision {
+	if input.ExpectedRevision != revision {
 		entry.issue("stale_revision", "工作项已更新，请刷新列表后重新预览")
 		return entry, nil
 	}
@@ -611,6 +616,20 @@ func (scope recordWorkflowMigrationScope) apply(ctx context.Context, entries []r
 	}
 	if err := scope.access.projectRecords(ctx, result.Items); err != nil {
 		return RecordWorkflowMigrationResult{}, err
+	}
+	ids := make([]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		ids = append(ids, item.ID)
+	}
+	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	if err != nil {
+		return RecordWorkflowMigrationResult{}, err
+	}
+	for i := range result.Items {
+		result.Items[i].WorkItemRevision = revisions[result.Items[i].ID]
+		if result.Items[i].WorkItemRevision == "" {
+			return RecordWorkflowMigrationResult{}, invisibleRecord()
+		}
 	}
 	return result, nil
 }

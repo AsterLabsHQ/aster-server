@@ -65,7 +65,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = update(admin, root.ID, &toLocked)
 	must(t, err)
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, locked.ID, locked.Revision), http.StatusConflict, "record_delete_blocked")
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, locked.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, locked.ID)), http.StatusConflict, "record_delete_blocked")
 	_, err = update(editor, root.ID, &empty)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = update(editor, root.ID, nil)
@@ -83,10 +83,10 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	}}
 	_, err = update(admin, root.ID, &toNested)
 	must(t, err)
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, nested.Revision), http.StatusConflict, "record_delete_blocked")
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, nested.ID)), http.StatusConflict, "record_delete_blocked")
 	_, err = update(admin, root.ID, &empty)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, nested.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, nested.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, nested.ID)))
 	plan := getPlan(admin, root.ID)
 	_, err = repo.UpdateRecordPlanActivityDependencies(ctx, admin, project.ID, root.ID, store.UpdateRecordPlanActivityDependenciesInput{
 		TargetID: buildID, Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, buildID),
@@ -108,7 +108,7 @@ func TestRecordPlanDateRuleAccessAndRestoreOnPostgres(t *testing.T) {
 	}}
 	saved, err := update(admin, hiddenRoot.ID, &privateRule)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, hidden.ID, hidden.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, hidden.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, hidden.ID), true)
 	must(t, err)
 	projected := getPlan(editor, hiddenRoot.ID)
 	if projected.Truncated || len(projected.DateRules) != 0 || projected.DateRulesOverridden || projected.Settings.FullRevision != nil {

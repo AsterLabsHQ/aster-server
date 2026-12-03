@@ -60,8 +60,12 @@ func newSearchAcceptanceProject(t *testing.T, repo *store.Store, admin store.Pri
 
 func searchFixtureTimes(t *testing.T, db *sql.DB, actor store.Principal, projectID, recordID string, createdAt, updatedAt time.Time) {
 	t.Helper()
-	_, err := db.ExecContext(t.Context(), `UPDATE records SET created_at=$4,updated_at=$5
-		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, actor.TenantID, projectID, recordID, createdAt, updatedAt)
+	_, err := db.ExecContext(t.Context(), `WITH item AS (
+		UPDATE records SET created_at=$4,updated_at=$5,record_header_changed_at=$5
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) RETURNING tenant_id,project_id,id
+	)
+	UPDATE record_field_clocks clock SET changed_at=$4 FROM item
+	WHERE (clock.tenant_id,clock.project_id,clock.record_id)=(item.tenant_id,item.project_id,item.id)`, actor.TenantID, projectID, recordID, createdAt, updatedAt)
 	must(t, err)
 }
 
@@ -247,7 +251,7 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	publicAudience := create(store.CreateRecordInput{TypeID: "audience-only", Title: "规则公开可见项目"})
 	other := searchFixtureRecord(t, repo, admin, otherProject.ID, store.CreateRecordInput{TypeID: "bug", Title: public.Title})
 	archived := create(store.CreateRecordInput{TypeID: "bug", Title: "归档搜索只对成员可用"})
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	for _, record := range []store.Record{public, audience} {
 		_, err := repo.CreateRecordComment(ctx, admin, project.ID, record.ID, store.CreateRecordCommentInput{
@@ -310,7 +314,28 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 		return actor
 	}
 	app := token(scopes)
+	mixed := app
+	mixed.MemberID = reader.MemberID
+	missingAppID := app
+	missingAppID.AppID = ""
+	for _, actor := range []store.Principal{mixed, missingAppID} {
+		_, err = repo.GlobalSearch(ctx, actor, store.GlobalSearchInput{Query: public.Title})
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+		_, err = repo.SuggestSearch(ctx, actor, public.Title)
+		requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+	}
+	missingMember := store.Principal{TenantID: reader.TenantID}
+	_, err = repo.GlobalSearch(ctx, missingMember, store.GlobalSearchInput{Query: public.Title})
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+	_, err = repo.SuggestSearch(ctx, missingMember, "")
+	requireDomainError(t, err, http.StatusForbidden, "tenant_membership_required")
+
 	assertSearchItemIDs(t, query(app, public.Title), 1, public.ID)
+	suggested, err := repo.SuggestSearch(ctx, app, public.Title)
+	must(t, err)
+	if group := searchWorkItemGroup(t, suggested); len(group.Items) != 1 || group.Items[0].ID != public.ID {
+		t.Fatalf("unexpected application suggestion before project revocation: %+v", group)
+	}
 	assertSearchItemIDs(t, query(app, "共用证据", "description"), 1, public.ID)
 	assertSearchItemIDs(t, query(app, "评论检索标记", "comment"), 0)
 	assertSearchItemIDs(t, query(app, audience.Title), 0)
@@ -328,6 +353,16 @@ func TestGlobalSearchAppliesCurrentRecordAndFragmentPermissionsOnPostgres(t *tes
 	assertSearchItemIDs(t, query(reader, public.Title), 1, other.ID)
 	must(t, repo.RemoveApplicationProjectGrant(ctx, admin, installation.Installation.ID, project.ID))
 	assertSearchItemIDs(t, query(app, public.Title), 0)
+	suggested, err = repo.SuggestSearch(ctx, app, public.Title)
+	must(t, err)
+	if group := searchWorkItemGroup(t, suggested); len(group.Items) != 0 {
+		t.Fatalf("revoked project grant still contributes suggestions: %+v", group)
+	}
+	must(t, repo.UninstallApplication(ctx, admin, installation.Installation.ID))
+	_, err = repo.GlobalSearch(ctx, app, store.GlobalSearchInput{Query: public.Title})
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+	_, err = repo.SuggestSearch(ctx, app, "")
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 }
 
 func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
@@ -360,9 +395,9 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 		Revision: completed.Revision, Status: &closed,
 	})
 	must(t, err)
-	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	archived, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
-	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, deleted.Revision))
+	must(t, repo.DeleteRecord(ctx, admin, project.ID, deleted.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, deleted.ID)))
 
 	base := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
 	for index, item := range []store.Record{first, otherCreator, otherType, completed, archived, deleted} {

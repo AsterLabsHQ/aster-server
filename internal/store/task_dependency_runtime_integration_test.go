@@ -130,7 +130,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: adopted.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{
-			{RecordID: migrationDependent.ID, ExpectedRevision: migrationDependent.Revision, TargetStatusID: "closed"},
+			{RecordID: migrationDependent.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationDependent.ID), TargetStatusID: "closed"},
 		},
 	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
@@ -141,10 +141,10 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("workflow migration allowed early completion: %+v", preview)
 	}
 	input.Records = []store.RecordWorkflowMigrationRecordInput{
-		{RecordID: migrationSuccessor.ID, ExpectedRevision: migrationSuccessor.Revision, TargetStatusID: "closed"},
+		{RecordID: migrationSuccessor.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationSuccessor.ID), TargetStatusID: "closed"},
 		input.Records[0],
-		{RecordID: migrationPredecessor.ID, ExpectedRevision: migrationPredecessor.Revision, TargetStatusID: "closed"},
-		{RecordID: independentMigration.ID, ExpectedRevision: independentMigration.Revision, TargetStatusID: "closed"},
+		{RecordID: migrationPredecessor.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, migrationPredecessor.ID), TargetStatusID: "closed"},
+		{RecordID: independentMigration.ID, ExpectedRevision: currentWorkItemRevision(t, repo, actor, project.ID, independentMigration.ID), TargetStatusID: "closed"},
 	}
 	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
 	must(t, err)
@@ -152,8 +152,8 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("migration failed to use predecessor's planned completion: %+v", preview)
 	}
 	editedTitle := "前置任务在预览后更新"
-	editedPredecessor, err := repo.UpdateRecord(ctx, actor, project.ID, migrationPredecessor.ID, store.UpdateRecordInput{
-		Revision: migrationPredecessor.Revision, Title: &editedTitle,
+	editedPredecessor, err := repo.UpdateWorkItem(ctx, actor, project.ID, migrationPredecessor.ID, store.UpdateWorkItemInput{
+		Revision: input.Records[2].ExpectedRevision, UpdateRecordInput: store.UpdateRecordInput{Title: &editedTitle},
 	})
 	must(t, err)
 	partial, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)
@@ -168,7 +168,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		}
 	}
 	input.Records = input.Records[:3]
-	input.Records[2].ExpectedRevision = editedPredecessor.Revision
+	input.Records[2].ExpectedRevision = editedPredecessor.WorkItemRevision
 	preview, err = repo.PreviewRecordWorkflowMigration(ctx, actor, project.ID, input)
 	must(t, err)
 	migrated, err := repo.ApplyRecordWorkflowMigration(ctx, actor, project.ID, input, preview.PreviewHash)

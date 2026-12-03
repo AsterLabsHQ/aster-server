@@ -82,8 +82,8 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 			Revision: element.Revision, RoleAssignments: map[string][]string{"owner": {admin.MemberID}},
 		})
 		must(t, err)
-		elementFlow := confirm(t, element.ID, "decide", "nogo")
-		_, err = repo.SetRecordArchived(ctx, admin, project.ID, element.ID, elementFlow.Revision, true)
+		confirm(t, element.ID, "decide", "nogo")
+		_, err = repo.SetRecordArchived(ctx, admin, project.ID, element.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, element.ID), true)
 		must(t, err)
 		before := requireNodeState(t, readFlow(t, record.ID), "review", "active")
 		if !before.CanSubmit || !before.SubmissionRevision.Valid() {
@@ -107,7 +107,7 @@ func TestElementConclusionEvidenceArchiveAndMigrationOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
-			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: completed.Revision,
+			Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID),
 				TargetWorkflowID: "requirement-review"}}}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)
 		must(t, err)

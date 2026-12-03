@@ -121,6 +121,17 @@ func (s *Store) readAutomationRule(ctx context.Context, actor Principal, project
 	return rule.AutomationRule, tx.Commit()
 }
 
+func authorizeAutomationRuleManagement(ctx context.Context, tx *sql.Tx, actor Principal, projectID string) (int64, error) {
+	if actor.IsApplication() {
+		return 0, applicationOperationForbidden()
+	}
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "automation_rule.manage")
+	if err != nil {
+		return 0, err
+	}
+	return requireConfigAdmin(ctx, scope.Transaction(), actor, scope.ProjectID(), true)
+}
+
 func (s *Store) PutAutomationRule(ctx context.Context, actor Principal, projectID, ruleID string, input AutomationRuleInput) (AutomationRule, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if !configIdentifier.MatchString(ruleID) || !configText(input.Name, 120) || !configIdentifier.MatchString(input.InstallationID) {
@@ -134,7 +145,7 @@ func (s *Store) PutAutomationRule(ctx context.Context, actor Principal, projectI
 		return AutomationRule{}, err
 	}
 	defer tx.Rollback()
-	configRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	configRevision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
 	if err != nil {
 		return AutomationRule{}, err
 	}
@@ -332,7 +343,7 @@ func (s *Store) PauseAutomationRule(ctx context.Context, actor Principal, projec
 		return AutomationRule{}, err
 	}
 	defer tx.Rollback()
-	configRevision, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	configRevision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
 	if err != nil {
 		return AutomationRule{}, err
 	}

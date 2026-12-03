@@ -38,7 +38,6 @@ func newCrossSpaceStatusWrite(tx *sql.Tx, job crossSpaceSyncJob, edge CrossSpace
 }
 
 func crossSpaceStatusSystemActor(actor Principal, tenantID string) bool {
-	actor.automationCause = automationCause{}
 	return actor == (Principal{TenantID: tenantID})
 }
 
@@ -53,9 +52,9 @@ func (write crossSpaceStatusWrite) apply(ctx context.Context, access recordAcces
 	return err
 }
 
-func (write crossSpaceStatusWrite) matches(access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
+func (write crossSpaceStatusWrite) matches(ctx context.Context, access recordAccess, configRevision int64, recordID string, input recordUpdate, dryRun bool) bool {
 	return write.tx != nil && write.tx == access.tx && write.job.ID != "" && write.job.TenantID != "" &&
-		crossSpaceStatusSystemActor(access.actor, write.job.TenantID) && access.actor.automationCause == write.cause &&
+		crossSpaceStatusSystemActor(access.actor, write.job.TenantID) && automationCauseFrom(ctx, access.tx, access.actor.TenantID) == write.cause &&
 		access.writing && !access.admin && !access.projectEditor &&
 		write.job.TargetProjectID == access.projectID && write.job.TargetRecordID == recordID &&
 		configRevision == write.configRevision && input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision == write.configRevision &&
@@ -90,10 +89,10 @@ type crossSpaceStatusAudit struct {
 func (audit crossSpaceStatusAudit) syncJobID() string { return audit.jobID }
 
 func (audit crossSpaceStatusAudit) matches(tx *sql.Tx, actor Principal, projectID, eventType string, resource eventResource,
-	data any, changes []RecordHistoryChange,
+	data any, changes []RecordHistoryChange, cause automationCause,
 ) bool {
 	if tx == nil || audit.tx != tx || audit.jobID == "" || audit.tenantID == "" || !crossSpaceStatusSystemActor(actor, audit.tenantID) ||
-		actor.automationCause != audit.cause || audit.projectID != projectID || resource != audit.record || resource.Type != "work_item" || resource.ID == "" ||
+		cause != audit.cause || audit.projectID != projectID || resource != audit.record || resource.Type != "work_item" || resource.ID == "" ||
 		resource.Revision < 1 || len(changes) != 0 {
 		return false
 	}

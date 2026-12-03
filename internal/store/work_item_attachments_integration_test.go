@@ -288,11 +288,11 @@ func exerciseAttachmentAccess(t *testing.T, db *sql.DB, repo *store.Store, admin
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID, side.ID)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
-	item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, true)
+	item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, public.ID)
 	assertAttachmentTestMissing(t, repo, reviewer, project.ID, item.ID, internal.ID)
-	item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
+	item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, internal, internalBody)
@@ -429,9 +429,9 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				prefilled, err = repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: typeID, Title: "归档前已填写审核附件",
 					Values: map[string]json.RawMessage{fieldID: attachmentFieldValue(t, retainedAttachment.ID)}}, "")
 				must(t, err)
-				prefilled, err = repo.SetRecordArchived(ctx, admin, project.ID, prefilled.ID, prefilled.Revision, true)
+				prefilled, err = repo.SetRecordArchived(ctx, admin, project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), true)
 				must(t, err)
-				item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, true)
+				item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 				must(t, err)
 			}
 			if tc.node {
@@ -463,9 +463,9 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				}
 				adopted, err := publishDefinitionFixtureToProject(ctx, repo, admin, project.ID, preview.ProjectRevision, candidate.Revision)
 				must(t, err)
-				_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
+				_, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 				requireDomainError(t, err, http.StatusConflict, blockedCode)
-				prefilled, err = repo.SetRecordArchived(ctx, admin, project.ID, prefilled.ID, prefilled.Revision, false)
+				prefilled, err = repo.SetRecordArchived(ctx, admin, project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), false)
 				must(t, err)
 				assertAttachmentTestMissing(t, repo, admin, project.ID, prefilled.ID, retainedAttachment.ID)
 				next := done
@@ -480,7 +480,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 				}
 
 				restoreAttachmentBinding(adopted.Revision)
-				item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, item.Revision, false)
+				item, err = repo.SetRecordArchived(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 				must(t, err)
 			} else {
 				if !slices.ContainsFunc(preview.Issues, func(issue store.ConfigurationIssue) bool { return issue.Code == blockedCode }) {
@@ -494,10 +494,10 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					t.Fatalf("blocked adoption replaced the project revision: %+v", current)
 				}
 				if tc.deleted {
-					must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, item.Revision))
+					must(t, repo.DeleteRecord(ctx, admin, project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID)))
 					bin, err := repo.RecordRecycleBin(ctx, admin, project.ID, store.RecordPageQuery{})
 					must(t, err)
-					if len(bin.Items) != 1 || bin.Items[0].ID != item.ID || bin.Items[0].Revision != item.Revision+1 || bin.Items[0].ArchivedAt != nil {
+					if len(bin.Items) != 1 || bin.Items[0].ID != item.ID || !bin.Items[0].Revision.Valid() || bin.Items[0].ArchivedAt != nil {
 						t.Fatalf("delete did not create the expected non-archived tombstone: %+v", bin.Items)
 					}
 					deleted := bin.Items[0]
@@ -520,7 +520,7 @@ func exercisePinnedAttachmentCompatibility(t *testing.T, repo *store.Store, admi
 					must(t, err)
 					item, err = repo.Record(ctx, admin, project.ID, item.ID)
 					must(t, err)
-					if recovered.Revision != deleted.Revision+1 || item.Revision != recovered.Revision || item.ArchivedAt != nil {
+					if recovered.Revision == deleted.Revision || item.WorkItemRevision != recovered.Revision || item.ArchivedAt != nil {
 						t.Fatalf("compatible recovery did not reactivate the original revision lineage: %+v, %+v", recovered, item)
 					}
 					history, err := repo.RecordHistory(ctx, admin, project.ID, item.ID, store.RecordPageQuery{})

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 )
@@ -14,21 +15,24 @@ func TestCrossSpaceNodeCompletionReceiptUsesTheCheckedAttemptAndSuccessors(t *te
 		tx: tx, job: job, node: recordNodeAttemptRef{NodeID: "build", Attempt: 3},
 		workflowID: before.WorkflowID, recordRevision: before.Revision, cause: automationCause{ProjectID: "source", RunID: "r1"},
 	}
-	actor := Principal{TenantID: job.TenantID, automationCause: command.cause}
+	actor := Principal{TenantID: job.TenantID}
+	ctx := withAutomationCause(context.Background(), tx, actor.TenantID, command.cause)
 	access := recordAccess{tx: tx, actor: actor, projectID: job.TargetProjectID, writing: true}
-	if !command.matches(access) {
+	if !command.matches(ctx, access) {
 		t.Fatal("the command did not match its transaction, actor, and target")
 	}
 	otherTx := access
 	otherTx.tx = &sql.Tx{}
 	otherRole := access
 	otherRole.admin = true
-	otherCause := access
-	otherCause.actor.automationCause.RunID = "other"
-	for _, other := range []recordAccess{otherTx, otherRole, otherCause} {
-		if command.matches(other) {
+	for _, other := range []recordAccess{otherTx, otherRole} {
+		if command.matches(ctx, other) {
 			t.Fatal("the command carried into another context")
 		}
+	}
+	foreign := withAutomationCause(ctx, tx, actor.TenantID, automationCause{ProjectID: "source", RunID: "other"})
+	if command.matches(foreign, access) {
+		t.Fatal("the command accepted a different cause")
 	}
 	after := before
 	after.Status, after.Revision = "closed", 6
@@ -43,27 +47,26 @@ func TestCrossSpaceNodeCompletionReceiptUsesTheCheckedAttemptAndSuccessors(t *te
 		t.Fatal(err)
 	}
 	exact := map[string]any{"nodeId": "build", "workflowId": "flow", "attempt": 3, "selectedSuccessorIds": []string{"publish"}}
-	if !receipt.matches(tx, actor, "project", "work_item.node_completed", receipt.record, exact, nil) {
+	if !receipt.matches(tx, actor, "project", "work_item.node_completed", receipt.record, exact, nil, command.cause) {
 		t.Fatal("the actual completion did not match")
 	}
 	exact["selectedSuccessorIds"] = []string{"ignored"}
-	if receipt.matches(tx, actor, "project", "work_item.node_completed", receipt.record, exact, nil) {
+	if receipt.matches(tx, actor, "project", "work_item.node_completed", receipt.record, exact, nil, command.cause) {
 		t.Fatal("the completion authorized a different successor")
 	}
 	activation := map[string]any{"nodeId": "publish", "workflowId": "flow", "attempt": 1}
-	activationActor := actor
-	activationActor.automationCause = state.Attempts[1].automationCause
-	if !receipt.matches(tx, activationActor, "project", "work_item.node_activated", receipt.record, activation, nil) ||
-		receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil) {
+	activationCause := state.Attempts[1].automationCause
+	if !receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil, activationCause) ||
+		receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil, command.cause) {
 		t.Fatal("the activation did not enforce its exact prerequisite cause")
 	}
 	activation["attempt"] = 2
-	if receipt.matches(tx, activationActor, "project", "work_item.node_activated", receipt.record, activation, nil) {
+	if receipt.matches(tx, actor, "project", "work_item.node_activated", receipt.record, activation, nil, activationCause) {
 		t.Fatal("the activation proof carried to another attempt")
 	}
 	status := map[string]any{"previousStatus": "open", "status": "closed"}
-	if !receipt.matches(tx, actor, "project", "work_item.status_changed", receipt.record, status, nil) ||
-		receipt.matches(tx, actor, "project", "work_item.updated", receipt.record, status, nil) {
+	if !receipt.matches(tx, actor, "project", "work_item.status_changed", receipt.record, status, nil, command.cause) ||
+		receipt.matches(tx, actor, "project", "work_item.updated", receipt.record, status, nil, command.cause) {
 		t.Fatal("the node receipt did not limit the aggregate status event")
 	}
 	state.Attempts[0].Attempt = 2
@@ -74,18 +77,19 @@ func TestCrossSpaceNodeCompletionReceiptUsesTheCheckedAttemptAndSuccessors(t *te
 
 func TestCompletedRecordCauseOnlyReachesItsScopedDeliverableRecheck(t *testing.T) {
 	tx := &sql.Tx{}
-	actor := Principal{TenantID: "tenant", automationCause: automationCause{ProjectID: "source", RunID: "origin"}}
-	cause := completedRecordCause{tx: tx, tenantID: "tenant", projectID: "project", recordID: "record", cause: actor.automationCause}
-	if !cause.matches(tx, actor, "project", []string{"record"}) {
+	actor := Principal{TenantID: "tenant"}
+	cause := completedRecordCause{tx: tx, tenantID: "tenant", projectID: "project", recordID: "record",
+		cause: automationCause{ProjectID: "source", RunID: "origin"}}
+	ctx := withAutomationCause(context.Background(), tx, actor.TenantID, cause.cause)
+	if !cause.matches(ctx, tx, actor, "project", []string{"record"}) {
 		t.Fatal("the exact persisted completion could not pass its cause")
 	}
-	other := actor
-	other.automationCause.RunID = "foreign"
-	if cause.matches(&sql.Tx{}, actor, "project", []string{"record"}) ||
-		cause.matches(tx, other, "project", []string{"record"}) ||
-		cause.matches(tx, actor, "other", []string{"record"}) ||
-		cause.matches(tx, actor, "project", []string{"different"}) ||
-		cause.matches(tx, actor, "project", []string{"record", "extra"}) {
+	foreign := withAutomationCause(ctx, tx, actor.TenantID, automationCause{ProjectID: "source", RunID: "foreign"})
+	if cause.matches(ctx, &sql.Tx{}, actor, "project", []string{"record"}) ||
+		cause.matches(foreign, tx, actor, "project", []string{"record"}) ||
+		cause.matches(ctx, tx, actor, "other", []string{"record"}) ||
+		cause.matches(ctx, tx, actor, "project", []string{"different"}) ||
+		cause.matches(ctx, tx, actor, "project", []string{"record", "extra"}) {
 		t.Fatal("a foreign deliverable recheck received a completion cause")
 	}
 }

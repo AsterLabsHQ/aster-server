@@ -109,7 +109,7 @@ func (s *Store) ActivateProjectAutomationTemplate(ctx context.Context, actor Pri
 		return AutomationRule{}, err
 	}
 	defer tx.Rollback()
-	revision, err := requireConfigAdmin(ctx, tx, actor, projectID, true)
+	revision, err := authorizeAutomationRuleManagement(ctx, tx, actor, projectID)
 	if err != nil {
 		return AutomationRule{}, err
 	}

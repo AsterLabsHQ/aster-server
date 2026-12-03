@@ -18,7 +18,10 @@ func TestCrossSpaceFieldAuditOnlyAttestsAppliedChangesAndRefills(t *testing.T) {
 		record: record, changed: []string{"mapped"}, changes: changes,
 	}
 	details := map[string]any{"titleChanged": false, "fieldIds": []string{"mapped"}}
-	if !audit.matches(tx, actor, "target", "work_item.updated", record, details, changes) {
+	if audit.matches(tx, actor, "target", "work_item.updated", record, details, changes, automationCause{ProjectID: "source", RunID: "other"}) {
+		t.Fatal("field sync accepted unrelated causal provenance")
+	}
+	if !audit.matches(tx, actor, "target", "work_item.updated", record, details, changes, automationCause{}) {
 		t.Fatal("receipt rejected the exact persisted field event")
 	}
 	for _, test := range []struct {
@@ -44,21 +47,21 @@ func TestCrossSpaceFieldAuditOnlyAttestsAppliedChangesAndRefills(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if audit.matches(test.tx, test.actor, test.projectID, test.eventType, test.record, test.details, test.changes) {
+			if audit.matches(test.tx, test.actor, test.projectID, test.eventType, test.record, test.details, test.changes, automationCause{}) {
 				t.Fatal("receipt attested a different event")
 			}
 		})
 	}
 	refill := recordNodeAssigneesChangedData("flow", "build", nil, []string{"owner"})
-	if audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil) {
+	if audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil, automationCause{}) {
 		t.Fatal("receipt attested a roster before it was persisted")
 	}
 	audit.refill = &crossSpaceAssigneeRefill{nodeID: "build", workflowID: "flow", revision: record.Revision, memberIDs: []string{"owner"}}
-	if !audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil) {
+	if !audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil, automationCause{}) {
 		t.Fatal("receipt rejected the exact persisted roster")
 	}
 	refill["memberIds"] = []string{"other"}
-	if audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil) {
+	if audit.matches(tx, actor, "target", recordNodeAssigneesChangedEvent, record, refill, nil, automationCause{}) {
 		t.Fatal("receipt attested an unapproved roster")
 	}
 }

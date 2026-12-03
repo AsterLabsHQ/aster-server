@@ -3,8 +3,9 @@ package store
 import "slices"
 
 func (q *globalSearchSQL) workItemRows() string {
-	const updatedAt = "COALESCE(r.updated_at,r.created_at)"
-	filters := q.dateFilter("r.created_at", updatedAt)
+	// The remaining timestamp contribution is evaluated once per visible item.
+	const headerTime = "GREATEST(r.created_at,r.record_header_changed_at)"
+	filters := q.dateFilter("r.created_at", "")
 	if len(q.input.TypeIDs) > 0 {
 		filters += " AND r.type_id=ANY(" + q.bind(q.input.TypeIDs) + "::text[])"
 	}
@@ -56,7 +57,7 @@ func (q *globalSearchSQL) workItemRows() string {
 	)
 	SELECT hit.object_kind,hit.object_id,r.project_id,hit.space_id,''::text,''::text,
 		r.title,r.type_id,r.status,COALESCE(matching_status.category,''),r.archived_at IS NOT NULL,
-		r.created_at,` + updatedAt + `,hit.fragment_kind,hit.fragment_id,hit.score,hit.direct,r.project_id
+		r.created_at,` + headerTime + `,hit.fragment_kind,hit.fragment_id,hit.score,hit.direct,r.project_id
 	FROM scoped_work_item_hits hit
 	JOIN records r ON (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
 		CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
@@ -73,4 +74,24 @@ func (q *globalSearchSQL) workItemRows() string {
 	) matching_status ON true
 	WHERE (hit.admin OR (visible_type.id IS NOT NULL AND ` + recordTypeVisibilitySQL("r", "visible_type", q.member) + `))` +
 		" AND (" + fragmentReadable + ")" + filters
+}
+
+// Search and recent items both reuse the current read policy for the field
+// coordinates of an already authorized work item. The query calls this after
+// deduplicating fragment matches; recent items already have a unique key.
+func (q *globalSearchSQL) workItemSearchTimestamp(item string) (expression, join string) {
+	expression = "GREATEST(" + item + ".updated_at, visible_field_time.changed_at)"
+	join = ` LEFT JOIN LATERAL (
+		SELECT max(clock.changed_at) AS changed_at
+		FROM (SELECT ` + q.tenant + `::text AS tenant_id, ` + item + `.project_id,
+			CASE WHEN ` + item + `.object_kind='work_item' THEN ` + item + `.object_id::uuid END AS id) coordinate
+		JOIN search_projects scope ON (scope.tenant_id,scope.id)=(coordinate.tenant_id,coordinate.project_id)
+		JOIN record_field_clocks clock ON (clock.tenant_id,clock.project_id,clock.record_id)=
+			(coordinate.tenant_id,coordinate.project_id,coordinate.id)
+		JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id,field.id)=
+			(clock.tenant_id,clock.project_id,` + item + `.type_id,clock.field_id)
+		WHERE clock.changed_at> ` + item + `.updated_at
+		AND ` + recordFieldReadableSQL("coordinate", "field", q.member, "scope.admin") + `
+	) visible_field_time ON true`
+	return expression, join
 }

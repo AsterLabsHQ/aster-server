@@ -108,9 +108,7 @@ func TestRecordReviewElementTrimAndRestoreOnPostgres(t *testing.T) {
 	}
 
 	requiredID := readBinding("required", "attached")
-	required, err := repo.Record(ctx, admin, project.ID, requiredID)
-	must(t, err)
-	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, requiredID, required.Revision),
+	requireDomainError(t, repo.DeleteRecord(ctx, admin, project.ID, requiredID, lifecycleFixtureRevision(t, repo, admin, project.ID, requiredID)),
 		http.StatusConflict, "record_delete_blocked")
 	requireDomainError(t, trim(other, requiredID), http.StatusForbidden, "record_lifecycle_topology_authority_required")
 	requireDomainError(t, trim(admin, readBinding("fixed", "attached")), http.StatusConflict, "review_element_not_trimmable")

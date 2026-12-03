@@ -324,6 +324,16 @@ func previewRecordActionPermissions(ctx context.Context, access recordAccess, re
 				return err
 			}
 		}
+		if decision.Allowed && (check.decision == &result.Archive || check.decision == &result.Restore) {
+			lifecycleAction := "archive"
+			if check.restore {
+				lifecycleAction = "restore"
+			}
+			decision, err = permissionPreviewDecision(access.requireRecordLifecycleTopology(ctx, record, lifecycleAction))
+			if err != nil {
+				return err
+			}
+		}
 		*check.decision = decision
 	}
 	result.BatchUpdate = result.Update
@@ -333,13 +343,19 @@ func previewRecordActionPermissions(ctx context.Context, access recordAccess, re
 			return err
 		}
 	}
-	if err := access.requireRecordRecyclePolicy(ctx, recordDeleteAction); err != nil {
+	if err := access.requireRecordRecycleRole(); err != nil {
 		result.Delete, err = permissionPreviewDecision(err)
 		if err != nil {
 			return err
 		}
 	} else {
 		result.Delete, err = permissionPreviewDecision(access.requireRecordRecycleAction(ctx, record, recordDeleteAction, false))
+		if err != nil {
+			return err
+		}
+	}
+	if result.Delete.Allowed {
+		result.Delete, err = permissionPreviewDecision(access.requireCompleteRecordLifecycleTopology(ctx))
 		if err != nil {
 			return err
 		}

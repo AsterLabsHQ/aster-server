@@ -62,10 +62,10 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	slices.SortFunc(records, func(a, b store.Record) int { return strings.Compare(a.ID, b.ID) })
 	private := create("private", "仅对参与人可见", nil, []string{editor.MemberID})
 	sensitive := create("sensitive", "字段权限", notes, nil)
-	rows := func(records ...store.Record) []store.RecordBatchUpdateItem {
-		result := make([]store.RecordBatchUpdateItem, 0, len(records))
+	rows := func(records ...store.Record) []store.WorkItemBatchItem {
+		result := make([]store.WorkItemBatchItem, 0, len(records))
 		for _, item := range records {
-			result = append(result, store.RecordBatchUpdateItem{ID: item.ID, Revision: item.Revision})
+			result = append(result, store.WorkItemBatchItem{ID: item.ID, Revision: currentWorkItemRevision(t, repo, editor, project.ID, item.ID)})
 		}
 		return result
 	}
@@ -133,7 +133,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	for i, item := range result.Items {
 		record, err := repo.Record(ctx, editor, project.ID, item.ID)
 		must(t, err)
-		if item.Revision != clear.Items[i].Revision+1 || record.Revision != item.Revision || record.Values["notes"] != nil ||
+		if item.Revision == clear.Items[i].Revision || record.WorkItemRevision != item.Revision || record.Values["notes"] != nil ||
 			len(record.AssigneeIDs) != 0 || record.Schedule != nil {
 			t.Fatalf("batch did not clear each selected value: %+v", record)
 		}

@@ -137,12 +137,12 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 	assertConclusion(voted, "active", "rework")
 	votedNode := requireNodeState(t, voted, "review", "active")
 
-	archived, err := repo.SetRecordArchived(ctx, admin, project.ID, privateID, privateFlow.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, privateID, lifecycleFixtureRevision(t, repo, admin, project.ID, privateID), true)
 	must(t, err)
 	if node := requireNodeState(t, flowFor(subject.ID), "review", "active"); !node.CanSubmit || node.SubmissionRevision != votedNode.SubmissionRevision {
 		t.Fatalf("archiving private evidence changed submission authority: %+v", node)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, privateID, archived.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, privateID, lifecycleFixtureRevision(t, repo, admin, project.ID, privateID), false)
 	must(t, err)
 	decide(privateID, "go")
 	ready := requireNodeState(t, flowFor(subject.ID), "review", "active")

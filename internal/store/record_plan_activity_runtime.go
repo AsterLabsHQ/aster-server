@@ -180,7 +180,7 @@ func wakePlanNodeStartsWithEvidence(ctx context.Context, tx *sql.Tx, actor Princ
 	}
 	for _, ownerID := range owners {
 		if evidence.internal {
-			command := nodeStartReconciliation{tx: tx, tenantID: actor.TenantID, projectID: projectID, recordID: ownerID, cause: actor.automationCause}
+			command := nodeStartReconciliation{tx: tx, tenantID: actor.TenantID, projectID: projectID, recordID: ownerID, cause: automationCauseFrom(ctx, tx, actor.TenantID)}
 			if err := command.reconcile(ctx); err != nil {
 				return nil, err
 			}

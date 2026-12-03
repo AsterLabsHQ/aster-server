@@ -149,3 +149,19 @@ func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID
 	}
 	return nil
 }
+
+func (access recordAccess) workItemBatchRevisions(ctx context.Context, ids []string, lifecycle recordRowLifecycle) ([]WorkItemBatchItem, error) {
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, lifecycle)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]WorkItemBatchItem, 0, len(ids))
+	for _, id := range ids {
+		revision, ok := revisions[id]
+		if !ok {
+			return nil, invisibleRecord()
+		}
+		items = append(items, WorkItemBatchItem{ID: id, Revision: revision})
+	}
+	return items, nil
+}

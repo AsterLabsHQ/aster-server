@@ -300,7 +300,7 @@ func TestPanoramaMetricActualTimeOnPostgres(t *testing.T) {
 	current, err := repo.Record(ctx, admin, first.ID, additional.ID)
 	must(t, err)
 	migration := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: config.Revision,
-		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.Revision, TargetWorkflowID: alternateFlow}}}
+		Records: []store.RecordWorkflowMigrationRecordInput{{RecordID: additional.ID, ExpectedRevision: current.WorkItemRevision, TargetWorkflowID: alternateFlow}}}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, first.ID, migration)
 	must(t, err)
 	_, err = repo.ApplyRecordWorkflowMigration(ctx, admin, first.ID, migration, preview.PreviewHash)

@@ -306,24 +306,27 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	}
 
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.SetRecordArchived(ctx, creator, project.ID, issue.ID, issue.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, creator, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, creator, project.ID, issue.ID), true)
 	assertForbidden(err)
 	assertUnchanged(before)
-	issue, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, issue.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, assignee, project.ID, issue.ID), true)
+	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	assertUnchanged(before)
+	issue, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.ID), true)
 	must(t, err)
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.SetRecordArchived(ctx, creator, project.ID, issue.ID, issue.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, creator, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, creator, project.ID, issue.ID), true)
 	assertForbidden(err)
-	_, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, issue.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, assignee, project.ID, issue.ID), false)
 	assertForbidden(err)
 	assertUnchanged(before)
-	issue, err = repo.SetRecordArchived(ctx, roleEditor, project.ID, issue.ID, issue.Revision, false)
+	issue, err = repo.SetRecordArchived(ctx, roleEditor, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, roleEditor, project.ID, issue.ID), false)
 	must(t, err)
 	if issue.ArchivedAt != nil {
 		t.Fatal("configured restore role did not restore the record")
 	}
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
-	_, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, issue.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, assignee, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, assignee, project.ID, issue.ID), false)
 	assertForbidden(err)
 	assertUnchanged(before)
 	batch, err := repo.ApplyTaskTemplate(ctx, admin, project.ID, issue.ID, "partially-guarded", store.ApplyTaskTemplateInput{})
@@ -331,7 +334,7 @@ func exerciseWorkItemActionPolicy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if len(batch.Items) != 2 || batch.Items[1].OwnerID != issue.ID || !slices.Equal(batch.Items[1].PredecessorIDs, []string{batch.Items[0].ID}) {
 		t.Fatalf("admin action bypass did not leave ordinary task constraints active: %+v", batch)
 	}
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.ID, issue.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, issue.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, issue.ID), true)
 	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
 
 	appTitle := "应用写入仍需类型授权"

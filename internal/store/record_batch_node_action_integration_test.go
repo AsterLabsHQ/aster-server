@@ -279,7 +279,7 @@ func TestRecordBatchNodeActionOnPostgres(t *testing.T) {
 	}
 	selected, err := repo.Record(ctx, owner, project.ID, late.ID)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, owner, project.ID, late.ID, selected.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, owner, project.ID, late.ID, selected.WorkItemRevision, true)
 	must(t, err)
 	assertImmutableReceipt()
 }

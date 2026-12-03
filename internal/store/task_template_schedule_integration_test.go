@@ -236,7 +236,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 
 	archived, err := repo.CreateRecord(ctx, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: "已归档计划"}, "")
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	_, err = repo.PreviewTaskTemplateSchedule(ctx, admin, project.ID, archived.ID, templateID,
 		store.TaskTemplateScheduleInput{AnchorDate: applyInput.AnchorDate, ScheduleDirection: applyInput.ScheduleDirection})

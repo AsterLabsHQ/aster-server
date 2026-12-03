@@ -66,11 +66,9 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 	must(t, err)
 	currentRounds := make([]int, 0, 2)
 	for _, item := range []store.Record{withoutIssue, withIssue} {
-		flow, err := repo.RecordNodeFlow(ctx, owner, project.ID, item.ID)
-		must(t, err)
 		input := store.RecordWorkflowMigrationInput{ExpectedConfigRevision: release.Revision,
 			Records: []store.RecordWorkflowMigrationRecordInput{{
-				RecordID: item.ID, ExpectedRevision: flow.Revision, TargetWorkflowID: "requirement-review",
+				RecordID: item.ID, ExpectedRevision: currentWorkItemRevision(t, repo, owner, project.ID, item.ID), TargetWorkflowID: "requirement-review",
 			}},
 		}
 		preview, err := repo.PreviewRecordWorkflowMigration(ctx, owner, project.ID, input)

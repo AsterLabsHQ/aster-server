@@ -220,10 +220,9 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	childRevisionBeforeDelete := childDetail.Revision
-	memberRevisionBeforeDelete := memberChild.Revision
 	const callerRequestID = "untrusted-delete-request-id"
 	deletePath := records + "/" + child.ID
-	_, deleteHeaders := sendResponse(http.MethodDelete, deletePath+"?revision="+fmt.Sprint(childLifecycleRevision), member, "",
+	_, deleteHeaders := sendResponse(http.MethodDelete, deletePath+"?revision="+string(memberChild.Revision), member, "",
 		map[string]string{"X-Request-ID": callerRequestID}, http.StatusNoContent)
 	requestID := deleteHeaders.Get("X-Request-ID")
 	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(requestID) {
@@ -242,20 +241,20 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 	var restored store.RecordRecycleBinEntry
 	var recycled store.RecordRecycleBinPage
 	read(send(http.MethodGet, "/open/v1/projects/"+projectID+"/record-recycle-bin", member, "", nil, http.StatusOK), &recycled)
-	var recoveryRevision int64
+	var recoveryRevision store.WorkItemRevision
 	for _, item := range recycled.Items {
 		if item.ID == child.ID {
 			recoveryRevision = item.Revision
 			break
 		}
 	}
-	if recoveryRevision != childLifecycleRevision+1 {
+	if !recoveryRevision.Valid() || recoveryRevision == memberChild.Revision {
 		t.Fatal("recycle bin omitted the eligible work item's recovery precondition")
 	}
 	read(send(http.MethodPost, "/open/v1/projects/"+projectID+"/record-recycle-bin/"+child.ID+":restore",
-		member, body(map[string]int64{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
+		member, body(map[string]store.WorkItemRevision{"revision": recoveryRevision}), nil, http.StatusOK), &restored)
 	read(send(http.MethodGet, records+"/"+child.ID, member, "", nil, http.StatusOK), &memberChild)
-	if restored.ID != child.ID || restored.Revision != recoveryRevision+1 || !memberChild.Revision.Valid() || memberChild.Revision == memberRevisionBeforeDelete {
+	if restored.ID != child.ID || !restored.Revision.Valid() || restored.Revision != memberChild.Revision {
 		t.Fatal("HTTP recycle recovery changed identity or left an incorrect revision")
 	}
 	read(send(http.MethodGet, records+"/"+child.ID, app, "", nil, http.StatusOK), &childDetail)

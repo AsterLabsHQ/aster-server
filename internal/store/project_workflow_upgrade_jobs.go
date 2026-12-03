@@ -33,7 +33,6 @@ type ProjectWorkflowUpgradeStatus struct {
 
 type workflowUpgradeCandidate struct {
 	id, typeID, workflowID, statusID string
-	revision                         int64
 	flow                             recordFlowSnapshot
 }
 
@@ -54,11 +53,11 @@ func listWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMigr
 	return queryRows(ctx, access.tx, func(row scanner) (workflowUpgradeCandidate, error) {
 		var item workflowUpgradeCandidate
 		var snapshot []byte
-		if err := row.Scan(&item.id, &item.typeID, &item.workflowID, &item.statusID, &item.revision, &snapshot); err != nil {
+		if err := row.Scan(&item.id, &item.typeID, &item.workflowID, &item.statusID, &snapshot); err != nil {
 			return item, err
 		}
 		return item, json.Unmarshal(snapshot, &item.flow)
-	}, `SELECT r.id,r.type_id,r.flow_key,r.status,r.revision,flow.snapshot FROM records r
+	}, `SELECT r.id,r.type_id,r.flow_key,r.status,flow.snapshot FROM records r
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.config_revision<$5 AND r.archived_at IS NULL
@@ -117,10 +116,24 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 				continue
 			}
 		}
-		selected = append(selected, RecordWorkflowMigrationRecordInput{RecordID: candidate.id, ExpectedRevision: candidate.revision,
-			TargetWorkflowID: candidate.workflowID})
+		selected = append(selected, RecordWorkflowMigrationRecordInput{RecordID: candidate.id, TargetWorkflowID: candidate.workflowID})
 	}
-	return selected, outcomes, nil
+	ids := make([]string, 0, len(selected))
+	for _, item := range selected {
+		ids = append(ids, item.RecordID)
+	}
+	revisions, err := scope.access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	if err != nil {
+		return nil, nil, err
+	}
+	eligible := selected[:0]
+	for _, item := range selected {
+		if revision := revisions[item.RecordID]; revision != "" {
+			item.ExpectedRevision = revision
+			eligible = append(eligible, item)
+		}
+	}
+	return eligible, outcomes, nil
 }
 
 func workflowUpgradeRemovedActiveNode(current recordNodeState, target []ProjectWorkflowNode) bool {

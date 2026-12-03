@@ -10,6 +10,8 @@ import (
 	"ones.local/backend/internal/store"
 )
 
+const migrationRevision = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
 type recordWorkflowMigrationTestStore struct {
 	Store
 	actor   store.Principal
@@ -28,12 +30,12 @@ func (s *recordWorkflowMigrationTestStore) PreviewRecordWorkflowMigration(_ cont
 func (s *recordWorkflowMigrationTestStore) ApplyRecordWorkflowMigration(_ context.Context, actor store.Principal, project string, input store.RecordWorkflowMigrationInput, hash string) (store.RecordWorkflowMigrationResult, error) {
 	s.actor, s.project, s.input, s.hash = actor, project, input, hash
 	s.calls++
-	return store.RecordWorkflowMigrationResult{Items: []store.Record{{ID: input.Records[0].RecordID}}}, nil
+	return store.RecordWorkflowMigrationResult{Items: []store.Record{{ID: input.Records[0].RecordID, Revision: 23, WorkItemRevision: migrationRevision}}}, nil
 }
 
 func TestRecordWorkflowMigrationRoutes(t *testing.T) {
 	const route = "/open/v1/projects/target/records/workflow-migrations:"
-	const data = `"expectedConfigRevision":2,"records":[{"recordId":"active","expectedRevision":3,` +
+	const data = `"expectedConfigRevision":2,"records":[{"recordId":"active","expectedRevision":"` + migrationRevision + `",` +
 		`"targetWorkflowId":"v2","nodeMappings":[{"sourceNodeId":"test","targetNodeId":"review"}],` +
 		`"roleMappings":[{"sourceRoleId":"tester","targetRoleId":"reviewer"}],"completeNodeIds":["prepare"]}]`
 	hash := strings.Repeat("a", 64)
@@ -47,7 +49,10 @@ func TestRecordWorkflowMigrationRoutes(t *testing.T) {
 		{"preview", `{` + strings.Replace(data, "targetNodeId", "TargetNodeId", 1) + `}`, "invalid_json", 400},
 		{"preview", `{` + data + `,"previewHash":"` + hash + `"}`, "invalid_json", 400},
 		{"preview", `{` + data + `}`, `"projectConfigRevision":2`, 200},
-		{"apply", `{` + data + `,"previewHash":"` + hash + `"}`, `"id":"active"`, 200},
+		{"preview", `{` + strings.Replace(data, `"expectedRevision":"`+migrationRevision+`",`, "", 1) + `}`, `"projectConfigRevision":2`, 200},
+		{"apply", `{` + strings.Replace(data, `"expectedRevision":"`+migrationRevision+`",`, "", 1) + `,"previewHash":"` + hash + `"}`, "invalid_workflow_migration_record", 400},
+		{"preview", `{` + strings.Replace(data, `"expectedRevision":"`+migrationRevision+`"`, `"expectedRevision":3`, 1) + `}`, "invalid_json", 400},
+		{"apply", `{` + data + `,"previewHash":"` + hash + `"}`, `"revision":"` + migrationRevision + `"`, 200},
 	} {
 		request := httptest.NewRequest(http.MethodPost, route+row.operation, strings.NewReader(row.body))
 		request.Header.Set("Content-Type", "application/json")
@@ -57,12 +62,12 @@ func TestRecordWorkflowMigrationRoutes(t *testing.T) {
 			t.Fatalf("%s: got %d %q, want %d containing %q", row.operation, response.Code, response.Body, row.status, row.contains)
 		}
 	}
-	if repo.calls != 2 || repo.actor.MemberID != "member" || repo.actor.TenantID != "tenant" || repo.project != "target" ||
+	if repo.calls != 3 || repo.actor.MemberID != "member" || repo.actor.TenantID != "tenant" || repo.project != "target" ||
 		repo.input.ExpectedConfigRevision != 2 || len(repo.input.Records) != 1 || repo.hash != hash {
 		t.Fatalf("unexpected migration command: %+v", repo)
 	}
 	record := repo.input.Records[0]
-	if record.RecordID != "active" || record.ExpectedRevision != 3 || record.TargetWorkflowID != "v2" ||
+	if record.RecordID != "active" || record.ExpectedRevision != migrationRevision || record.TargetWorkflowID != "v2" ||
 		len(record.NodeMappings) != 1 || record.NodeMappings[0].TargetNodeID != "review" ||
 		len(record.RoleMappings) != 1 || record.RoleMappings[0].TargetRoleID != "reviewer" ||
 		len(record.CompleteNodeIDs) != 1 || record.CompleteNodeIDs[0] != "prepare" {

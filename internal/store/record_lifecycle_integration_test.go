@@ -51,17 +51,20 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	link := store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID}
 	_, err = repo.CreateLink(ctx, actor, project.ID, link)
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, viewer, project.ID, asset.ID, asset.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, viewer, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, viewer, project.ID, asset.ID), true)
 	requireLifecycleError(t, err, http.StatusForbidden, "project_read_only")
-	archivedAsset, err := repo.SetRecordArchived(ctx, editor, project.ID, asset.ID, asset.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, editor, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, asset.ID), true)
+	requireLifecycleError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	activeRevision := lifecycleFixtureRevision(t, repo, actor, project.ID, asset.ID)
+	archivedAsset, err := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, activeRevision, true)
 	must(t, err)
 	if archivedAsset.Revision != asset.Revision+1 || archivedAsset.ArchivedAt == nil ||
 		archivedAsset.ID != asset.ID || !slices.Equal(archivedAsset.AssigneeIDs, asset.AssigneeIDs) {
 		t.Fatalf("archive did not retain the work item identity or assignments: %+v", archivedAsset)
 	}
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, asset.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, activeRevision, true)
 	requireLifecycleError(t, err, http.StatusConflict, "stale_revision")
-	again, err := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, archivedAsset.Revision, true)
+	again, err := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, asset.ID), true)
 	must(t, err)
 	if again.Revision != archivedAsset.Revision || !again.ArchivedAt.Equal(*archivedAsset.ArchivedAt) {
 		t.Fatalf("unchanged archive state was revised: %+v", again)
@@ -80,7 +83,7 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	_, err = repo.CreateLink(ctx, actor, project.ID, store.Link{RelationID: "cast", SourceID: shot.ID, TargetID: other.ID})
 	requireLifecycleError(t, err, http.StatusConflict, "relation_limit")
 	requireLifecycleError(t, repo.RemoveProjectMember(ctx, actor, project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
-	archivedTask, err := repo.SetRecordArchived(ctx, actor, project.ID, task.ID, task.Revision, true)
+	archivedTask, err := repo.SetRecordArchived(ctx, actor, project.ID, task.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, task.ID), true)
 	must(t, err)
 	myWork, err := repo.MyWork(ctx, editor, store.MyWorkQuery{})
 	must(t, err)
@@ -132,17 +135,18 @@ func exerciseRecordArchive(t *testing.T, db *sql.DB, repo *store.Store, actor st
 	if assignmentEvents != 2 {
 		t.Fatalf("archived assignment cleanup wrote incorrect activity: %d", assignmentEvents)
 	}
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, archivedAsset.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, archivedAsset.WorkItemRevision, false)
 	requireLifecycleError(t, err, http.StatusConflict, "stale_revision")
+	restorableRevision := lifecycleFixtureRevision(t, repo, actor, project.ID, asset.ID)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_failed_restore CHECK (event_type <> 'work_item.restored') NOT VALID`)
 	must(t, err)
-	_, restoreErr := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, archivedAsset.Revision+1, false)
+	_, restoreErr := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, restorableRevision, false)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_failed_restore`)
 	must(t, err)
 	if restoreErr == nil {
 		t.Fatal("forced event failure did not abort the restore")
 	}
-	restored, err := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, archivedAsset.Revision+1, false)
+	restored, err := repo.SetRecordArchived(ctx, actor, project.ID, asset.ID, restorableRevision, false)
 	must(t, err)
 	if restored.ID != asset.ID || restored.Revision != archivedAsset.Revision+2 || restored.ArchivedAt != nil ||
 		restored.TypeID != asset.TypeID || restored.Status != asset.Status || !slices.Equal(restored.AssigneeIDs, []string{"chen"}) ||
@@ -177,7 +181,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	first, second := pack.Items[0], pack.Items[1]
 	archive := func(record store.Record, archived bool) store.Record {
 		t.Helper()
-		updated, err := repo.SetRecordArchived(ctx, actor, project.ID, record.ID, record.Revision, archived)
+		updated, err := repo.SetRecordArchived(ctx, actor, project.ID, record.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, record.ID), archived)
 		must(t, err)
 		return updated
 	}
@@ -187,9 +191,9 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 		must(t, err)
 		return updated
 	}
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, parent.ID, parent.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, parent.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, parent.ID), true)
 	requireLifecycleError(t, err, http.StatusConflict, "record_has_active_children")
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, first.ID, first.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, first.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, first.ID), true)
 	requireLifecycleError(t, err, http.StatusConflict, "record_has_active_dependents")
 	second = archive(second, true)
 	first = archive(first, true)
@@ -206,10 +210,10 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	second = archive(second, true)
 	first = archive(first, true)
 	parent = archive(parent, true)
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, second.ID, second.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, second.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, second.ID), false)
 	requireLifecycleError(t, err, http.StatusConflict, "record_owner_archived")
 	parent = archive(parent, false)
-	_, err = repo.SetRecordArchived(ctx, actor, project.ID, second.ID, second.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, actor, project.ID, second.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, second.ID), false)
 	requireLifecycleError(t, err, http.StatusConflict, "record_predecessor_archived")
 	first = archive(first, false)
 	second = archive(second, false)
@@ -221,7 +225,7 @@ func exerciseArchivedDependencies(t *testing.T, repo *store.Store, actor store.P
 	must(t, err)
 	archiving, creating := make(chan error, 1), make(chan error, 1)
 	go func() {
-		_, err := repo.SetRecordArchived(ctx, actor, project.ID, parentRace.ID, parentRace.Revision, true)
+		_, err := repo.SetRecordArchived(ctx, actor, project.ID, parentRace.ID, lifecycleFixtureRevision(t, repo, actor, project.ID, parentRace.ID), true)
 		archiving <- err
 	}()
 	go func() {

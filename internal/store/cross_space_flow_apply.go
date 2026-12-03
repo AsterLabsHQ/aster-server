@@ -162,14 +162,13 @@ func applyCrossSpaceFlowJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJ
 		}
 		return crossSpaceSyncSkipped, "source_process_superseded", nil
 	}
-	targetAccess.actor.automationCause = cause
 	if job.TargetNodeID != "" {
 		if deliverableWake {
 			return wakeCrossSpaceDeliverableAutomaticNode(ctx, tx, job, actor)
 		}
-		return completeCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess)
+		return completeCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess, cause)
 	}
-	return transitionCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess)
+	return transitionCrossSpaceFlowTarget(ctx, tx, job, work.rule.Target, target, targetAccess, cause)
 }
 
 func wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, actor Principal) (string, string, error) {
@@ -211,7 +210,7 @@ func wakeCrossSpaceDeliverableAutomaticNode(ctx context.Context, tx *sql.Tx, job
 }
 
 func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, target CrossSpaceFlowTarget,
-	record crossSpaceSyncRecord, access recordAccess) (status, code string, err error) {
+	record crossSpaceSyncRecord, access recordAccess, cause automationCause) (status, code string, err error) {
 	var migrated bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
 		WHERE (tenant_id,project_id,resource_id)=($1,$2,$3) AND resource_type='work_item'
@@ -223,11 +222,11 @@ func completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpac
 	if migrated {
 		return crossSpaceSyncSkipped, "target_node_attempt_changed", nil
 	}
-	command, err := newCrossSpaceNodeCompletion(tx, job, target, record, access.actor.automationCause)
+	command, err := newCrossSpaceNodeCompletion(tx, job, target, record, cause)
 	if err != nil {
 		return "", "", err
 	}
-	completed, err := command.complete(ctx, access)
+	completed, err := command.complete(withAutomationCause(ctx, tx, job.TenantID, cause), access)
 	if err == nil {
 		if !completed {
 			return crossSpaceSyncSkipped, "unchanged", nil
@@ -321,7 +320,7 @@ func currentCrossSpaceFlowOrigin(ctx context.Context, tx *sql.Tx, job crossSpace
 }
 
 func transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob, transition CrossSpaceFlowTarget,
-	target crossSpaceSyncRecord, access recordAccess) (status, code string, err error) {
+	target crossSpaceSyncRecord, access recordAccess, cause automationCause) (status, code string, err error) {
 	if target.link.Status == transition.ToStatusID {
 		return crossSpaceSyncSkipped, "unchanged", nil
 	}
@@ -335,11 +334,11 @@ func transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, job crossSp
 	if !unchanged {
 		return crossSpaceSyncSkipped, "target_status_changed", nil
 	}
-	write, err := newCrossSpaceStatusWrite(tx, job, transition, target, access.actor.automationCause)
+	write, err := newCrossSpaceStatusWrite(tx, job, transition, target, cause)
 	if err != nil {
 		return "", "", err
 	}
-	if err := write.apply(ctx, access); err != nil {
+	if err := write.apply(withAutomationCause(ctx, tx, job.TenantID, cause), access); err != nil {
 		var domain *Error
 		if errors.As(err, &domain) && domain.Code == crossSpaceFlowPrerequisiteUnmetCode {
 			return crossSpaceSyncSkipped, "prerequisite_unmet", nil

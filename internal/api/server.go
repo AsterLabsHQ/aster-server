@@ -284,9 +284,9 @@ type Store interface {
 	RecordRecentSearchItem(context.Context, store.Principal, store.RecentSearchItemRef) error
 	RecentSearchItems(context.Context, store.Principal) ([]store.RecentSearchItem, error)
 	PreviewRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdatePreview, error)
-	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.RecordBatchUpdateResult, error)
+	ApplyRecordBatchUpdate(context.Context, store.Principal, string, store.RecordBatchUpdateInput) (store.WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdatePreview, error)
-	ApplyRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.RecordBatchUpdateResult, error)
+	ApplyRecordBatchTransition(context.Context, store.Principal, string, store.RecordBatchTransitionInput) (store.WorkItemBatchResult, error)
 	PreviewRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordBatchUpdatePreview, error)
 	EnqueueRecordNodeIntentBatch(context.Context, store.Principal, string, store.RecordBatchNodeActionInput) (store.RecordNodeIntentReceipt, error)
 	PreviewRecordBatchLifecycle(context.Context, store.Principal, string, store.RecordBatchLifecycleInput) (store.RecordBatchLifecyclePreview, error)
@@ -355,10 +355,10 @@ type Store interface {
 	PreviewRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput) (store.RecordWorkflowMigrationPreview, error)
 	ApplyRecordWorkflowMigration(context.Context, store.Principal, string, store.RecordWorkflowMigrationInput, string) (store.RecordWorkflowMigrationResult, error)
 	ArchivedRecords(context.Context, store.Principal, string, store.RecordPageQuery) (store.ArchivedRecordPage, error)
-	DeleteRecord(context.Context, store.Principal, string, string, int64) error
+	DeleteRecord(context.Context, store.Principal, string, string, store.WorkItemRevision) error
 	RecordRecycleBin(context.Context, store.Principal, string, store.RecordPageQuery) (store.RecordRecycleBinPage, error)
-	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, int64) (store.RecordRecycleBinEntry, error)
-	SetRecordArchived(context.Context, store.Principal, string, string, int64, bool) (store.Record, error)
+	RestoreRecordFromRecycleBin(context.Context, store.Principal, string, string, store.WorkItemRevision) (store.RecordRecycleBinEntry, error)
+	SetRecordArchived(context.Context, store.Principal, string, string, store.WorkItemRevision, bool) (store.Record, error)
 	RecordHistory(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordHistoryPage, error)
 	RecordComments(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordCommentPage, error)
 	RecordFollowers(context.Context, store.Principal, string, string, store.RecordPageQuery) (store.RecordFollowerPage, error)

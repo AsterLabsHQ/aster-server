@@ -12,33 +12,53 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"ones.local/backend/internal/authz"
 )
 
 const globalSearchTimeout = 3 * time.Second
 
 type globalSearchAccess struct {
-	member       string
-	installation string
-	application  bool
-	workItems    bool
-	projects     bool
+	authorization authz.Context
+	workItems     bool
+	projects      bool
 }
 
-func loadGlobalSearchAccess(ctx context.Context, tx *sql.Tx, actor Principal) (globalSearchAccess, error) {
-	if !actor.IsApplication() {
-		if err := requireTenantMember(ctx, tx, actor); err != nil {
-			return globalSearchAccess{}, err
+func searchTenantContext(tx *sql.Tx, actor Principal, permissionID string) (authz.Context, error) {
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		if actor.IsApplication() {
+			return authz.Context{}, invalidApplicationToken()
 		}
-		return globalSearchAccess{member: actor.MemberID, workItems: true, projects: true}, nil
+		return authz.Context{}, tenantMembershipRequired()
 	}
-	identity, err := liveApplicationIdentityForActor(ctx, tx, actor)
+	scope, err := authz.NewTenantContext(tx, subject, actor.TenantID, permissionID)
+	if errors.Is(err, authz.ErrSubjectNotAllowed) {
+		return authz.Context{}, applicationOperationForbidden()
+	}
+	return scope, err
+}
+
+func loadGlobalSearchAccess(ctx context.Context, tx *sql.Tx, actor Principal, permissionID string) (globalSearchAccess, error) {
+	scope, err := searchTenantContext(tx, actor, permissionID)
 	if err != nil {
 		return globalSearchAccess{}, err
 	}
+	if scope.Subject().Kind() == authz.Member {
+		if err := requireTenantMember(ctx, scope.Transaction(), actor); err != nil {
+			return globalSearchAccess{}, err
+		}
+		return globalSearchAccess{authorization: scope, workItems: true, projects: true}, nil
+	}
+	identity, err := liveApplicationIdentityForActor(ctx, scope.Transaction(), actor)
+	if err != nil {
+		return globalSearchAccess{}, err
+	}
+	projectScope, workItemScope := scope.Permission().SearchInstallationScopes()
 	return globalSearchAccess{
-		installation: actor.InstallationID, application: true,
-		workItems: requireApplicationScope(identity.Scopes, ApplicationScopeWorkItemsRead) == nil,
-		projects:  requireApplicationScope(identity.Scopes, ApplicationScopeProjectsRead) == nil,
+		authorization: scope,
+		workItems:     slices.Contains(identity.Scopes, workItemScope),
+		projects:      slices.Contains(identity.Scopes, projectScope),
 	}, nil
 }
 
@@ -77,13 +97,23 @@ func (s *Store) search(ctx context.Context, actor Principal, input GlobalSearchI
 	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = '2500ms'`); err != nil {
 		return GlobalSearchResult{}, err
 	}
-	access, err := loadGlobalSearchAccess(ctx, tx, actor)
+	permissionID := "global_search.query"
+	if suggest {
+		permissionID = "global_search.suggest"
+	}
+	access, err := loadGlobalSearchAccess(ctx, tx, actor, permissionID)
 	if err != nil {
 		return GlobalSearchResult{}, err
 	}
 	result.Groups = []SearchGroup{}
-	if input.Query == "" && !access.application {
-		items, err := readRecentSearchItems(ctx, tx, actor)
+	if input.Query == "" && access.authorization.Subject().Kind() == authz.Member {
+		// Continue in the already-authorized member snapshot for the recent provider.
+		recentScope, err := authz.NewTenantContext(access.authorization.Transaction(), access.authorization.Subject(),
+			access.authorization.TenantID(), recentItemReadPermission)
+		if err != nil {
+			return GlobalSearchResult{}, err
+		}
+		items, err := readRecentSearchItems(ctx, recentScope)
 		if err != nil {
 			return GlobalSearchResult{}, err
 		}
@@ -99,7 +129,7 @@ func (s *Store) search(ctx context.Context, actor Principal, input GlobalSearchI
 		if input.Query == "" {
 			continue
 		}
-		group, err := searchCategoryGroup(ctx, tx, actor, access, input, category, suggest)
+		group, err := searchCategoryGroup(ctx, access, input, category, suggest)
 		if err != nil {
 			return GlobalSearchResult{}, err
 		}
@@ -134,21 +164,21 @@ func (q *globalSearchSQL) dateFilter(created, updated string) string {
 		{created, ">=", q.input.CreatedFrom}, {created, "<=", q.input.CreatedTo},
 		{updated, ">=", q.input.UpdatedFrom}, {updated, "<=", q.input.UpdatedTo},
 	} {
-		if bound.value != nil {
+		if bound.column != "" && bound.value != nil {
 			filter.WriteString(" AND " + bound.column + bound.comparison + q.bind(*bound.value) + "::timestamptz")
 		}
 	}
 	return filter.String()
 }
 
-func (q *globalSearchSQL) projectScopes(access globalSearchAccess) string {
+func (q *globalSearchSQL) projectScopes(installationID string) string {
 	base := `SELECT p.tenant_id,p.id,p.space_id,member.role='admin' AS admin
 		FROM project_members member JOIN active_projects p ON (p.tenant_id,p.id)=(member.tenant_id,member.project_id)
 		WHERE member.tenant_id=` + q.tenant + ` AND member.member_id=` + q.member
 	if q.application {
 		base = `SELECT p.tenant_id,p.id,p.space_id,false AS admin
 			FROM application_project_grants grant_row JOIN active_projects p ON (p.tenant_id,p.id)=(grant_row.tenant_id,grant_row.project_id)
-			WHERE grant_row.tenant_id=` + q.tenant + ` AND grant_row.installation_id=` + q.bind(access.installation)
+			WHERE grant_row.tenant_id=` + q.tenant + ` AND grant_row.installation_id=` + q.bind(installationID)
 	}
 	var filter strings.Builder
 	if len(q.input.ProjectIDs) != 0 {
@@ -237,14 +267,15 @@ type searchPageRow struct {
 	CommentMatched     bool
 }
 
-func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, access globalSearchAccess,
-	input GlobalSearchInput, category string, suggest bool,
+func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input GlobalSearchInput, category string, suggest bool,
 ) (SearchGroup, error) {
 	group := SearchGroup{Category: category, Items: []SearchItem{}}
 	if !suggest {
 		group.Total = new(int)
 	}
-	scope, err := searchCursorScope(actor, input, category)
+	subject := access.authorization.Subject()
+	application := subject.Kind() == authz.Installation
+	scope, err := searchCursorScope(subject, input, category)
 	if err != nil {
 		return group, err
 	}
@@ -252,7 +283,7 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	if err != nil {
 		return group, err
 	}
-	if category == SearchViews && access.application {
+	if category == SearchViews && application {
 		return group, nil
 	}
 	if (category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3) && !slices.Contains(input.MatchScopes, "title") {
@@ -260,13 +291,13 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	}
 	titleOnly := category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3 ||
 		(len(input.MatchScopes) == 1 && input.MatchScopes[0] == "title")
-	query := globalSearchSQL{input: input, application: access.application, titleOnly: titleOnly}
-	query.tenant = query.bind(actor.TenantID)
+	query := globalSearchSQL{input: input, application: application, titleOnly: titleOnly}
+	query.tenant = query.bind(access.authorization.TenantID())
 	query.member = "''::text"
-	if !access.application {
-		query.member = query.bind(access.member)
+	if !application {
+		query.member = query.bind(subject.MemberID())
 	}
-	scopes := query.projectScopes(access)
+	scopes := query.projectScopes(subject.InstallationID())
 	fragments := query.matchedFragments(category)
 	var visible string
 	if category == SearchWorkItems {
@@ -274,10 +305,10 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 	} else {
 		visible = query.catalogRows(category)
 	}
-	statement := query.pageStatement(scopes, fragments, visible, position, suggest)
+	statement := query.pageStatement(scopes, fragments, visible, position, category == SearchWorkItems, suggest)
 	var total int
 	var raw []byte
-	if err := tx.QueryRowContext(ctx, statement, query.args...).Scan(&total, &raw); err != nil {
+	if err := access.authorization.Transaction().QueryRowContext(ctx, statement, query.args...).Scan(&total, &raw); err != nil {
 		return group, err
 	}
 	var rows []searchPageRow
@@ -310,19 +341,19 @@ func searchCategoryGroup(ctx context.Context, tx *sql.Tx, actor Principal, acces
 			item.MatchedScopes = append(item.MatchedScopes, "comment")
 		}
 		item.Snippet = renderSearchSnippet(row.Content, input.Query, row.Direct)
-		item.APIPath = item.resourceAPIPath(access.application)
+		item.APIPath = item.resourceAPIPath(application)
 		group.Items = append(group.Items, item)
 	}
 	return group, nil
 }
 
-const searchPageOrder = `score DESC,updated_at DESC,object_kind COLLATE "C" DESC,project_id COLLATE "C" DESC,object_id COLLATE "C" DESC`
+const searchPageOrder = `score DESC,visible_updated_at DESC,object_kind COLLATE "C" DESC,project_id COLLATE "C" DESC,object_id COLLATE "C" DESC`
 const searchPageColumns = `project_id,object_kind,object_id`
 
-func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, position searchPosition, suggest bool) string {
+func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, position searchPosition, workItems, suggest bool) string {
 	cursor := ""
 	if position.Score != 0 {
-		cursor = `WHERE (score,updated_at,object_kind COLLATE "C",project_id COLLATE "C",object_id COLLATE "C") < (` +
+		cursor = `WHERE (score,visible_updated_at,object_kind COLLATE "C",project_id COLLATE "C",object_id COLLATE "C") < (` +
 			q.bind(position.Score) + `::int,` + q.bind(position.UpdatedAt) + `::timestamptz,` +
 			q.bind(position.Kind) + `::text,` + q.bind(position.ProjectID) + `::text,` + q.bind(position.ID) + `::text)`
 	}
@@ -330,7 +361,7 @@ func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, posit
 	count := "0"
 	if !suggest {
 		limit++
-		count = `(SELECT count(*)::int FROM (SELECT 1 FROM search_objects LIMIT ` + strconv.Itoa(searchTotalCap+1) + `) visible_total)`
+		count = `(SELECT count(*)::int FROM (SELECT 1 FROM search_timed_objects LIMIT ` + strconv.Itoa(searchTotalCap+1) + `) visible_total)`
 	}
 	objects := `SELECT DISTINCT ON (` + searchPageColumns + `) fragment.*,
 			bool_or(fragment_kind='title') OVER object_key AS title_matched,
@@ -344,6 +375,11 @@ func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, posit
 		objects = `SELECT fragment.*,true AS title_matched,false AS description_matched,false AS comment_matched
 			FROM visible_search_fragments fragment`
 	}
+	updatedAt, timeJoin, updatedFilter := "item.updated_at", "", ""
+	if workItems {
+		updatedAt, timeJoin = q.workItemSearchTimestamp("item")
+		updatedFilter = q.dateFilter("", updatedAt)
+	}
 	// A separate probe for space-owned documents allows both branches to use
 	// the complete unique key, including its nullable project component.
 	documentKey := `(document.tenant_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
@@ -352,16 +388,20 @@ func (q *globalSearchSQL) pageStatement(scopes, fragments, visible string, posit
 		visible_search_fragments(object_kind,object_id,project_id,space_id,owner_kind,owner_id,title,type_id,status,status_category,
 			archived,created_at,updated_at,fragment_kind,fragment_id,score,direct,document_project_id) AS (` + visible + `),
 		search_objects AS (` + objects + `),
-		search_page AS (SELECT * FROM search_objects ` + cursor + ` ORDER BY ` + searchPageOrder + `
+		search_timed_objects AS (
+			SELECT item.*,` + updatedAt + ` AS visible_updated_at FROM search_objects item` + timeJoin + `
+			WHERE true` + updatedFilter + `
+		),
+		search_page AS (SELECT * FROM search_timed_objects ` + cursor + ` ORDER BY ` + searchPageOrder + `
 			LIMIT ` + q.bind(limit) + `::int)
 		SELECT ` + count + `,
 			COALESCE(jsonb_agg(jsonb_build_object(
 				'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 				'ownerKind',page.owner_kind,'ownerId',page.owner_id,'title',page.title,'typeId',page.type_id,'status',page.status,
-				'statusCategory',page.status_category,'archived',page.archived,'createdAt',page.created_at,'updatedAt',page.updated_at,
+				'statusCategory',page.status_category,'archived',page.archived,'createdAt',page.created_at,'updatedAt',page.visible_updated_at,
 				'score',page.score,'direct',page.direct,'content',document.content,
 				'titleMatched',page.title_matched,'descriptionMatched',page.description_matched,'commentMatched',page.comment_matched
-			) ORDER BY page.score DESC,page.updated_at DESC,page.object_kind COLLATE "C" DESC,
+			) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 				page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
 		FROM search_page page
 		JOIN LATERAL (

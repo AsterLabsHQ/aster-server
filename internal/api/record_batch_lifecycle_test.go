@@ -23,7 +23,7 @@ type recordBatchLifecycleTestStore struct {
 const (
 	recordBatchLifecyclePreviewPath = "/open/v1/projects/project/records/batch-lifecycle:preview"
 	recordBatchLifecycleApplyPath   = "/open/v1/projects/project/records/batch-lifecycle:apply"
-	recordBatchLifecycleBody        = `{"action":"restore","expectedConfigRevision":2,"items":[{"id":"issue","revision":3}]`
+	recordBatchLifecycleBody        = `{"action":"restore","expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333"}]`
 	recordBatchLifecycleHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 
@@ -51,7 +51,7 @@ func (s *recordBatchLifecycleTestStore) ApplyRecordBatchLifecycle(_ context.Cont
 		return store.RecordBatchLifecycleResult{}, &store.Error{Code: "record_not_found", Status: http.StatusNotFound}
 	}
 	return store.RecordBatchLifecycleResult{
-		Action: input.Action, ConfigRevision: 2, Items: []store.RecordBatchUpdateItem{{ID: "issue", Revision: 4}},
+		Action: input.Action, ConfigRevision: 2, Items: []store.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}},
 	}, nil
 }
 
@@ -92,7 +92,7 @@ func testRecordBatchLifecycleMemberRoutes(t *testing.T, action string) {
 		{recordBatchLifecyclePreviewPath, oauthTestAccessToken, body, http.StatusForbidden, "application_operation_forbidden"},
 		{recordBatchLifecycleApplyPath, oauthTestAccessToken, apply, http.StatusForbidden, "application_operation_forbidden"},
 		{recordBatchLifecyclePreviewPath, testToken, body, http.StatusOK, `"executionOrder":["issue"]`},
-		{recordBatchLifecycleApplyPath, testToken, apply, http.StatusOK, `"revision":4`},
+		{recordBatchLifecycleApplyPath, testToken, apply, http.StatusOK, `"revision":"4444444444444444444444444444444444444444444444444444444444444444"`},
 	} {
 		var keys []string
 		if trial.code == http.StatusOK && trial.path == recordBatchLifecycleApplyPath {
@@ -106,7 +106,7 @@ func testRecordBatchLifecycleMemberRoutes(t *testing.T, action string) {
 		if trial.code == http.StatusOK {
 			if data.actor.MemberID != "member" || data.actor.TenantID != "tenant" || data.actor.RequestID == "" ||
 				data.project != "project" || data.input.Action != action || data.input.ExpectedConfigRevision != 2 ||
-				!slices.Equal(data.input.Items, []store.RecordBatchUpdateItem{{ID: "issue", Revision: 3}}) {
+				!slices.Equal(data.input.Items, []store.WorkItemBatchItem{{ID: "issue", Revision: "3333333333333333333333333333333333333333333333333333333333333333"}}) {
 				t.Fatalf("principal and lifecycle request were not forwarded: %+v %s %+v", data.actor, data.project, data.input)
 			}
 			if trial.path == recordBatchLifecyclePreviewPath && (data.input.IdempotencyKey != "" || data.input.PreviewHash != "" ||
@@ -140,14 +140,14 @@ func TestRecordBatchLifecycleRejectsInvalidRequests(t *testing.T) {
 		keys                   []string
 	}{
 		{"preview confirmation", recordBatchLifecyclePreviewPath, validApply, "invalid_json", http.StatusBadRequest, nil},
-		{"unknown item property", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":2,"status":"done"}]}`, "invalid_json", http.StatusBadRequest, nil},
-		{"duplicate revision", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":2,"revision":3}]}`, "invalid_json", http.StatusBadRequest, nil},
+		{"unknown item property", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":"2222222222222222222222222222222222222222222222222222222222222222","status":"done"}]}`, "invalid_json", http.StatusBadRequest, nil},
+		{"duplicate revision", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":"2222222222222222222222222222222222222222222222222222222222222222","revision":"3333333333333333333333333333333333333333333333333333333333333333"}]}`, "invalid_json", http.StatusBadRequest, nil},
 		{"null items", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":null}`, "invalid_json", http.StatusBadRequest, nil},
 		{"unknown action", recordBatchLifecyclePreviewPath, strings.Replace(recordBatchLifecycleBody, "restore", "purge", 1) + "}", "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
 		{"case-variant action", recordBatchLifecyclePreviewPath, strings.Replace(recordBatchLifecycleBody, "restore", "Delete", 1) + "}", "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
 		{"zero config revision", recordBatchLifecyclePreviewPath, strings.Replace(recordBatchLifecycleBody, `"expectedConfigRevision":2`, `"expectedConfigRevision":0`, 1) + "}", "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
-		{"zero item revision", recordBatchLifecyclePreviewPath, strings.Replace(recordBatchLifecycleBody, `"revision":3`, `"revision":0`, 1) + "}", "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
-		{"duplicate IDs", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":2},{"id":"a","revision":3}]}`, "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
+		{"zero item revision", recordBatchLifecyclePreviewPath, strings.Replace(recordBatchLifecycleBody, `"revision":"3333333333333333333333333333333333333333333333333333333333333333"`, `"revision":0`, 1) + "}", "invalid_json", http.StatusBadRequest, nil},
+		{"duplicate IDs", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[{"id":"a","revision":"2222222222222222222222222222222222222222222222222222222222222222"},{"id":"a","revision":"3333333333333333333333333333333333333333333333333333333333333333"}]}`, "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
 		{"empty items", recordBatchLifecyclePreviewPath, `{"action":"archive","expectedConfigRevision":2,"items":[]}`, "invalid_record_batch_lifecycle", http.StatusBadRequest, nil},
 		{"missing confirmation", recordBatchLifecycleApplyPath, recordBatchLifecycleBody + "}", "invalid_record_batch_lifecycle_preview", http.StatusConflict, nil},
 		{"wrong hash case", recordBatchLifecycleApplyPath, strings.Replace(validApply, recordBatchLifecycleHash, strings.ToUpper(recordBatchLifecycleHash), 1), "invalid_record_batch_lifecycle_preview", http.StatusConflict, nil},

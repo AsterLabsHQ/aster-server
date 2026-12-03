@@ -63,7 +63,7 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 		link.Archived || link.RecycleBin {
 		t.Fatalf("mention link lost its readable comment target: %+v", link)
 	}
-	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, item.Revision, true)
+	item, err = repo.SetRecordArchived(ctx, owner, project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
 	must(t, err)
 	archived := notice()
 	if link := archived.Content.Link; archived.ID != before.ID || !link.Archived || link.RecycleBin || link.CommentID != "" {

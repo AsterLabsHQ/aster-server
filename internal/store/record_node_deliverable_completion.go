@@ -35,10 +35,10 @@ type completedRecordCause struct {
 	cause                         automationCause
 }
 
-func (origin completedRecordCause) matches(tx *sql.Tx, actor Principal, projectID string, records []string) bool {
+func (origin completedRecordCause) matches(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, records []string) bool {
 	return tx != nil && origin.tx == tx && origin.tenantID != "" && origin.tenantID == actor.TenantID &&
 		origin.projectID == projectID && origin.recordID != "" && len(records) == 1 && records[0] == origin.recordID &&
-		crossSpaceStatusSystemActor(actor, origin.tenantID) && actor.automationCause == origin.cause
+		crossSpaceStatusSystemActor(actor, origin.tenantID) && automationCauseFrom(ctx, tx, actor.TenantID) == origin.cause
 }
 
 // The caller holds this project's write lock. Use this after the triggering
@@ -51,7 +51,7 @@ func reconcileDeliverableAutomaticNodes(ctx context.Context, tx *sql.Tx, actor P
 
 func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	evidence deliverableCauseEvidence, recordIDs ...string) (map[string]bool, error) {
-	if evidence.inherited != (completedRecordCause{}) && !evidence.inherited.matches(tx, actor, projectID, recordIDs) {
+	if evidence.inherited != (completedRecordCause{}) && !evidence.inherited.matches(ctx, tx, actor, projectID, recordIDs) {
 		return nil, crossSpaceSyncWriteDenied()
 	}
 	if len(recordIDs) == 0 {
@@ -69,10 +69,12 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 		queue.pending[id] = true
 	}
 	ctx = context.WithValue(ctx, deliverableReconciliationKey{}, queue)
-	system := Principal{TenantID: actor.TenantID, automationCause: evidence.inherited.cause}
+	system := Principal{TenantID: actor.TenantID}
+	cause := evidence.inherited.cause
 	if command := automationActionFrom(ctx, actor); command != nil && command.matchesProject(tx, actor, projectID) {
-		system.automationCause = automationCause{ProjectID: projectID, RunID: command.runID}
+		cause = automationCause{ProjectID: projectID, RunID: command.runID}
 	}
+	ctx = withAutomationCause(ctx, tx, actor.TenantID, cause)
 	collectCause := evidence.collectPrerequisiteCauses
 	// The project lock covers the published workflow and the current attempts.
 	// Looking up possible targets does not grant project or work-item access.
@@ -279,12 +281,13 @@ func (command deliverableNodeCompletion) complete(ctx context.Context, access re
 	if err != nil {
 		return err
 	}
-	access.actor.automationCause = mergeAutomationCause(mergeAutomationCause(access.actor.automationCause, command.cause), cause)
+	cause = mergeAutomationCause(mergeAutomationCause(automationCauseFrom(ctx, access.tx, command.tenantID), command.cause), cause)
+	ctx = withAutomationCause(ctx, access.tx, command.tenantID, cause)
 	audit := command.completionAudit(before, mutation, candidate.Attempts[mutation.openedFrom:])
 	if err := command.persist(withDeliverableNodeAudit(ctx, audit), access, before, candidate, &mutation); err != nil {
 		return err
 	}
-	access.actor.automationCause = mutation.automationCause
+	ctx = withAutomationCause(ctx, access.tx, command.tenantID, mutation.automationCause)
 	wake := withDeliverableNodeWakeAudit(ctx, command)
 	return wakePlanNodeStartsForCompletedTask(wake, access.tx, access.actor, access.projectID, before, mutation.record,
 		nodeStartEvidence{collectCause: collectCause})

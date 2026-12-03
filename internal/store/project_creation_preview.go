@@ -179,6 +179,12 @@ func prepareProjectCreation(ctx context.Context, tx *sql.Tx, actor Principal, in
 	if err := validateAutomationTemplates(config.AutomationTemplates, config.Types, plan.definition); err != nil {
 		return projectCreationPlan{}, err
 	}
+	catalog := viewCatalog{definition: plan.definition, types: indexBy(config.Types, func(kind Type) string { return kind.ID })}
+	for _, view := range plan.sharedViews {
+		if err := catalog.validateCriteriaAudience(view.ViewInput); err != nil {
+			return projectCreationPlan{}, err
+		}
+	}
 	config.Revision = 1
 	plan.config = config
 	return plan, nil

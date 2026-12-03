@@ -1,0 +1,114 @@
+package store_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"ones.local/backend/internal/store"
+)
+
+func TestGlobalSearchCatalogPrivateChangesKeepPublishedTimestampOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	reader := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	const term = "目录摘要授权时间"
+	definition := sampleProjectDefinition()
+	project := newSearchAcceptanceProject(t, repo, admin, term+"项目", definition)
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, reader.MemberID, "viewer")
+	must(t, err)
+	board, err := repo.CreateMetricBoard(ctx, admin, store.MetricBoardScope{ProjectID: project.ID},
+		store.MetricBoardInput{Name: term + "看板"})
+	must(t, err)
+	chartInput := store.MetricBoardChartInput{
+		MetricChartInput: store.MetricChartInput{
+			Name: term + "指标", Display: store.MetricChartDisplay{Type: "indicator"},
+			Query: store.PanoramaMetricQueryInput{
+				Measures: []store.PanoramaMetricMeasure{{ID: "count", Operation: "count"}},
+			},
+		},
+		Source: store.MetricBoardChartSource{Kind: "project", ProjectID: project.ID},
+	}
+	chart, err := repo.CreateMetricBoardChart(ctx, admin, board.ID, chartInput)
+	must(t, err)
+	boardRef := store.RecentSearchItemRef{Kind: "dashboard", ID: board.ID}
+	must(t, repo.RecordRecentSearchItem(ctx, reader, boardRef))
+
+	input := store.GlobalSearchInput{
+		Query: term, Categories: []string{store.SearchProjects, store.SearchCharts},
+		SpaceIDs: []string{project.SpaceID},
+	}
+	search := func(input store.GlobalSearchInput) map[string]store.SearchItem {
+		t.Helper()
+		result, err := repo.GlobalSearch(ctx, reader, input)
+		must(t, err)
+		items := make(map[string]store.SearchItem)
+		for _, group := range result.Groups {
+			for _, item := range group.Items {
+				items[item.ID] = item
+			}
+		}
+		return items
+	}
+	before := search(input)
+	if len(before) != 3 || before[project.ID].Kind != "project" || before[board.ID].Kind != "dashboard" ||
+		before[chart.ID].Kind != "chart" {
+		t.Fatalf("expected a visible project, board and chart, got %+v", before)
+	}
+	recentBefore, err := repo.RecentSearchItems(ctx, reader)
+	must(t, err)
+	assertRecentSearchIDs(t, recentBefore, board.ID)
+	var cutoff time.Time
+	for _, item := range before {
+		if item.UpdatedAt.After(cutoff) {
+			cutoff = item.UpdatedAt
+		}
+	}
+	cutoff = cutoff.Add(time.Microsecond)
+
+	definition.Types = append(definition.Types, store.ProjectWorkItemType{
+		ID: "unshared-kind", Key: "unshared-kind", Name: "私有工作项类型", Visibility: "participants",
+	})
+	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, definition)
+	must(t, err)
+	boardChanged, err := repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{
+		Name: board.Name, Revision: board.Revision, Filters: store.MetricBoardFilters{
+			WorkItemTypes: []store.MetricBoardTypeFilter{{ProjectID: project.ID, TypeID: "unshared-kind"}},
+		},
+	})
+	must(t, err)
+	chartInput.Revision = chart.Revision
+	chartInput.Query.Measures[0].ID = "replacement_count"
+	chartChanged, err := repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, chartInput)
+	must(t, err)
+	if boardChanged.Revision <= board.Revision || chartChanged.Revision <= chart.Revision {
+		t.Fatal("owner settings changes did not advance the internal revisions")
+	}
+	if after := search(input); !reflect.DeepEqual(before, after) {
+		t.Fatalf("private settings changed the search catalog:\nbefore %+v\n after %+v", before, after)
+	}
+	input.UpdatedFrom = &cutoff
+	if after := search(input); len(after) != 0 {
+		t.Fatalf("private settings moved items into the date window: %+v", after)
+	}
+	recentAfter, err := repo.RecentSearchItems(ctx, reader)
+	must(t, err)
+	if !reflect.DeepEqual(recentBefore, recentAfter) {
+		t.Fatalf("private board settings changed recent search: before %+v, after %+v", recentBefore, recentAfter)
+	}
+
+	boardName := term + "看板重新命名"
+	_, err = repo.UpdateMetricBoard(ctx, admin, board.ID, store.MetricBoardInput{
+		Name: boardName, Revision: boardChanged.Revision, Filters: boardChanged.Filters,
+	})
+	must(t, err)
+	chartInput.Revision, chartInput.Name = chartChanged.Revision, term+"指标重新命名"
+	_, err = repo.UpdateMetricBoardChart(ctx, admin, board.ID, chart.ID, chartInput)
+	must(t, err)
+	renamed := search(input)
+	if len(renamed) != 2 || renamed[board.ID].Title != boardName || renamed[chart.ID].Title != chartInput.Name {
+		t.Fatalf("renamed catalog entries did not move into the date window: %+v", renamed)
+	}
+}

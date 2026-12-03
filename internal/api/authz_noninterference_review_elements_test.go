@@ -165,7 +165,7 @@ func TestAuthorizationReviewElementRollupsHTTPNoninterferenceOnPostgres(t *testi
 		visible := completeVisibleElement(t, root.ID)
 		current := authzWorldResult(world.repo.Record(world.ctx, world.admin, world.project.ID, visible.ID)).require(t)
 		archived := authzWorldResult(world.repo.SetRecordArchived(world.ctx, world.admin, world.project.ID,
-			visible.ID, current.Revision, true)).require(t)
+			visible.ID, current.WorkItemRevision, true)).require(t)
 		if archived.ArchivedAt == nil {
 			t.Fatal("archive operation left the element active")
 		}

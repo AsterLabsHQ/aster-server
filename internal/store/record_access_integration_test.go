@@ -67,16 +67,16 @@ func exerciseRecordAccess(t *testing.T, ctx context.Context, repo *store.Store, 
 		}
 	}
 
-	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, private.Revision, true)
+	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), true)
 	must(t, err)
 	archived, err := repo.ArchivedRecords(ctx, editor, project.ID, store.RecordPageQuery{Limit: 1})
 	must(t, err)
 	if len(archived.Items) != 0 || archived.NextCursor != "" {
 		t.Fatalf("archive pagination exposed a restricted item: %#v", archived)
 	}
-	_, err = repo.SetRecordArchived(ctx, editor, project.ID, private.ID, private.Revision, false)
+	_, err = repo.SetRecordArchived(ctx, editor, project.ID, private.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, private.ID), false)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, private.Revision, false)
+	private, err = repo.SetRecordArchived(ctx, admin, project.ID, private.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, private.ID), false)
 	must(t, err)
 	private, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, AssigneeIDs: []string{editor.MemberID}})
 	must(t, err)
@@ -231,7 +231,7 @@ func exercisePinnedFormHistoryAccess(t *testing.T, ctx context.Context, repo *st
 	input := store.RecordWorkflowMigrationInput{
 		ExpectedConfigRevision: config.Revision,
 		Records: []store.RecordWorkflowMigrationRecordInput{{
-			RecordID: record.ID, ExpectedRevision: record.Revision, TargetStatusID: closed,
+			RecordID: record.ID, ExpectedRevision: currentWorkItemRevision(t, repo, admin, project.ID, record.ID), TargetStatusID: closed,
 		}},
 	}
 	preview, err := repo.PreviewRecordWorkflowMigration(ctx, admin, project.ID, input)

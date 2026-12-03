@@ -61,13 +61,14 @@ func appendEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal
 // A cross-space event receipt describes an already applied change. It grants no write access.
 type crossSpaceEventAudit interface {
 	syncJobID() string
-	matches(*sql.Tx, Principal, string, string, eventResource, any, []RecordHistoryChange) bool
+	matches(*sql.Tx, Principal, string, string, eventResource, any, []RecordHistoryChange, automationCause) bool
 }
 
 func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Principal, projectID, eventType string,
 	resource eventResource, data any, changes []RecordHistoryChange, syncAudit crossSpaceEventAudit,
 ) error {
-	if syncAudit != nil && !syncAudit.matches(tx, principal, projectID, eventType, resource, data, changes) {
+	cause := automationCauseFrom(ctx, tx, principal.TenantID)
+	if syncAudit != nil && !syncAudit.matches(tx, principal, projectID, eventType, resource, data, changes, cause) {
 		return errors.New("cross-space audit outside applied job scope")
 	}
 	requestID := principal.RequestID
@@ -132,8 +133,8 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)`,
 		event.EventID, principal.TenantID, projectID, eventActorID(event.Actor.MemberID), eventActorID(event.Actor.AppID),
 		eventActorID(event.Actor.InstallationID), eventActorID(event.Actor.AutomationRunID),
-		eventActorID(event.Actor.CrossSpaceSyncJobID), eventActorID(principal.automationCause.ProjectID),
-		eventActorID(principal.automationCause.RunID), requestID, eventType, resource.Type, resource.ID,
+		eventActorID(event.Actor.CrossSpaceSyncJobID), eventActorID(cause.ProjectID),
+		eventActorID(cause.RunID), requestID, eventType, resource.Type, resource.ID,
 		resource.Revision, string(details), event.OccurredAt, privateChanges, eventActorID(event.Actor.WorkItemTypeReuseID)); err != nil {
 		return err
 	}

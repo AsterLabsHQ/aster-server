@@ -71,6 +71,10 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 	}
 	defer tx.Rollback()
 
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+		return RecordImportSession{}, err
+	}
+
 	// Serialize per-tenant concurrency checks before taking any project lock.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('record_import:' || $1))`, actor.TenantID); err != nil {
 		return RecordImportSession{}, err
@@ -96,7 +100,15 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 			if !bytes.Equal(row.applyRequestHash, requestHash[:]) {
 				return RecordImportSession{}, conflict("idempotency_conflict", "该幂等键已用于不同的导入执行请求")
 			}
-			return row.session, tx.Commit()
+			access, err := loadRecordAccess(ctx, tx, actor, projectID)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			session, _, err := projectRecordImportSession(ctx, access, revision, row.session)
+			if err != nil {
+				return RecordImportSession{}, err
+			}
+			return session, tx.Commit()
 		}
 		return RecordImportSession{}, conflict("record_import_already_applied", "该导入会话已提交执行，不能重复提交")
 	}
@@ -110,7 +122,7 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 	if row.session.PreviewHash != hash ||
 		*row.session.PreviewConfigRevision != revision ||
 		*row.session.PreviewMappingRevision != row.session.MappingRevision {
-		return RecordImportSession{}, conflict("stale_import_preview", "项目配置、列映射或预览结果已变化，请重新预览后再执行导入")
+		return RecordImportSession{}, staleRecordImportPreview()
 	}
 	if row.session.ValidRows <= 0 {
 		return RecordImportSession{}, conflict("nothing_to_import", "当前预览没有可创建的工作项")
@@ -122,6 +134,17 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 	}
 	if _, _, err := access.loadCreatableRecordType(ctx, row.session.TypeID, true); err != nil {
 		return RecordImportSession{}, err
+	}
+	schema, err := loadRecordImportSchemaContext(ctx, access, revision, row.session.TypeID)
+	if err != nil {
+		return RecordImportSession{}, err
+	}
+	source, err := resolveRecordImportSource(row.session.SourceFormat)
+	if err != nil {
+		return RecordImportSession{}, err
+	}
+	if !recordImportMappingsWritable(source.EvaluateMappings(schema, row.session.Columns)) {
+		return RecordImportSession{}, staleRecordImportPreview()
 	}
 
 	var projectActive, tenantActive int
@@ -179,6 +202,7 @@ func (s *Store) ApplyRecordImport(ctx context.Context, actor Principal, projectI
 	}
 
 	session := row.session
+	session.Columns = projectRecordImportColumns(source, schema, session.HeaderMode, session.Columns, nil)
 	session.QueuedAt = &queuedAt
 	session.UpdatedAt = updatedAt
 	return session, nil
@@ -196,8 +220,8 @@ func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, project
 	}
 
 	var result RecordImportSession
-	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+	err := s.writeProject(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, func(tx *sql.Tx, revision int64) error {
+		access, err := loadRecordAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
@@ -208,12 +232,12 @@ func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, project
 		if !access.admin && !sessionActorMatches(actor, row.actorMemberID, row.actorInstallationID) {
 			return recordImportNotFound()
 		}
-		if row.session.Status == RecordImportStatusCanceled {
-			result = row.session
-			return nil
-		}
-		if row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning {
+		if row.session.Status != RecordImportStatusCanceled && row.session.Status != RecordImportStatusPending && row.session.Status != RecordImportStatusRunning {
 			return conflict("record_import_not_cancelable", "导入任务已结束，无法取消")
+		}
+		result, _, err = projectRecordImportSession(ctx, access, revision, row.session)
+		if err != nil || row.session.Status == RecordImportStatusCanceled {
+			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE record_import_rows
 			SET execution_status = 'skipped',
@@ -242,7 +266,6 @@ func (s *Store) CancelRecordImport(ctx context.Context, actor Principal, project
 			actor.TenantID, projectID, importID, RecordImportStatusCanceled, newlySkipped).Scan(&canceledAt, &finishedAt, &updatedAt); err != nil {
 			return err
 		}
-		result = row.session
 		result.Status = RecordImportStatusCanceled
 		result.SkippedRows += int(newlySkipped)
 		result.CanceledAt = &canceledAt
@@ -607,6 +630,9 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 			return err
 		}
 		columns := source.EvaluateMappings(schema, lockedRow.session.Columns)
+		if !recordImportMappingsWritable(columns) {
+			return conflict("record_import_mapping_unavailable", "导入列映射已不可用，请重新预览后再提交")
+		}
 		members, err := loadRecordImportMemberDirectory(ctx, tx, tenantID, projectID)
 		if err != nil {
 			return err
@@ -1080,7 +1106,8 @@ func (s *Store) RecordImportErrors(ctx context.Context, actor Principal, project
 	}
 	defer tx.Rollback()
 
-	if _, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true); err != nil {
+	revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
+	if err != nil {
 		return RecordImportTemplateResult{}, err
 	}
 	access, err := loadRecordAccess(ctx, tx, actor, projectID)
@@ -1100,8 +1127,12 @@ func (s *Store) RecordImportErrors(ctx context.Context, actor Principal, project
 		return RecordImportTemplateResult{}, err
 	}
 
-	headerRow1, headerRow2, errorColIdx := buildImportErrorReportHeaders(row.session)
-	useExecutionErrors := row.session.QueuedAt != nil || row.session.Status != RecordImportStatusPending
+	session, visibility, err := projectRecordImportSession(ctx, access, revision, row.session)
+	if err != nil {
+		return RecordImportTemplateResult{}, err
+	}
+	headerRow1, headerRow2, errorColIdx := buildImportErrorReportHeaders(session)
+	useExecutionErrors := session.QueuedAt != nil || session.Status != RecordImportStatusPending
 
 	type errorReportRow struct {
 		rowIndex      int
@@ -1167,7 +1198,7 @@ func (s *Store) RecordImportErrors(ctx context.Context, actor Principal, project
 			}
 			for _, item := range batch {
 				lastIdx = item.rowIndex
-				errText := formatImportErrorDescription(useExecutionErrors, item.previewErrors, item.errorColumn, item.errorMessage, item.errorCode)
+				errText := visibility.formatImportErrorDescription(useExecutionErrors, item.previewErrors, item.errorColumn, item.errorMessage, item.errorCode)
 				outCells := buildImportErrorReportRow(item.rawCells, len(headerRow1), errorColIdx, errText, true)
 				if err := writer.Write(outCells); err != nil {
 					return RecordImportTemplateResult{}, err
@@ -1232,7 +1263,7 @@ func (s *Store) RecordImportErrors(ctx context.Context, actor Principal, project
 			}
 			for _, item := range batch {
 				lastIdx = item.rowIndex
-				errText := formatImportErrorDescription(useExecutionErrors, item.previewErrors, item.errorColumn, item.errorMessage, item.errorCode)
+				errText := visibility.formatImportErrorDescription(useExecutionErrors, item.previewErrors, item.errorColumn, item.errorMessage, item.errorCode)
 				outCells := buildImportErrorReportRow(item.rawCells, len(headerRow1), errorColIdx, errText, false)
 				if err := writeXLSXRow(outCells); err != nil {
 					return RecordImportTemplateResult{}, err

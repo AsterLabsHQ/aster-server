@@ -97,7 +97,7 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	finished := "finished"
 	_, err = repo.UpdateRecord(ctx, admin, project.ID, private.ID, store.UpdateRecordInput{Revision: private.Revision, Status: &finished})
 	must(t, err)
-	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, archived.Revision, true)
+	_, err = repo.SetRecordArchived(ctx, admin, project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
 	assertValues := func(values map[string]json.RawMessage, want map[string]string) {
 		t.Helper()
