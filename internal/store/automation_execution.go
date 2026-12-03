@@ -209,7 +209,7 @@ func requireAutomationAction(ctx context.Context, access recordAccess, source Re
 	if command == nil || !command.matchesProject(access.tx, access.actor, access.projectID) ||
 		command.dryRun != dryRun || command.action.Kind != kind || source.ID != command.sourceID ||
 		source.Revision != command.sourceRevision || source.TypeID != command.execution.sourceTypeID ||
-		access.admin || access.projectEditor || access.actor.crossSpaceSync != nil {
+		access.admin || access.projectEditor {
 		return nil, automationAuthorityUnavailable()
 	}
 	return command, nil

@@ -28,9 +28,6 @@ type eventActor struct {
 }
 
 func principalEventActor(principal Principal) eventActor {
-	if principal.crossSpaceSync != nil {
-		return eventActor{Kind: "system", CrossSpaceSyncJobID: principal.crossSpaceSync.jobID}
-	}
 	if principal.IsApplication() {
 		return eventActor{Kind: "application", AppID: principal.AppID, InstallationID: principal.InstallationID}
 	}
@@ -74,21 +71,6 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 		return errors.New("cross-space audit outside applied job scope")
 	}
 	requestID := principal.RequestID
-	if identity := principal.crossSpaceSync; identity != nil {
-		if identity.tx != tx || identity.projectID != projectID || identity.recordID != resource.ID ||
-			identity.jobID == "" || (resource.Type != "work_item" && (identity.assignment == nil || resource.Type != "work_item_plan")) {
-			return errors.New("cross-space sync audit outside job scope")
-		}
-		switch {
-		case identity.assignment != nil:
-			if !validCrossSpaceNodeSyncAudit(identity, eventType, resource, data, changes) {
-				return errors.New("cross-space sync audit contains an event outside node assignment job scope")
-			}
-		default:
-			return errors.New("cross-space sync audit has no node operation")
-		}
-		requestID = identity.jobID
-	}
 	actor, requestID, err := projectEventAttribution(ctx, tx, principal, projectID, eventType, resource, requestID)
 	if err != nil {
 		return err
@@ -179,10 +161,8 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 	}
 	switch eventType {
 	case recordNodeAssigneesChangedEvent, recordRolesChangedEvent, "work_item.plan_updated":
-		if event.Actor.CrossSpaceSyncJobID == "" {
-			if err := enqueueCrossSpaceNodeSync(ctx, tx, principal, projectID, eventType, resource, event.EventID, data); err != nil {
-				return err
-			}
+		if err := enqueueCrossSpaceNodeSync(ctx, tx, event); err != nil {
+			return err
 		}
 	}
 	if publicPayload != nil && isCrossSpaceLinkEvent(eventType) {
@@ -221,7 +201,7 @@ func appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, principal Pr
 			}
 		}
 		if len(fieldIDs) != 0 {
-			return enqueueCrossSpaceSync(ctx, tx, principal, projectID, resource.ID, event.EventID, resource.Revision, fieldIDs)
+			return enqueueCrossSpaceSync(ctx, tx, event.TenantID, projectID, resource.ID, event.EventID, resource.Revision, fieldIDs)
 		}
 	}
 	if publicPayload != nil {

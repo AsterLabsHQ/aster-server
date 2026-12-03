@@ -812,8 +812,7 @@ func applyRecordUpdate(ctx context.Context, access recordAccess, configRevision 
 	dryRun bool, crossSpaceStatus *crossSpaceStatusWrite,
 ) (Record, error) {
 	tx, principal, projectID := access.tx, access.actor, access.projectID
-	if principal.crossSpaceSync != nil ||
-		(crossSpaceStatus != nil && !crossSpaceStatus.matches(access, configRevision, recordID, input, dryRun)) {
+	if crossSpaceStatus != nil && !crossSpaceStatus.matches(access, configRevision, recordID, input, dryRun) {
 		return Record{}, crossSpaceSyncWriteDenied()
 	}
 	if err := access.requireVisible(ctx, recordID); err != nil {

@@ -70,13 +70,10 @@ func reconcileDeliverableNodesWithCauseEvidence(ctx context.Context, tx *sql.Tx,
 	}
 	ctx = context.WithValue(ctx, deliverableReconciliationKey{}, queue)
 	system := Principal{TenantID: actor.TenantID, automationCause: evidence.inherited.cause}
-	if actor.canInheritAutomationCause() {
-		system.automationCause = actor.automationCause
-	}
 	if command := automationActionFrom(ctx, actor); command != nil && command.matchesProject(tx, actor, projectID) {
 		system.automationCause = automationCause{ProjectID: projectID, RunID: command.runID}
 	}
-	collectCause := actor.canInheritAutomationCause() || evidence.collectPrerequisiteCauses
+	collectCause := evidence.collectPrerequisiteCauses
 	// The project lock covers the published workflow and the current attempts.
 	// Looking up possible targets does not grant project or work-item access.
 	access := recordAccess{tx: tx, actor: system, projectID: projectID}

@@ -103,15 +103,15 @@ func TestCrossSpaceFieldWriteIsBoundToCheckedScopeAndValues(t *testing.T) {
 	}
 }
 
-func TestCrossSpaceAssigneeRefillAuditAuthority(t *testing.T) {
-	authority := crossSpaceSyncAuthority{assignment: &crossSpaceNodeSyncWriteAuthority{roleID: "owner"}}
+func TestCrossSpaceAssigneeRefillAuditPayload(t *testing.T) {
+	var refill *crossSpaceAssigneeRefill
 	resource := eventResource{Revision: 7}
 	details := map[string]any{"nodeId": "build", "workflowId": "delivery", "previousMemberIds": []string{}, "memberIds": []string{"owner"}}
-	if authority.permitsAssigneeRefill(resource, details, nil) {
+	if refill.matches(resource, details, nil) {
 		t.Fatal("field authority accepted a node event before refilling a roster")
 	}
-	authority.assigneeRefill = &crossSpaceAssigneeRefill{nodeID: "build", workflowID: "delivery", revision: 7, memberIDs: []string{"owner"}}
-	if !authority.permitsAssigneeRefill(resource, details, nil) {
+	refill = &crossSpaceAssigneeRefill{nodeID: "build", workflowID: "delivery", revision: 7, memberIDs: []string{"owner"}}
+	if !refill.matches(resource, details, nil) {
 		t.Fatal("refill authority rejected the actual roster audit")
 	}
 	for field, forged := range map[string]any{
@@ -119,19 +119,19 @@ func TestCrossSpaceAssigneeRefillAuditAuthority(t *testing.T) {
 	} {
 		original := details[field]
 		details[field] = forged
-		if authority.permitsAssigneeRefill(resource, details, nil) {
+		if refill.matches(resource, details, nil) {
 			t.Errorf("refill authority accepted a different %s", field)
 		}
 		details[field] = original
 	}
-	if authority.permitsAssigneeRefill(eventResource{Revision: 8}, details, nil) {
+	if refill.matches(eventResource{Revision: 8}, details, nil) {
 		t.Error("refill authority accepted a different record revision")
 	}
-	if authority.permitsAssigneeRefill(resource, details, []RecordHistoryChange{{Field: "value", FieldID: "extended"}}) {
+	if refill.matches(resource, details, []RecordHistoryChange{{Field: "value", FieldID: "extended"}}) {
 		t.Error("refill authority accepted attached private field changes")
 	}
-	authority.assignment = nil
-	if authority.permitsAssigneeRefill(resource, details, nil) {
+	refill = nil
+	if refill.matches(resource, details, nil) {
 		t.Error("an unscoped node job could authorize a derived roster audit")
 	}
 }

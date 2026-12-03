@@ -256,26 +256,17 @@ func writeCrossSpaceNodeSyncTarget(ctx context.Context, access recordAccess, job
 	if err != nil {
 		return nodeSyncMemberOutcome(err)
 	}
-	authority := &crossSpaceNodeSyncWriteAuthority{
-		nodeID: rule.Target.NodeID, workflowID: rule.Target.WorkflowID, roleID: rule.TargetRoleID,
-		before: sliceOrEmpty(target.MemberIDs), members: sliceOrEmpty(source.MemberIDs), recordRevision: record.Revision,
+	command, err := newCrossSpaceNodeAssignmentWrite(access, job, rule, source, target, record, membersChanged, scheduleChanged)
+	if err != nil {
+		return nodeSyncMemberOutcome(err)
 	}
 	if membersChanged {
-		authority.recordRevision++
-	}
-	if scheduleChanged {
-		authority.planRevision = target.PlanRevision + 1
-	}
-	access.actor.crossSpaceSync = &crossSpaceSyncAuthority{
-		tx: access.tx, projectID: job.TargetProjectID, recordID: job.TargetRecordID, jobID: job.ID, assignment: authority,
-	}
-	if membersChanged {
-		if err := applyCrossSpaceNodeSyncMembers(ctx, access, &record, rule, target, flow, authority); err != nil {
+		if err := command.applyMembers(ctx, access, &record, flow); err != nil {
 			return nodeSyncMemberOutcome(err)
 		}
 	}
 	if scheduleChanged {
-		if err := applyCrossSpaceNodeSyncSchedule(ctx, access, record, rule.Target.NodeID, source.Schedule); err != nil {
+		if err := command.applySchedule(ctx, access, record); err != nil {
 			if domain := crossSpaceSyncDomainStatus(err); domain >= 400 && domain < 500 {
 				return crossSpaceSyncFailed, "target_node_rejected", nil
 			}
@@ -340,29 +331,35 @@ func validateCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess,
 	return flow, nil
 }
 
-func applyCrossSpaceNodeSyncMembers(ctx context.Context, access recordAccess, record *Record, rule CrossSpaceNodeSyncRule,
-	target crossSpaceNodeSyncSnapshot, flow *recordFlowSnapshot, authority *crossSpaceNodeSyncWriteAuthority) error {
-	if rule.TargetRoleID != "" {
-		return applyCrossSpaceNodeSyncRole(ctx, access, record, rule.TargetRoleID, authority.members, authority)
+func (command crossSpaceNodeAssignmentWrite) applyMembers(ctx context.Context, access recordAccess, record *Record, flow *recordFlowSnapshot) error {
+	if !command.matches(access, *record, command.initialRecordRevision) || !command.membersChanged {
+		return crossSpaceSyncWriteDenied()
+	}
+	if command.roleID != "" {
+		return command.applyRole(ctx, access, record)
+	}
+	if flow == nil || flow.NodeFlow == nil {
+		return invisibleRecord()
 	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	state, err := loadRecordNodeState(ctx, tx, actor.TenantID, projectID, record.ID, flow.NodeFlow.Nodes)
 	if err != nil {
 		return err
 	}
-	activeIndex, hasAttempt := state.currentAttempts()[rule.Target.NodeID]
-	if target.Phase == nodeActive {
-		if !hasAttempt || state.Attempts[activeIndex].Attempt != target.Attempt {
+	activeIndex, hasAttempt := state.currentAttempts()[command.nodeID]
+	if command.phase == nodeActive {
+		if !hasAttempt || state.Attempts[activeIndex].Attempt != command.attempt || state.Attempts[activeIndex].State != nodeActive {
 			return conflict("node_attempt_conflict", "目标节点轮次已更新")
 		}
-		authority.revoked = []recordNodeAttemptRef{{NodeID: rule.Target.NodeID, Attempt: target.Attempt}}
 	}
-	return writeRecordNodeAssignees(ctx, access, record, rule.Target.NodeID, target.MemberIDs, authority.members, &state, activeIndex, target.Phase)
+	receipt := command.audit()
+	return writeRecordNodeAssigneesWithAudit(ctx, access, record, command.nodeID, command.before, command.members,
+		&state, activeIndex, command.phase, &receipt)
 }
 
-func applyCrossSpaceNodeSyncRole(ctx context.Context, access recordAccess, record *Record, roleID string, members []string,
-	authority *crossSpaceNodeSyncWriteAuthority) error {
+func (command crossSpaceNodeAssignmentWrite) applyRole(ctx context.Context, access recordAccess, record *Record) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
+	roleID, members := command.roleID, command.members
 	before := *record
 	assignments := make(map[string][]string, len(before.RoleAssignments)+1)
 	maps.Copy(assignments, before.RoleAssignments)
@@ -376,7 +373,7 @@ func applyCrossSpaceNodeSyncRole(ctx context.Context, access recordAccess, recor
 	if err != nil {
 		return err
 	}
-	authority.revoked, err = invalidateRecordNodeRoleVotes(ctx, tx, actor.TenantID, projectID, record.ID, before.RoleAssignments, assignments)
+	revoked, err := invalidateRecordNodeRoleVotes(ctx, tx, actor.TenantID, projectID, record.ID, before.RoleAssignments, assignments)
 	if err != nil {
 		return err
 	}
@@ -389,24 +386,46 @@ func applyCrossSpaceNodeSyncRole(ctx context.Context, access recordAccess, recor
 	if err := access.requireRecordAudienceAfterWrite(ctx, record.ID); err != nil {
 		return err
 	}
-	if err := appendRecordRolesChanged(ctx, tx, actor, projectID, *record, []string{roleID}); err != nil {
+	receipt := command.audit()
+	resource := recordResource(*record)
+	if err := receipt.append(ctx, actor, recordRolesChangedEvent, resource, map[string][]string{"roleIds": {roleID}}); err != nil {
 		return err
 	}
-	if err := appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, *record, authority.revoked); err != nil {
-		return err
+	if len(revoked) != 0 {
+		receipt.revoked = revoked
+		if err := receipt.append(ctx, actor, "work_item.node_confirmations_revoked", resource,
+			map[string][]recordNodeAttemptRef{"attempts": revoked}); err != nil {
+			return err
+		}
 	}
 	refills, err := initializeRecordNodeAssignees(ctx, tx, actor.TenantID, projectID, record.ID, planned)
 	if err != nil {
 		return err
 	}
-	return appendRecordNodeAssigneeRefillEvents(ctx, tx, actor, projectID, *record, refills)
+	for _, nodeID := range slices.Sorted(maps.Keys(refills)) {
+		members := refills[nodeID]
+		receipt.refill = &crossSpaceAssigneeRefill{nodeID: nodeID, workflowID: record.WorkflowID, revision: record.Revision, memberIDs: members}
+		if err := receipt.append(ctx, actor, recordNodeAssigneesChangedEvent, resource,
+			recordNodeAssigneesChangedData(record.WorkflowID, nodeID, nil, members)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func applyCrossSpaceNodeSyncSchedule(ctx context.Context, access recordAccess, record Record, nodeID string, schedule *Schedule) error {
+func (command crossSpaceNodeAssignmentWrite) applySchedule(ctx context.Context, access recordAccess, record Record) error {
+	receipt := command.audit()
+	if !command.matches(access, record, receipt.recordRevision) || command.planRevision == 0 {
+		return crossSpaceSyncWriteDenied()
+	}
 	tx, actor, projectID := access.tx, access.actor, access.projectID
+	nodeID, schedule := command.nodeID, command.schedule
 	settings, err := loadRecordPlanSettings(ctx, tx, actor.TenantID, projectID, record.ID)
 	if err != nil {
 		return err
+	}
+	if settings.Revision+1 != command.planRevision {
+		return conflict("stale_plan_revision", "项目排期已变更，请刷新后再编辑")
 	}
 	settings.NodeSchedules = slices.DeleteFunc(settings.NodeSchedules, func(entry RecordPlanNodeSchedule) bool { return entry.NodeID == nodeID })
 	if schedule != nil {
@@ -420,7 +439,7 @@ func applyCrossSpaceNodeSyncSchedule(ctx context.Context, access recordAccess, r
 	if err := insertRecordPlanRevision(ctx, tx, actor.TenantID, projectID, record, settings); err != nil {
 		return err
 	}
-	return appendEvent(ctx, tx, actor, projectID, "work_item.plan_updated",
+	return receipt.append(ctx, actor, "work_item.plan_updated",
 		eventResource{Type: "work_item_plan", ID: record.ID, Revision: settings.Revision},
 		map[string]any{"planRevision": settings.Revision, "recordRevision": record.Revision})
 }

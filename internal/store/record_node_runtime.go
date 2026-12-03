@@ -474,7 +474,7 @@ func commitRecordNodeMutation(ctx context.Context, access recordAccess, before R
 	if err := access.requireRecordAudienceAfterWrite(ctx, before.ID); err != nil {
 		return err
 	}
-	if evidence.internal || wakeActor.canInheritAutomationCause() {
+	if evidence.internal {
 		wakeActor.automationCause = mutation.automationCause
 	}
 	return wakePlanNodeStartsForCompletedTask(ctx, tx, wakeActor, projectID, before, mutation.record, evidence)

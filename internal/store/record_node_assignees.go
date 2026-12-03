@@ -420,6 +420,12 @@ func (s *Store) SetRecordNodeAssignees(ctx context.Context, actor Principal, pro
 
 func writeRecordNodeAssignees(ctx context.Context, access recordAccess, record *Record, nodeID string, before, members []string,
 	state *recordNodeState, current int, phase string) error {
+	return writeRecordNodeAssigneesWithAudit(ctx, access, record, nodeID, before, members, state, current, phase, nil)
+}
+
+func writeRecordNodeAssigneesWithAudit(ctx context.Context, access recordAccess, record *Record, nodeID string, before, members []string,
+	state *recordNodeState, current int, phase string, receipt *crossSpaceNodeAssignmentAudit,
+) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	if _, err := tx.ExecContext(ctx, `DELETE FROM record_node_assignees owner USING records r
 		WHERE (r.tenant_id,r.project_id,r.id,owner.node_id)=($1,$2,$3,$4)
@@ -447,14 +453,24 @@ func writeRecordNodeAssignees(ctx context.Context, access recordAccess, record *
 			if err := saveRecordNodeState(ctx, tx, actor.TenantID, projectID, record.ID, *state); err != nil {
 				return err
 			}
-			if err := appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, *record,
-				[]recordNodeAttemptRef{{NodeID: nodeID, Attempt: attempt.Attempt}}); err != nil {
+			revoked := []recordNodeAttemptRef{{NodeID: nodeID, Attempt: attempt.Attempt}}
+			var audit crossSpaceEventAudit
+			if receipt != nil {
+				receipt.revoked = revoked
+				audit = receipt
+			}
+			if err := appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked",
+				recordResource(*record), map[string][]recordNodeAttemptRef{"attempts": revoked}, nil, audit); err != nil {
 				return err
 			}
 		}
 	}
 	if err := access.requireRecordAudienceAfterWrite(ctx, record.ID); err != nil {
 		return err
+	}
+	if receipt != nil {
+		return receipt.append(ctx, actor, recordNodeAssigneesChangedEvent, recordResource(*record),
+			recordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members))
 	}
 	return appendRecordNodeAssigneesChanged(ctx, tx, actor, projectID, *record, nodeID, before, members)
 }
@@ -490,16 +506,7 @@ func recordNodeAssigneesChangedData(workflowID, nodeID string, before, members [
 func appendRecordNodeAssigneeRefillEvents(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, record Record, refills map[string][]string) error {
 	for _, nodeID := range slices.Sorted(maps.Keys(refills)) {
 		members := refills[nodeID]
-		eventActor := actor
-		if authority := actor.crossSpaceSync; authority != nil {
-			// Scope the node job's derived audit to the roster just persisted.
-			refillAuthority := *authority
-			refillAuthority.assigneeRefill = &crossSpaceAssigneeRefill{
-				nodeID: nodeID, workflowID: record.WorkflowID, revision: record.Revision, memberIDs: members,
-			}
-			eventActor.crossSpaceSync = &refillAuthority
-		}
-		if err := appendRecordNodeAssigneesChanged(ctx, tx, eventActor, projectID, record, nodeID, nil, members); err != nil {
+		if err := appendRecordNodeAssigneesChanged(ctx, tx, actor, projectID, record, nodeID, nil, members); err != nil {
 			return err
 		}
 	}

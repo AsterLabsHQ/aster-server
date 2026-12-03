@@ -8,23 +8,10 @@ import (
 	"slices"
 )
 
-// The worker mints this authority for one checked node operation.
-type crossSpaceSyncAuthority struct {
-	tx                         *sql.Tx
-	projectID, recordID, jobID string
-	assigneeRefill             *crossSpaceAssigneeRefill
-	assignment                 *crossSpaceNodeSyncWriteAuthority
-}
-
 type crossSpaceAssigneeRefill struct {
 	nodeID, workflowID string
 	revision           int64
 	memberIDs          []string
-}
-
-func (authority *crossSpaceSyncAuthority) permitsAssigneeRefill(resource eventResource, data any, changes []RecordHistoryChange) bool {
-	return authority.assignment != nil && authority.assignment.roleID != "" &&
-		authority.assigneeRefill.matches(resource, data, changes)
 }
 
 func (refill *crossSpaceAssigneeRefill) matches(resource eventResource, data any, changes []RecordHistoryChange) bool {

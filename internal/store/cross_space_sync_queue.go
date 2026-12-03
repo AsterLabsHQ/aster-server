@@ -101,8 +101,8 @@ func scanCrossSpaceSyncEnqueueCandidate(row scanner) (crossSpaceSyncEnqueueCandi
 
 // enqueueCrossSpaceSync runs under the source project write lock, after the
 // source audit row has been appended. fieldIDs already reflects event-time ACL.
-func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, principal Principal, projectID, recordID, eventID string, revision int64, fieldIDs []string) error {
-	if len(fieldIDs) == 0 || principal.crossSpaceSync != nil || automationExecutionForActor(ctx, principal) != nil {
+func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, eventID string, revision int64, fieldIDs []string) error {
+	if len(fieldIDs) == 0 {
 		return nil
 	}
 	candidates, err := queryRows(ctx, tx, scanCrossSpaceSyncEnqueueCandidate, crossSpaceSyncEdgesSQL+`
@@ -117,7 +117,7 @@ func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, principal Principal,
 			ORDER BY changed.id COLLATE "C"
 		) AS field_ids
 	) mapped `+crossSpaceSyncCandidateWhereSQL+`
-		AND cardinality(mapped.field_ids) > 0`, principal.TenantID, projectID, recordID, revision, fieldIDs)
+		AND cardinality(mapped.field_ids) > 0`, tenantID, projectID, recordID, revision, fieldIDs)
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, principal Principal,
 		key := ruleKey{candidate.RelationID, candidate.Direction}
 		allowed, exists := eligible[key]
 		if !exists {
-			allowed, err = crossSpaceSyncEnqueueAuthorized(ctx, tx, principal.TenantID, candidate)
+			allowed, err = crossSpaceSyncEnqueueAuthorized(ctx, tx, tenantID, candidate)
 			if err != nil {
 				return err
 			}
@@ -139,7 +139,7 @@ func enqueueCrossSpaceSync(ctx context.Context, tx *sql.Tx, principal Principal,
 			ready = append(ready, candidate)
 		}
 	}
-	return insertCrossSpaceSyncCandidates(ctx, tx, principal.TenantID, eventID, projectID, recordID, revision, ready)
+	return insertCrossSpaceSyncCandidates(ctx, tx, tenantID, eventID, projectID, recordID, revision, ready)
 }
 
 func insertCrossSpaceSyncCandidates(ctx context.Context, tx *sql.Tx, tenantID, eventID, projectID, recordID string,
