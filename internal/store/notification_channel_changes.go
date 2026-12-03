@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -60,7 +60,9 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 		}
 	}
 	var result NotificationChannelResult
-	err = s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(tx *sql.Tx) error {
+	err = s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
+		tx := authorization.Transaction()
+		scope := notificationChannelScope{tenantID: authorization.TenantID(), spaceID: authorization.SpaceID(), channelID: channelID}
 		item, err := lockNotificationChannel(ctx, tx, scope, input.ExpectedRevision)
 		if err != nil {
 			return err
@@ -101,7 +103,7 @@ func (s *Store) UpdateSpaceNotificationChannel(ctx context.Context, actor Princi
 				updated_at=GREATEST(updated_at,statement_timestamp())
 			WHERE (tenant_id,space_id,id)=($1,$2,$3) RETURNING `+notificationChannelColumns,
 			scope.tenantID, scope.spaceID, scope.channelID, name, item.EndpointHost, item.endpointCipher,
-			item.webhookSeed, item.feishuCipher, enabled, item.generation, actor.MemberID))
+			item.webhookSeed, item.feishuCipher, enabled, item.generation, authorization.Subject().MemberID()))
 		if err != nil {
 			return err
 		}
@@ -151,8 +153,9 @@ func (s *Store) DeleteSpaceNotificationChannel(ctx context.Context, actor Princi
 	if revision < 1 {
 		return invalid("invalid_revision", "请提供当前通知渠道修订号")
 	}
-	scope := notificationChannelScope{tenantID: actor.TenantID, spaceID: spaceID, channelID: channelID}
-	return s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(tx *sql.Tx) error {
+	return s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
+		tx := authorization.Transaction()
+		scope := notificationChannelScope{tenantID: authorization.TenantID(), spaceID: authorization.SpaceID(), channelID: channelID}
 		if _, err := lockNotificationChannel(ctx, tx, scope, revision); err != nil {
 			return err
 		}
@@ -160,7 +163,7 @@ func (s *Store) DeleteSpaceNotificationChannel(ctx context.Context, actor Princi
 			SET enabled=false,revision=revision+1,generation=generation+1,updated_by_member_id=$4,deleted_by_member_id=$4,
 				updated_at=GREATEST(updated_at,statement_timestamp()),deleted_at=GREATEST(updated_at,statement_timestamp())
 			WHERE (tenant_id,space_id,id)=($1,$2,$3) RETURNING `+notificationChannelColumns,
-			scope.tenantID, scope.spaceID, scope.channelID, actor.MemberID))
+			scope.tenantID, scope.spaceID, scope.channelID, authorization.Subject().MemberID()))
 		if err != nil {
 			return err
 		}

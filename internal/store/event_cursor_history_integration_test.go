@@ -103,13 +103,20 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 			t.Fatalf("partial page did not end at the expected durable event: %+v", page)
 		}
 		assertSubscriptionWorkItem(t, page.Items[0], install, "work_item.created", first.ID)
-		assertOnly(t, pull(t, install, sub, page.NextCursor, 1), install, second)
+		final := pull(t, install, sub, page.NextCursor, 1)
+		assertOnly(t, final, install, second)
+		idle := pull(t, install, sub, final.NextCursor, 1)
+		if idle.HasMore || len(idle.Items) != 0 {
+			t.Fatalf("expected idle poll following the final page: %+v", idle)
+		}
 
 		removeTail(t, install, original.position, 2)
 		if current := tail(t, install); current.position >= original.position {
 			t.Fatalf("fixture outbox tail did not move behind the issued cursor: %+v", current)
 		}
 		requireChanged(t, install, sub, page.NextCursor)
+		requireChanged(t, install, sub, final.NextCursor)
+		requireChanged(t, install, sub, idle.NextCursor)
 		resetPosition(t, original.position)
 		createRecord(t, install, "恢复后首个新事件")
 		if reused := tail(t, install); reused.position != original.position || reused.id == original.id || !reused.visible {
@@ -124,7 +131,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
 	})
 
-	t.Run("final page and checkpoint anchor a hidden watermark", func(t *testing.T) {
+	t.Run("hidden tail removal preserves the final page and checkpoint", func(t *testing.T) {
 		install := newProject(t, "游标绑定未订阅事件")
 		sub := newSubscription(t, install)
 		first := createRecord(t, install, "可读事件之后有项目操作")
@@ -146,12 +153,57 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		_, err = db.ExecContext(t.Context(), `DELETE FROM event_outbox WHERE (tenant_id,project_id,position,event_id)=($1,$2,$3,$4)`,
 			owner.TenantID, install.project.ID, filtered.position, filtered.id)
 		must(t, err)
-		// Even with both visible events retained, their cursors cross the disappeared hidden event.
+		assertOnly(t, pull(t, install, sub, page.NextCursor, 0), install, fresh)
+		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
+
+		_, err = db.ExecContext(t.Context(), `DELETE FROM event_outbox WHERE (tenant_id,project_id,position,event_id)=($1,$2,$3,$4)`,
+			owner.TenantID, install.project.ID, visible.position, visible.id)
+		must(t, err)
 		requireChanged(t, install, sub, page.NextCursor)
-		requireChanged(t, install, sub, checkpoint.Cursor)
+		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
 	})
 
-	t.Run("omitted cursor validates the persisted enrollment history", func(t *testing.T) {
+	t.Run("hidden tail replacement is returned from both ordinary continuations", func(t *testing.T) {
+		install := newProject(t, "隐藏游标位置重用")
+		sub := newSubscription(t, install)
+		first := createRecord(t, install, "已送达事件")
+		visible := tail(t, install)
+
+		beforeHidden := pull(t, install, sub, sub.StartCursor, 0)
+		assertOnly(t, beforeHidden, install, first)
+		_, err := repo.SetProjectMember(t.Context(), owner, install.project.ID, "chen", "viewer")
+		must(t, err)
+		hidden := tail(t, install)
+		if hidden.position <= visible.position || hidden.visible {
+			t.Fatalf("expected a hidden event after the delivered anchor: %+v", hidden)
+		}
+		afterHidden := pull(t, install, sub, sub.StartCursor, 0)
+		assertOnly(t, afterHidden, install, first)
+		idle := pull(t, install, sub, afterHidden.NextCursor, 0)
+		if idle.HasMore || len(idle.Items) != 0 ||
+			len(beforeHidden.NextCursor) != len(afterHidden.NextCursor) ||
+			len(beforeHidden.NextCursor) != len(idle.NextCursor) {
+			t.Fatalf("a hidden event changed the ordinary pull's visible results or cursor shape: %+v", idle)
+		}
+		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
+		must(t, err)
+
+		removeTail(t, install, hidden.position, 1)
+		resetPosition(t, hidden.position)
+		replacement := createRecord(t, install, "恢复后重用隐藏位置的可见事件")
+		reused := tail(t, install)
+		if reused.position != hidden.position || reused.id == hidden.id || !reused.visible {
+			t.Fatalf("fixture did not reuse the hidden position with a new visible event: %+v", reused)
+		}
+		for _, cursor := range []string{beforeHidden.NextCursor, afterHidden.NextCursor, idle.NextCursor} {
+			assertOnly(t, pull(t, install, sub, cursor, 1), install, replacement)
+		}
+		if skipped := pull(t, install, sub, checkpoint.Cursor, 1); skipped.HasMore || len(skipped.Items) != 0 {
+			t.Fatalf("explicit checkpoint did not retain its intentionally selected floor: %+v", skipped)
+		}
+	})
+
+	t.Run("omitted and transferred start cursors retain the enrollment floor", func(t *testing.T) {
 		install := newProject(t, "游标订阅起点历史")
 		_, err := repo.SetProjectMember(t.Context(), owner, install.project.ID, "chen", "viewer")
 		must(t, err)
@@ -162,24 +214,26 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		}
 
 		removeTail(t, install, start.position, 1)
-		requireChanged(t, install, sub, "")
-		requireChanged(t, install, sub, sub.StartCursor)
-		_, err = repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
-		requireDomainError(t, err, http.StatusGone, "event_cursor_history_changed")
-
-		resetPosition(t, start.position)
-		createRecord(t, install, "旧入订序号的新事件")
-		if reused := tail(t, install); reused.position != start.position || reused.id == start.id {
-			t.Fatalf("fixture did not replace the enrolled history: %+v", reused)
+		for _, cursor := range []string{"", sub.StartCursor} {
+			if page := pull(t, install, sub, cursor, 0); page.HasMore || len(page.Items) != 0 {
+				t.Fatalf("enrollment replayed prior events after a hidden tail was removed: %+v", page)
+			}
 		}
-		requireChanged(t, install, sub, "")
-		requireChanged(t, install, sub, sub.StartCursor)
-
-		// An explicit checkpoint can rebase onto the new event at the same position.
 		checkpoint, err := repo.EventSubscriptionCheckpoint(t.Context(), install.app, sub.ID)
 		must(t, err)
-		fresh := createRecord(t, install, "从新历史恢复")
+		fresh := createRecord(t, install, "隐藏起点消失后的新增工作项")
+		for _, cursor := range []string{"", sub.StartCursor, checkpoint.Cursor} {
+			assertOnly(t, pull(t, install, sub, cursor, 0), install, fresh)
+		}
+		memberPage, err := repo.EventSubscriptionEvents(t.Context(), owner, sub.ID, store.EventFeedQuery{Cursor: sub.StartCursor})
+		must(t, err)
+		assertOnly(t, memberPage, install, fresh)
+		_, err = repo.EventSubscriptionEvents(t.Context(), install.app, sub.ID, store.EventFeedQuery{Cursor: memberPage.NextCursor})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+		_, err = repo.EventSubscriptionEvents(t.Context(), owner, sub.ID, store.EventFeedQuery{Cursor: checkpoint.Cursor})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+		rotated := issueEventTestPrincipal(t, repo, credentials, []string{store.ApplicationScopeEventsRead})
+		install.app = rotated
 		assertOnly(t, pull(t, install, sub, checkpoint.Cursor, 0), install, fresh)
-		requireChanged(t, install, sub, "")
 	})
 }

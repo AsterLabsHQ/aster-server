@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -15,45 +16,65 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 		TenantID:          "tenant-a",
 		AuthorizationID:   42,
 		StartPosition:     200,
-		StartEventID:      "private:enrollment",
 		CursorKey:         bytes.Repeat([]byte{0x3c}, 32),
 	}
+	member := eventFeedReader(Principal{MemberID: "reader-a"})
+	otherMember := eventFeedReader(Principal{MemberID: "reader-b"})
+	installation := eventFeedReader(Principal{InstallationID: "reader-a"})
 	const position = 9876
 	const v1 = "AAAAAAAAJpQcaMPRUhF6hO49WZQCX3k6UL2be3GsiXzPVEUpMmIzvQ"
 	const v2 = "AgECAwQFBgcICQoLDEJYHkzom4YF8JTFJLvE3aoRQ3djWMalCw"
-	verifyAnchor := func(row eventSubscriptionRow, cursor string, want eventCursorAnchor) {
+	verifyCursor := func(row eventSubscriptionRow, cursor string, audience eventFeedAudience, want eventFeedCursor) {
 		t.Helper()
-		got, err := decodeEventCursor(row, cursor)
+		got, err := decodeEventCursor(row, cursor, audience)
 		if err != nil || got != want {
-			t.Fatalf("anchor = %+v, error = %v, want %+v", got, err, want)
+			t.Fatalf("cursor state = %+v, error = %v, want %+v", got, err, want)
 		}
 	}
-	start := eventCursorAnchor{Position: row.StartPosition, EventID: row.StartEventID}
-	verifyAnchor(row, "", start)
-	encode := func(row eventSubscriptionRow, anchor eventCursorAnchor) string {
+	start := row.startFeedCursor()
+	encode := func(row eventSubscriptionRow, state eventFeedCursor, audience eventFeedAudience) string {
 		t.Helper()
-		cursor, err := encodeEventCursor(row, anchor)
+		cursor, err := encodeEventCursor(row, state, audience)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return cursor
 	}
-	anchor := eventCursorAnchor{Position: position, EventID: "broker:event-at-page-end"}
-	cursor := encode(row, anchor)
-	verifyAnchor(row, cursor, anchor)
-	verifyAnchor(row, encode(row, start), start)
-	longAnchor := eventCursorAnchor{Position: position, EventID: strings.Repeat("a", 128)}
-	verifyAnchor(row, encode(row, longAnchor), longAnchor)
-	empty := row
-	empty.StartPosition, empty.StartEventID = 0, ""
-	verifyAnchor(empty, "", eventCursorAnchor{})
-	verifyAnchor(empty, encode(empty, eventCursorAnchor{}), eventCursorAnchor{})
-	if cursor == encode(row, anchor) {
-		t.Fatal("v3 cursors for the same anchor must use distinct nonces")
+	startToken := encode(row, start, eventFeedAudience{})
+	for _, audience := range []eventFeedAudience{member, otherMember, installation} {
+		verifyCursor(row, "", audience, start)
+		verifyCursor(row, startToken, audience, start)
 	}
-	invalid := func(row eventSubscriptionRow, cursor string) {
+	anchor := eventCursorAnchor{Position: position, EventID: "broker:event-at-page-end"}
+	state := eventFeedCursor{Floor: row.StartPosition + 10, Delivered: anchor}
+	cursor := encode(row, state, member)
+	verifyCursor(row, cursor, member, state)
+	if state.position() != position || start.position() != row.StartPosition {
+		t.Fatalf("continuation ignores the explicit floor or delivered position: %+v", state)
+	}
+	if _, err := encodeEventCursor(row, eventFeedCursor{Floor: position, Delivered: anchor}, member); err == nil {
+		t.Fatal("the delivered position must be strictly after its explicit start floor")
+	}
+	empty := row
+	empty.StartPosition = 0
+	for size := 0; size <= eventCursorMaxEventIDSize; size++ {
+		state := eventFeedCursor{}
+		if size > 0 {
+			state.Delivered = eventCursorAnchor{Position: position, EventID: strings.Repeat("a", size)}
+		}
+		cursor := encode(empty, state, member)
+		const wantEncodedSize = 275
+		if len(cursor) != wantEncodedSize || len(startToken) != wantEncodedSize {
+			t.Fatalf("cursor for %d ID bytes has %d characters, start has %d, want %d", size, len(cursor), len(startToken), wantEncodedSize)
+		}
+		verifyCursor(empty, cursor, member, state)
+	}
+	if cursor == encode(row, state, member) {
+		t.Fatal("cursors for the same anchor must use distinct nonces")
+	}
+	invalid := func(row eventSubscriptionRow, cursor string, audience eventFeedAudience) {
 		t.Helper()
-		_, err := decodeEventCursor(row, cursor)
+		_, err := decodeEventCursor(row, cursor, audience)
 		var domain *Error
 		if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
 			t.Fatalf("expected invalid cursor, got %v", err)
@@ -68,19 +89,53 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	} {
 		copy := row
 		mutate(&copy)
-		invalid(copy, cursor)
+		invalid(copy, cursor, member)
 	}
-	invalid(row, v1)
-	invalid(row, v2)
+	invalid(row, cursor, otherMember)
+	invalid(row, cursor, installation)
+	invalid(row, v1, member)
+	invalid(row, v2, member)
+	const v3Domain = "event-cursor-v3"
+	v3Cipher, err := subscriptionPositionCipher(row.CursorKey, v3Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v3Payload := binary.BigEndian.AppendUint64(nil, uint64(anchor.Position))
+	v3Payload = append(v3Payload, anchor.EventID...)
+	v3Envelope := v3Cipher.Seal([]byte{3}, nil, v3Payload, eventCursorScope(row, v3Domain))
+	invalid(row, base64.RawURLEncoding.EncodeToString(v3Envelope), member)
+
 	belowStart := row
 	belowStart.StartPosition--
-	invalid(row, encode(belowStart, eventCursorAnchor{Position: belowStart.StartPosition, EventID: belowStart.StartEventID}))
+	invalid(row, encode(belowStart, belowStart.startFeedCursor(), eventFeedAudience{}), member)
 	encoded, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || len(encoded) == 0 || encoded[0] != 3 || bytes.Contains(encoded, []byte(anchor.EventID)) {
-		t.Fatalf("malformed or plaintext v3 cursor envelope: %v", err)
+	if err != nil || len(encoded) != eventCursorV4Size || encoded[0] != eventCursorVersion4 || bytes.Contains(encoded, []byte(anchor.EventID)) {
+		t.Fatalf("malformed or plaintext feed cursor envelope: %v", err)
 	}
 	encoded[len(encoded)-1] ^= 1
-	invalid(row, base64.RawURLEncoding.EncodeToString(encoded))
+	invalid(row, base64.RawURLEncoding.EncodeToString(encoded), member)
+
+	feedCipher, err := subscriptionPositionCipher(row.CursorKey, eventFeedCursorDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var invalidPayload [eventCursorV4PayloadSize]byte
+	binary.BigEndian.PutUint64(invalidPayload[:eventCursorPositionSize], position)
+	binary.BigEndian.PutUint64(invalidPayload[eventCursorPositionSize:eventCursorEventIDLengthOffset], position)
+	copy(invalidPayload[eventCursorAudienceOffset:], member[:])
+	invalidPayload[eventCursorEventIDLengthOffset] = eventCursorMaxEventIDSize + 1
+	sealInvalidPayload := func() string {
+		sealed := feedCipher.Seal([]byte{eventCursorVersion4}, nil, invalidPayload[:], eventCursorScope(row, eventFeedCursorDomain))
+		return base64.RawURLEncoding.EncodeToString(sealed)
+	}
+	invalid(row, sealInvalidPayload(), member)
+	invalidPayload[eventCursorEventIDLengthOffset] = 1
+	invalidPayload[eventCursorEventIDOffset] = 'a'
+	invalidPayload[eventCursorEventIDOffset+1] = 'b'
+	invalid(row, sealInvalidPayload(), member)
+	invalidPayload[eventCursorEventIDOffset+1] = 0
+	clear(invalidPayload[eventCursorAudienceOffset:])
+	invalid(row, sealInvalidPayload(), member)
 
 	delivery, err := sealSubscriptionPosition(row, position, webhookDeliveryCursorDomain)
 	if err != nil {
@@ -89,16 +144,23 @@ func TestEventSubscriptionCursorHistoryAnchor(t *testing.T) {
 	scopeHash := sha256.Sum256([]byte("tenant-a\x00subscription-a"))
 	scope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
 	legacyDelivery := base64.RawURLEncoding.EncodeToString([]byte(`{"scope":"` + scope + `","position":9876}`))
-	for _, validDelivery := range []string{delivery, legacyDelivery} {
-		got, err := webhookDeliveryCursor(validDelivery, row)
-		if err != nil || got != position {
-			t.Fatalf("expected delivery position %d, got %d with %v", position, got, err)
+	got, err := webhookDeliveryCursor(delivery, row)
+	if err != nil || got != position {
+		t.Fatalf("expected delivery position %d, got %d with %v", position, got, err)
+	}
+	invalid(row, delivery, member)
+	for _, denied := range []string{cursor, legacyDelivery} {
+		_, err := webhookDeliveryCursor(denied, row)
+		var domain *Error
+		if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
+			t.Fatalf("delivery cursor decoder accepted the wrong format: %v", err)
 		}
 	}
-	invalid(row, delivery)
-	_, err = webhookDeliveryCursor(cursor, row)
+	otherSubscription := row
+	otherSubscription.ID = "subscription-b"
+	_, err = webhookDeliveryCursor(delivery, otherSubscription)
 	var domain *Error
 	if !errors.As(err, &domain) || domain.Code != "invalid_cursor" {
-		t.Fatalf("delivery decoder accepted the feed cursor: %v", err)
+		t.Fatalf("delivery cursor decoder accepted another subscription's cursor: %v", err)
 	}
 }

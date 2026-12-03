@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -70,7 +71,7 @@ func (s *Store) LeaseWebhookDelivery(ctx context.Context) (*WebhookJob, error) {
 	if err != nil {
 		return nil, errors.Join(enqueueErr, err)
 	}
-	job.Event, err = projectScopedSubscriptionEvent(payload, job.TenantID, projectID, eventID, eventType)
+	job.Event, err = projectCustomerSubscriptionEvent(payload, job.TenantID, projectID, eventID, eventType)
 	if err != nil {
 		return nil, err
 	}
@@ -100,14 +101,27 @@ func (s *Store) CheckWebhookDelivery(ctx context.Context, job WebhookJob) (bool,
 	if err != nil {
 		return false, err
 	}
-	var active bool
-	// A still-visible event may have lost fields since it was leased. Re-leasing builds a fresh body.
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event_webhook_deliveries d
+	var currentPayload []byte
+	var projectID, eventID, eventType string
+	// A still-visible event may have lost fields since it was leased. Compare the exact
+	// public projection that the transport signs. Re-leasing builds a fresh body.
+	err = s.db.QueryRowContext(ctx, `SELECT s.project_id, d.event_id, d.event_type, (`+webhookDeliveryCustomerPayloadSQL+`)
+		FROM event_webhook_deliveries d
 		JOIN event_subscriptions s ON (s.tenant_id, s.id) = (d.tenant_id, d.subscription_id)
-		WHERE `+activeWebhookLease+` AND `+webhookSubscriptionAuthorized+`
-		AND (`+webhookDeliveryCustomerPayloadSQL+`) = $5::jsonb)`,
-		job.TenantID, job.SubscriptionID, job.ID, job.LeaseToken, string(payload)).Scan(&active)
-	return active, err
+		WHERE `+activeWebhookLease+` AND `+webhookSubscriptionAuthorized,
+		job.TenantID, job.SubscriptionID, job.ID, job.LeaseToken).Scan(&projectID, &eventID, &eventType, &currentPayload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || currentPayload == nil {
+		return false, err
+	}
+	current, err := projectCustomerSubscriptionEvent(currentPayload, job.TenantID, projectID, eventID, eventType)
+	if err != nil {
+		return false, err
+	}
+	currentBody, err := json.Marshal(current)
+	return bytes.Equal(payload, currentBody), err
 }
 
 func (s *Store) FinishWebhookDelivery(ctx context.Context, job WebhookJob, result WebhookDeliveryResult) error {

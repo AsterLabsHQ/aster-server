@@ -93,10 +93,10 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		}
 		return result
 	}
-	assertEvent := func(event store.SubscriptionEvent, record store.Record, kind, field string, revision int64, timestamp time.Time) {
+	assertEvent := func(event store.SubscriptionEvent, record store.Record, kind, field string, timestamp time.Time) {
 		t.Helper()
 		if event.Type != kind || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
-			event.Resource.Type != "work_item" || event.Resource.ID != record.ID || event.Resource.Revision != revision ||
+			event.Resource.Type != "work_item" || event.Resource.ID != record.ID || event.Resource.Revision != 0 ||
 			len(event.Data) != 1 || event.OccurredAt.IsZero() || event.ID == "" {
 			t.Fatalf("wrong public work item lifecycle envelope: %+v", event)
 		}
@@ -107,7 +107,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		}
 		wire, err := json.Marshal(event)
 		must(t, err)
-		for _, forbidden := range []string{title, secret, `"note"`, `"memberId"`, `"deletedByMemberId"`, admin.MemberID, admin.RequestID} {
+		for _, forbidden := range []string{title, secret, `"note"`, `"revision"`, `"memberId"`, `"deletedByMemberId"`, admin.MemberID, admin.RequestID} {
 			if bytes.Contains(wire, []byte(forbidden)) {
 				t.Fatalf("public lifecycle event leaked %q: %s", forbidden, wire)
 			}
@@ -189,7 +189,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	if len(first.Items) != 1 {
 		t.Fatalf("scope or write-time visibility leaked an event: %+v", first.Items)
 	}
-	assertEvent(first.Items[0], public, deletedEvent, deletedField, public.Revision+1, deletedAt)
+	assertEvent(first.Items[0], public, deletedEvent, deletedField, deletedAt)
 	finish(claim(first.Items[0]))
 	unexpected, err := repo.LeaseWebhookDelivery(ctx)
 	must(t, err)
@@ -204,7 +204,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	if len(second.Items) != 1 {
 		t.Fatalf("recovery did not advance the event cursor exactly once: %+v", second.Items)
 	}
-	assertEvent(second.Items[0], public, recoveredEvent, recoveredField, public.Revision+2, deletedAt)
+	assertEvent(second.Items[0], public, recoveredEvent, recoveredField, deletedAt)
 	finish(claim(second.Items[0]))
 	if both := page(""); len(both.Items) != 2 || both.Items[0].ID != first.Items[0].ID || both.Items[1].ID != second.Items[0].ID {
 		t.Fatalf("recovery lost the published lifecycle order: %+v", both.Items)
@@ -247,7 +247,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	if len(final.Items) != 1 {
 		t.Fatalf("restored item should emit only a newly authorized event: %+v", final.Items)
 	}
-	assertEvent(final.Items[0], becomesPublic, recoveredEvent, recoveredField, newPublic.Revision, newPublic.DeletedAt)
+	assertEvent(final.Items[0], becomesPublic, recoveredEvent, recoveredField, newPublic.DeletedAt)
 	assertSnapshot(becomesPublic, deletedEvent, false)
 	assertSnapshot(becomesPublic, recoveredEvent, true)
 	lastJob := claim(final.Items[0])

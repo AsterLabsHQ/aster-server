@@ -164,18 +164,68 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	probe := newAuthzEventHTTPProbe(t, repo, token.AccessToken)
 
+	// Remove definition bootstrap events before subscribing so that enrollment starts at the zero anchor.
+	_, err = db.ExecContext(ctx, `DELETE FROM event_outbox WHERE tenant_id=$1 AND project_id=$2`, admin.TenantID, project.ID)
+	requireAuthzEventSuccess(t, err)
+
 	const createdEvent = "work_item.created"
 	sub, err := repo.CreateEventSubscription(ctx, admin, store.CreateEventSubscriptionInput{
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{createdEvent},
 	})
 	requireAuthzEventSuccess(t, err)
+	feedPath := "/open/v1/subscriptions/" + sub.ID + "/events?limit=1"
+	query := testworld.Query{
+		Fetch:         probe(http.MethodGet, feedPath),
+		InitialCursor: sub.StartCursor,
+		Pagination:    testworld.Pagination{CursorField: "nextCursor", MoreField: "hasMore", Opaque: true},
+	}
+	observeEmpty := func() []testworld.Response {
+		t.Helper()
+		pages := captureAuthzWorld(t, "empty application event feed", query, http.StatusOK, 2)
+		for _, response := range pages {
+			var page store.EventFeedPage
+			requireAuthzEventSuccess(t, json.Unmarshal(response.Body, &page))
+			if page.HasMore || len(page.Items) != 0 || page.NextCursor == "" {
+				t.Fatalf("unexpected empty event poll: %+v", page)
+			}
+		}
+		return pages
+	}
+	empty := observeEmpty()
+	hiddenOnly := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Only unavailable event")
+	var hiddenPosition int64
+	err = db.QueryRowContext(ctx, `SELECT position FROM event_outbox WHERE tenant_id=$1 AND project_id=$2
+		AND event_type=$3 AND payload #>> '{resource,id}'=$4 AND NOT customer_visible`,
+		admin.TenantID, project.ID, createdEvent, hiddenOnly.ID).Scan(&hiddenPosition)
+	requireAuthzEventSuccess(t, err)
+	if hiddenPosition <= 0 {
+		t.Fatalf("hidden event did not advance the raw project tail: %d", hiddenPosition)
+	}
+	requireAuthzEventSuccess(t, testworld.Equal(empty, observeEmpty()))
+
+	actual, err := query.Fetch(sub.StartCursor)
+	requireAuthzEventSuccess(t, err)
+	var hiddenTail store.EventFeedPage
+	requireAuthzEventSuccess(t, json.Unmarshal(actual.Body, &hiddenTail))
+	hiddenPoll := query
+	hiddenPoll.InitialCursor = hiddenTail.NextCursor
+	observeHiddenPoll := func() []testworld.Response {
+		return captureAuthzWorld(t, "poll from a previously issued hidden watermark", hiddenPoll, http.StatusOK, 2)
+	}
+	beforeRemoval := observeHiddenPoll()
+	removed, err := db.ExecContext(ctx, `DELETE FROM event_outbox WHERE (tenant_id,project_id,position)=($1,$2,$3)
+		AND NOT customer_visible`, admin.TenantID, project.ID, hiddenPosition)
+	requireAuthzEventSuccess(t, err)
+	requireAuthzEventRows(t, removed, 1)
+	requireAuthzEventSuccess(t, testworld.Equal(beforeRemoval, observeHiddenPoll()))
+
 	first := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "First visible event")
 	interleaved := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Expired unavailable event")
 	second := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Second visible event")
 	third := createAuthzEventRecord(t, repo, admin, project.ID, authzEventVisibleType, "Third visible event")
 	trailing := createAuthzEventRecord(t, repo, admin, project.ID, authzEventRestrictedType, "Trailing unavailable event")
 	// Expiry handling must consider only the reader's event projection. The
-	// trailing invisible event also changes the final opaque cursor's anchor.
+	// trailing invisible event must not move the final opaque cursor's anchor.
 	expiredResult, err := db.ExecContext(ctx, `UPDATE event_outbox SET occurred_at=occurred_at-interval '8 days'
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type=$3 AND payload #>> '{resource,id}'=$4
 		AND NOT customer_visible`, admin.TenantID, project.ID, createdEvent, interleaved.ID)
@@ -190,12 +240,6 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 		t.Fatal("trailing event was not private at emission")
 	}
 
-	feedPath := "/open/v1/subscriptions/" + sub.ID + "/events?limit=1"
-	query := testworld.Query{
-		Fetch:         probe(http.MethodGet, feedPath),
-		InitialCursor: sub.StartCursor,
-		Pagination:    testworld.Pagination{CursorField: "nextCursor", MoreField: "hasMore", Opaque: true},
-	}
 	observe := func() []testworld.Response {
 		t.Helper()
 		want := []store.Record{first, second, third}

@@ -2,7 +2,9 @@ package store_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -82,20 +84,22 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		Values: map[string]json.RawMessage{"public-note": json.RawMessage(`"public edit"`), "secret-note": json.RawMessage(`"second restricted edit"`)}})
 	must(t, err)
 
-	assertPrivateOutbox := func(item store.Record, eventType string, expectsHiddenField bool) {
+	assertPrivateOutbox := func(t *testing.T, item store.Record, eventType, hiddenField string) string {
 		t.Helper()
+		var eventID string
 		var visible, hasSnapshot, hasRawHiddenField bool
-		must(t, db.QueryRowContext(ctx, `SELECT customer_visible, customer_payload IS NOT NULL,
-			COALESCE(payload #> '{data,fieldIds}' ? 'secret-note', false) FROM event_outbox
+		must(t, db.QueryRowContext(ctx, `SELECT event_id, customer_visible, customer_payload IS NOT NULL,
+			COALESCE(payload #> '{data,fieldIds}' ? $6::text, false) FROM event_outbox
 			WHERE tenant_id = $1 AND project_id = $2 AND event_type = $3 AND payload #>> '{resource,id}' = $4
 			AND (payload #>> '{resource,revision}')::bigint = $5`,
-			admin.TenantID, project.ID, eventType, item.ID, item.Revision).Scan(&visible, &hasSnapshot, &hasRawHiddenField))
-		if visible || hasSnapshot || hasRawHiddenField != expectsHiddenField {
+			admin.TenantID, project.ID, eventType, item.ID, item.Revision, hiddenField).Scan(&eventID, &visible, &hasSnapshot, &hasRawHiddenField))
+		if visible || hasSnapshot || hasRawHiddenField != (hiddenField != "") {
 			t.Fatalf("private event did not preserve internal representation while suppressing public delivery: %s/%s", item.ID, eventType)
 		}
+		return eventID
 	}
-	assertPrivateOutbox(initiallyPrivate, "work_item.created", false)
-	assertPrivateOutbox(secretOnly, "work_item.updated", true)
+	assertPrivateOutbox(t, initiallyPrivate, "work_item.created", "")
+	secretOnlyEventID := assertPrivateOutbox(t, secretOnly, "work_item.updated", "secret-note")
 	page, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{})
 	must(t, err)
 	if len(page.Items) != 5 || page.HasMore {
@@ -113,7 +117,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		t.Fatalf("public child event lost a visible owner: %s", owner)
 	}
 	update := publicEvents[changed.ID+"work_item.updated"]
-	if update.Resource.Revision != mixed.Revision || string(update.Data["fieldIds"]) != `["public-note"]` {
+	if update.Resource.Revision != 0 || string(update.Data["fieldIds"]) != `["public-note"]` {
 		t.Fatalf("public update did not keep only the visible field change: %+v", update)
 	}
 	_, err = db.ExecContext(ctx, `UPDATE records SET deleted_at=now(),deleted_by_member_id=$4
@@ -156,6 +160,13 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 		must(t, repo.FinishWebhookDelivery(ctx, *job, store.WebhookDeliveryResult{StatusCode: 204}))
 	}
 	oldLease := claim(mixed, "work_item.updated")
+	feedBody, err := json.Marshal(update)
+	must(t, err)
+	leasedBody, err := json.Marshal(oldLease.Event)
+	must(t, err)
+	if !bytes.Equal(feedBody, leasedBody) {
+		t.Fatal("pull and webhook exposed different update envelopes")
+	}
 	ready, err := repo.CheckWebhookDelivery(ctx, *oldLease)
 	must(t, err)
 	if !ready || string(oldLease.Event.Data["fieldIds"]) != `["public-note"]` {
@@ -195,7 +206,7 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	page, err = repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{})
 	must(t, err)
 	if len(page.Items) != 4 || slices.ContainsFunc(page.Items, func(event store.SubscriptionEvent) bool {
-		return event.Resource.ID == initiallyPrivate.ID || event.Resource.ID == initiallyPublic.ID || event.Resource.Revision == secretOnly.Revision && event.Resource.ID == changed.ID
+		return event.Resource.ID == initiallyPrivate.ID || event.Resource.ID == initiallyPublic.ID || event.ID == secretOnlyEventID
 	}) {
 		t.Fatalf("current policy or historical suppression was lost after adopting a new release: %+v", page.Items)
 	}
@@ -229,6 +240,11 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	if len(remainingDeliveries.Items) != 3 || remainingDeliveries.NextCursor != "" || remainingDeliveries.Items[0].ID != diagnostics.Items[1].ID {
 		t.Fatalf("delivery continuation did not preserve descending order: %+v", remainingDeliveries)
 	}
+	scopeHash := sha256.Sum256([]byte(admin.TenantID + "\x00" + webhook.ID))
+	legacyScope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
+	untrustedPosition := base64.RawURLEncoding.EncodeToString([]byte(`{"scope":"` + legacyScope + `","position":1}`))
+	_, err = repo.WebhookDeliveries(ctx, application, webhook.ID, store.WebhookDeliveryQuery{Cursor: untrustedPosition})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = db.ExecContext(ctx, `UPDATE event_webhook_deliveries SET lease_expires_at = clock_timestamp() - interval '1 second'
 		WHERE tenant_id = $1 AND subscription_id = $2 AND id = $3`, admin.TenantID, webhook.ID, oldLease.ID)
 	must(t, err)
@@ -257,12 +273,60 @@ func exerciseCustomerEventPrivacy(t *testing.T, db *sql.DB, repo *store.Store, a
 	must(t, err)
 	afterTail, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: processedTail.NextCursor})
 	must(t, err)
-	if len(afterTail.Items) != 1 || afterTail.HasMore || afterTail.Items[0].Resource.ID != newPublic.ID {
-		t.Fatalf("advanced cursor replayed a previously hidden tail or skipped the later event: %+v", afterTail.Items)
+	if len(afterTail.Items) != 2 || afterTail.HasMore || afterTail.Items[0].Resource.ID != suppressedTail.ID ||
+		afterTail.Items[1].Resource.ID != newPublic.ID {
+		t.Fatalf("empty poll skipped events that became visible above the delivered position: %+v", afterTail.Items)
 	}
 	unadvanced, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: beforeTail})
 	must(t, err)
 	if len(unadvanced.Items) != 2 || unadvanced.Items[0].Resource.ID != suppressedTail.ID || unadvanced.Items[1].Resource.ID != newPublic.ID {
 		t.Fatalf("original cursor should still observe the now-public events above its position: %+v", unadvanced.Items)
 	}
+
+	item := create("delivery", "")
+	t.Run("public updates straddling a hidden edit have the same body", func(t *testing.T) {
+		updateNote := func(revision int64, field, value string) store.Record {
+			t.Helper()
+			result, err := repo.UpdateRecord(ctx, admin, project.ID, item.ID, store.UpdateRecordInput{Revision: revision,
+				Values: map[string]json.RawMessage{field: json.RawMessage(value)}})
+			must(t, err)
+			return result
+		}
+		before := updateNote(item.Revision, "secret-note", `"first public value"`)
+		hidden := updateNote(before.Revision, "public-note", `"one hidden edit"`)
+		after := updateNote(hidden.Revision, "secret-note", `"second public value"`)
+		hiddenID := assertPrivateOutbox(t, hidden, "work_item.updated", "public-note")
+		paired, err := repo.EventSubscriptionEvents(ctx, application, pull.ID, store.EventFeedQuery{Cursor: unadvanced.NextCursor})
+		must(t, err)
+		if len(paired.Items) != 3 || paired.HasMore || paired.Items[0].Resource.ID != item.ID || paired.Items[0].Type != "work_item.created" {
+			t.Fatalf("expected a creation and two public updates: %+v", paired)
+		}
+		first, last := paired.Items[1], paired.Items[2]
+		if first.ID == last.ID || first.ID == hiddenID || last.ID == hiddenID || first.Type != "work_item.updated" || last.Type != first.Type ||
+			first.Resource.ID != item.ID || last.Resource.ID != item.ID || string(first.Data["fieldIds"]) != `["secret-note"]` {
+			t.Fatalf("unexpected public comparison events: %+v %+v", first, last)
+		}
+		wantRevisions := []int64{before.Revision, after.Revision}
+		for i, event := range []store.SubscriptionEvent{first, last} {
+			var rawRevision int64
+			must(t, db.QueryRowContext(ctx, `SELECT (payload #>> '{resource,revision}')::bigint
+				FROM event_outbox WHERE (tenant_id, project_id, event_id)=($1,$2,$3)`,
+				admin.TenantID, project.ID, event.ID).Scan(&rawRevision))
+			if want := wantRevisions[i]; rawRevision != want {
+				t.Fatalf("internal event revision = %d, want %d", rawRevision, want)
+			}
+		}
+		if after.Revision != before.Revision+2 {
+			t.Fatal("the hidden write must separate the internal revisions")
+		}
+		// Each update has its own event identity and occurrence time.
+		last.ID, last.OccurredAt = first.ID, first.OccurredAt
+		beforeBody, err := json.Marshal(first)
+		must(t, err)
+		afterBody, err := json.Marshal(last)
+		must(t, err)
+		if bytes.Contains(beforeBody, []byte(`"revision"`)) || !bytes.Equal(beforeBody, afterBody) {
+			t.Fatalf("public updates exposed different record chronology: %s / %s", beforeBody, afterBody)
+		}
+	})
 }

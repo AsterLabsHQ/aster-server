@@ -93,7 +93,7 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 		return authz.ErrInvalidContext
 	}
 	return s.writeProjectWithTenantGuard(ctx, actor, projectID, edit.InstallationScope, true, func(tx *sql.Tx, configRevision int64) error {
-		scope, err := authz.NewContext(tx, subject, actor.TenantID, projectID, permissionID)
+		scope, err := authz.NewProjectContext(tx, subject, actor.TenantID, projectID, permissionID)
 		if err != nil {
 			return err
 		}
@@ -182,7 +182,7 @@ func (draft recordPlanDraftAccess) requireCompleteAuthority(permissionID string,
 		return forbidden
 	}
 	scope := draft.authorization
-	_, err := authz.NewContext(scope.Transaction(), scope.Subject(), scope.Subject().TenantID(), scope.ProjectID(), permissionID)
+	_, err := authz.NewProjectContext(scope.Transaction(), scope.Subject(), scope.Subject().TenantID(), scope.ProjectID(), permissionID)
 	if errors.Is(err, authz.ErrSubjectNotAllowed) {
 		return forbidden
 	}

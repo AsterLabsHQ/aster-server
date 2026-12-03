@@ -21,7 +21,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | follower | write | work_item | member | — | Self, or authorized administrator acting for an eligible reader | active | forbidden | — |
 | global_search | query | project | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
 | global_search | suggest | project | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
-| member_notification | acknowledge | tenant | member | — | Current recipient only | retained | concealed | — |
+| member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
 | metric_board | read | project or space | member, installation | work_items:read | Current eligible owner or public or restricted access. Installation reads require an authorized project board | active | concealed | — |
 | metric_chart | read | view, board or work item | member, installation | work_items:read | Read chart owner and authorized sources and fields | active | omitted | — |
@@ -29,7 +29,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | node_attempt | act | work_item | member | — | Current attempt, parent and transition access, node-specific claim | current active attempt | forbidden | Preview without mutation, apply with round and action locked |
 | node_attempt | assign | work_item | member | — | Node assignment or explicit delegation granted by current rules | current active attempt | forbidden | — |
 | node_attempt | read | work_item | member | — | Parent visibility plus node-specific restrictions for details | current or retained | omitted | — |
-| notification_channel | manage | space | member | — | Current authorized space administrator | enabled or disabled | forbidden | — |
+| notification_channel | list_choices | project | member | — | Direct project administrator can list enabled channels in the home space | enabled | forbidden | — |
+| notification_channel | manage | space | member | — | Current tenant member and effective space administrator | enabled or disabled | forbidden | — |
 | notification_channel | publish | project | process | — | Current publisher authority and project-public output boundary | pending or retryable | omitted | Recompute projected public content before external delivery |
 | panorama_view | edit | space | member | — | Current container edit access and separate source operation authority | active | forbidden | Save and remove validate source scope and current revision |
 | panorama_view | read | space | member | — | View access and distinct current permissions on each source | active | omitted | — |

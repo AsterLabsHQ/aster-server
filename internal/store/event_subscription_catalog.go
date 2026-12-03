@@ -442,6 +442,18 @@ func projectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eve
 	return event, nil
 }
 
+// projectCustomerSubscriptionEvent strips internal record chronology after outbox scope validation.
+func projectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
+	event, err := projectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
+	if err != nil {
+		return SubscriptionEvent{}, err
+	}
+	if event.Resource.Type == "work_item" {
+		event.Resource.Revision = 0
+	}
+	return event, nil
+}
+
 func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {
 		return nil, false

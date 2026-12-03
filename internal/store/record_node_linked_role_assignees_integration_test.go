@@ -246,16 +246,22 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		Revision: private.Revision, RoleID: "qa", MemberIDs: []string{lead.MemberID},
 	})
 	must(t, err)
-	// Legacy role events could carry the visibility flag before public snapshots existed.
-	legacy, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
+	var assignedEventID, legacyEventID string
+	must(t, db.QueryRowContext(ctx, `SELECT event_id::text FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.roles_changed'
 			AND payload #>> '{resource,id}'=$3 AND (payload #>> '{resource,revision}')::bigint=$4`,
-		admin.TenantID, project.ID, item.ID, cleared.Revision)
-	must(t, err)
-	legacyRows, err := legacy.RowsAffected()
-	must(t, err)
-	if legacyRows != 1 {
-		t.Fatalf("legacy event fixture updated %d rows, want one", legacyRows)
+		admin.TenantID, project.ID, item.ID, assigned.Revision).Scan(&assignedEventID))
+	// The public feed uses the event ID and omits the internal record revision.
+	var markedEvents int
+	must(t, db.QueryRowContext(ctx, `WITH marked AS (
+		UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
+		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.roles_changed'
+			AND payload #>> '{resource,id}'=$3 AND (payload #>> '{resource,revision}')::bigint=$4
+		RETURNING event_id::text
+	) SELECT count(*), COALESCE(min(event_id), '') FROM marked`,
+		admin.TenantID, project.ID, item.ID, cleared.Revision).Scan(&markedEvents, &legacyEventID))
+	if markedEvents != 1 {
+		t.Fatalf("expected one role event without a customer snapshot, marked %d", markedEvents)
 	}
 	events, err := repo.EventSubscriptionEvents(ctx, application, subscription.ID, store.EventFeedQuery{})
 	must(t, err)
@@ -264,15 +270,18 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		if event.Resource.ID != item.ID {
 			t.Fatalf("application received a role event for an inaccessible work item: %+v", event)
 		}
-		if event.Resource.Revision == cleared.Revision {
+		if event.ID == legacyEventID {
 			t.Fatalf("an application received a historical role event without a customer snapshot: %+v", event)
 		}
-		if event.Resource.Revision == assigned.Revision {
+		if event.Resource.Revision != 0 {
+			t.Fatalf("customer role event included the internal record revision: %+v", event)
+		}
+		if event.ID == assignedEventID {
 			foundScopedEvent = event.Type == "work_item.roles_changed" && len(event.Data) == 1 &&
 				string(event.Data["roleIds"]) == `["developer"]`
 		}
 	}
 	if !foundScopedEvent {
-		t.Fatal("application did not receive the role IDs at the new record revision")
+		t.Fatal("application did not receive the role IDs for the public assignment event")
 	}
 }

@@ -12,13 +12,19 @@ import (
 
 const (
 	eventCursorVersion2     = 2
-	eventCursorVersion3     = 3
+	eventCursorVersion4     = 4
 	eventCursorPositionSize = 8
 	// A v2 cursor contains the version, the GCM nonce, one position and the authentication tag.
-	eventCursorV2Size           = 1 + 12 + eventCursorPositionSize + 16
-	eventCursorMaxEventIDSize   = 128
-	eventFeedCursorDomain       = "event-cursor-v3"
-	webhookDeliveryCursorDomain = "webhook-delivery-cursor-v2"
+	eventCursorV2Size         = 1 + 12 + eventCursorPositionSize + 16
+	eventCursorMaxEventIDSize = 128
+	// The payload includes the explicit start floor, the last delivered position and padded event ID, and the reader.
+	eventCursorEventIDLengthOffset = 2 * eventCursorPositionSize
+	eventCursorEventIDOffset       = eventCursorEventIDLengthOffset + 1
+	eventCursorAudienceOffset      = eventCursorEventIDOffset + eventCursorMaxEventIDSize
+	eventCursorV4PayloadSize       = eventCursorAudienceOffset + sha256.Size
+	eventCursorV4Size              = 1 + 12 + eventCursorV4PayloadSize + 16
+	eventFeedCursorDomain          = "event-cursor-v4"
+	webhookDeliveryCursorDomain    = "webhook-delivery-cursor-v2"
 )
 
 type eventCursorAnchor struct {
@@ -29,6 +35,33 @@ type eventCursorAnchor struct {
 func (anchor eventCursorAnchor) valid() bool {
 	return (anchor.Position == 0 && anchor.EventID == "") ||
 		(anchor.Position > 0 && len(anchor.EventID) > 0 && len(anchor.EventID) <= eventCursorMaxEventIDSize)
+}
+
+type eventFeedCursor struct {
+	Floor     int64
+	Delivered eventCursorAnchor
+}
+
+func (c eventFeedCursor) valid(row eventSubscriptionRow) bool {
+	return c.Floor >= row.StartPosition && c.Delivered.valid() &&
+		(c.Delivered.Position == 0 || c.Delivered.Position > c.Floor)
+}
+
+func (c eventFeedCursor) position() int64 {
+	return max(c.Floor, c.Delivered.Position)
+}
+
+type eventFeedAudience [sha256.Size]byte
+
+func eventFeedReader(actor Principal) eventFeedAudience {
+	if actor.IsApplication() {
+		return sha256.Sum256([]byte("installation\x00" + actor.InstallationID))
+	}
+	return sha256.Sum256([]byte("member\x00" + actor.MemberID))
+}
+
+func (row eventSubscriptionRow) startFeedCursor() eventFeedCursor {
+	return eventFeedCursor{Floor: row.StartPosition}
 }
 
 func eventCursorScope(row eventSubscriptionRow, domain string) []byte {
@@ -49,18 +82,24 @@ func subscriptionPositionCipher(key []byte, domain string) (cipher.AEAD, error) 
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-func encodeEventCursor(row eventSubscriptionRow, anchor eventCursorAnchor) (string, error) {
-	if !anchor.valid() || anchor.Position < row.StartPosition {
-		return "", fmt.Errorf("invalid event cursor anchor at position %d", anchor.Position)
+func encodeEventCursor(row eventSubscriptionRow, cursor eventFeedCursor, audience eventFeedAudience) (string, error) {
+	if !cursor.valid(row) || (audience == (eventFeedAudience{}) && cursor != row.startFeedCursor()) {
+		return "", fmt.Errorf("invalid feed cursor state at position %d", cursor.position())
 	}
 	aead, err := subscriptionPositionCipher(row.CursorKey, eventFeedCursorDomain)
 	if err != nil {
 		return "", err
 	}
-	payload := binary.BigEndian.AppendUint64(make([]byte, 0, eventCursorPositionSize+len(anchor.EventID)), uint64(anchor.Position))
-	payload = append(payload, anchor.EventID...)
-	envelope := aead.Seal([]byte{eventCursorVersion3}, nil, payload, eventCursorScope(row, eventFeedCursorDomain))
-	return base64.RawURLEncoding.EncodeToString(envelope), nil
+	var payload [eventCursorV4PayloadSize]byte
+	binary.BigEndian.PutUint64(payload[:eventCursorPositionSize], uint64(cursor.Floor))
+	binary.BigEndian.PutUint64(payload[eventCursorPositionSize:eventCursorEventIDLengthOffset], uint64(cursor.Delivered.Position))
+	payload[eventCursorEventIDLengthOffset] = byte(len(cursor.Delivered.EventID))
+	copy(payload[eventCursorEventIDOffset:eventCursorAudienceOffset], cursor.Delivered.EventID)
+	copy(payload[eventCursorAudienceOffset:], audience[:])
+	var envelope [eventCursorV4Size]byte
+	envelope[0] = eventCursorVersion4
+	sealed := aead.Seal(envelope[:1], nil, payload[:], eventCursorScope(row, eventFeedCursorDomain))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
 func sealSubscriptionPosition(row eventSubscriptionRow, position int64, domain string) (string, error) {
@@ -92,31 +131,50 @@ func openSubscriptionPosition(row eventSubscriptionRow, encoded []byte, domain s
 	return int64(binary.BigEndian.Uint64(offset)), nil
 }
 
-func decodeEventCursor(row eventSubscriptionRow, cursor string) (eventCursorAnchor, error) {
+func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFeedAudience) (eventFeedCursor, error) {
 	if cursor == "" {
-		return row.startAnchor(), nil
+		return row.startFeedCursor(), nil
 	}
 	badCursor := invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
-	if len(cursor) < base64.RawURLEncoding.EncodedLen(eventCursorV2Size) ||
-		len(cursor) > base64.RawURLEncoding.EncodedLen(eventCursorV2Size+eventCursorMaxEventIDSize) {
-		return eventCursorAnchor{}, badCursor
+	if len(cursor) != base64.RawURLEncoding.EncodedLen(eventCursorV4Size) {
+		return eventFeedCursor{}, badCursor
 	}
 	encoded, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || len(encoded) < eventCursorV2Size || encoded[0] != eventCursorVersion3 ||
+	if err != nil || len(encoded) != eventCursorV4Size || encoded[0] != eventCursorVersion4 ||
 		base64.RawURLEncoding.EncodeToString(encoded) != cursor {
-		return eventCursorAnchor{}, badCursor
+		return eventFeedCursor{}, badCursor
 	}
 	aead, err := subscriptionPositionCipher(row.CursorKey, eventFeedCursorDomain)
 	if err != nil {
-		return eventCursorAnchor{}, err
+		return eventFeedCursor{}, err
 	}
 	payload, err := aead.Open(nil, nil, encoded[1:], eventCursorScope(row, eventFeedCursorDomain))
-	if err != nil || len(payload) < eventCursorPositionSize {
-		return eventCursorAnchor{}, badCursor
+	if err != nil || len(payload) != eventCursorV4PayloadSize {
+		return eventFeedCursor{}, badCursor
 	}
-	anchor := eventCursorAnchor{Position: int64(binary.BigEndian.Uint64(payload)), EventID: string(payload[eventCursorPositionSize:])}
-	if !anchor.valid() || anchor.Position < row.StartPosition {
-		return eventCursorAnchor{}, badCursor
+	idLength := int(payload[eventCursorEventIDLengthOffset])
+	if idLength > eventCursorMaxEventIDSize {
+		return eventFeedCursor{}, badCursor
 	}
-	return anchor, nil
+	idEnd := eventCursorEventIDOffset + idLength
+	for _, padding := range payload[idEnd:eventCursorAudienceOffset] {
+		if padding != 0 {
+			return eventFeedCursor{}, badCursor
+		}
+	}
+	state := eventFeedCursor{
+		Floor: int64(binary.BigEndian.Uint64(payload[:eventCursorPositionSize])),
+		Delivered: eventCursorAnchor{
+			Position: int64(binary.BigEndian.Uint64(payload[eventCursorPositionSize:eventCursorEventIDLengthOffset])),
+			EventID:  string(payload[eventCursorEventIDOffset:idEnd]),
+		},
+	}
+	var reader eventFeedAudience
+	copy(reader[:], payload[eventCursorAudienceOffset:])
+	// A reader-neutral token can only carry the enrollment floor, never delivered data.
+	if !state.valid(row) || (reader == (eventFeedAudience{}) && state != row.startFeedCursor()) ||
+		(reader != (eventFeedAudience{}) && reader != audience) {
+		return eventFeedCursor{}, badCursor
+	}
+	return state, nil
 }

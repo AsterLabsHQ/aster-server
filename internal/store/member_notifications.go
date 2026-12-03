@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authz"
 )
 
 type MemberNotification struct {
@@ -191,19 +193,20 @@ func (s *Store) MemberNotifications(ctx context.Context, actor Principal,
 		return MemberNotificationPage{}, err
 	}
 	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return MemberNotificationPage{}, err
-	}
-
-	unreadCount, err := countUnreadMemberNotifications(ctx, tx, actor, query.ProjectID, query.Kind)
+	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationReadPermission)
 	if err != nil {
 		return MemberNotificationPage{}, err
 	}
-	items, err := queryRows(ctx, tx, scanMemberNotification, `SELECT `+memberNotificationColumns+
+
+	unreadCount, err := countUnreadMemberNotifications(ctx, authorization, query.ProjectID, query.Kind)
+	if err != nil {
+		return MemberNotificationPage{}, err
+	}
+	items, err := queryRows(ctx, authorization.Transaction(), scanMemberNotification, `SELECT `+memberNotificationColumns+
 		memberNotificationFrom+` WHERE `+memberNotificationVisibility+memberNotificationFilter+`
 			AND (NOT $5::boolean OR notification.read_at IS NULL)
 			AND ($6::timestamptz IS NULL OR (notification.latest_at,notification.id)<($6,$7))
-		ORDER BY notification.latest_at DESC,notification.id DESC LIMIT $8`, actor.TenantID, actor.MemberID,
+		ORDER BY notification.latest_at DESC,notification.id DESC LIMIT $8`, authorization.TenantID(), authorization.Subject().MemberID(),
 		query.ProjectID, query.Kind, query.UnreadOnly, position.At, position.ID, limit+1)
 	if err != nil {
 		return MemberNotificationPage{}, err
@@ -244,18 +247,23 @@ func (s *Store) MarkMemberNotificationRead(ctx context.Context, actor Principal,
 		return MemberNotification{}, err
 	}
 	defer tx.Rollback()
-	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, notificationID, "")
+	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationAckPermission)
 	if err != nil {
 		return MemberNotification{}, err
 	}
-	if _, err := markVisibleMemberNotificationsRead(ctx, tx, actor, notificationID, "", scopes); err != nil {
+	scopes, err := lockMemberNotificationWrite(ctx, authorization, notificationID, "")
+	if err != nil {
+		return MemberNotification{}, err
+	}
+	if _, err := markVisibleMemberNotificationsRead(ctx, authorization, notificationID, "", scopes); err != nil {
 		return MemberNotification{}, err
 	}
 	// Read again after any concurrent mark waits so a retry returns the
 	// persisted first timestamp even when its own update matched no rows.
-	item, err := scanMemberNotification(tx.QueryRowContext(ctx, `SELECT `+memberNotificationColumns+
+	item, err := scanMemberNotification(authorization.Transaction().QueryRowContext(ctx, `SELECT `+memberNotificationColumns+
 		memberNotificationFrom+` WHERE `+memberNotificationVisibility+
-		` AND notification.id=$3 AND `+memberNotificationScopeLocks, actor.TenantID, actor.MemberID, notificationID, scopes.projects, scopes.spaces))
+		` AND notification.id=$3 AND `+memberNotificationScopeLocks,
+		authorization.TenantID(), authorization.Subject().MemberID(), notificationID, scopes.projects, scopes.spaces))
 	if errors.Is(err, sql.ErrNoRows) {
 		return MemberNotification{}, memberNotificationMissing()
 	}
@@ -281,11 +289,15 @@ func (s *Store) MarkAllMemberNotificationsRead(ctx context.Context, actor Princi
 		return 0, err
 	}
 	defer tx.Rollback()
-	scopes, err := lockMemberNotificationWrite(ctx, tx, actor, "", projectID)
+	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationAckPermission)
 	if err != nil {
 		return 0, err
 	}
-	count, err := markVisibleMemberNotificationsRead(ctx, tx, actor, "", projectID, scopes)
+	scopes, err := lockMemberNotificationWrite(ctx, authorization, "", projectID)
+	if err != nil {
+		return 0, err
+	}
+	count, err := markVisibleMemberNotificationsRead(ctx, authorization, "", projectID, scopes)
 	if err != nil {
 		return 0, err
 	}
@@ -299,14 +311,10 @@ type memberNotificationWriteScopes struct {
 
 const memberNotificationWriteSelection = `(($3::text='' AND notification.read_at IS NULL) OR notification.id=$3)`
 
-func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principal, notificationID, projectID string) (memberNotificationWriteScopes, error) {
+func lockMemberNotificationWrite(ctx context.Context, authorization authz.Context, notificationID, projectID string) (memberNotificationWriteScopes, error) {
 	var scopes memberNotificationWriteScopes
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
-		return scopes, err
-	}
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return scopes, err
-	}
+	tx := authorization.Transaction()
+	tenantID, memberID := authorization.TenantID(), authorization.Subject().MemberID()
 	// Match member deactivation's order (tenant, projects, spaces). These shared
 	// source locks keep records, project rosters and space review policy stable.
 	var err error
@@ -314,7 +322,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 		WHERE project.tenant_id=$1 AND ($4::text='' OR project.id=$4) AND project_scope_is_active(project.tenant_id,project.id)
 		AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 			AND notification_project.id=project.id AND `+memberNotificationWriteSelection+`)
-		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, actor.TenantID, actor.MemberID, notificationID, projectID)
+		ORDER BY project.id COLLATE "C" FOR SHARE OF project`, tenantID, memberID, notificationID, projectID)
 	if err != nil {
 		return scopes, err
 	}
@@ -323,7 +331,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 			AND notification.kind='space_access_review' AND access.space_id=space.id
 			AND `+memberNotificationWriteSelection+`)
-		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, actor.TenantID, actor.MemberID, notificationID)
+		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationID)
 	}
 	if err != nil || len(scopes.projects) == 0 {
 		return scopes, err
@@ -339,7 +347,7 @@ func lockMemberNotificationWrite(ctx context.Context, tx *sql.Tx, actor Principa
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+recordAudienceGroupIDsSQL+`))
-		ORDER BY g.id FOR SHARE OF g`, actor.TenantID, actor.MemberID, notificationID, scopes.projects)
+		ORDER BY g.id FOR SHARE OF g`, tenantID, memberID, notificationID, scopes.projects)
 	return scopes, err
 }
 
@@ -352,17 +360,18 @@ func scanMemberNotificationScopeID(row scanner) (string, error) {
 const memberNotificationScopeLocks = `(notification_project.id IS NULL OR notification_project.id=ANY($4::text[]))
 	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
 
-func markVisibleMemberNotificationsRead(ctx context.Context, tx *sql.Tx, actor Principal, notificationID, projectID string,
+func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz.Context, notificationID, projectID string,
 	scopes memberNotificationWriteScopes,
 ) (int64, error) {
-	result, err := tx.ExecContext(ctx, `WITH target AS MATERIALIZED (
+	result, err := authorization.Transaction().ExecContext(ctx, `WITH target AS MATERIALIZED (
 		SELECT notification.id`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 			AND ($3::text='' OR notification.id=$3) AND ($6::text='' OR notification_project.id=$6)
 			AND notification.read_at IS NULL AND `+memberNotificationScopeLocks+`
 		ORDER BY notification.id COLLATE "C" FOR UPDATE OF notification
 	) UPDATE member_notifications notification SET read_at=clock_timestamp() FROM target
 		WHERE (notification.tenant_id,notification.recipient_member_id,notification.id)=($1,$2,target.id)
-			AND notification.read_at IS NULL`, actor.TenantID, actor.MemberID, notificationID, scopes.projects, scopes.spaces, projectID)
+			AND notification.read_at IS NULL`, authorization.TenantID(), authorization.Subject().MemberID(),
+		notificationID, scopes.projects, scopes.spaces, projectID)
 	if err != nil {
 		return 0, err
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -121,40 +122,33 @@ func (config notificationChannelConfig) requireChannelSetup(kind string) error {
 	return nil
 }
 
-func (s *Store) readSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string, read func(*sql.Tx) error) error {
+func (s *Store) readSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string, read func(authz.Context) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
+	authorization, err := authorizeSpaceNotificationChannels(ctx, tx, actor, spaceID, false)
+	if err != nil {
 		return err
 	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
-		return err
-	}
-	if err := read(tx); err != nil {
+	if err := read(authorization); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) writeSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string, write func(*sql.Tx) error) error {
+func (s *Store) writeSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string, write func(authz.Context) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := lockTenantDirectory(ctx, tx, actor.TenantID, false); err != nil {
+	authorization, err := authorizeSpaceNotificationChannels(ctx, tx, actor, spaceID, true)
+	if err != nil {
 		return err
 	}
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
-		return err
-	}
-	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
-		return err
-	}
-	if err := write(tx); err != nil {
+	if err := write(authorization); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -162,11 +156,11 @@ func (s *Store) writeSpaceNotificationChannels(ctx context.Context, actor Princi
 
 func (s *Store) ListSpaceNotificationChannels(ctx context.Context, actor Principal, spaceID string) ([]NotificationChannel, error) {
 	var items []NotificationChannel
-	err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(tx *sql.Tx) error {
+	err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
 		var err error
-		items, err = queryRows(ctx, tx, scanNotificationChannel, `SELECT `+notificationChannelColumns+`
+		items, err = queryRows(ctx, authorization.Transaction(), scanNotificationChannel, `SELECT `+notificationChannelColumns+`
 			FROM notification_channels WHERE (tenant_id,space_id)=($1,$2) AND deleted_at IS NULL ORDER BY name,id`,
-			actor.TenantID, spaceID)
+			authorization.TenantID(), authorization.SpaceID())
 		return err
 	})
 	return sliceOrEmpty(items), err
@@ -183,16 +177,16 @@ func (s *Store) readSpaceNotificationChannel(ctx context.Context, actor Principa
 		return NotificationChannel{}, notificationChannelMissing()
 	}
 	var item NotificationChannel
-	err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(tx *sql.Tx) error {
+	err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
 		columns := notificationChannelColumns
 		var extra []any
 		if endpointCipher != nil {
 			columns += ",endpoint_ciphertext"
 			extra = append(extra, endpointCipher)
 		}
-		err := scanNotificationChannelFields(tx.QueryRowContext(ctx, `SELECT `+columns+`
+		err := scanNotificationChannelFields(authorization.Transaction().QueryRowContext(ctx, `SELECT `+columns+`
 			FROM notification_channels WHERE (tenant_id,space_id,id)=($1,$2,$3) AND deleted_at IS NULL`,
-			actor.TenantID, spaceID, channelID), &item, extra...)
+			authorization.TenantID(), authorization.SpaceID(), channelID), &item, extra...)
 		if errors.Is(err, sql.ErrNoRows) {
 			return notificationChannelMissing()
 		}
@@ -207,18 +201,26 @@ func (s *Store) ListProjectNotificationChannels(ctx context.Context, actor Princ
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
+	subject, err := authorizeNotificationMember(ctx, tx, actor)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	if projectID == "" || strings.TrimSpace(projectID) != projectID {
+		return nil, missing("project_not_found", "项目不存在或无法访问")
+	}
+	authorization, err := authz.NewProjectContext(tx, subject, actor.TenantID, projectID, projectNotificationChannelChoicesPermission)
+	if err != nil {
 		return nil, err
 	}
-	items, err := queryRows(ctx, tx, func(row scanner) (NotificationChannelChoice, error) {
+	if _, err := requireConfigAdmin(ctx, authorization.Transaction(), actor, authorization.ProjectID(), false); err != nil {
+		return nil, err
+	}
+	items, err := queryRows(ctx, authorization.Transaction(), func(row scanner) (NotificationChannelChoice, error) {
 		var result NotificationChannelChoice
 		err := row.Scan(&result.ID, &result.Name, &result.Kind)
 		return result, err
 	}, `SELECT c.id,c.name,c.kind FROM projects p JOIN notification_channels c ON (c.tenant_id,c.space_id)=(p.tenant_id,p.space_id)
-		WHERE (p.tenant_id,p.id)=($1,$2) AND c.enabled AND c.deleted_at IS NULL ORDER BY c.name,c.id`, actor.TenantID, projectID)
+		WHERE (p.tenant_id,p.id)=($1,$2) AND c.enabled AND c.deleted_at IS NULL ORDER BY c.name,c.id`, authorization.TenantID(), authorization.ProjectID())
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +262,7 @@ func (s *Store) CreateSpaceNotificationChannel(ctx context.Context, actor Princi
 		(input.SigningSecret != "" && (input.Kind != notificationChannelFeishu || !validFeishuChannelSecret(input.SigningSecret))) {
 		return NotificationChannelResult{}, invalidNotificationChannel()
 	}
-	if err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(*sql.Tx) error { return nil }); err != nil {
+	if err := s.readSpaceNotificationChannels(ctx, actor, spaceID, func(authz.Context) error { return nil }); err != nil {
 		return NotificationChannelResult{}, err
 	}
 	if err := s.channels.requireChannelSetup(input.Kind); err != nil {
@@ -291,13 +293,15 @@ func (s *Store) CreateSpaceNotificationChannel(ctx context.Context, actor Princi
 		}
 	}
 	enabled := input.Enabled == nil || *input.Enabled
-	err = s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(tx *sql.Tx) error {
+	err = s.writeSpaceNotificationChannels(ctx, actor, spaceID, func(authorization authz.Context) error {
+		tx := authorization.Transaction()
 		var err error
 		result.Channel, err = scanNotificationChannel(tx.QueryRowContext(ctx, `INSERT INTO notification_channels
 			(tenant_id,space_id,id,name,kind,endpoint_host,endpoint_ciphertext,webhook_signing_seed,feishu_secret_ciphertext,
 			 enabled,created_by_member_id,updated_by_member_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING `+notificationChannelColumns,
-			actor.TenantID, spaceID, channelID, input.Name, input.Kind, host, ciphertext, seed, secret, enabled, actor.MemberID))
+			authorization.TenantID(), authorization.SpaceID(), channelID, input.Name, input.Kind, host, ciphertext, seed, secret, enabled,
+			authorization.Subject().MemberID()))
 		if err != nil {
 			return err
 		}

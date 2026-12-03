@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/authz"
 )
 
 const memberNotificationFilter = ` AND ($3::text='' OR notification_project.id=$3)
@@ -40,19 +42,21 @@ func (s *Store) CountUnreadMemberNotifications(ctx context.Context, actor Princi
 		return 0, err
 	}
 	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
+	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationReadPermission)
+	if err != nil {
 		return 0, err
 	}
-	count, err := countUnreadMemberNotifications(ctx, tx, actor, projectID, kind)
+	count, err := countUnreadMemberNotifications(ctx, authorization, projectID, kind)
 	if err != nil {
 		return 0, err
 	}
 	return count, tx.Commit()
 }
 
-func countUnreadMemberNotifications(ctx context.Context, tx *sql.Tx, actor Principal, projectID, kind string) (int64, error) {
+func countUnreadMemberNotifications(ctx context.Context, authorization authz.Context, projectID, kind string) (int64, error) {
 	var count int64
-	err := tx.QueryRowContext(ctx, `SELECT count(*)`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+
-		memberNotificationFilter+` AND notification.read_at IS NULL`, actor.TenantID, actor.MemberID, projectID, kind).Scan(&count)
+	err := authorization.Transaction().QueryRowContext(ctx, `SELECT count(*)`+memberNotificationFrom+` WHERE `+memberNotificationVisibility+
+		memberNotificationFilter+` AND notification.read_at IS NULL`,
+		authorization.TenantID(), authorization.Subject().MemberID(), projectID, kind).Scan(&count)
 	return count, err
 }

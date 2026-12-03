@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/webhook"
 )
 
@@ -54,35 +55,30 @@ type eventSubscriptionRow struct {
 	TenantID        string
 	AuthorizationID int64
 	StartPosition   int64
-	StartEventID    string
 	SigningSeed     []byte
 	CursorKey       []byte
 }
 
 const eventSubscriptionColumns = `tenant_id, id, installation_id, project_id, authorization_id,
 	array_to_json(event_types), COALESCE(endpoint_url, ''), signing_seed, cursor_key,
-	start_position, COALESCE(start_event_id, ''), state, created_at, activated_at, revoked_at`
+	start_position, state, created_at, activated_at, revoked_at`
 
 func scanEventSubscription(row scanner) (eventSubscriptionRow, error) {
 	var subscription eventSubscriptionRow
 	var eventTypes []byte
 	if err := row.Scan(&subscription.TenantID, &subscription.ID, &subscription.InstallationID, &subscription.ProjectID,
 		&subscription.AuthorizationID, &eventTypes, &subscription.EndpointURL, &subscription.SigningSeed, &subscription.CursorKey,
-		&subscription.StartPosition, &subscription.StartEventID, &subscription.Status, &subscription.CreatedAt, &subscription.ActivatedAt, &subscription.RevokedAt); err != nil {
+		&subscription.StartPosition, &subscription.Status, &subscription.CreatedAt, &subscription.ActivatedAt, &subscription.RevokedAt); err != nil {
 		return eventSubscriptionRow{}, err
 	}
 	err := json.Unmarshal(eventTypes, &subscription.EventTypes)
 	return subscription, err
 }
 
-func (row eventSubscriptionRow) startAnchor() eventCursorAnchor {
-	return eventCursorAnchor{Position: row.StartPosition, EventID: row.StartEventID}
-}
-
 func (row eventSubscriptionRow) summary() (EventSubscription, error) {
 	result := row.EventSubscription
-	if row.Status == eventSubscriptionActive && row.startAnchor().valid() {
-		cursor, err := encodeEventCursor(row, row.startAnchor())
+	if row.Status == eventSubscriptionActive {
+		cursor, err := encodeEventCursor(row, row.startFeedCursor(), eventFeedAudience{})
 		if err != nil {
 			return EventSubscription{}, err
 		}
@@ -157,11 +153,43 @@ func activeEventSubscriptionGrant(ctx context.Context, tx *sql.Tx, row eventSubs
 	return err
 }
 
-func authorizeEventActor(ctx context.Context, tx *sql.Tx, actor Principal, scope string) error {
-	if actor.IsApplication() {
-		return appInstallationAccess(ctx, tx, actor, scope, false)
+const (
+	eventSubscriptionManagePermission = "event_subscription.manage"
+	eventFeedReadPermission           = "event_feed.read"
+	webhookDeliveryReplayPermission   = "webhook_delivery.replay"
+)
+
+// Check the credential before looking up a subscription. Project membership
+// and the installation's captured grant are checked separately after binding.
+func authorizeEventActor(ctx context.Context, tx *sql.Tx, actor Principal, permissionID string) (authz.Subject, error) {
+	if !actor.IsApplication() {
+		if err := requireApplicationTenantAdmin(ctx, tx, actor); err != nil {
+			return authz.Subject{}, err
+		}
 	}
-	return requireApplicationTenantAdmin(ctx, tx, actor)
+	subject, err := actor.AuthorizationSubject()
+	if err != nil {
+		if actor.IsApplication() {
+			return authz.Subject{}, invalidApplicationToken()
+		}
+		return authz.Subject{}, err
+	}
+	permission, ok := authz.PermissionByID(permissionID)
+	if !ok {
+		return authz.Subject{}, authz.ErrInvalidContext
+	}
+	if permission.Subjects&subject.Kind() == 0 {
+		return authz.Subject{}, applicationOperationForbidden()
+	}
+	if subject.Kind() == authz.Installation {
+		if permission.InstallationScope == "" {
+			return authz.Subject{}, authz.ErrInvalidContext
+		}
+		if err := appInstallationAccess(ctx, tx, actor, permission.InstallationScope, false); err != nil {
+			return authz.Subject{}, err
+		}
+	}
+	return subject, nil
 }
 
 func lockEventProject(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string) error {
@@ -184,28 +212,34 @@ func lockEventProject(ctx context.Context, tx *sql.Tx, tenantID, projectID, inst
 	return err
 }
 
-func eventSubscriptionAccess(ctx context.Context, tx *sql.Tx, actor Principal, subscriptionID, scope string, lock bool) (eventSubscriptionRow, error) {
-	if err := authorizeEventActor(ctx, tx, actor, scope); err != nil {
-		return eventSubscriptionRow{}, err
-	}
-	row, err := loadEventSubscription(ctx, tx, actor.TenantID, subscriptionID, false)
+func eventSubscriptionAccess(ctx context.Context, tx *sql.Tx, actor Principal, subscriptionID, permissionID string, lock bool) (eventSubscriptionRow, error) {
+	subject, err := authorizeEventActor(ctx, tx, actor, permissionID)
 	if err != nil {
 		return eventSubscriptionRow{}, err
 	}
-	if actor.IsApplication() {
-		if actor.InstallationID != row.InstallationID {
+	row, err := loadEventSubscription(ctx, tx, subject.TenantID(), subscriptionID, false)
+	if err != nil {
+		return eventSubscriptionRow{}, err
+	}
+	scope, err := authz.NewProjectContext(tx, subject, row.TenantID, row.ProjectID, permissionID)
+	if err != nil {
+		return eventSubscriptionRow{}, err
+	}
+	isInstallation := scope.Subject().Kind() == authz.Installation
+	if isInstallation {
+		if scope.Subject().InstallationID() != row.InstallationID {
 			return eventSubscriptionRow{}, missing("event_subscription_not_found", "事件订阅不存在或无法访问")
 		}
 		if lock {
-			if err := lockEventProject(ctx, tx, actor.TenantID, row.ProjectID, ""); err != nil {
+			if err := lockEventProject(ctx, tx, scope.Subject().TenantID(), scope.ProjectID(), ""); err != nil {
 				return eventSubscriptionRow{}, err
 			}
-			if err := appInstallationAccess(ctx, tx, actor, scope, true); err != nil {
+			if err := appInstallationAccess(ctx, tx, actor, scope.Permission().InstallationScope, true); err != nil {
 				return eventSubscriptionRow{}, err
 			}
 		}
 	} else {
-		if _, err := requireConfigAdmin(ctx, tx, actor, row.ProjectID, lock); err != nil {
+		if _, err := requireConfigAdmin(ctx, tx, actor, scope.ProjectID(), lock); err != nil {
 			return eventSubscriptionRow{}, err
 		}
 		if lock {
@@ -215,13 +249,13 @@ func eventSubscriptionAccess(ctx context.Context, tx *sql.Tx, actor Principal, s
 		}
 	}
 	if lock {
-		row, err = loadEventSubscription(ctx, tx, actor.TenantID, subscriptionID, true)
+		row, err = loadEventSubscription(ctx, tx, scope.Subject().TenantID(), subscriptionID, true)
 		if err != nil {
 			return eventSubscriptionRow{}, err
 		}
 	}
 	// Tenant and project administrators can inspect revoked subscriptions for delivery diagnostics.
-	if actor.IsApplication() || row.Status != eventSubscriptionRevoked {
+	if isInstallation || row.Status != eventSubscriptionRevoked {
 		if err := activeEventSubscriptionGrant(ctx, tx, row, false); err != nil {
 			return eventSubscriptionRow{}, err
 		}
@@ -235,22 +269,30 @@ func (s *Store) EventSubscriptions(ctx context.Context, actor Principal, project
 		return nil, err
 	}
 	defer tx.Rollback()
-	if err := authorizeEventActor(ctx, tx, actor, ApplicationScopeEventsManage); err != nil {
+	subject, err := authorizeEventActor(ctx, tx, actor, eventSubscriptionManagePermission)
+	if err != nil {
+		return nil, err
+	}
+	if projectID == "" || strings.TrimSpace(projectID) != projectID {
+		return nil, missing("project_not_found", "项目不存在或无法访问")
+	}
+	scope, err := authz.NewProjectContext(tx, subject, subject.TenantID(), projectID, eventSubscriptionManagePermission)
+	if err != nil {
 		return nil, err
 	}
 	installationID := ""
-	if actor.IsApplication() {
-		installationID = actor.InstallationID
-		if _, err := loadEventGrant(ctx, tx, actor.TenantID, installationID, projectID); err != nil {
+	if scope.Subject().Kind() == authz.Installation {
+		installationID = scope.Subject().InstallationID()
+		if _, err := loadEventGrant(ctx, tx, scope.Subject().TenantID(), installationID, scope.ProjectID()); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, missing("project_not_found", "项目不存在或无法访问")
 			}
 			return nil, err
 		}
-	} else if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
+	} else if _, err := requireConfigAdmin(ctx, tx, actor, scope.ProjectID(), false); err != nil {
 		return nil, err
 	}
-	return eventSubscriptionList(ctx, tx, actor.TenantID, projectID, installationID)
+	return eventSubscriptionList(ctx, tx, scope.Subject().TenantID(), scope.ProjectID(), installationID)
 }
 
 func eventSubscriptionList(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string) ([]EventSubscription, error) {
@@ -288,28 +330,33 @@ func (s *Store) CreateEventSubscription(ctx context.Context, actor Principal, in
 		return EventSubscription{}, err
 	}
 	defer tx.Rollback()
-	if err := authorizeEventActor(ctx, tx, actor, ApplicationScopeEventsManage); err != nil {
+	subject, err := authorizeEventActor(ctx, tx, actor, eventSubscriptionManagePermission)
+	if err != nil {
 		return EventSubscription{}, err
 	}
-	if actor.IsApplication() {
-		if actor.InstallationID != input.InstallationID {
+	scope, err := authz.NewProjectContext(tx, subject, subject.TenantID(), input.ProjectID, eventSubscriptionManagePermission)
+	if err != nil {
+		return EventSubscription{}, err
+	}
+	if scope.Subject().Kind() == authz.Installation {
+		if scope.Subject().InstallationID() != input.InstallationID {
 			return EventSubscription{}, missing("application_installation_not_found", "应用安装不存在或无法访问")
 		}
-		if err := lockEventProject(ctx, tx, actor.TenantID, input.ProjectID, actor.InstallationID); err != nil {
+		if err := lockEventProject(ctx, tx, scope.Subject().TenantID(), scope.ProjectID(), scope.Subject().InstallationID()); err != nil {
 			return EventSubscription{}, err
 		}
-		if err := appInstallationAccess(ctx, tx, actor, ApplicationScopeEventsManage, true); err != nil {
+		if err := appInstallationAccess(ctx, tx, actor, scope.Permission().InstallationScope, true); err != nil {
 			return EventSubscription{}, err
 		}
 	} else {
-		if _, err := requireConfigAdmin(ctx, tx, actor, input.ProjectID, true); err != nil {
+		if _, err := requireConfigAdmin(ctx, tx, actor, scope.ProjectID(), true); err != nil {
 			return EventSubscription{}, err
 		}
-		if err := lockEventInstallation(ctx, tx, actor.TenantID, input.InstallationID); err != nil {
+		if err := lockEventInstallation(ctx, tx, scope.Subject().TenantID(), input.InstallationID); err != nil {
 			return EventSubscription{}, err
 		}
 	}
-	epoch, err := loadEventGrant(ctx, tx, actor.TenantID, input.InstallationID, input.ProjectID)
+	epoch, err := loadEventGrant(ctx, tx, scope.Subject().TenantID(), input.InstallationID, scope.ProjectID())
 	if errors.Is(err, sql.ErrNoRows) {
 		return EventSubscription{}, eventSubscriptionGrantRequired()
 	}
@@ -317,11 +364,11 @@ func (s *Store) CreateEventSubscription(ctx context.Context, actor Principal, in
 		return EventSubscription{}, err
 	}
 	state := eventSubscriptionPending
-	var start eventCursorAnchor
+	var start int64
 	if input.EndpointURL == "" {
 		state = eventSubscriptionActive
 		input.SigningSeed = nil
-		start, err = latestEventCursorAnchor(ctx, tx, actor.TenantID, input.ProjectID)
+		start, err = latestEventPosition(ctx, tx, scope.Subject().TenantID(), scope.ProjectID())
 		if err != nil {
 			return EventSubscription{}, err
 		}
@@ -330,11 +377,11 @@ func (s *Store) CreateEventSubscription(ctx context.Context, actor Principal, in
 	rand.Read(cursorKey[:])
 	row, err := scanEventSubscription(tx.QueryRowContext(ctx, `INSERT INTO event_subscriptions
 		(tenant_id, id, installation_id, project_id, authorization_id, event_types, endpoint_url, signing_seed,
-		 cursor_key, start_position, start_event_id, state, activated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, NULLIF($11, ''), $12,
-			CASE WHEN $12 = 'active' THEN clock_timestamp() END) RETURNING `+eventSubscriptionColumns,
-		actor.TenantID, uuid.NewString(), input.InstallationID, input.ProjectID, epoch, eventTypes, input.EndpointURL,
-		input.SigningSeed, cursorKey[:], start.Position, start.EventID, state))
+		 cursor_key, start_position, state, activated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11,
+			CASE WHEN $11 = 'active' THEN clock_timestamp() END) RETURNING `+eventSubscriptionColumns,
+		scope.Subject().TenantID(), uuid.NewString(), input.InstallationID, scope.ProjectID(), epoch, eventTypes, input.EndpointURL,
+		input.SigningSeed, cursorKey[:], start, state))
 	if err != nil {
 		return EventSubscription{}, err
 	}
@@ -358,7 +405,7 @@ func (s *Store) DeleteEventSubscription(ctx context.Context, actor Principal, su
 		return err
 	}
 	defer tx.Rollback()
-	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsManage, true)
+	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, eventSubscriptionManagePermission, true)
 	if err != nil {
 		return err
 	}
@@ -384,7 +431,7 @@ func (s *Store) PrepareWebhookVerification(ctx context.Context, actor Principal,
 		return WebhookVerification{}, err
 	}
 	defer tx.Rollback()
-	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsManage, false)
+	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, eventSubscriptionManagePermission, false)
 	if err != nil {
 		return WebhookVerification{}, err
 	}
@@ -401,7 +448,7 @@ func (s *Store) ActivateVerifiedWebhook(ctx context.Context, actor Principal, pr
 		return EventSubscription{}, err
 	}
 	defer tx.Rollback()
-	row, err := eventSubscriptionAccess(ctx, tx, actor, prepared.SubscriptionID, ApplicationScopeEventsManage, true)
+	row, err := eventSubscriptionAccess(ctx, tx, actor, prepared.SubscriptionID, eventSubscriptionManagePermission, true)
 	if err != nil {
 		return EventSubscription{}, err
 	}
@@ -412,14 +459,14 @@ func (s *Store) ActivateVerifiedWebhook(ctx context.Context, actor Principal, pr
 		row.EndpointURL != prepared.EndpointURL || !bytes.Equal(row.SigningSeed, prepared.SigningSeed) {
 		return EventSubscription{}, conflict("webhook_verification_changed", "订阅或 Webhook 凭据已变更，请重新验证")
 	}
-	start, err := latestEventCursorAnchor(ctx, tx, row.TenantID, row.ProjectID)
+	start, err := latestEventPosition(ctx, tx, row.TenantID, row.ProjectID)
 	if err != nil {
 		return EventSubscription{}, err
 	}
 	row, err = scanEventSubscription(tx.QueryRowContext(ctx, `UPDATE event_subscriptions SET state = 'active',
-		start_position = $3, start_event_id = NULLIF($4, ''), activated_at = clock_timestamp()
+		start_position = $3, activated_at = clock_timestamp()
 		WHERE tenant_id = $1 AND id = $2 RETURNING `+eventSubscriptionColumns,
-		row.TenantID, row.ID, start.Position, start.EventID))
+		row.TenantID, row.ID, start))
 	if err != nil {
 		return EventSubscription{}, err
 	}

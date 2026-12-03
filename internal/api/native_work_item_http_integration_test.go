@@ -245,12 +245,13 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		if event.Type == "work_item.deleted" {
 			var deletedAt time.Time
 			if event.ID != deleteEventID || event.TenantID != store.DemoTenantID || event.ProjectID != projectID ||
-				event.Resource.Revision != child.Revision+1 || len(event.Data) != 1 ||
+				event.Resource.Revision != 0 || len(event.Data) != 1 ||
 				json.Unmarshal(event.Data["deletedAt"], &deletedAt) != nil || deletedAt.IsZero() {
 				t.Fatal("subscribed deletion did not match the durable audit event or lifecycle metadata")
 			}
 			wire := body(event)
-			if strings.Contains(wire, requestID) || strings.Contains(wire, `"memberId"`) || strings.Contains(wire, taskTitle) {
+			if strings.Contains(wire, requestID) || strings.Contains(wire, `"memberId"`) ||
+				strings.Contains(wire, `"revision"`) || strings.Contains(wire, taskTitle) {
 				t.Fatal("subscribed deletion exposed private correlation or task metadata")
 			}
 		}

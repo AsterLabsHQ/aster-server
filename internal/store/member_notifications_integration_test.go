@@ -82,6 +82,14 @@ func TestSpaceAccessMemberNotificationsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.MarkAllMemberNotificationsRead(ctx, app, "")
 	requireStatus(t, err, http.StatusForbidden)
+	mixed := app
+	mixed.MemberID = owner.MemberID
+	_, err = repo.CountUnreadMemberNotifications(ctx, mixed, "", "")
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.MarkMemberNotificationRead(ctx, mixed, firstPage.Items[0].ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.MemberMetricDigest(ctx, mixed, firstPage.Items[0].ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 
 	second, err := repo.SubmitSpaceAccessRequest(ctx, applicant, space.ID, "replacement-notification-key",
 		store.SubmitSpaceAccessRequestInput{Reason: "updated-private-reason", ReplacesRequestID: first.ID})

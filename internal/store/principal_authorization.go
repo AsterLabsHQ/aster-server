@@ -40,7 +40,7 @@ func recordAuthorizationContext(tx *sql.Tx, actor Principal, projectID, permissi
 	if projectID == "" || strings.TrimSpace(projectID) != projectID {
 		return authz.Context{}, missing("project_not_found", "项目不存在或无法访问")
 	}
-	scope, err := authz.NewContext(tx, subject, actor.TenantID, projectID, permissionID)
+	scope, err := authz.NewProjectContext(tx, subject, actor.TenantID, projectID, permissionID)
 	if errors.Is(err, authz.ErrSubjectNotAllowed) {
 		return authz.Context{}, applicationOperationForbidden()
 	}

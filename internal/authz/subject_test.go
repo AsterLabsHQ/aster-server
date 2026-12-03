@@ -119,7 +119,7 @@ func TestAuthorizationContextBindsTransactionAndPermissionPoint(t *testing.T) {
 	}
 
 	tx := new(sql.Tx)
-	context, err := NewContext(tx, installation, "tenant", "project", "work_item.read")
+	context, err := NewProjectContext(tx, installation, "tenant", "project", "work_item.read")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestAuthorizationContextBindsTransactionAndPermissionPoint(t *testing.T) {
 		context.Permission().ID() != "work_item.read" {
 		t.Fatalf("unexpected authorization context: %+v", context)
 	}
-	if context, err := NewContext(tx, member, "tenant", "project", "record_plan_draft.publish"); err != nil || context.Subject() != member {
+	if context, err := NewProjectContext(tx, member, "tenant", "project", "record_plan_draft.publish"); err != nil || context.Subject() != member {
 		t.Fatalf("member publish context: %+v, %v", context, err)
 	}
 	for _, tc := range []struct {
@@ -146,7 +146,7 @@ func TestAuthorizationContextBindsTransactionAndPermissionPoint(t *testing.T) {
 		{tx, installation, "tenant", "project", "record_plan_draft.publish", ErrSubjectNotAllowed},
 		{tx, delegated, "tenant", "project", "work_item.read", ErrSubjectNotAllowed},
 	} {
-		if context, err := NewContext(tc.tx, tc.subject, tc.tenant, tc.project, tc.permission); context != (Context{}) || !errors.Is(err, tc.want) {
+		if context, err := NewProjectContext(tc.tx, tc.subject, tc.tenant, tc.project, tc.permission); context != (Context{}) || !errors.Is(err, tc.want) {
 			t.Errorf("context for subject %v and permission %q: %+v, %v, want %v", tc.subject.Kind(), tc.permission, context, err, tc.want)
 		}
 	}

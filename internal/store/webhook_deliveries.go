@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"time"
 )
@@ -65,40 +63,26 @@ func scanWebhookDelivery(row scanner) (webhookDeliveryRow, error) {
 	return item, err
 }
 
-type webhookDeliveryPosition struct {
-	Scope    string `json:"scope"`
-	Position int64  `json:"position"`
-}
-
 func webhookDeliveryCursor(cursor string, row eventSubscriptionRow) (int64, error) {
 	if cursor == "" {
 		return 0, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "Webhook 投递分页标识无效")
-	if len(cursor) > 512 {
+	if len(cursor) != base64.RawURLEncoding.EncodedLen(eventCursorV2Size) {
 		return 0, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
 	if err != nil {
 		return 0, invalidCursor
 	}
-	if len(raw) == eventCursorV2Size {
-		position, err := openSubscriptionPosition(row, raw, webhookDeliveryCursorDomain)
-		if err != nil {
-			return 0, err
-		}
-		if position < 1 {
-			return 0, invalidCursor
-		}
-		return position, nil
+	position, err := openSubscriptionPosition(row, raw, webhookDeliveryCursorDomain)
+	if err != nil {
+		return 0, err
 	}
-	scopeHash := sha256.Sum256([]byte(row.TenantID + "\x00" + row.ID))
-	scope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
-	var position webhookDeliveryPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.Position < 1 {
+	if position < 1 {
 		return 0, invalidCursor
 	}
-	return position.Position, nil
+	return position, nil
 }
 
 func (s *Store) WebhookDeliveries(ctx context.Context, actor Principal, subscriptionID string, q WebhookDeliveryQuery) (WebhookDeliveryPage, error) {
@@ -113,7 +97,7 @@ func (s *Store) WebhookDeliveries(ctx context.Context, actor Principal, subscrip
 		return WebhookDeliveryPage{}, err
 	}
 	defer tx.Rollback()
-	subscription, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsManage, false)
+	subscription, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, eventSubscriptionManagePermission, false)
 	if err != nil {
 		return WebhookDeliveryPage{}, err
 	}
@@ -154,7 +138,7 @@ func (s *Store) ReplayWebhookDelivery(ctx context.Context, actor Principal, subs
 		return WebhookDelivery{}, err
 	}
 	defer tx.Rollback()
-	subscription, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsManage, true)
+	subscription, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, webhookDeliveryReplayPermission, true)
 	if err != nil {
 		return WebhookDelivery{}, err
 	}

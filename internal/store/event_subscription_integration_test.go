@@ -45,8 +45,20 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 		EventTypes: []string{"work_item.created", "work_item.updated"}}
 	_, err = repo.CreateEventSubscription(ctx, projectOnlyAdmin, input)
 	requireStatus(t, err, http.StatusForbidden)
+	tenantOnly, err := repo.CreateTenantMember(ctx, owner, store.CreateTenantMemberInput{
+		Kind: store.MemberKindAgent, Name: "Tenant-only event administrator",
+	})
+	must(t, err)
+	must(t, repo.GrantTenantAdmin(ctx, owner.TenantID, tenantOnly.ID))
+	tenantOnlyAdmin := store.Principal{TenantID: owner.TenantID, MemberID: tenantOnly.ID}
+	_, err = repo.EventSubscriptions(ctx, tenantOnlyAdmin, first.project.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.CreateEventSubscription(ctx, tenantOnlyAdmin, input)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.CreateEventSubscription(ctx, readOnlyApp, input)
-	requireStatus(t, err, http.StatusForbidden)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = repo.EventSubscriptions(ctx, readOnlyApp, first.project.ID)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = repo.CreateEventSubscription(ctx, second.app, input)
 	requireStatus(t, err, http.StatusNotFound)
 	manageDefinition, err := repo.CreateApplication(ctx, owner, store.CreateApplicationInput{
@@ -73,7 +85,15 @@ func exerciseEventSubscriptions(t *testing.T, db *sql.DB, repo *store.Store, own
 		t.Fatalf("pull subscription is missing its identity or enrollment cursor: %+v", subscription)
 	}
 	_, err = repo.EventSubscriptionEvents(ctx, manageOnlyApp, subscription.ID, store.EventFeedQuery{})
-	requireStatus(t, err, http.StatusForbidden)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = repo.EventSubscriptionCheckpoint(ctx, manageOnlyApp, subscription.ID)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = repo.EventSubscriptionEvents(ctx, tenantOnlyAdmin, subscription.ID, store.EventFeedQuery{})
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	mixed := first.app
+	mixed.MemberID = owner.MemberID
+	_, err = repo.EventSubscriptionEvents(ctx, mixed, subscription.ID, store.EventFeedQuery{})
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
 	_, err = repo.EventSubscriptionEvents(ctx, second.app, subscription.ID, store.EventFeedQuery{})
 	requireStatus(t, err, http.StatusNotFound)
 	initial, err := repo.EventSubscriptionEvents(ctx, readOnlyApp, subscription.ID, store.EventFeedQuery{})
@@ -323,6 +343,11 @@ func exerciseWebhookDelivery(t *testing.T, db *sql.DB, repo *store.Store, owner 
 	_, err = db.ExecContext(ctx, `UPDATE event_webhook_deliveries SET finished_at = clock_timestamp()
 	  WHERE tenant_id = $1 AND subscription_id = $2 AND id = $3`, owner.TenantID, subscription.ID, job.ID)
 	must(t, err)
+	readOnly := issueEventTestPrincipal(t, repo, installation.credential, []string{store.ApplicationScopeEventsRead})
+	_, err = repo.ReplayWebhookDelivery(ctx, readOnly, subscription.ID, job.ID)
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
+	_, err = repo.WebhookDeliveries(ctx, readOnly, subscription.ID, store.WebhookDeliveryQuery{})
+	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	replayed, err := repo.ReplayWebhookDelivery(ctx, installation.app, subscription.ID, job.ID)
 	must(t, err)
 	if replayed.Status != "pending" || replayed.ID != job.ID || replayed.EventID != job.Event.ID ||

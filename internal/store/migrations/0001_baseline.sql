@@ -2288,7 +2288,6 @@ CREATE TABLE event_subscriptions (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     activated_at timestamp with time zone,
     revoked_at timestamp with time zone,
-    start_event_id text,
     CONSTRAINT event_subscriptions_authorization_id_check CHECK ((authorization_id > 0)),
     CONSTRAINT event_subscriptions_check CHECK (((state = 'revoked'::text) = (revoked_at IS NOT NULL))),
     CONSTRAINT event_subscriptions_check1 CHECK (((state = 'revoked'::text) OR ((endpoint_url IS NULL) = (signing_seed IS NULL)))),
@@ -2299,7 +2298,6 @@ CREATE TABLE event_subscriptions (
     CONSTRAINT event_subscriptions_endpoint_url_check CHECK (((char_length(endpoint_url) >= 1) AND (char_length(endpoint_url) <= 2048))),
     CONSTRAINT event_subscriptions_event_types_check CHECK (((cardinality(event_types) >= 1) AND (cardinality(event_types) <= 32) AND (array_position(event_types, NULL::text) IS NULL))),
     CONSTRAINT event_subscriptions_signing_seed_check CHECK ((octet_length(signing_seed) = 32)),
-    CONSTRAINT event_subscriptions_start_anchor_check CHECK (((start_event_id IS NULL) OR ((start_position > 0) AND ((octet_length(start_event_id) >= 1) AND (octet_length(start_event_id) <= 128))))),
     CONSTRAINT event_subscriptions_start_position_check CHECK ((start_position >= 0)),
     CONSTRAINT event_subscriptions_state_check CHECK ((state = ANY (ARRAY['active'::text, 'pending_verification'::text, 'revoked'::text])))
 );

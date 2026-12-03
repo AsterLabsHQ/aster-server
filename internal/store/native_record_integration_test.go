@@ -149,6 +149,11 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 		if storedID != child.ID || publicID != child.ID || storedOwnerID != root.ID || publicOwnerID != root.ID {
 			t.Fatal("private and customer outbox snapshots did not carry the same work item UUIDs")
 		}
+		var updatedEventID string
+		must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_outbox
+			WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.updated')
+			AND payload#>>'{resource,id}'=$3 AND (payload#>>'{resource,revision}')::bigint=$4`,
+			admin.TenantID, project.ID, root.ID, updated.Revision).Scan(&updatedEventID))
 		page, err := repo.EventSubscriptionEvents(ctx, app, feed.ID, store.EventFeedQuery{})
 		must(t, err)
 		var created, changed, linked bool
@@ -157,7 +162,7 @@ func TestNativeRecordIdentityOnPostgres(t *testing.T) {
 				created = event.Type == "work_item.created" && event.Resource.Type == "work_item" &&
 					event.Resource.ID == child.ID && string(event.Data["ownerId"]) == `"`+root.ID+`"`
 			}
-			changed = changed || event.Type == "work_item.updated" && event.Resource.ID == root.ID && event.Resource.Revision == updated.Revision
+			changed = changed || event.Type == "work_item.updated" && event.ID == updatedEventID && event.Resource.ID == root.ID && event.Resource.Revision == 0
 			if event.Type == "work_item.linked" {
 				var sourceID, targetID string
 				must(t, json.Unmarshal(event.Data["sourceId"], &sourceID))

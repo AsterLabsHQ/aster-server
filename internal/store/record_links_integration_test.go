@@ -391,8 +391,14 @@ func exerciseApplicationLinkEvents(t *testing.T, db *sql.DB, repo *store.Store, 
 	assertEvent(refreshed.Items[3], selectorLink, "work_item.linked", "", memberActor)
 	resumed, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: previous.NextCursor})
 	must(t, err)
-	if len(resumed.Items) != 0 {
-		t.Fatalf("advanced cursor replayed previously suppressed relation events: %+v", resumed)
+	if len(resumed.Items) != 1 || resumed.HasMore || resumed.NextCursor == "" || resumed.Items[0].ID != refreshed.Items[3].ID {
+		t.Fatalf("ordinary continuation did not deliver only the newly readable relation event: %+v", resumed)
+	}
+	assertEvent(resumed.Items[0], selectorLink, "work_item.linked", refreshed.Items[3].Resource.ID, memberActor)
+	tail, err := repo.EventSubscriptionEvents(ctx, app, subscription.ID, store.EventFeedQuery{Cursor: resumed.NextCursor})
+	must(t, err)
+	if len(tail.Items) != 0 || tail.HasMore {
+		t.Fatalf("ordinary continuation delivered the relation event twice: %+v", tail)
 	}
 
 	subscriptionInput.EndpointURL = "https://events.example.test/record-links"

@@ -55,24 +55,21 @@ const crossSpaceFeedMemberAccessSQL = `o.event_type NOT IN ` + crossSpaceLinkEve
 		(o.tenant_id, $7, o.customer_payload #>> '{data,sourceProjectId}')
 	AND target_member.project_id = o.customer_payload #>> '{data,targetProjectId}')`
 
-func latestEventCursorAnchor(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (eventCursorAnchor, error) {
-	var anchor eventCursorAnchor
-	err := tx.QueryRowContext(ctx, `SELECT position, event_id FROM event_outbox WHERE tenant_id = $1 AND project_id = $2
-		ORDER BY position DESC LIMIT 1`, tenantID, projectID).Scan(&anchor.Position, &anchor.EventID)
+func latestEventPosition(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (int64, error) {
+	var position int64
+	err := tx.QueryRowContext(ctx, `SELECT position FROM event_outbox WHERE tenant_id = $1 AND project_id = $2
+		ORDER BY position DESC LIMIT 1`, tenantID, projectID).Scan(&position)
 	if errors.Is(err, sql.ErrNoRows) {
-		return eventCursorAnchor{}, nil
+		return 0, nil
 	}
-	return anchor, err
+	return position, err
 }
 
 func eventCursorHistoryChanged() error {
 	return &Error{Code: "event_cursor_history_changed", Message: "事件游标对应的历史已不存在，请获取新的检查点并核对项目数据", Status: 410}
 }
 
-func verifyEventCursorAnchor(ctx context.Context, tx *sql.Tx, row eventSubscriptionRow, anchor eventCursorAnchor) error {
-	if !anchor.valid() {
-		return eventCursorHistoryChanged()
-	}
+func verifyDeliveredEvent(ctx context.Context, tx *sql.Tx, row eventSubscriptionRow, anchor eventCursorAnchor) error {
 	if anchor.Position == 0 {
 		return nil
 	}
@@ -95,21 +92,19 @@ func (s *Store) EventSubscriptionCheckpoint(ctx context.Context, actor Principal
 		return EventCheckpoint{}, err
 	}
 	defer tx.Rollback()
-	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsRead, true)
+	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, eventFeedReadPermission, true)
 	if err != nil {
 		return EventCheckpoint{}, err
 	}
 	if err := requireActiveEventSubscription(row); err != nil {
 		return EventCheckpoint{}, err
 	}
-	anchor, err := latestEventCursorAnchor(ctx, tx, row.TenantID, row.ProjectID)
+	tail, err := latestEventPosition(ctx, tx, row.TenantID, row.ProjectID)
 	if err != nil {
 		return EventCheckpoint{}, err
 	}
-	if anchor.Position < row.StartPosition {
-		return EventCheckpoint{}, eventCursorHistoryChanged()
-	}
-	cursor, err := encodeEventCursor(row, anchor)
+	state := eventFeedCursor{Floor: max(tail, row.StartPosition)}
+	cursor, err := encodeEventCursor(row, state, eventFeedReader(actor))
 	if err != nil {
 		return EventCheckpoint{}, err
 	}
@@ -129,26 +124,27 @@ func (s *Store) EventSubscriptionEvents(ctx context.Context, actor Principal, su
 		return EventFeedPage{}, err
 	}
 	defer tx.Rollback()
-	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, ApplicationScopeEventsRead, false)
+	row, err := eventSubscriptionAccess(ctx, tx, actor, subscriptionID, eventFeedReadPermission, false)
 	if err != nil {
 		return EventFeedPage{}, err
 	}
 	if err := requireActiveEventSubscription(row); err != nil {
 		return EventFeedPage{}, err
 	}
-	anchor, err := decodeEventCursor(row, input.Cursor)
+	reader := eventFeedReader(actor)
+	state, err := decodeEventCursor(row, input.Cursor, reader)
 	if err != nil {
 		return EventFeedPage{}, err
 	}
-	if err := verifyEventCursorAnchor(ctx, tx, row, anchor); err != nil {
+	if err := verifyDeliveredEvent(ctx, tx, row, state.Delivered); err != nil {
 		return EventFeedPage{}, err
 	}
 	customerPayload := `CASE WHEN ` + crossSpaceFeedMemberAccessSQL + ` THEN ` + subscriptionOutboxPayloadSQL("$5") + ` END`
 	var expired bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event_outbox o
-		WHERE o.tenant_id = $1 AND o.project_id = $2 AND o.position > $3 AND o.event_type = ANY($4::text[])
+		WHERE o.tenant_id = $1 AND o.project_id = $2 AND o.position > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
 		AND o.occurred_at < CURRENT_TIMESTAMP - interval '7 days' AND (`+customerPayload+`) IS NOT NULL)`,
-		row.TenantID, row.ProjectID, anchor.Position, row.EventTypes, row.InstallationID, actor.IsApplication(), actor.MemberID).Scan(&expired)
+		row.TenantID, row.ProjectID, state.position(), row.EventTypes, row.InstallationID, actor.IsApplication(), actor.MemberID).Scan(&expired)
 	if err != nil {
 		return EventFeedPage{}, err
 	}
@@ -166,29 +162,24 @@ func (s *Store) EventSubscriptionEvents(ctx context.Context, actor Principal, su
 		if err := dbRow.Scan(&candidate.position, &id, &eventType, &payload); err != nil {
 			return candidate, err
 		}
-		event, err := projectScopedSubscriptionEvent(payload, row.TenantID, row.ProjectID, id, eventType)
+		event, err := projectCustomerSubscriptionEvent(payload, row.TenantID, row.ProjectID, id, eventType)
 		candidate.event = event
 		return candidate, err
 	}, `SELECT o.position, o.event_id, o.event_type, (`+customerPayload+`) FROM event_outbox o
-		WHERE o.tenant_id = $1 AND o.project_id = $2 AND o.position > $3 AND o.event_type = ANY($4::text[])
+		WHERE o.tenant_id = $1 AND o.project_id = $2 AND o.position > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
 		AND (`+customerPayload+`) IS NOT NULL ORDER BY o.position LIMIT $8`,
-		row.TenantID, row.ProjectID, anchor.Position, row.EventTypes, row.InstallationID, actor.IsApplication(), actor.MemberID, limit+1)
+		row.TenantID, row.ProjectID, state.position(), row.EventTypes, row.InstallationID, actor.IsApplication(), actor.MemberID, limit+1)
 	if err != nil {
 		return EventFeedPage{}, err
 	}
 	page := EventFeedPage{HasMore: len(events) > limit, Items: make([]SubscriptionEvent, 0, min(len(events), limit))}
 	for _, item := range events[:min(len(events), limit)] {
 		page.Items = append(page.Items, item.event)
-		anchor = eventCursorAnchor{Position: item.position, EventID: item.event.ID}
+		state.Delivered = eventCursorAnchor{Position: item.position, EventID: item.event.ID}
 	}
-	if !page.HasMore {
-		// The final page acknowledges the whole transaction snapshot, including filtered rows after the last visible event.
-		anchor, err = latestEventCursorAnchor(ctx, tx, row.TenantID, row.ProjectID)
-		if err != nil {
-			return EventFeedPage{}, err
-		}
-	}
-	page.NextCursor, err = encodeEventCursor(row, anchor)
+	// Ordinary pulls advance only on an event this reader actually sees.
+	// A filtered tail may be lost and its positions reused after restoration.
+	page.NextCursor, err = encodeEventCursor(row, state, reader)
 	if err != nil {
 		return EventFeedPage{}, err
 	}

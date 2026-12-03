@@ -56,16 +56,17 @@ func (s *Store) MemberMetricDigest(ctx context.Context, actor Principal, notific
 		return NotificationContent{}, err
 	}
 	defer tx.Rollback()
-	if err := requireTenantMember(ctx, tx, actor); err != nil {
+	authorization, err := authorizeMemberNotification(ctx, tx, actor, memberNotificationReadPermission)
+	if err != nil {
 		return NotificationContent{}, err
 	}
 	var title string
 	var raw []byte
 	var scheduledFor time.Time
-	err = tx.QueryRowContext(ctx, `SELECT rule_revision.name,rule_revision.action,run.scheduled_for`+
+	err = authorization.Transaction().QueryRowContext(ctx, `SELECT rule_revision.name,rule_revision.action,run.scheduled_for`+
 		memberNotificationFrom+` WHERE `+memberNotificationVisibility+`
 		AND notification.id=$3 AND notification.kind='metric_digest'`,
-		actor.TenantID, actor.MemberID, notificationID).Scan(&title, &raw, &scheduledFor)
+		authorization.TenantID(), authorization.Subject().MemberID(), notificationID).Scan(&title, &raw, &scheduledFor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NotificationContent{}, memberNotificationMissing()
 	}

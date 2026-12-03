@@ -42,6 +42,30 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	}
 	homeChannel := seedChannel(inside.ID)
 	otherChannel := seedChannel(outside.ID)
+	projectAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "lin"}
+	_, err = repo.SetSpaceMember(ctx, admin, inside.ID, projectAdmin.MemberID, "member")
+	must(t, err)
+	_, err = repo.SetProjectMember(ctx, admin, project.ID, projectAdmin.MemberID, "admin")
+	must(t, err)
+	spaceAdmin := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	_, err = repo.SetSpaceMember(ctx, admin, inside.ID, spaceAdmin.MemberID, "admin")
+	must(t, err)
+	choices, err := repo.ListProjectNotificationChannels(ctx, projectAdmin, project.ID)
+	must(t, err)
+	if len(choices) != 1 || choices[0].ID != homeChannel {
+		t.Fatalf("direct project administrator did not get precisely the home channel choices: %+v", choices)
+	}
+	_, err = repo.ListSpaceNotificationChannels(ctx, projectAdmin, inside.ID)
+	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
+	managed, err := repo.ListSpaceNotificationChannels(ctx, spaceAdmin, inside.ID)
+	must(t, err)
+	if len(managed) != 1 || managed[0].ID != homeChannel {
+		t.Fatalf("space administrator did not get the current space channels: %+v", managed)
+	}
+	_, err = repo.ListProjectNotificationChannels(ctx, spaceAdmin, project.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = repo.GetSpaceNotificationChannel(ctx, spaceAdmin, inside.ID, otherChannel)
+	requireDomainError(t, err, http.StatusNotFound, "notification_channel_not_found")
 	input := store.AutomationRuleInput{
 		Name: "通知交付频道", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: store.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},

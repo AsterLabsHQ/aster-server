@@ -1484,7 +1484,7 @@ paths:
       description: >-
         Includes work_item.deleted and work_item.recovered. Their public data contains
         only deletedAt or previousDeletedAt, respectively, along with the standard
-        event envelope and work item resource revision. Delivery requires an emission-time
+        event envelope and work item ID. Delivery requires an emission-time
         public snapshot and current project and work-item access.
         Review element and issue signals carry only the workflow, node, and generated work item identifiers.
       security:
@@ -1578,10 +1578,13 @@ paths:
       summary: Pull the next page of subscription events
       description: |
         Save the opaque nextCursor after processing each page, including an empty final page.
-        When hasMore is false, the cursor advances through the project watermark of that page's snapshot.
-        The cursor identifies an event at that position. If the position is missing or now refers to a different event,
+        Ordinary pulls resume after the explicit start or checkpoint floor, or the last delivered event when later. An empty page preserves that position.
+        Feed and checkpoint cursors have a fixed size independent of their anchors.
+        An obsolete feed cursor returns 400 invalid_cursor. Reconcile the project from a new checkpoint.
+        Continuations belong to the member or installation that read the page. Authorized readers may use the subscription's start cursor.
+        If the last event delivered to the reader is missing or its position now refers to a different event,
         the API returns 410 event_cursor_history_changed. Reconcile the project from a new checkpoint.
-        Filtered events at or before the saved cursor remain skipped after permissions change.
+        Events at or before the continuation position remain skipped. A currently filtered event after that position may become eligible later.
         Cross-space link events require continuous project grants for both endpoints on the subscription's installation, as well as an active relation with currently visible endpoints.
         A member inspecting a subscription must also belong to both endpoint projects to read cross-space events.
         When the cursor falls outside the replay window, reconcile the project and start at a new checkpoint.
@@ -1606,7 +1609,9 @@ paths:
       operationId: getSubscriptionCheckpoint
       tags: [Events]
       summary: Get a new read cursor at the current project high-water mark
-      description: Returns 410 event_cursor_history_changed if the current history cannot establish a checkpoint within the subscription's start boundary.
+      description: |
+        The opaque checkpoint cursor has a fixed size independent of its anchor.
+        Use the checkpoint with the same member or installation. Only events after this checkpoint are eligible for replay.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -1651,6 +1656,7 @@ paths:
       operationId: listSubscriptionDeliveries
       tags: [Events]
       summary: List webhook delivery outcomes for the subscription
+      description: Continue with the opaque nextCursor issued on the previous page for this subscription.
       security:
         - bearerAuth: []
         - memberSessionCookie: []
@@ -1661,6 +1667,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WebhookDeliveryPage' }
+        '400': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver:
     parameters:
@@ -13279,7 +13286,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data: { $ref: '#/components/schemas/BusinessLineChangedEventData' }
@@ -13291,7 +13297,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data:
@@ -13313,7 +13318,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data: { $ref: '#/components/schemas/RecordRoleAppearanceChangedEventData' }
@@ -13371,7 +13375,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data:
@@ -13386,7 +13389,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data:
@@ -13401,7 +13403,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data:
@@ -13416,7 +13417,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
               data:
@@ -13434,7 +13434,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
                   id: { $ref: '#/components/schemas/WorkItemId' }
@@ -13455,7 +13454,6 @@ components:
             properties:
               schema_version: { const: 1 }
               resource:
-                required: [revision]
                 properties:
                   type: { const: work_item }
                   id: { $ref: '#/components/schemas/WorkItemId' }
@@ -13510,10 +13508,19 @@ components:
         resource:
           type: object
           required: [type, id]
+          if:
+            properties:
+              type: { const: project_config }
+          then:
+            required: [revision]
+          else:
+            not: { required: [revision] }
           properties:
             type: { type: string, enum: [work_item, project_config, record_link, cross_space_link, record_import] }
             id: { $ref: '#/components/schemas/Id' }
-            revision: { $ref: '#/components/schemas/Revision' }
+            revision:
+              $ref: '#/components/schemas/Revision'
+              description: The published project configuration revision. Work item events identify the record without its internal revision.
         data:
           type: object
           description: Public schema-versioned event data for the catalog entry. Project configuration events provide a revision signal for refreshing the record schema.
