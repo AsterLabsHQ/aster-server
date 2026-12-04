@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type crossSpaceAssigneeRefill struct {
@@ -42,7 +44,7 @@ func newCrossSpaceSyncAccess(tx *sql.Tx, actor Principal, projectID string, writ
 
 func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID string, endpoint CrossSpaceRelationEndpoint, fields bool) (crossSpaceSyncRecord, error) {
 	var result crossSpaceSyncRecord
-	if err := access.checkRecordVisibility(ctx, recordID, recordLifecycleActive); err != nil {
+	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return result, err
 	}
 	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID, access.projectID, recordID)

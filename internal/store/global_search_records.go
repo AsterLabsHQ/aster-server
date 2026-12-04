@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // The ID list is resolved from the same authorization CTE and transaction
@@ -82,7 +84,7 @@ func (q *globalSearchSQL) workItemRows() string {
 		SELECT 1 FROM field_defs field
 		WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 			AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string'
-			AND ` + recordFieldReadableSQL("r", "field", q.member, "hit.admin") + `
+			AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref(q.member), authzsql.Ref("hit.admin")) + `
 	))`
 	}
 	// The work item comment endpoint permits members only.
@@ -123,7 +125,7 @@ func (q *globalSearchSQL) workItemRows() string {
 		WHERE status.item->>'id'=r.status
 		LIMIT 1
 	) matching_status ON true
-	WHERE (hit.admin OR (visible_type.id IS NOT NULL AND ` + recordTypeVisibilitySQL("r", "visible_type", q.member) + `))` +
+	WHERE (hit.admin OR (visible_type.id IS NOT NULL AND ` + authzsql.TypeVisible(authzsql.Table("r"), authzsql.Table("visible_type"), authzsql.Ref(q.member)) + `))` +
 		" AND (" + fragmentReadable + ")" + filters
 }
 
@@ -142,7 +144,7 @@ func (q *globalSearchSQL) workItemSearchTimestamp(item string) (expression, join
 		JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id,field.id)=
 			(clock.tenant_id,clock.project_id,` + item + `.type_id,clock.field_id)
 		WHERE clock.changed_at> ` + item + `.updated_at
-		AND ` + recordFieldReadableSQL("coordinate", "field", q.member, "scope.admin") + `
+		AND ` + authzsql.FieldReadable(authzsql.Table("coordinate"), authzsql.Table("field"), authzsql.Ref(q.member), authzsql.Ref("scope.admin")) + `
 	) visible_field_time ON true`
 	return expression, join
 }

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const maxRecordTreeRows = 2000
@@ -354,7 +356,7 @@ func (plan *recordTreePlan) expand(ctx context.Context, page RecordTreePage, lev
 			seen[id] = true
 		}
 	}
-	revisions, err := plan.access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	revisions, err := plan.access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
 	if err != nil {
 		return RecordTreePage{}, err
 	}

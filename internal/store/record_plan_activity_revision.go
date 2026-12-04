@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // PlanActivityRevision binds a target activity and the dependency coordinates
@@ -72,7 +74,7 @@ func (access recordAccess) loadPlanActivityRevisions(ctx context.Context, rootID
 	}
 	if workItems == nil {
 		var err error
-		workItems, err = access.loadWorkItemRevisions(ctx, normalizeRecordNodeRevisionIDs(ids), recordLifecycleActive)
+		workItems, err = access.loadWorkItemRevisions(ctx, normalizeRecordNodeRevisionIDs(ids), authzsql.Active)
 		if err != nil {
 			return nil, err
 		}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type notificationRecordReference struct {
@@ -201,7 +203,7 @@ JOIN records r ON (r.tenant_id, r.project_id, r.id) = (selected.tenant_id, selec
 JOIN project_members recipient ON (recipient.tenant_id, recipient.project_id, recipient.member_id) = (r.tenant_id, r.project_id, $2)
 JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 CROSS JOIN LATERAL (
-	SELECT ` + recordFieldReadableSQL("r", "field", "$2", "recipient.role = 'admin'") + ` AS allowed
+	SELECT ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(2), authzsql.Ref("recipient.role = 'admin'")) + ` AS allowed
 	OFFSET 0
 ) can_read`
 

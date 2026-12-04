@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type projectViewMetricCriteria struct {
@@ -249,7 +251,7 @@ func loadProjectMetricSources(ctx context.Context, access recordAccess, project 
 ) ([]panoramaQuerySource, map[string]string, error) {
 	types, err := queryRows(ctx, access.tx, scanType, projectTypesQuery+`
 		AND ($3::text[] IS NULL OR t.id=ANY($3::text[])) AND ($4::boolean OR cardinality(t.read_group_ids)=0 OR `+
-		activePermissionGroupSQL("t.tenant_id", "t.project_id", "$5", "t.read_group_ids")+`) ORDER BY t.position,t.id`,
+		authzsql.ActivePermissionGroup(authzsql.Ref("t.tenant_id"), authzsql.Ref("t.project_id"), authzsql.Param(5), authzsql.GroupIDsColumn(authzsql.Table("t")))+`) ORDER BY t.position,t.id`,
 		access.actor.TenantID, project.ID, typeIDs, access.admin, access.memberID())
 	if err != nil {
 		return nil, nil, err

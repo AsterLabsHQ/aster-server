@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type panoramaNodePersonalPlanMode struct {
@@ -245,7 +247,7 @@ func loadPanoramaCallerNodeTaskPlans(ctx context.Context, access recordAccess, r
 			(task.tenant_id,task.project_id,task.id,$5)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
 		AND task.archived_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
-		AND `+recordVisibilitySQL("task", "$5", "$6")+` GROUP BY binding.owner_node_id`,
+		AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+` GROUP BY binding.owner_node_id`,
 		access.actor.TenantID, access.projectID, recordID, nodeIDs, access.memberID(), access.admin)
 	if err != nil {
 		return nil, err

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordLinkViewCreateOptions struct {
@@ -36,7 +38,7 @@ func (s *Store) LocalRelatedViewCreateOptions(ctx context.Context, actor Princip
 	if err != nil {
 		return RecordLinkViewCreateOptions{}, err
 	}
-	if err := access.checkRecordVisibility(ctx, recordID, recordLifecycleActive); err != nil {
+	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return RecordLinkViewCreateOptions{}, err
 	}
 	view, err := resolveRecordLinkView(ctx, access, recordID, revision, viewID, sourceID)

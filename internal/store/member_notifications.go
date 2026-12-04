@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type MemberNotification struct {
@@ -132,9 +134,9 @@ var memberNotificationVisibility = `(notification.tenant_id,notification.recipie
 				OR notification.kind='followed_work_item'
 				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
 				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
-				AND ` + recordVisibilitySQL("r", "recipient.member_id", "recipient.role='admin'") + `)
+				AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `)
 			OR (notification.kind='followed_work_item' AND followed.event_type='work_item.deleted'
-				AND ` + recordVisibilityInLifecycleSQL("r", "recipient.member_id", "recipient.role='admin'", recordLifecycleDeleted) + `))))`
+				AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
 
 func scanMemberNotification(row scanner) (MemberNotification, error) {
 	var item MemberNotification

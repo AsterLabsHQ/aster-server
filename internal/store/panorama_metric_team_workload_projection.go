@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // The candidate window has already applied each source's row visibility and
@@ -53,7 +55,7 @@ func filterPanoramaNodeTeamWorkloadParents(ctx context.Context, tx *sql.Tx, sour
 		}, `SELECT r.id FROM records r
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
-		AND `+recordLifecycleSQL("r", recordLifecycleActive)+` AND `+panoramaTeamWorkloadAllowedSQL("$4", "$5", "$6"),
+		AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active)+` AND `+panoramaTeamWorkloadAllowedSQL("$4", "$5", "$6"),
 			group.tenantID, group.projectID, group.recordIDs, group.memberID, group.admin, group.editor)
 		if err != nil {
 			return err
@@ -72,7 +74,7 @@ func filterPanoramaNodeTeamWorkloadParents(ctx context.Context, tx *sql.Tx, sour
 }
 
 func panoramaTeamWorkloadAllowedSQL(memberParam, adminParam, editorParam string) string {
-	const rule = `kind.action_policy->'teamWorkload'`
+	rule := authzsql.ActionPolicy(authzsql.Table("kind"), authzsql.TeamWorkload)
 	return panoramaTeamWorkloadEnabledSQL + ` AND (` + adminParam + `::boolean OR ` +
 		recordMemberActionGrantSQL("r", rule, memberParam, editorParam) + `)`
 }
@@ -216,7 +218,7 @@ func loadPanoramaTeamPlanAvailability(ctx context.Context, access recordAccess, 
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
 		AND task.archived_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
-		AND `+recordVisibilitySQL("task", "$5", "$6")+`
+		AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		AND EXISTS (
 			SELECT 1 FROM record_assignees a
 			JOIN project_members pm ON (pm.tenant_id,pm.project_id,pm.member_id)=(a.tenant_id,a.project_id,a.member_id)

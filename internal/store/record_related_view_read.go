@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordRelatedViewColumn struct {
@@ -456,7 +458,7 @@ func (view *recordLinkView) detailReadFrom(params recordLinkReadParameters, anch
 		}
 		from = ` FROM ` + peerTable + ` r WHERE r.tenant_id = ` + params.tenant + ` AND r.project_id = ` + params.project +
 			` AND r.type_id = ` + bind(view.source.TypeID) + ` AND r.archived_at IS NULL AND ` +
-			recordVisibilitySQL("r", params.member, params.admin)
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref(params.member), authzsql.Ref(params.admin), authzsql.NotDeleted)
 	} else {
 		sourceAlias, targetAlias, anchorColumn := "r", "anchor", "target_id"
 		if view.source.Direction == recordLinkOutbound {
@@ -466,7 +468,7 @@ func (view *recordLinkView) detailReadFrom(params recordLinkReadParameters, anch
 		from = parameterizedRecordLinkReadFrom(sourceAlias, targetAlias, anchorColumn, params) +
 			" AND l.relation_id = " + bind(view.source.RelationID)
 	}
-	filter, err := view.filterPredicateWithReadAccess(bind, recordFieldReadableSQL("r", "filter_field", params.member, params.admin))
+	filter, err := view.filterPredicateWithReadAccess(bind, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Ref(params.member), authzsql.Ref(params.admin)))
 	return from + filter, err
 }
 

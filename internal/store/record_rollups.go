@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordRollups struct {
@@ -38,7 +40,7 @@ func (s *Store) RecordRollups(ctx context.Context, actor Principal, projectID, r
 	}
 	var sourceTypeID string
 	err = tx.QueryRowContext(ctx, `SELECT r.type_id FROM records r WHERE r.tenant_id = $1 AND r.project_id = $2
-		AND r.id = $3 AND r.archived_at IS NULL AND `+recordVisibilitySQL("r", "$4", "$5"),
+		AND r.id = $3 AND r.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted),
 		actor.TenantID, projectID, recordID, access.memberID(), access.admin).Scan(&sourceTypeID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecordRollups{}, missing("record_not_found", "工作项不存在或无法访问")
@@ -139,9 +141,9 @@ func buildRecordRollupPath(access recordAccess, recordIDs []string, hops []Proje
 
 func (query *recordRollupQuery) visible(alias string) string {
 	if query.public {
-		return publicRecordVisibilitySQL(alias, recordLifecycleActive)
+		return authzsql.PublicRowVisible(authzsql.Table(alias), authzsql.Active)
 	}
-	return recordVisibilityInLifecycleSQL(alias, query.memberParameter, query.adminParameter, recordLifecycleActive)
+	return authzsql.RowVisible(authzsql.Table(alias), authzsql.Ref(query.memberParameter), authzsql.Ref(query.adminParameter), authzsql.Active)
 }
 
 const rollupCandidateColumns = `candidate.id, candidate.tenant_id, candidate.project_id, candidate.type_id,
@@ -301,7 +303,7 @@ func (query *recordRollupQuery) aggregate(definition ProjectRollup, strictMeasur
 		}
 		readable := "project_public_field_allows(measure.read_role_ids, measure.read_group_ids)"
 		if !query.public {
-			readable = recordFieldReadableSQL("r", "measure", query.memberParameter, query.adminParameter)
+			readable = authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Ref(query.memberParameter), authzsql.Ref(query.adminParameter))
 		}
 		return `SELECT to_jsonb(sum(CASE WHEN grant_check.readable AND jsonb_typeof(r.attributes->` + field + `::text) = 'number'
 			THEN (r.attributes->>` + field + `::text)::numeric END)) AS value, ` + withheld + ` AS withheld` + terminalRecords + `

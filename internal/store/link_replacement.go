@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type ReplaceLinkInput struct {
@@ -66,10 +68,10 @@ func (s *Store) ReplaceLink(ctx context.Context, actor Principal, projectID, rel
 				return err
 			}
 			if definition.Hierarchy && !access.admin {
-				if err := access.checkRecordVisibility(ctx, link.SourceID, recordLifecycleActive); err != nil {
+				if err := access.checkRecordVisibility(ctx, link.SourceID, authzsql.Active); err != nil {
 					return err
 				}
-				return access.checkRecordVisibility(ctx, link.TargetID, recordLifecycleActive)
+				return access.checkRecordVisibility(ctx, link.TargetID, authzsql.Active)
 			}
 			return nil
 		})

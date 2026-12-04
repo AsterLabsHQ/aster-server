@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -23,7 +25,7 @@ var recordRecoveryGrantSQL = `EXISTS (
 	CROSS JOIN LATERAL (SELECT kind.action_policy->'recover' AS rule) policy
 	WHERE (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 	AND jsonb_typeof(policy.rule)='object'
-	AND ` + recordMemberActionGrantWithGroupsSQL("r", "policy.rule", "$6", "true", `(policy.rule->'groupIds') ?| $8::text[]`) + `)`
+	AND ` + recordMemberActionGrantWithGroupsSQL("r", authzsql.RuleColumn(authzsql.Table("policy"), "rule"), "$6", "true", `(policy.rule->'groupIds') ?| $8::text[]`) + `)`
 
 func loadRecordRecycleAccess(ctx context.Context, tx *sql.Tx, actor Principal, projectID string, write bool) (recordAccess, int64, error) {
 	_, revision, role, err := projectRoleAccess(ctx, tx, actor, projectID, write)
@@ -56,16 +58,16 @@ func (access recordAccess) loadRecordRecycleTarget(ctx context.Context, recordID
 	if !access.admin {
 		var err error
 		if access.writing {
-			err = access.requireWritableRecordVisibility(ctx, recordID, recordLifecycleDeleted)
+			err = access.requireWritableRecordVisibility(ctx, recordID, authzsql.Deleted)
 		} else {
-			err = access.checkRecordVisibility(ctx, recordID, recordLifecycleDeleted)
+			err = access.checkRecordVisibility(ctx, recordID, authzsql.Deleted)
 		}
 		if err != nil {
 			return Record{}, err
 		}
 	}
 	record, err := scanRecord(access.tx.QueryRowContext(ctx, recordQuery+`
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+recordLifecycleSQL("r", recordLifecycleDeleted), access.actor.TenantID, access.projectID, recordID))
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted), access.actor.TenantID, access.projectID, recordID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, invisibleRecord()
 	}

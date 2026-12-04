@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const automationCollectionPreviewSampleLimit = 25
@@ -134,8 +136,8 @@ func (s *Store) PreviewAutomationCollection(ctx context.Context, actor Principal
 	}
 	result.Samples, err = queryRows(ctx, tx, scanAutomationCollectionSample, `SELECT item.id,item.title FROM records item
 		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
-		AND `+publicRecordVisibilitySQL("item", recordLifecycleActive)+`
-		AND `+recordVisibilitySQL("item", "$5", "$6")+`
+		AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
+		AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		AND `+automationConditionsMatchSQL("item", "$4::jsonb")+`
 		AND `+automationCollectionFiltersMatchSQL("$7::jsonb", "$8::date", "$9::text")+`
 		ORDER BY item.collection_position LIMIT $10`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID,

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const maxPanoramaWorkloadTimelineNodeTasks = 5000
@@ -85,7 +87,7 @@ func projectPanoramaTimelineNodeTaskRevisions(ctx context.Context, items []panor
 		seen[key] = true
 		targets = append(targets, workItemRevisionTarget{workItemRevisionKey: key, admin: accessByProject[item.ProjectID].admin})
 	}
-	revisions, err := loadWorkItemRevisionScope(ctx, scope.tx, scope.actor, targets, recordLifecycleActive)
+	revisions, err := loadWorkItemRevisionScope(ctx, scope.tx, scope.actor, targets, authzsql.Active)
 	if err != nil {
 		return err
 	}
@@ -143,7 +145,7 @@ func queryPanoramaTimelineNodeTasks(ctx context.Context, access recordAccess, it
 		WHERE (a.tenant_id,a.project_id,a.record_id)=(task.tenant_id,task.project_id,task.id) AND tm.disabled_at IS NULL
 	) assignee ON true
 	JOIN picks picked ON (picked.parent_id,picked.node_id,picked.member_id)=(selected.parent_id,selected.node_id,assignee.member_id)
-	WHERE r.archived_at IS NULL AND task.archived_at IS NULL AND `+recordVisibilitySQL("task", "$6", "$7")+`
+	WHERE r.archived_at IS NULL AND task.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(6), authzsql.Param(7), authzsql.NotDeleted)+`
 	AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
 	AND (task.planned_start_date IS NULL OR task.planned_start_date <= $9::date)
 	AND (task.planned_due_date IS NULL OR task.planned_due_date >= $8::date)

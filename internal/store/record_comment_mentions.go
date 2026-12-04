@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const MaxRecordCommentMentions = 20
@@ -58,7 +60,7 @@ func (access recordAccess) requireRecordCommentMentionTargets(ctx context.Contex
 		LEFT JOIN users account ON account.id=member.user_id
 		WHERE (item.tenant_id,item.project_id,item.id)=($1,$2,$3) AND membership.member_id=ANY($4::text[])
 			AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status='active')
-			AND `+recordVisibilitySQL("item", "member.id", "membership.role='admin'"),
+			AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted),
 		access.actor.TenantID, access.projectID, recordID, ids).Scan(&allowed)
 	if err == nil && allowed != len(ids) {
 		return invalidRecordCommentMentionTarget()

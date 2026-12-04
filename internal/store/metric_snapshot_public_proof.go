@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // Refresh callers use one repeatable-read transaction for the public plan,
@@ -76,7 +78,7 @@ func readMetricSnapshotRollupRecords(ctx context.Context, tx *sql.Tx, scope *met
 		return record, err
 	}, `SELECT r.project_id,r.type_id,r.id FROM unnest($2::text[],$3::uuid[]) picked(project_id,record_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,picked.project_id,picked.record_id)
-		WHERE `+metricPublicRecordVisibilitySQL("r"), scope.tenantID, projects, ids)
+		WHERE `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active), scope.tenantID, projects, ids)
 	if err == nil && len(records) != len(scope.rollupRecords) {
 		return nil, metricSnapshotRequiresPublicQuery()
 	}
@@ -187,7 +189,7 @@ func pinMetricSnapshotNodes(ctx context.Context, tx *sql.Tx, tenantID string, no
 	}, `SELECT r.project_id,r.id,r.flow_config_revision,r.flow_key,`+recordWorkflowEpochForRecordSQL+`,picked.node_id
 		FROM unnest($2::text[],$3::uuid[],$4::text[]) picked(project_id,record_id,node_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,picked.project_id,picked.record_id)
-		WHERE `+metricPublicRecordVisibilitySQL("r"), tenantID, projectIDs, recordIDs, nodeIDs)
+		WHERE `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active), tenantID, projectIDs, recordIDs, nodeIDs)
 	if err == nil && len(pinned) != len(nodes) {
 		err = metricSnapshotRequiresPublicQuery()
 	}
@@ -303,7 +305,7 @@ func validateMetricSnapshotRecords(ctx context.Context, tx *sql.Tx, tenantID str
 		FROM unnest($2::text[],$3::text[],$4::uuid[]) picked(project_id,type_id,record_id)
 		JOIN active_projects p ON (p.tenant_id,p.id)=($1,picked.project_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.type_id,r.id)=(p.tenant_id,p.id,picked.type_id,picked.record_id)
-		WHERE `+metricSnapshotRecordVisibilitySQL("r"), tenantID, projects, types, ids).Scan(&allowed)
+		WHERE `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.NotDeleted), tenantID, projects, types, ids).Scan(&allowed)
 	return allowed, err
 }
 
@@ -327,7 +329,7 @@ func validateMetricSnapshotNodes(ctx context.Context, tx *sql.Tx, tenantID strin
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)=
 			(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		WHERE picked.workflow_epoch=`+recordWorkflowEpochForRecordSQL+`
-		AND `+metricSnapshotRecordVisibilitySQL("r")+` AND EXISTS (
+		AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.NotDeleted)+` AND EXISTS (
 			SELECT 1 FROM jsonb_array_elements(flow.snapshot#>'{nodeFlow,nodes}') AS node(item)
 			WHERE item->>'id'=picked.node_id AND COALESCE(item->'restricted','false'::jsonb)='false'::jsonb)`,
 		tenantID, projects, records, flows, revisions, epochs, ids).Scan(&allowed)

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type relatedViewSQL struct {
@@ -118,7 +120,7 @@ func discoverRelatedViewOperationColumns(ctx context.Context, query relatedViewS
 				JOIN records r ON (r.tenant_id,r.project_id,r.id) = ($1,linked.project_id,linked.id)
 				JOIN accessible_projects project ON project.id = linked.project_id
 				JOIN column_mappings mapping ON (mapping.source_id,mapping.column_id) = (linked.source_id,wanted.column_id)`+relatedViewMappingJoin+`
-				WHERE `+recordFieldReadableSQL("r", "field", query.member, "project.admin")+` LIMIT 1) available`, query.args...)
+				WHERE `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref(query.member), authzsql.Ref("project.admin"))+` LIMIT 1) available`, query.args...)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +172,7 @@ func (query *relatedViewSQL) mappedCandidates(candidates string, columns []relat
 			FROM column_mappings mapping `+relatedViewMappingJoin+`
 			WHERE mapping.column_id = `+query.bind(column.id)+`
 			AND mapping.source_id = ANY(linked.source_ids)
-			AND `+recordFieldReadableSQL("r", "field", query.member, "project.admin")+`
+			AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Ref(query.member), authzsql.Ref("project.admin"))+`
 			ORDER BY array_position(linked.source_ids,mapping.source_id) LIMIT 1
 		) `+alias+` ON TRUE`)
 		projection = append(projection, alias+".id IS NOT NULL AS "+column.readable(), alias+".raw AS "+column.raw(),

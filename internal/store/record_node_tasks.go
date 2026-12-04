@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"ones.local/backend/internal/authz"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -122,7 +124,7 @@ func parameterizedVisibleRecordNodeTasksSQL(tenant, project, record, node, membe
 	JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 		(binding.tenant_id,binding.project_id,binding.task_id)
 	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=(` + tenant + `,` + project + `,` + record + `,` + node + `)
-	AND task.archived_at IS NULL AND ` + recordVisibilitySQL("task", member, admin)
+	AND task.archived_at IS NULL AND ` + authzsql.RowVisible(authzsql.Table("task"), authzsql.Ref(member), authzsql.Ref(admin), authzsql.NotDeleted)
 }
 
 func (s *Store) ListRecordNodeTasks(ctx context.Context, actor Principal, projectID, recordID, nodeID string) (RecordNodeTasks, error) {

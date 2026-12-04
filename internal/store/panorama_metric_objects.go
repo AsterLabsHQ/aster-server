@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -222,9 +224,9 @@ func queryPanoramaMetricSubtasks(ctx context.Context, tx *sql.Tx, actor Principa
 	query := &recordQueryStatement{args: []any{actor.TenantID, source.source.ProjectID, parentIDs}}
 	var visibility string
 	if source.access.publicMetricRead {
-		visibility = metricPublicRecordVisibilitySQL("child")
+		visibility = authzsql.PublicRowVisible(authzsql.Table("child"), authzsql.Active)
 	} else {
-		visibility = "child.archived_at IS NULL AND " + recordVisibilitySQL("child", query.bind(source.access.memberID()), query.bind(source.access.admin))
+		visibility = "child.archived_at IS NULL AND " + authzsql.RowVisible(authzsql.Table("child"), authzsql.Ref(query.bind(source.access.memberID())), authzsql.Ref(query.bind(source.access.admin)), authzsql.NotDeleted)
 	}
 	// Direct ownership and the current child ACL are independent of any node binding.
 	statement := `SELECT child.id, parent.id, child.type_id, COALESCE(kind.name,''), child.title, child.status,

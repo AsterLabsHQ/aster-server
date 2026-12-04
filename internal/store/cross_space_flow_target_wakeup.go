@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type crossSpaceLinkEvent struct {
@@ -107,8 +109,8 @@ func enqueueCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, tenantID, 
 		AND ($7='' OR (receiver.flow_key,receiver_attempt.current_node_id,receiver_attempt.attempt)=($6,$7,$8))
 		AND epoch.source_revision > 0 AND epoch.target_revision > 0
 		AND `+crossSpaceFlowAutomaticTargetSQL+`
-		AND `+recordVisibilitySQL("origin", "NULL::text", "false")+`
-		AND `+recordVisibilitySQL("receiver", "NULL::text", "false")+`
+		AND `+authzsql.RowVisible(authzsql.Table("origin"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
+		AND `+authzsql.RowVisible(authzsql.Table("receiver"), authzsql.Ref("NULL::text"), authzsql.Ref("false"), authzsql.NotDeleted)+`
 	ON CONFLICT (tenant_id,target_event_id,edge_id,direction,workflow_rule_id,target_node_id,target_node_attempt)
 		WHERE target_event_id IS NOT NULL DO NOTHING`, tenantID, projectID, recordID, eventID, side,
 		activation.WorkflowID, activation.NodeID, activation.Attempt)

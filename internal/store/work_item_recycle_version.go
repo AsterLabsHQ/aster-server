@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // Only the current deletion instance enters this actor-bound token. Field
@@ -29,7 +31,7 @@ func (access recordAccess) workItemRecycleBatchRevisions(ctx context.Context, id
 		return WorkItemBatchItem{ID: id, Revision: access.workItemRecycleRevision(id, stamp)}, nil
 	}, `SELECT r.id,r.record_recycle_stamp::text FROM unnest($3::uuid[]) WITH ORDINALITY AS selected(id,position)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,selected.id)
-		WHERE `+recordLifecycleSQL("r", recordLifecycleDeleted)+` ORDER BY selected.position`,
+		WHERE `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted)+` ORDER BY selected.position`,
 		access.actor.TenantID, access.projectID, ids)
 	if err == nil && len(items) != len(ids) {
 		return nil, invisibleRecord()
@@ -41,7 +43,7 @@ func (access recordAccess) workItemRecycleBatchRevisions(ctx context.Context, id
 // contract that graph, so keep an input ID while withholding its unavailable
 // post-command revision. Replay still requires current authority for all rows.
 func (access recordAccess) lifecycleResultRevisions(ctx context.Context, ids []string) ([]WorkItemBatchItem, error) {
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleNotDeleted)
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.NotDeleted)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +63,7 @@ func (access recordAccess) requireLifecycleRevision(ctx context.Context, recordI
 		}
 		revision = items[0].Revision
 	} else {
-		current, err := access.workItemRevision(ctx, recordID, recordLifecycleNotDeleted)
+		current, err := access.workItemRevision(ctx, recordID, authzsql.NotDeleted)
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordRecycleBinEntry struct {
@@ -67,8 +69,8 @@ func (s *Store) RecordRecycleBin(ctx context.Context, actor Principal, projectID
 		}
 	}
 	items, err := queryRows(ctx, tx, scanRecordRecycleBinEntry, `SELECT `+recordRecycleBinColumns+` FROM records r
-		WHERE (r.tenant_id,r.project_id)=($1,$2) AND `+recordLifecycleSQL("r", recordLifecycleDeleted)+`
-		AND (CASE WHEN $7::boolean THEN true ELSE `+recordVisibilityInLifecycleSQL("r", "$6", "false", recordLifecycleDeleted)+` AND `+recordRecoveryGrantSQL+` END)
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted)+`
+		AND (CASE WHEN $7::boolean THEN true ELSE `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Ref("false"), authzsql.Deleted)+` AND `+recordRecoveryGrantSQL+` END)
 		AND ($3::timestamptz IS NULL OR (r.deleted_at,r.id)<($3,$4)) ORDER BY r.deleted_at DESC,r.id DESC LIMIT $5`,
 		actor.TenantID, projectID, position.DeletedAt, sql.NullString{String: position.ID, Valid: position.ID != ""},
 		limit+1, actor.MemberID, access.admin, groups)
@@ -139,7 +141,7 @@ func (s *Store) RestoreRecordFromRecycleBin(ctx context.Context, actor Principal
 		if err != nil {
 			return err
 		}
-		entry.Revision, err = access.workItemRevision(ctx, recordID, recordLifecycleNotDeleted)
+		entry.Revision, err = access.workItemRevision(ctx, recordID, authzsql.NotDeleted)
 		return err
 	})
 	if err != nil {

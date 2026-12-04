@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type recordScheduleSeed struct {
@@ -48,7 +50,7 @@ func loadRecordScheduleSeeds(ctx context.Context, access recordAccess, ids []str
 	LEFT JOIN tasks own_task ON (own_task.tenant_id,own_task.project_id,own_task.id)=(r.tenant_id,r.project_id,r.id)
 	LEFT JOIN field_defs date_field ON (date_field.tenant_id,date_field.project_id,date_field.type_id,date_field.id,date_field.kind)
 		=(r.tenant_id,r.project_id,r.type_id,kind.overall_schedule->>'dateRangeFieldId','date_range') AND `+
-		recordFieldReadableSQL("r", "date_field", "$4", "$5")+`
+		authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("date_field"), authzsql.Param(4), authzsql.Param(5))+`
 	LEFT JOIN LATERAL (
 		SELECT p.flow_config_revision,p.flow_key,p.node_schedules,p.milestones FROM record_plan_revisions p
 		WHERE (p.tenant_id,p.project_id,p.record_id)=(r.tenant_id,r.project_id,r.id) ORDER BY p.revision DESC LIMIT 1
@@ -86,7 +88,7 @@ func loadRecordScheduleSeeds(ctx context.Context, access recordAccess, ids []str
 			AND `+eligibleRecordNodeEditorSQL()+`) editors
 	) owners ON flow.snapshot ? 'nodeFlow'
 	WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND `+
-		recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive),
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active),
 		access.actor.TenantID, access.projectID, ids, access.memberID(), access.admin, recordNodeAttemptPage+1)
 	if err != nil {
 		return nil, err
@@ -174,7 +176,7 @@ func loadRecordScheduleTaskRoots(ctx context.Context, access recordAccess, ids [
 		FROM owners o JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,o.owner_id)
 		LEFT JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
 		WHERE NOT r.id=ANY(o.path) AND cardinality(o.path)<$6 AND `+
-		recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive)+`
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
 	) SELECT DISTINCT ON (endpoint) endpoint,id,COALESCE(path[2]::text,'') FROM owners
 		ORDER BY endpoint,cardinality(path) DESC`,
 		access.actor.TenantID, access.projectID, ids, access.memberID(), access.admin, maxRecordPlanDescendants+1)
@@ -204,7 +206,7 @@ func visibleSchedulePlanParents(ctx context.Context, access recordAccess, rootID
 			SELECT 1 FROM tasks t
 			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(t.tenant_id,t.project_id,t.id)
 			WHERE (t.tenant_id,t.project_id,t.owner_id)=($1,$2,root.id)
-				AND r.id <> root.id AND `+recordVisibilityInLifecycleSQL("r", "$4", "$5", recordLifecycleActive)+`
+				AND r.id <> root.id AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
 		)`, access.actor.TenantID, access.projectID, rootIDs, access.memberID(), access.admin)
 	if err != nil {
 		return nil, err

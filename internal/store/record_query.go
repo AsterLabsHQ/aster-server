@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordQueryInput struct {
@@ -115,7 +117,7 @@ func (s *Store) QueryRecords(ctx context.Context, actor Principal, projectID str
 		scopes[i] = access.hierarchyScope(item.ID)
 		ids[i] = item.ID
 	}
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
 	if err != nil {
 		return RecordQueryPage{}, err
 	}

@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // PanoramaReadRevision identifies the settings effective for an authorized read.
@@ -126,7 +128,7 @@ func panoramaRecordMappingGroups(ctx context.Context, tx *sql.Tx, actor Principa
 		return grant, err
 	}, `SELECT requested.project_id,requested.group_id
 		FROM unnest($2::text[],$3::text[]) AS requested(project_id,group_id)
-		WHERE `+activePermissionGroupSQL("$1", "requested.project_id", "$4", "ARRAY[requested.group_id]"),
+		WHERE `+authzsql.ActivePermissionGroup(authzsql.Param(1), authzsql.Ref("requested.project_id"), authzsql.Param(4), authzsql.OneGroupID(authzsql.Ref("requested.group_id"))),
 		actor.TenantID, projects, groupIDs, actor.MemberID)
 	if err != nil {
 		return nil, err

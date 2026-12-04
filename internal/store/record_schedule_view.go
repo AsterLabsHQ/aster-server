@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordScheduleQuery struct {
@@ -177,7 +179,7 @@ func readRecordScheduleViewRows(ctx context.Context, access recordAccess, view S
 	for _, item := range page.Items {
 		ids = append(ids, item.ID)
 	}
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, recordLifecycleActive)
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
 	if err != nil {
 		return RecordTreePage{}, err
 	}

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"ones.local/backend/internal/authz"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordFollower struct {
@@ -172,7 +174,7 @@ func (s *Store) RecordFollowers(ctx context.Context, actor Principal, projectID,
 		LEFT JOIN users u ON u.id=m.user_id
 		WHERE (follower.tenant_id,follower.project_id,follower.record_id)=($1,$2,$3)
 			AND follower.member_id>$4 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status='active')
-			AND `+recordVisibilitySQL("r", "follower.member_id", "membership.role='admin'")+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("follower.member_id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 		ORDER BY follower.member_id LIMIT $5`, actor.TenantID, projectID, recordID, after, limit+1)
 	if err != nil {
 		return RecordFollowerPage{}, err
@@ -248,7 +250,7 @@ func (s *Store) FollowedRecords(ctx context.Context, actor Principal, query Foll
 		WHERE (follower.tenant_id,follower.member_id)=($1,$2)
 			AND ($3='' OR follower.project_id=$3)
 			AND ($5::uuid IS NULL OR (follower.project_id,follower.record_id)>($4,$5::uuid))
-			AND `+recordVisibilitySQL("r", "$2", "membership.role='admin'")+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 		ORDER BY follower.project_id,follower.record_id LIMIT $6`, scope.TenantID(), scope.Subject().MemberID(), query.ProjectID, projectID,
 		sql.NullString{String: recordID, Valid: recordID != ""}, limit+1)
 	if err != nil {

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // RecordNodeRevision is opaque and bound to one admitted node operation.
@@ -174,7 +176,7 @@ func (access recordAccess) loadRecordNodeRevisions(ctx context.Context, record R
 		JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
 		WHERE (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_key)=($1,$2,$3,$4,$5)
-			AND `+recordVisibilityInLifecycleSQL("r", "$6", "$8::boolean", recordLifecycleActive)+`
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Ref("$8::boolean"), authzsql.Active)+`
 			AND f.snapshot ? 'nodeFlow'
 	)
 	SELECT request.node_id,request.attempt,request.purpose,request.role_id,pin.type_id,pin.flow_key,pin.flow_config_revision,

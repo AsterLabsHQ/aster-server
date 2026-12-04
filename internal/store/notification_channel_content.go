@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"ones.local/backend/internal/authz"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 var notificationChannelContentSQL = `SELECT r.title, ` + recordDisplayCodeSQL + `,
@@ -47,9 +49,9 @@ var notificationChannelContentSQL = `SELECT r.title, ` + recordDisplayCodeSQL + 
 		AND project_public_field_allows(field.read_role_ids, field.read_group_ids)
 	) fields ON true
 	WHERE (run.tenant_id, run.project_id, run.source_record_id, run.id) = ($1, $2, $3, $4)
-	AND run.status = 'succeeded' AND ` + recordLifecycleSQL("r", recordLifecycleActive) + `
+	AND run.status = 'succeeded' AND ` + authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active) + `
 	AND project_scope_is_active(r.tenant_id, r.project_id)
-	AND ` + publicRecordAudienceSQL("r", "kind")
+	AND ` + authzsql.PublicAudience(authzsql.Table("r"), authzsql.Table("kind"))
 
 // There is no recipient principal for an external group. Withhold restricted
 // work items entirely. Explicitly requested descendant formulas use the same
@@ -125,7 +127,7 @@ func readNotificationChannelFormulas(ctx context.Context, tx *sql.Tx, tenantID, 
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT jsonb_object_agg(field.key, field.value)
 		FROM jsonb_each(r.attributes) field WHERE field.key=ANY($5::text[])), '{}'::jsonb)
 		FROM records r WHERE (r.tenant_id,r.project_id,r.id,r.type_id)=($1,$2,$3,$4)
-		AND `+publicRecordVisibilitySQL("r", recordLifecycleActive), tenantID, projectID, recordID, typeID,
+		AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active), tenantID, projectID, recordID, typeID,
 		slices.Collect(maps.Keys(readable))).Scan(&raw)
 	if err != nil {
 		return nil, err

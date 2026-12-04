@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const reviewIssueNotificationKind = "review_issue"
@@ -90,8 +92,8 @@ LEFT JOIN users account ON account.id=member.user_id
 WHERE (binding.tenant_id,binding.project_id,binding.source_record_id,binding.issue_record_id,binding.source_workflow_id,binding.source_node_id)
 	=($1,$2,$3::uuid,$4::uuid,$5,$6) AND candidate.member_id<>$7 AND member.disabled_at IS NULL
 	AND (member.user_id IS NULL OR account.status='active') AND project_scope_is_active(binding.tenant_id,binding.project_id)
-	AND ` + recordVisibilitySQL("issue", "recipient.member_id", "recipient.role='admin'") + `
-	AND (candidate.direct OR ` + recordVisibilitySQL("source", "recipient.member_id", "recipient.role='admin'") + `)
+	AND ` + authzsql.RowVisible(authzsql.Table("issue"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
+	AND (candidate.direct OR ` + authzsql.RowVisible(authzsql.Table("source"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `)
 ORDER BY candidate.member_id COLLATE "C"`
 
 const insertReviewIssueNotificationsSQL = `WITH headers AS (

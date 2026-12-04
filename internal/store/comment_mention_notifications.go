@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const commentMentionNotificationKind = "comment_mention"
@@ -60,7 +62,7 @@ var insertCommentMentionNotificationsQuery = `WITH pending AS MATERIALIZED (
 		AND comment.deleted_at IS NULL AND comment.revision=$5
 		AND selected.member_id<>$8 AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(mention.tenant_id,mention.project_id)
-		AND ` + recordVisibilitySQL("item", "recipient.member_id", "recipient.role='admin'") + `
+		AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 ), inserted AS (
 	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at,latest_at)
 	SELECT $1,eligible.notification_id,eligible.member_id,'comment_mention',$10,$10 FROM eligible

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 func invalidRelatedViewAnchorOperand() error {
@@ -165,6 +167,6 @@ func readRelatedViewAnchorFieldValues(ctx context.Context, access recordAccess, 
 	}, `SELECT field.id, field.kind, r.attributes->field.id FROM records r
 		JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id) = (r.tenant_id,r.project_id,r.type_id)
 		WHERE (r.tenant_id,r.project_id,r.id) = ($1,$2,$3::uuid)
-		  AND field.id = ANY($6::text[]) AND `+recordFieldReadableSQL("r", "field", "$4", "$5"),
+		  AND field.id = ANY($6::text[]) AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(4), authzsql.Param(5)),
 		access.actor.TenantID, access.projectID, recordID, access.memberID(), access.admin, ids)
 }

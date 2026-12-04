@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type RecordLinkViewColumn struct {
@@ -30,7 +32,7 @@ type recordLinkView struct {
 }
 
 func (view *recordLinkView) filterPredicate(bind func(any) string) (string, error) {
-	return view.filterPredicateWithReadAccess(bind, recordQueryFieldReadableSQL("filter_field"))
+	return view.filterPredicateWithReadAccess(bind, authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4)))
 }
 
 func (view *recordLinkView) filterPredicateWithReadAccess(bind func(any) string, readableSQL string) (string, error) {
@@ -126,7 +128,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
-				anchorRevision, err := access.workItemRevision(ctx, recordID, recordLifecycleActive)
+				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
@@ -221,7 +223,7 @@ func projectRecordLinkView(ctx context.Context, access recordAccess, view record
 			FROM records r
 			JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 			WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[])
-				AND field.id = ANY($6::text[]) AND `+recordFieldReadableSQL("r", "field", "$4", "$5"),
+				AND field.id = ANY($6::text[]) AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(4), authzsql.Param(5)),
 			access.actor.TenantID, access.projectID, recordIDs, access.memberID(), access.admin, fieldIDs)
 		if err != nil {
 			return nil, err

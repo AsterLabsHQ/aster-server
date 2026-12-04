@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const automationDeadlineSettingsSQL = `
@@ -16,7 +18,7 @@ const automationDeadlineSettingsSQL = `
 const automationDeadlinePublicTypeSQL = `project_public_record_type_allows(kind.visibility, kind.read_group_ids)`
 const automationDeadlinePublicDateFieldSQL = `field.kind = 'date' AND project_public_field_allows(field.read_role_ids, field.read_group_ids)`
 
-var automationScheduledAudienceSQL = publicRecordAudienceSQL("item", "kind")
+var automationScheduledAudienceSQL = authzsql.PublicAudience(authzsql.Table("item"), authzsql.Table("kind"))
 
 // Both worker and preview use the same PostgreSQL civil-time conversion,
 // including the database's handling of DST gaps and repeated times.

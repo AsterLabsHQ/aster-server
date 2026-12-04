@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 // ProjectViewMembershipRevision binds one caller's editable fixed membership.
@@ -48,7 +50,7 @@ func projectViewMembershipMetadata(ctx context.Context, access recordAccess, vie
 }
 
 func projectViewMembershipRevision(ctx context.Context, access recordAccess, view SavedView) (ProjectViewMembershipRevision, error) {
-	members, err := projectViewVisibleFixedMembers(ctx, access, view, recordLifecycleNotDeleted, true)
+	members, err := projectViewVisibleFixedMembers(ctx, access, view, authzsql.NotDeleted, true)
 	if err != nil {
 		return "", err
 	}

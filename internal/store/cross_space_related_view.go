@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type CrossSpaceRelatedViewGuard struct {
@@ -227,13 +229,12 @@ func listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, actor Princip
 // Keep the picker within the same current type action policy that the write
 // checks again under the project locks.
 func crossSpaceViewCandidateUpdateSQL(member string, application bool) string {
-	const rule = `(kind.action_policy->'update')`
-	const noRule = `COALESCE(jsonb_typeof(` + rule + `) <> 'object', true)`
+	actionRule := authzsql.ActionPolicy(authzsql.Table("kind"), authzsql.Update).Parenthesized()
+	rule := actionRule.SQL()
+	noRule := `COALESCE(jsonb_typeof(` + rule + `) <> 'object', true)`
 	if application {
 		return `(` + noRule + ` OR ` + rule + `->'applications' = 'true'::jsonb)`
 	}
-	const groups = `ARRAY(SELECT jsonb_array_elements_text(
-		CASE WHEN jsonb_typeof(` + rule + `->'groupIds') = 'array' THEN ` + rule + `->'groupIds' ELSE '[]'::jsonb END))`
 	return `(project.admin OR ` + noRule + `
 		OR (` + rule + `->'projectEditors' = 'true'::jsonb AND project.editor)
 		OR (` + rule + `->'creator' = 'true'::jsonb AND r.created_by_member_id = ` + member + `)
@@ -243,7 +244,7 @@ func crossSpaceViewCandidateUpdateSQL(member string, application bool) string {
 		OR EXISTS (SELECT 1 FROM record_role_assignments a
 			WHERE (a.tenant_id,a.project_id,a.record_id,a.member_id) = (r.tenant_id,r.project_id,r.id,` + member + `)
 			AND (` + rule + `->'roleIds') ? a.role_id)
-		OR ` + activePermissionGroupSQL("r.tenant_id", "r.project_id", member, groups) + `)`
+		OR ` + authzsql.ActivePermissionGroup(authzsql.Ref("r.tenant_id"), authzsql.Ref("r.project_id"), authzsql.Ref(member), authzsql.CandidateActionGroupIDs(actionRule)) + `)`
 }
 
 func readCrossSpaceRelatedViewPage(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, sourceID, cursor string, limit int) (CrossSpaceLinkPage, error) {

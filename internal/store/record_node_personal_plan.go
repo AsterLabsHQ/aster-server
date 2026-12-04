@@ -9,6 +9,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const recordNodePersonalPlanUpdated = "work_item.node_personal_plan_updated"
@@ -245,7 +247,7 @@ func loadRecordNodePersonalPlanScope(ctx context.Context, access recordAccess, r
 	result.owners = slices.Sorted(maps.Keys(scope.eligible))
 	result.recordRevision = record.Revision
 	result.plan.ConfiguredMode = effectiveNodeScheduleMode(node)
-	result.plan.RecordRevision, err = access.workItemRevision(ctx, recordID, recordLifecycleActive)
+	result.plan.RecordRevision, err = access.workItemRevision(ctx, recordID, authzsql.Active)
 	if err != nil {
 		return result, err
 	}

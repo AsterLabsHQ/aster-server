@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 type PanoramaMetricDrilldownInput = metricDrilldownInput[PanoramaReadRevision]
@@ -419,7 +421,7 @@ func (plan panoramaMetricPlan) lookupRecordDrilldownAnchor(ctx context.Context, 
 	var typeID string
 	err := tx.QueryRowContext(ctx, `SELECT r.type_id FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id) = ($1,$2,$3) AND r.archived_at IS NULL AND `+
-		recordVisibilitySQL("r", "$4", "$5"), access.actor.TenantID, access.projectID, position.ID, access.memberID(), access.admin).Scan(&typeID)
+		authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted), access.actor.TenantID, access.projectID, position.ID, access.memberID(), access.admin).Scan(&typeID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return panoramaQueryRow{}, stale
 	}

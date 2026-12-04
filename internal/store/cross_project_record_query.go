@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"ones.local/backend/internal/authzsql"
 )
 
 const (
@@ -198,7 +200,7 @@ func (s *Store) QueryRecordsAcrossProjects(ctx context.Context, actor Principal,
 		scopes[i] = recordHierarchyScope{projectID: item.ProjectID, recordID: item.ID, admin: admin}
 		targets[i] = workItemRevisionTarget{workItemRevisionKey{item.ProjectID, item.ID}, admin}
 	}
-	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, recordLifecycleActive)
+	revisions, err := loadWorkItemRevisionScope(ctx, tx, actor, targets, authzsql.Active)
 	if err != nil {
 		return CrossProjectRecordQueryPage{}, err
 	}
