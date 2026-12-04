@@ -1,0 +1,354 @@
+package archguard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// SQLMode governs executed SQL. Building a predicate fragment does not execute it.
+type SQLMode uint8
+
+const (
+	SQLForbidden SQLMode = iota
+	SQLReadOnly
+	SQLOwned
+	SQLUnmanaged
+)
+
+// ManagedPackage identifies the production package and its SQL policy.
+type ManagedPackage struct {
+	ImportPath string
+	SQLMode    SQLMode
+	Owner      string
+}
+
+type listedPackage struct {
+	ImportPath   string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
+	Module       *struct {
+		Path string
+		Main bool
+	}
+}
+
+type packageRole uint8
+
+const (
+	layeredPackage packageRole = iota
+	legacyStorePackage
+	buildToolPackage
+	testSupportPackage
+)
+
+type packagePolicy struct {
+	layer int
+	role  packageRole
+	sql   SQLMode
+	owner string
+}
+
+const legacyStorePath = "internal/store"
+const testSupportPath = "internal/testworld"
+
+const (
+	productionImport   = "imports"
+	internalTestImport = "internal test imports"
+	externalTestImport = "external test imports"
+)
+
+type importEdge struct{ target, kind string }
+type packagePair struct{ source, target string }
+
+var sameLayerEdges = map[packagePair]string{
+	{"internal/kafkaevents", "internal/eventbus"}: "Kafka implements the transport contract",
+	{"cmd/ones", "internal/api"}:                  "process composition registers the HTTP adapter",
+	{"cmd/ones", "internal/bench"}:                "process composition exposes benchmark commands",
+	{"internal/bench", "internal/api"}:            "benchmark composition exercises the HTTP adapter",
+}
+
+var buildToolEdges = map[packagePair]string{
+	{"cmd/permission-docs", "internal/api"}:    "permission docs enumerate current routes",
+	{"cmd/archmap", "internal/archmap"}:        "architecture inventory entry point",
+	{"internal/archguard", "internal/archmap"}: "architecture gate reuses the SQL parser",
+}
+
+// CheckArchitecture checks the module's package boundaries before analyzing SQL.
+func CheckArchitecture(ctx context.Context, root string) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	module, packages, err := listPackages(ctx, root)
+	if err != nil {
+		return err
+	}
+	managed, err := checkPackageDependencies(module, packages)
+	if err != nil {
+		return err
+	}
+	return CheckWrites(ctx, root, managed)
+}
+
+func listPackages(ctx context.Context, root string) (string, []listedPackage, error) {
+	if err := rejectNestedGoModules(root); err != nil {
+		return "", nil, err
+	}
+	fields := "ImportPath,Imports,TestImports,XTestImports,Module"
+	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
+	command.Dir = root
+	// Evaluate the current Go target without an ambient workspace or custom GOFLAGS.
+	command.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	output, err := command.Output()
+	if err != nil {
+		var failed *exec.ExitError
+		if errors.As(err, &failed) {
+			return "", nil, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(string(failed.Stderr)))
+		}
+		return "", nil, fmt.Errorf("go list: %w", err)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	var module string
+	var packages []listedPackage
+	for {
+		var pkg listedPackage
+		err := decoder.Decode(&pkg)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("decode go list output: %w", err)
+		}
+		if pkg.Module == nil || !pkg.Module.Main || pkg.Module.Path == "" {
+			return "", nil, fmt.Errorf("go list returned package outside the main module: %s", pkg.ImportPath)
+		}
+		if module == "" {
+			module = pkg.Module.Path
+		} else if module != pkg.Module.Path {
+			return "", nil, fmt.Errorf("go list returned multiple main modules: %s and %s", module, pkg.Module.Path)
+		}
+		packages = append(packages, pkg)
+	}
+	if len(packages) == 0 {
+		return "", nil, errors.New("go list found no packages in the backend module")
+	}
+	return module, packages, nil
+}
+
+func rejectNestedGoModules(root string) error {
+	// go list ./... omits nested modules. Walk only the managed source trees.
+	for _, source := range []string{"internal", "cmd", "api"} {
+		directory := filepath.Join(root, source)
+		if _, err := os.Stat(directory); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || entry.Name() != "go.mod" {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("%s: nested Go modules are forbidden inside managed source trees", filepath.ToSlash(relative))
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func classifyPackage(path string) (packagePolicy, bool) {
+	switch path {
+	case legacyStorePath:
+		return packagePolicy{role: legacyStorePackage, sql: SQLUnmanaged}, true
+	case testSupportPath:
+		return packagePolicy{role: testSupportPackage, sql: SQLUnmanaged}, true
+	case "cmd/archmap", "cmd/permission-docs", "internal/archmap", "internal/archguard":
+		return packagePolicy{role: buildToolPackage, sql: SQLUnmanaged}, true
+	case "internal/eventbus", "internal/kafkaevents", "internal/memberoidc", "internal/webhook":
+		return packagePolicy{layer: 1, sql: SQLForbidden}, true
+	case "api":
+		return packagePolicy{layer: 2, sql: SQLForbidden}, true
+	case "cmd/ones", "internal/api", "internal/bench":
+		return packagePolicy{layer: 5, sql: SQLUnmanaged}, true
+	}
+
+	switch {
+	case packageBelow(path, "internal/platform"):
+		return packagePolicy{layer: 1, sql: SQLOwned, owner: "platform"}, true
+	case packageBelow(path, "internal/authz"), packageBelow(path, "internal/authzsql"):
+		return packagePolicy{layer: 2, sql: SQLForbidden}, true
+	case packageBelow(path, "internal/eventkit"):
+		return packagePolicy{layer: 2, sql: SQLOwned, owner: "eventkit"}, true
+	case strings.HasPrefix(path, "internal/domain/"):
+		owner, _, _ := strings.Cut(strings.TrimPrefix(path, "internal/domain/"), "/")
+		return packagePolicy{layer: 3, sql: SQLOwned, owner: owner}, true
+	case packageBelow(path, "internal/query"), packageBelow(path, "internal/usecase"):
+		return packagePolicy{layer: 4, sql: SQLReadOnly}, true
+	case strings.HasPrefix(path, "internal/api/"):
+		return packagePolicy{layer: 5, sql: SQLForbidden}, true
+	default:
+		return packagePolicy{}, false
+	}
+}
+
+func packageBelow(path, directory string) bool {
+	return path == directory || strings.HasPrefix(path, directory+"/")
+}
+
+func (pkg listedPackage) edges() []importEdge {
+	var edges []importEdge
+	for _, target := range pkg.Imports {
+		edges = append(edges, importEdge{target, productionImport})
+	}
+	for _, target := range pkg.TestImports {
+		edges = append(edges, importEdge{target, internalTestImport})
+	}
+	for _, target := range pkg.XTestImports {
+		edges = append(edges, importEdge{target, externalTestImport})
+	}
+	return edges
+}
+
+func checkPackageDependencies(module string, packages []listedPackage) ([]ManagedPackage, error) {
+	modulePrefix := module + "/"
+	byPath := make(map[string]listedPackage, len(packages))
+	policyByPath := make(map[string]packagePolicy, len(packages))
+	var managed []ManagedPackage
+	var violations []string
+	for _, pkg := range packages {
+		path := strings.TrimPrefix(pkg.ImportPath, modulePrefix)
+		byPath[path] = pkg
+		policy, ok := classifyPackage(path)
+		if !ok {
+			violations = append(violations, fmt.Sprintf("%s: unclassified local package", path))
+			continue
+		}
+		policyByPath[path] = policy
+		managed = append(managed, ManagedPackage{ImportPath: pkg.ImportPath, SQLMode: policy.sql, Owner: policy.owner})
+	}
+
+	for source, policy := range policyByPath {
+		pkg := byPath[source]
+		for _, edge := range pkg.edges() {
+			target, local := strings.CutPrefix(edge.target, modulePrefix)
+			if !local {
+				continue
+			}
+			destination, classified := policyByPath[target]
+			reason := "dependency has no architecture classification"
+			if classified {
+				reason = dependencyViolation(source, target, edge.kind, policy, destination)
+			}
+			if reason != "" {
+				violations = append(violations, fmt.Sprintf("%s (%s) -> %s: %s", source, edge.kind, target, reason))
+			}
+		}
+		if !mayReachLegacyStore(source) {
+			if path := legacyStorePathFrom(source, modulePrefix, byPath); len(path) > 2 {
+				violations = append(violations, "transitive legacy Store dependency: "+strings.Join(path, " -> "))
+			}
+		}
+	}
+
+	if len(violations) > 0 {
+		slices.Sort(violations)
+		return nil, fmt.Errorf("Go package architecture violations:\n- %s", strings.Join(slices.Compact(violations), "\n- "))
+	}
+	slices.SortFunc(managed, func(left, right ManagedPackage) int {
+		return strings.Compare(left.ImportPath, right.ImportPath)
+	})
+	return managed, nil
+}
+
+func dependencyViolation(source, target, kind string, origin, destination packagePolicy) string {
+	if source == target && kind == externalTestImport {
+		return ""
+	}
+	if destination.role == legacyStorePackage {
+		switch source {
+		case "cmd/ones", "internal/api", "internal/bench":
+			return ""
+		default:
+			return "direct legacy Store import is forbidden"
+		}
+	}
+	if destination.role == testSupportPackage && kind != productionImport {
+		return ""
+	}
+	if origin.role == legacyStorePackage && (destination.layer == 1 || destination.layer == 2) {
+		return ""
+	}
+	if origin.role == legacyStorePackage && target == "internal/api" && kind == externalTestImport {
+		return "" // Existing Store HTTP integration tests live in the external test package.
+	}
+
+	pair := packagePair{source, target}
+	if origin.role != layeredPackage || destination.role != layeredPackage {
+		if _, allowed := buildToolEdges[pair]; allowed {
+			return ""
+		}
+		return "dependency crosses a tooling, testing, or legacy boundary"
+	}
+	if origin.layer < destination.layer {
+		return fmt.Sprintf("L%d may not depend on L%d", origin.layer, destination.layer)
+	}
+	if origin.layer == destination.layer {
+		if _, allowed := sameLayerEdges[pair]; !allowed {
+			return fmt.Sprintf("same-layer L%d dependency is not registered", origin.layer)
+		}
+	}
+	return ""
+}
+
+func mayReachLegacyStore(source string) bool {
+	switch source {
+	case legacyStorePath, "cmd/ones", "internal/api", "internal/bench", "cmd/permission-docs":
+		return true
+	default:
+		return false
+	}
+}
+
+// A root's tests may introduce an import; dependencies' tests are not linked
+// into the root and therefore cannot extend a transitive import path.
+func legacyStorePathFrom(source, modulePrefix string, packages map[string]listedPackage) []string {
+	queue := [][]string{{source}}
+	seen := map[string]bool{source: true}
+	for index := 0; index < len(queue); index++ {
+		path := queue[index]
+		pkg := packages[path[len(path)-1]]
+		imports := pkg.Imports
+		if index == 0 {
+			imports = slices.Concat(imports, pkg.TestImports, pkg.XTestImports)
+		}
+		for _, imported := range imports {
+			target, local := strings.CutPrefix(imported, modulePrefix)
+			if !local || seen[target] {
+				continue
+			}
+			next := append(slices.Clone(path), target)
+			if target == legacyStorePath {
+				return next
+			}
+			seen[target] = true
+			queue = append(queue, next)
+		}
+	}
+	return nil
+}

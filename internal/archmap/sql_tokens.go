@@ -19,6 +19,7 @@ type sqlToken struct {
 	kind  sqlKind
 	value string
 	line  int
+	start int
 }
 
 func (token sqlToken) is(text string) bool {
@@ -38,6 +39,7 @@ func tokenizeSQL(source string, line int) ([]sqlToken, error) {
 		char := source[offset]
 		var token sqlToken
 		token.line = line
+		token.start = start
 		switch {
 		case strings.ContainsRune(" \t\r\n\f\v", rune(char)):
 			offset++
@@ -193,13 +195,21 @@ func sqlNameAt(tokens []sqlToken, index int) (string, int) {
 	if index >= len(tokens) || !tokens[index].name() {
 		return "", index
 	}
-	name := tokens[index].value
+	name := sqlNamePart(tokens[index])
 	index++
 	for sqlIs(tokens, index, ".") && index+1 < len(tokens) && tokens[index+1].name() {
-		name += "." + tokens[index+1].value
+		name += "." + sqlNamePart(tokens[index+1])
 		index += 2
 	}
 	return name, index
+}
+
+func sqlNamePart(token sqlToken) string {
+	// Preserve a quoted dot as part of the identifier. It is not a schema separator.
+	if token.kind == sqlQuotedName && strings.ContainsAny(token.value, ".\"") {
+		return "\"" + strings.ReplaceAll(token.value, "\"", "\"\"") + "\""
+	}
+	return token.value
 }
 
 func sqlBaseName(name string) string {

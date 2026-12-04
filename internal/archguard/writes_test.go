@@ -1,0 +1,225 @@
+package archguard
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestArchitectureRejectsCrossOwnerSQL(t *testing.T) {
+	root := copyArchitectureFixture(t)
+	const path = "internal/domain/planning/writes.go"
+	writePackageFixture(t, root, path, `package planning
+
+import (
+	"context"
+	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
+)
+
+func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
+	const target = "tenants"
+	return tx.QueryRowContext(ctx, "INSERT INTO " + target + " (id, name, slug) VALUES ($1, $2, $3) RETURNING id", "t", "T", "t")
+}
+
+func update(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	statement := "UPDATE records r SET title=$1 WHERE " +
+		(authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Param(3), authzsql.Active))
+	return tx.ExecContext(ctx, statement, "Title", "member", false)
+}
+
+func quotedPredicate(ctx context.Context, tx *sql.Tx) *sql.Row {
+	statement := "SELECT '" + authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active) + "'"
+	return tx.QueryRowContext(ctx, statement)
+}
+
+func predicateAsTarget(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	statement := "UPDATE " + authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active) + " SET title=$1"
+	return tx.ExecContext(ctx, statement, "Title")
+}
+`)
+	const readPath = "internal/query/workitems/query.go"
+	writePackageFixture(t, root, readPath, `package workitems
+
+import (
+	"context"
+	"database/sql"
+
+	"ones.local/backend/internal/authzsql"
+)
+
+func visible(ctx context.Context, tx *sql.Tx) *sql.Row {
+	predicate := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(1), authzsql.Param(2), authzsql.Active)
+	statement := ("SELECT r.id FROM records r WHERE " + predicate) + " LIMIT 1"
+	return tx.QueryRowContext(ctx, statement, "member", false)
+}
+`)
+	check := func(wants ...string) {
+		t.Helper()
+		err := CheckArchitecture(t.Context(), root)
+		if len(wants) == 0 {
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		for _, want := range wants {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("wanted architecture error %q, got %v", want, err)
+			}
+		}
+		if strings.Contains(err.Error(), "internal/query/workitems/query.go:") {
+			t.Fatalf("typed authorization expression failed the read-only check: %v", err)
+		}
+	}
+	check(
+		"QueryRowContext: table write ownership violation: ones.local/backend/internal/domain/planning cannot insert tenants",
+		"ExecContext: table write ownership violation: ones.local/backend/internal/domain/planning cannot update records",
+		"authorization SQL predicate must be an independent, unquoted token",
+		"authorization SQL predicate must begin at a Boolean clause or operator",
+	)
+	writePackageFixture(t, root, path, `package planning
+
+import (
+	"context"
+	"database/sql"
+)
+
+func insert(ctx context.Context, tx *sql.Tx) *sql.Row {
+	return tx.QueryRowContext(ctx, "INSERT INTO platform_holiday_calendars (region, year, revision) VALUES ($1, $2, $3) RETURNING region", "SG", 2026, 1)
+}
+`)
+	check()
+
+	const pathSQL = "internal/store/migrations/0001_baseline.sql"
+	migration, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pathSQL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := "relay_event_outbox_insert AFTER INSERT ON event_outbox"
+	after := "relay_event_outbox_insert BEFORE INSERT ON event_outbox"
+	if !strings.Contains(string(migration), before) {
+		t.Fatalf("trigger for drift fixture is missing")
+	}
+	writePackageFixture(t, root, pathSQL, strings.Replace(string(migration), before, after, 1))
+	check("active internal/store/migrations/0001_baseline.sql differs from the registered schema digest",
+		"active trigger event_outbox.relay_event_outbox_insert differs from the register")
+}
+
+func copyArchitectureFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	source := filepath.Join("..", "..")
+	for _, directory := range []string{"api", "cmd", "internal"} {
+		if err := os.CopyFS(filepath.Join(root, directory), os.DirFS(filepath.Join(source, directory))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath} {
+		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePackageFixture(t, root, file, string(data))
+	}
+	return root
+}
+
+func TestSQLGateRecognizesTypedDatabaseEntrypointsAndOpaqueTargets(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePackageFixture(t, root, file, string(data))
+	}
+	writePackageFixture(t, root, "internal/domain/planning/probes.go", `package planning
+
+import (
+	"context"
+	"database/sql"
+	"github.com/jackc/pgx/v5"
+)
+
+func owned(ctx context.Context, tx *sql.Tx) *sql.Row {
+	return (*sql.Tx).QueryRowContext(tx, ctx, "WITH wanted AS (SELECT 'SG' AS region) INSERT INTO platform_holiday_calendars (region, year, revision) SELECT region, 2026, 1 FROM wanted RETURNING region")
+}
+
+func crossCopy(ctx context.Context, tx pgx.Tx) (int64, error) {
+	return tx.CopyFrom(ctx, pgx.Identifier{"public", "records"}, nil, nil)
+}
+
+func opaqueCopy(ctx context.Context, tx pgx.Tx, target pgx.Identifier) (int64, error) {
+	return tx.CopyFrom(ctx, target, nil, nil)
+}
+
+func indirect(ctx context.Context, tx *sql.Tx) *sql.Row {
+	return tx.QueryRowContext(ctx, "SELECT capture_cross_space_event_authorizations($1, $2, $3, $4)", "t", "e", "p", "q")
+}
+
+func opaque(ctx context.Context, tx *sql.Tx, fragment string) (sql.Result, error) {
+	statement := "UPDATE platform_holiday_calendars SET revision=1"
+	statement += fragment
+	return tx.ExecContext(ctx, statement)
+}
+
+func archivedMethod(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
+	execute := tx.ExecContext
+	return execute(ctx, "SELECT 1")
+}
+
+type executor interface { ExecContext(context.Context, string, ...any) (sql.Result, error) }
+func interfaceWrite(ctx context.Context, tx executor) (sql.Result, error) {
+	return tx.ExecContext(ctx, "UPDATE records SET title='Revised'")
+}
+`)
+	frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := indexSQLRegistry(frozen)
+	err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+		ImportPath: "ones.local/backend/internal/domain/planning", SQLMode: SQLOwned, Owner: "planning",
+	}}, registry)
+	if err == nil {
+		t.Fatal("typed SQL write fixture unexpectedly passed")
+	}
+	for _, want := range []string{
+		"cannot CopyFrom records (owner workitem, package owner planning)",
+		"opaque CopyFrom table identifier",
+		"cannot routine capture_cross_space_event_authorizations event_outbox",
+		"opaque SQL statement",
+		"opaque SQL method value ExecContext",
+		"cannot update records (owner workitem, package owner planning)",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("wanted %q, got %v", want, err)
+		}
+	}
+	if count := len(strings.Split(err.Error(), "\n")); count != 7 {
+		// The routine reports both its direct write tables. The authorized
+		// method expression must produce zero diagnostics.
+		t.Fatalf("got %d diagnostics, expected 7: %v", count, err)
+	}
+}
+
+func TestSQLRegistryDetectsChangedEffectsWithoutCountChanges(t *testing.T) {
+	frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := frozen
+	active.Functions = slices.Clone(active.Functions)
+	active.ForeignKeys = slices.Clone(active.ForeignKeys)
+	active.Functions[0].DefinitionSHA256 = strings.Repeat("a", 64)
+	active.ForeignKeys[0].OnDelete += " changed"
+	err = compareSQLInventory(frozen, active)
+	if err == nil || !strings.Contains(err.Error(), "active function "+active.Functions[0].Signature) ||
+		!strings.Contains(err.Error(), "active foreign key "+foreignKeyIdentity(active.ForeignKeys[0])) {
+		t.Fatalf("wanted routine and foreign-key drift errors, got %v", err)
+	}
+}
