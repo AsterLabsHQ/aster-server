@@ -47,7 +47,7 @@ func openBlankSearchBenchmarkDB(t *testing.T, ctx context.Context, tracer pgx.Qu
 	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	must(t, err)
 	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
 			t.Error(err)
@@ -106,4 +106,74 @@ func TestSearchWriteCostOnPostgres(t *testing.T) {
 	p95 := durations[(count*95+99)/100-1]
 	t.Logf("search_write_cost count=%d warmups=%d total_ms=%.3f p95_ms=%.3f",
 		count, warmups, float64(elapsed)/float64(time.Millisecond), float64(p95)/float64(time.Millisecond))
+}
+
+func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openSearchBenchmarkDB(t, ctx)
+	repo := store.New(db)
+	actor := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project, err := createProjectInOwnSpace(repo, ctx, actor, store.CreateProjectInput{Name: "搜索索引更新写入计时"})
+	must(t, err)
+	_, err = publishProjectDefinition(ctx, repo, actor, project.ID, store.ProjectDefinition{
+		Types: []store.ProjectWorkItemType{{
+			ID: "bench_item", Key: "bench_item", Name: "测试工作项",
+			FieldBindings: []store.ProjectFieldBinding{{FieldID: "notes"}, {FieldID: "priority"}},
+		}},
+		Fields: []store.ProjectField{
+			{ID: "notes", Key: "notes", Name: "说明", Kind: "text"},
+			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []store.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
+		},
+	})
+	must(t, err)
+
+	rec, err := repo.CreateRecord(ctx, actor, project.ID, store.CreateRecordInput{
+		TypeID: "bench_item",
+		Title:  "接口评审更新基准工作项",
+		Values: map[string]json.RawMessage{
+			"notes":    json.RawMessage(`"需要留出设计评审和回归验收时间。"`),
+			"priority": json.RawMessage(`"high"`),
+		},
+	}, "")
+	must(t, err)
+
+	const warmups, count = 20, 1000
+	rev := rec.Revision
+	measureUpdate := func(kind string, build func(i int) store.UpdateRecordInput) {
+		for i := range warmups {
+			in := build(i)
+			in.Revision = rev
+			updated, err := repo.UpdateRecord(ctx, actor, project.ID, rec.ID, in)
+			must(t, err)
+			rev = updated.Revision
+		}
+		durations := make([]time.Duration, 0, count)
+		batchStart := time.Now()
+		for i := range count {
+			in := build(i)
+			in.Revision = rev
+			start := time.Now()
+			updated, err := repo.UpdateRecord(ctx, actor, project.ID, rec.ID, in)
+			durations = append(durations, time.Since(start))
+			must(t, err)
+			rev = updated.Revision
+		}
+		elapsed := time.Since(batchStart)
+		slices.Sort(durations)
+		pct := func(p int) float64 { return float64(durations[(count*p+99)/100-1]) / float64(time.Millisecond) }
+		t.Logf("search_update_write_cost kind=%s count=%d warmups=%d total_ms=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f",
+			kind, count, warmups, float64(elapsed)/float64(time.Millisecond), pct(50), pct(95), pct(99))
+	}
+
+	measureUpdate("non_text_toggle", func(i int) store.UpdateRecordInput {
+		val := `"high"`
+		if i%2 == 0 {
+			val = `"low"`
+		}
+		return store.UpdateRecordInput{Values: map[string]json.RawMessage{"priority": json.RawMessage(val)}}
+	})
+	measureUpdate("title_change", func(i int) store.UpdateRecordInput {
+		title := fmt.Sprintf("接口评审标题更新 %04d", i)
+		return store.UpdateRecordInput{Title: &title}
+	})
 }

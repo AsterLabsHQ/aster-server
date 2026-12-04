@@ -193,9 +193,8 @@ func (q *globalSearchSQL) projectScopes(installationID string) string {
 
 var searchLikeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
-func (q *globalSearchSQL) matchedFragments(category string) string {
+func (q *globalSearchSQL) matchedFragments(category string, queryLength int, projectIDs []string) string {
 	parts := q.input.Query
-	length := utf8.RuneCountInString(parts)
 	kind := "sd.object_kind='work_item'"
 	switch category {
 	case SearchProjects:
@@ -209,10 +208,10 @@ func (q *globalSearchSQL) matchedFragments(category string) string {
 	if category != SearchWorkItems {
 		key += " AND sd.object_kind<>'work_item'"
 	}
-	if length < 3 {
+	if queryLength < 3 {
 		literal := q.bind(parts)
 		matches := `sd.fragment_kind='title' AND left(sd.content,2)=` + literal
-		if length == 1 {
+		if queryLength == 1 {
 			prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
 			matches = `sd.fragment_kind='title' AND left(sd.content,2) LIKE ` + prefix + ` ESCAPE '!'`
 		}
@@ -225,6 +224,9 @@ func (q *globalSearchSQL) matchedFragments(category string) string {
 				CASE WHEN sd.content=` + literal + ` THEN 5 ELSE 4 END AS score,true AS direct
 			FROM search_documents sd ` + join + ` search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
 			WHERE ` + projectScope + key + ` AND ` + matches + `)`
+	}
+	if len(projectIDs) != 0 {
+		key += " AND sd.project_id=ANY(" + q.bind(projectIDs) + "::text[])"
 	}
 	exact := q.bind(parts)
 	prefix := q.bind(searchLikeEscaper.Replace(parts) + "%")
@@ -254,7 +256,13 @@ func searchPinyinQuery(query string) string {
 	}) {
 		return ""
 	}
-	return strings.ReplaceAll(query, " ", "")
+	compressed := strings.ReplaceAll(query, " ", "")
+	// Short contains patterns have no usable trigrams even when the input
+	// contains enough characters before spaces are removed.
+	if len(compressed) < 3 {
+		return ""
+	}
+	return compressed
 }
 
 type searchPageRow struct {
@@ -286,11 +294,13 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input G
 	if category == SearchViews && application {
 		return group, nil
 	}
-	if (category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3) && !slices.Contains(input.MatchScopes, "title") {
+	workItems := category == SearchWorkItems
+	queryLength := utf8.RuneCountInString(input.Query)
+	workItemContains := workItems && queryLength >= 3
+	if !workItemContains && !slices.Contains(input.MatchScopes, "title") {
 		return group, nil
 	}
-	titleOnly := category != SearchWorkItems || utf8.RuneCountInString(input.Query) < 3 ||
-		(len(input.MatchScopes) == 1 && input.MatchScopes[0] == "title")
+	titleOnly := !workItemContains || (len(input.MatchScopes) == 1 && input.MatchScopes[0] == "title")
 	query := globalSearchSQL{input: input, application: application, titleOnly: titleOnly}
 	query.tenant = query.bind(access.authorization.TenantID())
 	query.member = "''::text"
@@ -298,18 +308,36 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input G
 		query.member = query.bind(subject.MemberID())
 	}
 	scopes := query.projectScopes(subject.InstallationID())
-	fragments := query.matchedFragments(category)
+	tx := access.authorization.Transaction()
+	var projectIDs []string
+	var settings searchPlannerSettings
+	if workItemContains {
+		projectIDs, err = query.workItemProjectIDs(ctx, tx, scopes)
+		if err != nil || len(projectIDs) == 0 {
+			return group, err
+		}
+		settings, err = tuneWorkItemSearchPlanner(ctx, tx)
+		if err != nil {
+			return group, err
+		}
+	}
 	var visible string
-	if category == SearchWorkItems {
+	if workItems {
 		visible = query.workItemRows()
 	} else {
 		visible = query.catalogRows(category)
 	}
-	statement := query.pageStatement(scopes, fragments, visible, position, category == SearchWorkItems, suggest)
+	fragments := query.matchedFragments(category, queryLength, projectIDs)
+	statement := query.pageStatement(scopes, fragments, visible, position, workItems, suggest)
 	var total int
 	var raw []byte
-	if err := access.authorization.Transaction().QueryRowContext(ctx, statement, query.args...).Scan(&total, &raw); err != nil {
+	if err := tx.QueryRowContext(ctx, statement, query.args...).Scan(&total, &raw); err != nil {
 		return group, err
+	}
+	if workItemContains {
+		if err := settings.restore(ctx, tx); err != nil {
+			return group, err
+		}
 	}
 	var rows []searchPageRow
 	if err := json.Unmarshal(raw, &rows); err != nil {

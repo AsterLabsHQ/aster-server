@@ -6873,7 +6873,11 @@ CREATE INDEX search_documents_pinyin_trgm ON search_documents USING gin (pinyin 
 CREATE INDEX search_documents_initials_trgm ON search_documents USING gin (initials extensions.gin_trgm_ops)
     WHERE fragment_kind = 'title';
 CREATE INDEX search_documents_title_prefix ON search_documents
-    (tenant_id, project_id, left(content, 2) text_pattern_ops) WHERE fragment_kind = 'title';
+    (tenant_id, project_id, object_kind, left(content, 2) text_pattern_ops)
+    WHERE fragment_kind = 'title';
+CREATE INDEX search_documents_work_item_scope ON search_documents
+    (tenant_id, project_id, fragment_kind)
+    WHERE object_kind = 'work_item';
 CREATE INDEX search_documents_catalog_scope ON search_documents
     (tenant_id, object_kind, project_id) WHERE object_kind <> 'work_item';
 

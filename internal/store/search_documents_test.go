@@ -24,3 +24,28 @@ func TestSearchDocumentNormalizationAndPinyin(t *testing.T) {
 		t.Fatalf("mixed title pinyin = %q / %q", full, initials)
 	}
 }
+
+func TestSearchPinyinQueryThreshold(t *testing.T) {
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"a", ""},
+		{"jk", ""},
+		{"j k", ""},
+		{"r c", ""},
+		{"a  b", ""},
+		{"jkp", "jkp"},
+		{"j k p", "jkp"},
+		{"jkps", "jkps"},
+		{"j k p s", "jkps"},
+		{"kou ping", "kouping"},
+		{"j k!", ""},
+		{"接口评审", ""},
+	}
+	for _, tc := range cases {
+		if got := searchPinyinQuery(tc.query); got != tc.want {
+			t.Errorf("searchPinyinQuery(%q) = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+}

@@ -1,6 +1,57 @@
 package store
 
-import "slices"
+import (
+	"context"
+	"database/sql"
+	"slices"
+)
+
+// The ID list is resolved from the same authorization CTE and transaction
+// snapshot as the main query. Binding it to document selection lets PostgreSQL
+// estimate the scoped match before it joins and filters individual work items.
+func (q *globalSearchSQL) workItemProjectIDs(ctx context.Context, tx *sql.Tx, scopes string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, "/* search project ids */ WITH "+scopes+" SELECT id FROM search_projects", q.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+type searchPlannerSettings struct {
+	planCacheMode string
+	jit           string
+}
+
+// Custom plans account for each query pattern and authorized project set.
+// Work-item visibility has many predicates, so LLVM compilation can cost more
+// than evaluating them. Capture the original settings for other categories.
+func tuneWorkItemSearchPlanner(ctx context.Context, tx *sql.Tx) (searchPlannerSettings, error) {
+	var previous searchPlannerSettings
+	var customPlan, jitOff string
+	err := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
+		SELECT current_setting('plan_cache_mode') AS plan_cache_mode, current_setting('jit') AS jit
+	)
+	SELECT previous.plan_cache_mode, previous.jit,
+		set_config('plan_cache_mode','force_custom_plan',true), set_config('jit','off',true)
+	FROM previous`).Scan(&previous.planCacheMode, &previous.jit, &customPlan, &jitOff)
+	return previous, err
+}
+
+func (settings searchPlannerSettings) restore(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT set_config('plan_cache_mode',$1,true), set_config('jit',$2,true)`,
+		settings.planCacheMode, settings.jit)
+	return err
+}
 
 func (q *globalSearchSQL) workItemRows() string {
 	// The remaining timestamp contribution is evaluated once per visible item.

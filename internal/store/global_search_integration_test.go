@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ones.local/backend/internal/store"
+	"ones.local/backend/internal/testworld"
 )
 
 const searchWorkItems = "work_items"
@@ -438,4 +439,141 @@ func TestGlobalSearchComposesScopesFiltersAndLifecycleOnPostgres(t *testing.T) {
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, otherCreator.ID)
 	exact.CreatorIDs, exact.TypeIDs, exact.ParticipantIDs = nil, []string{"requirement"}, []string{member.MemberID}
 	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, exact), 1, otherType.ID)
+}
+
+func TestGlobalSearchForcesCustomPlanModeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	db.SetMaxOpenConns(1)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project := newSearchAcceptanceProject(t, repo, admin, "自定义计划模式验证", sampleProjectDefinition())
+	rec := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "接口评审自定义计划验证",
+	})
+
+	// Execute more than 5 times on the same pooled connection to pass PostgreSQL's
+	// prepared-statement generic-plan threshold (6th execution) and verify stable results.
+	for range 8 {
+		assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+			Query: "接口评审自定义", ProjectIDs: []string{project.ID},
+		}), 1, rec.ID)
+	}
+	// Verify session-level plan_cache_mode was NOT leaked outside the read-only search transaction.
+	var mode string
+	must(t, db.QueryRowContext(ctx, `SHOW plan_cache_mode`).Scan(&mode))
+	if mode != "auto" {
+		t.Fatalf("search leaked plan_cache_mode=%q onto session", mode)
+	}
+}
+
+func TestGlobalSearchShortSpacedPinyinSkipsTrigramOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	project := newSearchAcceptanceProject(t, repo, admin, "拼音短查询边界验证", sampleProjectDefinition())
+	han := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "接口评审",
+	})
+	literal := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: "标题 j k 字面匹配",
+	})
+
+	// Spaced 2-char ASCII ("j k") compresses to < 3 chars, so it skips the pg_trgm
+	// pinyin branch (consistent with "jk") and only matches literal content.
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k", ProjectIDs: []string{project.ID},
+	}), 1, literal.ID)
+	// Spaced queries with >= 3 compressed ASCII chars still use trigram pinyin matching.
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k p", ProjectIDs: []string{project.ID},
+	}), 1, han.ID)
+	assertSearchItemIDs(t, querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{
+		Query: "j k p s", ProjectIDs: []string{project.ID},
+	}), 1, han.ID)
+}
+
+func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openProjectModelTestDB(t, ctx)
+	repo := store.New(db)
+	admin := store.Principal{TenantID: store.DemoTenantID, MemberID: store.DemoMemberID}
+	member := store.Principal{TenantID: admin.TenantID, MemberID: "zhou"}
+	definition := sampleProjectDefinition()
+	definition.Types[0].FieldBindings[1].ReadRoleIDs = []string{"qa"}
+	definition.Types[1].Visibility = "participants"
+	project := newSearchAcceptanceProject(t, repo, admin, "分页授权项目", definition)
+	outside := newSearchAcceptanceProject(t, repo, admin, "分页项目外项目", definition)
+	_, err := repo.SetProjectMember(ctx, admin, project.ID, member.MemberID, "viewer")
+	must(t, err)
+	scopes := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeProjectsRead}
+	credential := installLinkTestApplication(t, repo, admin, project, "分页授权应用", "viewer", scopes)
+	application := issueEventTestPrincipal(t, repo, credential, scopes)
+
+	const term = "分页边界"
+	createdAt := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
+	old := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{
+		TypeID: "bug", Title: term + "早期", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"内部备忘"`)},
+	})
+	middle := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: term + "中期"})
+	newest := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{TypeID: "bug", Title: term + "近期"})
+	private := searchFixtureRecord(t, repo, admin, project.ID, store.CreateRecordInput{TypeID: "requirement", Title: term})
+	other := searchFixtureRecord(t, repo, admin, outside.ID, store.CreateRecordInput{TypeID: "bug", Title: term})
+	for i, item := range []struct{ projectID, id string }{
+		{project.ID, old.ID}, {project.ID, middle.ID}, {project.ID, newest.ID}, {project.ID, private.ID}, {outside.ID, other.ID},
+	} {
+		searchFixtureTimes(t, db, admin, item.projectID, item.id, createdAt, createdAt.Add(time.Duration(i)*time.Hour))
+	}
+
+	capture := func(t *testing.T, actor store.Principal) []testworld.Response {
+		t.Helper()
+		pages, err := testworld.Capture(testworld.Query{
+			Pagination: testworld.Pagination{CursorField: "groups.0.nextCursor"},
+			Fetch: func(cursor string) (testworld.Response, error) {
+				input := store.GlobalSearchInput{
+					Query: term, Categories: []string{store.SearchWorkItems}, Limit: 1,
+				}
+				if cursor != "" {
+					input.Cursors = map[string]string{store.SearchWorkItems: cursor}
+				}
+				result, err := repo.GlobalSearch(ctx, actor, input)
+				if err != nil {
+					return testworld.Response{}, err
+				}
+				body, err := json.Marshal(result)
+				return testworld.Response{Status: http.StatusOK, ContentType: "application/json", Body: body}, err
+			},
+		})
+		must(t, err)
+		wantIDs := []string{newest.ID, middle.ID, old.ID}
+		if len(pages) != len(wantIDs) {
+			t.Fatalf("expected %d authorized pages, got %d", len(wantIDs), len(pages))
+		}
+		for i, page := range pages {
+			var result store.GlobalSearchResult
+			must(t, json.Unmarshal(page.Body, &result))
+			group := searchWorkItemGroup(t, result)
+			assertSearchItemIDs(t, group, len(wantIDs), wantIDs[i])
+			if !slices.Equal(group.Items[0].MatchedScopes, []string{"title"}) {
+				t.Fatalf("page %d returned unexpected match scopes: %v", i+1, group.Items[0].MatchedScopes)
+			}
+		}
+		return pages
+	}
+	beforeMember, beforeApplication := capture(t, member), capture(t, application)
+	_, err = repo.UpdateRecord(ctx, admin, project.ID, old.ID, store.UpdateRecordInput{
+		Revision: old.Revision,
+		Values:   map[string]json.RawMessage{"evidence": json.RawMessage(`"分页边界 私有阶段"`)},
+	})
+	must(t, err)
+
+	adminPage := querySearchWorkItems(t, repo, admin, store.GlobalSearchInput{Query: term, Limit: 3})
+	assertSearchItemIDs(t, adminPage, 5, other.ID, private.ID, old.ID)
+	if !slices.Equal(adminPage.Items[2].MatchedScopes, []string{"title", "description"}) ||
+		!adminPage.Items[2].UpdatedAt.After(createdAt.Add(2*time.Hour)) {
+		t.Fatalf("the privileged edit did not affect its visible match scopes and recency: %+v", adminPage.Items[2])
+	}
+	must(t, testworld.Equal(beforeMember, capture(t, member)))
+	must(t, testworld.Equal(beforeApplication, capture(t, application)))
 }
