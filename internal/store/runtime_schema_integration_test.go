@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -36,8 +35,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			must(t, err)
 		})
 
-		config, err := pgx.ParseConfig(os.Getenv("ONES_TEST_DATABASE_URL"))
-		must(t, err)
+		config := testDBConfigFor(t, db)
 		config.RuntimeParams["search_path"] = emptyIdentifier + ", " + pgx.Identifier{schema}.Sanitize()
 		connection := stdlib.OpenDB(*config)
 		t.Cleanup(func() { must(t, connection.Close()) })
@@ -84,7 +82,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		if !superuser {
 			t.Skip("the effective-role integration subtest requires a superuser on the isolated PostgreSQL test server")
 		}
-		role := schema + "_runtime"
+		role := testRuntimeRoleName(t)
 		roleSQL := pgx.Identifier{role}.Sanitize()
 		_, err := db.ExecContext(ctx, "CREATE ROLE "+roleSQL+" LOGIN NOINHERIT")
 		must(t, err)
@@ -97,8 +95,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			must(t, err)
 		})
 		grantRuntimeFixtureAccess(t, db, schema, roleSQL)
-		config, err := pgx.ParseConfig(os.Getenv("ONES_TEST_DATABASE_URL"))
-		must(t, err)
+		config := testDBConfigFor(t, db)
 		config.RuntimeParams["search_path"] = pgx.Identifier{schema}.Sanitize()
 		config.RuntimeParams["role"] = role
 		runtime := stdlib.OpenDB(*config)
