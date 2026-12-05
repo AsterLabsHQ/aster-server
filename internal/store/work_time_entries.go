@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -150,6 +149,7 @@ func (s *Store) CreateWorkTimeEntry(ctx context.Context, actor Principal, projec
 		return WorkTimeEntry{}, err
 	}
 	digest := sha256.Sum256(command)
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, createWorkTimeEntryOperation, idempotencyKey)
 	var result WorkTimeEntry
 	err = s.writeWorkTimeEntry(ctx, actor, projectID, func(tx *sql.Tx, _ int64) error {
 		access, err := authorizeWorkTimeEntryWrite(ctx, tx, actor, projectID, recordID)
@@ -157,8 +157,15 @@ func (s *Store) CreateWorkTimeEntry(ctx context.Context, actor Principal, projec
 			return err
 		}
 		// Recognize accepted commands before applying today's registration policy.
-		if replayed, err := access.replayWorkTimeEntryCreate(ctx, idempotencyKey, digest, &result); replayed || err != nil {
+		receipt, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
+		if err != nil {
 			return err
+		}
+		if receipt != nil {
+			if err := receipt.requireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
+				return err
+			}
+			return json.Unmarshal(receipt.response, &result)
 		}
 		if err := access.requireWorkTimeTracking(ctx, recordID, input.NodeID); err != nil {
 			return err
@@ -189,7 +196,7 @@ func (s *Store) CreateWorkTimeEntry(ctx context.Context, actor Principal, projec
 		if err := appendWorkTimeEntryEvent(ctx, access, result, "work_time_entry.created"); err != nil {
 			return err
 		}
-		return access.storeWorkTimeEntryCreateReceipt(ctx, idempotencyKey, digest, result)
+		return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, result)
 	})
 	if err != nil {
 		return WorkTimeEntry{}, err
@@ -389,36 +396,4 @@ func appendWorkTimeEntryEvent(ctx context.Context, access recordAccess, entry Wo
 	return appendEvent(ctx, access.tx, access.actor, access.projectID, eventType,
 		eventResource{Type: "work_time_entry", ID: entry.ID, Revision: entry.Revision},
 		map[string]string{"workItemId": entry.RecordID})
-}
-
-func (access recordAccess) replayWorkTimeEntryCreate(ctx context.Context, key string, digest [sha256.Size]byte,
-	result *WorkTimeEntry,
-) (bool, error) {
-	var hash, payload []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT request_hash,response FROM idempotency_keys
-		WHERE (tenant_id,project_id,member_id,operation,key)=($1,$2,$3,$4,$5)`,
-		access.actor.TenantID, access.projectID, access.actor.MemberID, createWorkTimeEntryOperation, key).Scan(&hash, &payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !bytes.Equal(hash, digest[:]) {
-		return false, conflict("idempotency_conflict", "该幂等键已用于不同的登记请求")
-	}
-	return true, json.Unmarshal(payload, result)
-}
-
-func (access recordAccess) storeWorkTimeEntryCreateReceipt(ctx context.Context, key string, digest [sha256.Size]byte,
-	entry WorkTimeEntry,
-) error {
-	payload, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-	_, err = access.tx.ExecContext(ctx, `INSERT INTO idempotency_keys (tenant_id,project_id,member_id,operation,key,request_hash,response)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, access.actor.TenantID, access.projectID, access.actor.MemberID,
-		createWorkTimeEntryOperation, key, digest[:], string(payload))
-	return err
 }

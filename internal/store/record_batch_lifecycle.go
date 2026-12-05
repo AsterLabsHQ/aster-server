@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -133,10 +132,11 @@ func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, 
 	if err != nil {
 		return RecordBatchLifecycleResult{}, err
 	}
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, recordBatchLifecycleOperation, input.IdempotencyKey)
 	var result RecordBatchLifecycleResult
 	err = s.writeRecordBatchLifecycle(ctx, actor, projectID, input.Action, func(access recordAccess, revision int64) error {
 		if input.IdempotencyKey != "" {
-			replayed, err := access.replayRecordBatchLifecycle(ctx, input.IdempotencyKey, requestDigest, &result)
+			replayed, err := access.replayRecordBatchLifecycle(ctx, receiptScope, requestDigest, &result)
 			if err != nil || replayed {
 				return err
 			}
@@ -174,7 +174,8 @@ func (s *Store) ApplyRecordBatchLifecycle(ctx context.Context, actor Principal, 
 		}
 		result = RecordBatchLifecycleResult{Action: input.Action, ConfigRevision: revision, Items: revisions}
 		if input.IdempotencyKey != "" {
-			return access.storeRecordBatchLifecycleReceipt(ctx, input.IdempotencyKey, requestDigest, result, plan.preview.ExecutionOrder)
+			return saveIdempotencyReceipt(ctx, access.tx, receiptScope, requestDigest,
+				recordBatchLifecycleReceipt{RecordBatchLifecycleResult: result, ChangedIDs: plan.preview.ExecutionOrder})
 		}
 		return nil
 	})
@@ -303,19 +304,15 @@ func (access recordAccess) planRecordBatchLifecycle(ctx context.Context, input R
 	return plan, nil
 }
 
-func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, key string, digest [sha256.Size]byte, result *RecordBatchLifecycleResult) (bool, error) {
-	var hash, payload []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_keys
-		WHERE tenant_id = $1 AND project_id = $2 AND member_id = $3 AND operation = $4 AND key = $5`,
-		access.actor.TenantID, access.projectID, access.actor.MemberID, recordBatchLifecycleOperation, key).Scan(&hash, &payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
+func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope idempotencyReceiptScope, digest [sha256.Size]byte,
+	result *RecordBatchLifecycleResult,
+) (bool, error) {
+	accepted, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
+	if err != nil || accepted == nil {
 		return false, err
 	}
 	var receipt recordBatchLifecycleReceipt
-	if err := json.Unmarshal(payload, &receipt); err != nil {
+	if err := json.Unmarshal(accepted.response, &receipt); err != nil {
 		return false, err
 	}
 	*result = receipt.RecordBatchLifecycleResult
@@ -339,8 +336,8 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, key s
 			}
 		}
 	}
-	if !bytes.Equal(hash, digest[:]) {
-		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
+	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+		return false, err
 	}
 	return true, nil
 }
@@ -348,17 +345,4 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, key s
 type recordBatchLifecycleReceipt struct {
 	RecordBatchLifecycleResult
 	ChangedIDs []string `json:"changedIds,omitempty"`
-}
-
-func (access recordAccess) storeRecordBatchLifecycleReceipt(ctx context.Context, key string, digest [sha256.Size]byte,
-	result RecordBatchLifecycleResult, changedIDs []string,
-) error {
-	payload, err := json.Marshal(recordBatchLifecycleReceipt{RecordBatchLifecycleResult: result, ChangedIDs: changedIDs})
-	if err != nil {
-		return err
-	}
-	_, err = access.tx.ExecContext(ctx, `INSERT INTO idempotency_keys (tenant_id, project_id, member_id, operation, key, request_hash, response)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, access.actor.TenantID, access.projectID, access.actor.MemberID,
-		recordBatchLifecycleOperation, key, digest[:], string(payload))
-	return err
 }

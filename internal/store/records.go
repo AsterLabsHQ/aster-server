@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,6 +14,8 @@ import (
 
 	"ones.local/backend/internal/authzsql"
 )
+
+const createRecordOperation = "create_record"
 
 func normalizeCreateRecordInput(principal Principal, projectID string, input CreateRecordInput) (CreateRecordInput, error) {
 	if principal.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil) {
@@ -135,6 +136,7 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 		return Record{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
 	digest := sha256.Sum256(body)
+	receiptScope := newIdempotencyReceiptScope(principal, projectID, createRecordOperation, key)
 	var result Record
 	dateRules := s.planCreateRecordDateRules(ctx, principal, projectID, input, key)
 	err = s.writeRecordWithCrossSpaceProjects(ctx, principal, projectID, input.CrossSpaceFieldValues, viewAnchorProject, dateRules.projects, func(tx *sql.Tx, configRevision int64, targetsLocked, dateRuleProjectsLocked bool) error {
@@ -148,22 +150,21 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 			}
 		}
 		if key != "" {
-			identityColumn, identity := createRecordIdempotencyIdentity(principal)
-			var previousHash, previousResponse []byte
-			err := tx.QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_keys
-				WHERE tenant_id = $1 AND project_id = $2 AND `+identityColumn+` = $3 AND operation = 'create_record' AND key = $4`,
-				principal.TenantID, projectID, identity, key).Scan(&previousHash, &previousResponse)
-			if err == nil {
+			accepted, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
+			if err != nil {
+				return err
+			}
+			if accepted != nil {
 				var previous createRecordReceipt
-				if err := json.Unmarshal(previousResponse, &previous); err != nil {
+				if err := json.Unmarshal(accepted.response, &previous); err != nil {
 					return err
 				}
 				result, err = projectRecordReplay(ctx, tx, access, principal.TenantID, projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
 				if err != nil {
 					return err
 				}
-				if !bytes.Equal(previousHash, digest[:]) {
-					return conflict("idempotency_conflict", "该幂等键已用于不同的请求")
+				if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+					return err
 				}
 				if public && !previous.WorkItemRevision.Valid() {
 					return errors.New("create work item receipt has no scoped revision")
@@ -172,9 +173,6 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 				// Issuing a current token here would authorize its stale values.
 				result.WorkItemRevision = previous.WorkItemRevision
 				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
 			}
 		}
 		if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
@@ -211,17 +209,7 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 		if key != "" {
 			receipt.Record = recordReceipt(result, record.Values)
 			receipt.WorkItemRevision = result.WorkItemRevision
-			response, err := json.Marshal(receipt)
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-				(tenant_id, project_id, member_id, installation_id, operation, key, request_hash, response)
-				VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), 'create_record', $5, $6, $7)`,
-				principal.TenantID, projectID, principal.MemberID, principal.InstallationID, key, digest[:], string(response))
-			if err != nil {
-				return err
-			}
+			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, receipt)
 		}
 		return nil
 	})
@@ -229,13 +217,6 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 		return Record{}, err
 	}
 	return result, nil
-}
-
-func createRecordIdempotencyIdentity(actor Principal) (string, string) {
-	if actor.IsApplication() {
-		return "installation_id", actor.InstallationID
-	}
-	return "member_id", actor.MemberID
 }
 
 type createRecordReceipt struct {

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -198,6 +197,7 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 	if idempotencyKey != "" && !configIdentifier.MatchString(idempotencyKey) {
 		return WorkItemBatchResult{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
+	receiptScope := newIdempotencyReceiptScope(actor, projectID, plan.operation, idempotencyKey)
 	var result WorkItemBatchResult
 	guardTenant := plan.operation == recordBatchTransitionOperation && !actor.IsApplication()
 	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, ApplicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, revision int64) error {
@@ -211,7 +211,7 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 			return err
 		}
 		if idempotencyKey != "" {
-			replayed, err := access.replayWorkItemBatch(ctx, plan.operation, idempotencyKey, plan.digest, &result)
+			replayed, err := access.replayWorkItemBatch(ctx, receiptScope, plan.digest, &result)
 			if err != nil || replayed {
 				return err
 			}
@@ -250,7 +250,7 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 		}
 		result = WorkItemBatchResult{ConfigRevision: revision, Items: items}
 		if idempotencyKey != "" {
-			return access.storeRecordBatchUpdateReceipt(ctx, plan.operation, idempotencyKey, plan.digest,
+			return saveIdempotencyReceipt(ctx, tx, receiptScope, plan.digest,
 				recordBatchUpdateReceipt{WorkItemBatchResult: result, UsedArchiveTopology: usedArchiveTopology})
 		}
 		return nil
@@ -263,19 +263,6 @@ func (s *Store) applyRecordBatchUpdate(ctx context.Context, actor Principal, pro
 
 func staleRecordBatchConfig() error {
 	return conflict("stale_config_revision", "项目配置已更新，请刷新后重新预检")
-}
-
-func (access recordAccess) storeRecordBatchUpdateReceipt(ctx context.Context, operation, key string, digest [sha256.Size]byte, result any) error {
-	actor := access.actor
-	payload, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	_, err = access.tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-		(tenant_id, project_id, member_id, installation_id, operation, key, request_hash, response)
-		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6, $7, $8)`,
-		actor.TenantID, access.projectID, actor.MemberID, actor.InstallationID, operation, key, digest[:], string(payload))
-	return err
 }
 
 // Upload claims belong to a single record and field, so a shared batch patch
@@ -341,40 +328,27 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 	return err
 }
 
-func (access recordAccess) loadRecordBatchUpdateReceipt(ctx context.Context, operation, key string) ([]byte, []byte, error) {
-	actor := access.actor
-	var hash, payload []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_keys
-		WHERE tenant_id = $1 AND project_id = $2 AND operation = $6 AND key = $3
-		AND member_id IS NOT DISTINCT FROM NULLIF($4, '') AND installation_id IS NOT DISTINCT FROM NULLIF($5, '')`,
-		actor.TenantID, access.projectID, key, actor.MemberID, actor.InstallationID, operation).Scan(&hash, &payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
-	return hash, payload, err
-}
-
 type recordBatchUpdateReceipt struct {
 	WorkItemBatchResult
 	UsedArchiveTopology bool `json:"usedArchiveTopology,omitempty"`
 }
 
-func (access recordAccess) replayWorkItemBatch(ctx context.Context, operation, key string, digest [sha256.Size]byte,
+func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempotencyReceiptScope, digest [sha256.Size]byte,
 	result *WorkItemBatchResult,
 ) (bool, error) {
-	hash, payload, err := access.loadRecordBatchUpdateReceipt(ctx, operation, key)
-	if err != nil || payload == nil {
+	accepted, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
+	if err != nil || accepted == nil {
 		return false, err
 	}
 	var receipt recordBatchUpdateReceipt
-	if err := json.Unmarshal(payload, &receipt); err != nil {
+	if err := json.Unmarshal(accepted.response, &receipt); err != nil {
 		return false, err
 	}
 	*result = receipt.WorkItemBatchResult
 	// The transition already ran. Recheck the current row and action policy
 	// without asking whether the already-applied transition can run again.
 	for _, item := range result.Items {
-		if err := access.requireRecordVisibility(ctx, item.ID, operation != recordBatchTransitionOperation); err != nil {
+		if err := access.requireRecordVisibility(ctx, item.ID, scope.operation != recordBatchTransitionOperation); err != nil {
 			return false, err
 		}
 		record, err := findRecordIncludingArchived(ctx, access.tx, access.actor.TenantID, access.projectID, item.ID)
@@ -389,7 +363,7 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, operation, k
 			return false, err
 		}
 		rule := action.policy.Update
-		if operation == recordBatchTransitionOperation {
+		if scope.operation == recordBatchTransitionOperation {
 			rule = action.policy.Transition
 		}
 		if err := action.require(ctx, access, record, rule, access.writing); err != nil {
@@ -401,8 +375,8 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, operation, k
 			return false, err
 		}
 	}
-	if !bytes.Equal(hash, digest[:]) {
-		return false, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
+	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+		return false, err
 	}
 	return true, nil
 }
