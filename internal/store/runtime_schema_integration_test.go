@@ -82,7 +82,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 		if !superuser {
 			t.Skip("the effective-role integration subtest requires a superuser on the isolated PostgreSQL test server")
 		}
-		role := schema + "_runtime"
+		role := testRuntimeRoleName(t)
 		roleSQL := pgx.Identifier{role}.Sanitize()
 		_, err := db.ExecContext(ctx, "CREATE ROLE "+roleSQL+" LOGIN NOINHERIT")
 		must(t, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -29,6 +30,12 @@ const (
 	testDBModeTemplateFileCopy testDBMode = "template-filecopy"
 )
 
+type testCleanupRegistrar interface {
+	Helper()
+	Cleanup(func())
+	Error(args ...any)
+}
+
 type testDBProfile struct {
 	mu                sync.Mutex
 	mode              testDBMode
@@ -48,20 +55,37 @@ type testDBProfile struct {
 }
 
 var (
-	e4Profile  = &testDBProfile{startWall: time.Now()}
-	testDBDSNs sync.Map // map[*sql.DB]string
-	e4Template e4TemplateManager
+	e4RunID       = strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	e4Profile     = &testDBProfile{startWall: time.Now()}
+	testDBConfigs sync.Map // map[*sql.DB]*pgx.ConnConfig
+	e4Template    = newE4TemplateManager(e4RunID, 0)
+	e4LastBaseMu  sync.Mutex
+	e4LastBaseCfg *pgx.ConnConfig
 )
 
 type e4TemplateManager struct {
+	runID        string
+	maxClones    int
 	initOnce     sync.Once
 	initErr      error
 	cloneMu      sync.Mutex
 	sem          chan struct{}
-	adminDSN     string
+	adminCfg     *pgx.ConnConfig
 	adminDB      *sql.DB
 	templateName string
 	schemaName   string
+	migrateFn    func(context.Context, *sql.DB) error
+	seedFn       func(context.Context, *sql.DB) error
+	teardownHook func(context.Context, *sql.DB, string) error
+}
+
+func newE4TemplateManager(runID string, maxClones int) *e4TemplateManager {
+	return &e4TemplateManager{
+		runID:     runID,
+		maxClones: maxClones,
+		migrateFn: store.Migrate,
+		seedFn:    store.SeedDemo,
+	}
 }
 
 func currentTestDBMode() testDBMode {
@@ -83,11 +107,107 @@ func TestMain(m *testing.M) {
 	e4Profile.startWall = time.Now()
 	e4Profile.mode = currentTestDBMode()
 	code := m.Run()
-	e4Template.teardown()
+	cleanupErr := finalizeE4PackageResources()
 	if os.Getenv("ONES_TEST_DB_PROFILE") == "1" {
 		e4Profile.printSummary()
 	}
+	code = finalizeTestMainExitCode(code, cleanupErr, os.Stderr)
 	os.Exit(code)
+}
+
+func finalizeTestMainExitCode(code int, cleanupErr error, stderr *os.File) int {
+	if cleanupErr != nil {
+		if stderr != nil {
+			fmt.Fprintf(stderr, "E4_HARNESS_CLEANUP_ERROR: %v\n", cleanupErr)
+		}
+		if code == 0 {
+			return 1
+		}
+	}
+	return code
+}
+
+func finalizeE4PackageResources() error {
+	var errs []error
+	if err := e4Template.teardown(); err != nil {
+		errs = append(errs, err)
+	}
+	e4LastBaseMu.Lock()
+	baseCfg := e4LastBaseCfg
+	e4LastBaseMu.Unlock()
+	if baseCfg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := checkResidualResourcesForRun(ctx, baseCfg, e4RunID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func recordBaseConnConfig(cfg *pgx.ConnConfig) {
+	e4LastBaseMu.Lock()
+	if e4LastBaseCfg == nil && cfg != nil {
+		e4LastBaseCfg = cfg.Copy()
+	}
+	e4LastBaseMu.Unlock()
+}
+
+func checkResidualResourcesForRun(ctx context.Context, baseCfg *pgx.ConnConfig, runID string) error {
+	adminCfg := cloneConnConfigForDatabase(baseCfg, "", "", nil)
+	db := stdlib.OpenDB(*adminCfg)
+	defer func() { _ = db.Close() }()
+
+	var residualDBs []string
+	rows, err := db.QueryContext(ctx,
+		`SELECT datname FROM pg_database WHERE datname LIKE $1 OR datname LIKE $2 ORDER BY datname`,
+		"ones_t_"+runID+"_%", "ones_tpl_"+runID+"%")
+	if err != nil {
+		return fmt.Errorf("audit residual test databases: %w", err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan residual test database: %w", err)
+		}
+		residualDBs = append(residualDBs, name)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate residual test databases: %w", err)
+	}
+	_ = rows.Close()
+
+	var residualRoles []string
+	roleRows, err := db.QueryContext(ctx,
+		`SELECT rolname FROM pg_roles WHERE rolname LIKE $1 ORDER BY rolname`,
+		"ones_rt_"+runID+"_%")
+	if err != nil {
+		return fmt.Errorf("audit residual test roles: %w", err)
+	}
+	for roleRows.Next() {
+		var name string
+		if err := roleRows.Scan(&name); err != nil {
+			_ = roleRows.Close()
+			return fmt.Errorf("scan residual test role: %w", err)
+		}
+		residualRoles = append(residualRoles, name)
+	}
+	if err := roleRows.Err(); err != nil {
+		_ = roleRows.Close()
+		return fmt.Errorf("iterate residual test roles: %w", err)
+	}
+	_ = roleRows.Close()
+
+	var errs []error
+	if len(residualDBs) > 0 {
+		errs = append(errs, fmt.Errorf("residual test database(s) leaked for run %s: %s", runID, strings.Join(residualDBs, ", ")))
+	}
+	if len(residualRoles) > 0 {
+		errs = append(errs, fmt.Errorf("residual test role(s) leaked for run %s: %s", runID, strings.Join(residualRoles, ", ")))
+	}
+	return errors.Join(errs...)
 }
 
 func (p *testDBProfile) recordBody(d time.Duration) {
@@ -141,121 +261,158 @@ func (p *testDBProfile) printSummary() {
 	fmt.Fprintf(os.Stderr, "E4_PROFILE_JSON=%s\n", string(raw))
 }
 
+// cloneConnConfigForDatabase copies a parsed pgx.ConnConfig while preserving all
+// original credentials (including reserved characters), IPv6/Unix socket hosts,
+// multi-host fallbacks, TLS configuration, and connection parameters.
+func cloneConnConfigForDatabase(base *pgx.ConnConfig, dbName, searchPath string, tracer pgx.QueryTracer) *pgx.ConnConfig {
+	cloned := base.Copy()
+	if dbName != "" {
+		cloned.Database = dbName
+	}
+	if cloned.RuntimeParams == nil {
+		cloned.RuntimeParams = make(map[string]string)
+	}
+	if searchPath != "" {
+		cloned.RuntimeParams["search_path"] = searchPath
+	} else {
+		delete(cloned.RuntimeParams, "search_path")
+	}
+	cloned.Tracer = tracer
+	return cloned
+}
+
+// testDBConfigFor returns a defensive copy of the pgx.ConnConfig bound to db,
+// preserving the clone database, TLS settings, credentials, and connection options.
 func testDBConfigFor(t *testing.T, db *sql.DB) *pgx.ConnConfig {
 	t.Helper()
-	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
-	if v, ok := testDBDSNs.Load(db); ok {
-		if specific, ok := v.(string); ok && specific != "" {
-			dsn = specific
+	if v, ok := testDBConfigs.Load(db); ok {
+		if cfg, ok := v.(*pgx.ConnConfig); ok && cfg != nil {
+			cloned := cfg.Copy()
+			if cloned.RuntimeParams == nil {
+				cloned.RuntimeParams = make(map[string]string)
+			}
+			return cloned
 		}
 	}
-	cfg, err := pgx.ParseConfig(dsn)
+	cfg, err := pgx.ParseConfig(os.Getenv("ONES_TEST_DATABASE_URL"))
 	must(t, err)
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = make(map[string]string)
+	}
 	return cfg
 }
 
-func rewriteDSNDatabase(baseDSN, dbName string) (string, error) {
-	cfg, err := pgx.ParseConfig(baseDSN)
-	if err != nil {
-		return "", err
-	}
-	// Rebuild a clean libpq keyword/URI DSN preserving user, password, host, port, sslmode.
-	// Using pgx.ConnConfig directly avoids URL-escaping pitfalls; we encode as URI for ParseConfig callers.
-	userInfo := cfg.User
-	if cfg.Password != "" {
-		userInfo += ":" + cfg.Password
-	}
-	sslmode := "disable"
-	if cfg.TLSConfig != nil {
-		sslmode = "require"
-	}
-	return fmt.Sprintf("postgres://%s@%s:%d/%s?sslmode=%s", userInfo, cfg.Host, cfg.Port, dbName, sslmode), nil
+// testRuntimeRoleName returns a cluster-unique runtime role identifier scoped to
+// the current test binary run and individual clone/test call so parallel clones
+// sharing the same schema name never collide on global pg_roles names.
+func testRuntimeRoleName(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf("ones_rt_%s_%s_runtime", e4RunID, strings.ReplaceAll(uuid.NewString(), "-", "")[:8])
 }
 
-func (tm *e4TemplateManager) ensureInitialized(baseDSN string) error {
+func (tm *e4TemplateManager) resolvedMaxClones() int {
+	if tm.maxClones > 0 {
+		return tm.maxClones
+	}
+	maxClones := 4
+	if raw := os.Getenv("ONES_TEST_DB_MAX_CLONES"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxClones = parsed
+		}
+	}
+	return maxClones
+}
+
+func (tm *e4TemplateManager) ensureInitialized(baseCfg *pgx.ConnConfig) error {
 	tm.initOnce.Do(func() {
 		start := time.Now()
-		maxClones := 4
-		if raw := os.Getenv("ONES_TEST_DB_MAX_CLONES"); raw != "" {
-			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-				maxClones = parsed
-			}
-		}
-		tm.sem = make(chan struct{}, maxClones)
-		tm.adminDSN = baseDSN
-
-		adminCfg, err := pgx.ParseConfig(baseDSN)
-		if err != nil {
-			tm.initErr = err
-			return
-		}
-		tm.adminDB = stdlib.OpenDB(*adminCfg)
+		tm.sem = make(chan struct{}, tm.resolvedMaxClones())
+		tm.adminCfg = cloneConnConfigForDatabase(baseCfg, "", "", nil)
+		tm.adminDB = stdlib.OpenDB(*tm.adminCfg)
 		tm.adminDB.SetMaxOpenConns(4)
 
-		runID := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-		tm.templateName = "ones_tpl_" + runID
-		tm.schemaName = "ones_app_" + runID
+		uniq := strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+		tplName := fmt.Sprintf("ones_tpl_%s_%s", tm.runID, uniq)
+		schemaName := fmt.Sprintf("ones_app_%s_%s", tm.runID, uniq)
+		tplIdent := pgx.Identifier{tplName}.Sanitize()
+		schemaIdent := pgx.Identifier{schemaName}.Sanitize()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 
-		tplIdent := pgx.Identifier{tm.templateName}.Sanitize()
-		if _, err := tm.adminDB.ExecContext(ctx, "CREATE DATABASE "+tplIdent); err != nil {
-			tm.initErr = fmt.Errorf("create template db %s: %w", tm.templateName, err)
+		// Build from template0 so template1 customizations never leak into tests.
+		if _, err := tm.adminDB.ExecContext(ctx, "CREATE DATABASE "+tplIdent+" WITH TEMPLATE template0"); err != nil {
+			tm.initErr = fmt.Errorf("create template db %s from template0: %w", tplName, err)
+			return
+		}
+		// Record templateName immediately so failure in any later phase still drops it.
+		tm.templateName = tplName
+		tm.schemaName = schemaName
+
+		cleanupFailedInit := func(cause error) {
+			dropCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			if dropErr := tm.dropTemplateDB(dropCtx); dropErr != nil {
+				tm.initErr = errors.Join(cause, fmt.Errorf("cleanup failed template %s: %w", tplName, dropErr))
+				return
+			}
+			tm.initErr = cause
+		}
+
+		tplSetupCfg := cloneConnConfigForDatabase(tm.adminCfg, tplName, "", nil)
+		tplSetupDB := stdlib.OpenDB(*tplSetupCfg)
+		_, err := tplSetupDB.ExecContext(ctx, "CREATE SCHEMA "+schemaIdent)
+		closeErr := tplSetupDB.Close()
+		if err != nil {
+			cleanupFailedInit(fmt.Errorf("create template schema %s: %w", schemaName, errors.Join(err, closeErr)))
+			return
+		}
+		if closeErr != nil {
+			cleanupFailedInit(fmt.Errorf("close template schema setup connection: %w", closeErr))
 			return
 		}
 
-		tplDSN, err := rewriteDSNDatabase(baseDSN, tm.templateName)
-		if err != nil {
-			tm.initErr = err
-			return
-		}
-		tplCfg, err := pgx.ParseConfig(tplDSN)
-		if err != nil {
-			tm.initErr = err
-			return
-		}
-		tplSetupDB := stdlib.OpenDB(*tplCfg)
-		schemaIdent := pgx.Identifier{tm.schemaName}.Sanitize()
-		if _, err := tplSetupDB.ExecContext(ctx, "CREATE SCHEMA "+schemaIdent); err != nil {
-			_ = tplSetupDB.Close()
-			tm.initErr = fmt.Errorf("create template schema %s: %w", tm.schemaName, err)
-			return
-		}
-		if err := tplSetupDB.Close(); err != nil {
-			tm.initErr = err
-			return
-		}
-
-		tplCfg.RuntimeParams["search_path"] = schemaIdent
+		tplCfg := cloneConnConfigForDatabase(tm.adminCfg, tplName, schemaIdent, nil)
 		tplDB := stdlib.OpenDB(*tplCfg)
-		if err := store.Migrate(ctx, tplDB); err != nil {
+		if err := tm.migrateFn(ctx, tplDB); err != nil {
 			_ = tplDB.Close()
-			tm.initErr = fmt.Errorf("migrate template db: %w", err)
+			cleanupFailedInit(fmt.Errorf("migrate template db: %w", err))
 			return
 		}
-		if err := store.SeedDemo(ctx, tplDB); err != nil {
+		if err := tm.seedFn(ctx, tplDB); err != nil {
 			_ = tplDB.Close()
-			tm.initErr = fmt.Errorf("seed template db: %w", err)
+			cleanupFailedInit(fmt.Errorf("seed template db: %w", err))
 			return
 		}
 		if _, err := tplDB.ExecContext(ctx, "ANALYZE"); err != nil {
 			_ = tplDB.Close()
-			tm.initErr = fmt.Errorf("analyze template db: %w", err)
+			cleanupFailedInit(fmt.Errorf("analyze template db: %w", err))
 			return
 		}
 		var dbSize int64
 		_ = tplDB.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&dbSize)
 		if err := tplDB.Close(); err != nil {
-			tm.initErr = err
+			cleanupFailedInit(fmt.Errorf("close template db: %w", err))
 			return
 		}
 
-		// Ensure zero active sessions remain on the template database before CREATE DATABASE ... TEMPLATE.
-		_, _ = tm.adminDB.ExecContext(ctx, `SELECT pg_terminate_backend(pid)
-			FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tm.templateName)
+		// Seal the template: disallow new connections, terminate any straggler sessions,
+		// wait until zero backends remain, then mark IS_TEMPLATE true.
+		if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" ALLOW_CONNECTIONS false"); err != nil {
+			cleanupFailedInit(fmt.Errorf("seal template db connections: %w", err))
+			return
+		}
+		if _, err := tm.adminDB.ExecContext(ctx, `SELECT pg_terminate_backend(pid)
+			FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tplName); err != nil {
+			cleanupFailedInit(fmt.Errorf("terminate template db sessions: %w", err))
+			return
+		}
+		if err := waitZeroActiveSessions(ctx, tm.adminDB, tplName); err != nil {
+			cleanupFailedInit(err)
+			return
+		}
 		if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" IS_TEMPLATE true"); err != nil {
-			tm.initErr = fmt.Errorf("mark template db: %w", err)
+			cleanupFailedInit(fmt.Errorf("mark template db: %w", err))
 			return
 		}
 
@@ -267,18 +424,57 @@ func (tm *e4TemplateManager) ensureInitialized(baseDSN string) error {
 	return tm.initErr
 }
 
-func (tm *e4TemplateManager) teardown() {
+func waitZeroActiveSessions(ctx context.Context, adminDB *sql.DB, dbName string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var count int
+		if err := adminDB.QueryRowContext(ctx,
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+			dbName).Scan(&count); err != nil {
+			return fmt.Errorf("check active sessions on %s: %w", dbName, err)
+		}
+		if count == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for %d active session(s) on %s to terminate", count, dbName)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func (tm *e4TemplateManager) dropTemplateDB(ctx context.Context) error {
+	if tm.adminDB == nil || tm.templateName == "" {
+		return nil
+	}
+	name := tm.templateName
+	tm.templateName = ""
+	if tm.teardownHook != nil {
+		return tm.teardownHook(ctx, tm.adminDB, name)
+	}
+	tplIdent := pgx.Identifier{name}.Sanitize()
+	var errs []error
+	if _, err := tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" IS_TEMPLATE false"); err != nil {
+		if !strings.Contains(err.Error(), "does not exist") {
+			errs = append(errs, fmt.Errorf("unmark template db %s: %w", name, err))
+		}
+	}
+	if _, err := tm.adminDB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+tplIdent+" WITH (FORCE)"); err != nil {
+		errs = append(errs, fmt.Errorf("drop template db %s: %w", name, err))
+	}
+	return errors.Join(errs...)
+}
+
+func (tm *e4TemplateManager) teardown() error {
 	if tm.adminDB == nil {
-		return
+		return nil
 	}
-	if tm.templateName != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		tplIdent := pgx.Identifier{tm.templateName}.Sanitize()
-		_, _ = tm.adminDB.ExecContext(ctx, "ALTER DATABASE "+tplIdent+" IS_TEMPLATE false")
-		_, _ = tm.adminDB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+tplIdent+" WITH (FORCE)")
-	}
-	_ = tm.adminDB.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dropErr := tm.dropTemplateDB(ctx)
+	closeErr := tm.adminDB.Close()
+	tm.adminDB = nil
+	return errors.Join(dropErr, closeErr)
 }
 
 func openProjectModelTestDBHarness(t *testing.T, ctx context.Context, tracer pgx.QueryTracer) *sql.DB {
@@ -287,47 +483,98 @@ func openProjectModelTestDBHarness(t *testing.T, ctx context.Context, tracer pgx
 	if dsn == "" {
 		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
 	}
+	baseCfg, err := pgx.ParseConfig(dsn)
+	must(t, err)
+	recordBaseConnConfig(baseCfg)
 
 	mode := currentTestDBMode()
 	if mode == testDBModeTemplateWAL || mode == testDBModeTemplateFileCopy {
-		return openProjectModelTestDBTemplate(t, ctx, dsn, mode, tracer)
+		db, _, err := openProjectModelTestDBTemplateCore(t, ctx, e4Template, baseCfg, mode, tracer, nil)
+		must(t, err)
+		return db
 	}
-	return openProjectModelTestDBSchema(t, ctx, dsn, mode == testDBModeSchemaOnce, tracer)
+	db, _, err := openProjectModelTestDBSchemaCore(t, ctx, baseCfg, mode == testDBModeSchemaOnce, tracer, store.Migrate, store.SeedDemo)
+	must(t, err)
+	return db
 }
 
-func openProjectModelTestDBSchema(t *testing.T, ctx context.Context, dsn string, once bool, tracer pgx.QueryTracer) *sql.DB {
+func openProjectModelTestDBSchemaCore(
+	t testCleanupRegistrar,
+	ctx context.Context,
+	baseCfg *pgx.ConnConfig,
+	once bool,
+	tracer pgx.QueryTracer,
+	migrateFn func(context.Context, *sql.DB) error,
+	seedFn func(context.Context, *sql.DB) error,
+) (*sql.DB, string, error) {
 	t.Helper()
-	cfg, err := pgx.ParseConfig(dsn)
-	must(t, err)
-	admin := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { must(t, admin.Close()) })
+	adminCfg := cloneConnConfigForDatabase(baseCfg, "", "", nil)
+	admin := stdlib.OpenDB(*adminCfg)
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	t0 := time.Now()
 	schema := testSchemaIdentifier("ones_test_")
-	_, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema)
-	must(t, err)
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		return nil, "", err
+	}
 	createDur := time.Since(t0)
 
-	cfg.RuntimeParams["search_path"] = schema
-	cfg.Tracer = tracer
-	db := stdlib.OpenDB(*cfg)
+	// Register schema drop immediately upon CREATE SCHEMA so Migrate/SeedDemo failures still clean up.
+	t.Cleanup(func() {
+		dropStart := time.Now()
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+			t.Error(fmt.Errorf("drop test schema %s: %w", schema, err))
+		}
+		e4Profile.recordDrop(time.Since(dropStart))
+	})
+
+	storedCfg := cloneConnConfigForDatabase(baseCfg, "", schema, nil)
+	dbCfg := cloneConnConfigForDatabase(baseCfg, "", schema, tracer)
+	db := stdlib.OpenDB(*dbCfg)
+	testDBConfigs.Store(db, storedCfg)
+
+	var bodyStart time.Time
+	// Registered after schema drop (LIFO): closes db before DROP SCHEMA runs.
+	t.Cleanup(func() {
+		if !bodyStart.IsZero() {
+			e4Profile.recordBody(time.Since(bodyStart))
+		}
+		testDBConfigs.Delete(db)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	var m1, s1, m2, s2 time.Duration
 	t1 := time.Now()
-	must(t, store.Migrate(ctx, db))
+	if err := migrateFn(ctx, db); err != nil {
+		return nil, schema, err
+	}
 	m1 = time.Since(t1)
 
 	t2 := time.Now()
-	must(t, store.SeedDemo(ctx, db))
+	if err := seedFn(ctx, db); err != nil {
+		return nil, schema, err
+	}
 	s1 = time.Since(t2)
 
 	if !once {
 		t3 := time.Now()
-		must(t, store.Migrate(ctx, db))
+		if err := migrateFn(ctx, db); err != nil {
+			return nil, schema, err
+		}
 		m2 = time.Since(t3)
 
 		t4 := time.Now()
-		must(t, store.SeedDemo(ctx, db))
+		if err := seedFn(ctx, db); err != nil {
+			return nil, schema, err
+		}
 		s2 = time.Since(t4)
 	}
 
@@ -340,85 +587,110 @@ func openProjectModelTestDBSchema(t *testing.T, ctx context.Context, dsn string,
 	e4Profile.seed2Total += s2
 	e4Profile.mu.Unlock()
 
-	bodyStart := time.Now()
-	// Register cleanup in LIFO order: close db first, then drop schema.
-	t.Cleanup(func() {
-		dropStart := time.Now()
-		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-		e4Profile.recordDrop(time.Since(dropStart))
-	})
-	t.Cleanup(func() {
-		e4Profile.recordBody(time.Since(bodyStart))
-		must(t, db.Close())
-	})
-	return db
+	bodyStart = time.Now()
+	return db, schema, nil
 }
 
-func openProjectModelTestDBTemplate(t *testing.T, ctx context.Context, baseDSN string, mode testDBMode, tracer pgx.QueryTracer) *sql.DB {
+func openProjectModelTestDBTemplateCore(
+	t testCleanupRegistrar,
+	ctx context.Context,
+	tm *e4TemplateManager,
+	baseCfg *pgx.ConnConfig,
+	mode testDBMode,
+	tracer pgx.QueryTracer,
+	postCreateHook func(context.Context, *sql.DB, string) error,
+) (*sql.DB, string, error) {
 	t.Helper()
-	must(t, e4Template.ensureInitialized(baseDSN))
+	if err := tm.ensureInitialized(baseCfg); err != nil {
+		return nil, "", err
+	}
 
-	e4Template.sem <- struct{}{}
+	// 1. Acquire concurrency slot and register release immediately (runs LAST via LIFO).
+	tm.sem <- struct{}{}
 	e4Profile.trackCloneEnter()
+	t.Cleanup(func() {
+		e4Profile.trackCloneExit()
+		<-tm.sem
+	})
 
-	cloneName := "ones_t_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	cloneName := fmt.Sprintf("ones_t_%s_%s", tm.runID, strings.ReplaceAll(uuid.NewString(), "-", "")[:12])
 	cloneIdent := pgx.Identifier{cloneName}.Sanitize()
-	tplIdent := pgx.Identifier{e4Template.templateName}.Sanitize()
+	tplIdent := pgx.Identifier{tm.templateName}.Sanitize()
 	strategy := "WAL_LOG"
 	if mode == testDBModeTemplateFileCopy {
 		strategy = "FILE_COPY"
 	}
 
 	t0 := time.Now()
-	e4Template.cloneMu.Lock()
-	_, err := e4Template.adminDB.ExecContext(ctx,
+	tm.cloneMu.Lock()
+	_, err := tm.adminDB.ExecContext(ctx,
 		fmt.Sprintf("CREATE DATABASE %s WITH TEMPLATE %s STRATEGY %s", cloneIdent, tplIdent, strategy))
-	e4Template.cloneMu.Unlock()
+	tm.cloneMu.Unlock()
 	if err != nil {
-		e4Profile.trackCloneExit()
-		<-e4Template.sem
-		must(t, err)
+		return nil, "", err
 	}
 	createDur := time.Since(t0)
 
-	cloneDSN, err := rewriteDSNDatabase(baseDSN, cloneName)
-	must(t, err)
-	cfg, err := pgx.ParseConfig(cloneDSN)
-	must(t, err)
-	cfg.RuntimeParams["search_path"] = pgx.Identifier{e4Template.schemaName}.Sanitize()
-	cfg.Tracer = tracer
-	db := stdlib.OpenDB(*cfg)
-	testDBDSNs.Store(db, cloneDSN)
+	// 2. Register clone DB drop immediately after CREATE DATABASE succeeds (runs SECOND via LIFO).
+	t.Cleanup(func() {
+		dropStart := time.Now()
+		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if _, err := tm.adminDB.ExecContext(cleanup, "DROP DATABASE IF EXISTS "+cloneIdent+" WITH (FORCE)"); err != nil {
+			t.Error(fmt.Errorf("drop cloned test db %s: %w", cloneName, err))
+		}
+		e4Profile.recordDrop(time.Since(dropStart))
+	})
+
+	schemaIdent := pgx.Identifier{tm.schemaName}.Sanitize()
+	storedCfg := cloneConnConfigForDatabase(tm.adminCfg, cloneName, schemaIdent, nil)
+	cloneCfg := cloneConnConfigForDatabase(tm.adminCfg, cloneName, schemaIdent, tracer)
+	db := stdlib.OpenDB(*cloneCfg)
+	testDBConfigs.Store(db, storedCfg)
+
+	var bodyStart time.Time
+	// 3. Register DB close immediately after OpenDB (runs FIRST via LIFO: close -> drop -> release slot).
+	t.Cleanup(func() {
+		if !bodyStart.IsZero() {
+			e4Profile.recordBody(time.Since(bodyStart))
+		}
+		testDBConfigs.Delete(db)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if postCreateHook != nil {
+		if err := postCreateHook(ctx, db, cloneName); err != nil {
+			return nil, cloneName, err
+		}
+	}
 
 	e4Profile.mu.Lock()
 	e4Profile.calls++
 	e4Profile.createTotal += createDur
 	e4Profile.mu.Unlock()
 
-	bodyStart := time.Now()
-	t.Cleanup(func() {
-		defer func() {
-			e4Profile.trackCloneExit()
-			<-e4Template.sem
-		}()
-		dropStart := time.Now()
-		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if _, err := e4Template.adminDB.ExecContext(cleanup, "DROP DATABASE IF EXISTS "+cloneIdent+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-		e4Profile.recordDrop(time.Since(dropStart))
-	})
-	t.Cleanup(func() {
-		e4Profile.recordBody(time.Since(bodyStart))
-		testDBDSNs.Delete(db)
-		must(t, db.Close())
-	})
-	return db
+	bodyStart = time.Now()
+	return db, cloneName, nil
+}
+
+type recordedCleanupT struct {
+	cleanups []func()
+	errs     []string
+}
+
+func (*recordedCleanupT) Helper() {}
+func (r *recordedCleanupT) Cleanup(fn func()) {
+	r.cleanups = append(r.cleanups, fn)
+}
+func (r *recordedCleanupT) Error(args ...any) {
+	r.errs = append(r.errs, fmt.Sprint(args...))
+}
+func (r *recordedCleanupT) runLIFO() {
+	for i := len(r.cleanups) - 1; i >= 0; i-- {
+		r.cleanups[i]()
+	}
 }
 
 // TestBaselineMigrateAndSeedIdempotencyOnPostgres independently verifies that
@@ -435,7 +707,8 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 
 	cfg, err := pgx.ParseConfig(dsn)
 	must(t, err)
-	admin := stdlib.OpenDB(*cfg)
+	recordBaseConnConfig(cfg)
+	admin := stdlib.OpenDB(*cloneConnConfigForDatabase(cfg, "", "", nil))
 	t.Cleanup(func() { must(t, admin.Close()) })
 
 	schema := testSchemaIdentifier("ones_idem_")
@@ -444,13 +717,12 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+		if _, err := admin.ExecContext(cleanup, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
 			t.Error(err)
 		}
 	})
 
-	cfg.RuntimeParams["search_path"] = schema
-	db := stdlib.OpenDB(*cfg)
+	db := stdlib.OpenDB(*cloneConnConfigForDatabase(cfg, "", schema, nil))
 	t.Cleanup(func() { must(t, db.Close()) })
 
 	for range 2 {
@@ -466,4 +738,222 @@ func TestBaselineMigrateAndSeedIdempotencyOnPostgres(t *testing.T) {
 	if migrationCount != 1 || tenantCount != 1 || recordCount == 0 {
 		t.Fatalf("unexpected idempotent counts: migrations=%d tenants=%d records=%d", migrationCount, tenantCount, recordCount)
 	}
+}
+
+// TestHarnessLifecycleCleanupAndConcurrencyOnPostgres verifies Blocker #3 requirements
+// directly against the production schema and template harness functions.
+func TestHarnessLifecycleCleanupAndConcurrencyOnPostgres(t *testing.T) {
+	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
+	}
+	baseCfg, err := pgx.ParseConfig(dsn)
+	must(t, err)
+	recordBaseConnConfig(baseCfg)
+
+	t.Run("schema harness cleans up on migrate or seed failure", func(t *testing.T) {
+		ctx := t.Context()
+		admin := stdlib.OpenDB(*cloneConnConfigForDatabase(baseCfg, "", "", nil))
+		t.Cleanup(func() { must(t, admin.Close()) })
+
+		for _, stage := range []string{"migrate", "seed"} {
+			t.Run(stage, func(t *testing.T) {
+				injected := errors.New("injected " + stage + " failure")
+				migrateFn := func(context.Context, *sql.DB) error { return nil }
+				seedFn := func(context.Context, *sql.DB) error { return nil }
+				if stage == "migrate" {
+					migrateFn = func(context.Context, *sql.DB) error { return injected }
+				} else {
+					seedFn = func(context.Context, *sql.DB) error { return injected }
+				}
+				fakeT := &recordedCleanupT{}
+				_, schema, err := openProjectModelTestDBSchemaCore(fakeT, ctx, baseCfg, true, nil, migrateFn, seedFn)
+				if !errors.Is(err, injected) {
+					t.Fatalf("expected injected %s error, got %v", stage, err)
+				}
+				fakeT.runLIFO()
+				if len(fakeT.errs) > 0 {
+					t.Fatalf("unexpected schema cleanup errors: %v", fakeT.errs)
+				}
+				var exists bool
+				must(t, admin.QueryRowContext(ctx,
+					`SELECT EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name = $1)`,
+					strings.Trim(schema, `"`)).Scan(&exists))
+				if exists {
+					t.Fatalf("schema %s leaked after %s failure", schema, stage)
+				}
+			})
+		}
+	})
+
+	t.Run("template init cleans up on migrate or seed failure", func(t *testing.T) {
+		for _, stage := range []string{"migrate", "seed"} {
+			t.Run(stage, func(t *testing.T) {
+				subRunID := "f" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+				tm := newE4TemplateManager(subRunID, 2)
+				injected := errors.New("injected " + stage + " failure")
+				if stage == "migrate" {
+					tm.migrateFn = func(context.Context, *sql.DB) error { return injected }
+				} else {
+					tm.seedFn = func(context.Context, *sql.DB) error { return injected }
+				}
+				err := tm.ensureInitialized(baseCfg)
+				if !errors.Is(err, injected) {
+					t.Fatalf("expected injected %s failure, got %v", stage, err)
+				}
+				must(t, tm.teardown())
+				must(t, checkResidualResourcesForRun(t.Context(), baseCfg, subRunID))
+			})
+		}
+	})
+
+	t.Run("template post-create failure drops clone and releases concurrency slot", func(t *testing.T) {
+		ctx := t.Context()
+		subRunID := "p" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+		tm := newE4TemplateManager(subRunID, 1)
+		t.Cleanup(func() {
+			must(t, tm.teardown())
+			must(t, checkResidualResourcesForRun(context.Background(), baseCfg, subRunID))
+		})
+		must(t, tm.ensureInitialized(baseCfg))
+
+		injected := errors.New("injected post-create failure")
+		fakeT := &recordedCleanupT{}
+		_, cloneName, err := openProjectModelTestDBTemplateCore(fakeT, ctx, tm, baseCfg, testDBModeTemplateFileCopy, nil,
+			func(context.Context, *sql.DB, string) error { return injected })
+		if !errors.Is(err, injected) {
+			t.Fatalf("expected injected post-create error, got %v", err)
+		}
+		fakeT.runLIFO()
+		if len(fakeT.errs) > 0 {
+			t.Fatalf("unexpected template cleanup errors: %v", fakeT.errs)
+		}
+		// Capacity-1 semaphore must be immediately acquirable after LIFO cleanup.
+		select {
+		case tm.sem <- struct{}{}:
+			<-tm.sem
+		default:
+			t.Fatal("semaphore slot leaked after post-create failure")
+		}
+		var exists bool
+		must(t, tm.adminDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)`, cloneName).Scan(&exists))
+		if exists {
+			t.Fatalf("cloned database %s leaked after post-create failure", cloneName)
+		}
+	})
+
+	t.Run("teardown failure propagates to non-zero exit code", func(t *testing.T) {
+		subRunID := "e" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+		tm := newE4TemplateManager(subRunID, 1)
+		must(t, tm.ensureInitialized(baseCfg))
+		injected := errors.New("injected template drop failure")
+		tm.teardownHook = func(ctx context.Context, adminDB *sql.DB, name string) error {
+			ident := pgx.Identifier{name}.Sanitize()
+			_, _ = adminDB.ExecContext(ctx, "ALTER DATABASE "+ident+" IS_TEMPLATE false")
+			_, _ = adminDB.ExecContext(ctx, "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)")
+			return injected
+		}
+		err := tm.teardown()
+		if !errors.Is(err, injected) {
+			t.Fatalf("expected teardown error %v, got %v", injected, err)
+		}
+		if code := finalizeTestMainExitCode(0, err, nil); code == 0 {
+			t.Fatal("expected non-zero exit code when teardown returns an error")
+		}
+		must(t, checkResidualResourcesForRun(t.Context(), baseCfg, subRunID))
+	})
+
+	t.Run("residual role audit detects leaked runtime role", func(t *testing.T) {
+		ctx := t.Context()
+		subRunID := "r" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+		admin := stdlib.OpenDB(*cloneConnConfigForDatabase(baseCfg, "", "", nil))
+		t.Cleanup(func() { must(t, admin.Close()) })
+
+		var superuser bool
+		must(t, admin.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = CURRENT_USER`).Scan(&superuser))
+		if !superuser {
+			t.Fatalf("expected isolated test server superuser for residual role audit")
+		}
+		leakedRole := fmt.Sprintf("ones_rt_%s_leak_runtime", subRunID)
+		roleIdent := pgx.Identifier{leakedRole}.Sanitize()
+		_, err := admin.ExecContext(ctx, "CREATE ROLE "+roleIdent+" NOLOGIN")
+		must(t, err)
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+roleIdent)
+		})
+		auditErr := checkResidualResourcesForRun(ctx, baseCfg, subRunID)
+		if auditErr == nil || !strings.Contains(auditErr.Error(), leakedRole) {
+			t.Fatalf("expected residual role audit to report %s, got %v", leakedRole, auditErr)
+		}
+		_, err = admin.ExecContext(ctx, "DROP ROLE "+roleIdent)
+		must(t, err)
+		must(t, checkResidualResourcesForRun(ctx, baseCfg, subRunID))
+	})
+
+	t.Run("concurrent template clones are isolated and use unique roles", func(t *testing.T) {
+		ctx := t.Context()
+		subRunID := "c" + strings.ReplaceAll(uuid.NewString(), "-", "")[:7]
+		tm := newE4TemplateManager(subRunID, 2)
+		t.Cleanup(func() {
+			must(t, tm.teardown())
+			must(t, checkResidualResourcesForRun(context.Background(), baseCfg, subRunID))
+		})
+		must(t, tm.ensureInitialized(baseCfg))
+
+		// Verify sealed template database refuses direct connections.
+		sealedDB := stdlib.OpenDB(*cloneConnConfigForDatabase(tm.adminCfg, tm.templateName, "", nil))
+		t.Cleanup(func() { must(t, sealedDB.Close()) })
+		if err := sealedDB.PingContext(ctx); err == nil {
+			t.Fatal("expected sealed template database to refuse direct connections")
+		}
+
+		var mu sync.Mutex
+		seenDBs := make(map[string]bool)
+		seenRoles := make(map[string]bool)
+		t.Run("workers", func(t *testing.T) {
+			for idx := range 3 {
+				worker := idx
+				t.Run(fmt.Sprintf("clone_%d", worker), func(t *testing.T) {
+					t.Parallel()
+					wctx := t.Context()
+					db, cloneName, err := openProjectModelTestDBTemplateCore(t, wctx, tm, baseCfg, testDBModeTemplateFileCopy, nil, nil)
+					must(t, err)
+					var dbName string
+					must(t, db.QueryRowContext(wctx, `SELECT current_database()`).Scan(&dbName))
+					if dbName != cloneName {
+						t.Fatalf("connected to %q, want %q", dbName, cloneName)
+					}
+					marker := fmt.Sprintf("clone-isolation-%d", worker)
+					_, err = db.ExecContext(wctx, `INSERT INTO search_documents
+						(tenant_id, project_id, object_kind, object_id, fragment_kind, content)
+						VALUES ($1, $2, 'view', $3, 'title', $3)`,
+						store.DemoTenantID, store.DemoProjectID, marker)
+					must(t, err)
+					var otherCount int
+					must(t, db.QueryRowContext(wctx, `SELECT count(*) FROM search_documents WHERE object_id LIKE 'clone-isolation-%'`).Scan(&otherCount))
+					if otherCount != 1 {
+						t.Fatalf("worker %d saw %d clone-isolation markers; expected strict isolation (1)", worker, otherCount)
+					}
+					reconn := stdlib.OpenDB(*testDBConfigFor(t, db))
+					t.Cleanup(func() { must(t, reconn.Close()) })
+					var reconnDB string
+					must(t, reconn.QueryRowContext(wctx, `SELECT current_database()`).Scan(&reconnDB))
+					if reconnDB != dbName {
+						t.Fatalf("reconnect landed on %q instead of clone %q", reconnDB, dbName)
+					}
+					role := testRuntimeRoleName(t)
+					mu.Lock()
+					seenDBs[dbName] = true
+					seenRoles[role] = true
+					mu.Unlock()
+				})
+			}
+		})
+		if len(seenDBs) != 3 {
+			t.Fatalf("expected 3 distinct clone databases, got %d", len(seenDBs))
+		}
+		if len(seenRoles) != 3 {
+			t.Fatalf("expected 3 distinct runtime role names, got %d", len(seenRoles))
+		}
+	})
 }
