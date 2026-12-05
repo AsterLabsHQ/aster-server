@@ -88,8 +88,15 @@ func appendFollowerNotificationsForEvent(ctx context.Context, tx *sql.Tx, event 
 			return err
 		}
 	}
+	return writeFollowerNotifications(ctx, tx, event, source, recipients)
+}
+
+func writeFollowerNotifications(ctx context.Context, tx *sql.Tx, event eventEnvelope, source followerNotificationSource, recipients []string) error {
 	ids, actionSeeds, err := newMemberNotificationAddresses(len(recipients), source.nodeID != "")
 	if err != nil {
+		return err
+	}
+	if err := lockMemberNotificationRecipients(ctx, tx, event.TenantID, []string{event.ProjectID}, recipients); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, insertFollowerNotificationsQuery, event.TenantID, event.ProjectID,
@@ -116,8 +123,8 @@ var followerNotificationRecipientsQuery = `SELECT followed.member_id FROM record
 	` ELSE ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + ` END
 	ORDER BY followed.member_id COLLATE "C"`
 
-// The event and the new notifications commit under the caller's project lock.
-// Keep one typed detail for each recipient of an event.
+// Keep one typed detail for each recipient of an event. The notification
+// locks stay held until the event and all details commit.
 const insertFollowerNotificationsQuery = `WITH source AS (
 	SELECT item.tenant_id,item.project_id,item.id AS record_id,
 		node.node_id AS source_node_id,node.attempt AS source_node_attempt,

@@ -20,7 +20,7 @@
 | 会话与凭证写入 | OIDC identity 和 provider session 用事务 advisory lock 配合成员、用户及 identity 行锁。成员 access token 操作使用账户行 `FOR NO KEY UPDATE` 与停用竞争。最近访问写入先取最近访问范围 advisory lock，再共享锁定成员、账户、资源和适用权限事实，最后用新语句重读权限。 [OIDC](../../internal/store/member_oidc_identities.go#L56) · [会话](../../internal/store/member_sessions.go#L72) · [令牌](../../internal/store/member_access_tokens.go#L120) · [最近访问](../../internal/store/recent_search.go#L57) |
 | 安装授权和订阅生命周期 | 订阅创建与激活先将项目范围和安装事实锁在事务内，授权 ID 复核后记录起始水位。撤权使旧授权代际的订阅失效；给同安装再次授权产生新代际。挂起 webhook 先做外部验证，随后回到锁内激活。 [安装项目授权](../../internal/store/application_grants.go#L61) · [创建订阅](../../internal/store/event_subscriptions.go#L316) · [激活](../../internal/store/event_subscriptions.go#L445) |
 | 自动化事件、日期及度量任务 | 事件 worker 在项目候选中 `FOR UPDATE OF p SKIP LOCKED`，锁后重选首个事件；授权检查加入活安装行和当前编辑 grant。日期任务同样以项目锁领取就绪工作。度量计划投递有单独入队保存点和按项目顺序锁的受众证明。 [事件 worker](../../internal/store/automation_worker.go#L90) · [规则执行授权](../../internal/store/automation_execution.go#L24) · [日期领取](../../internal/store/automation_deadline.go#L105) · [度量权限](../../internal/store/metric_digest_authority.go#L97) |
-| 未读通知合并和标已读 | 生产者先持项目排他锁，匹配已有未读头，更新或新增。读标记先稳定租户下的项目、空间、适用群组事实，再锁通知头写 `read_at`。具体键和降锁前置条件见下段。 [合并](../../internal/store/member_notification_merge.go#L24) · [标已读](../../internal/store/member_notifications.go#L236) |
+| 未读通知合并和标已读 | 先锁定各自的业务及授权范围，再依序取得项目与收件人对应的通知事务锁，最后匹配、写入或标记通知头。 [通知事务锁](../../internal/store/member_notification_merge.go#L29) · [标已读](../../internal/store/member_notifications.go#L238) |
 | Webhook 入队、出站和通知渠道 | 按订阅排他 `SKIP LOCKED` 领取出箱扫描范围；投递 worker 按 `(outbox_position, id)` 锁住投递行取得租约。发出前再锁校验交付租约和活动范围。通知渠道持渠道配置及项目共享锁进行本地复核，发送和收尾凭租约区分。 [Webhook 入队](../../internal/store/webhook_delivery_enqueue.go#L46) · [投递领取](../../internal/store/webhook_delivery_worker.go#L47) · [通知渠道](../../internal/store/notification_channel_delivery.go#L100) |
 | 搜索、视图和投影重建 | 搜索重建对项目与目录对象分批取排他锁，涉及视图受众时根据视图作用域按 ID 共享锁定所需组。事件投影单记录锁分区 offset，重建路径同时锁 inbox 和 counts 两张表，按本地入箱历史重新计算。 [索引重建](../../internal/store/search_reindex.go#L88) · [视图受众](../../internal/store/view_access.go#L353) · [投影重建](../../internal/store/event_projection_rebuild.go#L16) |
 | 初建和演示数据种子 | 迁移与 `SeedDemo` 使用各自固定事务 advisory lock。迁移事务加载基线和必要节假日数据。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/store/migrate.go#L23) |
@@ -29,9 +29,11 @@
 
 自动化通知和关注通知共享 `memberNotificationMergeCTEs`。候选先按来源凭据排重。归并键由租户、收件人、通知种类、项目、工作项、可空规则、流程键和节点组成，候选时间与头时间相差至多十分钟。匹配按 `(latest_at DESC, id DESC)` 选一个未读头，更新时再次要求 `read_at IS NULL`。此次更新未命中时转为新头。从生产链与标读链同时验证可见性才可讨论减锁。 [共同 CTE](../../internal/store/member_notification_merge.go#L27) · [自动化](../../internal/store/automation_notification_write.go#L23) · [关注](../../internal/store/follower_notifications.go#L136)
 
-单条标读与批量标读都会重查当前可见性。`lockMemberNotificationWrite` 依序共享锁项目、空间、组，项目与空间各按 ID 排序。批量再按通知 ID 排他锁定当时可见的未读头。生产者持项目排他锁，使匹配与新头插入和标读相互串行。只锁已有通知头无法保护两个生产者同时查不到未读头的情形。 [权限锁](../../internal/store/member_notifications.go#L314) · [批量标读](../../internal/store/member_notifications.go#L363)
+生产者在独立 SQL 语句中获取通知事务锁，键由实际通知表、租户、项目和收件人确定。批次先对实际 PostgreSQL advisory key 排序去重，再逐个获取。锁覆盖该收件人在项目内的所有归并键，因此首个未读头与后续归并走同一个入口。下一条写入语句使用新的 Read Committed 快照，看到等待期间已提交的头和收据。 [通知事务锁](../../internal/store/member_notification_merge.go#L29)
 
-Wave C 的独立串行规则需要覆盖不存在归并头的键、已有头更新和批量标读纳入的全部键，并保证与授权事实及业务锁的统一顺序。双事务验收应单独覆盖两生产者同键、生产与单条标读、生产与全部标读，以及撤权和标读互斥。通过后才进入 SQ-6 项目锁下沉。现有用例已覆盖标读等待期间复核审阅权限。 [撤权竞争用例](../../internal/store/member_notifications_concurrency_integration_test.go#L12)
+单条和批量标读先按原顺序锁定项目、空间及适用权限组，再一次性获取已锁项目的收件人通知事务锁，随后按通知 ID 锁定当前仍可见、符合范围的未读头。空间通知沿用空间授权和通知头锁。发件方依旧先取业务项目锁，批量写与跨项目写在追加事件前锁定写入项目。同一项目内连续追加多批通知时，这个业务锁也约束批次间的取锁顺序。跨项目收件人使用不同通知键，标读取得全部授权锁后才接触通知事务锁，之后只读取授权事实与更新通知头。 [权限锁](../../internal/store/member_notifications.go#L314) · [批量标读](../../internal/store/member_notifications.go#L367)
+
+Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通知的锁序。聚合同一项目多批收件人再按实际通知键统一取锁，可在业务锁减弱后继续保持顺序。 [撤权竞争用例](../../internal/store/member_notifications_concurrency_integration_test.go#L12)
 
 ## 水位、排序锚点及恢复语义
 
