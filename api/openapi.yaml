@@ -29,7 +29,7 @@ tags:
   - name: Relations
   - name: Automation
 paths:
-  /healthz:
+  /healthz-intentionally-broken:
     get:
       operationId: checkHealth
       tags: [System]
