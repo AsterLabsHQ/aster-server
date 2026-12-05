@@ -94,7 +94,7 @@ func (s *Store) QueryPanoramaMetrics(ctx context.Context, actor Principal, viewI
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
-	result, err := queryPanoramaMetrics(ctx, tx, actor, view, "", 0, input)
+	result, err := queryPanoramaMetrics(ctx, tx, s.regionalHolidays, actor, view, "", 0, input)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
@@ -278,7 +278,7 @@ func validateResolvedPanoramaMetricQuery(input PanoramaMetricQueryInput, kinds m
 }
 
 func validatePanoramaMetricQuery(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput) error {
-	_, err := preparePanoramaMetrics(ctx, tx, actor, view, input, false)
+	_, err := preparePanoramaMetrics(ctx, tx, nil, actor, view, input, false)
 	return err
 }
 
@@ -372,6 +372,7 @@ type panoramaMetricPlan struct {
 	boardPanoramaSource         bool
 	detailMetricScope           *recordDetailMetricScope
 	publicMetricScope           *metricSnapshotPlanScope
+	holidays                    RegionalHolidayReader
 }
 
 type panoramaMetricViewFilter struct {
@@ -400,13 +401,14 @@ func validateMetricPlanApplicationAccess(plan panoramaMetricPlan, actor Principa
 	return nil
 }
 
-func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, input PanoramaMetricQueryInput,
+func preparePanoramaMetrics(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, view PanoramaView, input PanoramaMetricQueryInput,
 	includeProject bool,
 ) (panoramaMetricPlan, error) {
 	plan, err := newPanoramaMetricPlan(input)
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
+	plan.holidays = holidays
 	sources, err := loadPanoramaMetricReadSources(ctx, tx, actor, view, includeProject)
 	if err != nil {
 		return panoramaMetricPlan{}, err
@@ -527,10 +529,10 @@ func (plan panoramaMetricPlan) loadAuthorizedObjects(ctx context.Context, tx *sq
 	return rows, nil
 }
 
-func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chartID string, chartRevision int64,
+func queryPanoramaMetrics(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, view PanoramaView, chartID string, chartRevision int64,
 	input PanoramaMetricQueryInput,
 ) (PanoramaMetricResult, error) {
-	plan, err := preparePanoramaMetrics(ctx, tx, actor, view, input, false)
+	plan, err := preparePanoramaMetrics(ctx, tx, holidays, actor, view, input, false)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
@@ -558,7 +560,7 @@ func (plan panoramaMetricPlan) loadMetricCandidateObjects(ctx context.Context, t
 	var calendar TenantWorkCalendar
 	if plan.input.DateRange != nil {
 		var err error
-		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		calendar, err = loadTenantWorkCalendarWithHolidays(ctx, tx, plan.holidays, actor.TenantID)
 		if err != nil {
 			return nil, err
 		}

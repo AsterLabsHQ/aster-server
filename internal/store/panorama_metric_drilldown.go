@@ -94,7 +94,7 @@ func (s *Store) drilldownPanoramaMetrics(ctx context.Context, actor Principal, v
 		}
 		input.Query = chart.Query
 	}
-	plan, err := preparePanoramaMetrics(ctx, tx, actor, view, *input.Query, true)
+	plan, err := preparePanoramaMetrics(ctx, tx, s.regionalHolidays, actor, view, *input.Query, true)
 	if err != nil {
 		if chartID != "" {
 			err = panoramaMetricChartQueryError(err)
@@ -237,7 +237,7 @@ func metricDrilldownSourceState[V metricViewRevision](ctx context.Context, tx *s
 	}
 	var calendar TenantWorkCalendar
 	if plan.input.DateRange != nil {
-		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		calendar, err = loadTenantWorkCalendarWithHolidays(ctx, tx, plan.holidays, actor.TenantID)
 		if err != nil {
 			return "", TenantWorkCalendar{}, err
 		}

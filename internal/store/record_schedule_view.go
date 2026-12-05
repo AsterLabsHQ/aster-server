@@ -114,7 +114,7 @@ func (s *Store) QueryProjectViewSchedule(ctx context.Context, actor Principal, p
 	}
 	page := RecordSchedulePage{RecordTreePage: base, Bars: []RecordScheduleBar{}, PeerBars: []RecordScheduleBar{},
 		Dependencies: []RecordScheduleDependency{}, CriticalPaths: []RecordScheduleCriticalPath{}}
-	if err := populateRecordScheduleView(ctx, access, *view.Schedule, input, &page); err != nil {
+	if err := populateRecordScheduleView(ctx, access, s.regionalHolidays, *view.Schedule, input, &page); err != nil {
 		return RecordSchedulePage{}, err
 	}
 	return page, tx.Commit()

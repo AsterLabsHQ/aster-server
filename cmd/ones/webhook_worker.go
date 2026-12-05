@@ -45,7 +45,7 @@ func deliverEvents(db *sql.DB, cfg platformconfig.Config) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	data := store.New(db, channelOption)
+	data := newStore(db, channelOption)
 	client := webhook.NewClient()
 	channelSender := store.NewNotificationChannelSender()
 	for ctx.Err() == nil {

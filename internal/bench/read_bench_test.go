@@ -14,7 +14,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"ones.local/backend/internal/store"
 )
 
 func TestPercentileAndScenarioFilter(t *testing.T) {
@@ -80,7 +79,7 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 	}
 	defer db.Close()
 
-	if err := store.Migrate(ctx, db); err != nil {
+	if err := migrateBenchDB(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: 7, Reset: false, Verify: true}); err != nil {
@@ -139,7 +138,7 @@ func TestRunReadBenchEndToEndOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracer.reset(true)
-	if _, err := store.New(tracedDB).CountUnreadMemberNotifications(ctx, m.RestrictedMember, "", ""); err != nil {
+	if _, err := newBenchStore(tracedDB).CountUnreadMemberNotifications(ctx, m.RestrictedMember, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	captured := tracer.snapshot()

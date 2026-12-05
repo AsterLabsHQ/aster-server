@@ -16,7 +16,7 @@ func (s *Store) ExportMetricChartCSV(ctx context.Context, actor Principal, ref M
 		return RecordExportResult{}, err
 	}
 	defer tx.Rollback()
-	data, err := readSavedMetricChartData(ctx, tx, actor, ref)
+	data, err := readSavedMetricChartData(ctx, tx, s.regionalHolidays, actor, ref)
 	if err != nil {
 		return RecordExportResult{}, err
 	}

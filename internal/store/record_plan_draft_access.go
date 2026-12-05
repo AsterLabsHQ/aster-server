@@ -28,7 +28,7 @@ func (s *Store) readRecordPlanDraft(ctx context.Context, actor Principal, projec
 	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
 	access.admin = form.role == "admin"
 	access.projectEditor = form.role == "editor"
-	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, form.revision, recordID, form.canEdit)
+	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, s.regionalHolidays, form.revision, recordID, form.canEdit)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 				return err
 			}
 		}
-		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
+		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, s.regionalHolidays, configRevision, recordID, true)
 		if err != nil {
 			return err
 		}
@@ -161,8 +161,8 @@ func (s *Store) writeRecordPlanDraft(ctx context.Context, actor Principal, proje
 	})
 }
 
-func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context, access recordAccess, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {
-	result := recordPlanDraftAccess{authorization: scope, access: access, configRevision: configRevision}
+func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context, access recordAccess, holidays RegionalHolidayReader, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {
+	result := recordPlanDraftAccess{authorization: scope, access: access, holidays: holidays, configRevision: configRevision}
 	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
 		return result, err
 	}
@@ -230,11 +230,11 @@ func (draft recordPlanDraftAccess) snapshot(ctx context.Context, head recordPlan
 	var snapshot recordPlanScheduleSnapshot
 	var err error
 	if direction != "" {
-		snapshot, err = loadRecordPlanScheduleSnapshot(ctx, access, draft.configRevision, root.ID, RecordPlanScheduleInput{Direction: direction})
+		snapshot, err = loadRecordPlanScheduleSnapshot(ctx, access, draft.holidays, draft.configRevision, root.ID, RecordPlanScheduleInput{Direction: direction})
 	} else {
 		snapshot, snapshot.scheduleFlow, err = loadRecordPlanSchedulePartRows(ctx, access, root.ID)
 		if err == nil {
-			snapshot.calendar, err = loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+			snapshot.calendar, err = loadTenantWorkCalendarWithHolidays(ctx, access.tx, draft.holidays, access.actor.TenantID)
 		}
 	}
 	if err != nil {

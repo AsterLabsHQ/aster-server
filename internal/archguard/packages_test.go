@@ -54,6 +54,23 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/query/workitems (imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
+			name: "planning HTTP adapter direct Store import",
+			files: map[string]string{
+				"internal/api/planning/handler.go": "package planning\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":          "package store\n",
+			},
+			reject: "internal/api/planning (imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
+			name: "planning domain external test Store import",
+			files: map[string]string{
+				"internal/domain/planning/plan.go":      "package planning\n",
+				"internal/domain/planning/plan_test.go": "package planning_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
+				"internal/store/store.go":               "package store\n",
+			},
+			reject: "internal/domain/planning (external test imports) -> internal/store: direct legacy Store import is forbidden",
+		},
+		{
 			name: "transitive Store import via unclassified wrapper",
 			files: map[string]string{
 				"internal/domain/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",

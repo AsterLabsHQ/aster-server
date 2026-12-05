@@ -116,7 +116,7 @@ func (s *Store) UndoRecordPlanSchedule(ctx context.Context, actor Principal, pro
 			request.Direction = change.Direction
 			request.Change = &RecordPlanScheduleChange{RowID: change.RowID}
 		}
-		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
+		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, s.regionalHolidays, configRevision, recordID, request)
 		if err != nil {
 			return receipt.scopeLoadError(err)
 		}

@@ -24,11 +24,11 @@ type projectViewMetricSourceState struct {
 func validateProjectViewMetricQuery(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
 	view SavedView, query PanoramaMetricQueryInput,
 ) error {
-	_, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, query, false)
+	_, err := prepareProjectViewMetricPlan(ctx, tx, nil, actor, projectID, view, query, false)
 	return err
 }
 
-func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
+func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, projectID string,
 	view SavedView, chart MetricChart,
 ) (ProjectViewMetricResult, error) {
 	revision, err := projectViewMetricReadRevision(ctx, tx, actor, projectID, view)
@@ -42,7 +42,7 @@ func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Princ
 		}
 		return snapshotMetricResult(snapshot, revision, chart.Revision), nil
 	}
-	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
+	plan, err := prepareProjectViewMetricPlan(ctx, tx, holidays, actor, projectID, view, *chart.Query, true)
 	if err != nil {
 		return ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
@@ -61,7 +61,7 @@ func evaluateProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Princ
 	return result, nil
 }
 
-func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
+func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, projectID string,
 	view SavedView, chart MetricChart, input ProjectViewMetricDrilldownInput,
 ) (ProjectViewMetricDrilldownPage, error) {
 	if err := normalizeProjectViewMetricDrilldown(&input, view.ID, true); err != nil {
@@ -73,7 +73,7 @@ func drilldownProjectViewMetricChart(ctx context.Context, tx *sql.Tx, actor Prin
 	if chart.UpdateMode == metricChartSnapshotMode {
 		return ProjectViewMetricDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
-	plan, err := prepareProjectViewMetricPlan(ctx, tx, actor, projectID, view, *chart.Query, true)
+	plan, err := prepareProjectViewMetricPlan(ctx, tx, holidays, actor, projectID, view, *chart.Query, true)
 	if err != nil {
 		return ProjectViewMetricDrilldownPage{}, projectViewMetricChartQueryError(err)
 	}
@@ -121,7 +121,7 @@ func projectViewMetricChartQueryError(err error) error {
 	return panoramaMetricChartQueryError(err)
 }
 
-func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Principal, projectID string,
+func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, projectID string,
 	view SavedView, input PanoramaMetricQueryInput, execute bool,
 ) (panoramaMetricPlan, error) {
 	if err := requireProjectViewMetricSource(view); err != nil {
@@ -131,6 +131,7 @@ func prepareProjectViewMetricPlan(ctx context.Context, tx *sql.Tx, actor Princip
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
+	plan.holidays = holidays
 	revision, admin, err := projectRecordReadAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return panoramaMetricPlan{}, err

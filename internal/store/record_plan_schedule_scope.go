@@ -40,7 +40,7 @@ func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Princ
 	if err != nil {
 		return RecordPlanScheduleScope{}, err
 	}
-	snapshot, err := discoverRecordPlanScheduleSnapshot(ctx, tx, actor,
+	snapshot, err := s.discoverRecordPlanScheduleSnapshot(ctx, tx, actor,
 		CrossProjectPlanReference{ProjectID: projectID, RecordID: recordID})
 	if err != nil {
 		return RecordPlanScheduleScope{}, err
@@ -69,11 +69,11 @@ func (s *Store) DiscoverRecordPlanScheduleScope(ctx context.Context, actor Princ
 	return result, tx.Commit()
 }
 
-func discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, seed CrossProjectPlanReference) (crossProjectPlanScheduleSnapshot, error) {
+func (s *Store) discoverRecordPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, seed CrossProjectPlanReference) (crossProjectPlanScheduleSnapshot, error) {
 	if err := requirePlanTopology(ctx, tx, actor.TenantID); err != nil {
 		return crossProjectPlanScheduleSnapshot{}, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return crossProjectPlanScheduleSnapshot{}, err
 	}

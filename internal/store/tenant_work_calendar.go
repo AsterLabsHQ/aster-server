@@ -5,10 +5,62 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
+
+var holidayRegionPattern = regexp.MustCompile(`^[A-Z]{2}(-[A-Z0-9]{1,10})?$`)
+
+func validHolidayRegion(region string) bool {
+	return holidayRegionPattern.MatchString(region)
+}
+
+// RegionalHolidayEntry describes one day's regional holiday override.
+type RegionalHolidayEntry struct {
+	Working bool
+	Name    string
+}
+
+// RegionalHolidayLookup holds regional holiday years and day overrides loaded
+// within the caller's active transaction snapshot.
+type RegionalHolidayLookup struct {
+	Years map[int]bool
+	Days  map[int64]RegionalHolidayEntry
+}
+
+func (lookup *RegionalHolidayLookup) hasYear(year int) bool {
+	return lookup != nil && lookup.Years[year]
+}
+
+func (lookup *RegionalHolidayLookup) find(dayNumber int64) (RegionalHolidayEntry, bool) {
+	if lookup == nil {
+		return RegionalHolidayEntry{}, false
+	}
+	entry, ok := lookup.Days[dayNumber]
+	return entry, ok
+}
+
+// RegionalHolidayReader loads regional holiday overrides using the caller's
+// active transaction and snapshot (M3 contract).
+type RegionalHolidayReader func(ctx context.Context, tx *sql.Tx, region string) (*RegionalHolidayLookup, error)
+
+// WithRegionalHolidays injects the planning domain's transactional regional
+// holiday lookup into Store.
+func WithRegionalHolidays(reader RegionalHolidayReader) StoreOption {
+	return func(store *Store) { store.regionalHolidays = reader }
+}
+
+func loadRegionalHolidayLookup(ctx context.Context, tx *sql.Tx, reader RegionalHolidayReader, region string) (*RegionalHolidayLookup, error) {
+	if region == "" {
+		return nil, nil
+	}
+	if reader == nil {
+		return nil, errors.New("regional holiday reader is not configured on store")
+	}
+	return reader(ctx, tx, region)
+}
 
 type TenantWorkCalendar struct {
 	Revision                  int64                  `json:"revision"`
@@ -18,7 +70,7 @@ type TenantWorkCalendar struct {
 	StandardDailyMinutes      int                    `json:"standardDailyMinutes"`
 	DailyWorkTimeLimitMinutes *int                   `json:"dailyWorkTimeLimitMinutes,omitempty"`
 	CanEdit                   bool                   `json:"canEdit"`
-	holidays                  *regionalHolidayLookup `json:"-"`
+	holidays                  *RegionalHolidayLookup `json:"-"`
 }
 
 type WorkCalendarRule struct {
@@ -87,7 +139,11 @@ func normalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 	return input, nil
 }
 
-func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (TenantWorkCalendar, error) {
+func (s *Store) loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (TenantWorkCalendar, error) {
+	return loadTenantWorkCalendarWithHolidays(ctx, tx, s.regionalHolidays, tenantID)
+}
+
+func loadTenantWorkCalendarWithHolidays(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, tenantID string) (TenantWorkCalendar, error) {
 	var calendar TenantWorkCalendar
 	var settings []byte
 	var revision int64
@@ -107,7 +163,7 @@ func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string) (T
 	}
 	calendar.Revision = revision
 	if calendar.HolidayRegion != "" {
-		calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, calendar.HolidayRegion)
+		calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, holidays, calendar.HolidayRegion)
 		if err != nil {
 			return TenantWorkCalendar{}, err
 		}
@@ -124,7 +180,7 @@ func (s *Store) TenantWorkCalendar(ctx context.Context, actor Principal) (Tenant
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return TenantWorkCalendar{}, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return TenantWorkCalendar{}, err
 	}
@@ -159,7 +215,7 @@ func (s *Store) UpdateTenantWorkCalendar(ctx context.Context, actor Principal, i
 	if err := requireTenantManagement(ctx, tx, actor); err != nil {
 		return TenantWorkCalendar{}, err
 	}
-	current, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	current, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return TenantWorkCalendar{}, err
 	}
@@ -219,7 +275,7 @@ func (s *Store) PreviewTenantWorkCalendar(ctx context.Context, actor Principal, 
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return WorkCalendarPreview{}, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return WorkCalendarPreview{}, err
 	}
@@ -233,7 +289,7 @@ func (s *Store) PreviewTenantWorkCalendar(ctx context.Context, actor Principal, 
 			return WorkCalendarPreview{}, err
 		}
 		if calendar.HolidayRegion != "" {
-			calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, calendar.HolidayRegion)
+			calendar.holidays, err = loadRegionalHolidayLookup(ctx, tx, s.regionalHolidays, calendar.HolidayRegion)
 			if err != nil {
 				return WorkCalendarPreview{}, err
 			}
@@ -276,7 +332,7 @@ func workCalendarPreviewRange(first, last string) (time.Time, time.Time, int, er
 type workCalendarEvaluator struct {
 	weekdays [8]bool
 	rules    []evaluatedWorkCalendarRule
-	holidays *regionalHolidayLookup
+	holidays *RegionalHolidayLookup
 }
 
 type evaluatedWorkCalendarRule struct {
@@ -317,7 +373,7 @@ func (calendar workCalendarEvaluator) evaluateDay(day time.Time) (bool, string, 
 		}
 	}
 	if entry, ok := calendar.holidays.find(number); ok {
-		return entry.working, "holiday", entry.name
+		return entry.Working, "holiday", entry.Name
 	}
 	return calendar.weekdays[(int(day.Weekday())+6)%7+1], "weekday", ""
 }

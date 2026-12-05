@@ -30,11 +30,11 @@ type MetricDigestChart struct {
 	Snapshot  *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
 }
 
-func renderMemberMetricDigest(ctx context.Context, tx *sql.Tx, actor Principal, title string, refs []MetricChartRef,
+func renderMemberMetricDigest(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, title string, refs []MetricChartRef,
 	scheduledFor time.Time, baseURL string,
 ) (NotificationContent, error) {
 	return renderMetricDigest(title, refs, scheduledFor, baseURL, func(ref MetricChartRef) (savedMetricChartData, error) {
-		return readSavedMetricChartData(ctx, tx, actor, ref)
+		return readSavedMetricChartData(ctx, tx, holidays, actor, ref)
 	})
 }
 

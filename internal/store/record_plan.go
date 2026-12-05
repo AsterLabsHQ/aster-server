@@ -212,7 +212,7 @@ func (s *Store) RecordPlanWithOptions(ctx context.Context, actor Principal, proj
 	var criticalPath *RecordPlanCriticalPath
 	if options.CriticalPath {
 		visibleRows := planRowsWithVisibleSchedule(rows)
-		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, root, truncated, visibleRows)
+		criticalPath, err = attachRecordPlanCriticalPath(ctx, access, s.regionalHolidays, root, truncated, visibleRows)
 		if err != nil {
 			return RecordPlan{}, err
 		}

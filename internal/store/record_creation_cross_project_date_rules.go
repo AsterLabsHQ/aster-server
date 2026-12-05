@@ -141,7 +141,7 @@ func lockCreateRecordDateRuleMemberAccount(ctx context.Context, tx *sql.Tx, acto
 	return err
 }
 
-func applyCreateRecordDateRules(ctx context.Context, access recordAccess, record *Record, flow *recordFlowSnapshot,
+func (s *Store) applyCreateRecordDateRules(ctx context.Context, access recordAccess, record *Record, flow *recordFlowSnapshot,
 	plan createRecordDateRulePlan, peersLocked bool) error {
 	if flow == nil || flow.NodeFlow == nil || len(flow.NodeFlow.CrossProjectDateRulePresets) == 0 {
 		return nil
@@ -173,7 +173,7 @@ func applyCreateRecordDateRules(ctx context.Context, access recordAccess, record
 	if err != nil {
 		return err
 	}
-	settings, items, ready, err := prepareCreateRecordDateRuleSchedule(ctx, access, *record, flow.NodeFlow, rules, plan.projects)
+	settings, items, ready, err := s.prepareCreateRecordDateRuleSchedule(ctx, access, *record, flow.NodeFlow, rules, plan.projects)
 	if err != nil && !isCreateRecordDateRuleUnavailable(err) {
 		return err
 	}
@@ -226,7 +226,7 @@ type createRecordDateSchedule struct {
 	calendar TenantWorkCalendar
 }
 
-func prepareCreateRecordDateRuleSchedule(ctx context.Context, access recordAccess, record Record, flow *ProjectNodeFlow,
+func (s *Store) prepareCreateRecordDateRuleSchedule(ctx context.Context, access recordAccess, record Record, flow *ProjectNodeFlow,
 	rules []CrossProjectPlanDateRule, lockedProjects []string) (RecordPlanSettings, createRecordDateSchedule, bool, error) {
 	targets := make(map[string]bool)
 	for _, rule := range rules {
@@ -266,7 +266,7 @@ func prepareCreateRecordDateRuleSchedule(ctx context.Context, access recordAcces
 	for index := range plan.rows {
 		plan.rows[index].PredecessorIDs = slices.DeleteFunc(plan.rows[index].PredecessorIDs, func(id string) bool { return !includedRows[id] })
 	}
-	plan.calendar, err = loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+	plan.calendar, err = s.loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
 	if err != nil {
 		return RecordPlanSettings{}, createRecordDateSchedule{}, false, err
 	}

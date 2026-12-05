@@ -300,11 +300,11 @@ func recordSchedulePeerCandidates(ctx context.Context, access recordAccess, root
 		afterSource, includeDisplay, limit)
 }
 
-func attachRecordScheduleCriticalPaths(ctx context.Context, access recordAccess, plans map[string]recordSchedulePlan,
+func attachRecordScheduleCriticalPaths(ctx context.Context, access recordAccess, holidays RegionalHolidayReader, plans map[string]recordSchedulePlan,
 	roots []string, summaryRoots map[string]bool, local []RecordScheduleDependency, persisted []recordPlanScheduleEdge,
 	peers recordSchedulePeerProjection, page *RecordSchedulePage,
 ) error {
-	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+	calendar, err := loadTenantWorkCalendarWithHolidays(ctx, access.tx, holidays, access.actor.TenantID)
 	if err != nil {
 		return err
 	}

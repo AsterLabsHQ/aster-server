@@ -150,7 +150,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public`); err != nil {
 			return SeedReport{}, fmt.Errorf("reset public schema: %w", err)
 		}
-		if err := store.Migrate(ctx, db); err != nil {
+		if err := migrateBenchDB(ctx, db); err != nil {
 			return SeedReport{}, fmt.Errorf("migrate benchmark database: %w", err)
 		}
 	}

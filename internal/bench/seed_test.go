@@ -13,8 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
-
-	"ones.local/backend/internal/store"
 )
 
 func TestValidateDSN(t *testing.T) {
@@ -155,7 +153,7 @@ func TestSeedDatabaseDeterminismAndVerificationOnPostgres(t *testing.T) {
 	}
 	defer db.Close()
 
-	if err := store.Migrate(ctx, db); err != nil {
+	if err := migrateBenchDB(ctx, db); err != nil {
 		t.Fatalf("migrate temp schema: %v", err)
 	}
 

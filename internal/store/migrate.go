@@ -19,7 +19,11 @@ var migrations embed.FS
 //go:embed demo.sql
 var demoSQL string
 
-func Migrate(ctx context.Context, db *sql.DB) error {
+// MigrationHook runs domain initialization inside the migration transaction
+// while holding the migration advisory lock and after schema scripts apply.
+type MigrationHook func(ctx context.Context, tx *sql.Tx) error
+
+func Migrate(ctx context.Context, db *sql.DB, hooks ...MigrationHook) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -63,8 +67,13 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	if err := seedBuiltinHolidayCalendars(ctx, tx); err != nil {
-		return err
+	for _, hook := range hooks {
+		if hook == nil {
+			continue
+		}
+		if err := hook(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

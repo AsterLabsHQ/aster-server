@@ -95,7 +95,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 	if err := truncateBenchTables(ctx, db); err != nil {
 		return prototypeProjectConfig{}, err
 	}
-	repo := store.New(db)
+	repo := newBenchStore(db)
 	created, err := repo.CreateTenant(ctx, store.CreateTenantInput{
 		Slug:       "bench-proto-tmp",
 		Name:       "Bench Prototype",

@@ -99,7 +99,7 @@ func (s *Store) PreviewCrossProjectPlanSchedule(ctx context.Context, actor Princ
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
 	}
-	snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, input.Plans, false)
+	snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, input.Plans, false)
 	if err != nil {
 		return CrossProjectPlanSchedulePreview{}, err
 	}
@@ -152,7 +152,7 @@ func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Princip
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
-	snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, request.Plans, true)
+	snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, request.Plans, true)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
@@ -180,7 +180,7 @@ func (s *Store) ApplyCrossProjectPlanSchedule(ctx context.Context, actor Princip
 		return CrossProjectPlanScheduleApplyResult{}, err
 	}
 	if result.ChangedCount > 0 {
-		postApply, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, request.Plans, true)
+		postApply, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, request.Plans, true)
 		if err != nil {
 			return CrossProjectPlanScheduleApplyResult{}, err
 		}

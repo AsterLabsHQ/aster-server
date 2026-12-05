@@ -9,6 +9,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	contract "ones.local/backend/api"
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/platform/errs"
 	"ones.local/backend/internal/store"
@@ -61,10 +62,6 @@ type Store interface {
 	TenantWorkCalendar(context.Context, store.Principal) (store.TenantWorkCalendar, error)
 	UpdateTenantWorkCalendar(context.Context, store.Principal, store.TenantWorkCalendar) (store.TenantWorkCalendar, error)
 	PreviewTenantWorkCalendar(context.Context, store.Principal, store.WorkCalendarPreviewInput) (store.WorkCalendarPreview, error)
-	ListHolidayCalendars(context.Context, store.Principal) ([]store.HolidayCalendarSummary, error)
-	HolidayCalendar(context.Context, store.Principal, string, int) (store.HolidayCalendar, error)
-	ReplaceHolidayCalendar(context.Context, store.Principal, string, int, store.ReplaceHolidayCalendarInput) (store.HolidayCalendar, error)
-	DeleteHolidayCalendar(context.Context, store.Principal, string, int) error
 	PlanningTeams(context.Context, store.Principal, string) ([]store.PlanningTeamSummary, error)
 	PlanningTeam(context.Context, store.Principal, string) (store.PlanningTeam, error)
 	CreatePlanningTeam(context.Context, store.Principal, store.CreatePlanningTeamInput) (store.PlanningTeam, error)
@@ -422,14 +419,18 @@ type Config struct {
 	WebhookSigningKey []byte
 	// MemberOIDC is nil when people sign in with local logins only.
 	MemberOIDC MemberOIDC
+	// HolidayCalendars serves the regional holiday calendar routes owned by
+	// the planning bounded context.
+	HolidayCalendars planningapi.HolidayCalendarStore
 }
 
 type service struct {
-	storage       Store
-	secureCookies bool
-	memberOIDC    MemberOIDC
-	webhookKey    []byte
-	webhookClient *webhook.Client
+	storage          Store
+	holidayCalendars planningapi.HolidayCalendarStore
+	secureCookies    bool
+	memberOIDC       MemberOIDC
+	webhookKey       []byte
+	webhookClient    *webhook.Client
 }
 
 // Register attaches the HTTP contract to a Kratos server.
@@ -438,11 +439,12 @@ func Register(server *kratoshttp.Server, storage Store, cfg Config) error {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
 	svc := service{
-		storage:       storage,
-		secureCookies: !cfg.PlainHTTP,
-		memberOIDC:    cfg.MemberOIDC,
-		webhookKey:    slices.Clone(cfg.WebhookSigningKey),
-		webhookClient: webhook.NewClient(),
+		storage:          storage,
+		holidayCalendars: cfg.HolidayCalendars,
+		secureCookies:    !cfg.PlainHTTP,
+		memberOIDC:       cfg.MemberOIDC,
+		webhookKey:       slices.Clone(cfg.WebhookSigningKey),
+		webhookClient:    webhook.NewClient(),
 	}
 
 	root := server.Route("/", captureAccessLogRoute)

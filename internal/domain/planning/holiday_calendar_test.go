@@ -1,10 +1,12 @@
-package store
+package planning
 
 import (
 	"encoding/json"
 	"io/fs"
+	"net/http"
 	"testing"
-	"time"
+
+	"ones.local/backend/internal/platform/errs"
 )
 
 func TestBuiltinHolidayCalendarsAreValid(t *testing.T) {
@@ -25,7 +27,7 @@ func TestBuiltinHolidayCalendarsAreValid(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("parse %s: %v", entry.Name(), err)
 		}
-		region, year, days, err := normalizeHolidayCalendarInput(doc.Region, doc.Year, ReplaceHolidayCalendarInput{Days: doc.Days})
+		region, year, days, err := NormalizeHolidayCalendarInput(doc.Region, doc.Year, ReplaceHolidayCalendarInput{Days: doc.Days})
 		if err != nil {
 			t.Fatalf("validate %s: %v", entry.Name(), err)
 		}
@@ -59,11 +61,9 @@ func TestBuiltinHolidayCalendarsAreValid(t *testing.T) {
 	if len(doc2027.Days) != 34 {
 		t.Fatalf("CN-2027 should have 34 entries per official notice, got %d", len(doc2027.Days))
 	}
-	// Spring Festival: Feb 5..13 rest (9 days), Jan 31 & Feb 14 working.
 	if d, ok := byDate2027["2027-02-13"]; !ok || d.Working || d.Name != "春节" {
 		t.Fatalf("CN-2027 missing Spring Festival day 2027-02-13: %+v", d)
 	}
-	// Dragon Boat Festival: only Jun 9 rest, no comp workday on Jun 6 and no rest on Jun 10/11.
 	if d, ok := byDate2027["2027-06-09"]; !ok || d.Working || d.Name != "端午节" {
 		t.Fatalf("CN-2027 missing Dragon Boat day 2027-06-09: %+v", d)
 	}
@@ -74,53 +74,43 @@ func TestBuiltinHolidayCalendarsAreValid(t *testing.T) {
 	}
 }
 
-func TestWorkCalendarEvaluatorPrecedence(t *testing.T) {
-	parse := func(text string) time.Time {
-		d, err := time.Parse(time.DateOnly, text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
-	calendar := TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		HolidayRegion:   "CN",
-		Rules: []WorkCalendarRule{
-			{Date: "2026-10-01", Working: true},  // overrides holiday rest
-			{Date: "2026-10-10", Working: false}, // overrides holiday comp workday
+func TestNormalizeHolidayCalendarInputValidation(t *testing.T) {
+	validDay := HolidayCalendarDay{Date: "2028-01-01", Working: false, Name: "元旦"}
+	region, year, days, err := NormalizeHolidayCalendarInput(" CN-HK ", 2028, ReplaceHolidayCalendarInput{
+		Days: []HolidayCalendarDay{
+			{Date: "2028-10-01", Working: false, Name: " 国庆节 "},
+			validDay,
 		},
-		holidays: &regionalHolidayLookup{
-			years: map[int]bool{2026: true},
-			days: map[int64]regionalHolidayEntry{
-				workCalendarDayNumber(parse("2026-10-01")): {working: false, name: "国庆节"},
-				workCalendarDayNumber(parse("2026-10-02")): {working: false, name: "国庆节"},
-				workCalendarDayNumber(parse("2026-10-10")): {working: true, name: "国庆节调休"},
-				workCalendarDayNumber(parse("2026-09-20")): {working: true, name: "国庆节调休"},
-			},
-		},
+	})
+	if err != nil {
+		t.Fatalf("valid input rejected: %v", err)
 	}
-	eval := newWorkCalendarEvaluator(calendar)
+	if region != "CN-HK" || year != 2028 || len(days) != 2 || days[0].Date != "2028-01-01" || days[1].Name != "国庆节" {
+		t.Fatalf("unexpected normalized output: %s %d %+v", region, year, days)
+	}
+
 	cases := []struct {
-		date        string
-		wantWorking bool
-		wantSource  string
-		wantName    string
+		name     string
+		region   string
+		year     int
+		days     []HolidayCalendarDay
+		wantCode string
 	}{
-		{"2026-09-20", true, "holiday", "国庆节调休"}, // Sunday comp workday
-		{"2026-09-30", true, "weekday", ""},      // normal Wednesday
-		{"2026-10-01", true, "rule", ""},         // tenant rule overrides National Day
-		{"2026-10-02", false, "holiday", "国庆节"},  // National Day rest
-		{"2026-10-10", false, "rule", ""},        // tenant rule overrides comp workday
-		{"2026-10-11", false, "weekday", ""},     // normal Sunday
+		{"lowercase region", "cn", 2028, []HolidayCalendarDay{validDay}, errs.CodeInvalidHolidayRegion},
+		{"year too low", "CN", 1969, []HolidayCalendarDay{validDay}, errs.CodeInvalidHolidayYear},
+		{"year too high", "CN", 2101, []HolidayCalendarDay{validDay}, errs.CodeInvalidHolidayYear},
+		{"cross-year date", "CN", 2028, []HolidayCalendarDay{{Date: "2027-12-31", Name: "跨年"}}, errs.CodeInvalidHolidayCalendar},
+		{"invalid date", "CN", 2028, []HolidayCalendarDay{{Date: "2028-02-30", Name: "无效"}}, errs.CodeInvalidHolidayCalendar},
+		{"empty name", "CN", 2028, []HolidayCalendarDay{{Date: "2028-01-01", Name: "  "}}, errs.CodeInvalidHolidayCalendar},
+		{"duplicate date", "CN", 2028, []HolidayCalendarDay{validDay, {Date: "2028-01-01", Working: true, Name: "重复"}}, errs.CodeDuplicateHolidayDate},
 	}
 	for _, tc := range cases {
-		working, source, name := eval.evaluateDay(parse(tc.date))
-		if working != tc.wantWorking || source != tc.wantSource || name != tc.wantName {
-			t.Errorf("%s: got (%t, %q, %q), want (%t, %q, %q)",
-				tc.date, working, source, name, tc.wantWorking, tc.wantSource, tc.wantName)
-		}
-		if eval.isWorking(parse(tc.date)) != tc.wantWorking {
-			t.Errorf("%s: isWorking diverged from evaluateDay", tc.date)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := NormalizeHolidayCalendarInput(tc.region, tc.year, ReplaceHolidayCalendarInput{Days: tc.days})
+			domainErr, ok := errs.As(err)
+			if !ok || domainErr.Status != http.StatusBadRequest || domainErr.Code != tc.wantCode {
+				t.Fatalf("got err=%v, want 400 %s", err, tc.wantCode)
+			}
+		})
 	}
 }

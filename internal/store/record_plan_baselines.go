@@ -154,7 +154,7 @@ func canEditRecordPlanBaseline(ctx context.Context, access recordAccess, root Re
 	return allowed, err
 }
 
-func captureRecordPlanBaselineRows(ctx context.Context, tx *sql.Tx, tenantID, projectID string, root Record) ([]storedPlanBaselineRow, error) {
+func captureRecordPlanBaselineRows(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, tenantID, projectID string, root Record) ([]storedPlanBaselineRow, error) {
 	// Capture the complete active plan tree regardless of the creator's partial visibility.
 	// Titles are NOT stored; reads filter and resolve titles under the reader's live permissions.
 	fullAccess := recordAccess{
@@ -182,7 +182,7 @@ func captureRecordPlanBaselineRows(ctx context.Context, tx *sql.Tx, tenantID, pr
 	if err := projectPlanActivityDependencies(ctx, fullAccess, root.ID, rows); err != nil {
 		return nil, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, tenantID)
+	calendar, err := loadTenantWorkCalendarWithHolidays(ctx, tx, holidays, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func captureRecordPlanBaselineRows(ctx context.Context, tx *sql.Tx, tenantID, pr
 	return stored, nil
 }
 
-func createRecordPlanBaselineInTx(ctx context.Context, access recordAccess, configRevision int64, root Record, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
+func createRecordPlanBaselineInTx(ctx context.Context, access recordAccess, holidays RegionalHolidayReader, configRevision int64, root Record, input CreateRecordPlanBaselineInput) (RecordPlanBaselineSummary, error) {
 	if access.actor.IsApplication() {
 		return RecordPlanBaselineSummary{}, applicationOperationForbidden()
 	}
@@ -272,7 +272,7 @@ func createRecordPlanBaselineInTx(ctx context.Context, access recordAccess, conf
 		return RecordPlanBaselineSummary{}, conflict("plan_baseline_limit", "每个工作项最多保存 10 个计划基线")
 	}
 
-	rows, err := captureRecordPlanBaselineRows(ctx, access.tx, access.actor.TenantID, access.projectID, root)
+	rows, err := captureRecordPlanBaselineRows(ctx, access.tx, holidays, access.actor.TenantID, access.projectID, root)
 	if err != nil {
 		return RecordPlanBaselineSummary{}, err
 	}
@@ -619,7 +619,7 @@ func (s *Store) CreateRecordPlanBaseline(ctx context.Context, actor Principal, p
 	if err != nil {
 		return RecordPlanBaselineSummary{}, err
 	}
-	summary, err := createRecordPlanBaselineInTx(ctx, access, configRevision, root, input)
+	summary, err := createRecordPlanBaselineInTx(ctx, access, s.regionalHolidays, configRevision, root, input)
 	if err != nil {
 		return RecordPlanBaselineSummary{}, err
 	}

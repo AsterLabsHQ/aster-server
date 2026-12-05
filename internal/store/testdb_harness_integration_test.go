@@ -83,7 +83,7 @@ func newE4TemplateManager(runID string, maxClones int) *e4TemplateManager {
 	return &e4TemplateManager{
 		runID:     runID,
 		maxClones: maxClones,
-		migrateFn: store.Migrate,
+		migrateFn: func(ctx context.Context, db *sql.DB) error { return store.Migrate(ctx, db) },
 		seedFn:    store.SeedDemo,
 	}
 }
@@ -483,7 +483,10 @@ func openProjectModelTestDBHarness(t *testing.T, ctx context.Context, tracer pgx
 		must(t, err)
 		return db
 	}
-	db, _, err := openProjectModelTestDBSchemaCore(t, ctx, baseCfg, mode == testDBModeSchemaOnce, tracer, store.Migrate, store.SeedDemo)
+	migrateFn := func(ctx context.Context, db *sql.DB) error {
+		return store.Migrate(ctx, db)
+	}
+	db, _, err := openProjectModelTestDBSchemaCore(t, ctx, baseCfg, mode == testDBModeSchemaOnce, tracer, migrateFn, store.SeedDemo)
 	must(t, err)
 	return db
 }

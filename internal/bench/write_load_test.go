@@ -14,7 +14,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"ones.local/backend/internal/store"
 )
 
 func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
@@ -64,7 +63,7 @@ func TestRunWriteBenchEndToEndOnPostgres(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(16)
 
-	if err := store.Migrate(ctx, db); err != nil {
+	if err := migrateBenchDB(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := seedDatabase(ctx, db, SeedOptions{Scale: tinyTestScale, Seed: 11, Reset: false, Verify: true}); err != nil {

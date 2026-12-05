@@ -88,7 +88,7 @@ func LoadManifest(ctx context.Context, db *sql.DB) (Manifest, error) {
 	m.Admin = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[0]}
 	m.RestrictedMember = store.Principal{TenantID: m.TenantID, MemberID: m.MemberIDs[1]}
 
-	m.App, err = store.New(db).ResolveApplicationToken(ctx, BenchAppAccessToken)
+	m.App, err = newBenchStore(db).ResolveApplicationToken(ctx, BenchAppAccessToken)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("resolve bench application token: %w", err)
 	}

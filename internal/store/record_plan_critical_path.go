@@ -543,11 +543,12 @@ func extractCriticalPathCycleRowIDs[T any](
 func attachRecordPlanCriticalPath(
 	ctx context.Context,
 	access recordAccess,
+	holidays RegionalHolidayReader,
 	root Record,
 	truncated bool,
 	rows []RecordPlanRow,
 ) (*RecordPlanCriticalPath, error) {
-	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+	calendar, err := loadTenantWorkCalendarWithHolidays(ctx, access.tx, holidays, access.actor.TenantID)
 	if err != nil {
 		return nil, err
 	}

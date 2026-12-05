@@ -78,7 +78,7 @@ func (s *Store) MyWorkTime(ctx context.Context, actor Principal, input WorkTimeE
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return MyWorkTimeOverview{}, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return MyWorkTimeOverview{}, err
 	}

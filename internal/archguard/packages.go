@@ -76,6 +76,7 @@ var sameLayerEdges = map[packagePair]string{
 	{"cmd/ones", "internal/api"}:                  "process composition registers the HTTP adapter",
 	{"cmd/ones", "internal/bench"}:                "process composition exposes benchmark commands",
 	{"internal/bench", "internal/api"}:            "benchmark composition exercises the HTTP adapter",
+	{"internal/api", "internal/api/planning"}:     "HTTP composition root mounts the planning adapter",
 }
 
 var buildToolEdges = map[packagePair]string{

@@ -118,7 +118,7 @@ func copyArchitectureFixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath} {
+	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeWritePathsPath} {
 		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(file)))
 		if err != nil {
 			t.Fatal(err)
@@ -242,4 +242,78 @@ func TestSQLRegistryDetectsChangedEffectsWithoutCountChanges(t *testing.T) {
 		!strings.Contains(err.Error(), "active foreign key "+foreignKeyIdentity(active.ForeignKeys[0])) {
 		t.Fatalf("wanted routine and foreign-key drift errors, got %v", err)
 	}
+}
+
+func TestActiveWritePathRegisterEnforcesOwnershipAndDetectsDrift(t *testing.T) {
+	t.Run("rejects cross-owner target package in active register", func(t *testing.T) {
+		root := copyArchitectureFixture(t)
+		writePackageFixture(t, root, activeWritePathsPath, `version: 1
+baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
+migrations:
+  - kind: maintenance
+    entry: migrate
+    owner: planning
+    operation: insert
+    tables:
+      - platform_holiday_calendars
+    from_function: seedBuiltinHolidayCalendars
+    from_source: internal/store/platform_holiday_calendar.go
+    to_function: SeedBuiltinHolidayCalendars
+    to_source: internal/domain/workitem/holiday_calendar.go
+`)
+		err := CheckArchitecture(t.Context(), root)
+		if err == nil || !strings.Contains(err.Error(), `must reside under internal/domain/planning/ for owner "planning"`) {
+			t.Fatalf("wanted cross-owner migration rejection, got %v", err)
+		}
+	})
+
+	t.Run("rejects undocumented drift when maintenance write path is removed", func(t *testing.T) {
+		root := copyArchitectureFixture(t)
+		const target = "internal/domain/planning/holiday_calendar.go"
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(target)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutated := strings.Replace(string(raw), "INSERT INTO platform_holiday_calendars (region, year, revision)", "SELECT 1 --", 1)
+		if mutated == string(raw) {
+			t.Fatal("expected SeedBuiltinHolidayCalendars insert statement in fixture")
+		}
+		writePackageFixture(t, root, target, mutated)
+		err = CheckArchitecture(t.Context(), root)
+		if err == nil || !strings.Contains(err.Error(), "maintenance or dynamic Go SQL write paths differ from the register") {
+			t.Fatalf("wanted write-path drift error, got %v", err)
+		}
+	})
+
+	t.Run("rejects SQL execution inside SQLForbidden planning HTTP adapter", func(t *testing.T) {
+		root := t.TempDir()
+		for _, file := range []string{"go.mod", "go.sum"} {
+			data, err := os.ReadFile(filepath.Join("..", "..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePackageFixture(t, root, file, string(data))
+		}
+		writePackageFixture(t, root, "internal/api/planning/sql_probe.go", `package planning
+
+import (
+	"context"
+	"database/sql"
+)
+
+func illegalRead(ctx context.Context, db *sql.DB) *sql.Row {
+	return db.QueryRowContext(ctx, "SELECT 1")
+}
+`)
+		frozen, err := readSQLRegistry(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = checkPackageWrites(t.Context(), root, []ManagedPackage{{
+			ImportPath: "ones.local/backend/internal/api/planning", SQLMode: SQLForbidden,
+		}}, indexSQLRegistry(frozen))
+		if err == nil || !strings.Contains(err.Error(), "cannot execute SQL directly") {
+			t.Fatalf("wanted SQLForbidden rejection for internal/api/planning, got %v", err)
+		}
+	})
 }

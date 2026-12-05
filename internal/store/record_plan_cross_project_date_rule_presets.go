@@ -66,7 +66,7 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 	if flow == nil || flow.NodeFlow == nil || len(flow.NodeFlow.CrossProjectDateRulePresets) == 0 {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, conflict("cross_project_date_rule_presets_unavailable", "当前工作项的固定流程没有跨项目日期规则预设")
 	}
-	result, err := applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, flow.NodeFlow, input.Bindings, plans, revisions, &input.Revision, false)
+	result, err := s.applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, flow.NodeFlow, input.Bindings, plans, revisions, &input.Revision, false)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, err
 	}
@@ -76,7 +76,7 @@ func (s *Store) ApplyRecordPlanCrossProjectDateRulePresets(ctx context.Context, 
 	return result, nil
 }
 
-func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access recordAccess, root Record, flow *ProjectNodeFlow,
+func (s *Store) applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access recordAccess, root Record, flow *ProjectNodeFlow,
 	bindings []RecordPlanCrossProjectDateRulePresetBinding, plans []CrossProjectPlanReference, revisions map[string]int64,
 	expected *WorkItemRevision, requireLockedRuleProjects bool,
 ) (RecordPlanCrossProjectDateRulePresetsResult, error) {
@@ -112,7 +112,7 @@ func applyCrossProjectDateRulePresetsInTransaction(ctx context.Context, access r
 	}
 	// Check the complete graph only after staging all rules so conflicts between
 	// different bindings roll back the whole operation.
-	snapshot, err := loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, revisions, plans, true, requireLockedRuleProjects)
+	snapshot, err := s.loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, revisions, plans, true, requireLockedRuleProjects)
 	if err != nil {
 		return RecordPlanCrossProjectDateRulePresetsResult{}, maskCrossProjectPlanDateRuleMissing(err)
 	}

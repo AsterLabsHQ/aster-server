@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/kafkaevents"
 	platformconfig "ones.local/backend/internal/platform/config"
 	platformdb "ones.local/backend/internal/platform/db"
@@ -141,18 +142,18 @@ func run(args []string) (runErr error) {
 	case "migrate":
 		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
 		defer cancelMigration()
-		return store.Migrate(migrationContext, db)
+		return store.Migrate(migrationContext, db, planning.SeedBuiltinHolidayCalendars)
 	case "seed-demo":
 		return store.SeedDemo(ctx, db)
 	case "search-reindex":
-		indexed, err := store.New(db).ReindexSearch(processContext, reindexProject)
+		indexed, err := newStore(db).ReindexSearch(processContext, reindexProject)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stdout, "search reindex: projects=%d records=%d catalog=%d\n", indexed.Projects, indexed.Records, indexed.Catalog)
 		return nil
 	case "create-tenant":
-		created, err := store.New(db).CreateTenant(ctx, store.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
+		created, err := newStore(db).CreateTenant(ctx, store.CreateTenantInput{Slug: args[1], Name: args[2], AdminLogin: args[3], AdminName: args[4]})
 		if err != nil {
 			return err
 		}
@@ -160,34 +161,34 @@ func run(args []string) (runErr error) {
 		printPasswordSetup(os.Stdout, created.Setup)
 		return nil
 	case "issue-password-setup":
-		setup, err := store.New(db).OperatorPasswordSetup(ctx, args[1], args[2])
+		setup, err := newStore(db).OperatorPasswordSetup(ctx, args[1], args[2])
 		if err != nil {
 			return err
 		}
 		printPasswordSetup(os.Stdout, setup)
 		return nil
 	case "grant-tenant-admin":
-		return store.New(db).GrantTenantAdmin(ctx, args[1], args[2])
+		return newStore(db).GrantTenantAdmin(ctx, args[1], args[2])
 	case "grant-platform-admin":
-		return store.New(db).GrantPlatformAdmin(ctx, args[1], args[2])
+		return newStore(db).GrantPlatformAdmin(ctx, args[1], args[2])
 	case "import-holidays":
-		return importHolidayCalendarFile(ctx, store.New(db), args[1], args[2], args[3])
+		return importHolidayCalendarFile(ctx, planning.NewHolidayCalendarService(platformdb.NewTxManager(db)), args[1], args[2], args[3])
 	case "bind-member-oidc":
-		return store.New(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
+		return newStore(db).BindMemberOIDC(ctx, args[1], args[2], args[3], args[4])
 	case "deliver-events":
 		return deliverEvents(db, cfg)
 	case "relay-events":
-		return runEventRelay(processContext, store.New(db), eventConfig)
+		return runEventRelay(processContext, newStore(db), eventConfig)
 	case "project-events":
-		return runEventProjection(processContext, store.New(db), eventConfig)
+		return runEventProjection(processContext, newStore(db), eventConfig)
 	case "rebuild-event-projection":
-		return rebuildEventProjection(processContext, store.New(db), os.Stdout)
+		return rebuildEventProjection(processContext, newStore(db), os.Stdout)
 	case "inspect-event-pipeline":
-		return inspectEventPipeline(ctx, store.New(db), eventConfig, os.Stdout)
+		return inspectEventPipeline(ctx, newStore(db), eventConfig, os.Stdout)
 	case "run-automation":
-		return runAutomation(store.New(db), cfg.Worker)
+		return runAutomation(newStore(db), cfg.Worker)
 	case "run-workflow-jobs":
-		stopWorkers := startWorkflowJobs(processContext, store.New(db))
+		stopWorkers := startWorkflowJobs(processContext, newStore(db))
 		<-processContext.Done()
 		stopWorkers()
 		return nil
@@ -203,7 +204,36 @@ func printPasswordSetup(output io.Writer, setup store.PasswordSetup) {
 		setup.Login, setup.Token, setup.ExpiresAt.Format(time.RFC3339))
 }
 
-func importHolidayCalendarFile(ctx context.Context, repo *store.Store, region, yearText, path string) error {
+func newStore(db *sql.DB, opts ...store.StoreOption) *store.Store {
+	all := make([]store.StoreOption, 0, len(opts)+1)
+	all = append(all, store.WithRegionalHolidays(planningRegionalHolidayReader))
+	all = append(all, opts...)
+	return store.New(db, all...)
+}
+
+func planningRegionalHolidayReader(ctx context.Context, tx *sql.Tx, region string) (*store.RegionalHolidayLookup, error) {
+	lookup, err := planning.LoadRegionalHolidayLookupTx(ctx, tx, region)
+	if err != nil || lookup == nil {
+		return nil, err
+	}
+	dst := &store.RegionalHolidayLookup{
+		Years: make(map[int]bool, len(lookup.Years)),
+		Days:  make(map[int64]store.RegionalHolidayEntry, len(lookup.Days)),
+	}
+	for year, ok := range lookup.Years {
+		dst.Years[year] = ok
+	}
+	for dayNum, entry := range lookup.Days {
+		dst.Days[dayNum] = store.RegionalHolidayEntry{Working: entry.Working, Name: entry.Name}
+	}
+	return dst, nil
+}
+
+type holidayCalendarImporter interface {
+	OperatorImportHolidayCalendar(ctx context.Context, region string, year int, input planning.ReplaceHolidayCalendarInput) (planning.HolidayCalendar, error)
+}
+
+func importHolidayCalendarFile(ctx context.Context, importer holidayCalendarImporter, region, yearText, path string) error {
 	year, err := strconv.Atoi(yearText)
 	if err != nil {
 		return operatorInputError("YEAR must be an integer")
@@ -213,9 +243,9 @@ func importHolidayCalendarFile(ctx context.Context, repo *store.Store, region, y
 		return fmt.Errorf("read holiday file: %w", err)
 	}
 	var payload struct {
-		Region string                     `json:"region"`
-		Year   int                        `json:"year"`
-		Days   []store.HolidayCalendarDay `json:"days"`
+		Region string                        `json:"region"`
+		Year   int                           `json:"year"`
+		Days   []planning.HolidayCalendarDay `json:"days"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return operatorInputError("invalid holiday JSON file")
@@ -226,7 +256,7 @@ func importHolidayCalendarFile(ctx context.Context, repo *store.Store, region, y
 	if payload.Year != 0 && payload.Year != year {
 		return operatorInputError("holiday file year does not match command argument")
 	}
-	saved, err := repo.OperatorImportHolidayCalendar(ctx, region, year, store.ReplaceHolidayCalendarInput{Days: payload.Days})
+	saved, err := importer.OperatorImportHolidayCalendar(ctx, region, year, planning.ReplaceHolidayCalendarInput{Days: payload.Days})
 	if err != nil {
 		return err
 	}
@@ -253,11 +283,17 @@ func serve(db *sql.DB, cfg platformconfig.Config) error {
 	if err != nil {
 		return err
 	}
-	apiConfig := api.Config{PlainHTTP: cfg.HTTP.PlainHTTP, WebhookSigningKey: webhookSigningKey, MemberOIDC: memberLogin}
+	holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
+	apiConfig := api.Config{
+		PlainHTTP:         cfg.HTTP.PlainHTTP,
+		WebhookSigningKey: webhookSigningKey,
+		MemberOIDC:        memberLogin,
+		HolidayCalendars:  holidays,
+	}
 
 	server := kratoshttp.NewServer(kratoshttp.Address(cfg.HTTP.Addr), kratoshttp.Timeout(cfg.HTTP.Timeout),
 		kratoshttp.Filter(api.AccessLogFilter(slog.Default().With("component", "api"))))
-	repo := store.New(db, channelOption)
+	repo := newStore(db, channelOption)
 	if err := api.Register(server, repo, apiConfig); err != nil {
 		return processFailure{operation: "register_api", cause: err}
 	}

@@ -81,7 +81,7 @@ func (s *Store) UpdateCrossProjectPlanDateRule(ctx context.Context, actor Princi
 	if addsRule {
 		// An exact offset change preserves the graph. Only a new rule needs
 		// the complete scope and the cycle check after insertion.
-		snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
+		snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
 		if err != nil {
 			return RecordPlanActivityDependencyResult{}, maskCrossProjectPlanDateRuleMissing(err)
 		}

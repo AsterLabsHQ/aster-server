@@ -16,22 +16,22 @@ type metricSnapshotChart struct {
 	sourceError error
 }
 
-func resolveMetricSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
+func resolveMetricSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
 	switch ref.Kind {
 	case metricChartPanoramaViewOwner:
-		return panoramaSnapshotChart(ctx, tx, actor, ref, write)
+		return panoramaSnapshotChart(ctx, tx, holidays, actor, ref, write)
 	case metricChartProjectViewOwner:
-		return projectViewSnapshotChart(ctx, tx, actor, ref, write)
+		return projectViewSnapshotChart(ctx, tx, holidays, actor, ref, write)
 	case metricChartBoardOwner:
-		return boardSnapshotChart(ctx, tx, actor, ref, write)
+		return boardSnapshotChart(ctx, tx, holidays, actor, ref, write)
 	case metricChartDetailOwner:
-		return detailSnapshotChart(ctx, tx, actor, ref, write)
+		return detailSnapshotChart(ctx, tx, holidays, actor, ref, write)
 	default:
 		return metricSnapshotChart{}, invalid("invalid_metric_chart_ref", "请选择有效的图表归属")
 	}
 }
 
-func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
+func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
 	var view PanoramaView
 	var err error
 	if write {
@@ -50,7 +50,7 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
-	plan, prepareErr := preparePanoramaMetrics(ctx, tx, actor, view, *chart.Query, true)
+	plan, prepareErr := preparePanoramaMetrics(ctx, tx, holidays, actor, view, *chart.Query, true)
 	if prepareErr == nil && !panoramaPublicationPlanComplete(view.Sources, plan.sources) {
 		prepareErr = metricBoardSourceUnavailable()
 	}
@@ -59,7 +59,7 @@ func panoramaSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref
 		panoramaMetricChartQueryError(prepareErr))
 }
 
-func projectViewSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
+func projectViewSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
 	view, err := findProjectViewMetricOwner(ctx, tx, actor, ref.ProjectID, ref.ViewID, write)
 	if err != nil {
 		return metricSnapshotChart{}, err
@@ -68,12 +68,12 @@ func projectViewSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, 
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
-	plan, prepareErr := prepareProjectViewMetricPlan(ctx, tx, actor, ref.ProjectID, view, *chart.Query, false)
+	plan, prepareErr := prepareProjectViewMetricPlan(ctx, tx, holidays, actor, ref.ProjectID, view, *chart.Query, false)
 	return newMetricSnapshotChart(actor, metricSnapshotScope{Ref: ref, ProjectID: ref.ProjectID}, chart, plan,
 		[]string{ref.ProjectID}, view.TypeID, view.Revision, projectViewMetricChartQueryError(prepareErr))
 }
 
-func boardSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
+func boardSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
 	board, err := findMetricBoard(ctx, tx, actor, ref.BoardID, write)
 	if err != nil {
 		return metricSnapshotChart{}, err
@@ -84,7 +84,7 @@ func boardSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref Me
 	}
 	scope := metricSnapshotScope{Ref: ref, ProjectID: board.ProjectID, SpaceID: board.SpaceID}
 	source := chart.board.Source
-	plan, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, holidays, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
 	err = metricBoardChartQueryError(err)
 	if err != nil {
 		return newMetricSnapshotChart(actor, scope, chart, plan, nil, nil, nil, err)
@@ -116,13 +116,13 @@ func snapshotBoardSources(ctx context.Context, tx *sql.Tx, actor Principal, sour
 	}
 }
 
-func detailSnapshotChart(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
+func detailSnapshotChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef, write bool) (metricSnapshotChart, error) {
 	if write {
 		if _, _, err := manageProjectConfiguration(ctx, tx, actor, ref.ProjectID, true); err != nil {
 			return metricSnapshotChart{}, err
 		}
 	}
-	detail, err := loadRecordDetailMetricContext(ctx, tx, actor, ref.ProjectID, ref.RecordID)
+	detail, err := loadRecordDetailMetricContext(ctx, tx, holidays, actor, ref.ProjectID, ref.RecordID)
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}

@@ -38,7 +38,7 @@ func (s *Store) refreshMetricChartSnapshot(ctx context.Context, actor Principal,
 		return MetricChartSnapshot{}, err
 	}
 	defer tx.Rollback()
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, input.Chart, true)
+	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, input.Chart, true)
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}
@@ -87,7 +87,7 @@ func (s *Store) MetricChartSnapshotHistory(ctx context.Context, actor Principal,
 		return nil, err
 	}
 	defer tx.Rollback()
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, ref, false)
+	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, ref, false)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (s *Store) MetricChartSnapshot(ctx context.Context, actor Principal, snapsh
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, snapshot.Scope.Ref, false)
+	chart, err := resolveMetricSnapshotChart(ctx, tx, s.regionalHolidays, actor, snapshot.Scope.Ref, false)
 	if err != nil {
 		var domain *Error
 		if errors.As(err, &domain) && (domain.Status == 403 || domain.Status == 404) {
@@ -143,7 +143,7 @@ func (s *Store) MetricChartSnapshot(ctx context.Context, actor Principal, snapsh
 }
 
 func queryLatestMetricSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (MetricChartSnapshot, error) {
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, ref, false)
+	chart, err := resolveMetricSnapshotChart(ctx, tx, nil, actor, ref, false)
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}

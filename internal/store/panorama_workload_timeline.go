@@ -67,7 +67,7 @@ func (s *Store) QueryPanoramaWorkloadTimeline(ctx context.Context, actor Princip
 		}
 		return PanoramaWorkloadTimelinePage{}, err
 	}
-	page, revision, err := queryPanoramaWorkloadTimeline(ctx, tx, actor, view.ID, sources, requested, input, teams)
+	page, revision, err := s.queryPanoramaWorkloadTimeline(ctx, tx, actor, view.ID, sources, requested, input, teams)
 	if err != nil {
 		return PanoramaWorkloadTimelinePage{}, err
 	}
@@ -91,7 +91,7 @@ func validatePanoramaWorkloadQuerySources(filters []PanoramaWorkloadTimelineNode
 	return invalid("invalid_panorama_workload_node_filters", "节点筛选须使用本次查询中可访问的来源")
 }
 
-func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, actor Principal, scopeID string, sources []panoramaQuerySource,
+func (s *Store) queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, actor Principal, scopeID string, sources []panoramaQuerySource,
 	requested, input PanoramaWorkloadTimelineInput, teams panoramaWorkloadTeamScope,
 ) (WorkloadTimelinePage, PanoramaReadRevision, error) {
 	scope, revision, err := panoramaWorkloadTimelineFingerprints(actor, scopeID, sources, requested, input)
@@ -101,7 +101,7 @@ func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, actor Princi
 	if _, err := decodePanoramaWorkloadTimelineCursor(input.Cursor, scope); err != nil {
 		return WorkloadTimelinePage{}, "", err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return WorkloadTimelinePage{}, "", err
 	}

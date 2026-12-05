@@ -82,7 +82,7 @@ func (s *Store) UndoCrossProjectPlanSchedule(ctx context.Context, actor Principa
 		return *replay, tx.Commit()
 	}
 
-	snapshot, err := loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
+	snapshot, err := s.loadCrossProjectPlanScheduleSnapshot(ctx, tx, actor, revisions, plans, true)
 	if err != nil {
 		return CrossProjectPlanScheduleApplyResult{}, crossProjectPlanScheduleUndoScopeError(err)
 	}

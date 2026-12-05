@@ -158,12 +158,12 @@ func (snapshot crossProjectPlanScheduleSnapshot) locate(endpoint CrossProjectPla
 	return key, index, found && snapshot.parts[index].ref.RecordID == endpoint.RootRecordID
 }
 
-func loadCrossProjectPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, configRevisions map[string]int64,
+func (s *Store) loadCrossProjectPlanScheduleSnapshot(ctx context.Context, tx *sql.Tx, actor Principal, configRevisions map[string]int64,
 	plans []CrossProjectPlanReference, writing bool) (crossProjectPlanScheduleSnapshot, error) {
-	return loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, configRevisions, plans, writing, false)
+	return s.loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, tx, actor, configRevisions, plans, writing, false)
 }
 
-func loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx context.Context, tx *sql.Tx, actor Principal,
+func (s *Store) loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx context.Context, tx *sql.Tx, actor Principal,
 	configRevisions map[string]int64, plans []CrossProjectPlanReference, writing, requireLockedRuleProjects bool,
 ) (crossProjectPlanScheduleSnapshot, error) {
 	if err := requirePlanTopology(ctx, tx, actor.TenantID); err != nil {
@@ -172,7 +172,7 @@ func loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx context.Contex
 	snapshot := crossProjectPlanScheduleSnapshot{
 		parts: make([]crossProjectPlanSchedulePart, 0, len(plans)), positions: make(map[string]int),
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return crossProjectPlanScheduleSnapshot{}, err
 	}

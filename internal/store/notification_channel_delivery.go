@@ -324,6 +324,7 @@ func (s *Store) renderNotificationChannelDelivery(ctx context.Context, tx *sql.T
 		if !data.digest.matches(tx, job.tenantID, job.projectID, job.spaceID) {
 			return NotificationContent{}, automationAuthorityUnavailable()
 		}
+		data.digest.holidays = s.regionalHolidays
 		return renderMetricDigest(data.title, data.digest.charts, data.scheduledFor.Time,
 			notificationMetricDigestBaseURL(s.channels.workItemURL), func(ref MetricChartRef) (savedMetricChartData, error) {
 				return data.digest.readChart(ctx, tx, ref)

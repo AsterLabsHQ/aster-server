@@ -115,7 +115,7 @@ func (s *Store) CompareRecordPlanBaselines(ctx context.Context, actor Principal,
 	if err != nil {
 		return RecordPlanBaselineCompareResult{}, err
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return RecordPlanBaselineCompareResult{}, err
 	}
