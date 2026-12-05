@@ -1,0 +1,12 @@
+# Default repository owner
+* @dearyangyu
+
+# Frozen contracts, architecture boundaries, migrations, and security-critical paths
+/api/openapi.yaml @dearyangyu
+/docs/arch/ @dearyangyu
+/internal/store/migrations/ @dearyangyu
+/internal/authz/ @dearyangyu
+/internal/authzsql/ @dearyangyu
+/internal/archguard/ @dearyangyu
+/deploy/postgres/ @dearyangyu
+/.github/ @dearyangyu

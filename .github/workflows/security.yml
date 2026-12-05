@@ -1,0 +1,76 @@
+name: Security & Supply Chain
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'tools.mod'
+      - 'tools.sum'
+      - '**/*.go'
+      - '.github/workflows/security.yml'
+  push:
+    branches: [master]
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret & credential leak scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks secret detection
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  govulncheck:
+    name: Go vulnerability audit (govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.25.0
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: |
+            go.sum
+            tools.sum
+
+      - name: Run govulncheck and publish Step Summary
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          set +e
+          govulncheck ./... > /tmp/govulncheck.txt 2>&1
+          status=$?
+          set -e
+          {
+            echo "## Go Vulnerability Audit (govulncheck v1.1.4)"
+            echo ""
+            echo "Exit code: \`$status\`"
+            echo ""
+            echo '```text'
+            cat /tmp/govulncheck.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/govulncheck.txt
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::govulncheck reported advisories (exit=$status); review Step Summary and schedule dependency/Go patch bump."
+          fi
