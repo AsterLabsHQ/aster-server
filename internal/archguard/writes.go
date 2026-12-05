@@ -185,6 +185,8 @@ func resolveSQLSink(selection *types.Selection) sqlSink {
 			return sqlSink{kind: sqlTextSink, argument: 2}
 		case "ExecPrepared", "ExecBatch", "Frontend", "Hijack":
 			return sqlSink{kind: opaqueSQLSink}
+		case "StartPipeline", "SendPrepare", "SendQueryParams", "SendQueryPrepared", "Conn":
+			return sqlSink{kind: opaqueSQLSink}
 		}
 	default:
 		return resolveSQLInterface(method)

@@ -143,6 +143,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func owned(ctx context.Context, tx *sql.Tx) *sql.Row {
@@ -176,6 +177,19 @@ type executor interface { ExecContext(context.Context, string, ...any) (sql.Resu
 func interfaceWrite(ctx context.Context, tx executor) (sql.Result, error) {
 	return tx.ExecContext(ctx, "UPDATE records SET title='Revised'")
 }
+
+func inspectConnection(ctx context.Context, conn *pgconn.PgConn) {
+	_ = conn.ParameterStatus("server_version")
+	_ = conn.StartPipeline(ctx)
+	_ = conn.Conn()
+	_ = conn.Conn
+}
+
+func queueRequests(pipeline *pgconn.Pipeline) {
+	pipeline.SendPrepare("probe", "SELECT 1", nil)
+	pipeline.SendQueryParams("SELECT 1", nil, nil, nil, nil)
+	pipeline.SendQueryPrepared("probe", nil, nil, nil)
+}
 `)
 	frozen, err := readSQLRegistry(filepath.Join("..", ".."))
 	if err != nil {
@@ -195,15 +209,21 @@ func interfaceWrite(ctx context.Context, tx executor) (sql.Result, error) {
 		"opaque SQL statement",
 		"opaque SQL method value ExecContext",
 		"cannot update records (owner workitem, package owner planning)",
+		"StartPipeline: opaque SQL execution path",
+		"Conn: opaque SQL execution path",
+		"opaque SQL method value Conn",
+		"SendPrepare: opaque SQL execution path",
+		"SendQueryParams: opaque SQL execution path",
+		"SendQueryPrepared: opaque SQL execution path",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("wanted %q, got %v", want, err)
 		}
 	}
-	if count := len(strings.Split(err.Error(), "\n")); count != 7 {
-		// The routine reports both its direct write tables. The authorized
-		// method expression must produce zero diagnostics.
-		t.Fatalf("got %d diagnostics, expected 7: %v", count, err)
+	if count := len(strings.Split(err.Error(), "\n")); count != 13 {
+		// The routine reports both its direct write tables. The authorized method
+		// expression and the connection status check must produce no diagnostics.
+		t.Fatalf("got %d diagnostics, expected 13: %v", count, err)
 	}
 }
 
