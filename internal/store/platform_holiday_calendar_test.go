@@ -106,12 +106,12 @@ func TestWorkCalendarEvaluatorPrecedence(t *testing.T) {
 		wantSource  string
 		wantName    string
 	}{
-		{"2026-09-20", true, "holiday", "国庆节调休"},  // Sunday comp workday
-		{"2026-09-30", true, "weekday", ""},       // normal Wednesday
-		{"2026-10-01", true, "rule", ""},          // tenant rule overrides National Day
-		{"2026-10-02", false, "holiday", "国庆节"},   // National Day rest
-		{"2026-10-10", false, "rule", ""},         // tenant rule overrides comp workday
-		{"2026-10-11", false, "weekday", ""},      // normal Sunday
+		{"2026-09-20", true, "holiday", "国庆节调休"}, // Sunday comp workday
+		{"2026-09-30", true, "weekday", ""},      // normal Wednesday
+		{"2026-10-01", true, "rule", ""},         // tenant rule overrides National Day
+		{"2026-10-02", false, "holiday", "国庆节"},  // National Day rest
+		{"2026-10-10", false, "rule", ""},        // tenant rule overrides comp workday
+		{"2026-10-11", false, "weekday", ""},     // normal Sunday
 	}
 	for _, tc := range cases {
 		working, source, name := eval.evaluateDay(parse(tc.date))

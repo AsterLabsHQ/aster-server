@@ -113,7 +113,7 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 
 	link := store.UpdateCrossProjectPlanDependencyInput{
 		TargetID: "record:" + root.ID, Kind: "finish_to_finish",
-		Revision: planActivityRevisionFixture(t, repo, admin, local.ID, root.ID, "record:"+root.ID),
+		Revision:    planActivityRevisionFixture(t, repo, admin, local.ID, root.ID, "record:"+root.ID),
 		Predecessor: store.CrossProjectPlanEndpoint{ProjectID: hidden.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID},
 	}
 	scheduleLinked := true

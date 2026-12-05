@@ -177,18 +177,18 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 
 	// Seed core entities via pgx.Conn COPY in bounded streaming batches.
 	var (
-		memberIDs            = make([]string, scale.Members)
-		spaceIDs             = make([]string, scale.Spaces)
-		projectIDs           = make([]string, scale.Projects)
-		projectSpaceIdx      = make([]int, scale.Projects)
-		appID                = fmt.Sprintf("app-bench-%d", opts.Seed)
-		instID               = fmt.Sprintf("inst-bench-%d", opts.Seed)
-		planRootRecordID     uuid.UUID
-		detailRecordID       uuid.UUID
-		planTaskIDs          []uuid.UUID
-		project1ReqIDs       []uuid.UUID
-		spaceEventPoolCap    = scale.NotificationsPerMember + 200
-		spaceEventPools      = make([][]notifEventRef, scale.Spaces)
+		memberIDs         = make([]string, scale.Members)
+		spaceIDs          = make([]string, scale.Spaces)
+		projectIDs        = make([]string, scale.Projects)
+		projectSpaceIdx   = make([]int, scale.Projects)
+		appID             = fmt.Sprintf("app-bench-%d", opts.Seed)
+		instID            = fmt.Sprintf("inst-bench-%d", opts.Seed)
+		planRootRecordID  uuid.UUID
+		detailRecordID    uuid.UUID
+		planTaskIDs       []uuid.UUID
+		project1ReqIDs    []uuid.UUID
+		spaceEventPoolCap = scale.NotificationsPerMember + 200
+		spaceEventPools   = make([][]notifEventRef, scale.Spaces)
 	)
 	for i := range spaceEventPools {
 		spaceEventPools[i] = make([]notifEventRef, 0, min(spaceEventPoolCap, 256))
@@ -509,9 +509,9 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 				planClosedAt := planRootTs.Add(2 * time.Hour)
 				planSnap, _ := json.Marshal(store.RecordNodeAttempt{
 					NodeID: "plan", Attempt: 1, State: "completed",
-					Votes: []store.RecordNodeVote{{MemberID: memberIDs[0], ConfirmedAt: planClosedAt}},
+					Votes:                []store.RecordNodeVote{{MemberID: memberIDs[0], ConfirmedAt: planClosedAt}},
 					SelectedSuccessorIDs: []string{"implement"},
-					OpenedAt: planRootTs, ClosedAt: &planClosedAt,
+					OpenedAt:             planRootTs, ClosedAt: &planClosedAt,
 				})
 				implSnap, _ := json.Marshal(store.RecordNodeAttempt{
 					NodeID: "implement", Attempt: 1, State: "active",
@@ -807,15 +807,15 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 						c2 := ts.Add(2 * time.Hour)
 						s1, _ := json.Marshal(store.RecordNodeAttempt{
 							NodeID: "plan", Attempt: 1, State: "completed",
-							Votes: []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
+							Votes:                []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
 							SelectedSuccessorIDs: []string{"implement"},
-							OpenedAt: ts, ClosedAt: &c1,
+							OpenedAt:             ts, ClosedAt: &c1,
 						})
 						s2, _ := json.Marshal(store.RecordNodeAttempt{
 							NodeID: "implement", Attempt: 1, State: "completed",
-							Votes: []store.RecordNodeVote{{MemberID: developer, ConfirmedAt: c2}},
+							Votes:                []store.RecordNodeVote{{MemberID: developer, ConfirmedAt: c2}},
 							SelectedSuccessorIDs: []string{},
-							OpenedAt: c1, ClosedAt: &c2,
+							OpenedAt:             c1, ClosedAt: &c2,
 						})
 						nodeAttemptsCopy.addBuffered(tenantID, pid, recID, "plan", int32(1), string(s1))
 						nodeAttemptsCopy.addBuffered(tenantID, pid, recID, "implement", int32(1), string(s2))
@@ -832,9 +832,9 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 						c1 := ts.Add(time.Hour)
 						s1, _ := json.Marshal(store.RecordNodeAttempt{
 							NodeID: "plan", Attempt: 1, State: "completed",
-							Votes: []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
+							Votes:                []store.RecordNodeVote{{MemberID: planner, ConfirmedAt: c1}},
 							SelectedSuccessorIDs: []string{"implement"},
-							OpenedAt: ts, ClosedAt: &c1,
+							OpenedAt:             ts, ClosedAt: &c1,
 						})
 						s2, _ := json.Marshal(store.RecordNodeAttempt{
 							NodeID: "implement", Attempt: 1, State: "active",

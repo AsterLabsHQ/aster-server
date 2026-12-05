@@ -47,16 +47,16 @@ func TestValidateDSN(t *testing.T) {
 
 func TestParseScaleAndProjectRecordCounts(t *testing.T) {
 	for _, tc := range []struct {
-		raw           string
-		name          string
-		members       int
-		spaces        int
-		projects      int
-		totalRecords  int
-		largestProj   int
-		panoramaSrc   int
-		planRows      int
-		notifsPerMem  int
+		raw          string
+		name         string
+		members      int
+		spaces       int
+		projects     int
+		totalRecords int
+		largestProj  int
+		panoramaSrc  int
+		planRows     int
+		notifsPerMem int
 	}{
 		{"S", "S", 200, 5, 50, 20_000, 5_000, 20, 500, 200},
 		{"m", "M", 1_000, 20, 200, 200_000, 50_000, 100, 2_000, 1_000},

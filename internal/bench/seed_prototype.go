@@ -11,17 +11,17 @@ import (
 )
 
 type prototypeEntityType struct {
-	id, key, name        string
-	isTask               bool
-	position             int
-	workflow             []byte
-	visibility           string
-	actionPolicy         []byte
-	readGroupIDs         []string
-	visibilityRules      []byte
-	disabled             bool
-	workTimeTracking     string
-	overallSchedule      []byte
+	id, key, name    string
+	isTask           bool
+	position         int
+	workflow         []byte
+	visibility       string
+	actionPolicy     []byte
+	readGroupIDs     []string
+	visibilityRules  []byte
+	disabled         bool
+	workTimeTracking string
+	overallSchedule  []byte
 }
 
 type prototypeFieldDef struct {
@@ -75,14 +75,14 @@ type prototypeConfigRevision struct {
 }
 
 type prototypeProjectConfig struct {
-	entityTypes   []prototypeEntityType
-	fieldDefs     []prototypeFieldDef
-	fieldOptions  []prototypeFieldOption
-	moduleDefs    []prototypeModuleDef
-	relationDefs  []prototypeRelationDef
-	revisions     []prototypeConfigRevision
-	recordFlows   []prototypeRecordFlow
-	activeRev     int64
+	entityTypes  []prototypeEntityType
+	fieldDefs    []prototypeFieldDef
+	fieldOptions []prototypeFieldOption
+	moduleDefs   []prototypeModuleDef
+	relationDefs []prototypeRelationDef
+	revisions    []prototypeConfigRevision
+	recordFlows  []prototypeRecordFlow
+	activeRev    int64
 
 	treeViewSettings, scheduleViewSettings []byte
 }
