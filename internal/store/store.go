@@ -11,8 +11,9 @@ import (
 )
 
 type Store struct {
-	db       *sql.DB
-	channels notificationChannelConfig
+	db               *sql.DB
+	channels         notificationChannelConfig
+	regionalHolidays RegionalHolidayReader
 }
 
 type StoreOption func(*Store)

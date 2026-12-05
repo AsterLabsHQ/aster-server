@@ -110,14 +110,14 @@ func (s *Store) QueryMetricBoardChart(ctx context.Context, actor Principal, boar
 	if err != nil {
 		return MetricBoardChartResult{}, err
 	}
-	result, err := evaluateMetricBoardChart(ctx, tx, actor, board, chart)
+	result, err := evaluateMetricBoardChart(ctx, tx, s.regionalHolidays, actor, board, chart)
 	if err != nil {
 		return MetricBoardChartResult{}, err
 	}
 	return result, tx.Commit()
 }
 
-func evaluateMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart) (MetricBoardChartResult, error) {
+func evaluateMetricBoardChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, board MetricBoard, chart MetricChart) (MetricBoardChartResult, error) {
 	if chart.UpdateMode == metricChartSnapshotMode {
 		snapshot, err := queryLatestMetricSnapshot(ctx, tx, actor, MetricChartRef{Kind: metricChartBoardOwner, BoardID: board.ID, ChartID: chart.ID})
 		if err != nil {
@@ -127,7 +127,7 @@ func evaluateMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, 
 			SourceRevision: recordQueryChecksum([]byte(snapshot.ID)), Buckets: snapshot.Result.Buckets,
 			Pivot: snapshot.Result.Pivot, Snapshot: &snapshot.MetricChartSnapshotSummary, PermissionFiltered: true}, nil
 	}
-	plan, display, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, true)
+	plan, display, err := prepareSavedMetricBoardChart(ctx, tx, holidays, actor, board, chart, true)
 	if err != nil {
 		return MetricBoardChartResult{}, err
 	}
@@ -178,7 +178,7 @@ func (s *Store) DrilldownMetricBoardChart(ctx context.Context, actor Principal, 
 	if chart.UpdateMode == metricChartSnapshotMode {
 		return MetricBoardChartDrilldownPage{}, metricChartSnapshotDrilldownUnsupported()
 	}
-	plan, _, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, true)
+	plan, _, err := prepareSavedMetricBoardChart(ctx, tx, s.regionalHolidays, actor, board, chart, true)
 	if err != nil {
 		return MetricBoardChartDrilldownPage{}, err
 	}
@@ -227,10 +227,10 @@ func findMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, boar
 	return board, chart, err
 }
 
-func prepareSavedMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart, execute bool,
+func prepareSavedMetricBoardChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, board MetricBoard, chart MetricChart, execute bool,
 ) (panoramaMetricPlan, MetricChartDisplay, error) {
 	published := actor.IsApplication() || chart.UpdateMode == metricChartSnapshotMode
-	plan, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, chart.board.Source, chart.panoramaPublication, published, *chart.Query, execute)
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, holidays, actor, board, chart.board.Source, chart.panoramaPublication, published, *chart.Query, execute)
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, metricBoardChartQueryError(err)
 	}
@@ -240,7 +240,7 @@ func prepareSavedMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Princip
 
 func projectMetricBoardChart(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard, chart MetricChart) (MetricBoardChart, error) {
 	result := MetricBoardChart{MetricChart: chart, Layout: chart.board.Layout}
-	_, display, err := prepareSavedMetricBoardChart(ctx, tx, actor, board, chart, false)
+	_, display, err := prepareSavedMetricBoardChart(ctx, tx, nil, actor, board, chart, false)
 	if err != nil {
 		var problem *Error
 		if !errors.As(err, &problem) || (problem.Code != "metric_chart_unavailable" && problem.Code != "application_operation_forbidden") {
@@ -320,7 +320,7 @@ func (s *Store) saveMetricBoardChart(ctx context.Context, actor Principal, board
 	chart.ID, chart.Owner = chartID, metricBoardChartOwner(board.ID)
 	chart.board = &metricBoardChartSettings{Source: source, Layout: layout}
 	action, err := persistMetricChart(ctx, tx, actor.TenantID, &chart, input.Revision, func() error {
-		_, err := prepareMetricBoardChartPlan(ctx, tx, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
+		_, err := prepareMetricBoardChartPlan(ctx, tx, nil, actor, board, source, chart.panoramaPublication, true, *chart.Query, false)
 		return err
 	})
 	if err != nil {

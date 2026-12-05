@@ -31,9 +31,9 @@
 
 选 `planning` 域的**区域节假日维护**。冻结版仅涉及 `platform_holiday_calendars` 和 `platform_holiday_calendar_days` 两张写表。两条相关外键分别是日历维护者关联 `users` 的 `SET NULL` 和日历头到明细的 `CASCADE`。没有入站工作项或项目外键。对照切片 `tenant_planning_teams` 至少有自身到租户及四张表到团队的五条基线外键，影响成员、部门、空间、事件的关联。 [节假日 DDL](../../internal/store/migrations/0001_baseline.sql#L6713) · [团队外键](../../internal/store/migrations/0001_baseline.sql#L6434)
 
-该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。建议一次交付窄领域接口和 API/CLI/种子/查询调用迁移，再移除旧 Store 方法。验收复用现有节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/api/authorization_http_routes.go#L103) · [CLI](../../cmd/ones/main.go#L213) · [种子](../../internal/store/migrate.go#L66) · [查询](../../internal/store/tenant_work_calendar.go#L110) · [写事务](../../internal/store/platform_holiday_calendar.go#L404) · [排期回归](../../internal/store/platform_holiday_calendar_integration_test.go#L165)
+该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。已完成窄领域接口与 API/CLI/种子/查询调用迁移，并移除旧 Store 方法。验收覆盖节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/api/authorization_http_routes.go#L122) · [CLI](../../cmd/ones/main.go#L236) · [种子](../../internal/store/migrate.go#L70) · [查询](../../internal/store/tenant_work_calendar.go#L55) · [写事务](../../internal/domain/planning/holiday_calendar.go#L331) · [排期回归](../../internal/api/holiday_calendar_integration_test.go#L315)
 
-**首切片事务契约（M3）**。由启动和测试组装入口接入 `planning` 的专用种子操作，保持迁移 advisory 锁、迁移账本和内置种子在同一事务中。重复迁移跳过已存在的区域年份。租户日历的两个查询入口沿用调用方事务和快照。种子迁出时同步修改活跃维护写路径扫描和归属登记，保留冻结清单的复现能力。验收包括空库首次迁移、重复迁移、种子失败回滚和既有排期不自动重排。 [迁移锁和事务](../../internal/store/migrate.go#L22) · [种子实现](../../internal/store/platform_holiday_calendar.go#L187) · [写路径扫描](../../internal/archmap/sql_paths.go#L28)
+**首切片事务契约（M3）**。由启动和测试组装入口接入 `planning` 的专用种子操作，保持迁移 advisory 锁、迁移账本和内置种子在同一事务中。重复迁移跳过已存在的区域年份。租户日历的两个查询入口沿用调用方事务和快照。种子迁出时同步修改活跃维护写路径扫描和归属登记（[活跃写路径迁移登记](active-write-paths.yaml)），保留冻结清单的复现能力。验收包括空库首次迁移、重复迁移、种子失败回滚和既有排期不自动重排。 [迁移锁和事务](../../internal/store/migrate.go#L26) · [种子实现](../../internal/domain/planning/holiday_calendar.go#L163) · [写路径扫描](../../internal/archmap/sql_paths.go#L29)
 
 ## Wave B · 核心域单一写入归属（M4）
 

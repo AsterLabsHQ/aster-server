@@ -105,7 +105,7 @@ func (s *Store) PreviewTaskTemplateSchedule(ctx context.Context, actor Principal
 	if hasDisabledTaskTemplateTarget(template, disabledTypes) {
 		return TaskTemplateSchedulePreview{}, workItemTypeDisabled()
 	}
-	calendar, err := loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+	calendar, err := s.loadTenantWorkCalendar(ctx, tx, actor.TenantID)
 	if err != nil {
 		return TaskTemplateSchedulePreview{}, err
 	}

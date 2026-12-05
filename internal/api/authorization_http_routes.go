@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	planningapi "ones.local/backend/internal/api/planning"
 	"ones.local/backend/internal/authz"
 	"ones.local/backend/internal/store"
 )
@@ -59,6 +60,23 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	memberOrInstallation := func(method, path string, handler func(kratoshttp.Context, store.Principal) error, applicationScopes ...[]string) authorizationHTTPBinding {
 		return gated(method, path, authz.MemberOrInstallationCredentials, ignoreSessionToken(handler), applicationScopes...)
 	}
+	planningHandler := planningapi.NewHandler(
+		svc.holidayCalendars,
+		planningapi.WithErrorCodeObserver(captureAccessLogErrorCode),
+		planningapi.WithFailureLogger(logRequestFailure),
+	)
+	mountPlanning := func(route planningapi.Route) authorizationHTTPBinding {
+		return authorizationHTTPBinding{
+			entry: route.Entry,
+			handler: svc.authorize(route.Entry, func(ctx kratoshttp.Context, actor store.Principal, _ string) error {
+				subject, err := actor.AuthorizationSubject()
+				if err != nil {
+					return svc.storeError(ctx, actor.RequestID, err)
+				}
+				return route.Handler(ctx, subject, actor.RequestID)
+			}),
+		}
+	}
 
 	projectsRead := []string{store.ApplicationScopeProjectsRead}
 	workItemsRead := []string{store.ApplicationScopeWorkItemsRead}
@@ -66,7 +84,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	workItemsReadWrite := []string{store.ApplicationScopeWorkItemsRead, store.ApplicationScopeWorkItemsWrite}
 	eventsRead := []string{store.ApplicationScopeEventsRead}
 	eventsManage := []string{store.ApplicationScopeEventsManage}
-	return []authorizationHTTPBinding{
+	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
 		raw(http.MethodPost, "/oauth/token", authz.CredentialInstallationSecret, svc.applicationToken),
@@ -100,10 +118,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/tenant/work-calendar", svc.tenantWorkCalendar),
 		member(http.MethodPut, "/open/v1/tenant/work-calendar", svc.updateTenantWorkCalendar),
 		member(http.MethodPost, "/open/v1/tenant/work-calendar:preview", svc.previewTenantWorkCalendar),
-		member(http.MethodGet, "/open/v1/holiday-calendars", svc.listHolidayCalendars),
-		member(http.MethodGet, "/open/v1/holiday-calendars/{region}/{year}", svc.holidayCalendar),
-		member(http.MethodPut, "/open/v1/holiday-calendars/{region}/{year}", svc.replaceHolidayCalendar),
-		member(http.MethodDelete, "/open/v1/holiday-calendars/{region}/{year}", svc.deleteHolidayCalendar),
+	}
+	for _, route := range planningHandler.Routes() {
+		bindings = append(bindings, mountPlanning(route))
+	}
+	return append(bindings,
 		member(http.MethodGet, "/open/v1/planning-teams", svc.planningTeams),
 		member(http.MethodPost, "/open/v1/planning-teams", svc.createPlanningTeam),
 		member(http.MethodGet, "/open/v1/planning-teams/{teamId}", svc.planningTeam),
@@ -463,5 +482,5 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs", svc.listAutomationRuns),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview", svc.previewAutomationCollection),
 		member(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches", svc.listAutomationCollectionBatches),
-	}
+	)
 }

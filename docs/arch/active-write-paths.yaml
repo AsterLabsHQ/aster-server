@@ -1,0 +1,27 @@
+# Active maintenance and dynamic Go SQL write-path migrations relative to the
+# frozen baseline register in docs/arch/table-ownership.yaml.
+# Each entry moves a registered write path from legacy internal/store into its
+# owning managed package while keeping the frozen baseline byte-reproducible.
+version: 1
+baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
+migrations:
+  - kind: maintenance
+    entry: migrate
+    owner: planning
+    operation: insert
+    tables:
+      - platform_holiday_calendars
+    from_function: seedBuiltinHolidayCalendars
+    from_source: internal/store/platform_holiday_calendar.go
+    to_function: SeedBuiltinHolidayCalendars
+    to_source: internal/domain/planning/holiday_calendar.go
+  - kind: maintenance
+    entry: migrate
+    owner: planning
+    operation: insert
+    tables:
+      - platform_holiday_calendar_days
+    from_function: seedBuiltinHolidayCalendars
+    from_source: internal/store/platform_holiday_calendar.go
+    to_function: SeedBuiltinHolidayCalendars
+    to_source: internal/domain/planning/holiday_calendar.go

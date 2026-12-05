@@ -420,7 +420,7 @@ func (b *opBucket) stats(name string) OpLatencyStats {
 }
 
 func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, label string, writers int, projectIDs []string, duration, drainTimeout time.Duration) (WriteScenarioResult, error) {
-	repo := store.New(db)
+	repo := newBenchStore(db)
 
 	// Drain any leftover automation events before taking baseline counters.
 	for i := 0; i < 200; i++ {

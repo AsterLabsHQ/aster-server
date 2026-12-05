@@ -52,7 +52,7 @@ func (s *Store) PreviewRecordPlanSchedule(ctx context.Context, actor Principal, 
 	}
 	access := newRecordAccess(tx, actor, projectID)
 	access.admin = true
-	snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, input)
+	snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, s.regionalHolidays, configRevision, recordID, input)
 	if err != nil {
 		return RecordPlanSchedulePreview{}, err
 	}
@@ -87,7 +87,7 @@ func (s *Store) ApplyRecordPlanSchedule(ctx context.Context, actor Principal, pr
 	}
 	var result RecordPlanScheduleApplyResult
 	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access recordAccess, configRevision int64) error {
-		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, configRevision, recordID, request)
+		snapshot, err := loadRecordPlanScheduleSnapshot(ctx, access, s.regionalHolidays, configRevision, recordID, request)
 		if err != nil {
 			return err
 		}

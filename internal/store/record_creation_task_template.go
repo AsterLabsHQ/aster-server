@@ -194,13 +194,13 @@ func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, pare
 	return access.allowsField(ctx, parent, field.read, lock)
 }
 
-func applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal, projectID string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
+func (s *Store) applyCreateRecordTaskTemplate(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal, projectID string, configRevision int64, parent Record, template TaskTemplate, options *CreateRecordTaskTemplateInput) (*CreatedTaskTemplateApplication, error) {
 	input := options.applyInput()
 	digest, err := taskTemplateRequestDigest(input)
 	if err != nil {
 		return nil, err
 	}
-	result, err := applyTaskTemplateInTransaction(ctx, tx, access, actor, projectID, parent, configRevision, template, input, digest, true)
+	result, err := s.applyTaskTemplateInTransaction(ctx, tx, access, actor, projectID, parent, configRevision, template, input, digest, true)
 	if err != nil {
 		return nil, err
 	}

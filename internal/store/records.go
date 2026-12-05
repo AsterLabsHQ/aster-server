@@ -191,7 +191,7 @@ func (s *Store) createRecordCommand(ctx context.Context, principal Principal, pr
 			}
 		}
 
-		record, selectorFieldID, err := createRecordWithPipelineInTransaction(ctx, tx, access, principal, projectID, configRevision, input, dateRules, dateRuleProjectsLocked)
+		record, selectorFieldID, err := s.createRecordWithPipelineInTransaction(ctx, tx, access, principal, projectID, configRevision, input, dateRules, dateRuleProjectsLocked)
 		if err != nil {
 			return err
 		}
@@ -479,7 +479,7 @@ func createRecordInTransaction(ctx context.Context, tx *sql.Tx, access recordAcc
 // links, events/audit/outbox, default task templates, cross-project date rules,
 // and deliverable automatic node reconciliation) inside an already-locked tx.
 // Shared by Store.CreateRecord and background record import execution.
-func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal,
+func (s *Store) createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal,
 	projectID string, configRevision int64, input CreateRecordInput, dateRules createRecordDateRulePlan, dateRuleProjectsLocked bool,
 ) (Record, string, error) {
 	if automationExecutionForActor(ctx, principal) != nil {
@@ -502,7 +502,7 @@ func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, acce
 	}
 	var selectorFieldID string
 	if template != nil {
-		record.TaskTemplateApplication, err = applyCreateRecordTaskTemplate(ctx, tx, access, principal, projectID, configRevision, record, *template, input.TaskTemplate)
+		record.TaskTemplateApplication, err = s.applyCreateRecordTaskTemplate(ctx, tx, access, principal, projectID, configRevision, record, *template, input.TaskTemplate)
 		if err != nil {
 			return Record{}, "", err
 		}
@@ -510,7 +510,7 @@ func createRecordWithPipelineInTransaction(ctx context.Context, tx *sql.Tx, acce
 			selectorFieldID = template.CreateCondition.FieldID
 		}
 	}
-	if err := applyCreateRecordDateRules(ctx, access, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
+	if err := s.applyCreateRecordDateRules(ctx, access, &record, creation.flow, dateRules, dateRuleProjectsLocked); err != nil {
 		return Record{}, "", err
 	}
 	seeds := []string{record.ID}

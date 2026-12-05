@@ -30,7 +30,7 @@ type recordPlanScheduleSnapshot struct {
 	hash                      string
 }
 
-func loadRecordPlanScheduleSnapshot(ctx context.Context, access recordAccess, configRevision int64, rootID string, input RecordPlanScheduleInput) (recordPlanScheduleSnapshot, error) {
+func loadRecordPlanScheduleSnapshot(ctx context.Context, access recordAccess, holidays RegionalHolidayReader, configRevision int64, rootID string, input RecordPlanScheduleInput) (recordPlanScheduleSnapshot, error) {
 	if err := requirePlanTopology(ctx, access.tx, access.actor.TenantID); err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}
@@ -61,7 +61,7 @@ func loadRecordPlanScheduleSnapshot(ctx context.Context, access recordAccess, co
 	if linked {
 		return recordPlanScheduleSnapshot{}, incompleteRecordPlanScheduleScope()
 	}
-	snapshot.calendar, err = loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+	snapshot.calendar, err = loadTenantWorkCalendarWithHolidays(ctx, access.tx, holidays, access.actor.TenantID)
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}

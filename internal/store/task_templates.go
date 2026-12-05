@@ -294,7 +294,7 @@ func (s *Store) ApplyTaskTemplate(ctx context.Context, principal Principal, proj
 		if err := access.checkExpectedRoleDefaultsRevision(ctx, input.ExpectedRoleDefaultsRevision); err != nil {
 			return err
 		}
-		result, err = applyTaskTemplateInTransaction(ctx, tx, access, principal, projectID, parent, revision, template, input, digest, false)
+		result, err = s.applyTaskTemplateInTransaction(ctx, tx, access, principal, projectID, parent, revision, template, input, digest, false)
 		return err
 	})
 	if err != nil {
@@ -324,7 +324,7 @@ func taskTemplateAlreadyApplied() error {
 	return conflict("task_template_already_applied", "此工作项已应用该任务模板，无法重复应用")
 }
 
-func applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, parent Record, revision int64, template TaskTemplate, input ApplyTaskTemplateInput, digest [32]byte, newParent bool) (ApplyTaskTemplateResult, error) {
+func (s *Store) applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, access recordAccess, principal Principal, projectID string, parent Record, revision int64, template TaskTemplate, input ApplyTaskTemplateInput, digest [32]byte, newParent bool) (ApplyTaskTemplateResult, error) {
 	if template.ParentTypeID != parent.TypeID {
 		return ApplyTaskTemplateResult{}, invalid("task_template_parent_type", "此任务模板不适用于该工作项类型")
 	}
@@ -348,7 +348,7 @@ func applyTaskTemplateInTransaction(ctx context.Context, tx *sql.Tx, access reco
 	var calendarRevision *int64
 	var schedules []TaskTemplateScheduleItem
 	if input.ScheduleDirection != "" {
-		calendar, err := loadTenantWorkCalendar(ctx, tx, principal.TenantID)
+		calendar, err := s.loadTenantWorkCalendar(ctx, tx, principal.TenantID)
 		if err != nil {
 			return ApplyTaskTemplateResult{}, err
 		}

@@ -19,6 +19,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"ones.local/backend/internal/api"
+	"ones.local/backend/internal/domain/planning"
+	platformdb "ones.local/backend/internal/platform/db"
 	"ones.local/backend/internal/store"
 )
 
@@ -178,7 +180,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		commit = detectGitCommit()
 	}
 
-	repo := store.New(db)
+	repo := newBenchStore(db)
 	identities := []benchIdentity{
 		{name: "admin", principal: manifest.Admin, token: BenchAdminToken},
 		{name: "restricted_member", principal: manifest.RestrictedMember, token: BenchRestrictedMemberToken},
@@ -207,7 +209,8 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 	needsHTTP := slices.ContainsFunc(selected, func(d readScenarioDef) bool { return d.transport == "http" })
 	if needsHTTP {
 		kratosSrv := kratoshttp.NewServer(kratoshttp.Timeout(60 * time.Second))
-		if err := api.Register(kratosSrv, repo, api.Config{PlainHTTP: true}); err != nil {
+		holidays := planning.NewHolidayCalendarService(platformdb.NewTxManager(db))
+		if err := api.Register(kratosSrv, repo, api.Config{PlainHTTP: true, HolidayCalendars: holidays}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
 		httpServer = httptest.NewServer(kratosSrv)
@@ -227,7 +230,7 @@ func runReadBenchOnDB(ctx context.Context, db *sql.DB, dsn string, opts ReadBenc
 		tracedDB, tracer, openErr = openTracedDB(dsn)
 		if openErr == nil {
 			defer tracedDB.Close()
-			tracedRepo = store.New(tracedDB)
+			tracedRepo = newBenchStore(tracedDB)
 		}
 	}
 

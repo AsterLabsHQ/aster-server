@@ -134,13 +134,14 @@ type metricBoardDrilldownScope struct {
 	Filters            MetricBoardFilters
 }
 
-func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, actor Principal, board MetricBoard,
+func prepareMetricBoardChartPlan(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, board MetricBoard,
 	source MetricBoardChartSource, publication *panoramaMetricSourcePublication, published bool, input PanoramaMetricQueryInput, execute bool,
 ) (panoramaMetricPlan, error) {
 	plan, err := newPanoramaMetricPlan(input)
 	if err != nil {
 		return panoramaMetricPlan{}, err
 	}
+	plan.holidays = holidays
 	resolved, err := resolveMetricBoardSource(ctx, tx, actor, board, source, publication, published, plan.input)
 	if err != nil {
 		return panoramaMetricPlan{}, metricBoardSourceError(err)

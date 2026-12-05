@@ -77,7 +77,7 @@ func (s *Store) MemberMetricDigest(ctx context.Context, actor Principal, notific
 	if err := json.Unmarshal(raw, &action); err != nil {
 		return NotificationContent{}, err
 	}
-	content, err := renderMemberMetricDigest(ctx, tx, actor, title, action.Charts, scheduledFor, notificationMetricDigestBaseURL(s.channels.workItemURL))
+	content, err := renderMemberMetricDigest(ctx, tx, s.regionalHolidays, actor, title, action.Charts, scheduledFor, notificationMetricDigestBaseURL(s.channels.workItemURL))
 	if err != nil {
 		return NotificationContent{}, err
 	}

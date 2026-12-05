@@ -47,6 +47,7 @@ func TestFrozenSQLInventory(t *testing.T) {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
 	}
 	var foundDynamicProjection, foundRelayEffects, foundPlanningMappings bool
+	var foundHolidayCalSeed, foundHolidayDaysSeed bool
 	for _, function := range inventory.Functions {
 		if function.Name == "sync_automation_record_node_dates" &&
 			slices.Contains(function.TransitiveWrites, "automation_record_node_dates") &&
@@ -65,9 +66,17 @@ func TestFrozenSQLInventory(t *testing.T) {
 			slices.Equal(path.Tables, []string{"tenant_planning_team_departments", "tenant_planning_team_members", "tenant_planning_team_spaces"}) {
 			foundPlanningMappings = true
 		}
+		if path.Function == "SeedBuiltinHolidayCalendars" && path.Entry == "migrate" && path.Operation == "insert" {
+			if slices.Equal(path.Tables, []string{"platform_holiday_calendars"}) {
+				foundHolidayCalSeed = true
+			}
+			if slices.Equal(path.Tables, []string{"platform_holiday_calendar_days"}) {
+				foundHolidayDaysSeed = true
+			}
+		}
 	}
-	if !foundDynamicProjection || !foundRelayEffects || !foundPlanningMappings {
-		t.Fatalf("missing effects: dynamic projection=%t relay=%t planning mappings=%t",
-			foundDynamicProjection, foundRelayEffects, foundPlanningMappings)
+	if !foundDynamicProjection || !foundRelayEffects || !foundPlanningMappings || !foundHolidayCalSeed || !foundHolidayDaysSeed {
+		t.Fatalf("missing effects: dynamic projection=%t relay=%t planning mappings=%t holiday seed=(%t,%t)",
+			foundDynamicProjection, foundRelayEffects, foundPlanningMappings, foundHolidayCalSeed, foundHolidayDaysSeed)
 	}
 }

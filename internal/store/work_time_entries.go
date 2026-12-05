@@ -182,7 +182,7 @@ func (s *Store) CreateWorkTimeEntry(ctx context.Context, actor Principal, projec
 				return workTimeTrackingForbidden()
 			}
 		}
-		limit, err := access.lockWorkTimeDailyLimit(ctx)
+		limit, err := access.lockWorkTimeDailyLimit(ctx, s.regionalHolidays)
 		if err != nil {
 			return err
 		}
@@ -328,7 +328,7 @@ func (s *Store) changeWorkTimeEntry(ctx context.Context, actor Principal, projec
 			result = current
 			return nil
 		}
-		limit, err := access.lockWorkTimeDailyLimit(ctx)
+		limit, err := access.lockWorkTimeDailyLimit(ctx, s.regionalHolidays)
 		if err != nil {
 			return err
 		}

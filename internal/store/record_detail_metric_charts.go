@@ -41,6 +41,7 @@ type RecordDetailMetricChartDrilldownPage struct {
 
 type recordDetailMetricContext struct {
 	access             recordAccess
+	holidays           RegionalHolidayReader
 	project            Project
 	spaceName          string
 	record             Record
@@ -62,7 +63,7 @@ func (s *Store) RecordDetailMetricCharts(ctx context.Context, actor Principal, p
 		return nil, err
 	}
 	defer tx.Rollback()
-	detail, err := loadRecordDetailMetricContext(ctx, tx, actor, projectID, recordID)
+	detail, err := loadRecordDetailMetricContext(ctx, tx, s.regionalHolidays, actor, projectID, recordID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func (s *Store) QueryRecordDetailMetricChart(ctx context.Context, actor Principa
 		return RecordDetailMetricChartResult{}, err
 	}
 	defer tx.Rollback()
-	detail, err := loadRecordDetailMetricContext(ctx, tx, actor, projectID, recordID)
+	detail, err := loadRecordDetailMetricContext(ctx, tx, s.regionalHolidays, actor, projectID, recordID)
 	if err != nil {
 		return RecordDetailMetricChartResult{}, err
 	}
@@ -159,7 +160,7 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
 	defer tx.Rollback()
-	detail, err := loadRecordDetailMetricContext(ctx, tx, actor, projectID, recordID)
+	detail, err := loadRecordDetailMetricContext(ctx, tx, s.regionalHolidays, actor, projectID, recordID)
 	if err != nil {
 		return RecordDetailMetricChartDrilldownPage{}, err
 	}
@@ -197,7 +198,7 @@ func (s *Store) DrilldownRecordDetailMetricChart(ctx context.Context, actor Prin
 		ChartRevision: detail.definitionRevision, NextCursor: page.NextCursor, PermissionFiltered: page.PermissionFiltered}, tx.Commit()
 }
 
-func loadRecordDetailMetricContext(ctx context.Context, tx *sql.Tx, actor Principal, projectID, recordID string) (recordDetailMetricContext, error) {
+func loadRecordDetailMetricContext(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, projectID, recordID string) (recordDetailMetricContext, error) {
 	configRevision, admin, err := projectRecordReadAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return recordDetailMetricContext{}, err
@@ -233,7 +234,7 @@ func loadRecordDetailMetricContext(ctx context.Context, tx *sql.Tx, actor Princi
 	if err != nil {
 		return recordDetailMetricContext{}, err
 	}
-	return recordDetailMetricContext{access: access, project: project, spaceName: spaceName,
+	return recordDetailMetricContext{access: access, holidays: holidays, project: project, spaceName: spaceName,
 		record: record, definition: definition, definitionRevision: revision, kind: kind, chartIDs: ids}, nil
 }
 
@@ -251,6 +252,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 	if err != nil {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricChartQueryError(err)
 	}
+	plan.holidays = detail.holidays
 	if plan.input.Object != "" {
 		return panoramaMetricPlan{}, MetricChartDisplay{}, recordDetailMetricUnavailable()
 	}

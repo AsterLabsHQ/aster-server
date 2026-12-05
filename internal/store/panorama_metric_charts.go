@@ -90,14 +90,14 @@ func (s *Store) QueryPanoramaMetricChart(ctx context.Context, actor Principal, v
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
-	result, err := evaluatePanoramaMetricChart(ctx, tx, actor, view, chart)
+	result, err := evaluatePanoramaMetricChart(ctx, tx, s.regionalHolidays, actor, view, chart)
 	if err != nil {
 		return PanoramaMetricResult{}, err
 	}
 	return result, tx.Commit()
 }
 
-func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principal, view PanoramaView, chart MetricChart) (PanoramaMetricResult, error) {
+func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, view PanoramaView, chart MetricChart) (PanoramaMetricResult, error) {
 	view, err := panoramaSavedMetricReadScope(ctx, tx, actor, view, chart)
 	if err != nil {
 		return PanoramaMetricResult{}, err
@@ -117,7 +117,7 @@ func evaluatePanoramaMetricChart(ctx context.Context, tx *sql.Tx, actor Principa
 	if err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}
-	result, err := queryPanoramaMetrics(ctx, tx, actor, view, chart.ID, chart.Revision, *chart.Query)
+	result, err := queryPanoramaMetrics(ctx, tx, holidays, actor, view, chart.ID, chart.Revision, *chart.Query)
 	if err != nil {
 		return PanoramaMetricResult{}, panoramaMetricChartQueryError(err)
 	}

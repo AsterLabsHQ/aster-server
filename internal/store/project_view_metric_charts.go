@@ -54,7 +54,7 @@ func (s *Store) QueryProjectViewMetricChart(ctx context.Context, actor Principal
 	if err != nil {
 		return ProjectViewMetricResult{}, err
 	}
-	result, err := evaluateProjectViewMetricChart(ctx, tx, actor, projectID, view, chart)
+	result, err := evaluateProjectViewMetricChart(ctx, tx, s.regionalHolidays, actor, projectID, view, chart)
 	if err != nil {
 		return ProjectViewMetricResult{}, err
 	}
@@ -73,7 +73,7 @@ func (s *Store) DrilldownProjectViewMetricChart(ctx context.Context, actor Princ
 	if err != nil {
 		return ProjectViewMetricDrilldownPage{}, err
 	}
-	page, err := drilldownProjectViewMetricChart(ctx, tx, actor, projectID, view, chart, input)
+	page, err := drilldownProjectViewMetricChart(ctx, tx, s.regionalHolidays, actor, projectID, view, chart, input)
 	if err != nil {
 		return ProjectViewMetricDrilldownPage{}, err
 	}

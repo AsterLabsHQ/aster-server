@@ -95,10 +95,10 @@ func (s *Store) ApplyRecordPlanPendingDateRules(ctx context.Context, actor Princ
 	if pending.proof == nil {
 		return tx.Commit()
 	}
-	if _, err := applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, pending.flow, pending.bindings, plans, revisions, nil, true); err != nil {
+	if _, err := s.applyCrossProjectDateRulePresetsInTransaction(ctx, access, root, pending.flow, pending.bindings, plans, revisions, nil, true); err != nil {
 		return err
 	}
-	if err := applyPendingRecordPlanDateRuleSchedule(ctx, access, seed, pending, plans, revisions); err != nil {
+	if err := s.applyPendingRecordPlanDateRuleSchedule(ctx, access, seed, pending, plans, revisions); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM record_plan_pending_date_rules
@@ -222,7 +222,7 @@ func (s *Store) discoverPendingRecordPlanDateRuleScope(ctx context.Context, acto
 		if visited[origin] {
 			continue
 		}
-		snapshot, err := discoverRecordPlanScheduleSnapshot(ctx, tx, actor, origin)
+		snapshot, err := s.discoverRecordPlanScheduleSnapshot(ctx, tx, actor, origin)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -246,14 +246,14 @@ func (s *Store) discoverPendingRecordPlanDateRuleScope(ctx context.Context, acto
 	return plans, projects, tx.Commit()
 }
 
-func applyPendingRecordPlanDateRuleSchedule(ctx context.Context, access recordAccess, seed CrossProjectPlanReference, pending pendingRecordPlanDateRules,
+func (s *Store) applyPendingRecordPlanDateRuleSchedule(ctx context.Context, access recordAccess, seed CrossProjectPlanReference, pending pendingRecordPlanDateRules,
 	plans []CrossProjectPlanReference, revisions map[string]int64,
 ) error {
 	rules, err := bindCrossProjectDateRulePresets(seed, pending.flow, pending.bindings)
 	if err != nil {
 		return err
 	}
-	snapshot, err := loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, access.tx, access.actor, revisions, plans, true, true)
+	snapshot, err := s.loadCrossProjectPlanScheduleSnapshotWithRuleProjectFence(ctx, access.tx, access.actor, revisions, plans, true, true)
 	if err != nil {
 		return maskCrossProjectPlanDateRuleMissing(err)
 	}

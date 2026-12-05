@@ -23,7 +23,7 @@ func panoramaMetricReadRevision(ctx context.Context, tx *sql.Tx, actor Principal
 	}
 	var calendar TenantWorkCalendar
 	if plan.input.DateRange != nil {
-		calendar, err = loadTenantWorkCalendar(ctx, tx, actor.TenantID)
+		calendar, err = loadTenantWorkCalendarWithHolidays(ctx, tx, plan.holidays, actor.TenantID)
 		if err != nil {
 			return "", TenantWorkCalendar{}, err
 		}

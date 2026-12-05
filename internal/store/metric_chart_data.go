@@ -17,7 +17,7 @@ type savedMetricChartData struct {
 	snapshot *MetricChartSnapshotSummary
 }
 
-func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, actor Principal, ref MetricChartRef) (savedMetricChartData, error) {
+func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, holidays RegionalHolidayReader, actor Principal, ref MetricChartRef) (savedMetricChartData, error) {
 	switch ref.Kind {
 	case metricChartPanoramaViewOwner:
 		view, err := findPanoramaMetricReadView(ctx, tx, actor, ref.ViewID)
@@ -28,24 +28,24 @@ func readSavedMetricChartData(ctx context.Context, tx *sql.Tx, actor Principal, 
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluatePanoramaMetricChart(ctx, tx, actor, view, chart)
+		result, err := evaluatePanoramaMetricChart(ctx, tx, holidays, actor, view, chart)
 		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
 	case metricChartProjectViewOwner:
 		view, chart, err := findProjectViewMetricChart(ctx, tx, actor, ref.ProjectID, ref.ViewID, ref.ChartID)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluateProjectViewMetricChart(ctx, tx, actor, ref.ProjectID, view, chart)
+		result, err := evaluateProjectViewMetricChart(ctx, tx, holidays, actor, ref.ProjectID, view, chart)
 		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
 	case metricChartBoardOwner:
 		board, chart, err := findMetricBoardChart(ctx, tx, actor, ref.BoardID, ref.ChartID)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
-		result, err := evaluateMetricBoardChart(ctx, tx, actor, board, chart)
+		result, err := evaluateMetricBoardChart(ctx, tx, holidays, actor, board, chart)
 		return savedMetricChartData{name: chart.Name, query: *chart.Query, buckets: result.Buckets, snapshot: result.Snapshot}, err
 	case metricChartDetailOwner:
-		detail, err := loadRecordDetailMetricContext(ctx, tx, actor, ref.ProjectID, ref.RecordID)
+		detail, err := loadRecordDetailMetricContext(ctx, tx, holidays, actor, ref.ProjectID, ref.RecordID)
 		if err != nil {
 			return savedMetricChartData{}, err
 		}
@@ -73,7 +73,7 @@ func (authority metricDigestChannelAuthority) readChart(ctx context.Context, tx 
 		installation: authority.installation, spaceID: authority.spaceID,
 		ref: ref, projects: metricDigestChartProjects(publisherChart),
 	}
-	chart, err := resolveMetricSnapshotChart(context.WithValue(ctx, metricDigestChartReadKey{}, read), tx, actor, ref, false)
+	chart, err := resolveMetricSnapshotChart(context.WithValue(ctx, metricDigestChartReadKey{}, read), tx, authority.holidays, actor, ref, false)
 	if err != nil {
 		return savedMetricChartData{}, err
 	}

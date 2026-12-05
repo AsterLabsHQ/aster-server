@@ -16,8 +16,8 @@ func (s *Store) writeWorkTimeEntry(ctx context.Context, actor Principal, project
 // The shared tenant guard keeps this policy fixed through the write. Reserve the
 // author before querying their ledger so a separate READ COMMITTED statement
 // sees entries committed by the previous lock holder.
-func (access recordAccess) lockWorkTimeDailyLimit(ctx context.Context) (*int, error) {
-	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.actor.TenantID)
+func (access recordAccess) lockWorkTimeDailyLimit(ctx context.Context, holidays RegionalHolidayReader) (*int, error) {
+	calendar, err := loadTenantWorkCalendarWithHolidays(ctx, access.tx, holidays, access.actor.TenantID)
 	if err != nil || calendar.DailyWorkTimeLimitMinutes == nil {
 		return nil, err
 	}

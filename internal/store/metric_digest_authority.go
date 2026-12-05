@@ -22,6 +22,7 @@ type metricDigestPublisherProof struct {
 type metricDigestChannelAuthority struct {
 	installation metricDigestInstallationProof
 	publisher    metricDigestPublisherProof
+	holidays     RegionalHolidayReader
 	projectID    string
 	spaceID      string
 	charts       []MetricChartRef
@@ -209,7 +210,7 @@ func resolveMetricDigestPublisherChart(ctx context.Context, tx *sql.Tx, actor Pr
 	if err := requireTenantMember(ctx, tx, actor); err != nil {
 		return metricSnapshotChart{}, err
 	}
-	chart, err := resolveMetricSnapshotChart(ctx, tx, actor, ref, false)
+	chart, err := resolveMetricSnapshotChart(ctx, tx, nil, actor, ref, false)
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}

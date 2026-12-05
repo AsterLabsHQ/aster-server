@@ -45,7 +45,7 @@ func (s *Store) QuerySpaceWorkloadTimeline(ctx context.Context, actor Principal,
 	}
 	// Ad hoc timelines share projection and cursor handling with saved views.
 	// The scope prefix cannot be used in a persisted view ID.
-	page, _, err := queryPanoramaWorkloadTimeline(ctx, tx, actor, "space:"+spaceID, sources, input, input, teams)
+	page, _, err := s.queryPanoramaWorkloadTimeline(ctx, tx, actor, "space:"+spaceID, sources, input, input, teams)
 	if err != nil {
 		return WorkloadTimelinePage{}, err
 	}

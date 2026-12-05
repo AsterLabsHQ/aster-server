@@ -8,7 +8,7 @@ go test -mod=readonly -count=1 ./internal/archguard
 
 `TestArchitecture` 先用 `go list -json` 检查 `L1` 技术设施、`L2` 共享内核、`L3` 领域包、`L4` 用例与查询、`L5` HTTP 接入与组装的依赖方向。同层依赖需要登记到明确的包对。`internal/store` 的存量访问登记到现存组合入口，架构门禁追踪受管包直接或传递的 Store 依赖。测试导入也参与检查。`internal`、`cmd` 和 `api` 保持在后端模块内，嵌套 Go 模块会使门禁失败。Go 包与代码按当前 `GOOS`、`GOARCH`、CGO 和 Go 默认构建标签选择，在不同部署目标上分别运行可覆盖目标专用文件。
 
-第二道检查读取冻结的 [表归属登记](table-ownership.yaml)，从当前工作树重新解析 PostgreSQL 基线。核对表、函数、触发器、外键动作、维护写入路径和数据库定义摘要。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 的执行入口，校验语句的写入目标、已登记函数的传递写入和 `CopyFrom` 的目标表。历史触发器和外键的副作用按冻结登记核对。
+第二道检查读取冻结的 [表归属登记](table-ownership.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 PostgreSQL 基线与 `internal/store`、`internal/domain` 维护写路径。核对表、函数、触发器、外键动作、维护写入路径和数据库定义摘要；任何迁出 `internal/store` 的维护写路径必须登记在活跃迁移清单中且落点位于表所有者对应的受管包内。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 的执行入口，校验语句的写入目标、已登记函数的传递写入和 `CopyFrom` 的目标表。历史触发器和外键的副作用按冻结登记核对。
 
 门禁可以解析 Go 常量、由已知片段拼接的语句，以及初始化后未重新赋值或取地址的局部变量。登记的 `authzsql` 构造器可进入 `WHERE`、`ON`、`HAVING`、`WHEN` 或布尔运算符后的谓词位置。解析时检验片段保留为独立词法单元，引号、注释、表名等位置会被拒绝。无法解析的运行期语句、驱动预编译名、批次执行和表名会在调用行报错。数据库运行角色继续控制部署时的真实写权限。
 

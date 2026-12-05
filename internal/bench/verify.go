@@ -34,7 +34,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("load manifest: %w", err)
 	}
-	repo := store.New(db)
+	repo := newBenchStore(db)
 
 	// 1. Single-project QueryRecords: verify admin, restricted member, and app permissions on bug (participants) vs requirement (project).
 	adminReqs, err := repo.QueryRecords(ctx, m.Admin, m.LargestProjectID, store.RecordQueryInput{

@@ -62,6 +62,7 @@ type recordPlanDraftHead struct {
 type recordPlanDraftAccess struct {
 	authorization  authz.Context
 	access         recordAccess
+	holidays       RegionalHolidayReader
 	root           Record
 	flow           *recordFlowSnapshot
 	configRevision int64
@@ -231,7 +232,7 @@ func (s *Store) PublishRecordPlanDraft(ctx context.Context, actor Principal, pro
 			if err != nil {
 				return err
 			}
-			summary, err := createRecordPlanBaselineInTx(ctx, draft.access, draft.configRevision, refreshedRoot, *input.CreateBaseline)
+			summary, err := createRecordPlanBaselineInTx(ctx, draft.access, draft.holidays, draft.configRevision, refreshedRoot, *input.CreateBaseline)
 			if err != nil {
 				return err
 			}

@@ -684,7 +684,7 @@ func (s *Store) executeRecordImportBatch(ctx context.Context, tenantID string, s
 			if _, err := tx.ExecContext(ctx, `SAVEPOINT import_row`); err != nil {
 				return err
 			}
-			recordID, rowErrCol, rowErr := executeSingleImportRow(
+			recordID, rowErrCol, rowErr := s.executeSingleImportRow(
 				ctx, tx, access, actor, projectID, importID, configRevision,
 				source, schema, columns, members, selfHierarchyRel,
 				item, dateRulePlans[item.rowNumber], lockedProjects,
@@ -889,7 +889,7 @@ func lockRecordImportSessionSkipLocked(ctx context.Context, tx *sql.Tx, tenantID
 	return scanRecordImportSessionRow(tx.QueryRowContext(ctx, query, tenantID, projectID, importID))
 }
 
-func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal,
+func (s *Store) executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess, actor Principal,
 	projectID, importID string, configRevision int64,
 	source recordImportSource, schema recordImportSchemaContext, columns []RecordImportColumn, members recordImportMemberDirectory,
 	selfHierarchyRel *Relation, item queuedImportRow,
@@ -959,7 +959,7 @@ func executeSingleImportRow(ctx context.Context, tx *sql.Tx, access recordAccess
 		return !locked
 	})
 
-	created, _, err := createRecordWithPipelineInTransaction(
+	created, _, err := s.createRecordWithPipelineInTransaction(
 		ctx, tx, access, actor, projectID, configRevision,
 		normalized, dateRules, dateRuleProjectsLocked,
 	)

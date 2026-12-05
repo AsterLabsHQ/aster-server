@@ -8,52 +8,64 @@ import (
 	"testing"
 	"time"
 
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"gopkg.in/yaml.v3"
 	contract "ones.local/backend/api"
+	"ones.local/backend/internal/authz"
+	domainplanning "ones.local/backend/internal/domain/planning"
 	"ones.local/backend/internal/store"
 )
 
-type holidayCalendarHTTPStore struct {
-	workCalendarHTTPStore
-	list     []store.HolidayCalendarSummary
-	calendar store.HolidayCalendar
-	replaced store.ReplaceHolidayCalendarInput
+type holidayCalendarPlanningStub struct {
+	list     []domainplanning.HolidayCalendarSummary
+	calendar domainplanning.HolidayCalendar
+	replaced domainplanning.ReplaceHolidayCalendarInput
 	deleted  bool
 }
 
-func (s *holidayCalendarHTTPStore) ListHolidayCalendars(context.Context, store.Principal) ([]store.HolidayCalendarSummary, error) {
+func (s *holidayCalendarPlanningStub) ListHolidayCalendars(context.Context, authz.Subject) ([]domainplanning.HolidayCalendarSummary, error) {
 	return s.list, nil
 }
 
-func (s *holidayCalendarHTTPStore) HolidayCalendar(context.Context, store.Principal, string, int) (store.HolidayCalendar, error) {
+func (s *holidayCalendarPlanningStub) HolidayCalendar(context.Context, authz.Subject, string, int) (domainplanning.HolidayCalendar, error) {
 	return s.calendar, nil
 }
 
-func (s *holidayCalendarHTTPStore) ReplaceHolidayCalendar(_ context.Context, _ store.Principal, region string, year int, input store.ReplaceHolidayCalendarInput) (store.HolidayCalendar, error) {
+func (s *holidayCalendarPlanningStub) ReplaceHolidayCalendar(_ context.Context, _ authz.Subject, region string, year int, input domainplanning.ReplaceHolidayCalendarInput) (domainplanning.HolidayCalendar, error) {
 	s.replaced = input
-	s.calendar = store.HolidayCalendar{
+	s.calendar = domainplanning.HolidayCalendar{
 		Region: region, Year: year, Revision: 1, UpdatedAt: time.Unix(1700000000, 0).UTC(), Days: input.Days,
 	}
 	return s.calendar, nil
 }
 
-func (s *holidayCalendarHTTPStore) DeleteHolidayCalendar(context.Context, store.Principal, string, int) error {
+func (s *holidayCalendarPlanningStub) DeleteHolidayCalendar(context.Context, authz.Subject, string, int) error {
 	s.deleted = true
 	return nil
 }
 
 func TestHolidayCalendarTransportAndValidation(t *testing.T) {
-	repo := &holidayCalendarHTTPStore{
-		workCalendarHTTPStore: workCalendarHTTPStore{
-			current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{}},
-		},
-		list: []store.HolidayCalendarSummary{{Region: "CN", Year: 2026, Revision: 1, DayCount: 1, UpdatedAt: time.Unix(1700000000, 0).UTC()}},
-		calendar: store.HolidayCalendar{
+	repo := &workCalendarHTTPStore{
+		current: store.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []store.WorkCalendarRule{}},
+	}
+	holidays := &holidayCalendarPlanningStub{
+		list: []domainplanning.HolidayCalendarSummary{{Region: "CN", Year: 2026, Revision: 1, DayCount: 1, UpdatedAt: time.Unix(1700000000, 0).UTC()}},
+		calendar: domainplanning.HolidayCalendar{
 			Region: "CN", Year: 2026, Revision: 1, UpdatedAt: time.Unix(1700000000, 0).UTC(),
-			Days: []store.HolidayCalendarDay{{Date: "2026-10-01", Working: false, Name: "国庆节"}},
+			Days: []domainplanning.HolidayCalendarDay{{Date: "2026-10-01", Working: false, Name: "国庆节"}},
 		},
 	}
-	server := signedInTestServer(t, repo)
+	server := kratoshttp.NewServer(kratoshttp.Filter(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Header.Get("Authorization") == "" && len(request.Cookies()) == 0 {
+				request.Header.Set("Authorization", "Bearer "+testToken)
+			}
+			next.ServeHTTP(response, request)
+		})
+	}))
+	if err := Register(server, fixtureMemberStore{Store: repo}, Config{HolidayCalendars: holidays}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Invalid holidayRegion types rejected at HTTP boundary.
 	for _, body := range []string{
@@ -121,13 +133,13 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 	putReq.Header.Set("Content-Type", "application/json")
 	putRes := httptest.NewRecorder()
 	server.ServeHTTP(putRes, putReq)
-	if putRes.Code != http.StatusOK || len(repo.replaced.Days) != 1 {
+	if putRes.Code != http.StatusOK || len(holidays.replaced.Days) != 1 {
 		t.Fatalf("valid holiday PUT failed: %d %s", putRes.Code, putRes.Body)
 	}
 
 	delRes := httptest.NewRecorder()
 	server.ServeHTTP(delRes, httptest.NewRequest(http.MethodDelete, "/open/v1/holiday-calendars/CN/2026", nil))
-	if delRes.Code != http.StatusNoContent || !repo.deleted {
+	if delRes.Code != http.StatusNoContent || !holidays.deleted {
 		t.Fatalf("holiday DELETE failed: %d %s", delRes.Code, delRes.Body)
 	}
 }

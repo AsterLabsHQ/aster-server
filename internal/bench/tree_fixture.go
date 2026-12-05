@@ -44,7 +44,7 @@ func addBenchTreeDefinition(definition *store.ProjectDefinition) {
 }
 
 func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin store.Principal, projectID string) (tree, schedule []byte, err error) {
-	repo := store.New(db)
+	repo := newBenchStore(db)
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}
 	view := store.ViewInput{Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,

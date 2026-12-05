@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func populateRecordScheduleView(ctx context.Context, access recordAccess, settings ProjectViewScheduleSettings,
+func populateRecordScheduleView(ctx context.Context, access recordAccess, holidays RegionalHolidayReader, settings ProjectViewScheduleSettings,
 	input RecordScheduleQuery, page *RecordSchedulePage,
 ) error {
 	if len(page.Rows) == 0 {
@@ -76,7 +76,7 @@ func populateRecordScheduleView(ctx context.Context, access recordAccess, settin
 			criticalRoots[id] = true
 		}
 	}
-	if err := attachRecordScheduleCriticalPaths(ctx, access, plans, relevant, criticalRoots, local, criticalEdges, peers, page); err != nil {
+	if err := attachRecordScheduleCriticalPaths(ctx, access, holidays, plans, relevant, criticalRoots, local, criticalEdges, peers, page); err != nil {
 		return err
 	}
 	activityByRoot := make(map[string]map[string]RecordPlanRow, len(plans))

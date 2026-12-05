@@ -17,7 +17,7 @@
 | `RunNextAutomation` · `automation` | 项目 `SKIP LOCKED` 领取，锁内重读实际事件和规则版本。发布者、活安装、项目 grant、来源可见性、规则和防环条件均需成立。 | `automation_runs` 幂等记录、动作内业务写、`automation_rule_progress`。认出的业务错误仅回滚 `automation_action` 并保留运行/进度，基础设施错误回滚全部。 | 有写回时走对应业务事件目录。运行列表/详情按应用或成员执行范围读取。 [事件处理](../../internal/store/automation_worker.go#L90) · [保存点](../../internal/store/automation_worker.go#L214) · [动作](../../internal/store/automation_record_actions.go#L8) |
 | `MarkNotificationRead` / 批量标读 · `notification` | 仅收件成员在当前可见范围标读。按 ID 共享锁项目、空间、权限组，再对可见未读通知按 ID 排他锁。 | 更新 `member_notifications.read_at`，重复标读保留首次时间。整事务回滚。独立降锁前保持生产者项目锁覆盖匹配、写头和标读互斥。 | 返回当前成员的通知投影或实际更新数。 [标读](../../internal/store/member_notifications.go#L236) · [归并](../../internal/store/member_notification_merge.go#L24) |
 | `RevokeApplicationProjectGrant` · `openplatform` | 租户管理员当前有权限，锁项目范围及安装，处理与订阅创建/激活的竞争。 | 删除项目 grant、标记旧订阅失效、写应用管理审计。整事务回滚。之后同安装重新授予使用新授权代际。 | 拒绝旧订阅与旧代际续拉。未交付任务在发出前复核授权。 [撤权](../../internal/store/application_grants.go#L82) · [激活与复核](../../internal/store/event_subscriptions.go#L445) |
-| `ReplaceHolidayCalendar` · `planning` | 活跃平台管理员成员，或受信运维导入入口。校验区域/年份与完整工作日列表。头表 `(region,year)` UPSERT 串行化，后替换日期行。 | 两张节假日表。并发按头表序列提交，新明细失败则回滚头修订和值。删除利用同域明细级联。 | 响应为目录内容和版本。未来排期读取新日历，已有排期按原有发布状态保留。 [写入](../../internal/store/platform_holiday_calendar.go#L365) · [行为验证](../../internal/store/platform_holiday_calendar_integration_test.go#L165) |
+| `ReplaceHolidayCalendar` · `planning` | 活跃平台管理员成员，或受信运维导入入口。校验区域/年份与完整工作日列表。头表 `(region,year)` UPSERT 串行化，后替换日期行。 | 两张节假日表。并发按头表序列提交，新明细失败则回滚头修订和值。删除利用同域明细级联。 | 响应为目录内容和版本。未来排期读取新日历，已有排期按原有发布状态保留。 [写入](../../internal/domain/planning/holiday_calendar.go#L331) · [行为验证](../../internal/api/holiday_calendar_integration_test.go#L315) |
 
 ## 后续用例签收标准
 

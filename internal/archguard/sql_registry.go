@@ -15,7 +15,28 @@ import (
 	"ones.local/backend/internal/archmap"
 )
 
-const tableRegistryPath = "docs/arch/table-ownership.yaml"
+const (
+	tableRegistryPath    = "docs/arch/table-ownership.yaml"
+	activeWritePathsPath = "docs/arch/active-write-paths.yaml"
+)
+
+type activeWritePathsRegister struct {
+	Version    int                  `yaml:"version"`
+	Baseline   string               `yaml:"baseline"`
+	Migrations []writePathMigration `yaml:"migrations"`
+}
+
+type writePathMigration struct {
+	Kind         string   `yaml:"kind"`
+	Entry        string   `yaml:"entry"`
+	Owner        string   `yaml:"owner"`
+	Operation    string   `yaml:"operation"`
+	Tables       []string `yaml:"tables"`
+	FromFunction string   `yaml:"from_function"`
+	FromSource   string   `yaml:"from_source"`
+	ToFunction   string   `yaml:"to_function"`
+	ToSource     string   `yaml:"to_source"`
+}
 
 type writeRegistry struct {
 	owners   map[string]string
@@ -31,11 +52,19 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err != nil {
 		return writeRegistry{}, err
 	}
+	activeRegister, err := readActiveWritePathsRegister(root)
+	if err != nil {
+		return writeRegistry{}, err
+	}
+	expected, err := applyActiveWritePathMigrations(frozen, activeRegister)
+	if err != nil {
+		return writeRegistry{}, err
+	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		return writeRegistry{}, fmt.Errorf("active SQL inventory: %w", err)
 	}
-	if err := compareSQLInventory(frozen, active); err != nil {
+	if err := compareSQLInventory(expected, active); err != nil {
 		return writeRegistry{}, err
 	}
 	return indexSQLRegistry(frozen), nil
@@ -78,6 +107,117 @@ func readSQLRegistry(root string) (archmap.SQLInventory, error) {
 		return inventory, fmt.Errorf("%s has unsupported version %d", tableRegistryPath, inventory.Version)
 	}
 	return inventory, nil
+}
+
+func readActiveWritePathsRegister(root string) (activeWritePathsRegister, error) {
+	var register activeWritePathsRegister
+	file, err := os.Open(filepath.Join(root, filepath.FromSlash(activeWritePathsPath)))
+	if err != nil {
+		return register, err
+	}
+	defer file.Close()
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&register); err != nil {
+		return register, fmt.Errorf("%s: %w", activeWritePathsPath, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return register, fmt.Errorf("%s must contain one valid YAML document", activeWritePathsPath)
+	}
+	if register.Version != 1 {
+		return register, fmt.Errorf("%s has unsupported version %d", activeWritePathsPath, register.Version)
+	}
+	return register, nil
+}
+
+func applyActiveWritePathMigrations(frozen archmap.SQLInventory, register activeWritePathsRegister) (archmap.SQLInventory, error) {
+	if register.Baseline != frozen.Baseline {
+		return archmap.SQLInventory{}, fmt.Errorf("%s baseline %q differs from %s baseline %q",
+			activeWritePathsPath, register.Baseline, tableRegistryPath, frozen.Baseline)
+	}
+	owners := indexSQLRegistry(frozen).owners
+	expected := omitSQLPositions(frozen)
+	migrated := make([]bool, len(expected.WritePaths))
+	for i, rule := range register.Migrations {
+		if rule.Kind == "" || rule.Entry == "" || rule.Owner == "" || rule.Operation == "" || len(rule.Tables) == 0 ||
+			rule.FromFunction == "" || rule.FromSource == "" || rule.ToFunction == "" || rule.ToSource == "" {
+			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d] is missing required fields", activeWritePathsPath, i)
+		}
+		if err := validateActiveWritePathTarget(rule.Owner, rule.ToSource); err != nil {
+			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: %w", activeWritePathsPath, i, err)
+		}
+		for _, table := range rule.Tables {
+			tableOwner, ok := owners[table]
+			if !ok {
+				return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: unknown table %q", activeWritePathsPath, i, table)
+			}
+			if tableOwner != rule.Owner {
+				return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: table %q is owned by %q, not %q",
+					activeWritePathsPath, i, table, tableOwner, rule.Owner)
+			}
+		}
+		matchedIndex := -1
+		for idx, path := range expected.WritePaths {
+			if migrated[idx] {
+				continue
+			}
+			if path.Kind == rule.Kind && path.Entry == rule.Entry && path.Function == rule.FromFunction &&
+				path.Operation == rule.Operation && path.Source == rule.FromSource && slices.Equal(path.Tables, rule.Tables) {
+				matchedIndex = idx
+				break
+			}
+		}
+		if matchedIndex < 0 {
+			return archmap.SQLInventory{}, fmt.Errorf("%s: migration[%d]: frozen write path %s/%s (%s in %s) for %v not found",
+				activeWritePathsPath, i, rule.Kind, rule.Entry, rule.FromFunction, rule.FromSource, rule.Tables)
+		}
+		migrated[matchedIndex] = true
+		expected.WritePaths[matchedIndex].Function = rule.ToFunction
+		expected.WritePaths[matchedIndex].Source = rule.ToSource
+	}
+	return expected, nil
+}
+
+func validateActiveWritePathTarget(owner, targetSource string) error {
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(targetSource)))
+	if clean != targetSource || strings.Contains(clean, "..") || !strings.HasSuffix(clean, ".go") || strings.HasSuffix(clean, "_test.go") {
+		return fmt.Errorf("invalid target source path %q", targetSource)
+	}
+	var prefix string
+	switch owner {
+	case "platform":
+		prefix = "internal/platform/"
+	case "eventkit":
+		prefix = "internal/eventkit/"
+	default:
+		prefix = "internal/domain/" + owner + "/"
+	}
+	if !strings.HasPrefix(clean, prefix) {
+		return fmt.Errorf("target source %q must reside under %s for owner %q", targetSource, prefix, owner)
+	}
+	return nil
+}
+
+func sortSQLWritePaths(paths []archmap.SQLWritePath) []archmap.SQLWritePath {
+	sorted := slices.Clone(paths)
+	slices.SortFunc(sorted, func(a, b archmap.SQLWritePath) int {
+		for _, pair := range [][2]string{
+			{a.Kind, b.Kind},
+			{a.Entry, b.Entry},
+			{a.Source, b.Source},
+			{a.Function, b.Function},
+			{a.Operation, b.Operation},
+			{strings.Join(a.Tables, ","), strings.Join(b.Tables, ",")},
+			{a.Resolution, b.Resolution},
+		} {
+			if cmp := strings.Compare(pair[0], pair[1]); cmp != 0 {
+				return cmp
+			}
+		}
+		return 0
+	})
+	return sorted
 }
 
 func indexSQLRegistry(inventory archmap.SQLInventory) writeRegistry {
@@ -125,7 +265,7 @@ func compareSQLInventory(frozen, active archmap.SQLInventory) error {
 		compareSQLObjects("trigger", frozen.Triggers, active.Triggers, func(trigger archmap.SQLTrigger) string { return trigger.Table + "." + trigger.Name }),
 		compareSQLObjects("foreign key", frozen.ForeignKeys, active.ForeignKeys, foreignKeyIdentity),
 	)
-	if !reflect.DeepEqual(frozen.WritePaths, active.WritePaths) {
+	if !reflect.DeepEqual(sortSQLWritePaths(frozen.WritePaths), sortSQLWritePaths(active.WritePaths)) {
 		problems = append(problems, fmt.Errorf("maintenance or dynamic Go SQL write paths differ from the register"))
 	}
 	return errors.Join(problems...)
